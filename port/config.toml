@@ -13,6 +13,7 @@ upstream        = "../upstream/haproxy"   # clone that follows upstream
 reference       = "../upstream/ref"       # C build at the pinned commit: the oracle
 vtest           = "../upstream/bin/vtest"
 make            = ["TARGET=linux-glibc", "USE_OPENSSL=1", "USE_QUIC=1", "USE_QUIC_OPENSSL_COMPAT=1", "USE_PCRE2=1", "USE_LUA=1", "USE_PROMEX=1", "LUA_INC=/usr/include/lua5.4"]
+openssl         = "openssl-3.5.10"        # tag; only the reference is linked with it, for its native QUIC API
 vtc_jobs        = 8                       # tests that must pass; no flakes at this rate on 4 cores
 vtc_jobs_failing = 32                     # tests expected to fail mostly sit in timeouts
 
