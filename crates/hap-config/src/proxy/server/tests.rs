@@ -176,3 +176,20 @@ fn init_addr_methods() {
     let servers = &parser.proxies.list[0].servers;
     assert!(servers[0].resolved.is_some() && servers[1].unresolved);
 }
+
+#[test]
+fn a_missing_healthcheck_leaves_the_checks_running() {
+    let messages = messages(
+        "listen a\n bind :1\n server s 127.0.0.1:80 healthcheck x\nbackend b\n \
+         server-template t 2 127.0.0.1:80 track zz\nlisten c\n",
+    );
+    assert!(messages[0].starts_with("[t.cfg:8] : 'server a/s' : parsing"));
+    // What the server of `b` would have said goes in front of the next
+    // message, and its `track` is never looked at.
+    assert_eq!(
+        messages[1],
+        "[t.cfg:10] : 'server-template b/t' : proxy 'c' has no 'bind' directive. Please declare \
+         it as a backend if this was intended."
+    );
+    assert_eq!(messages.len(), 2);
+}

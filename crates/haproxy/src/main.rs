@@ -271,6 +271,7 @@ fn finish(
     if let Some(classes) = &options.dump_keywords {
         keywords::dump(classes, diag);
     }
+    parser.proxies.diagnose_servers(diag);
     if options.check {
         if diag.warned() {
             diag.say("Warnings were found.\n");

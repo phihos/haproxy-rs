@@ -736,16 +736,13 @@ fn slow_start(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The profiles that exist without an `http-hardening` section.
-const HARDENING_PROFILES: [&[u8]; 3] = [b"untrusted", b"trusted", b"basic-web"];
-
 fn http_hardening(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
         return fatal(format!("'{keyword}' : expects a profile name as argument"));
     }
     let name = t.value();
-    if name != b"auto" && !HARDENING_PROFILES.contains(&name) {
+    if name != b"auto" && t.context.sections.hardening.lookup(name).is_none() {
         return fatal(format!(
             "'{keyword}' : unknown http-hardening profile '{}' (it must be declared before)",
             lossy(name)

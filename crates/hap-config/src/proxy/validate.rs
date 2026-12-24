@@ -70,6 +70,7 @@ impl Objects for Declared {
 struct Checks<'a> {
     declared: &'a Declared,
     userlists: &'a Userlists,
+    fatal: &'a mut bool,
     global: &'a Global,
     system: &'a dyn System,
     diag: &'a mut Diagnostics,
@@ -96,6 +97,8 @@ pub(crate) fn check(
 
     status |= global.check_http_buffers(diag);
     assign_numbers(&mut proxies.list);
+    // A `healthcheck` that was not found: fatal, but not the end of the checks.
+    let mut fatal = false;
     for at in 0..proxies.list.len() {
         if proxies.list[at].disabled {
             continue;
@@ -103,6 +106,7 @@ pub(crate) fn check(
         let mut checks = Checks {
             declared: &declared,
             userlists: &sections.userlists,
+            fatal: &mut fatal,
             global,
             system,
             diag,
@@ -113,6 +117,10 @@ pub(crate) fn check(
             return status | ErrorCode::ALERT_FATAL;
         }
     }
+    if fatal {
+        status |= ErrorCode::ALERT_FATAL;
+        diag.set_context(server::HTTP_CLIENT.to_vec());
+    }
 
     let max_rewrite = usize::try_from(global.tune.max_rewrite).unwrap_or_default();
     for warning in proxies.messages.rewrite_warnings(max_rewrite) {
@@ -121,9 +129,6 @@ pub(crate) fn check(
     }
     sections.mailers.remove_unused(diag);
     status |= server::check_resolvers(&proxies.list, diag);
-    if status.contains(ErrorCode::ABORT) {
-        return status | ErrorCode::FATAL;
-    }
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         status |= check_each(proxies, global, system, diag);
@@ -279,10 +284,11 @@ impl Checks<'_> {
             proxy.timeouts.queue = proxy.timeouts.connect;
         }
         proxy.number_servers();
-        let (bad, stop) = server::check_servers(list, at, self.global, self.system, self.diag);
-        errors += bad;
-        if stop {
-            return errors.max(1);
+        let outcome =
+            server::check_servers(list, at, self.global, self.system, self.diag, self.fatal);
+        errors += outcome.errors;
+        if outcome.stopped {
+            return errors;
         }
         let proxy = &list[at];
         let kind = proxy.type_name();

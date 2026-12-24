@@ -90,6 +90,8 @@ pub struct Diagnostics {
     pub zero_warning: bool,
     /// Put before messages while the configuration is read.
     pub prefix: Option<&'static str>,
+    /// What goes in front of the next message only (`usermsgs_ctx`).
+    context: Option<Vec<u8>>,
     exec_path_shown: bool,
     warned: bool,
     log: StartupLog,
@@ -106,6 +108,7 @@ impl Diagnostics {
             diag: false,
             zero_warning: false,
             prefix: None,
+            context: None,
             exec_path_shown: false,
             warned: false,
             log: StartupLog::default(),
@@ -126,6 +129,12 @@ impl Diagnostics {
 
     pub fn startup_log(&self) -> &StartupLog {
         &self.log
+    }
+
+    /// Puts `context` in front of the next message, whatever it is about. C
+    /// leaves such a context behind when it gives up on a server's checks.
+    pub fn set_context(&mut self, context: Vec<u8>) {
+        self.context = Some(context);
     }
 
     fn silent(&self) -> bool {
@@ -198,7 +207,13 @@ impl Diagnostics {
     }
 
     fn print(&mut self, label: &str, message: &[u8]) {
-        self.emit(label, self.prefix, message);
+        match self.context.take() {
+            Some(mut all) => {
+                all.extend_from_slice(message);
+                self.emit(label, self.prefix, &all);
+            }
+            None => self.emit(label, self.prefix, message),
+        }
     }
 
     fn print_bare(&mut self, label: &str, message: &[u8]) {

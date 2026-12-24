@@ -14,37 +14,33 @@ use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ServerVerify, System};
 use crate::proxy::{Caps, Mode, Proxy};
 
-/// What goes in front of the messages about a server.
-fn label(proxy: &Proxy, server: &Server) -> Prefix {
-    let (keyword, name) = match &server.template {
-        Some(prefix) => ("server-template", prefix),
-        None => ("server", &server.name),
-    };
-    let place = format!(":{}] : '{keyword} ", server.line);
-    Prefix::new(
-        [
-            b"[",
-            &server.file[..],
-            place.as_bytes(),
-            &proxy.name,
-            b"/",
-            name,
-            b"' : ",
-        ]
-        .concat(),
-    )
+/// How the checks of a proxy's servers went.
+pub(in crate::proxy) struct Outcome {
+    pub errors: usize,
+    /// The proxy's checks end here.
+    pub stopped: bool,
 }
 
-/// The checks of the servers of `list[at]`. Returns the number of errors, and
-/// whether one of them ends all checking.
+/// The server of the built-in HTTP client, which C checks after all others.
+pub(in crate::proxy) const HTTP_CLIENT: &[u8] = b"'server <HTTPCLIENT>/<HTTPCLIENT>' : ";
+
+/// The checks of the servers of `list[at]`. `fatal` says that a `healthcheck`
+/// was not found before, after which every proxy gives up at its first server
+/// (`proxy_finalize()` looks at the error code it was handed); it is set when
+/// that happens here.
 pub(in crate::proxy) fn check_servers(
     list: &mut [Proxy],
     at: usize,
     global: &Global,
     system: &dyn System,
     diag: &mut Diagnostics,
-) -> (usize, bool) {
+    fatal: &mut bool,
+) -> Outcome {
     let mut errors = 0;
+    let give_up = |errors| Outcome {
+        errors,
+        stopped: true,
+    };
     for index in 0..list[at].servers.len() {
         let proxy = &mut list[at];
         let settings = &mut proxy.servers[index].settings;
@@ -54,7 +50,7 @@ pub(in crate::proxy) fn check_servers(
             settings.min_conn = settings.max_conn;
         }
         let server = &proxy.servers[index];
-        let mut prefix = label(proxy, server);
+        let mut prefix = Prefix::new(server.label(&proxy.name));
 
         if let Some(section) = &server.settings.check.healthcheck {
             // There are no `healthcheck` sections yet.
@@ -70,7 +66,13 @@ pub(in crate::proxy) fn check_servers(
             ]
             .concat();
             prefix.alert(diag, &message);
-            return (errors + 1, true);
+            *fatal = true;
+            return give_up(errors);
+        }
+        if *fatal {
+            // Nothing has used up what was to go in front of a message.
+            diag.set_context(server.label(&proxy.name));
+            return give_up(errors);
         }
 
         let ssl = &server.settings.ssl;
@@ -134,7 +136,7 @@ pub(in crate::proxy) fn check_servers(
                  mode.",
                 lossy(&server.name)
             ));
-            return (errors + 1, true);
+            return give_up(errors + 1);
         }
     }
 
@@ -157,7 +159,10 @@ pub(in crate::proxy) fn check_servers(
             errors += 1;
         }
     }
-    (errors, false)
+    Outcome {
+        errors,
+        stopped: false,
+    }
 }
 
 /// The TLS versions the server is left with.
@@ -502,7 +507,7 @@ pub(in crate::proxy) fn check_resolvers(list: &[Proxy], diag: &mut Diagnostics) 
                 ]
                 .concat();
                 diag.alert(message);
-                status |= ErrorCode::ALERT | ErrorCode::ABORT;
+                status |= ErrorCode::ALERT_FATAL;
             }
         }
     }

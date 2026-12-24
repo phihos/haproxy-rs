@@ -28,8 +28,8 @@ use crate::diag::Diagnostics;
 use crate::global::{ParserEnv, System};
 use options::{EXTRA, OPTIONS};
 pub use settings::*;
-use target::{Prefix, Problem, Target};
-pub(super) use validate::{check_resolvers, check_servers, post_check};
+use target::{Prefix, Problem, Target, lossy};
+pub(super) use validate::{HTTP_CLIENT, check_resolvers, check_servers, post_check};
 
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[
@@ -779,6 +779,40 @@ impl Proxies {
         self.named(name).map(|p| &p.server_defaults)
     }
 
+    /// What `-dD` says about servers once the start is certain
+    /// (`cfg_run_diagnostics()`).
+    pub fn diagnose_servers(&self, diag: &mut Diagnostics) {
+        for proxy in &self.list {
+            let mut cookies = std::collections::BTreeSet::new();
+            for server in &proxy.servers {
+                let about = format!(
+                    "parsing [{}:{}] : 'server {}'",
+                    lossy(&server.file),
+                    server.line,
+                    lossy(&server.name)
+                );
+                if let Some(cookie) = &server.settings.cookie
+                    && !server.settings.backup
+                    && !cookies.insert(cookie)
+                {
+                    diag.diag_warning(format!(
+                        "{about} : same cookie value is set for a previous non-backup server in \
+                         the same backend, it may break connection persistence"
+                    ));
+                }
+                if server.settings.check.enabled && server.settings.check.reuse_pool {
+                    // Checks are TCP ones; a disabled proxy has none set up.
+                    let why = if proxy.disabled {
+                        "due to http-reuse policy"
+                    } else {
+                        "for non http-check rulesets"
+                    };
+                    diag.diag_warning(format!("{about}: check-reuse-pool is ineffective {why}."));
+                }
+            }
+        }
+    }
+
     /// Looks up the host names of the server addresses, which comes after the
     /// configuration has been checked. False ends the start.
     pub fn resolve_servers(
@@ -803,6 +837,27 @@ impl Proxies {
 }
 
 impl Server {
+    /// `[file:line] : 'server backend/name' : `, which goes in front of
+    /// messages about it. The first server of a template goes by the
+    /// template's keyword and prefix.
+    fn label(&self, proxy: &[u8]) -> Vec<u8> {
+        let (keyword, name) = match &self.template {
+            Some(prefix) => ("server-template", prefix),
+            None => ("server", &self.name),
+        };
+        let place = format!(":{}] : '{keyword} ", self.line);
+        [
+            b"[",
+            &self.file[..],
+            place.as_bytes(),
+            proxy,
+            b"/",
+            name,
+            b"' : ",
+        ]
+        .concat()
+    }
+
     /// Goes through the `init-addr` methods (`srv_iterate_initaddr()`).
     fn init_address(
         &mut self,
@@ -833,17 +888,7 @@ impl Server {
         if dontfail {
             methods.push(InitAddr::None);
         }
-        let place = format!(":{}] : 'server ", self.line);
-        let about = [
-            b"[",
-            &self.file[..],
-            place.as_bytes(),
-            proxy,
-            b"/",
-            &self.name,
-            b"' : ",
-        ]
-        .concat();
+        let about = self.label(proxy);
         let say = |what: &[u8], end: &[u8]| [&about[..], what, &name, end].concat();
         let mut failed = false;
         for method in methods {
