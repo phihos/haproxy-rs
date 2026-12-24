@@ -23,7 +23,9 @@ Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` descri
 appended to a `listen` section, and may open further sections. About 50 cases take a minute.
 
 `exchange.py` sends small messages in few pieces. Anything that fills a message over several reads (waits,
-size fetches, limits) needs long bodies cut into random packets: `random_rules.py`, two seeds.
+size fetches, limits) needs long bodies cut into random packets: `random_rules.py`, two seeds. Near a full
+buffer the reference does not always answer alike (one request in eight for `req.body_size` of a chunked
+upload), so a difference counts only if the two never give a common answer on repeats.
 
 Keep a case's `wait` below `timeout client` (2s): at it, whether the client is seen closed is chance.
 
