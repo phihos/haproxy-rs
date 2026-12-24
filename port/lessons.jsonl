@@ -1,1 +1,2 @@
 {"item": "startup-and-lexer", "refusals": {}, "lesson": "Random differential runs against the reference found what hand-written cases missed, and the two-pass read explains odd messages; the new compare-with-reference skill has the script and those quirks."}
+{"item": "http1-parser", "refusals": {}, "lesson": "Calling the C functions from a harness gave byte-exact agreement, but review found state the harness never dumped (hardening masks); compare-with-c-internals now says to dump every side channel and to drive rare paths separately."}
