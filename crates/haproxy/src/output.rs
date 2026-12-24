@@ -44,15 +44,30 @@ pub fn build_text() -> String {
          Default settings :\n  \
          bufsize = {BUFSIZE}, maxrewrite = {MAXREWRITE}, maxpollevents = {MAXPOLLEVENTS}\n\n\
          Built with Rust compiler version {compiler}\n\n\
-         Available polling systems :\n      \
-         epoll : pref=300,  test result OK\n\
-         Total: 1 (1 usable), will use epoll.\n\n\
+         {pollers}\n\
          Available multiplexer protocols :\n\
          (protocols marked as <default> cannot be specified using 'proto' keyword)\n\n\
          Available services : none\n\n\
          Available filter classes :\n\t<none>\n\n",
-        target()
+        target(),
+        pollers = poller_text(features::has),
     )
+}
+
+/// `list_pollers()`: the pollers `has` says work, best first.
+fn poller_text(has: fn(&str) -> bool) -> String {
+    const POLLERS: [(&str, &str, u32); 2] = [("EPOLL", "epoll", 300), ("POLL", "poll", 200)];
+    let working: Vec<_> = POLLERS.iter().filter(|p| has(p.0)).collect();
+    let mut text = String::from("Available polling systems :\n");
+    for (_, name, pref) in &working {
+        text.push_str(&format!(" {name:>10} : pref={pref:3},  test result OK\n"));
+    }
+    let count = working.len();
+    let best = working.first().map_or("none", |p| p.1);
+    text.push_str(&format!(
+        "Total: {count} ({count} usable), will use {best}.\n"
+    ));
+    text
 }
 
 /// The usage text, printed to standard error after the version.
@@ -104,4 +119,18 @@ pub fn usage_text(program: &[u8], maxpconn: i64) -> Vec<u8> {
 "
     );
     [&b"Usage : "[..], program, options.as_bytes()].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_working_pollers_are_listed() {
+        assert_eq!(
+            poller_text(|_| false),
+            "Available polling systems :\nTotal: 0 (0 usable), will use none.\n"
+        );
+        assert!(poller_text(|name| name == "EPOLL").contains("      epoll : pref=300,  test"));
+    }
 }

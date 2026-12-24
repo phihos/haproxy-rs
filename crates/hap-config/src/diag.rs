@@ -78,7 +78,6 @@ impl Write for Capture {
 pub struct Diagnostics {
     stdout: Box<dyn Write>,
     stderr: Box<dyn Write>,
-    pid: u32,
     /// Path of the executable, named once before the first problem.
     exec_path: Option<Vec<u8>>,
     /// `-q`
@@ -101,7 +100,6 @@ impl Diagnostics {
         Self {
             stdout,
             stderr,
-            pid: std::process::id(),
             exec_path,
             quiet: false,
             verbose: false,
@@ -209,7 +207,9 @@ impl Diagnostics {
 
     fn emit(&mut self, label: &str, prefix: Option<&str>, message: &[u8]) {
         let tag = format!("[{label}]");
-        let mut line = format!("{tag:<10} ({}) : ", self.pid).into_bytes();
+        // Asked each time: daemon mode writes from a forked process.
+        let pid = std::process::id();
+        let mut line = format!("{tag:<10} ({pid}) : ").into_bytes();
         if let Some(prefix) = prefix {
             line.extend_from_slice(prefix.as_bytes());
             line.extend_from_slice(b" : ");

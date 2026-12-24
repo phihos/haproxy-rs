@@ -686,6 +686,7 @@ fn datagram_buffers() {
 fn checks_after_parsing() {
     let mut global = ok("tune.bufsize 512\ntune.bufsize.large 100");
     let (mut diag, _, err) = Diagnostics::captured();
+    global.check_buffers(&mut diag);
     assert_eq!(global.check_validity(&mut diag), ErrorCode::empty());
     assert_eq!(
         (global.tune.bufsize_large, global.tune.bufsize_small),
@@ -694,10 +695,9 @@ fn checks_after_parsing() {
     assert!(err.text().contains("tune.bufsize.large (100) is lower"));
     assert!(err.text().contains("invalid small buffer size 1024"));
 
-    let mut global = ok("nbthread 4\nthread-hard-limit 2\ntune.bufsize 300m");
+    let mut global = ok("tune.bufsize 300m");
     let (mut diag, _, _) = Diagnostics::captured();
     assert!(global.check_validity(&mut diag).contains(ErrorCode::FATAL));
-    assert_eq!(global.threads.count, Some(2));
 }
 
 #[test]

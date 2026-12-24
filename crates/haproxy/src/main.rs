@@ -2,30 +2,34 @@
 
 mod cli;
 mod keywords;
+mod limits;
+mod listeners;
 mod memdebug;
 mod output;
+mod privileges;
 mod process;
+mod startup;
+mod threads;
+mod topology;
 
 use std::ffi::OsString;
 use std::io::{Read, stderr, stdout};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::cond::{self, Facts};
 use hap_config::diag::{Diagnostics, ErrorCode};
 use hap_config::env::Environment;
-use hap_config::global::{Global, ServerVerify, Startup};
+use hap_config::global::{Global, ServerVerify, Startup, Takeover};
 use hap_config::load::{self, ConfigFile};
 use hap_config::parse::Parser;
 use hap_config::read;
 use hap_config::text::os_error;
 
 use cli::{Options, Stop};
-
-/// Most threads of one group unless configured, and most groups.
-const THREADS_PER_GROUP: usize = 16;
-const MAX_GROUPS: usize = 32;
+use topology::Topology;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -125,6 +129,19 @@ fn start(
     if options.switches.ssl_verify_none {
         global.ssl_server_verify = ServerVerify::None;
     }
+    // A `pidfile` line then comes second.
+    global.pid_file = options.pid_file.as_ref().map(|p| p.as_bytes().to_vec());
+    global.insecure_fork = options.insecure_fork;
+    global.set_dumpable = options.dumpable;
+    if let Some(dumpable) = std::env::var_os("HAPROXY_FORCE_DUMPABLE") {
+        global.collect_libs |= dumpable == "libs";
+        global.set_dumpable |= dumpable != "off";
+    }
+    // Debug mode insists on neither.
+    if options.debug {
+        global.set_dumpable = true;
+        global.strict_limits = false;
+    }
 
     diag.prefix = Some("config");
     let files = match load_files(options, diag) {
@@ -156,6 +173,19 @@ fn start(
         diag.quiet = false;
     }
 
+    // The command line's `-D` wins over debug and foreground modes.
+    let daemon = options.daemon || parser.global.daemon;
+    // Before the second reading, whose errors the launcher then reports, and
+    // before any thread exists.
+    let readiness = if daemon && !options.check && !options.master_worker {
+        match process::daemonize(&program(invoked), diag) {
+            Ok(readiness) => Some(readiness),
+            Err(code) => return code,
+        }
+    } else {
+        None
+    };
+
     diag.prefix = Some("config");
     let _ = env.set(b"HAPROXY_LOCALPEER", &parser.global.local_peer, true);
     let _ = env.set(b"HAPROXY_WORKER_ID", worker_id().as_bytes(), true);
@@ -165,7 +195,13 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, &mut parser.global, diag)
+    finish(invoked, options, &mut parser.global, readiness, diag)
+}
+
+/// The name of the program without its directory.
+fn program(invoked: &[u8]) -> String {
+    let name = invoked.rsplit(|&c| c == b'/').next().unwrap_or_default();
+    String::from_utf8_lossy(name).into_owned()
 }
 
 /// `Ok(None)` when no file was given.
@@ -185,15 +221,40 @@ fn load_files(
 }
 
 /// What comes after the configuration has been accepted.
-fn finish(invoked: &[u8], options: &Options, global: &mut Global, diag: &mut Diagnostics) -> u8 {
-    let threads = process::usable_cpus().min(THREADS_PER_GROUP * MAX_GROUPS);
-    let groups = threads.div_ceil(THREADS_PER_GROUP);
-    diag.diag_notice(format!(
-        "Created {threads} threads split into {groups} groups"
-    ));
+fn finish(
+    invoked: &[u8],
+    options: &Options,
+    global: &mut Global,
+    readiness: Option<process::Readiness>,
+    diag: &mut Diagnostics,
+) -> u8 {
+    let bound = process::affinity();
+    let mut topology = Topology::detect(
+        Path::new(topology::SYSFS),
+        process::configured_cpus(),
+        &bound,
+        &global.cpu,
+    );
+    let request = threads::Request::from_global(global);
+    let threads = threads::detect(&request, &mut topology, &bound, diag);
+    // C's `check_config_validity()`, with the threads mapped on the way.
+    global.check_buffers(diag);
+    let Some(layout) = threads.layout(diag) else {
+        return 1;
+    };
+    if global.tune.idle_takeover == Some(Takeover::Full)
+        && global.no_effect.fd_tables_per_thread_group
+        && threads.groups > 1
+    {
+        diag.alert(
+            "tune.fd.tables per-thread-group is incompatible with tune.idle-pool-shared full",
+        );
+        return 1;
+    }
     if global.check_validity(diag).contains(ErrorCode::FATAL) {
         return 1;
     }
+    threads.check_binding(&layout, diag);
 
     if diag.warned() && diag.zero_warning {
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
@@ -219,35 +280,19 @@ fn finish(invoked: &[u8], options: &Options, global: &mut Global, diag: &mut Dia
     if options.dump_config.is_some() {
         return 0;
     }
-
-    let mode = if options.master_worker {
-        Some("master-worker mode (-W, -Ws)")
-    } else if options.daemon || global.daemon {
-        Some("daemon mode (-D)")
-    } else if options
-        .old_socket
-        .as_ref()
-        .is_some_and(|s| s != "/dev/null")
-    {
-        Some("taking over listeners (-x)")
-    } else if !global.stats.sockets.is_empty() {
-        Some("serving a stats socket")
-    } else {
-        None
-    };
-    if let Some(mode) = mode {
-        diag.alert(format!("{mode} is not implemented yet"));
-        return 1;
-    }
-    let message = [
-        b"[",
+    let start = startup::Start {
         invoked,
-        b".main()] No enabled listener found (check for 'bind' directives) ! Exiting.",
-    ]
-    .concat();
-    diag.alert(message);
-    1
+        program: &program(invoked),
+        options,
+        global,
+        threads: threads.count,
+        readiness,
+    };
+    startup::run(start, RUNTIME, diag)
 }
+
+/// What serves once the process has started. There is none yet.
+const RUNTIME: Option<startup::Serve> = None;
 
 /// A UUID of version 7, which orders by the time it was made.
 fn worker_id() -> String {

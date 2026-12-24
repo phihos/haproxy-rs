@@ -39,6 +39,10 @@ pub struct Options {
     pub diag: bool,
     /// `-dW`
     pub zero_warning: bool,
+    /// `-dd`
+    pub dumpable: bool,
+    /// `-dI`
+    pub insecure_fork: bool,
     /// `-dC`
     pub dump_config: Option<Dump>,
     /// `-dK`
@@ -147,7 +151,9 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'F') => options.switches.disabled.push("FAST-FORWARD"),
             (b'd', b'V') => options.switches.ssl_verify_none = true,
             // Settings for mechanisms that do not exist here yet.
-            (b'd', b'I' | b'Z' | b'd' | b'r' | b'T') => {}
+            (b'd', b'Z' | b'r' | b'T') => {}
+            (b'd', b'd') => options.dumpable = true,
+            (b'd', b'I') => options.insecure_fork = true,
             (b'V', _) => options.verbose = true,
             (b'd', b'C') => {
                 let line_numbers = value.split(|&c| c == b',').any(|k| k == b"line");

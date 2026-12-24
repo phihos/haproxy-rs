@@ -23,6 +23,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
             }
             let line = bind::parse_socket(context, statement).map_err(KeywordError::Alert)?;
             context.global.stats.sockets.push(line);
+            context.global.stats.frontend = true;
         }
         b"timeout" => {
             let timeout = time(context, value).map_err(|error| {
@@ -52,6 +53,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                 return Err(alert(&[b"'stats timeout' expects a positive value"]));
             }
             context.global.stats.client_timeout_ms = timeout;
+            context.global.stats.frontend = true;
         }
         b"maxconn" => {
             let maxconn = atol(value) as i32;
@@ -59,6 +61,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                 return Err(alert(&[b"'stats maxconn' expects a positive value"]));
             }
             context.global.stats.max_conn = maxconn;
+            context.global.stats.frontend = true;
         }
         b"calculate-max-counters" => {
             context.global.stats.calculate_max_counters = if value.eq_ignore_ascii_case(b"on") {

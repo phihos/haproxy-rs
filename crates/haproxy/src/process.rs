@@ -1,21 +1,24 @@
-//! What the operating system knows about this process. The only place in the
-//! binary that may need `unsafe`.
+//! What the operating system knows about this process, its limits and its
+//! forks. The only place in the binary that may need `unsafe`.
 
-use std::ffi::{CStr, OsStr};
-use std::io;
+use std::collections::BTreeSet;
+use std::ffi::CStr;
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, ToSocketAddrs};
-use std::os::fd::BorrowedFd;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use hap_config::diag::Diagnostics;
 use hap_config::global::System;
-use hap_config::text::os_error;
-use hap_core::addr::{Address, IpFamily, SocketInfo};
-use nix::errno::Errno;
+use hap_core::addr::{IpFamily, SocketInfo};
 use nix::sched::{CpuSet, sched_getaffinity};
-use nix::sys::socket::{SockType, SockaddrStorage, getsockname, getsockopt, sockopt};
+use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
 use nix::sys::utsname::uname;
-use nix::unistd::{Group, Pid, User};
+use nix::sys::wait::{WaitStatus, waitpid};
+use nix::unistd::{ForkResult, Group, Pid, SysconfVar, User, fork, pipe, setsid, sysconf};
+
+use crate::limits::Descriptors;
 
 /// The system as configuration parsing sees it.
 pub struct Host;
@@ -51,7 +54,7 @@ impl System for Host {
     }
 
     fn socket(&self, fd: i32) -> Result<SocketInfo, String> {
-        inspect(fd).map_err(|error| os_error(&io::Error::from_raw_os_error(error as i32)))
+        hap_net::socket_info(fd)
     }
 
     fn current_dir(&self) -> io::Result<PathBuf> {
@@ -80,35 +83,6 @@ impl System for Host {
     }
 }
 
-/// The address and type of an inherited socket.
-fn inspect(fd: i32) -> Result<SocketInfo, Errno> {
-    let local: SockaddrStorage = getsockname(fd)?;
-    // SAFETY: getsockname() succeeded, so `fd` is an open descriptor, and
-    // nothing closes it while it is borrowed here.
-    let socket = unsafe { BorrowedFd::borrow_raw(fd) };
-    let kind = getsockopt(&socket, sockopt::SockType).ok();
-    let (address, port) = if let Some(v4) = local.as_sockaddr_in() {
-        (Address::V4(v4.ip()), v4.port())
-    } else if let Some(v6) = local.as_sockaddr_in6() {
-        (Address::V6(v6.ip()), v6.port())
-    } else if let Some(unix) = local.as_unix_addr() {
-        let path = unix.path().map(Path::as_os_str).map(OsStr::as_bytes);
-        let address = match unix.as_abstract() {
-            Some(name) => Address::Abns(name.to_vec()),
-            None => Address::Unix(path.unwrap_or_default().to_vec()),
-        };
-        (address, 0)
-    } else {
-        // No protocol serves other families.
-        return Err(Errno::EAFNOSUPPORT);
-    };
-    Ok(SocketInfo {
-        address,
-        port,
-        stream: kind.map(|k| k == SockType::Stream),
-    })
-}
-
 /// The path the executable was started with, as the kernel recorded it.
 pub fn exec_path() -> Option<Vec<u8>> {
     // SAFETY: getauxval() only reads the auxiliary vector.
@@ -133,12 +107,128 @@ pub fn system() -> Option<String> {
     Some(parts.map(|p| p.to_string_lossy()).join(" "))
 }
 
-/// Number of CPUs this process may run on.
-pub fn usable_cpus() -> usize {
+/// The processors this process may run on.
+pub fn affinity() -> BTreeSet<u16> {
     let allowed = sched_getaffinity(Pid::from_raw(0)).map(|set| {
         (0..CpuSet::count())
             .filter(|&i| set.is_set(i).unwrap_or(false))
-            .count()
+            .map(|i| i as u16)
+            .collect()
     });
-    allowed.unwrap_or(1).max(1)
+    allowed.unwrap_or_else(|_| BTreeSet::from([0]))
+}
+
+/// The number of processors the system has.
+pub fn configured_cpus() -> usize {
+    let configured = sysconf(SysconfVar::_NPROCESSORS_CONF).ok().flatten();
+    configured
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(1)
+}
+
+/// The descriptor limits of this process.
+pub struct OpenFiles;
+
+impl Descriptors for OpenFiles {
+    fn get(&self) -> io::Result<(u64, u64)> {
+        Ok(getrlimit(Resource::RLIMIT_NOFILE)?)
+    }
+
+    fn set(&mut self, soft: u64, hard: u64) -> io::Result<()> {
+        Ok(setrlimit(Resource::RLIMIT_NOFILE, soft, hard)?)
+    }
+}
+
+/// The limits start-up computes from: an unlimited hard one counts as the
+/// soft one.
+pub fn descriptor_limits_at_boot() -> (u64, u64) {
+    let (soft, hard) = OpenFiles.get().unwrap_or((0, 0));
+    (soft, if hard == RLIM_INFINITY { soft } else { hard })
+}
+
+/// Limits the data segment to `megabytes` (`-m`).
+pub fn limit_memory(megabytes: i32) -> io::Result<()> {
+    let bytes = i64::from(megabytes) as u64;
+    let bytes = bytes.wrapping_mul(1 << 20);
+    Ok(setrlimit(Resource::RLIMIT_DATA, bytes, bytes)?)
+}
+
+/// `setpriority()` for this process (`tune.renice.runtime`).
+pub fn renice(niceness: i32) -> io::Result<()> {
+    Host.set_niceness(niceness)
+}
+
+/// The pipe on which a daemon tells its launcher that it has started.
+pub struct Readiness(File);
+
+impl Readiness {
+    pub fn ready(mut self) -> io::Result<()> {
+        self.0.write_all(b"READY\n")
+    }
+}
+
+/// The name of a signal as C prints it.
+fn signal_name(signal: i32) -> String {
+    // SAFETY: strsignal() takes any number and returns a NUL-terminated
+    // string that stays valid until the next call on this only thread.
+    let name = unsafe { CStr::from_ptr(libc::strsignal(signal)) };
+    name.to_string_lossy().into_owned()
+}
+
+/// `apply_daemon_mode()`. Returns in the new daemon with its `Readiness`; the
+/// launcher waits and returns its exit code as the error.
+///
+/// Call it while the process has one thread only.
+pub fn daemonize(program: &str, diag: &mut Diagnostics) -> Result<Readiness, u8> {
+    let Ok((read, write)) = pipe() else {
+        diag.alert(format!(
+            "[{program}.main()] Cannot create pipe for getting the status of child process."
+        ));
+        return Err(1);
+    };
+    // Nothing buffered may be written by both processes.
+    let _ = io::stdout().flush();
+    // SAFETY: the process has a single thread, so the child may go on as any
+    // process.
+    match unsafe { fork() } {
+        Err(_) => {
+            diag.alert(format!("[{program}.main()] Cannot fork."));
+            Err(1)
+        }
+        Ok(ForkResult::Child) => {
+            drop(read);
+            let _ = setsid();
+            Ok(Readiness(File::from(write)))
+        }
+        Ok(ForkResult::Parent { child }) => {
+            drop(write);
+            Err(await_daemon(File::from(read), child, program, diag))
+        }
+    }
+}
+
+/// The launcher's exit code: 0 once the daemon is ready, else the daemon's.
+fn await_daemon(mut pipe: File, child: Pid, program: &str, diag: &mut Diagnostics) -> u8 {
+    if !matches!(pipe.read(&mut [0]), Ok(0)) {
+        return 0;
+    }
+    let status = match waitpid(child, None) {
+        Ok(WaitStatus::Exited(_, code)) => code,
+        Ok(WaitStatus::Signaled(_, signal, _)) => 128 + signal as i32,
+        Ok(_) => 255,
+        Err(error) => {
+            let error = hap_config::text::os_error(&error.into());
+            diag.alert(format!("[{program}.main()] waitpid() failed: {error}"));
+            return 1;
+        }
+    };
+    let name = if status >= 128 {
+        signal_name(status - 128)
+    } else {
+        "Exit".into()
+    };
+    diag.alert(format!(
+        "Process {child} exited with code {status} ({name})"
+    ));
+    if status == 143 { 0 } else { status as u8 }
 }

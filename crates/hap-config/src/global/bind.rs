@@ -14,6 +14,8 @@ use crate::text::cat;
 pub struct Stats {
     /// `stats socket` lines, in order.
     pub sockets: Vec<BindLine>,
+    /// A `socket`, `timeout` or `maxconn` line declared the frontend.
+    pub frontend: bool,
     pub client_timeout_ms: u32,
     pub max_conn: i32,
     pub calculate_max_counters: bool,
@@ -23,6 +25,7 @@ impl Default for Stats {
     fn default() -> Self {
         Self {
             sockets: Vec::new(),
+            frontend: false,
             client_timeout_ms: 10_000,
             max_conn: 10,
             calculate_max_counters: true,

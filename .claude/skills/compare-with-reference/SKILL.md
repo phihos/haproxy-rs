@@ -51,3 +51,15 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 
 For parsers, also generate a few thousand random cases from the syntax's special characters and compare those: a script of
 thirty lines around `subprocess.run` of both binaries finds what hand-written cases miss. Run both with the same small `env`.
+
+## Start-up: processors, signals, daemon mode
+
+- `python3 -B .claude/skills/compare-with-reference/scripts/topology.py 0 1500` compares thread and group counts and the
+  CPU warnings over fake `/sys/devices/system` trees (`unshare -m`, needs root), with random thread keywords,
+  `cpu-policy` and `cpu-set`. The reference crashes (status -11) when `cpu-set` leaves no processor. It found mistakes that reading C did
+  not. Trees from any other source can be bound the same way. The reference's `-dc` prints the topology it understood.
+- `scripts/signals.py CONFIG` records the signals sent to `-sf` processes and compares them.
+- `-V` or `-d` with `-m N` prints the computed `maxconn` on stderr; `ulimit -n` with even and odd values shows by one how
+  many descriptors the reference counted.
+- A start which succeeds keeps the reference running: give it `timeout`. Its failures (chroot, uid, gid, bind) are
+  quickest to provoke with `setpriv --reuid=1000 --regid=1000 --clear-groups`.

@@ -439,21 +439,10 @@ impl Default for Global {
 }
 
 impl Global {
-    /// What `check_config_validity()` says and does about the section once
-    /// everything is read. A fatal result ends the start.
-    pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
-        let threads = &mut self.threads;
-        if let (Some(count), Some(limit)) = (threads.count, threads.hard_limit)
-            && count > limit
-        {
-            diag.warning(format!(
-                "nbthread forced to a higher value ({count}) than the configured \
-                 thread-hard-limit ({limit}), enforcing the limit. Please fix either value to \
-                 remove this warning."
-            ));
-            threads.count = Some(limit);
-        }
-
+    /// The first of C's checks after everything is read. The binary maps the
+    /// threads between it and [`Global::check_validity`], and clamps
+    /// `nbthread` when it counts them.
+    pub fn check_buffers(&mut self, diag: &mut Diagnostics) {
         let tune = &mut self.tune;
         let size = tune.bufsize;
         if tune.bufsize_large != 0 && tune.bufsize_large <= size {
@@ -476,7 +465,12 @@ impl Global {
             }
             tune.bufsize_small = 0;
         }
+    }
 
+    /// What `check_config_validity()` says and does about the section once
+    /// everything is read. A fatal result ends the start.
+    pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        let size = self.tune.bufsize;
         // C checks this for every HTTP proxy, and its own HTTP client is one.
         let mut status = ErrorCode::empty();
         for (keyword, value) in [
