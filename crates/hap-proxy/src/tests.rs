@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver as Channel, channel};
 use std::thread;
 use std::time::Duration;
@@ -70,6 +71,10 @@ struct Proxying {
 impl Proxying {
     /// Runs `config`, whose `bind` lines all have one address.
     fn start(config: &str) -> Proxying {
+        Proxying::with(config, 1, 100)
+    }
+
+    fn with(config: &str, threads: usize, max_conn: u32) -> Proxying {
         let mut parser = Parser::new(
             Facts::of_this_build(Default::default()),
             Box::new(TestSystem),
@@ -113,14 +118,16 @@ impl Proxying {
             hostname: b"host".to_vec(),
             threads: Vec::new(),
             sockets,
-            max_conn: 100,
+            max_conn,
             max_fd: None,
             local_time: utc,
             on_thread_start: Arc::new(|_| {}),
             on_threads_started: Box::new(|| {}),
             seed: 1,
         };
-        let threads = [ThreadInfo { index: 0, group: 0 }];
+        let threads: Vec<ThreadInfo> = (0..threads)
+            .map(|index| ThreadInfo { index, group: 0 })
+            .collect();
         let (shared, sockets) = prepare(&mut setup, &threads);
         let running = runtime::start(&shared, &threads, sockets, setup.on_thread_start.clone())
             .expect("threads");
@@ -306,10 +313,91 @@ fn errors_and_timeouts() {
     };
     assert_eq!(status(fe_dead, request), "HTTP/1.1 503 Service Unavailable");
     assert_eq!(status(fe, request), "HTTP/1.1 504 Gateway Time-out");
+    // A server that takes no more of an upload.
+    let mut client = connect(fe);
+    let mut upload = client.try_clone().expect("clone");
+    thread::spawn(move || {
+        let head = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 30000000\r\n\r\n";
+        let _ = upload.write_all(head.as_bytes());
+        let _ = upload.write_all(&vec![b'y'; 30_000_000]);
+    });
+    assert!(read_to(&mut client, "</html>\n").starts_with("HTTP/1.1 502 "));
     assert_eq!(status(fe, "GET / HT"), "HTTP/1.1 408 Request Time-out");
     assert_eq!(
         status(fe, "G(T / HTTP/1.1\r\n\r\n"),
         "HTTP/1.1 400 Bad request"
     );
     drop(proxy);
+}
+
+const GET: &str = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+
+/// Whether nothing at all comes for a while.
+fn silent(client: &mut TcpStream) -> bool {
+    client
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("timeout");
+    let nothing = client.read(&mut [0; 1]).is_err();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    nothing
+}
+
+/// Holds the only place with one connection, then expects a second one to be
+/// served when the first ends, without anything woken before.
+fn one_at_a_time(global_limit: u32, frontend: &str) {
+    let (one, two) = (free_port(), free_port());
+    let proxy = Proxying::with(
+        &format!(
+            "{DEFAULTS}frontend fe\n{frontend}    bind 127.0.0.1:{one}\n    \
+             bind 127.0.0.1:{two}\n    http-request return status 200\n"
+        ),
+        2,
+        global_limit,
+    );
+    // Listeners with nothing to accept take no place.
+    let mut first = connect(two);
+    assert!(exchange(&mut first, GET, "\r\n\r\n").starts_with("HTTP/1.1 200"));
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let shared = proxy.shared.clone();
+    let released = shared.released.notified();
+    tokio::pin!(released);
+    released.as_mut().enable();
+
+    let mut second = connect(one);
+    second.write_all(GET.as_bytes()).expect("send");
+    assert!(silent(&mut second), "served beyond the limit");
+    let woken = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            () = &mut released => true,
+            () = std::future::ready(()) => false,
+        }
+    });
+    assert!(!woken, "waiters woken although no connection ended");
+    assert_eq!(proxy.shared.connections.load(Ordering::Relaxed), 1);
+
+    drop(first);
+    assert!(read_to(&mut second, "\r\n\r\n").starts_with("HTTP/1.1 200"));
+    runtime.block_on(released);
+    drop(second);
+    // Every place is given back, and none twice.
+    let mut third = connect(two);
+    assert!(exchange(&mut third, GET, "\r\n\r\n").starts_with("HTTP/1.1 200"));
+    assert_eq!(proxy.shared.connections.load(Ordering::Relaxed), 1);
+    drop(proxy);
+}
+
+#[test]
+fn a_frontend_limit_holds_across_its_sockets() {
+    one_at_a_time(100, "    maxconn 1\n");
+}
+
+#[test]
+fn the_process_limit_is_reached_and_released() {
+    one_at_a_time(1, "");
 }

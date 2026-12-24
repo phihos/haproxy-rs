@@ -2,6 +2,7 @@
 //! what does is in atomics and short locks.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::time::Instant;
 
@@ -31,8 +32,8 @@ pub struct ThreadInfo {
 /// The changing part of a proxy.
 pub struct ProxyState {
     pub balancer: Balancer,
-    /// Client connections it has now.
-    pub connections: AtomicU32,
+    /// Client connections it has now (`feconn`).
+    pub connections: Arc<AtomicU32>,
     /// Connections it has accepted, as a frontend.
     pub accepted: AtomicU64,
     /// Streams it has taken, as a backend.
@@ -46,8 +47,14 @@ pub struct Shared {
     pub state: watch::Sender<State>,
     /// Told when a connection ends.
     pub released: Notify,
-    /// Connections of the whole process (`actconn`).
-    pub connections: AtomicU32,
+    /// Client connections of all proxies (`actconn`).
+    pub connections: Arc<AtomicU32>,
+    /// Connections of `stats socket` lines.
+    pub cli_connections: Arc<AtomicU32>,
+    /// Every connection, which a soft stop waits for (`jobs`).
+    pub jobs: AtomicU32,
+    /// Held while a connection is counted and accepted.
+    pub accepting: Mutex<()>,
     /// `global.maxconn`
     pub max_connections: u32,
     /// Connections accepted in one go.

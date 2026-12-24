@@ -4,6 +4,7 @@
 //! http_{request,response}_forward_body, http_return_srv_error
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use hap_config::proxy::Mode;
 use hap_config::proxy::http_rules::Reply;
@@ -14,6 +15,7 @@ use hap_net::{ConnectOptions, KeepAlive, Transport};
 use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
+use tokio::time::{Instant, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::{Outcome, Stream, tunnel};
@@ -49,13 +51,29 @@ impl From<SendError> for ResponseError<'_> {
     }
 }
 
+/// What stops the request on its way to the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploadError {
+    Client(RequestError),
+    /// The server took nothing for `timeout server`.
+    ServerStalled,
+}
+
+impl From<RequestError> for UploadError {
+    fn from(error: RequestError) -> Self {
+        UploadError::Client(error)
+    }
+}
+
 /// What both directions tell each other.
 #[derive(Default)]
 struct Progress {
     request_done: Cell<bool>,
     response_done: Cell<bool>,
-    /// The final response head has gone to the client.
+    /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
+    /// When the client last took something.
+    client_took: Cell<Option<Instant>>,
     changed: Notify,
 }
 
@@ -227,6 +245,7 @@ async fn forward<C: Client>(
     let progress = Progress::default();
     let frontend = &shared.proxies[stream.session.frontend];
     let client_timeout = millis(frontend.timeouts.client);
+    let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
     let (mut client_request, mut client_response) = client.split();
     let (request_result, response_result) = {
         let request = send_request(
@@ -235,7 +254,7 @@ async fn forward<C: Client>(
             (&mut back.writer, &mut request_writer, back.exchange.clone()),
             head,
             &progress,
-            client_timeout,
+            (client_timeout, server_timeout),
         );
         let response = receive_response(
             &shared,
@@ -276,16 +295,48 @@ async fn forward<C: Client>(
     }
     drop((client_request, client_response));
     match (response_result, request_result) {
-        (Some(Ok(())), _) => {
+        (Some(Ok(())), upload) => {
             let _ = back.writer.shutdown().await;
-            if progress.request_done.get() && client.keeps_alive() {
+            // What the server will not take, or the client is late with, is
+            // still read off the connection.
+            let unread = matches!(
+                upload,
+                Some(Err(
+                    UploadError::ServerStalled | UploadError::Client(RequestError::TimedOut)
+                ))
+            );
+            if unread {
+                let (mut request, _) = client.split();
+                drain_request(&mut request, &shared, client_timeout).await;
+            }
+            let complete = client.split().0.complete();
+            // A client that was late is not waited for again.
+            let late = matches!(
+                upload,
+                Some(Err(UploadError::Client(RequestError::TimedOut)))
+            );
+            if complete && !late && client.keeps_alive() {
                 Outcome::KeepAlive
             } else {
                 Outcome::Close
             }
         }
         (Some(Err(error)), _) => response_failed(stream, client, &progress, error).await,
-        (None, Some(Err(error))) => request_failed(stream, client, &progress, error).await,
+        (None, Some(Err(UploadError::Client(error)))) => {
+            request_failed(stream, client, &progress, error).await
+        }
+        (None, Some(Err(UploadError::ServerStalled))) => {
+            stream.end(if progress.head_sent.get() {
+                b"sD"
+            } else {
+                b"sH"
+            });
+            if progress.head_sent.get() {
+                Outcome::Close
+            } else {
+                answer(stream, client, Local::Error(502)).await
+            }
+        }
         (None, _) => Outcome::Close,
     }
 }
@@ -345,8 +396,13 @@ async fn request_failed<C: Client>(
     stream.status = status;
     let (_, message) = build_message(stream, &Local::Error(status));
     if let Some(mut message) = message {
+        let timeout = millis(
+            stream.shared.proxies[stream.session.frontend]
+                .timeouts
+                .client,
+        );
         let (_, mut response) = client.split();
-        let _ = response.send(&mut message, 0, None).await;
+        let _ = response.send(&mut message, 0, timeout).await;
     }
     Outcome::Close
 }
@@ -358,15 +414,15 @@ async fn send_request(
     (server, writer, mut exchange): (&mut WriteHalf<Transport>, &mut Writer, Exchange),
     head: Vec<u8>,
     progress: &Progress,
-    client_timeout: Option<std::time::Duration>,
-) -> Result<(), RequestError> {
-    // A server that stops reading may still answer.
-    let mut server_reads = write_all(server, &head, None).await.is_ok();
+    (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
+) -> Result<(), UploadError> {
+    let mut server_reads = true;
+    forward_to(server, &head, server_timeout, &mut server_reads).await?;
     drop(head);
     let mut message = Message::new(shared.message_capacity());
     let mut out = Vec::new();
     while !client.complete() {
-        client.receive(&mut message, client_timeout).await?;
+        receive(client, &mut message, client_timeout, progress).await?;
         out.clear();
         let more = client.announced();
         writer
@@ -378,9 +434,7 @@ async fn send_request(
                 &mut out,
             )
             .map_err(|_| RequestError::Invalid(500))?;
-        if server_reads && !out.is_empty() {
-            server_reads = write_all(server, &out, None).await.is_ok();
-        }
+        forward_to(server, &out, server_timeout, &mut server_reads).await?;
     }
     progress.request_done.set(true);
     progress.changed.notify_one();
@@ -389,7 +443,55 @@ async fn send_request(
     }
     // abortonclose, which HTTP has unless told otherwise
     client.gone().await;
-    Err(RequestError::Closed)
+    Err(RequestError::Closed.into())
+}
+
+/// Writes to the server within `timeout server`. One that stops reading may
+/// still answer, so after an error nothing more is written.
+async fn forward_to(
+    server: &mut WriteHalf<Transport>,
+    data: &[u8],
+    timeout: Option<Duration>,
+    reads: &mut bool,
+) -> Result<(), UploadError> {
+    if !*reads || data.is_empty() {
+        return Ok(());
+    }
+    match write_all(server, data, timeout).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            Err(UploadError::ServerStalled)
+        }
+        Err(_) => {
+            *reads = false;
+            Ok(())
+        }
+    }
+}
+
+/// [`Request::receive`] with `timeout client`, which what the client takes of
+/// the response renews too.
+async fn receive(
+    client: &mut impl Request,
+    message: &mut Message,
+    limit: Option<Duration>,
+    progress: &Progress,
+) -> Result<(), RequestError> {
+    let Some(limit) = limit else {
+        return client.receive(message, None).await;
+    };
+    let mut since = Instant::now();
+    let received = client.receive(message, None);
+    tokio::pin!(received);
+    loop {
+        tokio::select! {
+            result = &mut received => return result,
+            () = sleep_until(since + limit) => match progress.client_took.get() {
+                Some(took) if took > since => since = took,
+                _ => return Err(RequestError::TimedOut),
+            },
+        }
+    }
 }
 
 async fn receive_response<'r>(
@@ -437,6 +539,7 @@ async fn receive_response<'r>(
                     }
                 }
                 client.send(&mut interim, 0, client_timeout).await?;
+                progress.client_took.set(Some(Instant::now()));
                 continue;
             }
             if status == 101 && !flags.has(LineFlags::CONN_UPG) {
@@ -449,10 +552,11 @@ async fn receive_response<'r>(
         }
         if head_done {
             let more = announced(parser);
+            progress.head_sent.set(true);
             client
                 .send(&mut stream.response, more, client_timeout)
                 .await?;
-            progress.head_sent.set(true);
+            progress.client_took.set(Some(Instant::now()));
             if client.complete() {
                 return Ok(());
             }

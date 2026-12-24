@@ -117,7 +117,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .iter()
         .map(|proxy| ProxyState {
             balancer: Balancer::new(proxy, groups),
-            connections: AtomicU32::new(0),
+            connections: Arc::new(AtomicU32::new(0)),
             accepted: AtomicU64::new(0),
             streams: AtomicU64::new(0),
         })
@@ -149,7 +149,10 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         states,
         state: watch::Sender::new(State::Running),
         released: Notify::new(),
-        connections: AtomicU32::new(0),
+        connections: Arc::new(AtomicU32::new(0)),
+        cli_connections: Arc::new(AtomicU32::new(0)),
+        jobs: AtomicU32::new(0),
+        accepting: Mutex::new(()),
         max_connections: setup.max_conn,
         max_accept,
         max_fd: setup.max_fd,
@@ -174,8 +177,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
         .map(|(owner, receiver)| {
             let limit = match owner {
                 Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds[bind].max_conn,
-                // The CLI's `maxconn`.
-                Owner::Cli { .. } => shared.global.stats.max_conn.max(0) as u32,
+                Owner::Cli { bind } => shared.global.stats.sockets[bind].max_conn,
             };
             (Socket::new(owner, limit), receiver)
         })

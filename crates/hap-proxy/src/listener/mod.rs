@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hap_net::{AcceptAction, AcceptOptions, ClientOptions, Listener, Receiver};
+use hap_net::{
+    AcceptAction, AcceptError, AcceptOptions, Accepted, ClientOptions, Listener, Pending, Receiver,
+};
 use hap_sample::vars::Vars;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
@@ -15,64 +17,110 @@ use crate::runtime::{Shared, State, ThreadInfo};
 use crate::session::{self, Session};
 use crate::{Owner, cli};
 
-/// A count with a limit, 0 being none.
-fn take(count: &AtomicU32, limit: u32) -> bool {
-    count
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (limit == 0 || n < limit).then(|| n + 1)
-        })
-        .is_ok()
+/// One connection in a count with a limit, 0 being none. It gives back what it
+/// took when it goes, and nothing else.
+struct Count(Arc<AtomicU32>);
+
+impl Count {
+    fn take(count: &Arc<AtomicU32>, limit: u32) -> Option<Count> {
+        count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (limit == 0 || n < limit).then(|| n + 1)
+            })
+            .ok()
+            .map(|_| Count(count.clone()))
+    }
 }
 
-/// What a connection holds while it lasts.
-struct Slot {
-    shared: Arc<Shared>,
-    listener: Arc<AtomicU32>,
-    frontend: Option<usize>,
+impl Drop for Count {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
-impl Slot {
-    fn new(shared: &Arc<Shared>, socket: &Socket) -> Option<Slot> {
-        if !take(&socket.connections, socket.max_connections) {
-            return None;
-        }
-        let mut slot = Slot {
-            shared: shared.clone(),
-            listener: socket.connections.clone(),
-            frontend: None,
-        };
-        match socket.owner {
+/// The counts one connection is in: its `bind` line's, its frontend's and, for
+/// those of proxies, the process's (`actconn`).
+struct Counts {
+    _listener: Count,
+    _frontend: Count,
+    _process: Option<Count>,
+}
+
+impl Counts {
+    /// All of them, or none if one limit is reached.
+    fn take(shared: &Shared, socket: &Socket) -> Option<Counts> {
+        let listener = Count::take(&socket.connections, socket.max_connections)?;
+        let (frontend, process) = match socket.owner {
             Owner::Frontend { proxy, .. } => {
                 let limit = shared.frontend_limit(proxy);
-                if !take(&shared.states[proxy].connections, limit) {
-                    shared.released.notify_waiters();
-                    return None;
-                }
-                slot.frontend = Some(proxy);
-                if !take(&shared.connections, shared.max_connections) {
-                    return None;
-                }
+                let frontend = Count::take(&shared.states[proxy].connections, limit)?;
+                let process = Count::take(&shared.connections, shared.max_connections)?;
+                (frontend, Some(process))
             }
-            // Stats sockets have their own limit.
+            // `stats socket` is not held to `global.maxconn`, and has the
+            // limit of the CLI's frontend.
             Owner::Cli { .. } => {
-                shared.connections.fetch_add(1, Ordering::AcqRel);
-                slot.frontend = None;
+                let limit = shared.global.stats.max_conn.max(0) as u32;
+                (Count::take(&shared.cli_connections, limit)?, None)
             }
-        }
-        Some(slot)
+        };
+        Some(Counts {
+            _listener: listener,
+            _frontend: frontend,
+            _process: process,
+        })
     }
+}
+
+/// What an accepted connection holds while it lasts. Its end, and nothing
+/// else, wakes the listeners that wait at a limit.
+struct Slot {
+    shared: Arc<Shared>,
+    counts: Option<Counts>,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.listener.fetch_sub(1, Ordering::AcqRel);
-        if let Some(proxy) = self.frontend {
-            self.shared.states[proxy]
-                .connections
-                .fetch_sub(1, Ordering::AcqRel);
-        }
-        self.shared.connections.fetch_sub(1, Ordering::AcqRel);
+        self.counts = None;
+        self.shared.jobs.fetch_sub(1, Ordering::AcqRel);
         self.shared.released.notify_waiters();
+    }
+}
+
+/// What accepting came to.
+enum Taken {
+    Connection(Accepted, Slot),
+    /// A limit is reached: the connection waits in the backlog.
+    Full,
+    /// Another thread took it.
+    Nothing,
+    Failed(AcceptError),
+}
+
+/// Counts the pending connection and accepts it, if the limits allow. The lock
+/// keeps other threads from seeing counts taken for a connection that another
+/// one gets.
+fn accept(
+    shared: &Arc<Shared>,
+    socket: &Socket,
+    pending: Pending<'_>,
+    options: &AcceptOptions,
+) -> Taken {
+    let _one_at_a_time = shared.accepting.lock();
+    let Some(counts) = Counts::take(shared, socket) else {
+        return Taken::Full;
+    };
+    match pending.accept(options) {
+        Some(Ok(accepted)) => {
+            shared.jobs.fetch_add(1, Ordering::AcqRel);
+            let slot = Slot {
+                shared: shared.clone(),
+                counts: Some(counts),
+            };
+            Taken::Connection(accepted, slot)
+        }
+        Some(Err(error)) => Taken::Failed(error),
+        None => Taken::Nothing,
     }
 }
 
@@ -123,25 +171,29 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
             }
             State::Running => {}
         }
+        let pending = tokio::select! {
+            pending = listener.pending() => pending,
+            _ = state.changed() => continue,
+        };
+        let Ok(pending) = pending else {
+            // The runtime is going away.
+            return;
+        };
         // Registered before looking, so that no release is missed.
         let released = shared.released.notified();
         tokio::pin!(released);
         released.as_mut().enable();
-        let Some(slot) = Slot::new(&shared, &socket) else {
-            tokio::select! {
-                () = released => {}
-                _ = state.changed() => {}
+        let (mut accepted, slot) = match accept(&shared, &socket, pending, &options) {
+            Taken::Connection(accepted, slot) => (accepted, slot),
+            Taken::Nothing => continue,
+            Taken::Full => {
+                tokio::select! {
+                    () = released => {}
+                    _ = state.changed() => {}
+                }
+                continue;
             }
-            continue;
-        };
-        let accepted = tokio::select! {
-            accepted = listener.accept(&options) => accepted,
-            _ = state.changed() => continue,
-        };
-        let mut accepted = match accepted {
-            Ok(accepted) => accepted,
-            Err(error) => {
-                drop(slot);
+            Taken::Failed(error) => {
                 match error.action() {
                     AcceptAction::Retry => {}
                     AcceptAction::Yield => yield_now().await,

@@ -140,11 +140,7 @@ fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Rece
             let released = shared.released.notified();
             tokio::pin!(released);
             released.as_mut().enable();
-            if shared
-                .connections
-                .load(std::sync::atomic::Ordering::Acquire)
-                == 0
-            {
+            if shared.jobs.load(std::sync::atomic::Ordering::Acquire) == 0 {
                 return;
             }
             released.await;

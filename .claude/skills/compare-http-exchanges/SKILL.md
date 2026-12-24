@@ -10,7 +10,11 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
     .claude/skills/compare-http-exchanges/scripts/cases_h1.py          # all cases
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
 python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 60 1   # server order
+python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
+python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 ```
+
+Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
 Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` describes it): rules go in `config`, which is
 appended to a `listen` section, and may open further sections. About 50 cases take a minute.
@@ -29,4 +33,8 @@ appended to a `listen` section, and may open further sections. About 50 cases ta
 - A chunk is written with the size the sender announced, even when its data arrives in pieces.
 - A refused server is retried after `min(1s, timeout connect)`; a timed out one at once.
 - `-c` fails when the default error messages do not fit (`tune.bufsize`, `tune.http.maxhdr`).
+- A server that takes nothing for `timeout server` gets the client 502 (not 504), during the upload; once the response
+  is complete the rest of the request is read and dropped, and mid-response the connection is closed at once.
+- What the client takes of a response renews `timeout client` for the rest of its request.
+- `stats socket` connections are not in `global.maxconn`; a soft stop still waits for them.
 - Start and stop by signal: a shell's background job ignores `SIGINT`; kill what a script leaves with `pgrep -f`.

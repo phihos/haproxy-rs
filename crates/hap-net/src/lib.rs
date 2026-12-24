@@ -14,7 +14,7 @@ mod sockpair;
 mod sys;
 mod transport;
 
-pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener};
+pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener, Pending};
 pub use code::ErrorCode;
 pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, KeepAlive, PortRange, Priority,

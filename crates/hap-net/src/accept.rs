@@ -6,7 +6,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use hap_core::addr::Address;
 use socket2::Socket;
 use tokio::io::Interest;
-use tokio::io::unix::AsyncFd;
+use tokio::io::unix::{AsyncFd, AsyncFdReadyGuard};
 
 use crate::listen::Receiver;
 use crate::sockaddr::{Peer, from_sockaddr};
@@ -74,6 +74,10 @@ impl AcceptError {
         }
     }
 
+    fn io(error: io::Error) -> Self {
+        Self::from_errno(errno(&error))
+    }
+
     pub fn action(self) -> AcceptAction {
         match self {
             Self::Interrupted => AcceptAction::Retry,
@@ -117,6 +121,27 @@ enum Kind {
     Sockpair,
 }
 
+/// A connection that waits to be accepted. Dropping it leaves it waiting.
+pub struct Pending<'a> {
+    listener: &'a Listener,
+    guard: AsyncFdReadyGuard<'a, Socket>,
+}
+
+impl Pending<'_> {
+    /// Takes the connection, without blocking. `None` if another one has.
+    pub fn accept(mut self, options: &AcceptOptions) -> Option<Result<Accepted, AcceptError>> {
+        let listener = self.listener;
+        match self
+            .guard
+            .try_io(|io| listener.accept_now(io.get_ref(), options))
+        {
+            Ok(Ok(accepted)) => Some(listener.finish(accepted, options)),
+            Ok(Err(error)) => Some(Err(AcceptError::io(error))),
+            Err(_would_block) => None,
+        }
+    }
+}
+
 /// A listening socket registered with the thread's runtime.
 #[derive(Debug)]
 pub struct Listener {
@@ -144,14 +169,29 @@ impl Listener {
 
     /// Waits for the next connection.
     pub async fn accept(&self, options: &AcceptOptions) -> Result<Accepted, AcceptError> {
-        let failed = |e: io::Error| AcceptError::from_errno(errno(&e));
-        let (socket, peer) = self
-            .io
-            .async_io(Interest::READABLE, |socket| {
-                self.accept_now(socket, options)
-            })
-            .await
-            .map_err(failed)?;
+        loop {
+            let pending = self.pending().await.map_err(AcceptError::io)?;
+            if let Some(accepted) = pending.accept(options) {
+                return accepted;
+            }
+        }
+    }
+
+    /// Waits until a connection is there to be accepted, without taking it.
+    pub async fn pending(&self) -> io::Result<Pending<'_>> {
+        let guard = self.io.readable().await?;
+        Ok(Pending {
+            listener: self,
+            guard,
+        })
+    }
+
+    fn finish(
+        &self,
+        accepted: (Option<Socket>, Peer),
+        options: &AcceptOptions,
+    ) -> Result<Accepted, AcceptError> {
+        let (socket, peer) = accepted;
         let Some(socket) = socket else {
             return Err(AcceptError::Closed);
         };
@@ -164,7 +204,7 @@ impl Listener {
             }
         }
         Ok(Accepted {
-            transport: Transport::new(socket, self.kind == Kind::Inet).map_err(failed)?,
+            transport: Transport::new(socket, self.kind == Kind::Inet).map_err(AcceptError::io)?,
             peer,
         })
     }

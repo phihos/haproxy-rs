@@ -149,7 +149,6 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
             }
         };
         front.set_stopping(shared.stopping());
-        front.set_stopping(shared.stopping());
         if let Some(line) = message.request_line() {
             front
                 .exchange
