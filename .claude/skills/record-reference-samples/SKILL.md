@@ -18,7 +18,7 @@ Without options `record.py` rewrites the committed records next to it. For a new
 - Values: `http-request return status 200 hdr r0 "%[e0]" hdr r1 "%[e1]" ...`, then one request. A line holds
   64 words, so about 20 per rule. An empty value may leave the header out. End chains with `,hex`.
 - ACL results: declare `acl x0 ...` and return `"%[acl(x0)]"`.
-- Response fetches need a server behind the proxy; the recorder only covers requests.
+- Bodies, response fetches and TCP payloads are `exchange.py`, below.
 - Fetches that depend on the request target get one request each (`TARGETS`); the proxy normalizes
   absolute targets first (default or empty port, missing path), so replay through the H1 parser.
 - Regexes work on bytes: include non-ASCII values and patterns.
@@ -36,6 +36,24 @@ because `http-request return hdr` forces the HTTP encoding, which silently disab
 - At log time of a returned response: `%ts` is `LR`, `%OG` `txn_close`, `%rt` counts all requests from 0,
   timers are 0 or -1. Leave out what varies (client port, pid, dates, non-negative timers).
 - A renderer test needs no stream: implement `LogContext` on a struct (tests/reference.rs).
+
+## Bodies, responses and TCP payloads (`data/exchange.py`, `tests/exchange.rs`)
+
+```sh
+python3 -I crates/hap-sample/tests/data/exchange.py && cargo test -p hap-sample --test exchange
+```
+
+`record.py` sends one request without a body and has no server. `exchange.py` adds a request body, a server whose
+response it chooses, and TCP frontends that are sent raw bytes (a real ClientHello comes from `ssl.MemoryBIO`).
+Add a message or a case to its lists; a new `Context` method needs its stand-in in `tests/exchange.rs`.
+
+- Request values: `set-var-fmt(txn.rN)` while the request is there, shown by `http-response set-header`.
+- `res.hdrs` shows what earlier `set-header` rules added: make it the first case.
+- The proxy removes `Connection: close` from both messages before rules see them.
+- TCP values: `tcp-request content set-var-fmt(sess.rN) ... if WAIT_END`, then `log-format` with `,hex`, on a
+  `log stdout len 65535` line; the default length cuts silently.
+- Default ACLs (`WAIT_END`, `RDP_COOKIE`, ...) are not words of an `acl` line: ask `%[acl(WAIT_END)]`.
+- `url32` hashes the query, `base32` does not. `worker_id` is random in every process.
 
 ## Before believing a difference
 
