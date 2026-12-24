@@ -1,11 +1,12 @@
 //! Queues of a running proxy: a stream which waits is served once, gives up
 //! once or is refused, and no slot is lost.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,22 +16,21 @@ use crate::tests::{Proxying, command, free_port};
 /// ones it has.
 struct Held {
     port: u16,
-    seen: Receiver<u32>,
-    release: Sender<()>,
+    seen: Receiver<(u32, Sender<()>)>,
+    /// Those which have been taken from `seen` and are not answered.
+    pending: RefCell<VecDeque<Sender<()>>>,
 }
 
 fn held_server() -> Held {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();
     let (tell, seen) = channel();
-    let (release, gate) = channel::<()>();
-    let gate = Arc::new(Mutex::new(gate));
     thread::spawn(move || {
         for connection in listener.incoming() {
             let Ok(mut connection) = connection else {
                 return;
             };
-            let (tell, gate) = (tell.clone(), gate.clone());
+            let tell = tell.clone();
             thread::spawn(move || {
                 let mut request = Vec::new();
                 let mut buffer = [0; 4096];
@@ -48,8 +48,11 @@ fn held_server() -> Held {
                         .and_then(|word| word.parse().ok())
                         .unwrap_or(0);
                     request.clear();
-                    let _ = tell.send(number);
-                    if gate.lock().expect("gate").recv().is_err() {
+                    // Each request has a gate of its own: one of a client
+                    // which has gone may arrive after the next.
+                    let (release, gate) = channel::<()>();
+                    let _ = tell.send((number, release));
+                    if gate.recv().is_err() {
                         return;
                     }
                     let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -63,19 +66,25 @@ fn held_server() -> Held {
     Held {
         port,
         seen,
-        release,
+        pending: RefCell::default(),
     }
 }
 
 impl Held {
     fn next(&self) -> u32 {
-        self.seen
+        let (number, release) = self
+            .seen
             .recv_timeout(Duration::from_secs(5))
-            .expect("a request")
+            .expect("a request");
+        self.pending.borrow_mut().push_back(release);
+        number
     }
 
+    /// Answers the oldest request which [`Held::next`] has given.
     fn answer(&self) {
-        self.release.send(()).expect("server");
+        let oldest = self.pending.borrow_mut().pop_front();
+        // Its connection may be gone.
+        let _ = oldest.expect("a request to answer").send(());
     }
 }
 
