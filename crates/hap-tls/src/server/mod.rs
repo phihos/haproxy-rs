@@ -15,11 +15,14 @@ mod select;
 mod tests;
 pub(crate) mod verify;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rustls::server::{ClientHello, ResolvesServerCert, ServerConfig, VerifierBuilderError};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
-use rustls::{CipherSuite, DistinguishedName, SignatureAlgorithm, SignatureScheme};
+use rustls::{
+    CipherSuite, CipherSuiteCommon, DistinguishedName, SignatureAlgorithm, SignatureScheme,
+    SupportedCipherSuite, Tls12CipherSuite,
+};
 
 use crate::algorithms::{self, support};
 use crate::store::{CaFile, CertificateData, SniNames};
@@ -234,6 +237,39 @@ fn provider() -> rustls::crypto::CryptoProvider {
     rustls_graviola::default_provider()
 }
 
+/// OpenSSL takes a certificate with an Ed25519 key under the suites with
+/// ECDSA of TLS 1.2 too, which those of rustls-graviola do not list.
+pub(crate) fn with_eddsa(suite: SupportedCipherSuite) -> SupportedCipherSuite {
+    static MADE: Mutex<Vec<&'static Tls12CipherSuite>> = Mutex::new(Vec::new());
+    let SupportedCipherSuite::Tls12(known) = suite else {
+        return suite;
+    };
+    if !known.sign.contains(&SignatureScheme::ECDSA_NISTP256_SHA256) {
+        return suite;
+    }
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = made.iter().find(|s| s.common.suite == known.common.suite);
+    if let Some(found) = found {
+        return SupportedCipherSuite::Tls12(found);
+    }
+    // One of each suite for as long as the process runs.
+    let mut sign = known.sign.to_vec();
+    sign.push(SignatureScheme::ED25519);
+    let new: &'static Tls12CipherSuite = Box::leak(Box::new(Tls12CipherSuite {
+        common: CipherSuiteCommon {
+            suite: known.common.suite,
+            hash_provider: known.common.hash_provider,
+            confidentiality_limit: known.common.confidentiality_limit,
+        },
+        prf_provider: known.prf_provider,
+        kx: known.kx,
+        sign: sign.leak(),
+        aead_alg: known.aead_alg,
+    }));
+    made.push(new);
+    SupportedCipherSuite::Tls12(new)
+}
+
 fn ids(list: &[u16]) -> Vec<CipherSuite> {
     list.iter().map(|&id| CipherSuite::from(id)).collect()
 }
@@ -331,6 +367,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
                 .iter()
                 .find(|s| s.suite() == id)
                 .copied()
+                .map(with_eddsa)
         })
         .collect();
     let mut rest = selected.ids.as_slice();

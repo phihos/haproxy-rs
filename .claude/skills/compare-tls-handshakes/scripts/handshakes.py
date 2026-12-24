@@ -29,6 +29,7 @@ FRONTENDS = {
              "ciphersuites TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256 curves P-384:P-256 "
              "sigalgs rsa_pss_rsae_sha384:RSA+SHA256",
     "prefer": "crt {d}/default.pem prefer-client-ciphers",
+    "eddsa": "crt {d}/ed.pem",
     "notickets": "crt {d}/default.pem no-tls-tickets",
     "required": "crt {d}/default.pem ca-file {d}/ca.crt verify required",
     "optional": "crt {d}/default.pem ca-file {d}/ca.crt verify optional",
@@ -84,6 +85,8 @@ def cases():
         add("cert12-%s-none" % front, front, "-tls1_2")
         add("cert12-%s-client" % front, front, "-tls1_2 -cert {d}/client.crt -key {d}/client.key")
         add("cert-names-%s" % front, front, "-cert {d}/client.crt -key {d}/client.key")
+    for args in ["-tls1_2", "-tls1_3", "-tls1_2 -sigalgs rsa_pss_rsae_sha256"]:
+        add("eddsa-" + args, "eddsa", args)
     add("edclient", "sni", "-servername ed.example.com -cert {d}/client.crt -key {d}/client.key")
     add("ednocert", "sni", "-servername ed.example.com")
     for front in ["plain", "notickets", "optional", "ignall", "v12"]:

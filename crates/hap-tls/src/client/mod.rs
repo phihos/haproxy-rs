@@ -14,12 +14,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rustls::client::{ClientConfig, ResolvesClientCert, Resumption, Tls12Resumption};
 use rustls::pki_types::{DnsName, ServerName};
 use rustls::sign::CertifiedKey;
-use rustls::{
-    CertificateError, CipherSuiteCommon, SignatureScheme, SupportedCipherSuite, Tls12CipherSuite,
-};
+use rustls::{CertificateError, SignatureScheme};
 
 use crate::algorithms::{self, support};
-use crate::server::{BuildError, ContextSpec, certified, chain, trust};
+use crate::server::{BuildError, ContextSpec, certified, chain, trust, with_eddsa};
 use crate::store::{CaFile, CertificateData};
 
 /// The suites of OpenSSL without `ciphersuites`.
@@ -124,39 +122,6 @@ impl Connect {
     pub fn failed(&self) {
         self.made.sessions.forget();
     }
-}
-
-/// OpenSSL takes a certificate with an Ed25519 key under the suites with
-/// ECDSA of TLS 1.2 too, which those of rustls-graviola do not list.
-fn with_eddsa(suite: SupportedCipherSuite) -> SupportedCipherSuite {
-    static MADE: Mutex<Vec<&'static Tls12CipherSuite>> = Mutex::new(Vec::new());
-    let SupportedCipherSuite::Tls12(known) = suite else {
-        return suite;
-    };
-    if !known.sign.contains(&SignatureScheme::ECDSA_NISTP256_SHA256) {
-        return suite;
-    }
-    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
-    let found = made.iter().find(|s| s.common.suite == known.common.suite);
-    if let Some(found) = found {
-        return SupportedCipherSuite::Tls12(found);
-    }
-    // One of each suite for as long as the process runs.
-    let mut sign = known.sign.to_vec();
-    sign.push(SignatureScheme::ED25519);
-    let new: &'static Tls12CipherSuite = Box::leak(Box::new(Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: known.common.suite,
-            hash_provider: known.common.hash_provider,
-            confidentiality_limit: known.common.confidentiality_limit,
-        },
-        prf_provider: known.prf_provider,
-        kx: known.kx,
-        sign: sign.leak(),
-        aead_alg: known.aead_alg,
-    }));
-    made.push(new);
-    SupportedCipherSuite::Tls12(new)
 }
 
 /// `@SECLEVEL=n` among the ciphers sets the level of the context, which the
