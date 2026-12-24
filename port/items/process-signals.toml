@@ -1,0 +1,17 @@
+title = "Signals, pausing listeners, debug output and the end of the process"
+status = "ready"
+priority = 13
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-net/src/listen.rs"]
+subsystems = []
+upstream = ["src/haproxy.c: sig_soft_stop(), sig_pause(), sig_listen(), sig_dump_state(), deinit", "src/proxy.c: soft_stop(), do_soft_stop_now(), hard_stop(), pause_proxy()", "src/listener.c: suspend_listener(), resume_listener(), the choice of the thread in listener_accept()", "src/stream.c, src/http_ana.c: http_debug_*() of -d"]
+vtc = []
+details = """
+What runtime-http1 left out:
+- SIGTTOU must pause the sockets themselves, so that clients are refused and another process can take the port (`noreuseport`, -sf); SIGTTIN resumes them, with C's messages and failures.
+- SIGHUP dumps the servers and proxies, SIGQUIT the pools and state, with C's texts.
+- `-d` prints request and response lines per stream.
+- The hard stop: its warning about tasks that resist, and its timing (`hard-stop-after 500ms`: 0.5 s here, 1.5 s in C); `grace` and `close-spread-time` during a soft stop.
+- Spreading connections over the threads of a bind line as C does (tune.listener.multi-queue), where it shows: the thread fetches and `shards`.
+Proof: signals.py and topology.py of compare-with-reference over start, pause, resume, take-over and stop, with idle and busy connections.
+"""
