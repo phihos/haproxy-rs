@@ -1,0 +1,18 @@
+title = "Configuration: remaining options of bind lines"
+status = "ready"
+priority = 11
+depends_on = ["proxy-sections"]
+touches = ["crates/hap-config/src/bind.rs"]
+subsystems = []
+upstream = ["src/listener.c: bind_kws", "src/cfgparse-ssl.c: bind keywords", "src/cfgparse-tcp.c", "src/cfgparse-unix.c", "src/thread.c: parse_thread_set()"]
+vtc = []
+strict = ["kw:listen.bind_127.0.0.1_20002_thread.", "kw:listen.bind_127.0.0.1_20002_shards.", "kw:listen.bind_127.0.0.1_20002_nice."]
+details = """
+thread, shards, proto, process, nice, cc, label, guid-prefix, idle-ping, nbconn, namespace, tcp-md5sig, tcp-ss and the SSL and QUIC options, with the checks of the thread sets against the
+groups. QUIC and reverse HTTP addresses must then parse as in C and go on the list of unserved settings instead of being refused.
+A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
+The first of the config-* items to need it creates the list; it is small, so take it from main if another one has landed it.
+Shared places are one line in FAMILIES of proxy/keywords.rs, fields and inherit() in proxy/mod.rs, checks in proxy/validate.rs. Keep changes there small.
+Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
+port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+"""

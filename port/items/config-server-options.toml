@@ -1,0 +1,19 @@
+title = "Configuration: all options of server, default-server and server-template lines"
+status = "ready"
+priority = 7
+depends_on = ["proxy-sections"]
+touches = ["crates/hap-config/src/proxy/server.rs", "crates/hap-config/src/proxy/server/"]
+subsystems = []
+upstream = ["src/server.c: srv_kws and their parsers, _srv_parse_init(), _srv_parse_tmpl_init(), srv_finalize()", "src/check.c: srv_check_kws", "src/cfgparse-ssl.c: ssl server keywords", "src/cfgparse-tcp.c: server keywords"]
+vtc = []
+strict = ["kw:listen.server_s_127.0.0.1_20003_maxconn.", "kw:listen.server_s_127.0.0.1_20003_check.", "kw:listen.server_s_127.0.0.1_20003_inter."]
+details = """
+Every option, with its argument checks, order, defaults and conflicts, `no-` forms, inheritance from default-server, server-template with its ranges and names, and what
+check_config_validity() says about servers. SSL options parse as in a build with OpenSSL; files are opened and checked where C does so with -c, which needs hap-tls: leave
+the loading of certificates to tls-core and name it. The feature OPENSSL stays off until TLS works, so mind what `.if feature(OPENSSL)` hides.
+A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
+The first of the config-* items to need it creates the list; it is small, so take it from main if another one has landed it.
+Shared places are one line in FAMILIES of proxy/keywords.rs, fields and inherit() in proxy/mod.rs, checks in proxy/validate.rs. Keep changes there small.
+Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
+port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+"""

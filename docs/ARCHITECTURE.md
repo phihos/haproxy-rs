@@ -17,6 +17,9 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    priority over convenience and structure. Where a setting is understood by C but cannot take effect here, it still parses
    and complains as in C, and the missing effect is listed in `docs/DEVIATIONS.md`; a difference in messages is not acceptable
    as a deviation without the owner's consent.
+   Configuration may be parsed before the part it controls exists. Then `-c` answers as C does, but a start refuses: the typed
+   configuration keeps a list of the settings nobody serves yet (keyword, file, line), and starting with an entry on it is an
+   alert that names it, with exit code 1. The item that builds the part removes the entry. At the end the list is gone.
 4. **Untrusted input never panics** and never grows memory beyond the configured limits (`tune.*`).
 
 ## Version lines
