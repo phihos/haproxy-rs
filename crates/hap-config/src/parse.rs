@@ -2,6 +2,7 @@
 //! directives, and dispatch to the section parsers (C's `parse_cfg()`).
 
 use hap_core::number::is_space;
+use hap_lua::api::States;
 
 use crate::cond::{self, Facts};
 use crate::diag::{Diagnostics, ErrorCode};
@@ -88,6 +89,8 @@ pub struct Context<'a> {
     pub unserved: &'a mut Unserved,
     /// A section other than `global` has been opened.
     pub after_other_section: bool,
+    /// The Lua states, from the first Lua line on.
+    pub lua: &'a mut Option<States>,
 }
 
 impl Context<'_> {
@@ -132,6 +135,8 @@ pub struct Parser {
     pub sections: Sections,
     /// What was accepted and has no effect yet.
     pub unserved: Unserved,
+    /// The Lua states, from the first Lua line on.
+    pub lua: Option<States>,
     system: Box<dyn System>,
 }
 
@@ -197,6 +202,7 @@ impl Parser {
             proxies: Proxies::default(),
             sections: Sections::default(),
             unserved: Unserved::default(),
+            lua: None,
             system,
         }
     }
@@ -272,6 +278,7 @@ impl Parser {
                 sections: &mut self.sections,
                 unserved: &mut self.unserved,
                 after_other_section: false,
+                lua: &mut self.lua,
             },
             errors: ErrorCode::empty(),
             fatal: 0,

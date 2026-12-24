@@ -261,6 +261,7 @@ dependencies = [
  "bitflags",
  "hap-core",
  "hap-http",
+ "hap-lua",
  "hap-sample",
  "hap-tls",
 ]
@@ -283,6 +284,10 @@ dependencies = [
 [[package]]
 name = "hap-lua"
 version = "0.1.0"
+dependencies = [
+ "hap-core",
+ "hap-http",
+]
 
 [[package]]
 name = "hap-net"
@@ -305,6 +310,7 @@ dependencies = [
  "hap-config",
  "hap-core",
  "hap-http",
+ "hap-lua",
  "hap-net",
  "hap-sample",
  "nix",
@@ -345,6 +351,7 @@ dependencies = [
  "hap-config",
  "hap-core",
  "hap-http",
+ "hap-lua",
  "hap-net",
  "hap-proxy",
  "hap-sample",

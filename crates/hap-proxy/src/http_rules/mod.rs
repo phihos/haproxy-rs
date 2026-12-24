@@ -55,6 +55,14 @@ pub enum Verdict<'a> {
     Failed,
     /// The rules go on once the caller has waited.
     Wait(Wait),
+    /// `act.DONE`: nothing more is done with the message.
+    Done,
+    /// `act.DENY`: refused with a 403.
+    Forbid,
+    /// The reply of `txn:done`.
+    Answer(Box<Message>),
+    /// `txn:done` without a reply: closed without a response.
+    Quit,
 }
 
 /// What a rule waits for.
@@ -71,6 +79,8 @@ pub enum Wait {
     },
     /// An interim response to send to the client.
     Interim(Box<Message>),
+    /// A Lua function is suspended.
+    Lua(crate::lua::Wake),
 }
 
 /// Which rules are run.
@@ -106,6 +116,17 @@ pub struct Position {
     lax: bool,
     /// The `103` response that `early-hint` rules are filling.
     hint: Option<Box<Message>>,
+    /// The Lua function which waits, the one of the rule before `rule`.
+    lua: Option<Box<crate::lua::Pending>>,
+}
+
+impl Position {
+    /// The client has left: a waiting Lua function gets one more turn.
+    pub fn last_turn(&mut self) {
+        if let Some(lua) = &mut self.lua {
+            lua.last = true;
+        }
+    }
 }
 
 /// What rules work on: the stream, which also answers their expressions.
@@ -120,6 +141,14 @@ pub trait Target: LogContext {
     /// Whether control characters are refused in header values
     /// (`reject-ctl-in-header-trailer`).
     fn rejects_ctl(&self) -> bool;
+    /// The thread the stream is on, counted from 0.
+    fn thread_index(&self) -> usize;
+    /// The index of the backend of the stream, or of its frontend before one is chosen.
+    fn backend_index(&self) -> usize;
+    /// Whether the request came as HTTP/1.1.
+    fn client_is_11(&self) -> bool;
+    /// What the Lua functions of the stream keep: in the shared state and in the thread's.
+    fn lua_contexts(&mut self) -> &mut [hap_lua::api::StreamContext; 2];
 }
 
 /// Why a rule could not be applied.
@@ -144,7 +173,9 @@ pub fn run<'a>(
     while let Some(rules) = sets.get(at.set).copied() {
         while let Some(rule) = rules.get(at.rule) {
             at.rule += 1;
-            if let Some(condition) = &rule.condition
+            // A function which waits has had its condition checked.
+            if at.lua.is_none()
+                && let Some(condition) = &rule.condition
                 && condition.holds(phase.options(), as_context(target)) != Some(true)
             {
                 continue;
@@ -167,6 +198,13 @@ pub fn run<'a>(
     Verdict::Continue
 }
 
+impl Position {
+    /// Keeps the rule in hand for the next run.
+    fn stay(&mut self) {
+        self.rule = self.rule.saturating_sub(1);
+    }
+}
+
 /// Applies one rule whose condition holds; `next` is the one written after it.
 fn apply<'a>(
     action: &'a Action,
@@ -179,6 +217,13 @@ fn apply<'a>(
     let direction = phase.direction();
     let size = target.shared().global.tune.bufsize as usize;
     match action {
+        Action::Lua { name, args } => {
+            let verdict = crate::lua::run_action(name, args, proxy, phase, target, &mut at.lua);
+            if at.lua.is_some() {
+                at.stay();
+            }
+            return Ok(verdict);
+        }
         Action::Allow => return Ok(Some(Verdict::Stop)),
         Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),
         Action::Tarpit(reply) => return Ok(Some(Verdict::Tarpit(reply))),

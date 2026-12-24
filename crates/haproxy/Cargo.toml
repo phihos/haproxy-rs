@@ -12,6 +12,7 @@ workspace = true
 hap-config = { path = "../hap-config" }
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
+hap-lua = { path = "../hap-lua" }
 hap-net = { path = "../hap-net" }
 hap-proxy = { path = "../hap-proxy" }
 hap-sample = { path = "../hap-sample" }

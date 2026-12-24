@@ -5,6 +5,7 @@
 use hap_core::number::{atol, strtol};
 
 use crate::proxy::Caps;
+use crate::proxy::Mode;
 use crate::proxy::http_rules::actions::{Args, Parsed};
 use crate::proxy::http_rules::misc::request_headers;
 use crate::proxy::http_rules::{Action, IntValue, RuleSet, Service};
@@ -131,6 +132,19 @@ pub(crate) fn use_service(a: &mut Args) -> Parsed {
     let name = a.peek(0);
     if name.is_empty() {
         return Err(quoted(a.first_word(), " expects a service name."));
+    }
+    let lua = name
+        .strip_prefix(b"lua.")
+        .and_then(|name| a.context.lua.as_ref()?.service(name));
+    if let Some(http) = lua {
+        a.at += 1;
+        if http && a.set != RuleSet::Request {
+            return Err(b"HTTP applets are forbidden from 'tcp-request' rulesets".to_vec());
+        }
+        if !http && a.proxy.mode == Mode::Http {
+            return Err(b"Lua TCP services cannot be used on HTTP proxies".to_vec());
+        }
+        return Ok(Action::UseService(Service::Lua));
     }
     if name != b"prometheus-exporter" {
         // The second word of the line: the service in an HTTP rule.

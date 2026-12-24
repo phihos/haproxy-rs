@@ -35,6 +35,7 @@ mod h1;
 mod http_rules;
 mod listener;
 mod log;
+mod lua;
 mod runtime;
 mod server;
 mod session;
@@ -122,6 +123,10 @@ pub struct Setup {
     pub patterns: Vec<Arc<PatternFile>>,
     /// The `http-errors` sections, which replies name.
     pub http_errors: HttpErrors,
+    /// The Lua states, the shared one first and then one per thread; empty without Lua.
+    pub lua: Vec<hap_lua::api::State>,
+    /// `-q`, or running in the background.
+    pub quiet: bool,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -201,6 +206,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .max_accept
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     Shared {
+        lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
+        quiet: setup.quiet,
         logs: log::Logs::new(&global, &proxies),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use hap_config::proxy::Mode;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
+use hap_lua::api::StreamContext;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Names};
@@ -221,7 +222,9 @@ impl LogContext for Stream<'_> {
     fn status(&self) -> i64 {
         // Nothing is decided yet, which a `mode tcp` stream without a
         // transaction says with a 0.
-        if self.status == 0 && (self.pipe.is_none() || self.http_seen.get()) {
+        if self.no_status {
+            0
+        } else if self.status == 0 && (self.pipe.is_none() || self.http_seen.get()) {
             -1
         } else {
             self.status.into()
@@ -286,6 +289,22 @@ impl Target for Stream<'_> {
 
     fn frontend_name(&self) -> &[u8] {
         &self.shared.proxies[self.session.frontend].name
+    }
+
+    fn thread_index(&self) -> usize {
+        self.session.thread.index
+    }
+
+    fn backend_index(&self) -> usize {
+        self.backend
+    }
+
+    fn client_is_11(&self) -> bool {
+        self.client_is_11
+    }
+
+    fn lua_contexts(&mut self) -> &mut [StreamContext; 2] {
+        &mut self.lua
     }
 
     fn rejects_ctl(&self) -> bool {

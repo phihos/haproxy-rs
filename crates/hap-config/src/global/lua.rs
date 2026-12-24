@@ -1,11 +1,17 @@
 //! `tune.lua.*`: the limits and switches of the Lua interpreter.
 
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+
 use hap_core::number::strtol;
 use hap_core::units::TimeError;
+use hap_lua::api::{Host, LoadError, PatternError, PatternOp, Settings, States};
+use hap_sample::pattern::{File, Parser};
 
 use super::internals::switch;
 use super::tune::time;
-use super::{KeywordError, KeywordResult, alert, too_many};
+use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
+use crate::diag::Diagnostics;
 use crate::parse::{Context, Statement};
 
 /// `tune.lua.log.stderr`
@@ -68,6 +74,303 @@ impl Default for LuaTune {
             libraries: u8::MAX,
         }
     }
+}
+
+impl LuaTune {
+    /// What the states take of these.
+    pub fn settings(&self) -> Settings {
+        Settings {
+            libraries: self.libraries,
+            bool_as_integer: self.bool_conversion != Some(LuaBoolConversion::Normal),
+            forced_yield: self.forced_yield,
+            burst_ms: self.burst_timeout_ms,
+            session_ms: self.session_timeout_ms,
+            max_memory: self.max_memory,
+        }
+    }
+}
+
+/// `core.add_acl` and its siblings on the pattern file a rule names (`pat_ref_lookup`), among those loaded.
+pub fn change_pattern(
+    files: &[Arc<File>],
+    op: PatternOp,
+    name: &[u8],
+    key: &[u8],
+    value: &[u8],
+    buffer_size: usize,
+) -> Result<(), PatternError> {
+    let path = match name {
+        [b'f', b'i', b'l', b'e', b'@', path @ ..] | [b'o', b'p', b't', b'@', path @ ..]
+            if !path.is_empty() =>
+        {
+            path
+        }
+        _ => name,
+    };
+    let file = files
+        .iter()
+        .find(|file| !path.is_empty() && file.name == path)
+        .ok_or(PatternError::Unknown)?;
+    // Names are not looked up while serving.
+    let resolve = |_: &[u8]| -> Option<Ipv4Addr> { None };
+    let parser = Parser {
+        bufsize: buffer_size,
+        resolve: &resolve,
+    };
+    // A value the matching method cannot read is dropped without a word.
+    match op {
+        PatternOp::DelAcl | PatternOp::DelMap => file.delete_key(key),
+        PatternOp::AddAcl => {
+            let _ = file.add_new(key, parser);
+        }
+        PatternOp::SetMap => {
+            let _ = file.set_key(key, value, parser);
+        }
+    }
+    Ok(())
+}
+
+/// What scripts ask for while the configuration is read and until the threads start.
+pub struct Loader<'a> {
+    diag: &'a mut Diagnostics,
+    system: &'a dyn System,
+    tune: &'a LuaTune,
+    /// Whether a `log` line of `global` has been read.
+    has_loggers: bool,
+    debug: bool,
+    buffer_size: usize,
+    /// The pattern files loaded so far.
+    patterns: &'a [Arc<File>],
+}
+
+impl<'a> Loader<'a> {
+    pub fn new(
+        diag: &'a mut Diagnostics,
+        system: &'a dyn System,
+        global: &'a Global,
+        patterns: &'a [Arc<File>],
+    ) -> Loader<'a> {
+        Loader {
+            patterns,
+            diag,
+            system,
+            tune: &global.lua,
+            has_loggers: !global.loggers.is_empty(),
+            debug: global.startup.debug,
+            buffer_size: global.tune.bufsize as usize,
+        }
+    }
+}
+
+impl Host for Loader<'_> {
+    fn pattern(
+        &mut self,
+        op: PatternOp,
+        file: &[u8],
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), PatternError> {
+        change_pattern(self.patterns, op, file, key, value, self.buffer_size)
+    }
+
+    fn log(&mut self, _: bool, level: u8, message: &[u8]) {
+        if let Some(line) = stderr_line(
+            self.tune,
+            self.has_loggers,
+            self.debug,
+            level,
+            message,
+            self.buffer_size,
+        ) {
+            let line = line.stamped(&self.system.log_stamp());
+            self.diag.print_err(line);
+        }
+    }
+
+    fn warning(&mut self, message: &[u8]) {
+        self.diag.warning(message);
+    }
+
+    fn now(&mut self) -> (i64, u32) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (now.as_secs() as i64, now.subsec_micros())
+    }
+}
+
+/// A line of `hlua_sendlog` for standard error, without its time stamp.
+pub struct StderrLine {
+    level: u8,
+    message: Vec<u8>,
+}
+
+impl StderrLine {
+    /// `[info] 357/201212 (pid) : message`; `stamp` is the middle part.
+    pub fn stamped(&self, stamp: &str) -> Vec<u8> {
+        const LEVELS: [&str; 8] = [
+            "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug",
+        ];
+        let level = LEVELS[usize::from(self.level.min(7))];
+        let head = format!("[{level}] {stamp} : ");
+        [head.as_bytes(), &self.message, b"\n"].concat()
+    }
+}
+
+/// The message as `hlua_sendlog` cuts it to the size of a buffer.
+pub fn cut_line(message: &[u8], buffer_size: usize) -> Vec<u8> {
+    let mut line = message.to_vec();
+    if line.len() >= buffer_size {
+        line.truncate(buffer_size - 1);
+        let at = line.len().saturating_sub(4);
+        line.truncate(at);
+        line.extend_from_slice(b" ...");
+    }
+    line
+}
+
+/// Whether `hlua_sendlog` writes a message to standard error too: `has_loggers` is about those of the proxy, or
+/// of `global` outside of one.
+pub fn stderr_line(
+    tune: &LuaTune,
+    has_loggers: bool,
+    debug: bool,
+    level: u8,
+    message: &[u8],
+    buffer_size: usize,
+) -> Option<StderrLine> {
+    let wanted = match tune.log_to_stderr {
+        LuaStderr::On => true,
+        LuaStderr::Auto => !(tune.log_to_loggers && has_loggers),
+        LuaStderr::Off => false,
+    };
+    (wanted && (level != 7 || debug)).then(|| StderrLine {
+        level,
+        message: cut_line(message, buffer_size),
+    })
+}
+
+/// `hlua_init()`: the states exist from the first Lua line on.
+fn states<'a>(context: &'a mut Context) -> Result<&'a mut States, KeywordError> {
+    context.system.lua_environment(context.env);
+    let settings = context.global.lua.settings();
+    let states = match context.lua.take() {
+        Some(mut states) => {
+            states.set_settings(settings);
+            states
+        }
+        None => States::new(settings, context.system.lua_platform())
+            .map_err(|e| alert(&[e.message()]))?,
+    };
+    Ok(context.lua.insert(states))
+}
+
+/// Says once, before the first script, that the conversion of booleans should be chosen.
+fn warn_about_booleans(context: &mut Context) {
+    let loaded = context.lua.as_ref().is_some_and(States::loaded);
+    if !loaded && context.global.lua.bool_conversion.is_none() {
+        context.diag.warning(
+            "hlua: please set \"tune.lua.bool-sample-conversion\" tunable to either \"normal\" or \
+             \"pre-3.1-bug\" explicitly to avoid ambiguities. This must be set before any \"lua-load\" or \
+             \"lua-load-per-thread\" directive. Defaulting to \"pre-3.1-bug\".",
+        );
+    }
+}
+
+fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> KeywordResult {
+    warn_about_booleans(context);
+    states(context)?;
+    let Some(states) = context.lua.as_mut() else {
+        return Ok(());
+    };
+    let mut loader = Loader::new(
+        context.diag,
+        context.system,
+        context.global,
+        context.proxies.sample.patterns.files(),
+    );
+    let loaded = if per_thread {
+        states.load_per_thread(words, &mut loader)
+    } else {
+        states.load(words, &mut loader)
+    };
+    loaded.map_err(|LoadError::Message(message)| alert(&[&message]))?;
+    for what in states.take_unserved() {
+        context.not_served(what.as_bytes());
+    }
+    Ok(())
+}
+
+fn words(statement: &Statement) -> Vec<Vec<u8>> {
+    statement.args_from(1).map(<[u8]>::to_vec).collect()
+}
+
+/// `lua-load <file> [args...]`
+pub(super) fn load(context: &mut Context, statement: &Statement) -> KeywordResult {
+    if statement.arg(1).is_empty() {
+        return Err(alert(&[
+            b"'",
+            statement.arg(0),
+            b"' expects a file name as parameter.",
+        ]));
+    }
+    run_script(context, &words(statement), false)
+}
+
+/// `lua-load-per-thread <file> [args...]`
+pub(super) fn load_per_thread(context: &mut Context, statement: &Statement) -> KeywordResult {
+    if statement.arg(1).is_empty() {
+        return Err(alert(&[
+            b"'",
+            statement.arg(0),
+            b"' expects a file as parameter.",
+        ]));
+    }
+    let mut words = words(statement);
+    // The other threads load the file later, from wherever the process is then.
+    if words[0].first() != Some(&b'/') {
+        let Ok(directory) = context.system.current_dir() else {
+            return Err(alert(&[b"failed to retrieve cur path"]));
+        };
+        words[0] = [directory.as_os_str().as_encoded_bytes(), b"/", &words[0]].concat();
+    }
+    run_script(context, &words, true)
+}
+
+/// `lua-prepend-path <path> [path|cpath]`
+pub(super) fn prepend_path(context: &mut Context, statement: &Statement) -> KeywordResult {
+    states(context)?;
+    too_many(statement, 2)?;
+    let (keyword, path) = (statement.arg(0), statement.arg(1));
+    if path.is_empty() {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' expects to receive a <path> as argument",
+        ]));
+    }
+    let kind = match statement.arg(2) {
+        b"" | b"path" => "path",
+        b"cpath" => "cpath",
+        _ => {
+            return Err(alert(&[
+                b"'",
+                keyword,
+                b"' expects <type> to either be 'path' or 'cpath'",
+            ]));
+        }
+    };
+    let Some(states) = context.lua.as_mut() else {
+        return Ok(());
+    };
+    if let Err(message) = states.prepend_path(kind, path) {
+        // C ends the process at once.
+        context
+            .diag
+            .print_err([b"lua-prepend-path: ", &message[..], b".\n"].concat());
+        context.system.exit(1);
+    }
+    Ok(())
 }
 
 /// The four timeouts. C: hlua_read_timeout: further words are ignored.
@@ -167,11 +470,19 @@ pub(super) fn log_stderr(context: &mut Context, statement: &Statement) -> Keywor
 
 pub(super) fn bool_conversion(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
-    context.global.lua.bool_conversion = Some(match statement.arg(1) {
+    let conversion = match statement.arg(1) {
         b"normal" => LuaBoolConversion::Normal,
         b"pre-3.1-bug" => LuaBoolConversion::Pre31Bug,
         _ => return Err(expects_either(statement, "'normal' or 'pre-3.1-bug'")),
-    });
+    };
+    if context.lua.as_ref().is_some_and(States::loaded) {
+        context.warning(&[
+            b" : ignored as some Lua was loaded already. \"tune.lua.bool-sample-conversion\" must be set before \
+              any \"lua-load\" or \"lua-load-per-thread\" directive for it to be considered.",
+        ]);
+    } else {
+        context.global.lua.bool_conversion = Some(conversion);
+    }
     Ok(())
 }
 
@@ -184,6 +495,13 @@ pub(super) fn openlibs(context: &mut Context, statement: &Statement) -> KeywordR
             keyword,
             b"' expects 'all', 'none', or a comma-separated list of libraries: ",
             LUA_LIBRARIES.join(",").as_bytes(),
+        ]));
+    }
+    if context.lua.as_ref().is_some_and(States::loaded) {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' must be set before any \"lua-load\" or \"lua-load-per-thread\" directive.",
         ]));
     }
     let mut libraries = 0u8;
@@ -213,6 +531,13 @@ pub(super) fn openlibs(context: &mut Context, statement: &Statement) -> KeywordR
             b"'",
             keyword,
             b"': 'none' cannot be combined with other libraries.",
+        ]));
+    }
+    if libraries != u8::MAX && context.lua.is_some() {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' must appear before any 'lua-load', 'lua-load-per-thread' or 'lua-prepend-path' directive",
         ]));
     }
     context.global.lua.libraries = libraries;

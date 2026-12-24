@@ -47,7 +47,10 @@ pub(super) enum Intercept<'a> {
 fn intercept(verdict: Verdict<'_>, phase: Phase) -> Option<Intercept<'_>> {
     let state = if phase == Phase::Request { b'R' } else { b'H' };
     Some(match verdict {
-        Verdict::Continue | Verdict::Stop | Verdict::Wait(_) => return None,
+        Verdict::Continue | Verdict::Stop | Verdict::Done | Verdict::Wait(_) => return None,
+        Verdict::Forbid => Intercept::Error(403, [b'P', state]),
+        Verdict::Answer(message) => Intercept::Made(message, [b'L', state]),
+        Verdict::Quit => Intercept::Abort([b'L', state]),
         Verdict::Deny(reply) => Intercept::Reply(reply, [b'P', state]),
         Verdict::Tarpit(reply) => Intercept::Tarpit(reply),
         Verdict::Return(reply) => Intercept::Reply(reply, [b'L', state]),
@@ -276,7 +279,24 @@ async fn http_process<'a, C: Client>(
     let mut at = Position::default();
     loop {
         match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
+            Verdict::Wait(Wait::Lua(wake)) => {
+                let (mut request, _) = client.split();
+                if !crate::lua::wait(wake, &mut request).await {
+                    // The function ends, whatever it says, and so does the stream.
+                    at.last_turn();
+                    drop(http_rules::run(
+                        &sets,
+                        &proxy.name,
+                        Phase::Request,
+                        stream,
+                        &mut at,
+                    ));
+                    stream.record.request = stream.elapsed();
+                    return Err(Intercept::Abort(*b"CR"));
+                }
+            }
             Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
+            Verdict::Done => return Ok(()),
             verdict => {
                 stream.count_verdict(&verdict, Phase::Request);
                 match intercept(verdict, Phase::Request) {
@@ -365,6 +385,8 @@ async fn hold_request<'a, C: Client>(
     let gone = Intercept::Abort(*b"CR");
     let left = |stream: &mut Stream<'_>| stream.record.request = stream.elapsed();
     match wait {
+        // `http_process` sees to it.
+        Wait::Lua(_) => Ok(()),
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {
@@ -559,6 +581,19 @@ pub(super) async fn response_rules<'r>(
             }
             // No response rule sends an interim response.
             Verdict::Wait(Wait::Interim(_)) => continue,
+            // The client is not watched while the response is held.
+            Verdict::Wait(Wait::Lua(wake)) => {
+                match wake {
+                    crate::lua::Wake::Now => tokio::task::yield_now().await,
+                    crate::lua::Wake::After(millis) => {
+                        sleep(Duration::from_millis(millis)).await;
+                    }
+                    // Nothing else would wake it: it goes on as if something had.
+                    crate::lua::Wake::Event => sleep(Duration::from_millis(1)).await,
+                }
+                continue;
+            }
+            Verdict::Done => break,
             verdict => {
                 stream.count_verdict(&verdict, Phase::Response);
                 if let Some(end) = intercept(verdict, Phase::Response) {
@@ -581,8 +616,16 @@ pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
     for (proxy, ran) in response_proxies(&shared, stream).into_iter().flatten() {
         let sets = sets(proxy, ran, |p| &p.http_after_response);
         let mut at = Position::default();
-        match http_rules::run(&sets, &proxy.name, Phase::AfterResponse, stream, &mut at) {
+        let verdict = loop {
+            match http_rules::run(&sets, &proxy.name, Phase::AfterResponse, stream, &mut at) {
+                // These rules cannot wait: the function gets its last turn.
+                Verdict::Wait(Wait::Lua(_)) => at.last_turn(),
+                verdict => break verdict,
+            }
+        };
+        match verdict {
             Verdict::Continue | Verdict::Stop => {}
+            Verdict::Done => break,
             _ => return false,
         }
     }

@@ -71,7 +71,11 @@ impl Stream<'_> {
     pub(super) fn count_verdict(&mut self, verdict: &Verdict<'_>, phase: Phase) {
         let request = phase == Phase::Request;
         match verdict {
-            Verdict::Deny(_) | Verdict::Tarpit(_) | Verdict::Reject | Verdict::SilentDrop(_) => {
+            Verdict::Deny(_)
+            | Verdict::Forbid
+            | Verdict::Tarpit(_)
+            | Verdict::Reject
+            | Verdict::SilentDrop(_) => {
                 if request {
                     self.front(|c| c.denied_requests += 1);
                     if self.assigned {
@@ -80,6 +84,13 @@ impl Stream<'_> {
                 } else {
                     self.front(|c| c.denied_responses += 1);
                     self.both(|c| c.denied_responses += 1);
+                }
+            }
+            // `txn:done` in a request rule of the frontend intercepts.
+            Verdict::Answer(_) | Verdict::Quit => {
+                self.no_status |= matches!(verdict, Verdict::Quit);
+                if request && self.backend == self.session.frontend {
+                    self.front(|c| c.intercepted += 1);
                 }
             }
             // A redirection is intercepted; other answers of rules are not.

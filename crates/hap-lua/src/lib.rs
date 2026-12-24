@@ -16,12 +16,13 @@
 //! *Libraries* are opened one by one with [`Lua::open`]; more are added with [`register`]. `os`, `io` and `package`
 //! reach the outside through the host's [`System`].
 
-mod api;
+pub mod api;
 mod bytecode;
 mod compiler;
 mod error;
 mod gc;
 mod heap;
+mod host;
 mod number;
 mod stdlib;
 mod system;
@@ -35,4 +36,6 @@ pub use stdlib::{LibFn, Library, register};
 pub use system::{Buffering, File, Status, SysError, System, Tm, utc_seconds, utc_time};
 pub use value::{FuncRef, StrRef, TableRef, ThreadRef, Type, UserDataRef, Value};
 pub use vm::debug::{FrameInfo, FrameType};
-pub use vm::{Action, CallStatus, Continuation, Hook, HostFn, Lua, ProtectedBy, Ref, Resume};
+pub use vm::{
+    Action, CallStatus, Continuation, Hook, HostCall, HostFn, Lua, ProtectedBy, Ref, Resume,
+};

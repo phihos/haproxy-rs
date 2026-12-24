@@ -86,6 +86,8 @@ pub(crate) struct ProxyLog {
 
 pub(crate) struct Logs {
     pub proxies: Vec<ProxyLog>,
+    /// The `log` lines of `global`, for what belongs to no proxy.
+    global: Vec<Target>,
     /// The longest line (`global.max_syslog_len`).
     pub size: usize,
     /// `log-tag`, or the name of the program.
@@ -124,6 +126,7 @@ impl Logs {
                     count: AtomicU32::new(0),
                 })
                 .collect(),
+            global: global.loggers.iter().map(Target::new).collect(),
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),
             host: global.log_send_hostname.clone(),
@@ -148,6 +151,24 @@ impl Logs {
         structured: &[u8],
         local_time: fn(i64) -> LocalTime,
     ) {
+        let targets = &self.proxies[proxy].targets;
+        self.send_to(targets, level, tag, message, structured, local_time);
+    }
+
+    /// [`Logs::send`] to the `log` lines of `global`.
+    pub fn send_global(&self, level: u8, message: &[u8], local_time: fn(i64) -> LocalTime) {
+        self.send_to(&self.global, level, None, message, b"- ", local_time);
+    }
+
+    fn send_to(
+        &self,
+        targets: &[Target],
+        level: u8,
+        tag: Option<&[u8]>,
+        message: &[u8],
+        structured: &[u8],
+        local_time: fn(i64) -> LocalTime,
+    ) {
         // historically some messages end with newlines or zeros
         let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
         let message = &message[..end.map_or(0, |at| at + 1)];
@@ -165,7 +186,7 @@ impl Logs {
             structured,
         };
         let mut number = 0;
-        for target in &self.proxies[proxy].targets {
+        for target in targets {
             let logger = &target.logger;
             if level > logger.level || !target.takes() {
                 continue;

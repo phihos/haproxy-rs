@@ -38,7 +38,10 @@ pub use bind::Stats;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
 pub use h2::{H2LogErrors, H2Side, H2Tune, RqLoad};
 pub use http::StatusCodes;
-pub use lua::{LUA_LIBRARIES, LuaBoolConversion, LuaStderr, LuaTune};
+pub use lua::{
+    LUA_LIBRARIES, Loader, LuaBoolConversion, LuaStderr, LuaTune, StderrLine, change_pattern,
+    cut_line, stderr_line,
+};
 pub use path::{DefaultPath, Mode as DefaultPathMode};
 pub use quic::{QuicSide, QuicTune};
 pub use services::{AddressFamily, DnsFamilies, HttpClientTune, Profiling, TaskProfiling};
@@ -193,6 +196,9 @@ pub const KEYWORDS: &[Keyword] = &[
     unserved("tune.quic.be.stream.rxbuf", quic::number),
     unserved("tune.quic.be.tx.pacing", quic::on_off),
     unserved("tune.quic.be.tx.udp-gso", quic::on_off),
+    keyword("lua-prepend-path", lua::prepend_path),
+    keyword("lua-load", lua::load),
+    keyword("lua-load-per-thread", lua::load_per_thread),
     keyword("tune.lua.session-timeout", lua::timeout),
     keyword("tune.lua.task-timeout", lua::timeout),
     keyword("tune.lua.service-timeout", lua::timeout),

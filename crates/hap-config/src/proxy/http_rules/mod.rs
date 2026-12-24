@@ -10,6 +10,7 @@ mod redirect;
 pub(crate) mod reply;
 mod state;
 
+use hap_lua::api::RuleKind;
 use std::sync::Arc;
 
 use hap_sample::acl::Condition;
@@ -222,6 +223,11 @@ pub enum Action {
         index: Option<u32>,
         value: IntValue,
     },
+    /// `lua.<name>`, with the words it was registered to take.
+    Lua {
+        name: Vec<u8>,
+        args: Vec<Vec<u8>>,
+    },
     /// `dgram-drop` of `quic-initial`.
     DropDatagram,
     SendRetry,
@@ -239,6 +245,8 @@ pub enum Gpc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     PrometheusExporter,
+    /// One of `core.register_service`, which nothing serves yet.
+    Lua,
 }
 
 impl Action {
@@ -364,6 +372,18 @@ pub(crate) enum RuleSet {
 }
 
 impl RuleSet {
+    /// What scripts register actions for under this set's name.
+    pub(crate) fn lua_kind(self) -> Option<RuleKind> {
+        Some(match self {
+            RuleSet::Request => RuleKind::HttpRequest,
+            RuleSet::Response => RuleKind::HttpResponse,
+            RuleSet::AfterResponse => RuleKind::HttpAfterResponse,
+            RuleSet::TcpContent => RuleKind::TcpRequest,
+            RuleSet::TcpResponse => RuleKind::TcpResponse,
+            RuleSet::TcpConnection | RuleSet::TcpSession | RuleSet::QuicInitial => return None,
+        })
+    }
+
     fn keyword(self) -> &'static str {
         match self {
             RuleSet::Request => "http-request",
@@ -587,19 +607,35 @@ fn redirect_line(line: &mut Line) -> Outcome {
     Ok(())
 }
 
+/// The names of the actions scripts have registered for `set`, as `lua.<name>`.
+pub(crate) fn lua_names(context: &Context, set: RuleSet) -> Vec<String> {
+    let (Some(states), Some(kind)) = (context.lua.as_ref(), set.lua_kind()) else {
+        return Vec::new();
+    };
+    states
+        .action_names(kind)
+        .iter()
+        .map(|name| format!("lua.{}", String::from_utf8_lossy(name)))
+        .collect()
+}
+
 /// The message about a word that is no action.
-fn unknown(set: RuleSet, word: &[u8]) -> Vec<u8> {
-    let head = format!(
-        "'{}' expects {}, but got '",
-        set.keyword(),
-        names::list(set.actions())
-    );
+fn unknown(set: RuleSet, word: &[u8], lua: &[String]) -> Vec<u8> {
+    let lua: Vec<&str> = lua.iter().map(String::as_str).collect();
+    let mut list = names::list(set.actions());
+    for name in &lua {
+        list.push_str(&format!(", '{name}'"));
+    }
+    let head = format!("'{}' expects {list}, but got '", set.keyword());
     let missing = if word.is_empty() {
         " (missing argument)"
     } else {
         ""
     };
-    let tail = format!("'{missing}.{}", names::suggestion(set.actions(), &[], word));
+    let tail = format!(
+        "'{missing}.{}",
+        names::suggestion(set.actions(), &lua, word)
+    );
     [head.as_bytes(), word, tail.as_bytes()].concat()
 }
 
@@ -631,6 +667,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetHeadersBin { .. }
             | Action::DelHeadersBin { .. }
             | Action::EarlyHint { .. }
+            | Action::Lua { .. }
             | Action::Pause(_)
             | Action::UpdateMap { .. }
             | Action::Capture { .. }
@@ -652,11 +689,14 @@ fn parse(
     let keyword = set.keyword();
     let mut words: Vec<&[u8]> = statement.args_from(1).collect();
     let action = words.first().copied().unwrap_or_default();
+    let lua = actions::lua_keyword(context, set, action);
     let found = names::lookup(set.actions(), action);
-    let Some((name, kind)) = found.and_then(|n| Some((n, actions::keyword(n)?))) else {
+    let registered = found.and_then(|n| Some((n, actions::keyword(n)?)));
+    let Some((name, kind)) = lua.map(|kind| ("", kind)).or(registered) else {
         let file = String::from_utf8_lossy(context.file);
         let mut message = format!("parsing [{file}:{}]: ", context.line).into_bytes();
-        message.extend(unknown(set, action));
+        let lua = lua_names(context, set);
+        message.extend(unknown(set, action, &lua));
         context.diag.alert(message);
         return Err(Failure::Reported);
     };

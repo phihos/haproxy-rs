@@ -1,0 +1,349 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::system::{File, SysError};
+
+#[derive(Default)]
+struct Fake {
+    printed: Mutex<Vec<u8>>,
+    files: HashMap<Vec<u8>, Vec<u8>>,
+}
+
+struct Contents(Vec<u8>);
+
+impl File for Contents {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, SysError> {
+        let n = buffer.len().min(self.0.len());
+        buffer[..n].copy_from_slice(&self.0[..n]);
+        self.0.drain(..n);
+        Ok(n)
+    }
+    fn write(&mut self, _: &[u8]) -> Result<(), SysError> {
+        Err(SysError::unsupported())
+    }
+    fn seek(&mut self, _: std::io::SeekFrom) -> Result<u64, SysError> {
+        Err(SysError::unsupported())
+    }
+}
+
+struct FakeSystem(HashMap<Vec<u8>, Vec<u8>>);
+
+impl System for FakeSystem {
+    fn open(&mut self, path: &[u8], _: &[u8]) -> Result<Box<dyn File>, SysError> {
+        match self.0.get(path) {
+            Some(text) => Ok(Box::new(Contents(text.clone()))),
+            None => Err(SysError::new(2, "No such file or directory")),
+        }
+    }
+}
+
+struct Plat(Arc<Fake>);
+
+impl Platform for Plat {
+    fn system(&self) -> Box<dyn System> {
+        Box::new(FakeSystem(self.0.files.clone()))
+    }
+    fn print(&self, text: &[u8]) {
+        self.0
+            .printed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend_from_slice(text);
+    }
+    fn cpu_ms(&self) -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+}
+
+#[derive(Default)]
+struct Stream {
+    logs: Vec<String>,
+    warnings: Vec<String>,
+    vars: HashMap<Vec<u8>, Scalar>,
+    done: Option<Option<Reply>>,
+}
+
+impl Host for Stream {
+    fn log(&mut self, of_stream: bool, level: u8, message: &[u8]) {
+        self.logs.push(format!(
+            "{of_stream} {level} {}",
+            String::from_utf8_lossy(message)
+        ));
+    }
+    fn warning(&mut self, message: &[u8]) {
+        self.warnings
+            .push(String::from_utf8_lossy(message).into_owned());
+    }
+    fn now(&mut self) -> (i64, u32) {
+        (7, 8)
+    }
+    fn txn(&mut self) -> Option<&mut dyn Txn> {
+        Some(self)
+    }
+}
+
+impl Txn for Stream {
+    fn is_http(&self) -> bool {
+        true
+    }
+    fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {
+        self.vars.get(name).cloned()
+    }
+    fn set_var(&mut self, name: &[u8], value: Scalar, _: bool) -> bool {
+        self.vars.insert(name.to_vec(), value);
+        true
+    }
+    fn unset_var(&mut self, name: &[u8]) -> bool {
+        self.vars.remove(name);
+        true
+    }
+    fn done(&mut self, reply: Option<Reply>) -> bool {
+        self.done = Some(reply);
+        true
+    }
+}
+
+/// The states after loading `script` with `lua-load`, and what it said.
+fn load(script: &str, settings: Settings) -> (Result<States, LoadError>, Stream, Arc<Fake>) {
+    let fake = Arc::new(Fake {
+        files: HashMap::from([(b"/s.lua".to_vec(), script.as_bytes().to_vec())]),
+        ..Fake::default()
+    });
+    let mut stream = Stream::default();
+    let loaded = States::new(settings, Arc::new(Plat(fake.clone()))).and_then(|mut states| {
+        states.load(&[b"/s.lua".to_vec()], &mut stream)?;
+        Ok(states)
+    });
+    (loaded, stream, fake)
+}
+
+fn message(loaded: Result<States, LoadError>) -> String {
+    match loaded {
+        Ok(_) => String::new(),
+        Err(e) => String::from_utf8_lossy(e.message()).into_owned(),
+    }
+}
+
+#[test]
+fn loading_says_what_c_says() {
+    let settings = Settings::default();
+    let cases = [
+        (
+            "local x =",
+            "error in Lua file '/s.lua': /s.lua:2: unexpected symbol near <eof>",
+        ),
+        ("error('boom')", "Lua runtime error: /s.lua:1: boom"),
+        ("error({})", "Lua runtime error: (null)"),
+        (
+            "core.register_action('a', {'bad'}, print)",
+            "Lua runtime error: /s.lua:1: Lua action environment 'bad' is unknown. 'tcp-req', 'tcp-res', \
+             'http-req', 'http-res' or 'http-after-res' are expected.",
+        ),
+        (
+            "core.Info()",
+            "Lua runtime error: /s.lua:1: 'info' needs 1 arguments",
+        ),
+        (
+            "core.log(9, 'x')",
+            "Lua runtime error: /s.lua:1: bad argument #1 to 'log' (Invalid loglevel.)",
+        ),
+    ];
+    for (script, expected) in cases {
+        let script = if script == "local x =" {
+            "local x =\n"
+        } else {
+            script
+        };
+        assert_eq!(message(load(script, settings).0), expected, "{script}");
+    }
+}
+
+#[test]
+fn memory_limit_stops_loading() {
+    let settings = Settings {
+        max_memory: 2 << 20,
+        ..Settings::default()
+    };
+    let loaded = load(
+        "local t = {} for i = 1, 1e7 do t[i] = i .. 'x' end",
+        settings,
+    )
+    .0;
+    assert_eq!(message(loaded), "Lua out of memory error");
+}
+
+#[test]
+fn body_output_and_registration() {
+    let script = "core.Info('a\\1b') print(core.thread, core.now().sec) core.sleep(1) core.yield()\n\
+                  core.register_action('x', {'http-req', 'tcp-req'}, function() end, 2)\n\
+                  core.register_action('x', {'http-req'}, function() end)";
+    let (loaded, stream, fake) = load(script, Settings::default());
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    assert_eq!(stream.logs, ["false 6 a.b"]);
+    assert_eq!(stream.warnings.len(), 1);
+    assert_eq!(states.action(RuleKind::HttpRequest, b"x"), Some(2));
+    assert_eq!(states.action(RuleKind::HttpResponse, b"x"), None);
+    assert_eq!(&*fake.printed.lock().expect("lock"), b"0\t7\n");
+}
+
+/// Runs the action `a` of the script once per element of `steps`, returning the outcomes.
+fn run(script: &str, settings: Settings, may_yield: bool) -> (Vec<Outcome>, Stream) {
+    let (loaded, _, _) = load(script, settings);
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    let mut stream = Stream::default();
+    let mut states = match states.post_init(1, &mut stream) {
+        Ok(states) => states,
+        Err(failed) => panic!("{failed:?}"),
+    };
+    let state = &mut states[0];
+    let call = Call {
+        args: vec![b"one".to_vec()],
+        http: true,
+    };
+    let mut coroutine = state
+        .start(RuleKind::HttpRequest, b"a", call)
+        .expect("registered")
+        .expect("memory");
+    let mut context = StreamContext::default();
+    let mut outcomes = Vec::new();
+    loop {
+        let outcome = state.resume(&mut coroutine, &mut context, &mut stream, may_yield);
+        let wake = match outcome {
+            Outcome::Again(wake) => Some(wake),
+            _ => None,
+        };
+        // Turns given up in a row count as one.
+        if outcomes.last() != Some(&outcome) {
+            outcomes.push(outcome);
+        }
+        match wake {
+            Some(Wake::After(ms)) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    state.finish(coroutine);
+    state.release(context);
+    (outcomes, stream)
+}
+
+fn action(body: &str) -> String {
+    format!("core.register_action('a', {{'http-req'}}, function(txn, word) {body} end, 1)")
+}
+
+fn done(action: i64) -> Outcome {
+    Outcome::Done { action, wake: None }
+}
+
+#[test]
+fn variables_priv_and_values() {
+    let script = action(
+        "txn:set_var('txn.a', word) txn:set_priv({1, 2}) txn:set_var('txn.n', #txn:get_priv()) \
+         txn:Info(tostring(txn:get_var('txn.none'))) return act.DENY",
+    );
+    let (outcomes, stream) = run(&script, Settings::default(), true);
+    assert_eq!(outcomes, [done(act::DENY)]);
+    assert_eq!(
+        stream.vars.get(&b"txn.a"[..]),
+        Some(&Scalar::Bytes(b"one".to_vec()))
+    );
+    assert_eq!(stream.vars.get(&b"txn.n"[..]), Some(&Scalar::Int(2)));
+    assert_eq!(stream.logs, ["true 6 nil"]);
+}
+
+#[test]
+fn yields_sleeps_and_turns() {
+    let script =
+        action("core.yield() core.msleep(1) local t = 0 for i = 1, 100000 do t = t + i end");
+    let (outcomes, _) = run(&script, Settings::default(), true);
+    assert_eq!(outcomes[0], Outcome::Again(Wake::Now));
+    assert!(
+        matches!(outcomes[1], Outcome::Again(Wake::After(_))),
+        "{outcomes:?}"
+    );
+    assert_eq!(outcomes.last(), Some(&done(act::CONTINUE)));
+    // A sleep where the rules cannot wait.
+    let (outcomes, _) = run(&script, Settings::default(), false);
+    assert_eq!(outcomes, [Outcome::NotAllowed]);
+}
+
+#[test]
+fn loops_end_by_the_timeouts() {
+    let script = action("while true do end");
+    let settings = Settings {
+        session_ms: 30,
+        ..Settings::default()
+    };
+    let (outcomes, _) = run(&script, settings, true);
+    assert_eq!(outcomes.last(), Some(&Outcome::Timeout));
+    let settings = Settings {
+        burst_ms: 30,
+        ..Settings::default()
+    };
+    let (outcomes, _) = run(&script, settings, false);
+    assert_eq!(outcomes, [Outcome::BurstTimeout]);
+}
+
+#[test]
+fn errors_carry_a_traceback() {
+    let script = action("local function f() error('deep') end f()");
+    let (outcomes, _) = run(&script, Settings::default(), true);
+    let expected = b"[state-id 0] runtime error: /s.lua:1: deep from [C]: in global 'error', \
+                     /s.lua:1: in local 'f', /s.lua:1: in function line 1";
+    assert_eq!(outcomes, [Outcome::Error(expected.to_vec())]);
+}
+
+#[test]
+fn done_leaves_with_a_reply() {
+    let script = action(
+        "local r = txn:reply{status=403, reason='No', body='b', headers={['x-a']={'1', '2'}, \
+         ['content-length']='9'}} txn:done(r) error('not reached')",
+    );
+    let (outcomes, stream) = run(&script, Settings::default(), true);
+    assert_eq!(outcomes, [done(act::ABORT)]);
+    let reply = stream.done.flatten().expect("reply");
+    assert_eq!(
+        (reply.status, reply.reason.as_slice()),
+        (403, &b"Forbidden"[..])
+    );
+    assert_eq!(reply.headers.len(), 2);
+}
+
+#[test]
+fn coroutines_are_refused_to_streams() {
+    let (outcomes, _) = run(
+        &action("coroutine.create(print)"),
+        Settings::default(),
+        true,
+    );
+    let Outcome::Error(text) = &outcomes[0] else {
+        panic!("{outcomes:?}");
+    };
+    assert!(String::from_utf8_lossy(text).contains("Creating coroutine from sub context"));
+}
+
+#[test]
+fn functions_must_be_in_all_threads() {
+    let fake = Arc::new(Fake {
+        files: HashMap::from([(
+            b"/s.lua".to_vec(),
+            b"if core.thread == 1 then core.register_action('a', {'http-req'}, print) end".to_vec(),
+        )]),
+        ..Fake::default()
+    });
+    let mut stream = Stream::default();
+    let mut states =
+        States::new(Settings::default(), Arc::new(Plat(fake))).unwrap_or_else(|_| panic!("states"));
+    states
+        .load_per_thread(&[b"/s.lua".to_vec()], &mut stream)
+        .unwrap_or_else(|_| panic!("load"));
+    let Err(failed) = states.post_init(2, &mut stream) else {
+        panic!("accepted");
+    };
+    assert_eq!(failed.errors.len(), 1);
+}

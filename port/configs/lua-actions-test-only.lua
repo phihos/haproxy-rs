@@ -1,0 +1,6 @@
+core.register_action("one", {"http-req", "http-res", "tcp-req"}, function(txn, a) end, 1)
+core.register_action("two", {"http-req"}, function(txn, a, b) end, 2)
+core.register_action("two", {"http-req"}, function(txn, a, b) end, 2)
+core.register_service("app", "http", function(applet) end)
+core.register_service("app", "http", function(applet) end)
+core.register_service("raw", "tcp", function(applet) end)

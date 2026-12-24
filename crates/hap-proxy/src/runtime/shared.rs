@@ -144,6 +144,10 @@ pub struct Totals {
 
 pub struct Shared {
     pub global: Global,
+    /// The Lua states.
+    pub(crate) lua: crate::lua::Engine,
+    /// Nothing but logs goes to standard error (`-q`, or in the background).
+    pub quiet: bool,
     pub logs: Logs,
     pub proxies: Vec<Proxy>,
     pub states: Vec<ProxyState>,
@@ -232,6 +236,11 @@ impl Shared {
     pub fn payload_limit(&self) -> usize {
         self.message_capacity()
             .saturating_sub(self.global.tune.max_rewrite.max(0) as usize)
+    }
+
+    /// The proxy of this name, which a section of defaults is not.
+    pub fn proxy_named(&self, name: &[u8]) -> Option<usize> {
+        self.proxies.iter().position(|p| p.name == name)
     }
 
     /// The file a rule names (`pat_ref_lookup`).

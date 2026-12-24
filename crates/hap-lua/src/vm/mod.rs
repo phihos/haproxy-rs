@@ -8,13 +8,14 @@ pub(crate) mod thread;
 
 use std::sync::Arc;
 
+use crate::api::{Host, NoHost};
 use crate::compiler;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
 use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
-pub use call::{Action, CallStatus, Continuation, ProtectedBy};
+pub use call::{Action, CallStatus, Continuation, HostCall, ProtectedBy};
 use thread::THREAD_BYTES;
 pub(crate) use thread::Thread;
 
@@ -236,6 +237,12 @@ impl Lua {
         self.heap.limit = bytes;
         self.heap.floor = self.heap.total;
         self.set_threshold();
+    }
+
+    /// Changes the limit of a state which shares one with others, without moving the point of the next
+    /// collection; 0 removes it.
+    pub fn set_memory_ceiling(&mut self, bytes: usize) {
+        self.heap.limit = bytes;
     }
 
     /// Bytes in use, as counted for the limit.
@@ -644,20 +651,40 @@ impl Lua {
     /// Starts or continues a coroutine. The thread is kept alive by the host: hold it with [`Lua::create_ref`]
     /// while it is suspended. Returned values are valid until the next call into the state.
     pub fn resume(&mut self, thread: ThreadRef, args: &[Value]) -> Resume {
+        self.resume_hosted(thread, args, &mut NoHost)
+    }
+
+    /// [`Lua::resume`] with a host which answers [`Action::Host`].
+    pub fn resume_hosted(
+        &mut self,
+        thread: ThreadRef,
+        args: &[Value],
+        host: &mut dyn Host,
+    ) -> Resume {
         debug_assert_eq!(self.thread_ref, self.main, "resume is not reentrant");
-        self.run_thread(thread, args)
+        self.run_thread(thread, args, host)
     }
 
     /// Calls a function to completion; it cannot yield.
     pub fn call(&mut self, function: Value, args: &[Value]) -> Result<Vec<Value>, LuaError> {
+        self.call_hosted(function, args, &mut NoHost)
+    }
+
+    /// [`Lua::call`] with a host which answers [`Action::Host`].
+    pub fn call_hosted(
+        &mut self,
+        function: Value,
+        args: &[Value],
+        host: &mut dyn Host,
+    ) -> Result<Vec<Value>, LuaError> {
         let thread = self.create_thread(function)?;
         if let Some(t) = self.heap.threads.get_mut(thread.index()) {
             t.main = true;
         }
         let anchor = self.create_ref(Value::Thread(thread))?;
-        let mut outcome = self.run_thread(thread, args);
+        let mut outcome = self.run_thread(thread, args, host);
         while outcome == Resume::Preempted {
-            outcome = self.run_thread(thread, &[]);
+            outcome = self.run_thread(thread, &[], host);
         }
         self.release(anchor);
         match outcome {

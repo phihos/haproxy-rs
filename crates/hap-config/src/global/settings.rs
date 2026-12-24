@@ -34,6 +34,8 @@ pub struct Startup {
     pub max_per_proxy: u32,
     /// `-dr`
     pub resolve_dontfail: bool,
+    /// `-d`
+    pub debug: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -23,6 +23,7 @@ use super::switching::condition;
 use super::{Caps, Mode, Proxy};
 use crate::global::time;
 use crate::parse::Context;
+use crate::proxy::http_rules::lua_names;
 
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[
@@ -398,10 +399,13 @@ fn parse(
         }
         _ => {
             let table = set.actions();
+            let lua = actions::lua_keyword(context, set, action);
             let found = action_names::lookup(table, action);
-            let Some((name, keyword)) = found.and_then(|n| Some((n, actions::keyword(n)?))) else {
+            let registered = found.and_then(|n| Some((n, actions::keyword(n)?)));
+            let Some((name, keyword)) = lua.map(|kind| ("lua.", kind)).or(registered) else {
                 let counters = context.global.stick_counters;
-                return Err(unknown(proxy, set, table, &head, action, counters));
+                let lua = lua_names(context, set);
+                return Err(unknown(proxy, set, table, &head, action, counters, &lua));
             };
             let mut args = Args {
                 context: &mut *context,
@@ -507,6 +511,7 @@ fn unknown(
     head: &[u8],
     word: &[u8],
     counters: u32,
+    lua: &[String],
 ) -> Failure {
     let response = set == RuleSet::TcpResponse;
     let (own, extra) = if response {
@@ -519,8 +524,14 @@ fn unknown(
         );
         (own, REQUEST_EXTRA)
     };
-    let expects = format!("' expects {own}{} in ", action_names::list(table));
-    let suggestion = action_names::suggestion(table, extra, word);
+    let mut list = action_names::list(table);
+    let mut others: Vec<&str> = extra.to_vec();
+    for name in lua {
+        list.push_str(&format!(", '{name}'"));
+        others.push(name);
+    }
+    let expects = format!("' expects {own}{list} in ");
+    let suggestion = action_names::suggestion(table, &others, word);
     let end: &[u8] = if response { b"" } else { b"\n" };
     alert(&[
         b"'",

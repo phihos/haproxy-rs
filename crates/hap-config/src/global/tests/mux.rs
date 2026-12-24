@@ -95,12 +95,12 @@ fn dns_families_show_the_first_item() {
 
 #[test]
 fn suggestions_come_from_the_list_of_c() {
-    let run = run("lua-load /x\nhttp-reuse safe");
+    let run = run("ocsp-update.disable x\nhttp-reuse safe");
     assert_eq!(
         run.messages,
         [
             // The word itself is of C and not suggested.
-            "unknown keyword 'lua-load' in 'global' section",
+            "unknown keyword 'ocsp-update.disable' in 'global' section; did you mean 'ocsp-update.mode' maybe ?",
             "unknown keyword 'http-reuse' in 'global' section; did you mean 'http-errors' maybe ?",
         ]
     );

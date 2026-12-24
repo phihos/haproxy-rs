@@ -1,0 +1,285 @@
+//! The HAProxy Lua API (`hlua.c`, `hlua_fcn.c`): the `core` and `act` tables, the classes, loading scripts and
+//! running the functions they register.
+//!
+//! A [`State`] is one `lua_State` of HAProxy: the one `lua-load` shares between threads, or one of
+//! `lua-load-per-thread`. The crate does no I/O: files, `print` and the clock come from the [`Platform`], and
+//! everything a script asks of the proxy goes through the [`Host`] of the call, which is the loader while the
+//! configuration is read and the stream while a function runs for one.
+
+mod concat;
+mod core;
+mod load;
+mod run;
+mod states;
+mod trace;
+mod txn;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::stdlib::Library;
+use crate::system::System;
+use crate::value::Value;
+use crate::vm::{Lua, Ref};
+
+pub use load::LoadError;
+pub use run::{Call, Coroutine, Outcome, StreamContext, Wake, act};
+pub use states::{PostInit, States};
+
+/// What the states need of the process.
+pub trait Platform: Send + Sync {
+    /// The files, processes and time of the `os`, `io` and `package` libraries.
+    fn system(&self) -> Box<dyn System>;
+    /// Where `print` writes.
+    fn print(&self, text: &[u8]);
+    /// The CPU time of the calling thread in milliseconds, which the timeouts count.
+    fn cpu_ms(&self) -> u64;
+}
+
+/// The settings of `tune.lua.*`.
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    /// A bit for each of [`Library::ALL`].
+    pub libraries: u8,
+    /// Booleans reach scripts as integers (`pre-3.1-bug`).
+    pub bool_as_integer: bool,
+    /// Instructions between forced yields; 0 chooses.
+    pub forced_yield: u32,
+    /// Milliseconds; 0 is no limit.
+    pub burst_ms: u32,
+    pub session_ms: u32,
+    /// Bytes for all states together; 0 is no limit.
+    pub max_memory: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            libraries: u8::MAX,
+            bool_as_integer: true,
+            forced_yield: 0,
+            burst_ms: 1000,
+            session_ms: 4000,
+            max_memory: 0,
+        }
+    }
+}
+
+/// A value as it goes between scripts and samples.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scalar {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Bytes(Vec<u8>),
+}
+
+/// The rule sets an action can be registered for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RuleKind {
+    TcpRequest,
+    TcpResponse,
+    HttpRequest,
+    HttpResponse,
+    HttpAfterResponse,
+}
+
+impl RuleKind {
+    pub(crate) fn parse(name: &[u8]) -> Option<RuleKind> {
+        Some(match name {
+            b"tcp-req" => RuleKind::TcpRequest,
+            b"tcp-res" => RuleKind::TcpResponse,
+            b"http-req" => RuleKind::HttpRequest,
+            b"http-res" => RuleKind::HttpResponse,
+            b"http-after-res" => RuleKind::HttpAfterResponse,
+            _ => return None,
+        })
+    }
+}
+
+/// What `core.add_acl` and its siblings change.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PatternOp {
+    AddAcl,
+    DelAcl,
+    SetMap,
+    DelMap,
+}
+
+/// Why a pattern file cannot be changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PatternError {
+    /// Nothing has loaded a file of this name.
+    Unknown,
+    /// This host cannot reach the pattern files.
+    Unserved,
+}
+
+/// The reply `txn:done(reply)` sends.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub reason: Vec<u8>,
+    pub body: Option<Vec<u8>>,
+    /// In the order of the reply's table, without `content-length`.
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+/// The stream a function runs for.
+pub trait Txn {
+    /// Whether the stream speaks HTTP.
+    fn is_http(&self) -> bool;
+    fn get_var(&mut self, name: &[u8]) -> Option<Scalar>;
+    /// False when the variable is not set (bad name, no room, `ifexist`).
+    fn set_var(&mut self, name: &[u8], value: Scalar, ifexist: bool) -> bool;
+    fn unset_var(&mut self, name: &[u8]) -> bool;
+    /// `txn:done` of an HTTP stream: sends the reply, or closes without one. False when the reply cannot be
+    /// sent.
+    fn done(&mut self, reply: Option<Reply>) -> bool;
+}
+
+/// What a script asks of the process.
+pub trait Host {
+    /// A line of `core.log` and the like, or of the stream's `txn:log`: printable, not yet cut to size.
+    fn log(&mut self, of_stream: bool, level: u8, message: &[u8]);
+    /// A warning (`ha_warning`).
+    fn warning(&mut self, message: &[u8]);
+    /// Seconds since the epoch and microseconds.
+    fn now(&mut self) -> (i64, u32);
+    fn proc_var(&mut self, _name: &[u8]) -> Option<Scalar> {
+        None
+    }
+    fn pattern(
+        &mut self,
+        _op: PatternOp,
+        _file: &[u8],
+        _key: &[u8],
+        _value: &[u8],
+    ) -> Result<(), PatternError> {
+        Err(PatternError::Unserved)
+    }
+    fn txn(&mut self) -> Option<&mut dyn Txn> {
+        None
+    }
+}
+
+/// The host that offers nothing, for [`Lua::resume`].
+pub(crate) struct NoHost;
+
+impl Host for NoHost {
+    fn log(&mut self, _: bool, _: u8, _: &[u8]) {}
+    fn warning(&mut self, _: &[u8]) {}
+    fn now(&mut self) -> (i64, u32) {
+        (0, 0)
+    }
+}
+
+/// A function registered as an action.
+#[derive(Debug)]
+pub(crate) struct Action {
+    pub kind: RuleKind,
+    /// Without `lua.`.
+    pub name: Vec<u8>,
+    pub nargs: usize,
+    pub function: Ref,
+}
+
+/// What the functions of the API share with their [`State`].
+#[derive(Default)]
+pub(crate) struct Data {
+    /// In the order of registration.
+    pub actions: Vec<Action>,
+    /// `register_service`: whether it serves HTTP, and the name.
+    pub services: Vec<(bool, Vec<u8>)>,
+    /// What else `register_*` has named, to warn of a second time.
+    pub names: Vec<(String, Vec<u8>)>,
+    /// `core.register_*` calls which nothing serves yet.
+    pub unserved: Vec<&'static str>,
+    pub inits: Vec<Ref>,
+    /// A function is running for a stream or a task: C's `hlua_gethlua()`.
+    pub running: Option<run::Running>,
+    /// The metatables of the classes.
+    pub classes: Option<txn::Classes>,
+}
+
+pub(crate) type Shared = Arc<Mutex<Data>>;
+
+pub(crate) fn lock(data: &Shared) -> MutexGuard<'_, Data> {
+    data.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One Lua state of the proxy.
+pub struct State {
+    pub(crate) lua: Lua,
+    pub(crate) data: Shared,
+    pub(crate) platform: Arc<dyn Platform>,
+    pub(crate) settings: Settings,
+    /// `core.thread`: 0 for the shared state.
+    pub(crate) id: u32,
+    /// The threads of the process, which share the state of `lua-load`.
+    pub(crate) threads: u32,
+    pub(crate) memory: states::Memory,
+}
+
+/// A string as C functions see it: up to the first NUL.
+pub(crate) fn c_bytes(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+impl State {
+    /// A state with the libraries `tune.lua.openlibs` asks for and the HAProxy API (`hlua_init_state`).
+    pub(crate) fn new(
+        id: u32,
+        settings: Settings,
+        platform: Arc<dyn Platform>,
+        memory: states::Memory,
+    ) -> Result<State, crate::LuaError> {
+        let mut lua = Lua::new();
+        lua.set_system(PlatformSystem(platform.system()));
+        let printer = platform.clone();
+        lua.set_print(move |text| printer.print(text));
+        for (bit, library) in Library::ALL.into_iter().enumerate() {
+            if settings.libraries & (1 << bit) != 0 {
+                lua.open(library)?;
+            }
+        }
+        let data = Shared::default();
+        core::open(&mut lua, &data, id)?;
+        let classes = txn::open(&mut lua, &data)?;
+        lock(&data).classes = Some(classes);
+        Ok(State {
+            lua,
+            data,
+            platform,
+            settings,
+            id,
+            threads: 1,
+            memory,
+        })
+    }
+
+    /// Whether a script has registered this action in this state.
+    pub fn has_action(&self, kind: RuleKind, name: &[u8]) -> bool {
+        lock(&self.data)
+            .actions
+            .iter()
+            .any(|a| a.kind == kind && a.name == name)
+    }
+
+    pub(crate) fn text_of(&self, value: Value) -> Option<Vec<u8>> {
+        match value {
+            Value::Str(_) => self.lua.bytes(value).map(|b| c_bytes(b).to_vec()),
+            Value::Int(i) => Some(i.to_string().into_bytes()),
+            Value::Float(f) => Some(crate::number::float_to_string(f).into_bytes()),
+            _ => None,
+        }
+    }
+}
+
+/// The platform's system, as the state wants to own it.
+struct PlatformSystem(Box<dyn System>);
+
+mod system_forward;

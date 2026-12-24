@@ -1,0 +1,274 @@
+//! The states a configuration builds: the shared one, one per thread, and what they have in common.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::{Host, LoadError, Platform, RuleKind, Settings, State, lock};
+
+/// What a state counts towards `tune.lua.maxmem`, which limits all states together.
+pub(crate) struct Memory {
+    used: Arc<AtomicUsize>,
+    counted: usize,
+}
+
+impl State {
+    /// Runs `f` with the limit which leaves this state what the others do not use.
+    pub(crate) fn with_memory<T>(&mut self, f: impl FnOnce(&mut State) -> T) -> T {
+        let max = usize::try_from(self.settings.max_memory).unwrap_or(usize::MAX);
+        if max == 0 {
+            return f(self);
+        }
+        let used = self.memory.used.load(Ordering::Relaxed);
+        let others = used.saturating_sub(self.memory.counted);
+        self.lua
+            .set_memory_ceiling(max.saturating_sub(others).max(1));
+        let result = f(self);
+        let now = self.lua.memory_used();
+        let before = std::mem::replace(&mut self.memory.counted, now);
+        if now >= before {
+            self.memory.used.fetch_add(now - before, Ordering::Relaxed);
+        } else {
+            self.memory.used.fetch_sub(before - now, Ordering::Relaxed);
+        }
+        result
+    }
+}
+
+/// The states while the configuration is read.
+pub struct States {
+    pub(crate) settings: Settings,
+    platform: Arc<dyn Platform>,
+    used: Arc<AtomicUsize>,
+    /// The state `lua-load` uses, and that of the first thread.
+    shared: State,
+    first: State,
+    /// The words of every `lua-load-per-thread` line, for the other threads.
+    per_thread: Vec<Vec<Vec<u8>>>,
+    /// `lua-prepend-path`: the type and the path.
+    prepend: Vec<(&'static str, Vec<u8>)>,
+    /// Whether a `lua-load` has been seen.
+    pub(crate) loaded: bool,
+}
+
+impl std::fmt::Debug for States {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("States").finish_non_exhaustive()
+    }
+}
+
+/// What can go wrong after the configuration.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PostInit {
+    /// Alerts, in order.
+    pub errors: Vec<Vec<u8>>,
+}
+
+fn new_state(
+    id: u32,
+    settings: Settings,
+    platform: &Arc<dyn Platform>,
+    used: &Arc<AtomicUsize>,
+) -> Result<State, LoadError> {
+    let memory = Memory {
+        used: used.clone(),
+        counted: 0,
+    };
+    let mut state = State::new(id, settings, platform.clone(), memory)
+        .map_err(|_| LoadError::Message(b"Lua out of memory error".to_vec()))?;
+    state.with_memory(|_| {});
+    Ok(state)
+}
+
+impl States {
+    /// `hlua_init()`: the two states that exist from the first Lua line on.
+    pub fn new(settings: Settings, platform: Arc<dyn Platform>) -> Result<States, LoadError> {
+        let used = Arc::new(AtomicUsize::new(0));
+        let shared = new_state(0, settings, &platform, &used)?;
+        let first = new_state(1, settings, &platform, &used)?;
+        Ok(States {
+            settings,
+            platform,
+            used,
+            shared,
+            first,
+            per_thread: Vec::new(),
+            prepend: Vec::new(),
+            loaded: false,
+        })
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// Settings read after the states were made apply to them too.
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.shared.settings = settings;
+        self.first.settings = settings;
+    }
+
+    /// `lua-load <file> [args...]`
+    pub fn load(&mut self, words: &[Vec<u8>], host: &mut dyn Host) -> Result<(), LoadError> {
+        self.loaded = true;
+        self.shared.load(words, host)
+    }
+
+    /// `lua-load-per-thread <file> [args...]`; the file name is already absolute.
+    pub fn load_per_thread(
+        &mut self,
+        words: &[Vec<u8>],
+        host: &mut dyn Host,
+    ) -> Result<(), LoadError> {
+        self.loaded = true;
+        self.per_thread.push(words.to_vec());
+        self.first.load(words, host)
+    }
+
+    /// `lua-prepend-path <path> [path|cpath]`
+    pub fn prepend_path(&mut self, kind: &'static str, path: &[u8]) -> Result<(), Vec<u8>> {
+        self.prepend.push((kind, path.to_vec()));
+        self.shared.prepend_path(kind, path)?;
+        self.first.prepend_path(kind, path)
+    }
+
+    /// The number of arguments of the action `name` (without `lua.`) of `kind`, if a script registered it.
+    pub fn action(&self, kind: RuleKind, name: &[u8]) -> Option<usize> {
+        [&self.shared, &self.first].into_iter().find_map(|state| {
+            lock(&state.data)
+                .actions
+                .iter()
+                .find(|a| a.kind == kind && a.name == name)
+                .map(|a| a.nargs)
+        })
+    }
+
+    /// The names of the actions of `kind` in the order of their registration.
+    pub fn action_names(&self, kind: RuleKind) -> Vec<Vec<u8>> {
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        for state in [&self.shared, &self.first] {
+            for action in &lock(&state.data).actions {
+                if action.kind == kind && !names.contains(&action.name) {
+                    names.push(action.name.clone());
+                }
+            }
+        }
+        names
+    }
+
+    /// Whether `register_service` was called with this name, for HTTP or for TCP.
+    pub fn service(&self, name: &[u8]) -> Option<bool> {
+        [&self.shared, &self.first].into_iter().find_map(|state| {
+            let data = lock(&state.data);
+            data.services
+                .iter()
+                .find(|(_, n)| n == name)
+                .map(|&(http, _)| http)
+        })
+    }
+
+    /// What has been registered that nothing serves yet; each is given once.
+    pub fn take_unserved(&mut self) -> Vec<&'static str> {
+        let mut all = Vec::new();
+        for state in [&self.shared, &self.first] {
+            all.append(&mut lock(&state.data).unserved);
+        }
+        all.dedup();
+        all
+    }
+
+    /// `hlua_post_init()`: the states of the other threads, the `register_init` functions, and the check that
+    /// every function is registered in all threads or in none. The states come back with the shared one first,
+    /// then one per thread.
+    pub fn post_init(
+        mut self,
+        threads: usize,
+        host: &mut dyn Host,
+    ) -> Result<Vec<State>, PostInit> {
+        let mut errors = Vec::new();
+        if !self.shared.run_inits(host, &mut errors) {
+            return Err(PostInit { errors });
+        }
+        let mut states = vec![self.first];
+        for id in 2..=threads.max(1) as u32 {
+            let mut state = match new_state(id, self.settings, &self.platform, &self.used) {
+                Ok(state) => state,
+                Err(error) => {
+                    errors.push([b"Lua init: ", error.message()].concat());
+                    return Err(PostInit { errors });
+                }
+            };
+            for (kind, path) in &self.prepend {
+                if let Err(message) = state.prepend_path(kind, path) {
+                    errors.push([b"Lua init: ", &message[..]].concat());
+                    return Err(PostInit { errors });
+                }
+            }
+            for words in &self.per_thread {
+                if let Err(error) = state.load(words, host) {
+                    errors.push([b"Lua init: ", error.message()].concat());
+                    return Err(PostInit { errors });
+                }
+            }
+            states.push(state);
+        }
+        for state in &mut states {
+            if !state.run_inits(host, &mut errors) {
+                return Err(PostInit { errors });
+            }
+        }
+        states.insert(0, self.shared);
+        for state in &mut states {
+            state.threads = threads.max(1) as u32;
+        }
+        check_references(&states, &mut errors);
+        if errors.is_empty() {
+            Ok(states)
+        } else {
+            Err(PostInit { errors })
+        }
+    }
+}
+
+/// Each function must be in the shared state alone, or in every thread's.
+fn check_references(states: &[State], errors: &mut Vec<Vec<u8>>) {
+    let registered: Vec<Vec<(RuleKind, Vec<u8>)>> = states
+        .iter()
+        .map(|state| {
+            let data = lock(&state.data);
+            data.actions
+                .iter()
+                .map(|a| (a.kind, a.name.clone()))
+                .collect()
+        })
+        .collect();
+    let mut all: Vec<&(RuleKind, Vec<u8>)> = Vec::new();
+    for function in registered.iter().flatten() {
+        if !all.contains(&function) {
+            all.push(function);
+        }
+    }
+    let threads = &registered[1..];
+    for function in all {
+        let name = String::from_utf8_lossy(&function.1);
+        let have = threads.iter().filter(|r| r.contains(function)).count();
+        if have != 0 && have != threads.len() {
+            errors.push(
+                format!(
+                    "Lua function '{name}' is not referenced in all thread. Expect function in all thread \
+                     or in none thread."
+                )
+                .into_bytes(),
+            );
+        } else if registered[0].contains(function) == (have != 0) {
+            errors.push(
+                format!(
+                    "Lua function '{name}' is referenced both ins shared Lua context (through lua-load) \
+                     and per-thread Lua context (through lua-load-per-thread). these two context \
+                     exclusive."
+                )
+                .into_bytes(),
+            );
+        }
+    }
+}

@@ -5,6 +5,7 @@ use super::thread::{
     Protect, SLOT_BYTES, Then, Thread, ThreadState,
 };
 use super::{Event, Lua, Resume};
+use crate::api::Host;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Upvalue};
 use crate::value::{FuncRef, ThreadRef, Value};
@@ -63,12 +64,19 @@ pub enum Action {
         args: usize,
         then: Continuation,
     },
+    /// Ask the host of the running [`Lua::resume_hosted`] or [`Lua::call_hosted`] for something, then do what the
+    /// function says. It works wherever a function may run: nothing is suspended.
+    Host(HostCall),
     /// Close the pending to-be-closed variables of a suspended or dead coroutine (`coroutine.close`).
     Close {
         thread: ThreadRef,
         then: Continuation,
     },
 }
+
+/// The second half of a host function which needs the host's data.
+pub type HostCall =
+    Box<dyn FnOnce(&mut Lua, &mut dyn Host) -> Result<Action, LuaError> + Send + 'static>;
 
 /// What the run loop does next.
 pub(crate) enum Step {
@@ -100,7 +108,12 @@ impl Lua {
         self.thread_ref = thread;
     }
 
-    pub(super) fn run_thread(&mut self, thread: ThreadRef, args: &[Value]) -> Resume {
+    pub(super) fn run_thread(
+        &mut self,
+        thread: ThreadRef,
+        args: &[Value],
+        host: &mut dyn Host,
+    ) -> Resume {
         let home = self.thread_ref;
         if thread == home {
             return self.refuse("cannot resume non-suspended coroutine");
@@ -114,7 +127,7 @@ impl Lua {
         self.root = thread;
         self.thread.c_depth = 1 + self.c_calls();
         let step = self.enter_thread(args);
-        let outcome = self.run(step);
+        let outcome = self.run(step, host);
         self.switch_to(home);
         self.root = home;
         outcome
@@ -165,11 +178,12 @@ impl Lua {
         }
     }
 
-    fn run(&mut self, mut step: Stepped) -> Resume {
+    fn run(&mut self, mut step: Stepped, host: &mut dyn Host) -> Resume {
         loop {
             self.heap.check_limit();
             step = match step {
                 Ok(Step::Run) => self.execute(),
+                Ok(Step::Act(Action::Host(call))) => call(self, host).map(Step::Act),
                 Ok(Step::Act(action)) => self.act(action),
                 Ok(Step::Exit(outcome)) => return outcome,
                 Err(error) => self.throw(error),
@@ -403,6 +417,8 @@ impl Lua {
 
     fn act(&mut self, action: Action) -> Stepped {
         match action {
+            // `run` hands these to the host before they get here.
+            Action::Host(_) => Err(self.error("no host")),
             Action::Return(n) => self.finish(n),
             Action::Call {
                 args,

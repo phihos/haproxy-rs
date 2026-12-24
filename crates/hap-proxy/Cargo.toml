@@ -12,6 +12,7 @@ bitflags = "2"
 hap-config = { path = "../hap-config" }
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
+hap-lua = { path = "../hap-lua" }
 hap-net = { path = "../hap-net" }
 hap-sample = { path = "../hap-sample" }
 nix = { version = "0.32", features = ["signal"] }

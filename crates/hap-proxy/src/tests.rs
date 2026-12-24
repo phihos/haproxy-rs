@@ -142,6 +142,8 @@ impl Proxying {
             sockets.push((Owner::Cli { bind }, receiver));
         }
         let mut setup = Setup {
+            lua: Vec::new(),
+            quiet: false,
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
             proxies: std::mem::take(&mut parser.proxies.list),

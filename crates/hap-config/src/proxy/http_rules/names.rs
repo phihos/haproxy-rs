@@ -190,7 +190,7 @@ pub(crate) fn list(table: Names) -> String {
 
 /// ` Did you mean 'x' maybe ?`, or nothing. `extra` are words without a
 /// registered action.
-pub(crate) fn suggestion(table: Names, extra: &[&'static str], word: &[u8]) -> String {
+pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> String {
     if word.is_empty() {
         return String::new();
     }

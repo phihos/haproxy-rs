@@ -4,8 +4,10 @@
 use std::io::{self, Cursor, ErrorKind, Read};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hap_core::addr::{AddrEnv, IpFamily, SocketInfo};
+use hap_lua::api::Platform;
 
 use crate::env::Environment;
 
@@ -62,7 +64,36 @@ pub trait System {
     fn set_current_dir(&self, path: &Path) -> io::Result<()>;
     fn set_niceness(&self, niceness: i32) -> io::Result<()>;
     fn niceness(&self) -> io::Result<i32>;
+    /// What Lua states get of the process.
+    fn lua_platform(&self) -> Arc<dyn Platform> {
+        Arc::new(NoPlatform)
+    }
+    /// The variables `os.getenv` sees from now on: those of the configuration.
+    fn lua_environment(&self, _env: &Environment) {}
+    /// Ends the process, where C does in the middle of parsing.
+    fn exit(&self, _status: i32) {}
+    /// `DDD/HHMMSS (pid)` of the lines scripts write to standard error.
+    fn log_stamp(&self) -> String {
+        String::new()
+    }
 }
+
+/// The platform of a host which has none.
+struct NoPlatform;
+
+impl Platform for NoPlatform {
+    fn system(&self) -> Box<dyn hap_lua::System> {
+        Box::new(NoFiles)
+    }
+    fn print(&self, _: &[u8]) {}
+    fn cpu_ms(&self) -> u64 {
+        0
+    }
+}
+
+struct NoFiles;
+
+impl hap_lua::System for NoFiles {}
 
 /// The view of [`System`] that address parsing takes: variables are those of
 /// the configuration.

@@ -4,6 +4,7 @@ mod cli;
 mod keywords;
 mod limits;
 mod listeners;
+mod lua;
 mod memdebug;
 mod output;
 mod privileges;
@@ -125,6 +126,7 @@ fn start(
         local_peer_on_command_line: options.local_peer.is_some(),
         max_per_proxy: options.maxpconn.try_into().unwrap_or(0),
         resolve_dontfail: options.resolve_dontfail,
+        debug: options.debug,
     };
     global.local_peer = options
         .local_peer
@@ -308,6 +310,7 @@ fn finish(
         http_errors: std::mem::take(&mut parser.sections.http_errors),
         env,
         unserved: &parser.unserved,
+        lua: parser.lua.take(),
         layout,
         cpus,
         readiness,

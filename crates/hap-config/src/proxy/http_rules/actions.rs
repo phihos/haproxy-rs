@@ -95,6 +95,40 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
     })
 }
 
+/// The parser of an action a script has registered for `set` (`action_register_lua`).
+pub(crate) fn lua_keyword(context: &Context, set: RuleSet, word: &[u8]) -> Option<ActionKeyword> {
+    let name = word.strip_prefix(b"lua.")?;
+    context.lua.as_ref()?.action(set.lua_kind()?, name)?;
+    Some(ActionKeyword {
+        parse: lua_action,
+        access_control: false,
+        experimental: false,
+    })
+}
+
+fn lua_action(a: &mut Args) -> Parsed {
+    let name = a.action().strip_prefix(b"lua.").unwrap_or_default();
+    let count = a
+        .context
+        .lua
+        .as_ref()
+        .and_then(|states| states.action(a.set.lua_kind()?, name));
+    let count = count.unwrap_or(0);
+    let mut args = Vec::new();
+    for _ in 0..count {
+        let word = a.peek(0);
+        if word.is_empty() {
+            return Err(format!("expect {count} arguments").into_bytes());
+        }
+        args.push(word.to_vec());
+        a.at += 1;
+    }
+    Ok(Action::Lua {
+        name: name.to_vec(),
+        args,
+    })
+}
+
 impl<'w> Args<'_, '_, 'w> {
     /// Word `i`, empty past the last one.
     pub fn word(&self, i: usize) -> &'w [u8] {

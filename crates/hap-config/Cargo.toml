@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
+hap-lua = { path = "../hap-lua" }
 hap-sample = { path = "../hap-sample" }
 hap-tls = { path = "../hap-tls" }
 bitflags = "2"

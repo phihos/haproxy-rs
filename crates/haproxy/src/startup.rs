@@ -38,6 +38,8 @@ pub struct Start<'a> {
     /// The environment as the configuration left it.
     pub env: &'a Environment,
     pub unserved: &'a Unserved,
+    /// The Lua states, if the configuration has Lua.
+    pub lua: Option<hap_lua::api::States>,
     /// The (group, thread of the group) of every thread.
     pub layout: Vec<(usize, usize)>,
     /// The processors each thread is to run on, if any.
@@ -58,6 +60,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         http_errors,
         env,
         unserved,
+        lua,
         layout,
         cpus,
         readiness,
@@ -73,6 +76,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     if unserved.refuse(diag) || refuse_modes(&proxies, diag) {
         return 1;
     }
+
+    // `hlua_post_init()`
+    let patterns = proxies.sample.patterns.files();
+    let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
+        return 1;
+    };
 
     // The sockets of proxies count, though the runtime will bind them.
     let listening = listeners::count(&global) + proxies.sockets();
@@ -276,11 +285,39 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         max_conn,
         max_fd: i32::try_from(limits.maxsock).ok(),
         local_time: process::local_time,
+        lua,
+        quiet: diag.quiet && !diag.verbose,
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
         on_threads_started: Box::new(move || after.seal_process()),
         seed: process::random_seed(),
     };
     hap_proxy::serve(setup, &mut |message| diag.warning(message))
+}
+
+/// Loads the scripts of the other threads and runs the `register_init` functions. `None` ends the start.
+fn start_lua(
+    states: Option<hap_lua::api::States>,
+    global: &Global,
+    patterns: &[std::sync::Arc<hap_sample::pattern::File>],
+    env: &Environment,
+    threads: usize,
+    diag: &mut Diagnostics,
+) -> Option<Vec<hap_lua::api::State>> {
+    let Some(mut states) = states else {
+        return Some(Vec::new());
+    };
+    crate::lua::set_environment(env);
+    states.set_settings(global.lua.settings());
+    let mut loader = hap_config::global::Loader::new(diag, &process::Host, global, patterns);
+    match states.post_init(threads, &mut loader) {
+        Ok(states) => Some(states),
+        Err(failed) => {
+            for error in failed.errors {
+                diag.alert(error);
+            }
+            None
+        }
+    }
 }
 
 /// Frontends in a mode nothing serves yet. True if there is one.

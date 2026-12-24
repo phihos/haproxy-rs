@@ -24,11 +24,12 @@ mod tunnel;
 
 pub(crate) use count::class;
 
+use hap_lua::api::StreamContext;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use hap_http::message::Message;
+use hap_http::message::{LineFlags, Message};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 
@@ -102,6 +103,12 @@ pub struct Stream<'a> {
     pub(crate) record: Record,
     /// Whether the backend counts the stream.
     assigned: bool,
+    /// Whether the client spoke HTTP/1.1, which the request no longer says once it is forwarded.
+    client_is_11: bool,
+    /// `txn:done` closed without a response, which logs show as status 0.
+    no_status: bool,
+    /// What Lua functions keep from one rule to the next.
+    lua: [StreamContext; 2],
     /// What has been passed on, to the server and to the client.
     pub(crate) sent: counters::Bytes,
     /// Whether the server counts a connection of the stream.
@@ -141,6 +148,9 @@ impl<'a> Stream<'a> {
             .map(|line| context::format_request_line(line, shared.uri_length));
         let mut record = Record::new(session, numbers);
         record.bytes_in = log::payload(&request);
+        let client_is_11 = request
+            .request_line()
+            .is_some_and(|line| line.flags.has(LineFlags::VER_11));
         let frontend = &shared.proxies[session.frontend];
         let captured = Captured::new(frontend);
         let client = Addresses {
@@ -172,6 +182,9 @@ impl<'a> Stream<'a> {
             termination: *b"--",
             record,
             assigned: false,
+            client_is_11,
+            no_status: false,
+            lua: Default::default(),
             sent: counters::Bytes::default(),
             connected: false,
             server_private: false,
@@ -262,6 +275,9 @@ impl<'a> Stream<'a> {
             log::stream_ended(&mut self);
         }
         self.count_stream(false);
+        self.shared
+            .lua
+            .release(self.session.thread.index, &mut self.lua);
         outcome
     }
 }

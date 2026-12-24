@@ -10,11 +10,14 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
 use hap_config::global::System;
 use hap_core::addr::{IpFamily, SocketInfo};
+use hap_lua::api::Platform;
 use hap_sample::LocalTime;
 use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
 use nix::sys::prctl;
@@ -42,6 +45,38 @@ pub fn ipv6_reuseport() -> bool {
 pub struct Host;
 
 impl System for Host {
+    fn lua_platform(&self) -> Arc<dyn Platform> {
+        crate::lua::platform()
+    }
+
+    fn lua_environment(&self, env: &Environment) {
+        crate::lua::set_environment(env);
+    }
+
+    fn log_stamp(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let tm = local_time(now).tm;
+        let start = hap_core::time::Tm {
+            month: 0,
+            day: 1,
+            ..tm
+        };
+        let day = (hap_core::time::timegm(&tm) - hap_core::time::timegm(&start)) / 86_400;
+        format!(
+            "{day:03}/{:02}{:02}{:02} ({})",
+            tm.hour,
+            tm.minute,
+            tm.second,
+            std::process::id()
+        )
+    }
+
+    fn exit(&self, status: i32) {
+        std::process::exit(status);
+    }
+
     fn user_id(&self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| 0)?;
         let user = User::from_name(name).map_err(|e| e as i32)?;
@@ -372,6 +407,27 @@ pub fn local_time(seconds: i64) -> LocalTime {
         offset: offset as i32,
         zone,
     }
+}
+
+fn clock_nanos(clock: libc::clockid_t) -> u128 {
+    let mut time = MaybeUninit::<libc::timespec>::zeroed();
+    // SAFETY: the pointer is valid for the structure clock_gettime() writes.
+    if unsafe { libc::clock_gettime(clock, time.as_mut_ptr()) } != 0 {
+        return 0;
+    }
+    // SAFETY: clock_gettime() succeeded, and all fields were zeroed before.
+    let time = unsafe { time.assume_init() };
+    time.tv_sec as u128 * 1_000_000_000 + time.tv_nsec as u128
+}
+
+/// The CPU time of the calling thread in milliseconds.
+pub fn thread_cpu_ms() -> u64 {
+    (clock_nanos(libc::CLOCK_THREAD_CPUTIME_ID) / 1_000_000) as u64
+}
+
+/// The CPU time of the process, as `clock()` counts it.
+pub fn process_cpu_seconds() -> f64 {
+    clock_nanos(libc::CLOCK_PROCESS_CPUTIME_ID) as f64 / 1e9
 }
 
 /// A seed for the random choices of the runtime.
