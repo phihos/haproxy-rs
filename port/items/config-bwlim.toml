@@ -1,5 +1,5 @@
 title = "Configuration: filter lines and bandwidth limits"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["config-tcp-rules", "config-options-errors"]
 touches = ["crates/hap-config/src/filters/mod.rs", "crates/hap-config/src/filters/bwlim.rs"]
