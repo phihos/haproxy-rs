@@ -1,0 +1,14 @@
+title = "Bandwidth limits and the trace filter at run time"
+status = "ready"
+priority = 11
+depends_on = ["compression", "stick-table-store"]
+touches = ["crates/hap-proxy/src/filters/"]
+subsystems = []
+upstream = ["src/flt_bwlim.c", "src/flt_trace.c", "src/filters.c: the calls of the analyzers"]
+vtc = []
+details = """
+config-bwlim parses them and a start refuses them (Context::not_served). bwlim-in and bwlim-out per stream and shared through a stick table, set-bandwidth-limit in the four rule sets, min-size, periods; the trace filter
+with quiet, random-forwarding and hexdump. compression builds the way filters see a stream: use it, for HTTP and TCP and in the order of Proxy::filters.
+`-c` of a `filter trace` without quiet ends with `<time> [<name>] filter deinitialized` on stderr in C, ours prints nothing: do this first.
+A bandwidth limit holds the stream without polling, and does not keep a stream whose client left. Compare the bytes per second with the reference, for one and for 200 streams.
+"""
