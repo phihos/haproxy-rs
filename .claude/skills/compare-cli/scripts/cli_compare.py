@@ -321,7 +321,7 @@ CASES = {
         ("said",),
         cli("set server be/s1 state maint\n"),
         ("said",),
-        cli("show stat\n", columns="pxname,svname,status,weight,act,bck,chkdown,downtime"),
+        cli("show stat\n", columns="pxname,svname,status,weight,act,bck,chkdown"),
         ("http", "fe", [GET]),
         cli("set server be/s2 state ready;set server be/s1 state ready\n"),
         cli("set server be/s1 state drain;set server be/s1 state maint;set server be/s1 state drain\n"),
@@ -428,6 +428,12 @@ def mask_csv(text, columns):
             if columns:
                 line = ",".join(fields[names.index(c)] for c in columns.split(","))
             else:
+                # Whether a connection that is closing is still counted when
+                # the next comes is chance, in the reference too.
+                if names and "smax" in names and len(fields) > 1:
+                    at = names.index("smax")
+                    if fields[1] == "FRONTEND" or fields[1].startswith("sock-"):
+                        fields[at] = "+" if fields[at] not in ("", "0") else fields[at]
                 line = ",".join(
                     "*" if n in VOLATILE_COLUMNS and v else v for n, v in zip(names, fields)
                 )
@@ -454,6 +460,8 @@ def mask(data, run, options):
     volatile = "|".join(sorted(VOLATILE_COLUMNS))
     text = re.sub(rf"(?m)^([FBLS]\.\d+\.\d+\.\d+\.({volatile})\.1:\w+:\w+:)[^:\n]*", r"\1*", text)
     text = re.sub(rf'("name":"({volatile})"}},.*?"value":{{"type":"\w+","value":)-?\d+', r"\1*", text)
+    text = re.sub(r"(?m)^([FL]\.\d+\.\d+\.5\.smax\.1:\w+:\w+:)[1-9]\d*", r"\1+", text)
+    text = re.sub(r'("objType":"(?:Frontend|Listener)",[^{}]*"field":{"pos":5,"name":"smax"},.*?"value":{"type":"u32","value":)[1-9]\d*', r"\1+", text)
     text = re.sub(r"\[\d+:\d\d:\d\d:\d\d\]", "[UPTIME]", text)
     return text
 

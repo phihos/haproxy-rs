@@ -65,7 +65,7 @@ pub use stream::context::utc;
 
 use listener::Socket;
 use runtime::counters::Clock;
-use runtime::{ListenerState, ProxyState, Shared};
+use runtime::{ListenerState, ProxyState, Shared, Status};
 use runtime::{Signals, State};
 
 /// What a socket listens for.
@@ -336,7 +336,10 @@ fn soft_stop(shared: &Arc<Shared>, warn: &mut dyn FnMut(String)) {
             .proxies
             .iter()
             .zip(&shared.states)
-            .filter(move |(p, _)| !p.disabled && listens(p) == wanted)
+            // One that `shutdown frontend` stopped has said so.
+            .filter(move |(p, state)| {
+                !p.disabled && state.status() != Status::Stopped && listens(p) == wanted
+            })
     });
     for (proxy, state) in order {
         let message = format!(
