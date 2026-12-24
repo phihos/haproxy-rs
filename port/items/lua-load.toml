@@ -1,15 +1,16 @@
 title = "Lua: loading scripts and registering actions, fetches, converters, services and tasks"
 status = "ready"
-priority = 9
-depends_on = ["lua-stdlib", "http-rules", "config-checks", "config-tcp-rules", "config-options-errors", "logging-core"]
+priority = 6
+depends_on = ["lua-stdlib", "http-rules", "logging-core"]
 touches = ["crates/hap-lua/src/api/", "crates/hap-config/src/global/lua.rs", "crates/hap-proxy/src/lua/"]
 subsystems = []
 upstream = ["src/hlua.c: hlua_load(), hlua_load_per_thread(), hlua_config_prepend_path(), hlua_register_*(), hlua_run_*(), hlua_alert()", "src/hlua_fcn.c: the core functions"]
 vtc = []
-strict = ["mut:mailers.", "kw:global.lua-load.", "kw:global.lua-load-per-thread.", "kw:global.lua-prepend-path."]
+strict = ["kw:global.lua-load.", "kw:global.lua-load-per-thread.", "kw:global.lua-prepend-path."]
 details = """
 29 reference tests stop at lua-load. The keywords with C's messages (three of tune.lua.openlibs and bool-sample-conversion are only reachable here), core.register_*, core.log and Alert, the states (shared
 and per thread), yielding, the limits of tune.lua.* (stored by config-mux-tuning, not applied yet), TXN, Fetches and Converters. Sockets, applets, filters, the HTTP client and events are items of their
-own; plan them when this starts. `mut:mailers.` is one test, reg-tests/mailers/healthcheckmail.vtc, whose configuration needs all the dependencies.
-Before the start: split this if it is larger than 3000 lines, and choose tests from reg-tests/lua whose needs are met.
+own; plan them when this starts. Hand in in this order: loading with the keywords and core.*, actions with TXN, then fetches, converters and the message classes, then services and tasks.
+hap_lua::System is implemented by the host; a script's files, time and processes go through it, and -c loads scripts as C does. compare_less in hap-lua is crate-internal; debug.sethook and gethook are missing.
+Choose the tests from reg-tests/lua and the others marked feature LUA whose needs are met; the feature is reported last.
 """

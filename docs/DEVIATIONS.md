@@ -12,4 +12,5 @@ Only differences that Rust-only dependencies force. The coordinator adds them, w
 - `-dM` is checked and accepted but changes nothing: there are no memory pools to debug.
 - Start-up output to a closed pipe is dropped, where C is killed by SIGPIPE: Rust programs start with SIGPIPE ignored.
 - Lua runs in an interpreter of our own. Precompiled chunks are refused, garbage collection happens at other moments, and `collectgarbage("count")`, the exact
-  point where `tune.lua.maxmem` strikes, the instructions between forced yields and the addresses in `tostring` differ. Lua modules written in C cannot be loaded.
+  point where `tune.lua.maxmem` strikes, the instructions between forced yields and the addresses in `tostring` differ. Lua modules written in C cannot be loaded. `string.dump` refuses every function, and the locale of
+  scripts is always C.
