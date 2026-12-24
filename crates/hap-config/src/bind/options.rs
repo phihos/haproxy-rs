@@ -174,7 +174,7 @@ pub(super) fn id(
     if let Some(other) = own.or_else(taken) {
         let head = format!("' : custom id {number} already used at ");
         let at = format!(":{} ('bind ", other.line);
-        return Err([
+        let message = [
             b"'",
             word,
             head.as_bytes(),
@@ -183,8 +183,10 @@ pub(super) fn id(
             &other.argument,
             b"')",
         ]
-        .concat()
-        .into());
+        .concat();
+        // The socket keeps the number it was changed to.
+        bind.id = bind.id.map(|_| number);
+        return Err(message.into());
     }
     bind.id = Some(number);
     Ok(())
