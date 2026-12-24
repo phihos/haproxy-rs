@@ -9,5 +9,7 @@ vtc = ["reg-tests/http-messaging/h1_connect_target_validation.vtc", "reg-tests/h
 details = """
 http-server-close, httpclose, http-pretend-keepalive, server keep-alive as far as reuse is not needed, 100-continue, upgrade and CONNECT tunnels with timeout tunnel, HEAD and bodyless
 responses, half-close and nolinger, http-ignore-probes, timeouts http-request and http-keep-alive, h1-case-adjust, accepted violations and hardening, the text of connection headers.
+Known from http-rules: `http-response set-status 100` makes the reference send the response head, ours nothing (h1/encode.rs); `auth` never gives the 407 of option http-use-proxy-header; `option http-buffer-request`
+can use the waiting of wait-for-body.
 Proof: the reg-tests of http-messaging that need nothing else, and byte comparison through both proxies.
 """
