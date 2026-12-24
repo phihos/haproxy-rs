@@ -228,7 +228,8 @@ impl Parser {
     /// (`post_check_list`). False ends the start.
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
         proxy::post_check(&self.proxies, &self.global, diag);
-        self.sections.traces.check_sinks(diag)
+        let ssl = self.global.check_async_tables(diag);
+        self.sections.traces.check_sinks(diag) && ssl
     }
 
     /// Looks up the host names of server addresses. False ends the start.

@@ -193,3 +193,24 @@ fn a_missing_healthcheck_leaves_the_checks_running() {
     );
     assert_eq!(messages.len(), 2);
 }
+
+#[test]
+fn tls_defaults_and_lists() {
+    let servers = servers(
+        "global\n ssl-default-server-ciphers HIGH\n ssl-default-server-options ssl-max-ver \
+         TLSv1.3 no-tls-tickets\nbackend b\n mode http\n default-server ssl verify none\n \
+         server s 127.0.0.1:80\n server t 127.0.0.1:80 ciphers AES128-SHA no-ssl\n",
+    );
+    assert_eq!(
+        servers[0].settings.ssl.ciphers.as_deref(),
+        Some(&b"HIGH"[..])
+    );
+    assert!(servers[0].settings.ssl.no_tickets);
+    assert!(servers[1].settings.ssl.inherited);
+    let found = messages(
+        "backend b\n server s 127.0.0.1:80 ssl verify none ciphers x curves x sigalgs x\n",
+    );
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].ends_with("unable to set SSL cipher list to 'x'."));
+    assert!(found[2].ends_with("unable to set SSL curves list to 'x' for server 's'."));
+}

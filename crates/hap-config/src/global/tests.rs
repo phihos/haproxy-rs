@@ -737,3 +737,43 @@ fn replaced_mechanisms() {
         ),
     ]);
 }
+
+#[test]
+fn tls_keywords() {
+    let global = ok(
+        "ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets strict-sni\n\
+         ssl-default-server-options no-renegotiate no-tlsv13\nssl-default-server-ciphers HIGH\n\
+         ssl-security-level 0\nssl-load-extra-files key sctl\nca-base /ca\nssl-provider base\n\
+         tune.ssl.default-dh-param -1\nssl-passphrase-cmd /bin/cmd a b",
+    );
+    assert_eq!(global.ssl.bind.versions.min, 4);
+    assert!(global.ssl.bind.no_tickets && global.ssl.bind.strict_sni);
+    assert_eq!(global.ssl.server.ciphers.as_deref(), Some(&b"HIGH"[..]));
+    assert_eq!(global.ssl.server.versions.disabled, 0x10);
+    assert_eq!(global.ssl.renegotiate, Some(false));
+    assert_eq!(global.ssl.ca_base.as_deref(), Some(&b"/ca"[..]));
+    assert_eq!(global.tls.store.options.security_level, 0);
+    assert!(global.tls.store.options.extra_files.key);
+    assert!(!global.tls.store.options.extra_files.bundle);
+    let command = global.tls.store.options.passphrase_command.expect("set");
+    assert_eq!(command, [&b"/bin/cmd"[..], b"a", b"b"]);
+    refused(&[
+        (
+            "ssl-default-server-options ssl-min-ver x",
+            "'x' : unknown ssl/tls version on global statement 'ssl-default-server-options'.",
+        ),
+        (
+            "ssl-default-bind-curves",
+            "global statement 'ssl-default-bind-curves' expects a curves suite as an arguments.",
+        ),
+        (
+            "tune.ssl.lifetime 1x",
+            "unexpected character 'x' in argument to <tune.ssl.lifetime>.",
+        ),
+        (
+            "ssl-load-extra-files none key",
+            "'ssl-load-extra-files' 'none' and 'all' can be only used alone",
+        ),
+        ("ssl-propquery a=1,b=2,c=3 x", "(null)"),
+    ]);
+}

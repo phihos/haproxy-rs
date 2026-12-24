@@ -11,7 +11,8 @@ use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_tls::algorithms;
 use hap_tls::store::ExtraFiles;
 
-use super::{Keyword, KeywordError, KeywordResult, alert, keyword, too_many, warning};
+use super::{Global, Keyword, KeywordError, KeywordResult, alert, keyword, too_many, warning};
+use crate::diag::Diagnostics;
 use crate::parse::{Context, Statement};
 use crate::proxy::server::TlsVersions;
 use crate::text::os_error;
@@ -157,6 +158,18 @@ pub(super) const KEYWORDS: &[Keyword] = &[
     keyword("ssl-load-extra-del-ext", load_extra_del_ext),
     keyword("ssl-passphrase-cmd", passphrase_cmd),
 ];
+
+impl Global {
+    /// `cfgparse_ssl_post_check()`. False ends the start.
+    pub(crate) fn check_async_tables(&self, diag: &mut Diagnostics) -> bool {
+        let apart = self.no_effect.fd_tables_per_thread_group && self.thread_groups.len() > 1;
+        if self.ssl.mode_async && apart {
+            diag.alert("tune.fd.tables per-thread-group is incompatible with ssl-mode-async");
+            return false;
+        }
+        true
+    }
+}
 
 fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name))
