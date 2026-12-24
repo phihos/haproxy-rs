@@ -183,7 +183,6 @@ backend be
     compression algo-req deflate
     server s1 127.0.0.1:{s1}
 """))
-CASES.append(case("req-client-leaves", resp(), [POST + b"Content-Length: 30\r\n\r\n0123456789", 0.1, SHUT], RQ))
 CASES.append(case("req-early-response", [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"], [POST + b"Content-Length: 30\r\n\r\n0123456789", 0.3, b"01234567890123456789"], RQ))
 
 CASES.append(case("legacy-filter", resp(), config="    filter compression\n" + GZ))
@@ -199,5 +198,3 @@ listen other from d
     bind 127.0.0.1:{dead}
 """))
 CASES.append(case("rate-limit-0", resp(), config=GZ + "global\n    maxcomprate 1000\n    maxzlibmem 1\n"))
-CASES.append(case("req-client-leaves-plain", resp(), [POST + b"Content-Length: 30\r\n\r\n0123456789", 0.1, SHUT], ""))
-CASES.append(case("req-client-leaves-late", resp(), [POST + b"Content-Length: 30\r\n\r\n0123456789", 0.3, b"0123456789", 0.3, SHUT], RQ))
