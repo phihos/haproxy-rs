@@ -66,3 +66,10 @@ Run the case alone. Results that change with the neighbours are C reusing memory
   drops the answers that change once the cache is warm.
 - `iif` leaves its string's size unset; `json` and `be2hex` after it then succeed or fail at random.
 - Real quirks that look like this and are reproduced: `le2dec` shifts an `int`, `-m len` compares unsigned.
+
+## Keywords the runtime cannot answer
+
+A `Context` method that `hap-proxy` does not implement gives nothing in silence. Its keywords are listed in
+`crates/hap-sample/src/served.rs`, which makes a start refuse them; implement the method and remove the line.
+`served/tests.rs` wants every other keyword listed with the reason it is answered. Another agent's branch is read
+with `git diff main...<branch>` from your own worktree (git in theirs is refused).
