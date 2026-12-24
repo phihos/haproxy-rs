@@ -1,5 +1,5 @@
 title = "Global keywords of the other core files: threads, buffers, stopping, HTTP and scheduling"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["global-section"]
 touches = ["crates/hap-config/src/global/"]
