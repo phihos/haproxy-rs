@@ -177,6 +177,14 @@ impl Writer {
         }
     }
 
+    /// Whether a body whose end was announced is still to come, which holds
+    /// back what has been written of it (`htx_expect_more`).
+    pub fn expects_more(&self, ex: &Exchange) -> bool {
+        self.progress == Progress::Body
+            && !self.skips_payload(ex)
+            && (self.chunked() || has(self.flags, MsgFlags::CLEN) && self.remaining != 0)
+    }
+
     /// Whether the whole message has been written.
     pub fn is_done(&self) -> bool {
         self.progress == Progress::Done

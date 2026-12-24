@@ -81,6 +81,9 @@ pub trait Response {
     /// Whether `1xx` responses may be sent.
     fn takes_interim(&self) -> bool;
 
+    /// Parts of the response are not to be held back (`http-no-delay`).
+    fn no_delay(&mut self);
+
     /// The client sent more than its request while the response was awaited.
     /// After a `CONNECT` or an upgrade that belongs to the tunnel, so the
     /// connection does not outlive a refusal (`h1s_is_tunnel_attempt`).

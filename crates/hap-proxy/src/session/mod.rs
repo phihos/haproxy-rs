@@ -273,6 +273,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             next.captured,
         ));
     }
+    let more = transport.more_flag();
     let (read, writer) = tokio::io::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
@@ -280,6 +281,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
         Parser::request(options),
         shared.payload_limit(),
     );
+    front.corked_by(more);
     if let Some((received, ..)) = &upgrade {
         front.reader.buffer.extend_from_slice(received);
     }
@@ -322,6 +324,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
         let options = &shared.proxies[session.frontend].options;
         front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
         front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
+        front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
         if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
             front.drop_trailers();
         }

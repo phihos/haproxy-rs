@@ -4,6 +4,8 @@
 pub mod encode;
 mod front;
 mod reader;
+#[cfg(test)]
+mod tests;
 
 pub use encode::{Exchange, Modes, Want, Writer};
 pub use front::Front;

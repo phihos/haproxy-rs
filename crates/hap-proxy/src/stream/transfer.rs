@@ -436,6 +436,9 @@ async fn forward<C: Client>(
     let client_timeout = millis(frontend.timeouts.client);
     let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
     let (mut client_request, mut client_response) = client.split();
+    if backend.options.on.contains(Flags::HTTP_NO_DELAY) {
+        client_response.no_delay();
+    }
     let (request_result, response_result) = {
         let request = send_request(
             (&shared, stream.backend),

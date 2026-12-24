@@ -6,6 +6,7 @@ use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 
 use nix::sys::socket::{MsgFlags, recv};
@@ -64,6 +65,9 @@ pub struct Transport {
     /// Closing resets the connection (`FD_LINGER_RISK`), unless the peer has
     /// closed its side.
     linger_risk: bool,
+    /// Set while writes are of an unfinished message (`MSG_MORE`), by who
+    /// holds [`Transport::more_flag`].
+    more: Option<Arc<AtomicBool>>,
     /// The source port it was taken from, returned when dropped.
     _port: Option<PortLease>,
     tls: Option<Box<Tls>>,
@@ -79,6 +83,7 @@ impl Transport {
             io,
             inet,
             linger_risk: false,
+            more: None,
             _port: None,
             tls: None,
         })
@@ -207,6 +212,13 @@ impl Transport {
 
     pub fn linger_risk(&self) -> bool {
         self.linger_risk
+    }
+
+    /// A flag which, while set, has [`AsyncWrite`] say that data follows, so
+    /// that the system holds a part back. It reaches the socket when the halves
+    /// of a split connection are all the writer has.
+    pub fn more_flag(&mut self) -> Arc<AtomicBool> {
+        self.more.get_or_insert_default().clone()
     }
 
     /// Whether the peer has neither closed nor sent anything that is unread.
@@ -362,7 +374,11 @@ impl AsyncWrite for Transport {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.poll_send(cx, buf, false)
+        let more = self
+            .more
+            .as_ref()
+            .is_some_and(|m| m.load(Ordering::Relaxed));
+        self.poll_send(cx, buf, more)
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {

@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
@@ -17,6 +18,10 @@ use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
 /// The client connection, as sessions and streams use it.
 pub struct Front {
+    more: Option<Arc<AtomicBool>>,
+    /// `option http-no-delay`, or an answer which streams events: every part
+    /// goes out at once.
+    pub no_delay: bool,
     /// `no option abortonclose`: a client which closes its side while the
     /// response is awaited is waited for no further.
     pub ignore_close: bool,
@@ -42,6 +47,8 @@ impl Front {
     ) -> Front {
         Front {
             ignore_close: false,
+            more: None,
+            no_delay: false,
             reader,
             writer,
             parser,
@@ -50,6 +57,12 @@ impl Front {
             limit,
             closing: None,
         }
+    }
+
+    /// Writes of an unfinished response tell the system so, unless
+    /// `no_delay`.
+    pub fn corked_by(&mut self, more: Arc<AtomicBool>) {
+        self.more = Some(more);
     }
 
     /// Makes ready for the next request.
@@ -67,6 +80,7 @@ impl Front {
         self.parser = parser;
         self.exchange = Exchange::default();
         self.output = Writer::new(true);
+        self.no_delay = false;
     }
 
     /// The connection, for what only the transport can do.
@@ -101,6 +115,8 @@ impl Client for Front {
             writer: &mut self.output,
             closing: self.closing.as_ref(),
             buffer: Vec::new(),
+            more: self.more.as_deref(),
+            no_delay: &mut self.no_delay,
         };
         (request, response)
     }
@@ -112,6 +128,19 @@ impl Client for Front {
     fn close_after(&mut self) {
         self.exchange.want = Want::Close;
     }
+}
+
+/// Server-sent events are passed on as they come
+/// (`http_process_res_common`).
+fn streams_events(message: &Message) -> bool {
+    message
+        .find_header(b"content-type", None, false)
+        .is_some_and(|at| {
+            let value = message.header_value(&at);
+            value
+                .get(..17)
+                .is_some_and(|v| v.eq_ignore_ascii_case(b"text/event-stream"))
+        })
 }
 
 pub struct H1Request<'a> {
@@ -197,6 +226,8 @@ pub struct H1Response<'a> {
     writer: &'a mut Writer,
     closing: Option<&'a (Arc<Shared>, usize)>,
     buffer: Vec<u8>,
+    more: Option<&'a AtomicBool>,
+    no_delay: &'a mut bool,
 }
 
 impl Response for H1Response<'_> {
@@ -210,6 +241,9 @@ impl Response for H1Response<'_> {
         let stopping = self
             .closing
             .is_some_and(|(shared, proxy)| shared.closing(*proxy));
+        if message.status_line().is_some() && streams_events(message) {
+            *self.no_delay = true;
+        }
         let written = self.writer.write(
             self.exchange,
             message,
@@ -218,9 +252,15 @@ impl Response for H1Response<'_> {
             &mut self.buffer,
         );
         // What could be formatted before an error still goes out.
-        write_all(self.io, &self.buffer, inactivity)
-            .await
-            .map_err(|_| SendError::Gone)?;
+        if let Some(more) = self.more {
+            let wait = !*self.no_delay && self.writer.expects_more(self.exchange);
+            more.store(wait, Ordering::Relaxed);
+        }
+        let sent = write_all(self.io, &self.buffer, inactivity).await;
+        if let Some(more) = self.more {
+            more.store(false, Ordering::Relaxed);
+        }
+        sent.map_err(|_| SendError::Gone)?;
         written.map_err(|_| SendError::Unwritable)
     }
 
@@ -234,6 +274,10 @@ impl Response for H1Response<'_> {
 
     fn takes_interim(&self) -> bool {
         self.exchange.request_flags & MsgFlags::VER_11 != 0
+    }
+
+    fn no_delay(&mut self) {
+        *self.no_delay = true;
     }
 
     fn early_data(&mut self) {
