@@ -1,5 +1,5 @@
 title = "HTTP message model and HTTP/1 parser and serializer (sans-I/O)"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = []
 touches = ["crates/hap-http/"]
