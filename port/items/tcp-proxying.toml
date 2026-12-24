@@ -1,5 +1,5 @@
 title = "TCP mode and tcp rules"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["runtime-http1", "config-tcp-rules"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs"]

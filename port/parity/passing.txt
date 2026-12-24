@@ -2,9 +2,11 @@ reg-tests/balance/balance-rr.vtc
 reg-tests/balance/balance-uri.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
 reg-tests/cli/levels.vtc
+reg-tests/connection/expect_proxy.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
 reg-tests/connection/http_reuse_never.vtc
 reg-tests/connection/http_reuse_safe.vtc
+reg-tests/connection/proxy_protocol_send_generic_bin.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/arith.vtc
 reg-tests/converter/be2dec.vtc
@@ -45,6 +47,7 @@ reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
 reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
+reg-tests/http-rules/capture_len_listen_as_backend.vtc
 reg-tests/http-rules/declare_capture.vtc
 reg-tests/http-rules/default_rules.vtc
 reg-tests/http-rules/del_header.vtc
@@ -75,4 +78,5 @@ reg-tests/startup/check_condition.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
 reg-tests/stream/unique-id.vtc
+reg-tests/tcp-rules/default_rules.vtc
 reg-tests/webstats/missing-stats-fields.vtc
