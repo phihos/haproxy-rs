@@ -1,6 +1,6 @@
 title = "Log-format rendering"
 status = "ready"
-priority = 9
+priority = 7
 depends_on = ["sample-engine"]
 touches = ["crates/hap-sample/src/logformat", "crates/hap-sample/tests/"]
 subsystems = []
