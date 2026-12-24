@@ -1,0 +1,14 @@
+title = "Fetches about connections, streams and their timeouts"
+status = "ready"
+priority = 9
+depends_on = ["sample-registry", "tcp-proxying", "h1-connections"]
+touches = ["crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/stream/context.rs"]
+subsystems = []
+upstream = ["src/tcp_sample.c", "src/connection.c, src/stconn.c, src/stream.c, src/http_htx.c, src/listener.c: the fetches"]
+vtc = []
+details = """
+accept_date, request_date, fc_* and bc_* (addresses, is_local, rtt and the other TCP_INFO values, err, pp_authority, pp_tlv, rcvd_proxy, http_major, nb_streams, settings, glitches), bs.* and fs.*, cur_*_timeout,
+cur_max_retries, last_rule_*, last_entity, waiting_entity, term_events, txn.*, dst_conn, internal.htx* and internal.strm.is_htx. The names are registered by sample-registry; remove their lines from served.rs.
+internal.htx* shows C's block layout: find out what a configuration can observe and give the same, or list it as a deviation with the reason.
+Proof: record-reference-samples and exchange.py with every fetch in requests, responses, logs and TCP rules.
+"""

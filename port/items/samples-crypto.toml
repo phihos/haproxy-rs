@@ -1,0 +1,13 @@
+title = "Converters for digests, HMAC, AES and JSON web tokens"
+status = "ready"
+priority = 10
+depends_on = ["sample-registry", "tls-certificates"]
+touches = ["crates/hap-sample/src/conv/crypto.rs"]
+subsystems = []
+upstream = ["src/ssl_sample.c: the converters", "src/jwt.c, src/jwe.c"]
+vtc = []
+details = """
+digest, hmac, sha2, secure_memcmp, aes_gcm_*, aes_cbc_*, jwt_header_query, jwt_payload_query, jwt_verify*, jwt_decrypt_*. Pure Rust, no ring and no aws-lc; look at what graviola gives first. Comparisons of secrets take
+constant time. A token comes from the network: no panic, no accepted signature that C refuses, and the reverse.
+Proof: the reg-tests of jwt, jwe, aes, hmac, digest and sha2, and compare-with-c-internals with damaged tokens.
+"""

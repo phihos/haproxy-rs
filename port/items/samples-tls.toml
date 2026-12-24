@@ -1,0 +1,13 @@
+title = "Fetches about TLS connections and certificates"
+status = "ready"
+priority = 9
+depends_on = ["sample-registry", "tls-frontend", "tls-backend"]
+touches = ["crates/hap-sample/src/fetch/tls.rs", "crates/hap-proxy/src/tls/"]
+subsystems = []
+upstream = ["src/ssl_sample.c: the ssl_* fetches", "src/ssl_utils.c"]
+vtc = []
+details = """
+The 103 fetches ssl_fc_*, ssl_bc_*, ssl_c_*, ssl_f_*, ssl_s_*, with the captures of tune.ssl.capture-buffer-size and the secrets of tune.ssl.keylog; the converters x509_v_err_str and curve2name. What rustls does not
+show is refused at a start by name and listed in docs/DEVIATIONS.md, never empty without a word.
+Proof: reg-tests/ssl/ssl_client_samples.vtc, ssl_frontend_samples.vtc, ssl_server_samples.vtc.
+"""

@@ -1,6 +1,6 @@
 title = "Dump options: -dC with a key, -dH, -dL, -dA, -dc"
 status = "ready"
-priority = 20
+priority = 8
 depends_on = ["core-values", "process-modes"]
 touches = ["crates/haproxy/", "crates/hap-config/src/parse.rs"]
 subsystems = []
@@ -9,5 +9,6 @@ vtc = []
 details = """
 These options end with `is not implemented yet` since startup-and-lexer. Give them C's output, with -dC anonymizing exactly the arguments C does
 (same hashes for a given key). -dL and -dA list what a static Rust binary really loads. -dt comes with the trace subsystem.
+-dK first, with the samples, converters and ACL keywords: port/parity/missing-keywords.json counts everything it does not print as missing, though more than half of the converters exist.
 Proof: compare-with-reference; -dC<key> over all port/configs and tests/conf files whose keywords exist.
 """

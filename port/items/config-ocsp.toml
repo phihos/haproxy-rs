@@ -11,4 +11,5 @@ details = """
 Reading and checking OCSP responses, the ocsp-update.* keywords, and the action. Fetching responses needs the HTTP client and comes later.
 A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
 port/parity/uncompared-messages.json.
+The converter ocsp_check_err_str, registered by sample-registry.
 """

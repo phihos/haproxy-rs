@@ -8,7 +8,7 @@ upstream = ["src/queue.c", "src/backend.c: assign_server_and_queue(), back_handl
 vtc = []
 details = """
 maxconn, minconn, fullconn, maxqueue and timeout queue; pendconn order with priority classes and offsets (set-priority-*); retries and redispatch with C's intervals, retry-on with replayed requests, L7 retries on a
-reused connection; strict-maxconn with killing of idle connections; on-marked-down and on-marked-up; redistribution of the queue after a state change. Counters connect and retries per attempt, qcur, qmax,
+reused connection; strict-maxconn with killing of idle connections; on-marked-down and on-marked-up; redistribution of the queue after a state change. The fetches prio_class and prio_offset. Counters connect and retries per attempt, qcur, qmax,
 %sq, %bq, %Tw, %rc with its `+`.
 A stream leaves the queue when its client goes, its time is up or the server goes down, is served once and is never forgotten: many clients at maxconn 1 to 3 while commands change states; the order in which
 queued requests are served compared with C; CPU with 1000 waiting. Before the start: choose tests of reg-tests/connection, balance and server that need nothing else.

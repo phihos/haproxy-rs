@@ -1,0 +1,16 @@
+title = "Know every fetch, converter and ACL keyword of C"
+status = "ready"
+priority = 3
+depends_on = ["unanswered-fetches"]
+touches = ["crates/hap-sample/src/registry.rs", "crates/hap-sample/src/served.rs"]
+subsystems = []
+upstream = ["the sample_fetch_kw_list, sample_conv_kw_list and acl_kw_list tables of every file in src/", "src/sample.c: smp_resolve_args()"]
+vtc = []
+details = """
+377 of 567 fetch names and about half of the converters are unknown to our parser, so -c refuses configurations C accepts. Register all of them from C's tables: arguments and their checks with C's messages, input and
+output types, where each may be used, and the ACL keywords. What the runtime cannot answer goes into served.rs with what it waits for, so -c is exact and a start names it. No behaviour behind the names here: that
+comes with the items which own it (samples-connection, samples-tls, samples-crypto, samples-binary-protocols, stick-table-store, server-queues, compression, the cache, FastCGI and SPOE).
+nbsrv, be_*, fe_*, srv_*, queue, connslots and avg_queue are built by balance-algorithms: leave them out if it is still running.
+Checks which need a subsystem that is not there (certificates for jwt_*, tables for sc_* and table_*) may stay behind: list each in the report with the strictness cases it leaves.
+Proof: `strict.py` for `fetch:` and `conv:` with every remaining difference explained; each name of `-dKsmp` and `-dKcnv` of the reference is known to -c; a start with each unanswered one is refused and names it.
+"""

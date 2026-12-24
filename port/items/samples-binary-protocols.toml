@@ -1,7 +1,7 @@
-title = "Converters for protocol buffers, gRPC, FIX and MQTT"
+title = "Converters for protocol buffers, gRPC, FIX, MQTT, packet headers and Forwarded"
 status = "ready"
 priority = 12
-depends_on = ["samples-http-rest"]
+depends_on = ["samples-http-rest", "sample-registry"]
 touches = ["crates/hap-sample/src/conv/"]
 subsystems = []
 upstream = ["src/sample.c: sample_conv_protobuf(), sample_conv_ungrpc(), sample_conv_fix_*(), sample_conv_mqtt_*()", "include/haproxy/protobuf.h", "src/fix.c", "src/mqtt.c"]
@@ -10,6 +10,6 @@ strict = ["conv:protobuf.", "conv:ungrpc.", "conv:fix_is_valid.", "conv:fix_tag_
 details = """
 protobuf, ungrpc, fix_is_valid, fix_tag_value, mqtt_is_valid, mqtt_field_value with their argument checks. ArgType::PbufFnum exists. The parsers read bytes from the network: no panic, no work beyond
 the length of the input, and results on truncated messages as in C, including "more data needed".
-Also here: `-f` files of the ACLs req_ssl_ver and req.ssl_ver hold dotted versions, as inline patterns do.
+Also here: eth.*, ip.*, tcp.*, udp.* (src/net_helper.c) and rfc7239_* (src/http_ext.c), registered by sample-registry; `-f` files of the ACLs req_ssl_ver and req.ssl_ver hold dotted versions, as inline patterns do.
 Proof: the C functions over random and mutated messages (compare-with-c-internals), `strict.py` for the groups; reg-tests/converter/fix.vtc, mqtt.vtc and the sample_fetches tests for gRPC once HTTP rules run.
 """
