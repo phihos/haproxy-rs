@@ -1,5 +1,5 @@
 title = "Addresses, times, sizes, hashes, encodings and dumps"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["startup-and-lexer"]
 touches = ["crates/hap-core/"]
