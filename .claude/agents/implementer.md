@@ -35,7 +35,8 @@ write idiomatic Rust, do not transliterate C.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
   the item's VTCs, and everything that passed before. You cannot finish until they pass. Logs: `target/vtc-logs/`.
-- Commit on your branch, with the trailer line `Item: <id>`. Do not push or switch branches.
+- Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
+  line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
 - Do not finish early because the item is large. If you are truly stuck, commit what is sound and start your final
   message with `BLOCKED:`, what you tried, and what is in the way.
 

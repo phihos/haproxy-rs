@@ -1,0 +1,17 @@
+title = "Configuration: ring, log-forward, log-profile and loggers sections, global log"
+status = "ready"
+priority = 10
+depends_on = ["config-options-errors"]
+touches = ["crates/hap-config/src/sections/ring.rs", "crates/hap-config/src/sections/log_forward.rs", "crates/hap-config/src/sections/log_profile.rs", "crates/hap-config/src/global/"]
+subsystems = []
+upstream = ["src/sink.c: cfg_parse_ring(), cfg_post_parse_ring()", "src/log.c: cfg_parse_log_forward(), cfg_parse_log_profile(), cfg_parse_log_loggers(), parse_logger()", "src/cfgparse-global.c: log, log-tag, log-send-hostname"]
+vtc = []
+strict = ["mut:ring.", "mut:log-forward.", "mut:log-profile.", "kw:global.log."]
+details = """
+config-options-errors brings parse_logger() for proxies; use it. A ring has servers and timeouts, a log-forward section binds and dgram-binds: use the parsers of those lines.
+Resolution of ring names and log profiles happens after parsing, with its own messages and order.
+A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
+Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
+Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
+port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+"""

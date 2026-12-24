@@ -1,0 +1,18 @@
+title = "Configuration: global tuning of HTTP/2, QUIC, Lua and the smaller subsystems"
+status = "ready"
+priority = 9
+depends_on = ["global-core-tuning"]
+touches = ["crates/hap-config/src/global/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_parse_*() at the end", "src/cfgparse-quic.c", "src/hlua.c: hlua_parse_*() of tune.lua.*", "src/mux_pt.c", "src/peers.c", "src/check.c", "src/activity.c", "src/httpclient.c", "src/acme.c", "src/resolvers.c: dns-accept-family"]
+vtc = []
+strict = ["kw:global.tune.h2.", "kw:global.tune.quic.", "kw:global.tune.pt.", "kw:global.tune.peers.", "kw:global.tune.max-checks-per-thread", "kw:global.tune.lua.", "kw:global.httpclient."]
+details = """
+The values go into typed settings with C's defaults and the later adjustments C makes at the end of the configuration (search each global_tune/h2_/quic_tune field for all its uses).
+Keywords of a subsystem that exists already are served: HTTP/2's table size and frame limits have a home in hap_http::h2 and hap_http::hpack, tune.lua.* in hap-lua's memory and time limits.
+lua-load and the ssl-* keywords are not part of this.
+A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
+Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
+Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
+port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+"""

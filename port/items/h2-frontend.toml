@@ -1,0 +1,20 @@
+title = "HTTP/2 connections from clients"
+status = "ready"
+priority = 9
+depends_on = ["h1-connections", "hpack-h2-frames", "config-bind-options", "config-mux-tuning"]
+touches = ["crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c: everything of the frontend side", "src/mux_h1.c: h1_try_upgrade() to HTTP/2 on the preface"]
+vtc = ["reg-tests/http-cookies/h2_cookie_concat.vtc", "reg-tests/connection/h2_glitches.vtc", "reg-tests/http-rules/h1or2_to_h1c.vtc", "reg-tests/http-messaging/h2_trailers.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc"]
+details = """
+`proto h2` on bind lines and the preface on a clear HTTP/1 frontend. Connection and stream states, demultiplexing with flow control in both directions, SETTINGS, PING, GOAWAY, RST_STREAM, glitches and
+the limits against floods (rst and frames at once, total streams), idle and shutdown timeouts, graceful stop, zero-copy excepted. The frames, HPACK and conversions are in hap_http::h2 and hap_http::hpack.
+Notes from that item:
+- request() and response() may succeed with `parsing_error` set; such a message must still be refused.
+- The connection applies the tune.maxrewrite check and the rules for END_STREAM of tunnels (h2::head_ends_message()).
+- Still to write: joining CONTINUATION frames (with C's limits), and DATA, RST_STREAM, GOAWAY, WINDOW_UPDATE and PING frames.
+- When the output buffer is full while an HTTP/1 upgrade becomes an extended CONNECT, C has changed the method already, so that its retry fails; h2::request_head() does not reproduce this.
+Memory per connection must stay bounded whatever the peer sends: buffers of a stream, the list of pending control frames, streams waiting after a reset.
+Proof: the tests; a scripted client that sends the same frames, also invalid ones and in odd states, to both proxies and compares the frames that come back (one process, two threads at most).
+Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+"""

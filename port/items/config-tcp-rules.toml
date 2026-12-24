@@ -1,0 +1,18 @@
+title = "Configuration: tcp-request, tcp-response, quic-initial and their actions"
+status = "ready"
+priority = 8
+depends_on = ["config-http-rules"]
+touches = ["crates/hap-config/src/proxy/tcp_rules/", "crates/hap-config/src/proxy/stick.rs"]
+subsystems = []
+upstream = ["src/tcp_rules.c", "src/tcp_act.c", "src/stick_table.c: parse_stick_table() and the sc-* and track-sc actions", "src/action.c", "src/cfgparse-listen.c: use-server, stick"]
+vtc = []
+strict = ["kw:listen.tcp-request_connection_", "kw:listen.tcp-request_session_", "kw:listen.tcp-request_content_", "kw:listen.tcp-response_content_"]
+details = """
+The actions common with HTTP rules come from config-http-rules; register them for the TCP rule sets rather than writing them again. Each rule set accepts its own list of actions, and the error
+that lists the allowed ones must have C's order. The checks of samples against the rule set's place (which fetches are possible) give warnings with their own texts. stick-table lines and the
+storage types they take are part of this, as the actions refer to tables: resolve the names after parsing as C does.
+A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
+Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
+Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
+port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+"""
