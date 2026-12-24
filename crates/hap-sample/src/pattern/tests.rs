@@ -1,0 +1,244 @@
+use super::store::parse_file;
+use super::*;
+
+const PARSER: Parser<'static> = Parser {
+    bufsize: 16384,
+    resolve: &|_| None,
+};
+
+fn kind(method: Match, ignore_case: bool) -> IndexKind {
+    IndexKind {
+        method,
+        flags: MatchFlags {
+            ignore_case,
+            no_dns: true,
+        },
+        values: None,
+    }
+}
+
+fn index(method: Match, ignore_case: bool, patterns: &[&str]) -> (Arc<File>, Arc<Index>) {
+    let file = PatternStore::default().inline();
+    let index = file
+        .index(kind(method, ignore_case), PARSER)
+        .expect("index");
+    for p in patterns {
+        file.add(p.as_bytes(), None, PARSER).expect("pattern");
+    }
+    (file, index)
+}
+
+fn found(index: &Index, value: &str) -> Option<String> {
+    let mut value = Data::Str(value.as_bytes().to_vec());
+    value.convert(index.method().expects()).then_some(())?;
+    index
+        .find(&value)
+        .map(|e| String::from_utf8_lossy(&e.key).into_owned())
+}
+
+#[test]
+fn entries_are_found_by_their_key() {
+    let file = PatternStore::default().inline();
+    for key in [&b"a"[..], b"b", b"a"] {
+        file.add(key, Some(b"1"), PARSER).expect("stored");
+    }
+    file.add_new(b"b", PARSER).expect("there already");
+    file.set_key(b"a", b"2", PARSER).expect("stored");
+    file.set_key(b"c", b"3", PARSER).expect("stored");
+    assert!(file.delete_key(b"b"));
+    assert!(!file.delete_key(b"none"));
+    let entries = |file: &File| -> Vec<(Vec<u8>, Vec<u8>)> {
+        file.entries()
+            .into_iter()
+            .map(|(_, line)| (line.key, line.value.unwrap_or_default()))
+            .collect()
+    };
+    let entry = |key: &str, value: &str| (key.into(), value.into());
+    assert_eq!(
+        entries(&file),
+        [entry("a", "2"), entry("a", "2"), entry("c", "3")]
+    );
+    // only the first of those with the key goes
+    assert!(file.delete_key(b"a"));
+    assert_eq!(entries(&file), [entry("a", "2"), entry("c", "3")]);
+}
+
+#[test]
+fn strings() {
+    let (_, s) = index(Match::Beg, false, &["/a", "/a/b", "/"]);
+    assert_eq!(found(&s, "/a/b/c"), Some("/a/b".to_string()));
+    assert_eq!(found(&s, "x"), None);
+    let (_, s) = index(Match::Str, true, &["Abc", "abc"]);
+    assert_eq!(found(&s, "ABC"), Some("Abc".to_string()));
+    let (_, s) = index(Match::Dom, false, &[".example."]);
+    assert!(found(&s, "www.example.com").is_some());
+    assert!(found(&s, "wwwexample.com").is_none());
+    let (_, s) = index(Match::Dir, false, &["b"]);
+    assert!(found(&s, "/a/b").is_some());
+    assert!(found(&s, "/a.b").is_none());
+}
+
+#[test]
+fn numbers_and_addresses() {
+    let (_, s) = index(Match::Int, false, &["1:3", "7", "-2", "10:"]);
+    let hits: Vec<&str> = ["-5", "2", "7", "8", "11"]
+        .into_iter()
+        .filter(|v| found(&s, v).is_some())
+        .collect();
+    assert_eq!(hits, ["-5", "2", "7", "11"]);
+    let (_, s) = index(
+        Match::Ip,
+        false,
+        &["10.0.0.0/8", "10.1.0.0/16", "::1", "1.0.0.2/255.0.0.255"],
+    );
+    assert_eq!(found(&s, "10.1.2.3"), Some("10.1.0.0/16".to_string()));
+    assert_eq!(found(&s, "::ffff:10.9.9.9"), Some("10.0.0.0/8".to_string()));
+    assert_eq!(found(&s, "::1"), Some("::1".to_string()));
+    assert!(found(&s, "1.5.5.2").is_some());
+    assert!(found(&s, "1.5.5.3").is_none());
+}
+
+#[test]
+fn updates_reach_every_index() {
+    let (file, beg) = index(Match::Beg, false, &["ab", "a"]);
+    let end = file.index(kind(Match::End, false), PARSER).expect("index");
+    let again = file.index(kind(Match::Beg, false), PARSER).expect("index");
+    assert!(Arc::ptr_eq(&beg, &again));
+    assert_eq!(found(&end, "ab"), Some("ab".to_string()));
+    let first = file.entries()[0].0;
+    assert!(file.delete(first));
+    assert!(!file.delete(first));
+    assert_eq!(found(&beg, "abc"), Some("a".to_string()));
+    assert_eq!(found(&end, "ab"), None);
+    file.add(b"abc", None, PARSER).expect("pattern");
+    assert_eq!(found(&beg, "abc"), Some("abc".to_string()));
+    assert_eq!(found(&end, "xabc"), Some("abc".to_string()));
+    // a pattern one index refuses is added to none
+    let int = PatternStore::default().inline();
+    let ranges = int.index(kind(Match::Int, false), PARSER).expect("index");
+    let text = int.index(kind(Match::Str, false), PARSER).expect("index");
+    assert!(int.add(b"x", None, PARSER).is_err());
+    assert_eq!(found(&text, "x"), None);
+    int.add(b"5", None, PARSER).expect("number");
+    assert_eq!(found(&ranges, "5"), Some("5".to_string()));
+}
+
+#[test]
+fn files() {
+    let lines = parse_file(b"# c\n  # k\n\n a  b c \r\nd\n", true);
+    let got: Vec<(&[u8], &[u8], u32)> = lines
+        .iter()
+        .map(|l| (&l.key[..], l.value.as_deref().unwrap_or_default(), l.number))
+        .collect();
+    assert_eq!(
+        got,
+        [(&b"#"[..], &b"k"[..], 2), (b"a", b"b c", 4), (b"d", b"", 5)]
+    );
+}
+
+#[test]
+fn a_failed_load_is_kept_only_on_request() {
+    let missing: Reader = &|_| Err(std::io::ErrorKind::NotFound.into());
+    let mut store = PatternStore::default();
+    assert!(store.load(b"m", true, missing).is_err());
+    assert!(store.load(b"m", true, missing).is_err());
+    assert!(store.load_keeping(b"file@m", missing).is_err());
+    assert!(store.load_keeping(b"m", missing).is_ok());
+    assert!(store.load(b"m", true, missing).is_ok());
+    let one_column = store.load(b"m", false, missing).unwrap_err();
+    assert!(one_column.contains("already used as two column"));
+    assert!(store.load_keeping(b"virt@v", missing).is_err());
+    assert!(store.load_keeping(b"virt@v", missing).is_ok());
+}
+
+#[test]
+fn a_new_generation_is_used_once_committed() {
+    let (file, s) = index(Match::Str, false, &["old"]);
+    let generation = file.prepare();
+    file.add_to(generation, b"new", None, PARSER)
+        .expect("stored");
+    assert_eq!(found(&s, "old"), Some("old".to_string()));
+    assert_eq!(found(&s, "new"), None);
+    assert!(file.commit(generation + 1).is_none());
+    let mut retired = file.commit(generation).expect("committed");
+    while retired.free(1) {}
+    assert_eq!(found(&s, "old"), None);
+    assert_eq!(found(&s, "new"), Some("new".to_string()));
+    assert!(file.commit(generation).is_none());
+    assert_eq!(file.versions(), (1, 1));
+    assert_eq!(file.entry_count(), 1);
+    assert_eq!(file.changes(), (2, 1));
+}
+
+#[test]
+fn a_lower_generation_keeps_a_higher_one_from_being_cleared() {
+    let file = PatternStore::default().inline();
+    file.add(b"a", None, PARSER).expect("stored");
+    let generation = file.prepare();
+    file.add_to(generation, b"b", None, PARSER).expect("stored");
+    drop(file.clear(generation));
+    assert_eq!(file.changes(), (2, 0));
+    drop(file.clear(0));
+    drop(file.clear(generation));
+    assert_eq!(file.changes(), (2, 2));
+}
+
+#[test]
+fn a_refused_entry_is_counted_as_added_and_removed() {
+    let file = PatternStore::default().inline();
+    file.index(kind(Match::Int, false), PARSER).expect("index");
+    assert!(file.add(b"x", None, PARSER).is_err());
+    assert_eq!(file.entry_count(), u64::MAX);
+    assert_eq!(file.changes(), (1, 1));
+}
+
+#[test]
+fn a_dump_continues_where_it_stopped() {
+    let file = PatternStore::default().inline();
+    for key in [&b"a"[..], b"b", b"c"] {
+        file.add(key, None, PARSER).expect("stored");
+    }
+    let mut listing = Listing::new(0);
+    let mut seen = Vec::new();
+    let mut one = |listing: &mut Listing| {
+        let mut left = 1;
+        file.list(listing, |_, line| {
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            seen.push(line.key.clone());
+            true
+        })
+    };
+    assert!(one(&mut listing));
+    file.delete_key(b"b");
+    file.add(b"d", None, PARSER).expect("stored");
+    while one(&mut listing) {}
+    assert_eq!(seen, [b"a".to_vec(), b"c".to_vec(), b"d".to_vec()]);
+}
+
+#[test]
+fn entries_are_named_like_addresses() {
+    assert_eq!(reference_id(0x7f00_0000_0040), Some(1));
+    assert_eq!(reference_text(1), "0x7f0000000040");
+    assert_eq!(reference_id(0x7f00_0000_0041), None);
+    assert_eq!(reference_id(1), None);
+}
+
+#[test]
+fn files_are_named_by_number_or_path() {
+    let missing: Reader = &|_| Ok(Vec::new());
+    let mut store = PatternStore::default();
+    let first = store.load(b"a", false, missing).expect("loaded");
+    let second = store.inline();
+    store.use_id(&second, 0);
+    number_files(store.files());
+    assert_eq!((first.id(), second.id()), (1, 0));
+    let named = |name: &[u8]| lookup(store.files(), name).map(|f| f.id());
+    assert_eq!(named(b"#0"), Some(0));
+    assert_eq!(named(b"#"), Some(0));
+    assert_eq!(named(b"file@a"), Some(1));
+    assert_eq!(named(b"#1x"), None);
+    assert_eq!(named(b""), None);
+}

@@ -4,7 +4,7 @@
 use crate::args::{Arg, ArgType, Args, Spec};
 use crate::context::Context;
 use crate::expr::ParseEnv;
-use crate::pattern::{IndexKind, Map, Match, MatchFlags};
+use crate::pattern::{IndexKind, Map, Match, MatchFlags, Usage};
 use crate::regex;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Data, Sample, SmpType as T, flag};
@@ -78,6 +78,11 @@ pub(super) const TABLE: &[Conv] = &[
 fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> Result<(), String> {
     let name = args.str_at(0).unwrap_or_default().to_vec();
     let file = env.patterns.load(&name, true, env.read_file)?;
+    let usage = Usage {
+        map: true,
+        acl: false,
+    };
+    file.used_by(usage, &name, &env.file, env.line);
     let kind = IndexKind {
         method,
         flags: MatchFlags {

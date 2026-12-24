@@ -21,7 +21,7 @@ pub(super) enum Severity {
 }
 
 /// What a command answers.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(super) enum Reply {
     /// Nothing but what ends every answer.
     Silent,
@@ -29,6 +29,36 @@ pub(super) enum Reply {
     Message(Severity, Vec<u8>),
     /// A dump, sent as it is.
     Output(Vec<u8>),
+    /// A dump which is made as it is sent.
+    Dump(Dump),
+}
+
+/// What makes a long answer a part at a time.
+pub(super) struct Dump(Box<Part>);
+
+type Part = dyn FnMut(&mut Vec<u8>) -> bool;
+
+impl Dump {
+    /// `part` appends the next part and says whether more follows.
+    pub fn new(part: impl FnMut(&mut Vec<u8>) -> bool + 'static) -> Dump {
+        Dump(Box::new(part))
+    }
+
+    pub fn next(&mut self, out: &mut Vec<u8>) -> bool {
+        (self.0)(out)
+    }
+}
+
+impl std::fmt::Debug for Dump {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Dump")
+    }
+}
+
+impl PartialEq for Dump {
+    fn eq(&self, _: &Dump) -> bool {
+        false
+    }
 }
 
 /// The answer of a command, `Err` where it stops early.

@@ -119,7 +119,9 @@ pub fn change_pattern(
     };
     // A value the matching method cannot read is dropped without a word.
     match op {
-        PatternOp::DelAcl | PatternOp::DelMap => file.delete_key(key),
+        PatternOp::DelAcl | PatternOp::DelMap => {
+            file.delete_key(key);
+        }
         PatternOp::AddAcl => {
             let _ = file.add_new(key, parser);
         }

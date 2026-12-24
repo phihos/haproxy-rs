@@ -124,7 +124,9 @@ pub(super) fn variables_from_map(a: &mut Args) -> Parsed {
     };
     let arguments = a.set.arguments();
     with_env(a.context, a.proxy, arguments, |env| {
-        env.patterns.load_keeping(map, env.read_file).map(drop)
+        env.patterns
+            .load_keeping(map, env.read_file)
+            .map(|file| file.loaded_by_variables(map, &env.file, env.line))
     })
     .map_err(|error| {
         if error.contains("is already used as one column") {

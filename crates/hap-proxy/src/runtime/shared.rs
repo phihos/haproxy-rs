@@ -255,18 +255,7 @@ impl Shared {
 
     /// The file a rule names (`pat_ref_lookup`).
     pub fn pattern_file(&self, name: &[u8]) -> Option<&Arc<File>> {
-        let path = match name {
-            [b'f', b'i', b'l', b'e', b'@', path @ ..] | [b'o', b'p', b't', b'@', path @ ..]
-                if !path.is_empty() =>
-            {
-                path
-            }
-            _ => name,
-        };
-        if path.is_empty() {
-            return None;
-        }
-        self.patterns.iter().find(|file| file.name == path)
+        hap_sample::pattern::lookup_name(&self.patterns, name)
     }
 
     /// `maxconn` of a frontend, which defaults to the global one.

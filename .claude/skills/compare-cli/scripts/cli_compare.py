@@ -158,6 +158,54 @@ backend web
     mode http
     server s1 127.0.0.1:{s1}
 """
+# The `maps` groups' own: maps and ACLs of every kind of name and matching, and
+# rules which change them and say what they find.
+MAPS_CONFIG = """
+global
+    stats socket {dir}/adm.sock level admin
+    stats socket {dir}/op.sock
+    stats socket {dir}/usr.sock level user severity-output number
+    tune.bufsize {bufsize}
+
+defaults
+    mode http
+    timeout client 3s
+    timeout server 3s
+    timeout connect 500ms
+
+frontend fe
+    bind 127.0.0.1:{fe}
+    acl one path -f {dir}/a.acl
+    acl beg path_beg -f {dir}/a.acl
+    acl ins path -i -f virt@ins
+    acl net url_param(ip) -m ip 10.0.0.0/8 ::1
+    acl num url_param(n) -m int 3:5 ge 100
+    acl byid path -u 2 /by/id
+    acl known path -m found -f virt@found
+    acl flag url_param(n) -m bool -f virt@flag
+    acl verb method GET HEAD
+    acl both path -M -f {dir}/b.map
+    http-request add-acl({dir}/a.acl) %[url_param(add)] if {{ url_param(add) -m found }}
+    http-request del-acl({dir}/a.acl) %[url_param(del)] if {{ url_param(del) -m found }}
+    http-request set-map({dir}/a.map) %[url_param(k)] %[url_param(v)] if {{ url_param(k) -m found }}
+    http-request del-map({dir}/a.map) %[url_param(unk)] if {{ url_param(unk) -m found }}
+    http-request set-map(virt@int) %[url_param(ik)] %[url_param(iv)] if {{ url_param(ik) -m found }}
+    http-request set-var(txn.s) url_param(q),map({dir}/a.map,none)
+    http-request set-var(txn.b) url_param(q),map_beg({dir}/a.map,none)
+    http-request set-var(txn.i) url_param(q),map_str_int(virt@int,-1)
+    http-request set-var(txn.p) url_param(q),map_ip({dir}/ip.map,none)
+    http-request set-var(txn.r) url_param(q),map_reg(virt@reg,none)
+    http-request set-var(txn.e) url_param(q),map_end(virt@end,none)
+    http-request return status 200 hdr x-m "%[var(txn.s)]/%[var(txn.b)]/%[var(txn.i)]/%[var(txn.p)]/%[var(txn.r)]/%[var(txn.e)]" hdr x-one yes if one
+    http-request return status 201 hdr x-m "%[var(txn.s)]/%[var(txn.b)]/%[var(txn.i)]/%[var(txn.p)]/%[var(txn.r)]/%[var(txn.e)]"
+"""
+MAPS_FILES = {
+    "a.acl": "/x\n/y y\n/x\n",
+    "a.map": "# c\nk1 v1\nk2  v 2  \nk1 dup\n",
+    "b.map": "/b bee\n",
+    "ip.map": "10.0.0.0/8 ten\n::1 six\n10.0.0.0/255.0.255.0 odd\n192.168.1.1 host\n",
+}
+
 TCP_PORTS = "creject sreject cdrop content response dead none header waiting idle silent reset upgrade hreject hresponse".split()
 
 
@@ -227,6 +275,9 @@ class Run:
     def __init__(self, binary, ports, bufsize, config=CONFIG):
         self.dir = tempfile.mkdtemp(prefix="clic")
         self.ports = ports
+        for name, content in MAPS_FILES.items():
+            with open(f"{self.dir}/{name}", "w") as f:
+                f.write(content)
         config = config.format(dir=self.dir, bufsize=bufsize, **ports)
         with open(self.dir + "/a.cfg", "w") as f:
             f.write(config)
@@ -347,7 +398,7 @@ class Run:
         except OSError as e:
             data += type(e).__name__.encode()
         out = [data.split(b"\r\n", 1)[0].decode("latin1") or "closed"]
-        out += [l for l in data.decode("latin1").lower().split("\r\n") if l.startswith(("connection:", "srv:"))]
+        out += [l for l in data.decode("latin1").lower().split("\r\n") if l.startswith(("connection:", "srv:", "x-"))]
         if s is not None:
             if select.select([s], [], [], 0.2)[0]:
                 try:
@@ -397,6 +448,17 @@ def raw(port, *steps):
 def cli(text, who="adm", **options):
     pieces = text if isinstance(text, list) else [text]
     return ("cli", who, [p.encode() if isinstance(p, str) else p for p in pieces], options)
+
+
+def byref(listing, at, text):
+    """Sends `text` with `{}` replaced by what names the entry `at` of the
+    answer to `listing`."""
+    return ("byref", listing.encode(), at, text)
+
+
+def get(path):
+    """One request on a connection of its own, for what the rules say of it."""
+    return keep("m" + path, "fe", path)
 
 
 def keep(name, port="fe", path="/"):
@@ -685,6 +747,145 @@ VOLATILE_COLUMNS = set(
     "h1_bytes_out".split()
 )
 
+M, A = "{dir}/a.map", "{dir}/a.acl"
+
+
+def all_of(*texts):
+    return [cli(t + "\n") for t in texts]
+
+
+LOOK = [
+    get("/x?q=k1"),
+    get("/y?q=k2"),
+    get("/?q=10.1.2.3"),
+    get("/?q=%3a%3a1&n=4&ip=10.1.1.1"),
+]
+
+CASES["maps"] = [
+    *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
+            "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",
+            "show map @0 " + M, "show map @7 " + M, "show map @x " + M, "show map @1"),
+    cli("help show map\n"),
+    cli("help add\n"),
+    cli("help set\n"),
+    cli("show\n"),
+    *LOOK,
+    *all_of(f"get map {M} k1", f"get map {M} k2", f"get map {M} nope", "get map {dir}/ip.map 10.9.9.9",
+            "get map {dir}/ip.map ::1", "get map {dir}/ip.map ::ffff:10.0.0.7", "get map {dir}/ip.map abc",
+            f"get acl {A} /x", f"get acl {A} /x/y", "get acl virt@ins /A", "get acl #2 /by/id",
+            "get acl virt@found /q", "get acl virt@flag 1", "get acl virt@flag 0", "get acl virt@flag zz",
+            "get acl {dir}/b.map /b", "get map {dir}/b.map /b", f"get map", "get acl x", "get acl nope x"),
+    *[cli(f"get acl #{i} GET\n") for i in range(3, 12)],
+    *[cli(f"get acl #{i} 4\n") for i in range(3, 12)],
+    *all_of(f"add map {M} k3 v3", f"add map {M} k1 third", f"add acl {A} /new", f"add acl {A} /new",
+            f"add acl {A} /two words", f"add map {A} /keyed val", "add acl {dir}/a.map k", "add acl {dir}/b.map k",
+            "add acl virt@ins /MiXed", "add acl virt@flag 1", "add map virt@int a 1", "add map virt@int b zz",
+            "add map virt@int b 007", "add map virt@int c -0x", "add map {dir}/ip.map zz 1", "add map {dir}/ip.map 1.2.3.4/33 x",
+            "add map {dir}/ip.map localhost x", "add map virt@reg ^/a(.*) hit", "add map virt@end .php php",
+            "add map", f"add map {M}", f"add map {M} k", "add acl", f"add acl {A}", "add map nope a b", "add acl nope a",
+            "show map", "show acl"),
+    *all_of(f"show map {M}", f"show acl {A}", "show map virt@int", "show map virt@reg", "show acl virt@ins",
+            "get map virt@int a", "get map virt@int b", "get map virt@reg /abc", "get map virt@end /i.php",
+            "get acl virt@ins /mixed", f"get acl {A} /two"),
+    cli(f"add map {M} <<\np1 a b  \np2\t\tc\np3 \np4\n\n"),
+    cli(f"add map {M} <<END\n x\n\nEND\n"),
+    cli(f"add acl {A} <<\n/p1\n/p2 x\n\n"),
+    cli(f"add acl {A} x <<\n/p1\n/p2 x\n\n"),
+    cli(f"add acl {A} x <<END\n/p3\n\n /p4\nEND\n"),
+    cli("add map virt@int <<\nm1 1\nm2 zz\nm3 3\n\n"),
+    cli(f"add map {M} <<\n\n"),
+    *all_of(f"show map {M}", f"show acl {A}", "show map virt@int", "show map", "show acl"),
+    *all_of(f"set map {M} k1 new value", f"set map {M} k2 new", f"set map {M} nope v", "set map virt@int a zz",
+            "set map virt@int a 12", "set map virt@int nope zz", "set map {dir}/ip.map 10.0.0.0/8 TEN",
+            f"set map {A} /x val", "set map virt@ins /mixed v", f"set map {M} k", "set map", "set map nope a b",
+            "set map #2 /by/id v", "set acl virt@ins /a b"),
+    *all_of(f"show map {M}", f"show acl {A}", "show map virt@int", "show acl #2", "show map"),
+    byref(f"show map {M}\n", 1, "set map {dir}/a.map {} by-reference\n"),
+    byref(f"show map {M}\n", 2, "del map {dir}/a.map {}\n"),
+    byref(f"show map {M}\n", 0, "del map virt@int {}\n"),
+    byref(f"show map {M}\n", 0, "set map virt@int {} 5\n"),
+    byref(f"show acl {A}\n", 0, "del acl {dir}/a.acl {}\n"),
+    byref("show map virt@int\n", 0, "set map virt@int {} zz\n"),
+    *all_of(f"del map {M} #0x1", f"del map {M} #0x", f"del map {M} #0x12g", f"set map {M} #0x12 v",
+            f"set map {M} #0x v", f"del map {M} #12", f"set map {M} #0xffffffffffffffffffff v",
+            f"del map {M} k1", f"del map {M} k1", f"del map {M} k1", f"del map {M} k1", f"del acl {A} /x",
+            "del acl virt@ins /mixed", "del acl virt@ins /MiXed", "del map virt@int m1", "del map virt@int m1",
+            f"del acl {M} k2", f"del map {A} /y", "del map", "del acl x", "del map nope x", "del map @1 x",
+            "del acl #2 /by/id", "show acl #2", "get acl #2 /by/id"),
+    *all_of(f"show map {M}", f"show acl {A}", "show map virt@int", "show map", "show acl"),
+    cli("show info\n", keep="Patterns"),
+    *LOOK,
+]
+
+CASES["maps versions"] = [
+    *all_of(f"prepare map {M}", f"prepare map {M}", f"add map @1 {M} k1 one", f"add map @2 {M} k1 two",
+            f"add map @2 {M} k9 nine", f"add map @3 {M} k x", f"add map @0 {M} zz zero", f"add map @abc {M} zz2 zero"),
+    get("/x?q=k1"),
+    *all_of(f"show map {M}", f"show map @1 {M}", f"show map @2 {M}", f"show map @0 {M}", "show map", f"get map {M} k9",
+            f"set map {M} k9 v", f"del map {M} k9", f"commit map @3 {M}", f"commit map @0 {M}",
+            f"commit map @2 {M}"),
+    get("/y?q=k1"),
+    get("/z?q=k9"),
+    *all_of(f"show map {M}", f"show map @1 {M}", f"show map @0 {M}", "show map", f"commit map @1 {M}",
+            f"commit map @2 {M}", f"add map @1 {M} old v", f"show map @1 {M}", f"prepare map {M}", "show map",
+            f"commit map @3 {M}", f"show map {M}", "show map", f"commit map {M}", "commit map @1",
+            f"commit map @x {M}", "commit map @4 nope", f"commit acl @1 {M}", "commit map", "prepare map",
+            "prepare map nope", f"prepare acl {M}", "prepare map #2", "clear map", "clear map @1",
+            "clear map nope", "clear acl", f"clear acl {M}", "clear map #2"),
+    # What clears and what a lower generation keeps from being cleared.
+    *all_of("add map virt@int a 1", "prepare map virt@int", "add map @1 virt@int b 2", "prepare map virt@int",
+            "add map @2 virt@int c 3", "clear map @2 virt@int", "show map @2 virt@int", "show map",
+            "clear map virt@int", "clear map @2 virt@int", "show map @1 virt@int", "clear map @1 virt@int",
+            "clear map @2 virt@int", "show map @2 virt@int", "show map", "commit map @2 virt@int",
+            "show map virt@int", "show map", "prepare map virt@int", "commit map @3 virt@int", "show map"),
+    *all_of("prepare acl " + A, "add acl @1 " + A + " /fresh", "show acl " + A, "show acl @1 " + A,
+            "add map @1 " + A + " /m v", "commit acl @1 " + A, "show acl " + A, "show acl", f"get acl {A} /fresh",
+            "clear acl " + A, "show acl " + A, "show acl"),
+    cli(f"prepare map {M};prepare map {M}\n"),
+    cli(f"add map @5 {M} <<\na 1\nb 2\n\n"),
+    cli(f"commit map @5 {M};show map {M};show map\n"),
+    cli("show info\n", keep="Patterns"),
+]
+
+CASES["maps rules"] = [
+    get("/x?q=k3&k=k3&v=three"),
+    get("/x?q=k3&k=k3&v=again"),
+    get("/x?q=k1&k=k1&v=all"),
+    get("/x?q=k1&unk=k1"),
+    get("/x?q=k1"),
+    get("/n?add=/n"),
+    get("/n?add=/n"),
+    get("/x?del=/x"),
+    get("/x?del=/x"),
+    get("/x"),
+    get("/?q=a&ik=a&iv=5"),
+    get("/?q=a&ik=a&iv=zz"),
+    get("/?q=b&ik=b&iv=zz"),
+    get("/?k=empty&v=&q=empty"),
+    *all_of(f"show map {M}", f"show acl {A}", "show map virt@int", "show map", "show acl"),
+    cli("show info\n", keep="Patterns"),
+    # A prepared generation is not what rules see.
+    *all_of(f"prepare map {M}", f"add map @1 {M} only new"),
+    get("/x?q=only&k=only&v=cur"),
+    get("/x?q=only&unk=only"),
+    *all_of(f"show map {M}", f"show map @1 {M}", f"commit map @1 {M}"),
+    get("/x?q=only"),
+]
+
+CASES["maps levels"] = [
+    cli("show map\n", "op"),
+    cli("show map\n", "usr"),
+    cli(f"add map {M} a b\n", "op"),
+    cli(f"get map {M} k1\n", "usr"),
+    cli("set map x a b\n", "op"),
+    cli("del acl x a\n", "op"),
+    cli("clear acl x\n", "usr"),
+    cli("prepare map x\n", "op"),
+    cli("commit map @1 x\n", "op"),
+    cli("set severity-output number;show map nope;prepare map " + M + ";add map " + M + " a b;show map " + M + "\n"),
+    cli(f"prompt\nprepare map {M}\nshow map {M}\nquit\n"),
+]
+
 
 def mask_csv(text, columns):
     out, names = [], None
@@ -720,6 +921,9 @@ def mask(data, run, options):
     text = re.sub(r"\b(src|to) 127\.0\.0\.1:\d+", r"\1 127.0.0.1:N", text)
     if options.get("keep"):
         return "\n".join(l for l in text.split("\n") if re.search(options["keep"], l))
+    # Where C has the address of an entry, ours is made to look like one.
+    text = re.sub(r"(?m)^((?:> )?)0x[0-9a-f]+ ", r"\g<1>0xENTRY ", text)
+    text = re.sub(r"unknown\(0x[0-9a-f]+\)", "unknown(FUNCTION)", text)
     if "# pxname" in text:
         text = mask_csv(text, options.get("columns"))
     # show info, plain, typed and JSON
@@ -765,6 +969,7 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
         for step in steps:
             if step[0] == "cli":
                 _, who, pieces, options = step
+                pieces = [p.replace(b"{dir}", run.dir.encode()) for p in pieces]
                 # The connection before is over, as `Jobs` counts.
                 time.sleep(0.03)
                 out = mask(run.talk(who, pieces), run, options)
@@ -775,6 +980,14 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
             elif step[0] == "raw":
                 out = run.raw(step[1], step[2]).decode("latin1")
                 label = f"raw {step[1]} {str(step[2])[:80]}"
+            elif step[0] == "byref":
+                _, listing, at, text = step
+                time.sleep(0.03)
+                entries = re.findall(rb"(?m)^(0x[0-9a-f]+) ", run.talk("adm", [listing.replace(b"{dir}", run.dir.encode())]))
+                named = entries[at].decode() if at < len(entries) else "0x1"
+                sent = text.replace("{}", "#" + named).replace("{dir}", run.dir)
+                out = mask(run.talk("adm", [sent.encode()]), run, {})
+                label = f"byref {listing!r} {at} {text!r}"
             elif step[0] == "keep":
                 out = run.keep(*step[1:])
                 label = " ".join(step)
@@ -835,6 +1048,8 @@ def main():
         fe, li = free_ports(2)
         ports = dict(servers, fe=fe, li=li)
         config = CONFIG
+        if name.startswith("maps"):
+            config = MAPS_CONFIG
         if name == "tcp":
             ports.update(zip(TCP_PORTS, free_ports(len(TCP_PORTS))))
             config = TCP_CONFIG

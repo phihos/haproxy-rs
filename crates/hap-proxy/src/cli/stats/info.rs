@@ -248,9 +248,13 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     set(inf::CUM_STRM, Field::u64(GAUGE, totals.streams));
     set(inf::WARN_BLOCKED, Field::u32(GAUGE, 0));
-    let patterns = shared.patterns.iter().map(|f| f.len() as u64).sum();
-    set(inf::PATTERNS_ADDED, Field::u64(GAUGE, patterns));
-    set(inf::PATTERNS_FREED, Field::u64(GAUGE, 0));
+    let (added, freed) = shared
+        .patterns
+        .iter()
+        .map(|f| f.changes())
+        .fold((0, 0), |(a, f), (added, freed)| (a + added, f + freed));
+    set(inf::PATTERNS_ADDED, Field::u64(GAUGE, added));
+    set(inf::PATTERNS_FREED, Field::u64(GAUGE, freed));
     set(
         inf::NBTGROUPS,
         Field::u32(CONFIG, shared.thread_groups.into()),

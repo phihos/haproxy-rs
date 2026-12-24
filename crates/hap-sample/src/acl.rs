@@ -3,7 +3,7 @@
 
 use crate::context::Context;
 use crate::expr::{Expr, ParseEnv, Words, keyword_len};
-use crate::pattern::{Index, IndexKind, Match, MatchFlags};
+use crate::pattern::{Index, IndexKind, Match, MatchFlags, Usage};
 use crate::registry;
 use crate::sample::{Sample, SmpType, flag, opt};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -398,6 +398,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let mut forced = false;
     let mut indexes: Vec<Arc<Index>> = Vec::new();
     let mut loaded = false;
+    let mut unique_id = None;
     let need_method = || {
         format!(
             "matching method must be specified first (using '-m') when using a sample fetch of this type ('{name}')"
@@ -413,7 +414,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             b"-i" => flags.ignore_case = true,
             b"-n" => flags.no_dns = true,
             b"-u" => {
-                env.patterns.claim_id(argument)?;
+                unique_id = Some(env.patterns.check_id(argument)?);
                 rest = rest.get(1..).unwrap_or_default();
             }
             b"-f" => {
@@ -487,6 +488,10 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     }
 
     let file = env.patterns.inline();
+    if let Some(id) = unique_id {
+        env.patterns.use_id(&file, id);
+    }
+    file.inline_of(name, &env.file, env.line);
     let kind = IndexKind {
         method,
         flags,
@@ -553,6 +558,11 @@ fn load(
     two_columns: bool,
 ) -> Result<Arc<Index>, String> {
     let file = env.patterns.load(name, two_columns, env.read_file)?;
+    let usage = Usage {
+        map: two_columns,
+        acl: true,
+    };
+    file.used_by(usage, name, &env.file, env.line);
     let kind = IndexKind {
         method,
         flags,

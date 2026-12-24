@@ -1,0 +1,622 @@
+//! One file of patterns (`pat_ref`): its entries by generation, the indexes
+//! over them and what `show map` says about it.
+//! C: pattern.c: pat_ref_*
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use super::parse::{Parsed, parse_value};
+use super::tables::Tables;
+use super::{Index, IndexError, IndexKind, Parser};
+use crate::sample::Data;
+
+/// The number of the next entry of any file, which orders the entries of one.
+static NEXT_ENTRY: AtomicU64 = AtomicU64::new(0);
+
+/// An entry of a file, as written.
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub key: Vec<u8>,
+    pub value: Option<Vec<u8>>,
+    /// The line it was read from, 0 if it was not.
+    pub number: u32,
+}
+
+/// Why the value of an entry was not changed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetError {
+    /// No entry has the key, or the reference.
+    NotFound,
+    /// An index cannot read the value.
+    Value(String),
+}
+
+/// What a configuration line loaded a file for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub map: bool,
+    pub acl: bool,
+}
+
+/// How far a dump of one generation has come.
+#[derive(Debug, Clone, Copy)]
+pub struct Listing {
+    generation: u32,
+    after: Option<u64>,
+}
+
+impl Listing {
+    pub fn new(generation: u32) -> Listing {
+        Listing {
+            generation,
+            after: None,
+        }
+    }
+}
+
+/// Entries taken out of a file. Nothing sees them anymore; freeing many takes
+/// a while, which can be spread out with [`Retired::free`].
+pub struct Retired(Vec<Box<dyn Iterator<Item = ()> + Send>>);
+
+impl Retired {
+    /// Frees up to `count` of them, and says whether some are left.
+    pub fn free(&mut self, mut count: usize) -> bool {
+        while count > 0 {
+            let Some(last) = self.0.last_mut() else {
+                return false;
+            };
+            if last.next().is_none() {
+                self.0.pop();
+            }
+            count -= 1;
+        }
+        true
+    }
+
+    fn keep(&mut self, items: impl Iterator<Item = ()> + Send + 'static) {
+        self.0.push(Box::new(items));
+    }
+}
+
+#[derive(Debug, Default)]
+struct Generation {
+    lines: BTreeMap<u64, Line>,
+    /// The ids of the lines with each key, in order.
+    by_key: HashMap<Vec<u8>, Vec<u64>>,
+}
+
+impl Generation {
+    fn insert(&mut self, id: u64, line: Line) {
+        // Ids only grow, so the order holds.
+        self.by_key.entry(line.key.clone()).or_default().push(id);
+        self.lines.insert(id, line);
+    }
+
+    fn remove(&mut self, id: u64) -> bool {
+        let Some(line) = self.lines.remove(&id) else {
+            return false;
+        };
+        if let Some(ids) = self.by_key.get_mut(&line.key) {
+            ids.retain(|&other| other != id);
+            if ids.is_empty() {
+                self.by_key.remove(&line.key);
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug, Default)]
+struct Contents {
+    /// Where it was loaded from, for `show map`.
+    display: Vec<u8>,
+    usage: (bool, bool),
+    /// The generation in use.
+    current: u32,
+    /// The highest one `prepare` has given out.
+    next: u32,
+    /// Those that have been given an entry and not purged.
+    generations: BTreeMap<u32, Generation>,
+    /// In the order they were made.
+    indexes: Vec<Arc<Index>>,
+    /// C's `entry_cnt`: up by one for each entry and class of index, down by
+    /// one for each entry removed, so it can wrap below zero.
+    entry_count: u64,
+    /// Entries ever added and removed (`PatternsAdded`, `PatternsFreed`).
+    added: u64,
+    freed: u64,
+}
+
+impl Contents {
+    /// Where the indexes keep a generation: `None` for the one in use.
+    fn place(&self, generation: u32) -> Option<u32> {
+        (generation != self.current).then_some(generation)
+    }
+
+    /// How many classes of index the first `count` indexes have.
+    fn classes(&self, count: usize) -> u64 {
+        let classes: HashSet<_> = self.indexes[..count]
+            .iter()
+            .map(|i| {
+                let (method, flags, values) = i.kind.class();
+                (
+                    method,
+                    flags.ignore_case,
+                    flags.no_dns,
+                    values.map(|v| v as u8),
+                )
+            })
+            .collect();
+        classes.len() as u64
+    }
+
+    fn generation_of(&self, id: u64) -> Option<u32> {
+        self.generations
+            .iter()
+            .find_map(|(&n, g)| g.lines.contains_key(&id).then_some(n))
+    }
+
+    /// Gives an entry a value which every index can read, or changes nothing.
+    fn assign(&mut self, generation: u32, id: u64, value: &[u8]) -> Result<(), SetError> {
+        let parsed = self
+            .indexes
+            .iter()
+            .map(|i| i.kind.values.map(|t| parse_value(value, t)).transpose())
+            .collect::<Result<Vec<Option<Data>>, _>>()
+            .map_err(SetError::Value)?;
+        let place = self.place(generation);
+        for (index, data) in self.indexes.iter().zip(parsed) {
+            if let Some(data) = data {
+                index.change(place, |tables| tables.set_data(id, data));
+            }
+        }
+        let line = self
+            .generations
+            .get_mut(&generation)
+            .and_then(|g| g.lines.get_mut(&id))
+            .ok_or(SetError::NotFound)?;
+        line.value = Some(value.to_vec());
+        Ok(())
+    }
+
+    fn add(
+        &mut self,
+        generation: u32,
+        key: &[u8],
+        value: Option<&[u8]>,
+        parser: Parser<'_>,
+    ) -> Result<u64, String> {
+        let mut parsed: Vec<Parsed> = Vec::with_capacity(self.indexes.len());
+        let mut refused = None;
+        for index in &self.indexes {
+            match index.kind.parse(key, value, parser) {
+                Ok(p) => parsed.push(p),
+                Err(e) => {
+                    refused = Some(e);
+                    break;
+                }
+            }
+        }
+        let classes = self.classes(parsed.len());
+        self.added += 1;
+        if let Some(message) = refused {
+            // C appends the entry, gives it to one index after the other and
+            // removes it again when one refuses.
+            self.generations.entry(generation).or_default();
+            self.entry_count = self.entry_count.wrapping_add(classes).wrapping_sub(1);
+            self.freed += 1;
+            return Err(message);
+        }
+        self.entry_count = self.entry_count.wrapping_add(classes);
+        let id = NEXT_ENTRY.fetch_add(1, Ordering::Relaxed);
+        let place = self.place(generation);
+        for (index, parsed) in self.indexes.iter().zip(parsed) {
+            index.change(place, |tables| tables.insert(id, parsed));
+        }
+        let line = Line {
+            key: key.to_vec(),
+            value: value.map(<[u8]>::to_vec),
+            number: 0,
+        };
+        self.generations
+            .entry(generation)
+            .or_default()
+            .insert(id, line);
+        Ok(id)
+    }
+
+    fn remove(&mut self, generation: u32, id: u64) -> bool {
+        let Some(found) = self.generations.get_mut(&generation) else {
+            return false;
+        };
+        if !found.remove(id) {
+            return false;
+        }
+        let place = self.place(generation);
+        for index in &self.indexes {
+            index.change(place, |tables| tables.remove(id));
+        }
+        self.entry_count = self.entry_count.wrapping_sub(1);
+        self.freed += 1;
+        true
+    }
+
+    /// Removes the generations from `from` to `to`, counting round
+    /// (`pat_ref_purge_range`).
+    fn purge(&mut self, from: u32, to: u32) -> Retired {
+        let mut wanted = Vec::new();
+        for &n in self.generations.keys() {
+            if n.wrapping_sub(from) > to.wrapping_sub(from) {
+                // C stops at the first one outside, unless the range wraps,
+                // so a lower generation keeps a higher one from being cleared.
+                if from <= to {
+                    break;
+                }
+                continue;
+            }
+            wanted.push(n);
+        }
+        let mut retired = Retired(Vec::new());
+        for n in wanted {
+            let Some(generation) = self.generations.remove(&n) else {
+                continue;
+            };
+            let count = generation.lines.len() as u64;
+            self.entry_count = self.entry_count.wrapping_sub(count);
+            self.freed += count;
+            let place = self.place(n);
+            for index in &self.indexes {
+                let tables: Tables = index.take(place);
+                retired.keep(tables.entries.into_values().map(drop));
+            }
+            retired.keep(generation.lines.into_values().map(drop));
+            retired.keep(generation.by_key.into_values().map(drop));
+        }
+        retired
+    }
+}
+
+/// The patterns of a file, or inline ones, shared by everything that uses them.
+#[derive(Debug)]
+pub struct File {
+    /// The path, empty for inline patterns.
+    pub name: Vec<u8>,
+    /// Whether it was read as keys and values.
+    pub two_columns: bool,
+    /// What `#<id>` names it by; -1 until numbered.
+    id: AtomicI32,
+    contents: Mutex<Contents>,
+}
+
+impl File {
+    pub(super) fn new(name: &[u8], two_columns: bool, lines: Vec<super::Line>) -> File {
+        let mut contents = Contents {
+            added: lines.len() as u64,
+            ..Contents::default()
+        };
+        for line in lines {
+            let id = NEXT_ENTRY.fetch_add(1, Ordering::Relaxed);
+            contents.generations.entry(0).or_default().insert(id, line);
+        }
+        File {
+            name: name.to_vec(),
+            two_columns,
+            id: AtomicI32::new(-1),
+            contents: Mutex::new(contents),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Contents> {
+        self.contents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn id(&self) -> i32 {
+        self.id.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_id(&self, id: i32) {
+        self.id.store(id, Ordering::Relaxed);
+    }
+
+    /// Records a configuration line that uses the file `name`
+    /// (`pattern_read_from_file`).
+    pub fn used_by(&self, usage: Usage, name: &[u8], config: &str, line: u32) {
+        let mut contents = self.lock();
+        let what = if usage.map { "map" } else { "acl" };
+        let by = format!("{what} at file '{config}' line {line}");
+        if contents.display.is_empty() {
+            contents.display = [b"pattern loaded from file '", name, b"' used by "].concat();
+        } else {
+            contents.display.extend_from_slice(b", by ");
+        }
+        contents.display.extend_from_slice(by.as_bytes());
+        contents.usage.0 |= usage.map;
+        contents.usage.1 |= usage.acl;
+    }
+
+    /// The same for `set-vars-from-map`, which says nothing about a file that
+    /// is already loaded.
+    pub fn loaded_by_variables(&self, name: &[u8], config: &str, line: u32) {
+        let mut contents = self.lock();
+        if contents.display.is_empty() {
+            contents.display = [
+                b"map file '",
+                name,
+                b"' loaded by set-vars-from-map at ",
+                format!("{config}:{line}").as_bytes(),
+            ]
+            .concat();
+            contents.usage.0 = true;
+        }
+    }
+
+    /// Records the `acl` line whose inline patterns these are.
+    pub(crate) fn inline_of(&self, keyword: &str, config: &str, line: u32) {
+        let mut contents = self.lock();
+        contents.display = format!("acl '{keyword}' file '{config}' line {line}").into_bytes();
+        contents.usage.1 = true;
+    }
+
+    pub fn display(&self) -> Vec<u8> {
+        self.lock().display.clone()
+    }
+
+    /// Whether the map commands list it.
+    pub fn is_map(&self) -> bool {
+        self.lock().usage.0
+    }
+
+    /// Whether the ACL commands list it.
+    pub fn is_acl(&self) -> bool {
+        self.lock().usage.1
+    }
+
+    /// The generation in use and the highest one prepared.
+    pub fn versions(&self) -> (u32, u32) {
+        let contents = self.lock();
+        (contents.current, contents.next)
+    }
+
+    pub fn entry_count(&self) -> u64 {
+        self.lock().entry_count
+    }
+
+    /// How many entries have been added and removed.
+    pub fn changes(&self) -> (u64, u64) {
+        let contents = self.lock();
+        (contents.added, contents.freed)
+    }
+
+    /// How many entries the generation in use has.
+    pub fn len(&self) -> usize {
+        let contents = self.lock();
+        contents
+            .generations
+            .get(&contents.current)
+            .map_or(0, |g| g.lines.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The entries in use and their ids, in order.
+    pub fn entries(&self) -> Vec<(u64, Line)> {
+        let contents = self.lock();
+        contents
+            .generations
+            .get(&contents.current)
+            .into_iter()
+            .flat_map(|g| g.lines.iter().map(|(&id, line)| (id, line.clone())))
+            .collect()
+    }
+
+    /// Passes the entries after those `listing` has passed to `take` until it
+    /// refuses one. False when there are no more. The file may change between
+    /// two calls: new entries are listed, removed ones are not.
+    pub fn list(&self, listing: &mut Listing, mut take: impl FnMut(u64, &Line) -> bool) -> bool {
+        let contents = self.lock();
+        let Some(generation) = contents.generations.get(&listing.generation) else {
+            return false;
+        };
+        let from = listing.after.map_or(0, |after| after + 1);
+        for (&id, line) in generation.lines.range(from..) {
+            if !take(id, line) {
+                return true;
+            }
+            listing.after = Some(id);
+        }
+        false
+    }
+
+    /// The value of an entry, as written.
+    pub fn value_of(&self, id: u64) -> Option<Vec<u8>> {
+        let contents = self.lock();
+        let generation = contents.generations.get(&contents.generation_of(id)?)?;
+        generation.lines.get(&id)?.value.clone()
+    }
+
+    /// The pattern of an entry, as written.
+    pub fn key_of(&self, id: u64) -> Option<Vec<u8>> {
+        let contents = self.lock();
+        let generation = contents.generations.get(&contents.generation_of(id)?)?;
+        generation.lines.get(&id).map(|line| line.key.clone())
+    }
+
+    /// One index of each class, in the order they were made.
+    pub fn matchers(&self) -> Vec<Arc<Index>> {
+        let contents = self.lock();
+        let mut found: Vec<Arc<Index>> = Vec::new();
+        for index in &contents.indexes {
+            if !found.iter().any(|i| i.kind.class() == index.kind.class()) {
+                found.push(index.clone());
+            }
+        }
+        found
+    }
+
+    /// The index of this kind, built if there is none yet.
+    pub fn index(&self, kind: IndexKind, parser: Parser<'_>) -> Result<Arc<Index>, IndexError> {
+        let mut contents = self.lock();
+        if let Some(index) = contents.indexes.iter().find(|i| i.kind == kind) {
+            return Ok(index.clone());
+        }
+        let mut current = Tables::default();
+        let mut others = BTreeMap::new();
+        let mut count = 0;
+        for (&n, generation) in &contents.generations {
+            let mut tables = Tables::default();
+            for (&id, line) in &generation.lines {
+                let parsed = kind
+                    .parse(&line.key, line.value.as_deref(), parser)
+                    .map_err(|message| IndexError {
+                        message,
+                        line: line.number,
+                    })?;
+                tables.insert(id, parsed);
+                count += 1;
+            }
+            if n == contents.current {
+                current = tables;
+            } else {
+                others.insert(n, tables);
+            }
+        }
+        if !contents
+            .indexes
+            .iter()
+            .any(|i| i.kind.class() == kind.class())
+        {
+            contents.entry_count = contents.entry_count.wrapping_add(count);
+        }
+        let index = Arc::new(Index::new(kind, current, others));
+        contents.indexes.push(index.clone());
+        Ok(index)
+    }
+
+    /// Appends an entry to the generation in use and returns its id. It is
+    /// stored in the file and all its indexes, or nowhere if one of them
+    /// refuses it.
+    pub fn add(&self, key: &[u8], value: Option<&[u8]>, parser: Parser<'_>) -> Result<u64, String> {
+        let mut contents = self.lock();
+        let current = contents.current;
+        contents.add(current, key, value, parser)
+    }
+
+    /// [`File::add`] into the generation `generation` (`add map @<ver>`).
+    pub fn add_to(
+        &self,
+        generation: u32,
+        key: &[u8],
+        value: Option<&[u8]>,
+        parser: Parser<'_>,
+    ) -> Result<u64, String> {
+        self.lock().add(generation, key, value, parser)
+    }
+
+    /// Appends an entry unless one has this key as written (`add-acl`).
+    pub fn add_new(&self, key: &[u8], parser: Parser<'_>) -> Result<(), String> {
+        let mut contents = self.lock();
+        let current = contents.current;
+        let found = contents.generations.get(&current);
+        if found.is_some_and(|g| g.by_key.contains_key(key)) {
+            return Ok(());
+        }
+        contents.add(current, key, None, parser).map(drop)
+    }
+
+    /// Gives every entry with this key the value (`set map`).
+    pub fn set_value(&self, key: &[u8], value: &[u8]) -> Result<(), SetError> {
+        let mut contents = self.lock();
+        let current = contents.current;
+        let found = contents.generations.get(&current);
+        let ids = found
+            .and_then(|g| g.by_key.get(key))
+            .cloned()
+            .ok_or(SetError::NotFound)?;
+        for id in ids {
+            contents.assign(current, id, value)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the entry `id`, of any generation, the value (`set map #0x...`).
+    pub fn set_value_of(&self, id: u64, value: &[u8]) -> Result<(), SetError> {
+        let mut contents = self.lock();
+        let generation = contents.generation_of(id).ok_or(SetError::NotFound)?;
+        contents.assign(generation, id, value)
+    }
+
+    /// Gives every entry with this key the value, or appends one (`set-map`).
+    pub fn set_key(&self, key: &[u8], value: &[u8], parser: Parser<'_>) -> Result<(), String> {
+        let mut contents = self.lock();
+        let current = contents.current;
+        let found = contents.generations.get(&current);
+        let Some(ids) = found.and_then(|g| g.by_key.get(key)).cloned() else {
+            return contents.add(current, key, Some(value), parser).map(drop);
+        };
+        for id in ids {
+            if let Err(SetError::Value(message)) = contents.assign(current, id, value) {
+                return Err(message);
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the entry `id`, of any generation. False if there is none.
+    pub fn delete(&self, id: u64) -> bool {
+        let mut contents = self.lock();
+        match contents.generation_of(id) {
+            Some(generation) => contents.remove(generation, id),
+            None => false,
+        }
+    }
+
+    /// Removes the first entry with this key (`del map`, `del-acl`). False if
+    /// there is none.
+    pub fn delete_key(&self, key: &[u8]) -> bool {
+        let mut contents = self.lock();
+        let current = contents.current;
+        let found = contents.generations.get(&current);
+        match found.and_then(|g| g.by_key.get(key)?.first().copied()) {
+            Some(id) => contents.remove(current, id),
+            None => false,
+        }
+    }
+
+    /// Numbers a new generation (`prepare map`).
+    pub fn prepare(&self) -> u32 {
+        let mut contents = self.lock();
+        contents.next = contents.next.wrapping_add(1);
+        contents.next
+    }
+
+    /// Puts the prepared generation `generation` in use and removes the older
+    /// ones. `None` if it cannot be committed (`commit map`).
+    pub fn commit(&self, generation: u32) -> Option<Retired> {
+        let mut contents = self.lock();
+        let current = contents.current;
+        let prepared = contents.next.wrapping_sub(current);
+        if generation.wrapping_sub(current.wrapping_add(1)) >= prepared
+            || generation.wrapping_sub(current) as i32 <= 0
+        {
+            return None;
+        }
+        let previous = contents
+            .generations
+            .contains_key(&current)
+            .then_some(current);
+        for index in &contents.indexes {
+            index.swap(previous, generation);
+        }
+        contents.current = generation;
+        let last = generation.wrapping_sub(1);
+        Some(contents.purge(last.wrapping_sub(u32::MAX >> 1), last))
+    }
+
+    /// Removes the entries of one generation (`clear map`).
+    pub fn clear(&self, generation: u32) -> Retired {
+        self.lock().purge(generation, generation)
+    }
+}

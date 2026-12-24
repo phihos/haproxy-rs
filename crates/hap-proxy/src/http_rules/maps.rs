@@ -40,7 +40,9 @@ pub(super) fn update(
     };
     // A value the matching method cannot read is dropped without a word.
     match op {
-        MapOp::DelAcl | MapOp::DelMap => file.delete_key(&key),
+        MapOp::DelAcl | MapOp::DelMap => {
+            file.delete_key(&key);
+        }
         MapOp::AddAcl => {
             let _ = file.add_new(&key, parser);
         }

@@ -70,6 +70,16 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                         Reply::Silent => Vec::new(),
                         Reply::Message(severity, text) => message(&client, severity, &text),
                         Reply::Output(out) => out,
+                        Reply::Dump(mut dump) => loop {
+                            let mut part = Vec::new();
+                            if !dump.next(&mut part) {
+                                break part;
+                            }
+                            if write_all(&mut writer, &part, client.timeout).await.is_err() {
+                                break 'connection;
+                            }
+                            yield_now().await;
+                        },
                     };
                     if client.quit {
                         break 'connection;

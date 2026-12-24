@@ -289,11 +289,16 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     tls.connections
         .limit
         .store(limits.max_ssl_conn, Ordering::Relaxed);
+    let mut patterns = proxies.sample.patterns.files().to_vec();
+    if !global.httpclient.resolvers_disabled {
+        patterns.extend(hap_sample::pattern::http_client_acls());
+    }
+    hap_sample::pattern::number_files(&patterns);
     let setup = Setup {
         process: info,
         tls,
         global,
-        patterns: proxies.sample.patterns.files().to_vec(),
+        patterns,
         http_errors,
         proxies: proxies.list,
         env,
