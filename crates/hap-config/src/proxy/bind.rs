@@ -2,11 +2,16 @@
 //! C: cfgparse-listen.c: proxy_parse_bind(), listener.c: bind_parse_args_list()
 
 use super::Caps;
-use super::keywords::{Failure, Line, Outcome, alert};
-use crate::bind::{BindLine, Options, find_option, parse_listeners};
+use super::keywords::{Failure, Line, Outcome, Table, alert};
+use hap_core::addr::{Address, SockType};
+
+use crate::bind::{BindLine, Listen, Options, find_option, parse_listeners};
+
+/// The keywords of this module.
+pub(super) const KEYWORDS: Table = &[("bind", bind)];
 
 /// `bind <address> [option ...]`
-pub(super) fn keyword(line: &mut Line) -> Outcome {
+pub(super) fn bind(line: &mut Line) -> Outcome {
     if line.proxy.caps.contains(Caps::DEF) {
         return Err(alert(&[
             b"'",
@@ -27,6 +32,18 @@ pub(super) fn keyword(line: &mut Line) -> Outcome {
     let unix = line.context.global.unix_bind.clone();
     let listen = parse_listeners(line.context, argument, unix.prefix.as_deref())
         .map_err(|error| alert(&[b"'", keyword, b"' : ", &error]))?;
+    // QUIC and reverse HTTP parse as addresses, but nothing can serve them.
+    let unserved =
+        |l: &Listen| l.address.sock_type == SockType::Dgram || l.address.address == Address::Rhttp;
+    if listen.iter().any(unserved) {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' : QUIC and reverse HTTP listeners are not implemented yet: '",
+            argument,
+            b"'",
+        ]));
+    }
     let mut bind = BindLine {
         file: line.context.file.to_vec(),
         line: line.context.line,

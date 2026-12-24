@@ -81,134 +81,153 @@ pub(super) fn warning(parts: &[&[u8]]) -> Failure {
     Failure::Warning(parts.concat())
 }
 
-type Handler = fn(&mut Line) -> Outcome;
+pub(super) type Handler = fn(&mut Line) -> Outcome;
+
+/// The keywords one module implements.
+pub(super) type Table = &'static [(&'static str, Handler)];
+
+/// The tables of the keyword families: a new family adds its own.
+const FAMILIES: &[Table] = &[
+    bind::KEYWORDS,
+    http_rules::KEYWORDS,
+    server::KEYWORDS,
+    settings::KEYWORDS,
+    switching::KEYWORDS,
+];
+
+fn handler(name: &[u8]) -> Option<Handler> {
+    FAMILIES
+        .iter()
+        .flat_map(|table| table.iter())
+        .find(|(keyword, _)| keyword.as_bytes() == name)
+        .map(|&(_, handler)| handler)
+}
 
 /// Every keyword of the reference in its registration order, which decides
-/// between equally good suggestions. Those without a handler are not
-/// implemented and are unknown.
-const KEYWORDS: &[(&str, Option<Handler>)] = &[
-    ("ssl-f-use", None),
-    ("quic-initial", None),
-    ("use-fcgi-app", None),
-    ("log-steps", None),
-    ("http-check", None),
-    ("tcp-check", None),
-    ("timeout", Some(settings::timeout)),
-    ("clitimeout", Some(settings::timeout)),
-    ("contimeout", Some(settings::timeout)),
-    ("srvtimeout", Some(settings::timeout)),
-    ("rate-limit", None),
-    ("max-keep-alive-queue", None),
-    ("declare", None),
-    ("retry-on", None),
-    ("hash-preserve-affinity", None),
-    ("clitcpka-cnt", None),
-    ("srvtcpka-cnt", None),
-    ("clitcpka-idle", None),
-    ("srvtcpka-idle", None),
-    ("clitcpka-intvl", None),
-    ("srvtcpka-intvl", None),
-    ("be-unpublished", None),
-    ("force-be-switch", None),
-    ("guid", None),
-    ("errorloc", None),
-    ("errorloc302", None),
-    ("errorloc303", None),
-    ("errorfile", None),
-    ("errorfiles", None),
-    ("http-error", None),
-    ("acl", Some(switching::acl)),
-    ("appsession", Some(settings::removed)),
-    ("backlog", Some(settings::limit)),
-    ("balance", Some(settings::balance)),
-    ("bind", Some(bind::keyword)),
-    ("bind-process", Some(settings::removed)),
-    ("block", Some(settings::removed)),
-    ("capture", None),
-    ("cliexp", Some(settings::removed)),
-    ("cookie", None),
-    ("default-server", Some(server::default_server)),
-    ("default_backend", Some(switching::default_backend)),
-    ("description", Some(settings::description)),
-    ("disabled", Some(settings::enabled)),
-    ("dispatch", Some(settings::removed)),
-    ("dynamic-cookie-key", None),
-    ("email-alert", None),
-    ("enabled", Some(settings::enabled)),
-    ("error-log-format", None),
-    ("force-persist", None),
-    ("fullconn", None),
-    ("grace", Some(settings::removed)),
-    ("hash-balance-factor", None),
-    ("hash-type", None),
-    ("http-after-response", None),
-    ("http-request", Some(http_rules::request)),
-    ("http-response", Some(http_rules::response)),
-    ("http-reuse", None),
-    ("http-send-name-header", None),
-    ("id", Some(settings::id)),
-    ("ignore-persist", None),
-    ("load-server-state-from-file", None),
-    ("log", None),
-    ("log-format", None),
-    ("log-format-sd", None),
-    ("log-tag", None),
-    ("max-session-srv-conns", None),
-    ("maxconn", Some(settings::limit)),
-    ("mode", Some(settings::mode)),
-    ("monitor", None),
-    ("monitor-net", Some(settings::removed)),
-    ("monitor-uri", None),
-    ("option", None),
-    ("persist", None),
-    ("redirect", None),
-    ("redisp", Some(settings::removed)),
-    ("redispatch", Some(settings::removed)),
-    ("reqadd", Some(settings::removed)),
-    ("reqallow", Some(settings::removed)),
-    ("reqdel", Some(settings::removed)),
-    ("reqdeny", Some(settings::removed)),
-    ("reqiallow", Some(settings::removed)),
-    ("reqidel", Some(settings::removed)),
-    ("reqideny", Some(settings::removed)),
-    ("reqipass", Some(settings::removed)),
-    ("reqirep", Some(settings::removed)),
-    ("reqitarpit", Some(settings::removed)),
-    ("reqpass", Some(settings::removed)),
-    ("reqrep", Some(settings::removed)),
-    ("reqtarpit", Some(settings::removed)),
-    ("retries", Some(settings::retries)),
-    ("rspadd", Some(settings::removed)),
-    ("rspdel", Some(settings::removed)),
-    ("rspdeny", Some(settings::removed)),
-    ("rspidel", Some(settings::removed)),
-    ("rspideny", Some(settings::removed)),
-    ("rspirep", Some(settings::removed)),
-    ("rsprep", Some(settings::removed)),
-    ("server", Some(server::server)),
-    ("server-state-file-name", None),
-    ("server-template", None),
-    ("source", None),
-    ("srvexp", Some(settings::removed)),
-    ("stats", None),
-    ("stick", None),
-    ("stick-table", None),
-    ("transparent", Some(settings::removed)),
-    ("unique-id-format", None),
-    ("unique-id-header", None),
-    ("use-server", None),
-    ("use_backend", Some(switching::use_backend)),
-    ("usesrc", None),
-    ("tcp-request", None),
-    ("tcp-response", None),
-    ("filter", None),
-    ("filter-config", None),
-    ("filter-disable", None),
-    ("filter-enable", None),
-    ("filter-sequence", None),
-    ("compression", None),
-    ("decompression", None),
-    ("external-check", None),
+/// between equally good suggestions. Those no family handles are unknown.
+const ORDER: &[&str] = &[
+    "ssl-f-use",
+    "quic-initial",
+    "use-fcgi-app",
+    "log-steps",
+    "http-check",
+    "tcp-check",
+    "timeout",
+    "clitimeout",
+    "contimeout",
+    "srvtimeout",
+    "rate-limit",
+    "max-keep-alive-queue",
+    "declare",
+    "retry-on",
+    "hash-preserve-affinity",
+    "clitcpka-cnt",
+    "srvtcpka-cnt",
+    "clitcpka-idle",
+    "srvtcpka-idle",
+    "clitcpka-intvl",
+    "srvtcpka-intvl",
+    "be-unpublished",
+    "force-be-switch",
+    "guid",
+    "errorloc",
+    "errorloc302",
+    "errorloc303",
+    "errorfile",
+    "errorfiles",
+    "http-error",
+    "acl",
+    "appsession",
+    "backlog",
+    "balance",
+    "bind",
+    "bind-process",
+    "block",
+    "capture",
+    "cliexp",
+    "cookie",
+    "default-server",
+    "default_backend",
+    "description",
+    "disabled",
+    "dispatch",
+    "dynamic-cookie-key",
+    "email-alert",
+    "enabled",
+    "error-log-format",
+    "force-persist",
+    "fullconn",
+    "grace",
+    "hash-balance-factor",
+    "hash-type",
+    "http-after-response",
+    "http-request",
+    "http-response",
+    "http-reuse",
+    "http-send-name-header",
+    "id",
+    "ignore-persist",
+    "load-server-state-from-file",
+    "log",
+    "log-format",
+    "log-format-sd",
+    "log-tag",
+    "max-session-srv-conns",
+    "maxconn",
+    "mode",
+    "monitor",
+    "monitor-net",
+    "monitor-uri",
+    "option",
+    "persist",
+    "redirect",
+    "redisp",
+    "redispatch",
+    "reqadd",
+    "reqallow",
+    "reqdel",
+    "reqdeny",
+    "reqiallow",
+    "reqidel",
+    "reqideny",
+    "reqipass",
+    "reqirep",
+    "reqitarpit",
+    "reqpass",
+    "reqrep",
+    "reqtarpit",
+    "retries",
+    "rspadd",
+    "rspdel",
+    "rspdeny",
+    "rspidel",
+    "rspideny",
+    "rspirep",
+    "rsprep",
+    "server",
+    "server-state-file-name",
+    "server-template",
+    "source",
+    "srvexp",
+    "stats",
+    "stick",
+    "stick-table",
+    "transparent",
+    "unique-id-format",
+    "unique-id-header",
+    "use-server",
+    "use_backend",
+    "usesrc",
+    "tcp-request",
+    "tcp-response",
+    "filter",
+    "filter-config",
+    "filter-disable",
+    "filter-enable",
+    "filter-sequence",
+    "compression",
+    "decompression",
+    "external-check",
 ];
 
 /// The names of all sections of the reference, which it also suggests.
@@ -241,10 +260,10 @@ const SECTIONS: &[&str] = &[
 ];
 
 pub(super) fn implemented() -> impl Iterator<Item = &'static str> {
-    KEYWORDS
+    ORDER
         .iter()
-        .filter(|(_, handler)| handler.is_some())
-        .map(|&(name, _)| name)
+        .copied()
+        .filter(|name| handler(name.as_bytes()).is_some())
 }
 
 /// A line inside a section.
@@ -254,10 +273,7 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
         return ErrorCode::ALERT_FATAL;
     };
     let name = statement.arg(0);
-    let handler = KEYWORDS
-        .iter()
-        .find(|(keyword, _)| keyword.as_bytes() == name)
-        .and_then(|&(_, handler)| handler);
+    let handler = handler(name);
     let outcome = match handler {
         Some(handler) => handler(&mut Line {
             context,
@@ -288,7 +304,7 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
 
 fn unknown(context: &mut Context, name: &[u8], section: &str) {
     // A keyword we do not have yet is not suggested for itself.
-    let known = KEYWORDS.iter().map(|k| k.0).chain(SECTIONS.iter().copied());
+    let known = ORDER.iter().chain(SECTIONS).copied();
     let known = known.map(str::as_bytes).filter(|&k| k != name);
     let mut message = [
         b" : unknown keyword '",
@@ -302,4 +318,16 @@ fn unknown(context: &mut Context, name: &[u8], section: &str) {
         message.extend([b"; did you mean '", best, b"' maybe ?"].concat());
     }
     context.alert(&[&message]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_handled_keyword_is_in_the_order() {
+        for (name, _) in FAMILIES.iter().flat_map(|table| table.iter()) {
+            assert_eq!(ORDER.iter().filter(|&o| o == name).count(), 1, "{name}");
+        }
+    }
 }

@@ -13,11 +13,14 @@ use hap_sample::vars::VarDesc;
 
 pub use reply::{Body, Reply};
 
-use super::keywords::{Failure, Line, Outcome, alert};
+use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::switching::{condition, warn_conflicts};
 use super::{Caps, Proxy};
 use crate::global::UnreliableRules;
 use crate::parse::Context;
+
+/// The keywords of this module.
+pub(super) const KEYWORDS: Table = &[("http-request", request), ("http-response", response)];
 
 /// One rule.
 #[derive(Debug, Clone)]

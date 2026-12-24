@@ -3,9 +3,57 @@
 use hap_core::number::atol;
 use hap_core::units::TimeError;
 
-use super::keywords::{Failure, Line, Outcome, alert, warning};
+use super::keywords::{Failure, Line, Outcome, Table, alert, warning};
 use super::{Balance, Caps, Mode, Timeouts};
 use crate::global::time;
+
+/// The keywords of this module.
+pub(super) const KEYWORDS: Table = &[
+    ("timeout", timeout),
+    ("clitimeout", timeout),
+    ("contimeout", timeout),
+    ("srvtimeout", timeout),
+    ("appsession", removed),
+    ("backlog", limit),
+    ("balance", balance),
+    ("bind-process", removed),
+    ("block", removed),
+    ("cliexp", removed),
+    ("description", description),
+    ("disabled", enabled),
+    ("dispatch", removed),
+    ("enabled", enabled),
+    ("grace", removed),
+    ("id", id),
+    ("maxconn", limit),
+    ("mode", mode),
+    ("monitor-net", removed),
+    ("redisp", removed),
+    ("redispatch", removed),
+    ("reqadd", removed),
+    ("reqallow", removed),
+    ("reqdel", removed),
+    ("reqdeny", removed),
+    ("reqiallow", removed),
+    ("reqidel", removed),
+    ("reqideny", removed),
+    ("reqipass", removed),
+    ("reqirep", removed),
+    ("reqitarpit", removed),
+    ("reqpass", removed),
+    ("reqrep", removed),
+    ("reqtarpit", removed),
+    ("retries", retries),
+    ("rspadd", removed),
+    ("rspdel", removed),
+    ("rspdeny", removed),
+    ("rspidel", removed),
+    ("rspideny", removed),
+    ("rspirep", removed),
+    ("rsprep", removed),
+    ("srvexp", removed),
+    ("transparent", removed),
+];
 
 /// `mode`
 pub(super) fn mode(line: &mut Line) -> Outcome {
@@ -30,6 +78,10 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
             mode.name().as_bytes(),
             b" is only applicable on proxies with backend capability.",
         ]));
+    }
+    // Log and SPOP backends have checks of their own, which we do not have.
+    if matches!(mode, Mode::Log | Mode::Spop) {
+        return Err(alert(&[b"unknown proxy mode '", value, b"'."]));
     }
     line.proxy.mode = mode;
     line.proxy.explicit_mode |= line.proxy.caps.contains(Caps::DEF);

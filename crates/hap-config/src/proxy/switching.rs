@@ -5,10 +5,17 @@ use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::ArgContext;
 use hap_sample::place::{place_name, val};
 
-use super::keywords::{Failure, Line, Outcome, alert};
+use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::sample::with_env;
 use super::{Caps, Proxy, SwitchingRule, Target};
 use crate::parse::Context;
+
+/// The keywords of this module.
+pub(super) const KEYWORDS: Table = &[
+    ("acl", acl),
+    ("default_backend", default_backend),
+    ("use_backend", use_backend),
+];
 
 /// `acl <name> <fetch> ...`
 pub(super) fn acl(line: &mut Line) -> Outcome {
