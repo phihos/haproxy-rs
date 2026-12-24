@@ -7,7 +7,7 @@ use super::options::{Hardening, Violations};
 use super::scan::{Context, Invalid, StartLine};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_lws, is_token, trim_lws};
-use crate::header::{LengthRules, parse_content_length};
+use crate::header::{LengthCheck, parse_content_length};
 use crate::method::Method;
 use crate::uri::{self, Form};
 use std::ops::Range;
@@ -98,13 +98,15 @@ impl Head {
                 }
             }
         } else if n.eq_ignore_ascii_case(b"content-length") {
-            let rules = LengthRules {
-                reject_leading_zero: ctx.options.hardening.has(Hardening::REJ_CL_LEAD_ZERO),
-                reject_duplicate: ctx.options.hardening.has(Hardening::REJ_CL_DUP),
-            };
             let previous = ctx.flags.has(MsgFlags::CLEN).then_some(ctx.body_len);
             let digits = &buf[value.clone()];
-            let (length, keep) = match parse_content_length(digits, previous, rules) {
+            let harden = |check| {
+                ctx.harden(match check {
+                    LengthCheck::LeadingZero => Hardening::REJ_CL_LEAD_ZERO,
+                    LengthCheck::Duplicate => Hardening::REJ_CL_DUP,
+                })
+            };
+            let (length, keep) = match parse_content_length(digits, previous, harden) {
                 Ok(parsed) => parsed,
                 Err(bad) => return Err(bad_value(value.start + bad.at)),
             };

@@ -134,6 +134,16 @@ fn a_response_waits_for_room_after_interim_ones() {
 }
 
 #[test]
+fn without_room_a_head_is_not_looked_at() {
+    let mut parser = Parser::request(Options::default());
+    let mut buffer = b"not a request\r\n".to_vec();
+    let mut msg = Message::new(CAPACITY);
+    let parsed = parser.parse(&mut buffer, &mut msg, 0).expect("untouched");
+    assert_eq!((parsed.consumed, parsed.congested), (0, true));
+    assert_eq!(parser.state(), State::RqBefore);
+}
+
+#[test]
 fn head_and_connect_change_the_response() {
     let text = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
     let mut parser = Parser::response(Options::default(), Method::Head, None);

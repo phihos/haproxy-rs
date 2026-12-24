@@ -212,6 +212,8 @@ pub fn run(case: &Case, split: Option<&[usize]>) -> String {
         }
     }
     dump.flush();
+    let (found, fixed) = parser.hardening_report();
+    let _ = writeln!(dump.out, "hrd {:x} {:x}", found.0, fixed.0);
     match error {
         Some(e) => {
             let _ = writeln!(

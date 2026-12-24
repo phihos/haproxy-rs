@@ -331,6 +331,11 @@ impl Parser {
         if input.is_empty() {
             return Ok(false);
         }
+        // with no room at all the input is not even looked at
+        if room == 0 {
+            parsed.congested = true;
+            return Ok(false);
+        }
         let (mut head, len) = loop {
             let full = matches!(self.state, State::RqBefore | State::RpBefore);
             let mut head = full.then(Head::default);

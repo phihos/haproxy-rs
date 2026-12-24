@@ -123,14 +123,19 @@ fn matches_the_c_parser() {
 /// counts from the start of the data then at hand.
 fn invariant(dump: &str) -> String {
     let mut out = String::new();
+    let mut hardening = "";
     for line in dump.lines() {
+        if line.starts_with("hrd ") {
+            hardening = line;
+        }
         if let Some(error) = line.strip_prefix("err ") {
             let (position, rest) = error.split_once(' ').expect("position");
             let body = ["MSG_CHUNK", "MSG_DATA", "MSG_TRAILERS"]
                 .iter()
                 .any(|s| rest.starts_with(s));
             // only the failing call's blocks are left out of the dump
-            return format!("err {} {rest}", if body { "" } else { position });
+            let position = if body { "" } else { position };
+            return format!("{hardening}\nerr {position} {rest}");
         }
         // the flags of an unfinished head are those of the syntax pass, as in C
         if let Some(end) = line.strip_prefix("end ")

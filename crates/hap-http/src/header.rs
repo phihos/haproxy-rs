@@ -112,20 +112,22 @@ pub struct BadLength {
     pub at: usize,
 }
 
-/// How strictly `Content-Length` is read.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LengthRules {
-    pub reject_leading_zero: bool,
-    pub reject_duplicate: bool,
+/// A tolerance of `Content-Length` parsing that may be refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthCheck {
+    LeadingZero,
+    /// The same length given again.
+    Duplicate,
 }
 
 /// Parses a `Content-Length` value, possibly a list of identical numbers.
-/// `previous` is the length of an earlier header. Returns the length and the
-/// range of the digits to keep.
+/// `previous` is the length of an earlier header. `reject` is asked each time
+/// one of the tolerated forms is met, and only then, so that the caller can also
+/// note it. Returns the length and the range of the digits to keep.
 pub fn parse_content_length(
     value: &[u8],
     previous: Option<u64>,
-    rules: LengthRules,
+    mut reject: impl FnMut(LengthCheck) -> bool,
 ) -> Result<(u64, Range<usize>), BadLength> {
     let mut previous = previous;
     let mut at = 0;
@@ -148,7 +150,7 @@ pub fn parse_content_length(
                 break;
             }
             if length == 0 && n > start {
-                if rules.reject_leading_zero {
+                if reject(LengthCheck::LeadingZero) {
                     return Err(BadLength { at: accepted });
                 }
                 start = n;
@@ -169,7 +171,7 @@ pub fn parse_content_length(
             }
             n += 1;
         }
-        if previous.is_some_and(|p| p != length || rules.reject_duplicate) {
+        if previous.is_some_and(|p| p != length || reject(LengthCheck::Duplicate)) {
             return Err(BadLength { at: accepted });
         }
         previous = Some(length);
@@ -339,36 +341,47 @@ mod tests {
 
     #[test]
     fn content_length() {
-        let strict = LengthRules {
-            reject_leading_zero: true,
-            reject_duplicate: true,
+        let parse = |value: &str, previous, strict| {
+            parse_content_length(value.as_bytes(), previous, |_| strict)
         };
-        let lax = LengthRules::default();
-        assert_eq!(parse_content_length(b"10", None, strict), Ok((10, 0..2)));
-        assert_eq!(parse_content_length(b"007", None, lax), Ok((7, 2..3)));
-        assert_eq!(parse_content_length(b"0", None, strict), Ok((0, 0..1)));
-        assert_eq!(parse_content_length(b"00", None, lax), Ok((0, 1..2)));
-        assert_eq!(parse_content_length(b"5, 5", None, lax), Ok((5, 3..4)));
-        assert_eq!(parse_content_length(b"5", Some(5), lax), Ok((5, 0..1)));
-        for (value, previous, rules) in [
-            (&b""[..], None, lax),
-            (b"a", None, lax),
-            (b"-1", None, lax),
-            (b"+1", None, lax),
-            (b"1 2", None, lax),
-            (b"1,", None, lax),
-            (b"5,6", None, lax),
-            (b"6", Some(5), lax),
-            (b"5,5", None, strict),
-            (b"05", None, strict),
-            (b"18446744073709551616", None, lax),
+        assert_eq!(parse("10", None, true), Ok((10, 0..2)));
+        assert_eq!(parse("007", None, false), Ok((7, 2..3)));
+        assert_eq!(parse("0", None, true), Ok((0, 0..1)));
+        assert_eq!(parse("00", None, false), Ok((0, 1..2)));
+        assert_eq!(parse("5, 5", None, false), Ok((5, 3..4)));
+        assert_eq!(parse("5", Some(5), false), Ok((5, 0..1)));
+        for (value, previous, strict) in [
+            ("", None, false),
+            ("a", None, false),
+            ("-1", None, false),
+            ("+1", None, false),
+            ("1 2", None, false),
+            ("1,", None, false),
+            ("5,6", None, false),
+            ("6", Some(5), false),
+            ("5,5", None, true),
+            ("05", None, true),
+            ("18446744073709551616", None, false),
         ] {
-            assert!(
-                parse_content_length(value, previous, rules).is_err(),
-                "{value:?}"
-            );
+            assert!(parse(value, previous, strict).is_err(), "{value:?}");
         }
-        assert!(parse_content_length(b"18446744073709551615", None, lax).is_ok());
+        assert!(parse("18446744073709551615", None, false).is_ok());
+    }
+
+    #[test]
+    fn content_length_asks_only_about_what_it_meets() {
+        let asked = |value: &str| {
+            let mut seen = Vec::new();
+            let _ = parse_content_length(value.as_bytes(), None, |check| {
+                seen.push(check);
+                false
+            });
+            seen
+        };
+        assert!(asked("5").is_empty());
+        assert!(asked("5,6").is_empty());
+        assert_eq!(asked("5,5"), [LengthCheck::Duplicate]);
+        assert_eq!(asked("007"), [LengthCheck::LeadingZero; 2]);
     }
 
     #[test]

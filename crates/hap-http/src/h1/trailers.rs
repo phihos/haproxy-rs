@@ -106,8 +106,11 @@ fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> 
         }
         for &c in &field.value {
             let control = (c < 0x20 && c != b'\t') || c == 0x7f;
-            if matches!(c, 0 | b'\r' | b'\n') || (control && ctx.harden(Hardening::REJ_CTL_IN_HDR))
-            {
+            // C does not even note a control character when the check is off
+            let refused = control
+                && ctx.options.hardening.has(Hardening::REJ_CTL_IN_HDR)
+                && ctx.harden(Hardening::REJ_CTL_IN_HDR);
+            if matches!(c, 0 | b'\r' | b'\n') || refused {
                 return None;
             }
         }

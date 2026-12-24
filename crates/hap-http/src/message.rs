@@ -532,7 +532,9 @@ impl Message {
         }
         let host = host.to_vec();
         let new = [&line.uri[..target.authority_at], &host, path].concat();
-        self.set_request_uri(new)?;
+        // as C, the Host headers are rewritten even if the longer target does
+        // not fit
+        let _ = self.set_request_uri(new);
         let mut pos = None;
         while let Some(mut p) = self.find_header(b"host", pos.as_ref(), true) {
             self.replace_header_value(&mut p, &host, false)?;
@@ -647,6 +649,16 @@ mod tests {
             assert_eq!(msg.request_line().expect("line").uri, new_uri.as_bytes());
             assert_eq!(values(&msg, "host", true), [new_host], "{uri}");
         }
+    }
+
+    #[test]
+    fn normalization_without_room_still_rewrites_host() {
+        // no byte left for the added "/", but two are freed in the header
+        let mut msg = request(b"http://a", &[("host", "a:")]);
+        msg.capacity = msg.used();
+        msg.normalize_scheme_based().expect("fits");
+        assert_eq!(msg.request_line().expect("line").uri, b"http://a");
+        assert_eq!(values(&msg, "host", true), ["a"]);
     }
 
     #[test]

@@ -32,6 +32,10 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 
 ## Traps
 
+- Dump every output the runtime can see, not only the returned data: side channels such as `http_hdng_chk.found` and
+  `.fixed` (read by sample fetches) stay wrong unnoticed if the harness leaves them out.
+- Run one driver with only the seeds and sizes of a rare path (no room, retry); mixed runs hit it a handful of times.
+
 - A static C function (much of `mux_*.c`) cannot be called; copy it into the harness, and check that part against the
   proxy too.
 - A harness that sets state the real caller does not (flags of the other direction, a fresh struct each call) invents
