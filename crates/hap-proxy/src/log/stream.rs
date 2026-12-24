@@ -15,7 +15,7 @@ use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat,
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Context, LocalTime, Names};
 
-use super::{ERR, INFO, Needs};
+use super::{Counted, ERR, INFO, Needs};
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::Stream;
@@ -124,7 +124,9 @@ pub(crate) fn response_read(stream: &mut Stream<'_>) {
         // C has not counted the request's bytes yet.
         let sent = std::mem::take(&mut stream.record.bytes_in);
         stream.record.close = stream.record.data;
+        stream.record.counted = Counted::ResponseHead;
         log(stream, "txn_response");
+        stream.record.counted = Counted::Nothing;
         stream.record.bytes_in = sent;
     }
 }
@@ -151,6 +153,7 @@ pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
             .contains(Flags::DONTLOGNULL);
     if stream.record.pending && !null {
         stream.record.close = stream.elapsed();
+        stream.record.counted = Counted::All;
         log(stream, "txn_close");
     }
 }

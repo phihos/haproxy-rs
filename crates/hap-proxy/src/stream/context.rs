@@ -9,12 +9,13 @@ use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
-use hap_sample::{Addresses, Buffer, Direction, LocalTime, Names};
+use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
 use hap_sample::{ProxyValue, ServerValue};
 
 use super::Stream;
 use crate::balance::info;
 use crate::http_rules::Target;
+use crate::log::Counted;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
 use crate::tcp::pipe::Side;
@@ -145,6 +146,29 @@ impl hap_sample::Context for Stream<'_> {
 
     fn as_log(&mut self) -> Option<&mut dyn LogContext> {
         Some(self)
+    }
+
+    fn hardening(&self, client: bool, fixed: bool) -> Option<u32> {
+        let (found, done) = self.hardening[usize::from(!client)]?;
+        Some(if fixed { done.0 } else { found.0 })
+    }
+
+    fn measure(&self, what: Measure) -> Option<i64> {
+        let all = self.record.counted == Counted::All;
+        let bytes = match what {
+            Measure::RequestBytesIn if all => self.record.bytes_in,
+            Measure::RequestBytesOut if all => self.sent.req_out,
+            Measure::ResponseBytesIn if self.record.counted != Counted::Nothing => {
+                self.record.bytes_out
+            }
+            Measure::ResponseBytesOut if all => self.sent.res_out,
+            Measure::RequestBytesIn
+            | Measure::RequestBytesOut
+            | Measure::ResponseBytesIn
+            | Measure::ResponseBytesOut => 0,
+            _ => return None,
+        };
+        i64::try_from(bytes).ok()
     }
 
     fn body_size(&self, direction: Direction) -> u64 {
@@ -326,7 +350,7 @@ impl Target for Stream<'_> {
     fn rejects_ctl(&self) -> bool {
         let mut options = self.shared.client_parser;
         if self.session.source.is_some_and(|a| is_untrusted(a.ip())) {
-            options.hardening = hap_http::h1::Hardening::UNTRUSTED;
+            options.hardening = self.shared.global.hardening_untrusted;
         }
         options
             .hardening

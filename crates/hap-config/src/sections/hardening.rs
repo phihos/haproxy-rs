@@ -12,7 +12,6 @@ use hap_http::h1::Hardening;
 use super::too_many_args;
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Modifier, Section, Statement};
-use crate::unserved::Unserved;
 
 pub const SECTION: Section = Section {
     name: "http-hardening",
@@ -245,20 +244,13 @@ fn close(context: &mut Context) -> ErrorCode {
 }
 
 impl Profiles {
-    /// Connections without a named profile take `trusted` or `untrusted` by
-    /// their source address, which the runtime does with the presets only: a
-    /// section changing one of them is not served.
-    pub(crate) fn report_unserved(&self, unserved: &mut Unserved) {
-        for profile in &self.declared {
-            let changed = match profile.name.as_slice() {
-                b"untrusted" => profile.checks != Hardening::UNTRUSTED,
-                b"trusted" => profile.checks != Hardening::TRUSTED,
-                _ => false,
-            };
-            if changed {
-                let keyword = [b"http-hardening ", profile.name.as_slice()].concat();
-                unserved.add(&keyword, &profile.file, profile.line);
-            }
-        }
+    /// What connections without a named profile take, by their source
+    /// address: `trusted` and `untrusted` as they ended up.
+    pub(crate) fn presets(&self) -> (Hardening, Hardening) {
+        let checks = |name: &[u8], preset| self.lookup(name).unwrap_or(preset);
+        (
+            checks(b"trusted", Hardening::TRUSTED),
+            checks(b"untrusted", Hardening::UNTRUSTED),
+        )
     }
 }

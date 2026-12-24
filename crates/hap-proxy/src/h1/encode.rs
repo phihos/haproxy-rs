@@ -3,7 +3,10 @@
 //! C: mux_h1.c: h1_make_reqline, h1_make_stline, h1_make_headers, h1_make_eoh,
 //! h1_make_data, h1_make_trailers, h1_set_cli_conn_mode, h1_set_srv_conn_mode
 
-use hap_http::h1::{Hardening, MsgFlags, parse_connection, parse_upgrade, serialize};
+use std::sync::Arc;
+
+use hap_http::h1::serialize::{self, CaseMap};
+use hap_http::h1::{Hardening, MsgFlags, parse_connection, parse_upgrade, websocket};
 use hap_http::header::parse_content_length;
 use hap_http::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use hap_http::method::Method;
@@ -123,12 +126,19 @@ pub struct Unwritable;
 #[derive(Debug)]
 pub struct Writer {
     pub progress: Progress,
+    /// `h1-case-adjust`, where the proxy asks for it.
+    pub case_map: Option<Arc<CaseMap>>,
     flags: u32,
     remaining: u64,
     body_len: u64,
     have_length: bool,
     have_chunked: bool,
     have_connection: bool,
+    /// A response: the `Sec-WebSocket-Key` of its request.
+    pub ws_key: [u8; 24],
+    /// A request: the key made up for a server because it had none.
+    pub generated_key: Option<[u8; 24]>,
+    have_ws_key: bool,
     /// Bytes still to come of the chunk whose size has gone out.
     chunk_left: u64,
 }
@@ -141,12 +151,16 @@ impl Writer {
         }
         Writer {
             progress: Progress::Start,
+            case_map: None,
             flags,
             remaining: 0,
             body_len: 0,
             have_length: false,
             have_chunked: false,
             have_connection: false,
+            ws_key: [0; 24],
+            generated_key: None,
+            have_ws_key: false,
             chunk_left: 0,
         }
     }
@@ -206,7 +220,7 @@ impl Writer {
                 Block::Trailer(field) => {
                     self.last_chunk(ex, out);
                     if self.chunked() && !self.skips_payload(ex) {
-                        serialize::header(&field.name, &field.value, None, out);
+                        serialize::header(&field.name, &field.value, self.case_map.as_deref(), out);
                     }
                 }
                 Block::EndOfTrailers => {
@@ -369,8 +383,37 @@ impl Writer {
             }
             _ => {}
         }
-        serialize::header(&field.name, &value, None, out);
+        let key: &[u8] = if response {
+            b"sec-websocket-accept"
+        } else {
+            b"sec-websocket-key"
+        };
+        self.have_ws_key |= field.name == key;
+        serialize::header(&field.name, &value, self.case_map.as_deref(), out);
         Ok(())
+    }
+
+    /// The handshake header a WebSocket upgrade needs and lacks, which only
+    /// accepted violations or another protocol leave out.
+    fn websocket_key(&mut self, response: bool, out: &mut Vec<u8>) {
+        if response {
+            let accept = websocket::accept_key(&self.ws_key);
+            self.own_header(b"sec-websocket-accept", &accept, out);
+        } else {
+            let mut random = [0; 16];
+            for word in random.chunks_mut(4) {
+                word.copy_from_slice(&crate::runtime::random().to_be_bytes());
+            }
+            let key = websocket::key_from_random(random);
+            self.generated_key = Some(key);
+            self.own_header(b"sec-websocket-key", &key, out);
+        }
+        self.have_ws_key = true;
+    }
+
+    /// A header the writer adds of itself.
+    fn own_header(&self, name: &[u8], value: &[u8], out: &mut Vec<u8>) {
+        serialize::header(name, value, self.case_map.as_deref(), out);
     }
 
     /// The connection mode as the message going out settles it, and the
@@ -401,8 +444,9 @@ impl Writer {
         }
         if self.response() {
             match ex.want {
-                Want::KeepAlive => (!ver_11 || !has(ex.request_flags, MsgFlags::VER_11))
-                    .then_some(b"keep-alive"),
+                Want::KeepAlive => {
+                    (!ver_11 || !has(ex.request_flags, MsgFlags::VER_11)).then_some(b"keep-alive")
+                }
                 _ => ver_11.then_some(b"close"),
             }
         } else if ex.want == Want::KeepAlive || ex.modes.pretend_keepalive {
@@ -427,7 +471,7 @@ impl Writer {
                 self.flags &=
                     !(MsgFlags::XFER_LEN | MsgFlags::XFER_ENC | MsgFlags::CLEN | MsgFlags::CHNK);
             } else {
-                serialize::header(b"content-length", b"0", None, out);
+                self.own_header(b"content-length", b"0", out);
                 self.flags = (self.flags & !(MsgFlags::XFER_ENC | MsgFlags::CHNK)) | MsgFlags::CLEN;
                 self.have_length = true;
                 ex.bodyless_request = true;
@@ -454,7 +498,7 @@ impl Writer {
                 ex.want = Want::Close;
             }
             if let Some(value) = self.connection(ex, stopping) {
-                serialize::header(b"connection", value, None, out);
+                self.own_header(b"connection", value, out);
             }
             self.have_connection = true;
         }
@@ -473,10 +517,15 @@ impl Writer {
             && self.flags & framing == (MsgFlags::VER_11 | MsgFlags::RESP | MsgFlags::XFER_LEN);
         if request_needs || response_needs {
             if !self.have_chunked {
-                serialize::header(b"transfer-encoding", b"chunked", None, out);
+                self.own_header(b"transfer-encoding", b"chunked", out);
                 self.have_chunked = true;
             }
             self.flags |= MsgFlags::CHNK;
+        }
+
+        let websocket = MsgFlags::CONN_UPG | MsgFlags::UPG_WEBSOCKET;
+        if !self.have_ws_key && self.flags & websocket == websocket {
+            self.websocket_key(response, out);
         }
 
         out.extend_from_slice(b"\r\n");
@@ -485,7 +534,9 @@ impl Writer {
         } else if response && (connect && (200..300).contains(&ex.status) || ex.status == 101) {
             self.set_tunnel();
         } else if response && ex.status < 200 && (ex.status == 100 || ex.status >= 102) {
+            let case_map = self.case_map.take();
             *self = Writer::new(true);
+            self.case_map = case_map;
         } else if last {
             if self.chunked() && !(response && ex.bodyless_response) {
                 out.extend_from_slice(b"0\r\n\r\n");

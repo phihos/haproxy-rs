@@ -15,6 +15,16 @@ pub(crate) fn payload(message: &Message) -> u64 {
         .sum()
 }
 
+/// Which of the byte counts the sample fetches see (`stream_process_counters`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counted {
+    /// While the stream runs.
+    Nothing,
+    /// For a log of the response head (`logasap`), which notes its size.
+    ResponseHead,
+    All,
+}
+
 /// The times are milliseconds since the start, -1 for what was not reached.
 #[derive(Debug)]
 pub(crate) struct Record {
@@ -27,6 +37,9 @@ pub(crate) struct Record {
     pub connect: i64,
     pub data: i64,
     pub close: i64,
+    /// What `strm_log` may show of the byte counts, which the stream only
+    /// adds up at its end.
+    pub counted: Counted,
     /// `%U`: of the request, from the client.
     pub bytes_in: u64,
     /// `%B`: of the response, from the server.
@@ -60,6 +73,7 @@ impl Record {
             connect: -1,
             data: -1,
             close: 0,
+            counted: Counted::Nothing,
             bytes_in: 0,
             bytes_out: 0,
             retries: 0,

@@ -7,7 +7,8 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::{Body, Reply};
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
-use hap_http::h1::{parse_raw_response, serialize};
+use hap_http::h1::parse_raw_response;
+use hap_http::h1::serialize::{self, CaseMap};
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
 use hap_http::status;
 use hap_sample::logformat::LogContext;
@@ -25,14 +26,14 @@ pub fn default_message(status: u16, limits: Limits) -> Option<Message> {
 /// The bytes sent for an error found before there is a stream: the frontend's
 /// `errorfile` or else the default message, as it is, whatever the request was
 /// (`h1_send_error`).
-pub fn raw(status: u16, frontend: &Proxy, limits: Limits) -> Vec<u8> {
+pub fn raw(status: u16, frontend: &Proxy, limits: Limits, case: Option<&CaseMap>) -> Vec<u8> {
     let mut out = Vec::new();
     let own = match own_reply(frontend, status).map(|reply| &reply.body) {
         Some(Body::ErrorFile(message)) => Some(Message::clone(message)),
         _ => default_message(status, limits),
     };
     if let Some(message) = own {
-        serialize::message(&message, None, &mut out);
+        serialize::message(&message, case, &mut out);
     }
     out
 }

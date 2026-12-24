@@ -12,6 +12,7 @@ use hap_config::proxy::Proxy;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::Options;
+use hap_http::h1::serialize::CaseMap;
 use hap_http::message::BUFFER_HEADER_SIZE;
 use hap_net::{Endpoint, Receiver};
 use hap_sample::LocalTime;
@@ -196,6 +197,8 @@ pub struct Shared {
     pub limits: Limits,
     pub client_parser: Options,
     pub server_parser: Options,
+    /// The spellings of `h1-case-adjust`.
+    pub case_map: Arc<CaseMap>,
     /// `tune.http.logurilen`
     pub uri_length: usize,
     pub proc_vars: Mutex<Vars>,

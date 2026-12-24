@@ -1,6 +1,7 @@
 //! What a `server` or `default-server` line can set.
 //! C: server.c: srv_settings_init(), srv_settings_cpy()
 
+use hap_http::h1::Hardening;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -315,6 +316,8 @@ pub struct ServerSettings {
     pub pool_max_conn: i32,
     pub pool_conn_name: Option<Vec<u8>>,
     pub idle_ping: u32,
+    /// `http-hardening`; `None` takes the preset `trusted`.
+    pub hardening: Option<Hardening>,
 
     pub websocket: Websocket,
     pub hash_key: HashKey,
@@ -371,6 +374,7 @@ impl Default for ServerSettings {
             pool_max_conn: -1,
             pool_conn_name: None,
             idle_ping: 0,
+            hardening: None,
             websocket: Websocket::default(),
             hash_key: HashKey::default(),
             mux: None,

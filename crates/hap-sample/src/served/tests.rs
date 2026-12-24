@@ -79,6 +79,11 @@ const ANSWERED: &[(&str, &str)] = &[
         "h2_enabled quic_enabled",
     ),
     (
+        "what the streams count and the parsers report",
+        "bs.hdng.fixed bs.hdng.found fs.hdng.fixed fs.hdng.found bytes_in bytes_out \
+         req.bytes_in req.bytes_out res.bytes_in res.bytes_out",
+    ),
+    (
         "C gives nothing without the master-worker mode",
         "master_id",
     ),
@@ -190,10 +195,6 @@ impl Context for Nothing {
         self.ask()
     }
 
-    fn hardening(&self, _: bool, _: bool) -> Option<u32> {
-        self.ask()
-    }
-
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
         // the master's identifier is missing in C too
         if master { None } else { self.ask() }
@@ -209,7 +210,12 @@ impl Context for Nothing {
 
     fn measure(&self, what: Measure) -> Option<i64> {
         match what {
-            Measure::H2Enabled | Measure::QuicEnabled => None,
+            Measure::H2Enabled
+            | Measure::QuicEnabled
+            | Measure::RequestBytesIn
+            | Measure::RequestBytesOut
+            | Measure::ResponseBytesIn
+            | Measure::ResponseBytesOut => None,
             _ => self.ask(),
         }
     }

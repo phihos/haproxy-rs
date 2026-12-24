@@ -11,6 +11,7 @@ use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::Server;
 use hap_config::proxy::{Balance, Caps, Mode, Proxy, Target};
+use hap_http::h1::Violations;
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
@@ -20,6 +21,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::client::{Client, Request, RequestError, Response};
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
+use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Verdict, Wait};
 use crate::log;
 use crate::lua::{Refusal, Wake};
@@ -76,7 +78,11 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let frontend = &shared.proxies[stream.session.frontend];
 
     // filters start (FE): filters
-    stream.body_sizes[0] = client.split().0.body_size();
+    {
+        let (request, _) = client.split();
+        stream.body_sizes[0] = request.body_size();
+        stream.hardening[0] = Some(request.hardening());
+    }
     if !stream.upgraded
         && let Err(intercept) = content_rules(stream, client, frontend, None).await
     {
@@ -283,7 +289,7 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         return Err(bad);
     };
     let (method, flags) = (line.method, line.flags);
-    if method == Method::Trace && !flags.has(LineFlags::BODYLESS) {
+    if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         return Err(bad);
     }
     if method == Method::Other && line.name.eq_ignore_ascii_case(b"PRI") {
@@ -324,6 +330,12 @@ async fn buffer_request<'a, C: Client>(
         no_fail: false,
     };
     hold_request(stream, client, wait).await
+}
+
+/// Whether `TRACE` may carry a body: an accepted violation.
+fn trace_with_content(stream: &Stream<'_>) -> bool {
+    let proxy = &stream.shared.proxies[stream.backend];
+    client_violations(proxy, &stream.shared.global).allows(Violations::TRACE_CONTENT)
 }
 
 /// What a server with `redir` answers instead of being connected to, which only
@@ -600,6 +612,7 @@ async fn hold_request<'a, C: Client>(
                     () = expired => Err(RequestError::TimedOut),
                 };
                 stream.body_sizes[0] = request.body_size();
+                stream.hardening[0] = Some(request.hardening());
                 stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
                 match received {
                     Ok(()) => {}

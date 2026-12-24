@@ -54,6 +54,7 @@ use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy, Target};
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
+use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, Options, Violations};
 use hap_net::Receiver;
 use hap_sample::LocalTime;
@@ -135,12 +136,21 @@ pub struct Setup {
 fn parser_options(global: &Global, request: bool) -> Options {
     Options {
         accept: Violations::NONE,
-        hardening: Hardening::TRUSTED,
+        hardening: global.hardening_trusted,
         payload_with_any_method: global.h1.payload_with_any_method && request,
         keep_alive_on_te_with_cl: global.h1.keep_alive_on_te_with_cl,
         max_headers: global.tune.max_http_headers.into(),
         buffer_size: global.tune.bufsize as usize,
     }
+}
+
+/// `h1-case-adjust`, with what its file has added.
+fn case_map(global: &Global) -> CaseMap {
+    let mut map = CaseMap::default();
+    for (name, spelling) in &global.h1.case_adjust {
+        map.insert(name, spelling);
+    }
+    map
 }
 
 /// Gives each backend without `fullconn` a tenth of what the frontends which
@@ -214,6 +224,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         logs: log::Logs::new(&global, &proxies),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
+        case_map: Arc::new(case_map(&global)),
         uri_length: global.tune.requri_len.map_or(1024, |n| n.get() as usize) - 1,
         proxies,
         states,

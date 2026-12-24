@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use hap_http::h1::Hardening;
 use hap_http::message::Message;
 
 /// What stops the request from being read.
@@ -51,6 +52,10 @@ pub trait Request {
 
     /// What follows the request belongs to another protocol.
     fn tunnel(&mut self);
+
+    /// The `http-hardening` conditions met in the request so far, and the
+    /// rules applied to it.
+    fn hardening(&self) -> (Hardening, Hardening);
 }
 
 /// The sending half of one exchange.

@@ -12,7 +12,6 @@
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Context::check_user, Context::user_groups", &["http_auth", "http_auth_group"]),
-    ("Context::hardening", &["bs.hdng.fixed", "bs.hdng.found", "fs.hdng.fixed", "fs.hdng.found"]),
     ("Context::process_uuid for the worker", &["worker_id"]),
     ("Names::listener with the name of the bind line", &["so_name"]),
     ("Context::condition", &["when(normal)", "when(error)", "when(forwarded)", "when(toapplet)", "when(processed)"]),
@@ -20,7 +19,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Context::measure: Connections", &["act_conn"]),
     ("Context::measure: CpuCalls, CpuTime, Latency", &["cpu_calls", "cpu_ns_avg", "cpu_ns_tot", "lat_ns_avg", "lat_ns_tot"]),
     ("Context::measure: CpuUsageThread, CpuUsageGroup, CpuUsageProcess", &["cpu_usage_grp", "cpu_usage_proc", "cpu_usage_thr"]),
-    ("Context::measure: the four byte counts", &["bytes_in", "bytes_out", "req.bytes_in", "req.bytes_out", "res.bytes_in", "res.bytes_out"]),
     ("TLS: the sample data of the connections (samples-tls)", &[
         "curve2name", "ocsp_check_err_str", "ssl_bc", "ssl_bc_alg_keysize", "ssl_bc_alpn",
         "ssl_bc_cipher", "ssl_bc_client_early_traffic_secret",

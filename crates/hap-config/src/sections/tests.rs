@@ -72,13 +72,11 @@ fn hardening_profiles() {
 }
 
 #[test]
-fn changed_presets_are_not_served() {
-    let parser = accepted("http-hardening trusted\n all on\n");
-    let [setting] = parser.unserved.settings() else {
-        panic!("one setting");
-    };
-    assert_eq!(setting.keyword, b"http-hardening trusted");
-    assert_eq!(setting.line, 1);
+fn changed_presets_reach_the_runtime() {
+    let mut parser = accepted("http-hardening trusted\n all on\n");
+    parser.check_validity(&mut Diagnostics::captured().0);
+    assert_eq!(parser.global.hardening_trusted, Hardening::ALL);
+    assert_eq!(parser.global.hardening_untrusted, Hardening::UNTRUSTED);
 }
 
 #[test]

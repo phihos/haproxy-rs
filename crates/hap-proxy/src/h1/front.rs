@@ -4,7 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_http::h1::{MsgFlags, Parser};
+use hap_http::h1::serialize::CaseMap;
+use hap_http::h1::{Hardening, MsgFlags, Parser};
 use hap_http::message::Message;
 use hap_net::Transport;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
@@ -47,6 +48,11 @@ impl Front {
     }
 
     /// Makes ready for the next request.
+    /// Writes the headers of the next response as `map` spells them.
+    pub fn adjust_case(&mut self, map: Arc<CaseMap>) {
+        self.output.case_map = Some(map);
+    }
+
     pub fn reset(&mut self, parser: Parser) {
         self.parser = parser;
         self.exchange = Exchange::default();
@@ -70,6 +76,9 @@ impl Client for Front {
     type Response<'a> = H1Response<'a>;
 
     fn split(&mut self) -> (H1Request<'_>, H1Response<'_>) {
+        if let Some(key) = self.parser.websocket_key() {
+            self.output.ws_key = key;
+        }
         let request = H1Request {
             reader: &mut self.reader,
             parser: &mut self.parser,
@@ -151,6 +160,10 @@ impl Request for H1Request<'_> {
 
     fn tunnel(&mut self) {
         self.parser.set_tunnel();
+    }
+
+    fn hardening(&self) -> (Hardening, Hardening) {
+        self.parser.hardening_report()
     }
 }
 

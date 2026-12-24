@@ -9,7 +9,7 @@ use std::time::Duration;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
-use hap_http::h1::Parser;
+use hap_http::h1::{Hardening, Parser};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
@@ -23,7 +23,9 @@ use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
 use crate::balance;
-use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, server_modes, write_all};
+use crate::h1::{
+    Exchange, ReadError, Reader, Want, Writer, announced, response_options, server_modes, write_all,
+};
 use crate::log;
 use crate::lua::Wake;
 use crate::server::idle::{Key, Lease, Place};
@@ -85,6 +87,8 @@ struct Progress {
     head_sent: Cell<bool>,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
+    /// What [`Request::hardening`] says, trailers included.
+    client_hardening: Cell<Option<(Hardening, Hardening)>>,
     /// `tcp-response content close` has run.
     server_closed: Cell<bool>,
     /// A Lua function of the response rules waits: it is told when the client fails, and has one more turn.
@@ -354,6 +358,14 @@ async fn forward<C: Client>(
         .map_or(Method::Other, |line| line.method);
     let (read, writer) = tokio::io::split(transport);
     let mut request_writer = Writer::new(false);
+    let backend = &shared.proxies[stream.backend];
+    if backend
+        .options
+        .on
+        .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
+    {
+        request_writer.case_map = Some(shared.case_map.clone());
+    }
     let mut exchange = Exchange::default();
     exchange.modes = server_modes(
         &shared.proxies[stream.session.frontend],
@@ -376,6 +388,8 @@ async fn forward<C: Client>(
         stream.end(b"IC");
         return answer(stream, client, Local::Error(500)).await;
     }
+    // The server's answer is checked against a key made up here.
+    let generated_key = request_writer.generated_key;
     // The method may have been changed by a rule.
     let sent_method = if head.starts_with(b"HEAD ") {
         Method::Head
@@ -387,7 +401,18 @@ async fn forward<C: Client>(
     let mut back = Back {
         reader: Reader::new(read, shared.global.tune.bufsize as usize),
         writer,
-        parser: Parser::response(shared.server_parser, sent_method, None),
+        parser: Parser::response(
+            response_options(
+                shared.server_parser,
+                backend,
+                stream
+                    .server
+                    .and_then(|at| backend.servers[at].settings.hardening),
+                &shared.global,
+            ),
+            sent_method,
+            generated_key,
+        ),
         exchange,
     };
 
@@ -450,6 +475,9 @@ async fn forward<C: Client>(
         }
         (request_result, response_result)
     };
+    if let Some(report) = progress.client_hardening.get() {
+        stream.hardening[0] = Some(report);
+    }
     stream.record.bytes_in += progress.received.get();
     stream.sent.req_out += progress.received.get();
 
@@ -647,6 +675,7 @@ async fn send_request(
         receive(client, &mut message, client_timeout, progress).await?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
+        progress.client_hardening.set(Some(client.hardening()));
         out.clear();
         let more = client.announced();
         writer
@@ -780,6 +809,10 @@ async fn receive_response<'r>(
         stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
         reader.buffer.drain(..parsed.consumed);
         stream.body_sizes[1] = parser.body_len();
+        stream.hardening[1] = Some(parser.hardening_report());
+        if let Some(report) = progress.client_hardening.get() {
+            stream.hardening[0] = Some(report);
+        }
         if closed
             && parsed.consumed == 0
             && rules.waiting.is_none()
@@ -793,7 +826,7 @@ async fn receive_response<'r>(
                 break;
             };
             let (status, flags) = (line.status, line.flags);
-            if status < 200 && status != 101 {
+            if status < 200 && (status == 100 || status >= 102) {
                 // Interim responses need HTTP/1.1 on both sides.
                 if !flags.has(LineFlags::VER_11) || !client.takes_interim() {
                     return Err(ResponseError::Invalid);

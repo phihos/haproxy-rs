@@ -29,6 +29,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use hap_http::h1::Hardening;
 use hap_http::message::{LineFlags, Message};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
@@ -89,6 +90,9 @@ pub struct Stream<'a> {
     pub captured: Captured,
     /// The announced length of the request's body and of the response's.
     pub body_sizes: [u64; 2],
+    /// The `http-hardening` conditions met and rules applied, of the client's
+    /// request and of the server's response, once there is one.
+    pub(crate) hardening: [Option<(Hardening, Hardening)>; 2],
     /// Whether `message_vars` holds `res` variables.
     response_scope: bool,
     /// Whether this is the first request of the connection.
@@ -183,6 +187,7 @@ impl<'a> Stream<'a> {
             response_scope: false,
             captured,
             body_sizes: [0; 2],
+            hardening: [None; 2],
             first,
             client_left: false,
             uri,

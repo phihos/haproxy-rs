@@ -17,7 +17,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 use crate::errors;
-use crate::h1::{Front, ReadError, Reader, client_modes, write_all};
+use crate::h1::{Front, ReadError, Reader, client_modes, client_violations, write_all};
 use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
@@ -191,7 +191,7 @@ fn parser_options(
     if let Some(hardening) = hardening {
         options.hardening = hardening;
     } else if source.is_some_and(|a| is_untrusted(a.ip())) {
-        options.hardening = Hardening::UNTRUSTED;
+        options.hardening = shared.global.hardening_untrusted;
     }
     options
 }
@@ -234,7 +234,8 @@ fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool
 pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
-    let options = parser_options(&shared, session.hardening, session.source);
+    let mut options = parser_options(&shared, session.hardening, session.source);
+    options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = Instant::now();
     let Some(mut transport) = handshake::accept(&shared, &mut session, bind, transport).await
@@ -289,7 +290,13 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
                 termination,
                 received,
             } => {
-                let reply = errors::raw(status, &shared.proxies[session.frontend], shared.limits);
+                let proxy = &shared.proxies[session.frontend];
+                let case = proxy
+                    .options
+                    .on
+                    .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+                    .then_some(&*shared.case_map);
+                let reply = errors::raw(status, proxy, shared.limits, case);
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
                 count_refused(&shared, &session, status, received);
@@ -298,6 +305,13 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             }
         };
         front.close_with(shared.clone(), session.frontend);
+        if shared.proxies[session.frontend]
+            .options
+            .on
+            .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+        {
+            front.adjust_case(shared.case_map.clone());
+        }
         front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
         if let Some(line) = message.request_line() {
             front.exchange.client_request(

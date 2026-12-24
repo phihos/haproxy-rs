@@ -191,6 +191,10 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::HTTP_BUFFER_REQUEST)
     .union(Flags::HTTP_PRETEND_KEEPALIVE)
     .union(Flags::IDLE_CLOSE_ON_RESPONSE)
+    .union(Flags::ACCEPT_UNSAFE_REQUEST)
+    .union(Flags::ACCEPT_UNSAFE_RESPONSE)
+    .union(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+    .union(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
     // served by the logs
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)
@@ -488,7 +492,6 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
                 .warning(&[b": option '", name, hint.as_bytes()]);
             line.proxy.options.off.remove(flag);
             line.proxy.options.on.insert(flag);
-            line.context.not_served(&[b"option ", name].concat());
             state.outcome()
         }
         b"httpchk" | b"ssl-hello-chk" | b"smtpchk" | b"pgsql-check" | b"redis-check"

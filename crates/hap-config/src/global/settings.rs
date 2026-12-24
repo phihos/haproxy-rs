@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroI32, NonZeroI64};
 
-use hap_http::h1::Violations;
+use hap_http::h1::{Hardening, Violations};
 
 use super::bind::Stats;
 use super::cpu::CpuConfig;
@@ -382,6 +382,10 @@ pub struct Global {
     /// `acceptable-http-request-violations`, for proxies that accept any.
     pub accept_request_violations: Violations,
     pub accept_response_violations: Violations,
+    /// The profiles `trusted` and `untrusted`, which `http-hardening` sections
+    /// may change.
+    pub hardening_trusted: Hardening,
+    pub hardening_untrusted: Hardening,
     pub h1: H1,
 
     pub max_conn: i32,
@@ -477,6 +481,8 @@ impl Default for Global {
             http_fail_codes: StatusCodes::server_errors(),
             accept_request_violations: Violations::ALL,
             accept_response_violations: Violations::ALL,
+            hardening_trusted: Hardening::TRUSTED,
+            hardening_untrusted: Hardening::UNTRUSTED,
             h1: H1::default(),
             max_conn: 0,
             max_conn_rate: 0,

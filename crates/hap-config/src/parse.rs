@@ -215,7 +215,10 @@ impl Parser {
         if !users.is_empty() {
             return users;
         }
-        self.sections.hardening.report_unserved(&mut self.unserved);
+        (
+            self.global.hardening_trusted,
+            self.global.hardening_untrusted,
+        ) = self.sections.hardening.presets();
         self.sections.traces.report_unserved(&mut self.unserved);
         let status = proxy::check_validity(
             &mut self.proxies,

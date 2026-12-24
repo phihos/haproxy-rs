@@ -135,7 +135,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("minconn", 1, min_conn),
     keyword("namespace", 1, namespace),
     keyword("no-backup", 0, no_backup).served(),
-    keyword("http-hardening", 1, http_hardening),
+    keyword("http-hardening", 1, http_hardening).served(),
     keyword("no-send-proxy", 0, network::no_send_proxy).served(),
     keyword("no-send-proxy-v2", 0, network::no_send_proxy_v2).served(),
     keyword("no-tfo", 0, no_tfo).served(),
@@ -753,12 +753,14 @@ fn http_hardening(t: &mut Target) -> Result<(), Problem> {
         return fatal(format!("'{keyword}' : expects a profile name as argument"));
     }
     let name = t.value();
-    if name != b"auto" && t.context.sections.hardening.lookup(name).is_none() {
+    let profile = t.context.sections.hardening.lookup(name);
+    if name != b"auto" && profile.is_none() {
         return fatal(format!(
             "'{keyword}' : unknown http-hardening profile '{}' (it must be declared before)",
             lossy(name)
         ));
     }
+    t.settings.hardening = profile;
     Ok(())
 }
 
