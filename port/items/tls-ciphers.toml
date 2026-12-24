@@ -1,5 +1,5 @@
 title = "TLS: cipher, group and signature algorithm lists, protocol versions"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["tls-certificates"]
 touches = ["crates/hap-tls/src/algorithms/", "crates/hap-config/src/global/ssl.rs", "crates/hap-config/src/proxy/server/ssl.rs"]
