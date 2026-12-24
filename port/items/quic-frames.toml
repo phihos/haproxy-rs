@@ -1,0 +1,13 @@
+title = "QUIC packets, frames, transport parameters and tokens"
+status = "ready"
+priority = 7
+depends_on = ["quic-crypto"]
+touches = ["crates/hap-quic/src/"]
+subsystems = []
+upstream = ["src/quic_frame.c, src/quic_tp.c, src/quic_enc.c, src/quic_cid.c, src/quic_token.c, src/quic_retry.c, src/quic_ack.c"]
+vtc = []
+details = """
+A crate hap-quic without sockets and clocks: bytes and times in, packets and events out. Packet headers of all kinds with coalesced packets, every frame, transport parameters with C's checks and error codes, connection ids,
+tokens and Retry, ranges of acknowledgements. Everything comes from the network unauthenticated: no panic, no memory beyond limits, no work beyond the length of the input.
+Proof: C's parsers and builders with random and damaged input, packets recorded from the reference with curl or another client; see tests in reg-tests/quic for what is needed first.
+"""

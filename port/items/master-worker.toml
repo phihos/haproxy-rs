@@ -1,0 +1,12 @@
+title = "Master and worker processes, reload, the master CLI"
+status = "ready"
+priority = 10
+depends_on = ["process-signals", "cli-core"]
+touches = ["crates/haproxy/src/master/"]
+subsystems = []
+upstream = ["src/mworker.c, src/mworker-prog.c, src/cli.c: the master proxy", "src/haproxy.c: mworker parts"]
+vtc = []
+details = """
+-W, -Ws, master-worker, `program`-like settings that still exist, reload by signal and command with sockets handed over, the master CLI with @ prefixes and its modes, sd_notify, exit codes and messages. 6 tests lack only this,
+others start with -W. Workers that die, reloads that fail, reloads under load without a lost connection. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

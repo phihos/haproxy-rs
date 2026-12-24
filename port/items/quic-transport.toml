@@ -1,0 +1,12 @@
+title = "QUIC connections: handshake, streams, flow control, migration, closing"
+status = "ready"
+priority = 10
+depends_on = ["quic-recovery"]
+touches = ["crates/hap-quic/src/connection/"]
+subsystems = []
+upstream = ["src/quic_conn.c, src/quic_rx.c, src/quic_tx.c, src/quic_stream.c, src/quic_fctl.c, src/quic_ssl.c, src/mux_quic.c"]
+vtc = []
+details = """
+The state of a connection for both sides, still without sockets. Amplification limit before the address is validated, out of order crypto data and streams within bounds, stateless reset, closing and draining.
+Proof: client and server against each other with loss, reordering and duplicates; recorded traffic of the reference; hostile peers. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

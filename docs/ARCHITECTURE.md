@@ -122,7 +122,7 @@ interpreter, designed so a script can be suspended (HAProxy's API yields everywh
 `feature(OPENSSL)`. They get the answers of the C reference (OpenSSL 3.5), because the feature set is meant to be the same.
 `-vv` names rustls as the library. This is a deviation, listed as such.
 
-**QUIC**: our own transport on `rustls::quic`, like C does. `quinn` hides the parameters and counters HAProxy exposes.
+**QUIC**: our own transport on `rustls::quic`, like C does. graviola gives rustls no QUIC keys, so packet and header protection are ours (`quic-crypto`). `quinn` hides the parameters and counters HAProxy exposes.
 
 ## Code
 

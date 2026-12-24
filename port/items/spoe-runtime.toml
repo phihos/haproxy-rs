@@ -1,0 +1,11 @@
+title = "SPOE at run time"
+status = "ready"
+priority = 12
+depends_on = ["config-spoe", "compression", "server-connections"]
+touches = ["crates/hap-proxy/src/filters/spoe.rs", "crates/hap-proxy/src/spop/"]
+subsystems = []
+upstream = ["src/flt_spoe.c, src/mux_spop.c, src/spoe.c"]
+vtc = []
+details = """
+Messages to agents over SPOP with pipelining, variables set by the answers, timeouts and errors, spoe.engine-id, mode spop. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

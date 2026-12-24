@@ -1,0 +1,13 @@
+title = "ACLs: the word lists C reads as operators"
+status = "ready"
+priority = 5
+depends_on = ["sample-registry"]
+touches = ["crates/hap-sample/src/acl.rs"]
+subsystems = []
+upstream = ["src/acl.c: parse_acl_expr()", "src/ssl_sample.c, src/payload.c: smp_fetch_ssl_ver and its ACL keywords"]
+vtc = ["reg-tests/sample_fetches/ssl_hello_type.vtc"]
+details = """
+`{ req_ssl_ver gt 3.0 }` is refused with "'gt' is not a dotted number"; C takes operators for this matching method too. Look at every matching method and keyword that reads operators or ranges, also in `-f` files, and compare
+them with random patterns.
+The rest of the test needs nothing else as far as is known; see its first diagnostic.
+"""

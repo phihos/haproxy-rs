@@ -1,0 +1,11 @@
+title = "FastCGI applications"
+status = "ready"
+priority = 11
+depends_on = ["config-tcp-rules", "server-connections", "h1-connections"]
+touches = ["crates/hap-config/src/fcgi.rs", "crates/hap-http/src/fcgi/", "crates/hap-proxy/src/fcgi/"]
+subsystems = []
+upstream = ["src/fcgi-app.c, src/fcgi.c, src/mux_fcgi.c"]
+vtc = []
+details = """
+The section fcgi-app, use-fcgi-app, `proto fcgi`, records and parameters, keep-conn and multiplexing, errors of the application in the logs, the fetches fcgi.docroot and fcgi.index. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

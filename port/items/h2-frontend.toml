@@ -5,7 +5,7 @@ depends_on = ["h1-connections", "hpack-h2-frames", "config-bind-options", "confi
 touches = ["crates/hap-proxy/src/h2/"]
 subsystems = []
 upstream = ["src/mux_h2.c: everything of the frontend side", "src/mux_h1.c: h1_try_upgrade() to HTTP/2 on the preface"]
-vtc = ["reg-tests/http-cookies/h2_cookie_concat.vtc", "reg-tests/connection/h2_glitches.vtc", "reg-tests/http-rules/h1or2_to_h1c.vtc", "reg-tests/http-messaging/h2_trailers.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc"]
+vtc = ["reg-tests/http-cookies/h2_cookie_concat.vtc", "reg-tests/connection/h2_glitches.vtc", "reg-tests/http-rules/h1or2_to_h1c.vtc", "reg-tests/http-messaging/h2_trailers.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc", "reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc"]
 details = """
 `proto h2` on bind lines and the preface on a clear HTTP/1 frontend. Connection and stream states, demultiplexing with flow control in both directions, SETTINGS, PING, GOAWAY, RST_STREAM, glitches and
 the limits against floods (rst and frames at once, total streams), idle and shutdown timeouts, graceful stop, zero-copy excepted. The frames, HPACK and conversions are in hap_http::h2 and hap_http::hpack.

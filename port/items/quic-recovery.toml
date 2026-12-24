@@ -1,0 +1,12 @@
+title = "QUIC loss detection and congestion control"
+status = "ready"
+priority = 9
+depends_on = ["quic-frames"]
+touches = ["crates/hap-quic/src/recovery/"]
+subsystems = []
+upstream = ["src/quic_loss.c, src/quic_cc*.c, src/quic_pacing.c, src/quic_retransmit.c"]
+vtc = []
+details = """
+Round trip times, loss by packets and time, probe timeouts, NewReno, CUBIC, BBR and nocc with pacing, the arguments of quic-cc-algo, limits of the window by tune.quic.*. Time is passed in.
+Proof: the same sequences of sent, acknowledged and lost packets through C's functions, state compared after each step.
+"""

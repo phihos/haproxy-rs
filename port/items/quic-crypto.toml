@@ -1,0 +1,15 @@
+title = "QUIC packet and header protection"
+status = "ready"
+priority = 4
+depends_on = ["tls-frontend"]
+touches = ["crates/hap-tls/src/quic/"]
+subsystems = []
+upstream = ["src/quic_tls.c", "RFC 9001"]
+vtc = []
+details = """
+rustls-graviola 0.4.6 has `quic: None` in its TLS 1.3 suites (src/suites.rs), so rustls::quic gives no keys. Write our own rustls::quic::Algorithm (packet and header protection) for AES-128-GCM, AES-256-GCM and
+ChaCha20-Poly1305 and suites which carry them: the AEAD from graviola::aead, header protection from maintained pure Rust crates (the raw AES block and ChaCha20). Conditions for a crate: no C, released, constant
+time, no open RustSec advisory that concerns the use. Never the features ring or aws-lc-rs.
+Initial secrets of versions 1 and 2, retry integrity tag, key update, 0-RTT keys as far as rustls gives them, limits of use of a key. Correct docs/ARCHITECTURE.md where it assumes that rustls::quic is enough.
+Proof: the vectors of RFC 9001 appendix A and RFC 9369, a handshake of rustls::quic client and server over byte buffers, C's quic_tls functions with random input (compare-with-c-internals), cost per packet.
+"""

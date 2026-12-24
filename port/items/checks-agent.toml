@@ -1,0 +1,11 @@
+title = "Agent checks, external checks and email alerts"
+status = "ready"
+priority = 11
+depends_on = ["checks-runtime"]
+touches = ["crates/hap-proxy/src/checks/agent.rs"]
+subsystems = []
+upstream = ["src/check.c: agent; src/extcheck.c; src/mailers.c"]
+vtc = []
+details = """
+agent-check with every word of its answers, the agent and health commands of the runtime API, external-check with its environment, email-alert through mailers. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

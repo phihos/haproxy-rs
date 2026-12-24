@@ -5,7 +5,7 @@ depends_on = ["slz-deflate", "config-bwlim", "http-rules"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-config/src/filters/compression.rs"]
 subsystems = []
 upstream = ["src/flt_http_comp.c", "src/compression.c"]
-vtc = ["reg-tests/compression/basic.vtc", "reg-tests/compression/etags_conversion.vtc"]
+vtc = ["reg-tests/compression/basic.vtc", "reg-tests/compression/etags_conversion.vtc", "reg-tests/compression/filter-before-options.vtc", "reg-tests/compression/min_size.vtc", "reg-tests/compression/vary.vtc"]
 details = """
 `compression algo, type, offload, direction` and their relatives, the choice by Accept-Encoding with qualities, which messages are left alone, ETag and Vary changes, limits by CPU, rate and memory, and the frame filters of
 the runtime run in: C's order of filters and callbacks. The feature SLZ is then reported, which lets 20 tests run. Decompression is an item of its own.

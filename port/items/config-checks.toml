@@ -1,6 +1,6 @@
 title = "Configuration: health checks: option *-check, http-check, tcp-check, healthcheck sections, email alerts"
 status = "ready"
-priority = 11
+priority = 5
 depends_on = ["config-server-options", "config-options-errors", "config-small-sections", "config-bind-options"]
 touches = ["crates/hap-config/src/proxy/checks/", "crates/hap-config/src/sections/healthcheck.rs"]
 subsystems = []

@@ -1,0 +1,12 @@
+title = "HTTP/3 frames and QPACK"
+status = "ready"
+priority = 8
+depends_on = ["hpack-h2-frames"]
+touches = ["crates/hap-http/src/h3/"]
+subsystems = []
+upstream = ["src/qpack-dec.c, src/qpack-enc.c, src/qpack-tbl.c, src/h3.c, src/h3_stats.c"]
+vtc = []
+details = """
+Without the transport: frames and settings, field sections to and from hap_http messages with C's checks and errors, what C does with the dynamic table and with greased or unknown types. Hostile input as in hpack-h2-frames.
+Proof: C's functions with random and damaged input, as for HPACK.
+"""

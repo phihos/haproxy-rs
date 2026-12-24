@@ -1,0 +1,11 @@
+title = "DNS resolution at run time"
+status = "ready"
+priority = 10
+depends_on = ["config-resolvers-peers-cache"]
+touches = ["crates/hap-proxy/src/resolvers/"]
+subsystems = []
+upstream = ["src/resolvers.c, src/dns.c"]
+vtc = []
+details = """
+Queries over UDP and TCP, answers from the network checked as in C, holds and retries, server addresses, SRV records and server-template, do-resolve, show resolvers, init-addr. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

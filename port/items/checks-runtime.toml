@@ -1,0 +1,14 @@
+title = "Health checks: connecting, HTTP, scripts and their effect on servers"
+status = "ready"
+priority = 7
+depends_on = ["config-checks", "server-connections", "balance-algorithms"]
+touches = ["crates/hap-proxy/src/checks/"]
+subsystems = []
+upstream = ["src/check.c, src/tcpcheck.c", "src/server.c: srv_set_*(), track"]
+vtc = []
+details = """
+About 38 tests use checks; `server check` is refused in 17. `check` with inter, rise, fall and their relatives, addr, port, check-proto, check-send-proxy, track, observe, on-error, slowstart, spread-checks and
+max-spread-checks, option httpchk, http-check and tcp-check with every step, the predefined checks (mysql, redis, smtp, ldap, pgsql, spop, ssl-hello), option log-health-checks with C's messages, states in show stat.
+A server changes its state exactly once per transition, checks end with the process, a stalled one ends with its timeout, 1000 servers do not wake the proxy all at once. Checks over TLS when tls-backend is there.
+Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

@@ -51,3 +51,6 @@ Before a test goes into `vtc`, read its configuration for what it needs, and its
 
 Start an implementer from the main checkout (`cd` there first): its worktree begins at the commit of the directory the shell is in, and one that begins
 on another item's branch blocks that item's merge.
+
+When an item only reads the configuration of something, plan the item that does it at the same time: health checks, stick tables, the cache, peers and
+resolvers had one half of their items for days. Implementers cannot change `vtc`, so it is set before the start.
