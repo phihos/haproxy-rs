@@ -1,3 +1,4 @@
+examples/mptcp.cfg
 port/configs/cond-bad-args.cfg
 port/configs/cond-bad-elif.cfg
 port/configs/cond-bad-expr.cfg
@@ -42,6 +43,22 @@ port/configs/keyword-out-of-section.cfg
 port/configs/long-line.cfg
 port/configs/missing-lf.cfg
 port/configs/no-prefix.cfg
+port/configs/proxy-bind-tcp-ut.cfg
+port/configs/proxy-defaults-ambiguous.cfg
+port/configs/proxy-defaults-chain.cfg
+port/configs/proxy-defaults-listen.cfg
+port/configs/proxy-defaults-mixed.cfg
+port/configs/proxy-defaults-referenced.cfg
+port/configs/proxy-defaults-shared.cfg
+port/configs/proxy-http-rules-bad.cfg
+port/configs/proxy-keywords-bad.cfg
+port/configs/proxy-messages-checks-mode.cfg
+port/configs/proxy-messages-checks.cfg
+port/configs/proxy-messages-lines.cfg
+port/configs/proxy-messages-tcp-mode.cfg
+port/configs/proxy-references.cfg
+port/configs/proxy-rules.cfg
+port/configs/proxy-server-bind-bad.cfg
 port/configs/quiet.cfg
 port/configs/quote-errors.cfg
 port/configs/quote-unmatched.cfg
@@ -51,3 +68,7 @@ port/configs/stray-nul.cfg
 port/configs/too-many-words.cfg
 port/configs/verbose.cfg
 port/configs/zero-warning.cfg
+tests/conf/test-address-syntax.cfg
+tests/conf/test-map-ports.cfg
+tests/conf/test-pollers.cfg
+tests/conf/test-valid-names.cfg
