@@ -1,5 +1,5 @@
 title = "Know every fetch, converter and ACL keyword of C"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["unanswered-fetches"]
 touches = ["crates/hap-sample/src/registry.rs", "crates/hap-sample/src/served.rs"]
