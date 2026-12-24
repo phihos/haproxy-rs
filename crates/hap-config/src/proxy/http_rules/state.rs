@@ -122,17 +122,9 @@ pub(super) fn variables_from_map(a: &mut Args) -> Parsed {
         b"bool" => MapValueType::Bool,
         _ => return Err(bad("type", kind, "'. Expects 'str', 'int' or 'bool'")),
     };
-    if map.starts_with(b"virt@") {
-        return Err([
-            b"set-vars-from-map only accepts file-based maps ('",
-            map,
-            b"')",
-        ]
-        .concat());
-    }
     let arguments = a.set.arguments();
     with_env(a.context, a.proxy, arguments, |env| {
-        env.patterns.load(map, true, env.read_file).map(drop)
+        env.patterns.load_keeping(map, env.read_file).map(drop)
     })
     .map_err(|error| {
         if error.contains("is already used as one column") {

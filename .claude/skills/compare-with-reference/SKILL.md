@@ -66,7 +66,8 @@ a name wins where the reference, comparing all of them, suggests nothing, and ca
 - `fuzz_config.py` with whole `lines` built from every action name and a pool of their argument words finds the
   rest in seconds (`-c` on 2500 files takes 25 s). Regex messages differ by design, and a fetch that hap-sample
   lacks shows as `unknown fetch method`: leave both out of the pool.
-- C remembers a map file whose load failed: a second line naming it succeeds there.
+- `set-vars-from-map` alone keeps the name of a file it could not load (`PatternStore::load_keeping`); ACL `-f`
+  and map converters delete it again. Check such state across lines: one file used twice, by different users.
 - In strict case names, `_` joins keyword and action: the group `kw:listen.http-after-response.` is the keyword
   alone, `kw:listen.http-after-response_capture.` an action.
 

@@ -814,13 +814,7 @@ impl PatternStore {
     ) -> Result<Arc<File>, String> {
         let virtual_only = name.len() > 5 && name.starts_with(b"virt@");
         let optional = name.len() > 4 && name.starts_with(b"opt@");
-        let path = if optional {
-            &name[4..]
-        } else if name.len() > 5 && name.starts_with(b"file@") {
-            &name[5..]
-        } else {
-            name
-        };
+        let path = path_of(name);
         if let Some(file) = self.named.get(path) {
             if two_columns != file.two_columns {
                 let (old, new) = if two_columns {
@@ -846,10 +840,49 @@ impl PatternStore {
                 }
             }
         };
+        Ok(self.keep(path, two_columns, lines))
+    }
+
+    /// [`PatternStore::load`] for `set-vars-from-map` (`parse_set_vars_from_map`),
+    /// which unlike every other user keeps the name of a file it could not
+    /// take: whoever asks for it next gets an empty file of keys and values.
+    pub fn load_keeping(&mut self, name: &[u8], read: Reader<'_>) -> Result<Arc<File>, String> {
+        let path = path_of(name);
+        if self.named.contains_key(path) {
+            return self.load(name, true, read);
+        }
+        let result = if path.len() > 5 && path.starts_with(b"virt@") {
+            Err(format!(
+                "set-vars-from-map only accepts file-based maps ('{}')",
+                lossy(name)
+            ))
+        } else {
+            self.load(name, true, read)
+        };
+        if result.is_err() {
+            self.keep(path, true, Vec::new());
+        }
+        result
+    }
+
+    fn keep(&mut self, path: &[u8], two_columns: bool, lines: Vec<Line>) -> Arc<File> {
         let file = Arc::new(File::new(path, two_columns, lines));
         self.files.push(file.clone());
         self.named.insert(path.to_vec(), file.clone());
-        Ok(file)
+        file
+    }
+}
+
+/// The name a file is known by: `file@` and `opt@` only say how to take it
+/// (`pat_ref_lookup`).
+fn path_of(name: &[u8]) -> &[u8] {
+    match name {
+        [b'f', b'i', b'l', b'e', b'@', path @ ..] | [b'o', b'p', b't', b'@', path @ ..]
+            if !path.is_empty() =>
+        {
+            path
+        }
+        _ => name,
     }
 }
 
@@ -969,5 +1002,20 @@ mod tests {
             got,
             [(&b"#"[..], &b"k"[..], 2), (b"a", b"b c", 4), (b"d", b"", 5)]
         );
+    }
+
+    #[test]
+    fn a_failed_load_is_kept_only_on_request() {
+        let missing: Reader = &|_| Err(std::io::ErrorKind::NotFound.into());
+        let mut store = PatternStore::default();
+        assert!(store.load(b"m", true, missing).is_err());
+        assert!(store.load(b"m", true, missing).is_err());
+        assert!(store.load_keeping(b"file@m", missing).is_err());
+        assert!(store.load_keeping(b"m", missing).is_ok());
+        assert!(store.load(b"m", true, missing).is_ok());
+        let one_column = store.load(b"m", false, missing).unwrap_err();
+        assert!(one_column.contains("already used as two column"));
+        assert!(store.load_keeping(b"virt@v", missing).is_err());
+        assert!(store.load_keeping(b"virt@v", missing).is_ok());
     }
 }
