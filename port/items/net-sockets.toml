@@ -1,5 +1,5 @@
 title = "Sockets: listen, connect, inherited descriptors, PROXY protocol"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["core-values"]
 touches = ["crates/hap-net/"]
