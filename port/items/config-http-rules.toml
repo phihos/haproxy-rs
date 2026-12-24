@@ -1,5 +1,5 @@
 title = "Configuration: all http-request, http-response, http-after-response and tcp rule actions"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["proxy-sections"]
 touches = ["crates/hap-config/src/proxy/http_rules/", "crates/hap-config/src/proxy/tcp_rules/"]
