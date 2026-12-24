@@ -1,8 +1,9 @@
 //! What expressions and log-formats ask the stream.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use hap_config::proxy::Mode;
 use hap_core::time::Tm;
 use hap_http::message::Message;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
@@ -12,6 +13,7 @@ use hap_sample::{Addresses, Direction, LocalTime, Names};
 use super::Stream;
 use crate::http_rules::Target;
 use crate::runtime::{Shared, is_untrusted};
+use crate::log::{self, Needs};
 
 impl hap_sample::Context for Stream<'_> {
     fn bufsize(&self) -> usize {
@@ -79,7 +81,7 @@ impl hap_sample::Context for Stream<'_> {
                 let server = &self.shared.proxies[self.backend].servers[at];
                 (server.name.as_slice(), i64::from(server.id))
             }),
-            listener: None,
+            listener: Some((b"", self.session.listener)),
         }
     }
 
@@ -109,23 +111,46 @@ impl hap_sample::Context for Stream<'_> {
 
 impl LogContext for Stream<'_> {
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
-        let inet = |a: Option<SocketAddr>| a.map(LogAddress::Ip);
         match end {
-            Endpoint::Client => inet(self.session.source),
-            Endpoint::Frontend => inet(self.session.destination),
-            Endpoint::BackendSource | Endpoint::Server => None,
+            Endpoint::Client => log::address(self.session.source),
+            Endpoint::Frontend => log::address(self.session.destination),
+            Endpoint::BackendSource => self.record.source_address,
+            Endpoint::Server => self.record.server_address,
         }
     }
 
     fn timing(&self) -> Timing {
+        let record = &self.record;
         Timing {
-            accept: self.session.accepted,
-            ..Timing::default()
+            accept: record.accept,
+            handshake: record.handshake,
+            idle: record.idle,
+            request: record.request,
+            queue: record.queue,
+            connect: record.connect,
+            data: record.data,
+            close: record.close,
         }
     }
 
     fn counts(&self) -> Counts {
-        Counts::default()
+        let shared = &self.shared;
+        let count = |n: &AtomicU32| i64::from(n.load(Ordering::Relaxed));
+        let frontend = self.session.frontend;
+        Counts {
+            connections: count(&shared.connections),
+            frontend: count(&shared.states[frontend].connections),
+            backend: count(&shared.states[self.backend].current),
+            server: self.server.map_or(0, |at| {
+                shared.states[self.backend].balancer.served(at).into()
+            }),
+            retries: self.record.retries.into(),
+            bytes_from_server: self.record.bytes_out as i64,
+            bytes_from_client: self.record.bytes_in as i64,
+            logs: shared.logs.proxies[frontend].count.load(Ordering::Relaxed),
+            request: self.record.number,
+            ..Counts::default()
+        }
     }
 
     fn request_captures(&self) -> Option<&[Option<Vec<u8>>]> {
@@ -137,15 +162,46 @@ impl LogContext for Stream<'_> {
     }
 
     fn status(&self) -> i64 {
-        self.status.into()
+        // Nothing is decided yet.
+        if self.status == 0 {
+            -1
+        } else {
+            self.status.into()
+        }
+    }
+
+    fn logs_early(&self) -> bool {
+        !self.shared.logs.proxies[self.session.frontend]
+            .needs
+            .contains(Needs::BYTES)
+    }
+
+    fn http_backend(&self) -> bool {
+        self.shared.proxies[self.backend].mode == Mode::Http
     }
 
     fn request_line(&self) -> Option<&[u8]> {
         self.uri.as_deref()
     }
 
+    fn client_cookie(&self) -> Option<&[u8]> {
+        self.captured.client_cookie.as_deref()
+    }
+
+    fn server_cookie(&self) -> Option<&[u8]> {
+        self.captured.server_cookie.as_deref()
+    }
+
     fn termination(&self) -> [u8; 2] {
         self.termination
+    }
+
+    fn log_unique_id(&mut self) -> Option<Vec<u8>> {
+        log::unique_id(self)
+    }
+
+    fn log_origin(&self) -> &str {
+        self.record.origin
     }
 }
 

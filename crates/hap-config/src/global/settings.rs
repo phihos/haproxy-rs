@@ -17,6 +17,7 @@ use super::services::{DnsFamilies, HttpClientTune, Profiling};
 use super::threads::Threads;
 use super::vars::VarLimits;
 use crate::diag::{Diagnostics, ErrorCode};
+use crate::proxy::logging::Logger;
 
 /// What the command line decided that keywords depend on.
 #[derive(Debug, Default, Clone, Copy)]
@@ -335,6 +336,8 @@ pub struct Global {
     pub description: Option<Vec<u8>>,
     pub log_tag: Option<Vec<u8>>,
     pub log_send_hostname: Option<Vec<u8>>,
+    /// The `log` lines, which proxies copy with `log global`.
+    pub loggers: Vec<Logger>,
     pub unix_bind: UnixBind,
     /// Kept as written; its users derive keys from a digest of it.
     pub cluster_secret: Option<Vec<u8>>,
@@ -434,6 +437,7 @@ impl Default for Global {
             description: None,
             log_tag: None,
             log_send_hostname: None,
+            loggers: Vec::new(),
             unix_bind: UnixBind::default(),
             cluster_secret: None,
             anon_key: 0,

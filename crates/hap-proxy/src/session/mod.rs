@@ -8,12 +8,14 @@ use std::sync::Arc;
 use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::Transport;
+use hap_sample::logformat::LogAddress;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 use crate::errors;
 use crate::h1::{Front, ReadError, Reader, write_all};
+use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::millis;
 use crate::stream::{Outcome, Stream};
@@ -28,6 +30,14 @@ pub struct Session {
     pub destination: Option<SocketAddr>,
     /// When it was accepted, or the previous response ended.
     pub accepted: (i64, u32),
+    /// The same moment on the clock which the timers of the logs use.
+    pub accepted_at: Instant,
+    /// Milliseconds from then to the end of the handshakes (`t_handshake`).
+    pub handshake: i64,
+    /// And from there to the first byte of the request (`t_idle`).
+    pub idle: Option<i64>,
+    /// The number of the socket within the frontend.
+    pub listener: i64,
     /// `sess` variables.
     pub vars: Vars,
     /// The server connection the last response left open.
@@ -40,13 +50,20 @@ pub struct IdleServer {
     pub backend: usize,
     pub server: usize,
     pub transport: Transport,
+    /// What the logs say of its two ends.
+    pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
 }
 
 /// How the wait for a request ended.
 enum Request {
     Head(Message),
-    /// Refused with this status.
-    Refused(u16),
+    /// Refused with this status, the session ending as `termination` says.
+    Refused {
+        status: u16,
+        termination: [u8; 2],
+        /// Something of a request had arrived.
+        received: bool,
+    },
     /// Nothing to answer.
     Gone,
 }
@@ -59,7 +76,13 @@ fn now() -> (i64, u32) {
 
 /// Waits for a request head, with `timeout http-request`, `http-keep-alive`
 /// and `client` as C arms them.
-async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first: bool) -> Request {
+async fn read_request(
+    shared: &Shared,
+    front: &mut Front,
+    session: &mut Session,
+    first: bool,
+) -> Request {
+    let frontend = session.frontend;
     let timeouts = shared.proxies[frontend].timeouts;
     let client = millis(timeouts.client);
     let request = millis(timeouts.http_request);
@@ -76,6 +99,9 @@ async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first
     let mut state = shared.state.subscribe();
     loop {
         if !front.reader.buffer.is_empty() {
+            session.idle.get_or_insert_with(|| {
+                session.accepted_at.elapsed().as_millis() as i64 - session.handshake
+            });
             let parsed = front.parser.parse(
                 &mut front.reader.buffer,
                 &mut message,
@@ -85,7 +111,13 @@ async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first
                 Ok(parsed) => {
                     front.reader.buffer.drain(..parsed.consumed);
                 }
-                Err(ParseError { status, .. }) => return Request::Refused(status),
+                Err(ParseError { status, .. }) => {
+                    return Request::Refused {
+                        status,
+                        termination: *b"PR",
+                        received: true,
+                    };
+                }
             }
             if message.request_line().is_some() {
                 return Request::Head(message);
@@ -120,9 +152,21 @@ async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first
                 }
             }
             Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
-            Err(ReadError::TimedOut) => return Request::Refused(408),
+            Err(ReadError::TimedOut) => {
+                return Request::Refused {
+                    status: 408,
+                    termination: *b"cR",
+                    received: !nothing,
+                };
+            }
             Err(_) if waiting && nothing => return Request::Gone,
-            Err(_) => return Request::Refused(400),
+            Err(_) => {
+                return Request::Refused {
+                    status: 400,
+                    termination: *b"CR",
+                    received: !nothing,
+                };
+            }
         }
     }
 }
@@ -153,19 +197,25 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
         shared.payload_limit(),
     );
     session.accepted = now();
+    session.accepted_at = Instant::now();
     let mut first = true;
     loop {
         front.reset(Parser::request(options));
         front.reader.read_at_most(shared.head_read_limit());
-        let request = read_request(&shared, &mut front, session.frontend, first).await;
+        let request = read_request(&shared, &mut front, &mut session, first).await;
         front.reader.read_at_most(usize::MAX);
         let message = match request {
             Request::Head(message) => message,
             Request::Gone => break,
-            Request::Refused(status) => {
+            Request::Refused {
+                status,
+                termination,
+                received,
+            } => {
                 let reply = errors::raw(status, &shared.proxies[session.frontend], shared.limits);
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
+                log::session_error(&shared, &mut session, status, termination, received);
                 break;
             }
         };
@@ -186,6 +236,9 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
         }
         first = false;
         session.accepted = now();
+        session.accepted_at = Instant::now();
+        session.handshake = 0;
+        session.idle = None;
     }
     let _ = front.writer.shutdown().await;
     front.reader.drain().await;

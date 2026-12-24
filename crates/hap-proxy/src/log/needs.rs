@@ -1,0 +1,104 @@
+//! What the formats of a proxy wait for, which decides when a stream is
+//! logged. C: log.c: lf_expr_postcheck (`px->to_log`), the `lw` column of
+//! `logformat_alias_list`
+
+use hap_config::proxy::Proxy;
+use hap_config::proxy::http_rules::Action;
+use hap_sample::logformat::{Field, LogFormat, Node};
+use hap_sample::place::use_;
+
+bitflags::bitflags! {
+    /// `LW_*`, as far as it changes the moment of the log.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct Needs: u16 {
+        const INIT = 1;
+        const REQ = 1 << 1;
+        const RESP = 1 << 2;
+        const BYTES = 1 << 3;
+        const REQHDR = 1 << 4;
+        const RSPHDR = 1 << 5;
+        /// Addresses, the transport and the server, which nothing clears.
+        const OTHER = 1 << 6;
+    }
+}
+
+fn field(field: Field) -> Needs {
+    use Field::*;
+    match field {
+        BytesDown | UniqueId | ActiveTime | ConnectTime | HandshakeTime | IdleTime
+        | RequestEndTime | ResponseTime | RequestTime | DataTime | TotalTime | UserTime
+        | QueueTime | BytesUp | ActiveConns | BackendConns | BackendQueue | FrontendConns
+        | Retries | ServerConns | ServerQueue | TermState => Needs::BYTES,
+        Status => Needs::RESP,
+        ClientCookie | RequestCaptures | RequestCaptureList => Needs::REQHDR,
+        ServerCookie | ResponseCaptures | ResponseCaptureList => Needs::RSPHDR,
+        Method | Path | PathOnly | Query | Uri | Version | Request | RequestCount => Needs::REQ,
+        BackendIp | BackendPort | ClientIp | ClientPort | FrontendIp | FrontendPort | SslCipher
+        | SslVersion | Server | ServerIp | ServerPort => Needs::OTHER,
+        Options | Origin | Hostname | DateUtc | DateLocal | Timestamp | Backend | Frontend
+        | FrontendTransport | LogCount | Milliseconds | Pid | Date | RequestDate
+        | RequestDateUtc | RequestDateLocal | TermStateCookie => Needs::INIT,
+    }
+}
+
+fn format(format: &LogFormat) -> Needs {
+    let mut needs = Needs::INIT;
+    for node in &format.nodes {
+        match node {
+            Node::Text(_) | Node::Separator => {}
+            Node::Alias(alias, _) => needs |= field(alias.field),
+            Node::Expr(expr, _) => {
+                let used = expr.fetch.use_bits;
+                needs |= Needs::OTHER;
+                if used & use_::HTTP_ANY != 0 {
+                    needs |= Needs::REQ;
+                }
+                if used & (use_::HRSHP | use_::HRSHV | use_::HRSBO) != 0 {
+                    needs |= Needs::RESP;
+                }
+                if used & (use_::HRSBO | use_::RQFIN | use_::RSFIN | use_::TXFIN | use_::SSFIN) != 0
+                {
+                    needs |= Needs::BYTES;
+                }
+            }
+        }
+    }
+    needs
+}
+
+/// What a frontend waits for before it logs.
+pub(super) fn of(proxy: &Proxy) -> Needs {
+    let logging = &proxy.logging;
+    let lines = [
+        &logging.format,
+        &logging.structured,
+        &logging.unique_id,
+        &logging.error,
+    ];
+    let mut needs = lines
+        .into_iter()
+        .filter_map(|l| l.as_ref()?.compiled.as_deref())
+        .fold(Needs::INIT, |all, l| all | format(l));
+    let inherited = proxy.rules_from.iter().flat_map(|d| &d.http_request);
+    let captured_by_rule = inherited
+        .chain(&proxy.http_request)
+        .any(|r| matches!(r.action, Action::Capture { .. }));
+    if proxy.captures.cookie.is_some() || captured_by_rule {
+        needs |= Needs::REQHDR;
+    }
+    if !proxy.captures.request.is_empty() {
+        needs |= Needs::REQHDR;
+    }
+    if !proxy.captures.response.is_empty() {
+        needs |= Needs::RSPHDR;
+    }
+    // `option logasap` does not wait for the end.
+    if proxy
+        .options
+        .on
+        .contains(hap_config::proxy::options::Flags::LOGASAP)
+    {
+        needs -= Needs::BYTES;
+    }
+    needs
+}

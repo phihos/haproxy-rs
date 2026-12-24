@@ -23,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 REF = "/home/user/upstream/ref/haproxy"
-OURS = os.path.abspath("target/debug/haproxy")
+OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 REQ, CLOSE, SHUT = "req", "close", "shut"
 OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 

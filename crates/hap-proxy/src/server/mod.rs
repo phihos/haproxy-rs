@@ -8,7 +8,10 @@ use std::time::Duration;
 use hap_config::proxy::{Proxy, Server};
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, Transport, connect};
+use hap_sample::logformat::LogAddress;
 use tokio::time::{sleep, timeout};
+
+use crate::log::Record;
 
 /// Why no connection could be had, which decides the termination state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,16 +58,28 @@ pub async fn open(
     server: &Server,
     client_destination: Option<SocketAddr>,
     options: &ConnectOptions,
+    record: &mut Record,
     abort: impl Future<Output = ()>,
 ) -> Result<Transport, Failure> {
     tokio::pin!(abort);
     let (address, port) = destination(server, client_destination);
+    record.server_address = Some(match address {
+        Address::V4(ip) => LogAddress::Ip((ip, port).into()),
+        Address::V6(ip) => LogAddress::Ip((ip, port).into()),
+        _ => LogAddress::Unix,
+    });
     let limit = millis(backend.timeouts.connect);
     let mut retries = backend.retries.max(0);
     loop {
         let attempt = async {
             match connect(&address, port, options) {
-                Ok(connecting) => connecting.established().await,
+                Ok(connecting) => {
+                    if let Ok(local) = connecting.local_address() {
+                        record.source_address =
+                            Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
+                    }
+                    connecting.established().await
+                }
                 Err(error) => Err(error),
             }
         };
@@ -83,6 +98,7 @@ pub async fn open(
             return Err(failure);
         }
         retries -= 1;
+        record.retries += 1;
         if failure == Failure::Refused {
             let second = Duration::from_secs(1);
             tokio::select! {

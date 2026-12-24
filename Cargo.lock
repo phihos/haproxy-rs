@@ -157,6 +157,7 @@ dependencies = [
 name = "hap-proxy"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "hap-config",
  "hap-core",
  "hap-http",

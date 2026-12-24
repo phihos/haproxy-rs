@@ -29,5 +29,5 @@ pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy};
 pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};
-pub use sys::error_text;
+pub use sys::{error_text, write_line};
 pub use transport::{ClientOptions, Transport};

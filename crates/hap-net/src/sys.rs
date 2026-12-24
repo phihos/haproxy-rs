@@ -142,3 +142,38 @@ pub(crate) fn set_md5_key(fd: RawFd, address: &socket2::SockAddr, key: &[u8]) ->
     md5.key_len = key.len() as u16;
     set_option(fd, libc::IPPROTO_TCP, TCP_MD5SIG, &md5)
 }
+
+/// Held while a line is written, so that lines of several threads are not mixed.
+static LINE_WRITERS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Writes `line` to an inherited or standard descriptor in one `write()`, which
+/// never blocks: unless it is a terminal the descriptor is made non-blocking
+/// the first time. What does not fit is lost.
+/// C: fd.c: fd_write_frag_line
+pub fn write_line(fd: RawFd, line: &[u8]) -> io::Result<()> {
+    let mut prepared = LINE_WRITERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bit = u32::try_from(fd)
+        .ok()
+        .and_then(|fd| 1u64.checked_shl(fd))
+        .unwrap_or(0);
+    if *prepared & bit == 0 {
+        *prepared |= bit;
+        // SAFETY: isatty() and fcntl() only look at `fd`; a bad one is an error.
+        unsafe {
+            if libc::isatty(fd) == 0 {
+                let flags = libc::fcntl(fd, libc::F_GETFL);
+                if flags != -1 {
+                    libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+            }
+        }
+    }
+    // SAFETY: the pointer and length describe `line`, which the kernel reads.
+    let written = unsafe { libc::write(fd, line.as_ptr().cast(), line.len()) };
+    if written < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

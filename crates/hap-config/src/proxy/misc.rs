@@ -134,7 +134,6 @@ fn capture(line: &mut Line) -> Outcome {
             return Err(bad_length(&[keyword, what], value));
         }
         line.proxy.captures.cookie = Some((line.statement.arg(2).to_vec(), length as u32));
-        line.context.not_served(b"capture cookie");
         return Ok(());
     }
     if !matches!(what, b"request" | b"response") || line.arg(2) != b"header" {

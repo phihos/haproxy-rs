@@ -289,6 +289,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("insecure-fork-wanted", values::boolean),
     keyword("insecure-setuid-wanted", values::boolean),
     keyword("limited-quic", values::boolean),
+    keyword("log", values::log),
     keyword("log-send-hostname", values::log_send_hostname),
     keyword("log-tag", values::log_tag),
     discovery("localpeer", process::local_peer),

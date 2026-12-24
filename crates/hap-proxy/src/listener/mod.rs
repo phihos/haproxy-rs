@@ -11,7 +11,7 @@ use hap_net::{
 };
 use hap_sample::vars::Vars;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::runtime::{Shared, State, ThreadInfo};
 use crate::session::{self, Session};
@@ -210,6 +210,9 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 });
             }
             Owner::Frontend { proxy, bind } => {
+                // The number of a socket within its frontend (`luid`).
+                let line = &shared.proxies[proxy].binds[bind];
+                let number = line.id.map_or(bind as i64 + 1, i64::from);
                 shared.states[proxy]
                     .accepted
                     .fetch_add(1, Ordering::Relaxed);
@@ -231,6 +234,10 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                         .and_then(|a| a.inet())
                         .or(destination),
                     accepted: (0, 0),
+                    accepted_at: Instant::now(),
+                    handshake: 0,
+                    idle: None,
+                    listener: number,
                     vars: Vars::default(),
                     idle_server: None,
                 };

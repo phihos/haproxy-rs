@@ -105,6 +105,9 @@ pub struct Logger {
     pub min_level: u8,
     pub file: Vec<u8>,
     pub line: u32,
+    /// The global `log` line this one is a copy of, by its position, so that
+    /// `log global` adds each only once (`logger->ref`).
+    pub global: Option<usize>,
 }
 
 /// The formats `option httplog` and `option tcplog` stand for, and the others
@@ -386,6 +389,7 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
         min_level,
         file: context.file.to_vec(),
         line: context.line,
+        global: None,
     })
 }
 
@@ -425,8 +429,15 @@ pub(crate) fn parse_logger(
         let Some(global) = global else {
             return Err(b"'global' is not supported for a global syslog server".to_vec());
         };
-        // There is no global `log` line yet, so nothing to copy.
-        loggers.extend_from_slice(global);
+        for (at, logger) in global.iter().enumerate() {
+            if loggers.iter().all(|l| l.global != Some(at)) {
+                let mut copy = logger.clone();
+                copy.global = Some(at);
+                copy.file = context.file.to_vec();
+                copy.line = context.line;
+                loggers.push(copy);
+            }
+        }
         return Ok(());
     }
     if word(1).is_empty() || word(2).is_empty() {
@@ -434,6 +445,19 @@ pub(crate) fn parse_logger(
         return Err(format!("expects <address> and <facility> {or} as arguments").into_bytes());
     }
     let logger = logger(context, words)?;
+    // Rings, log backends and profiles are not there yet.
+    let unserved: Option<&[u8]> = match &logger.target {
+        LogTarget::Ring(_) => Some(b"log ring@"),
+        LogTarget::Backend(_) => Some(b"log backend@"),
+        LogTarget::Stream(_) => Some(b"log to a stream server"),
+        LogTarget::Address(a) if matches!(a.address, Address::Sockpair(_) | Address::Rhttp) => {
+            Some(b"log sockpair@")
+        }
+        LogTarget::Address(_) => logger.profile.as_ref().map(|_| &b"log profile"[..]),
+    };
+    if let Some(keyword) = unserved {
+        context.not_served(keyword);
+    }
     loggers.push(logger);
     Ok(())
 }
@@ -443,11 +467,9 @@ fn log(line: &mut Line) -> Outcome {
     let words: Vec<&[u8]> = line.statement.args_from(0).collect();
     let delete = line.statement.modifier == Modifier::No;
     let loggers = &mut line.proxy.logging.loggers;
-    parse_logger(line.context, &words, loggers, delete, Some(&[]))
+    let global = line.context.global.loggers.clone();
+    parse_logger(line.context, &words, loggers, delete, Some(&global))
         .map_err(|error| alert(&[words[0], b" : ", &error]))?;
-    if !delete {
-        line.context.not_served(b"log");
-    }
     Ok(())
 }
 
@@ -461,7 +483,6 @@ fn log_tag(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.logging.tag = Some(value.to_vec());
-    line.context.not_served(b"log-tag");
     Ok(())
 }
 
@@ -471,7 +492,6 @@ fn unique_id_header(line: &mut Line) -> Outcome {
         return Err(alert(&[line.arg(0), b" expects an argument."]));
     }
     line.proxy.logging.unique_id_header = Some(value.to_vec());
-    line.context.not_served(b"unique-id-header");
     Ok(())
 }
 
@@ -519,7 +539,6 @@ fn log_format(line: &mut Line) -> Outcome {
         line.context
             .warning(&[b" : backend '", &line.proxy.name, b"' : '", keyword, tail]);
     }
-    line.context.not_served(line.statement.arg(0));
     Ok(())
 }
 

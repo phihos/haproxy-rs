@@ -1,0 +1,70 @@
+//! What a stream records for its log line. C: stream.h: struct strm_logs
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hap_http::message::{BLOCK_OVERHEAD, Message};
+use hap_sample::logformat::LogAddress;
+
+use crate::session::Session;
+
+/// The bytes of the blocks of a message (`htx->data`).
+pub(crate) fn payload(message: &Message) -> u64 {
+    message
+        .blocks()
+        .map(|b| (b.size() - BLOCK_OVERHEAD) as u64)
+        .sum()
+}
+
+/// The times are milliseconds since the start, -1 for what was not reached.
+#[derive(Debug)]
+pub(crate) struct Record {
+    /// Seconds and microseconds.
+    pub accept: (i64, u32),
+    pub handshake: i64,
+    pub idle: i64,
+    pub request: i64,
+    pub queue: i64,
+    pub connect: i64,
+    pub data: i64,
+    pub close: i64,
+    /// `%U`: of the request, from the client.
+    pub bytes_in: u64,
+    /// `%B`: of the response, from the server.
+    pub bytes_out: u64,
+    pub retries: u32,
+    /// `%rt`
+    pub number: u32,
+    /// The log of the end is still to be written (`logwait`).
+    pub pending: bool,
+    /// Where the line being built was asked for (`%OG`).
+    pub origin: &'static str,
+    pub unique_id: Option<Vec<u8>>,
+    /// `%si`
+    pub server_address: Option<LogAddress>,
+    /// `%bi`
+    pub source_address: Option<LogAddress>,
+}
+
+impl Record {
+    pub fn new(session: &Session, number: &AtomicU32) -> Record {
+        Record {
+            accept: session.accepted,
+            handshake: session.handshake,
+            idle: session.idle.unwrap_or(-1),
+            request: -1,
+            queue: -1,
+            connect: -1,
+            data: -1,
+            close: 0,
+            bytes_in: 0,
+            bytes_out: 0,
+            retries: 0,
+            number: number.fetch_add(1, Ordering::Relaxed),
+            pending: true,
+            origin: "unspec",
+            unique_id: None,
+            server_address: None,
+            source_address: None,
+        }
+    }
+}

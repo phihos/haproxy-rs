@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bitflags = "2"
 hap-config = { path = "../hap-config" }
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }

@@ -1,6 +1,7 @@
 //! After a `101` or an accepted `CONNECT`, bytes pass both ways as they come,
 //! as tunnel blocks of messages. `tcp` mode will forward through here.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use hap_http::h1::Parser;
@@ -11,6 +12,7 @@ use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use super::client::{Request, RequestError, Response};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
+use crate::log;
 use crate::runtime::Shared;
 use crate::server::millis;
 
@@ -23,6 +25,7 @@ async fn up(
     client: &mut impl Request,
     server: &mut WriteHalf<Transport>,
     limit: Option<Duration>,
+    bytes: &Cell<u64>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
@@ -36,6 +39,7 @@ async fn up(
         }
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
+                bytes.set(bytes.get() + data.len() as u64);
                 write_all(server, &data, limit).await.map_err(|_| Broken)?;
             }
         }
@@ -48,6 +52,7 @@ async fn down(
     (server, parser): (&mut Reader<ReadHalf<Transport>>, &mut Parser),
     client: &mut impl Response,
     limit: Option<Duration>,
+    bytes: &Cell<u64>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
@@ -56,6 +61,7 @@ async fn down(
                 .parse(&mut server.buffer, &mut message, shared.payload_limit())
                 .map_err(|_| Broken)?;
             server.buffer.drain(..parsed.consumed);
+            bytes.set(bytes.get() + log::payload(&message));
             client
                 .send(&mut message, 0, limit)
                 .await
@@ -90,15 +96,19 @@ pub(super) async fn run(
     });
     client_request.tunnel();
     parser.set_tunnel();
+    let (sent, received) = (Cell::new(0), Cell::new(0));
     let both = tokio::try_join!(
-        up(&shared, &mut client_request, &mut writer, limit),
+        up(&shared, &mut client_request, &mut writer, limit, &sent),
         down(
             &shared,
             (&mut reader, &mut parser),
             &mut client_response,
-            limit
+            limit,
+            &received
         ),
     );
+    stream.record.bytes_in += sent.get();
+    stream.record.bytes_out += received.get();
     if both.is_err() {
         stream.end(b"SD");
     }

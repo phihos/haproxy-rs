@@ -12,6 +12,7 @@ use socket2::{Domain, SockAddr, Socket, Type};
 
 use crate::code::ErrorCode;
 use crate::listen::{make_foreign, mptcp_protocol};
+use crate::sockaddr::Peer;
 use crate::sockaddr::to_sockaddr;
 use crate::sockpair::send_fd;
 use crate::sys::{self, errno, strerror};
@@ -324,6 +325,11 @@ pub struct Connecting {
 }
 
 impl Connecting {
+    /// Our end of the connection, which has an address from the start.
+    pub fn local_address(&self) -> io::Result<Peer> {
+        self.transport.local_address()
+    }
+
     /// Waits for the connection to be established. Dropping this gives it up.
     pub async fn established(mut self) -> Result<Transport, ConnectError> {
         if self.pending {

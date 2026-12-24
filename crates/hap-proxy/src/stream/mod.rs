@@ -22,6 +22,7 @@ mod transfer;
 mod tunnel;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hap_http::message::Message;
 use hap_sample::vars::Vars;
@@ -29,6 +30,7 @@ use hap_sample::vars::Vars;
 use captures::Captured;
 
 use crate::errors::Sources;
+use crate::log::{self, Record};
 use crate::runtime::Shared;
 use crate::session::Session;
 use client::Client;
@@ -70,6 +72,10 @@ pub struct Stream<'a> {
     pub status: u16,
     /// Cause and state of the end, as logs show them.
     pub termination: [u8; 2],
+    /// What the log line will say.
+    pub(crate) record: Record,
+    /// Whether the backend counts the stream.
+    assigned: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -84,6 +90,11 @@ impl<'a> Stream<'a> {
         let uri = request
             .request_line()
             .map(|line| context::format_request_line(line, shared.uri_length));
+        let mut record = Record::new(session, &shared.logs.requests);
+        record.request = session.accepted_at.elapsed().as_millis() as i64;
+        record.bytes_in = log::payload(&request);
+        let frontend = &shared.proxies[session.frontend];
+        let captured = Captured::new(frontend);
         Stream {
             shared,
             session,
@@ -94,12 +105,14 @@ impl<'a> Stream<'a> {
             vars: Vars::default(),
             message_vars: Vars::default(),
             response_scope: false,
-            captured: Captured::default(),
+            captured,
             body_sizes: [0; 2],
             first,
             uri,
             status: 0,
             termination: *b"--",
+            record,
+            assigned: false,
         }
     }
 
@@ -129,8 +142,28 @@ impl<'a> Stream<'a> {
         }
     }
 
+    /// Milliseconds since the session accepted this request.
+    pub(crate) fn elapsed(&self) -> i64 {
+        self.session.accepted_at.elapsed().as_millis() as i64
+    }
+
+    /// The backend is chosen and counts the stream from now on.
+    fn assign_backend(&mut self) {
+        let state = &self.shared.states[self.backend];
+        state.streams.fetch_add(1, Ordering::Relaxed);
+        state.current.fetch_add(1, Ordering::Relaxed);
+        self.assigned = true;
+    }
+
     /// Runs the stream to its end.
     pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
-        phases::run(&mut self, client).await
+        log::accepted(&self);
+        let outcome = phases::run(&mut self, client).await;
+        if std::mem::take(&mut self.assigned) {
+            let state = &self.shared.states[self.backend];
+            state.current.fetch_sub(1, Ordering::Relaxed);
+        }
+        log::stream_ended(&mut self);
+        outcome
     }
 }

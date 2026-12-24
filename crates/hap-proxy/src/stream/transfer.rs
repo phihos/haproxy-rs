@@ -20,6 +20,7 @@ use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
 use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
+use crate::log;
 use crate::server::{self, millis};
 use crate::session::IdleServer;
 use crate::{errors, runtime::Shared};
@@ -74,6 +75,8 @@ struct Progress {
     response_done: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
+    /// The bytes of the request read after its head.
+    received: Cell<u64>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
     changed: Notify,
@@ -141,7 +144,7 @@ pub(super) async fn answer<C: Client>(
         if response.send(&mut message, 0, timeout).await.is_err() {
             return Outcome::Close;
         }
-        drain_request(&mut request, &shared, timeout).await;
+        stream.record.bytes_in += drain_request(&mut request, &shared, timeout).await;
         request.complete()
     };
     if complete && client.keeps_alive() {
@@ -152,17 +155,21 @@ pub(super) async fn answer<C: Client>(
 }
 
 /// Reads and drops what is left of a request whose response is out.
+/// Returns the bytes read, as logs count them.
 async fn drain_request(
     request: &mut impl Request,
     shared: &Shared,
     timeout: Option<std::time::Duration>,
-) {
+) -> u64 {
+    let mut read = 0;
     while !request.complete() {
         let mut sink = Message::new(shared.message_capacity());
         if request.receive(&mut sink, timeout).await.is_err() {
-            return;
+            break;
         }
+        read += log::payload(&sink);
     }
+    read
 }
 
 fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
@@ -188,6 +195,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return answer(stream, client, Local::Error(503)).await;
     };
     stream.server = Some(server);
+    stream.record.queue = stream.elapsed();
     let _served = state.balancer.serve(server);
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         return phases::answer(stream, client, redirect).await;
@@ -202,6 +210,8 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         .filter(|idle| (idle.backend, idle.server) == (stream.backend, server))
         .filter(|idle| idle.transport.is_quiet());
     if let Some(idle) = kept {
+        (stream.record.source_address, stream.record.server_address) = idle.log_addresses;
+        stream.record.connect = stream.elapsed();
         return forward(stream, client, idle.transport, true).await;
     }
     let options = connect_options(stream);
@@ -212,13 +222,17 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             &backend.servers[server],
             stream.session.destination,
             &options,
+            &mut stream.record,
             // abortonclose, which HTTP has unless told otherwise
             request.gone(),
         )
         .await
     };
     let transport = match opened {
-        Ok(transport) => transport,
+        Ok(transport) => {
+            stream.record.connect = stream.elapsed();
+            transport
+        }
         Err(server::Failure::Aborted) => {
             stream.end(b"CC");
             return Outcome::Close;
@@ -333,6 +347,7 @@ async fn forward<C: Client>(
         }
         (request_result, response_result)
     };
+    stream.record.bytes_in += progress.received.get();
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
         let server = (back.reader, back.parser, back.writer);
@@ -353,6 +368,7 @@ async fn forward<C: Client>(
                 stream.session.idle_server = stream.server.map(|server| IdleServer {
                     backend: stream.backend,
                     server,
+                    log_addresses: (stream.record.source_address, stream.record.server_address),
                     transport: back.reader.into_inner().unsplit(back.writer),
                 });
             } else {
@@ -368,7 +384,8 @@ async fn forward<C: Client>(
             );
             if unread {
                 let (mut request, _) = client.split();
-                drain_request(&mut request, &shared, client_timeout).await;
+                stream.record.bytes_in +=
+                    drain_request(&mut request, &shared, client_timeout).await;
             }
             let complete = client.split().0.complete();
             // A client that was late is not waited for again.
@@ -445,11 +462,8 @@ async fn request_failed<C: Client>(
     error: RequestError,
 ) -> Outcome {
     let started = progress.head_sent.get();
-    let phase = if !started && progress.request_done.get() {
-        b'H'
-    } else {
-        b'D'
-    };
+    // The server is connected: what is missing is its response or the rest.
+    let phase = if started { b'D' } else { b'H' };
     let (cause, status) = match error {
         RequestError::Closed => (b'C', 400),
         // C answers an upload that stalls as it does one that is cut off.
@@ -457,9 +471,13 @@ async fn request_failed<C: Client>(
         RequestError::Invalid(status) => (b'P', status),
     };
     stream.end(&[cause, phase]);
+    if started {
+        return Outcome::Close;
+    }
     // A client gone after its whole request is not answered.
     let gone = error == RequestError::Closed && progress.request_done.get();
-    if started || gone {
+    stream.status = status;
+    if gone {
         return Outcome::Close;
     }
     client.close_after();
@@ -490,7 +508,10 @@ async fn send_request(
     let mut message = Message::new(shared.message_capacity());
     let mut out = Vec::new();
     while !client.complete() {
+        let held = log::payload(&message);
         receive(client, &mut message, client_timeout, progress).await?;
+        let got = log::payload(&message).saturating_sub(held);
+        progress.received.set(progress.received.get() + got);
         out.clear();
         let more = client.announced();
         writer
@@ -579,6 +600,7 @@ async fn receive_response<'r>(
     let mut rules = ResponseRules::default();
     loop {
         let used = stream.response.used();
+        let held = log::payload(&stream.response);
         let parsed = parser
             .parse(
                 &mut reader.buffer,
@@ -586,6 +608,7 @@ async fn receive_response<'r>(
                 shared.payload_limit().saturating_sub(used),
             )
             .map_err(|_| ResponseError::Invalid)?;
+        stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
         reader.buffer.drain(..parsed.consumed);
         stream.body_sizes[1] = parser.body_len();
         if closed
@@ -623,6 +646,7 @@ async fn receive_response<'r>(
             head_done = true;
             stream.status = status;
             back.server_response(status, parser.flags(), shared.stopping());
+            stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             stream.captured.headers(
                 &shared.proxies[stream.session.frontend],
@@ -642,6 +666,11 @@ async fn receive_response<'r>(
                 .await
                 .map_err(ResponseError::Rule)?;
             if rules.done {
+                stream.captured.cookie(
+                    &shared.proxies[stream.session.frontend],
+                    Direction::Response,
+                    &stream.response,
+                );
                 if !phases::after_response(stream) {
                     let failed = Intercept::Error(500, *b"PH");
                     return Err(ResponseError::Rule(failed));
@@ -649,6 +678,7 @@ async fn receive_response<'r>(
                 if let Some(line) = stream.response.status_line() {
                     stream.status = line.status;
                 }
+                log::response_read(stream);
             }
         }
         if head_done && rules.done {

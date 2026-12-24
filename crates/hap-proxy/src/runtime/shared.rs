@@ -21,6 +21,7 @@ use tokio::sync::{Notify, watch};
 
 use super::State;
 use crate::balance::Balancer;
+use crate::log::Logs;
 
 /// Where a thread is in C's numbering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,10 +41,13 @@ pub struct ProxyState {
     pub accepted: AtomicU64,
     /// Streams it has taken, as a backend.
     pub streams: AtomicU64,
+    /// Streams assigned to it now (`beconn`).
+    pub current: AtomicU32,
 }
 
 pub struct Shared {
     pub global: Global,
+    pub logs: Logs,
     pub proxies: Vec<Proxy>,
     pub states: Vec<ProxyState>,
     pub state: watch::Sender<State>,

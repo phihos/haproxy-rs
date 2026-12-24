@@ -1,0 +1,385 @@
+//! When and what a stream or a session logs. C: log.c: strm_log, _sess_log,
+//! frontend.c: frontend_accept, http_ana.c: http_wait_for_request,
+//! http_wait_for_response
+
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::{Caps, Mode, Proxy};
+use hap_core::ip::format_ip;
+use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
+use hap_sample::vars::{VarLimits, VarScopes};
+use hap_sample::{Addresses, Context, LocalTime, Names};
+
+use super::{ERR, INFO, Needs};
+use crate::runtime::Shared;
+use crate::session::Session;
+use crate::stream::Stream;
+
+/// The structured data of the messages the proxy writes itself.
+const NO_STRUCTURED_DATA: &[u8] = b"- ";
+
+/// The room of a unique id, with the zero C ends it with (`UNIQUEID_LEN`).
+const UNIQUE_ID_SIZE: usize = 128;
+
+fn compiled(line: &Option<hap_config::proxy::logging::FormatLine>) -> Option<&LogFormat> {
+    line.as_ref()?.compiled.as_deref().filter(|f| !f.is_empty())
+}
+
+/// Says something about a proxy to its `log` lines (`send_log`), unless it is
+/// neither TCP nor HTTP.
+pub(crate) fn proxy_event(shared: &Shared, proxy: &Proxy, level: u8, message: &str) {
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http) {
+        return;
+    }
+    let Some(at) = shared.proxies.iter().position(|p| std::ptr::eq(p, proxy)) else {
+        return;
+    };
+    let line = [message.as_bytes(), b"\n"].concat();
+    say(shared, at, level, &line);
+}
+
+/// A message of the proxy's own, cut to the longest line.
+fn say(shared: &Shared, at: usize, level: u8, message: &[u8]) {
+    let cut = message.len().min(shared.logs.size.saturating_sub(1));
+    shared.logs.send(
+        at,
+        level,
+        shared.proxies[at].logging.tag.as_deref(),
+        &message[..cut],
+        NO_STRUCTURED_DATA,
+        shared.local_time,
+    );
+}
+
+/// A stream is there for a connection: without a `log-format` only that is
+/// said.
+pub(crate) fn accepted(stream: &Stream<'_>) {
+    let shared = &stream.shared;
+    let at = stream.session.frontend;
+    let proxy = &shared.proxies[at];
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http)
+        || !shared.logs.has_targets(at)
+        || compiled(&proxy.logging.format).is_some()
+    {
+        return;
+    }
+    let mode = if proxy.mode == Mode::Http {
+        "HTTP"
+    } else {
+        "TCP"
+    };
+    let name = &proxy.name;
+    let message = match (stream.session.source, stream.session.destination) {
+        (Some(from), to) => {
+            let (to, port) = match to {
+                Some(to) => (format_ip(to.ip()), to.port()),
+                None => ("undetermined address".to_string(), 0),
+            };
+            let from_ip = format_ip(from.ip());
+            let head = format!("Connect from {from_ip}:{} to {to}:{port} (", from.port());
+            [head.as_bytes(), name, b"/", mode.as_bytes(), b")\n"].concat()
+        }
+        (None, _) => {
+            let head = format!("Connect to unix:{} (", stream.session.listener);
+            [head.as_bytes(), name, b"/", mode.as_bytes(), b")\n"].concat()
+        }
+    };
+    say(shared, at, INFO, &message);
+}
+
+/// The request head is accepted: the log of a format which needs nothing
+/// more.
+pub(crate) fn request_read(stream: &mut Stream<'_>) {
+    let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
+    if needs.contains(Needs::REQ) && (needs - Needs::REQ - Needs::INIT).is_empty() {
+        log(stream, "txn_request");
+    }
+}
+
+/// The request has been through its rules and is about to go to a server: its
+/// unique id, which `unique-id-header` puts into it. False if the header does
+/// not fit.
+pub(crate) fn request_processed(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let proxy = &shared.proxies[stream.session.frontend];
+    let Some(id) = unique_id(stream) else {
+        return true;
+    };
+    match &proxy.logging.unique_id_header {
+        Some(name) => stream.request.add_header(name, &id, true).is_ok(),
+        None => true,
+    }
+}
+
+/// The response has been through its rules: the log of a format which does not
+/// wait for the end.
+pub(crate) fn response_read(stream: &mut Stream<'_>) {
+    let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
+    if !needs.contains(Needs::BYTES) {
+        // C has not counted the request's bytes yet.
+        let sent = std::mem::take(&mut stream.record.bytes_in);
+        stream.record.close = stream.record.data;
+        log(stream, "txn_response");
+        stream.record.bytes_in = sent;
+    }
+}
+
+/// The end of the stream.
+pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
+    if stream.record.pending {
+        stream.record.close = stream.elapsed();
+        log(stream, "txn_close");
+    }
+}
+
+/// `strm_log()`
+fn log(stream: &mut Stream<'_>, origin: &'static str) {
+    let shared = stream.shared.clone();
+    let at = stream.session.frontend;
+    let proxy = &shared.proxies[at];
+    let Some(format) = compiled(&proxy.logging.format) else {
+        return;
+    };
+    let cause = stream.termination[0];
+    let failed = !matches!(cause, b'-' | b'L')
+        || (cause == b'-' && stream.record.retries > 0)
+        || stream.status >= 500;
+    let options = proxy.options.on;
+    if !failed && options.contains(Flags::DONTLOG_NORMAL) {
+        return;
+    }
+    if !shared.logs.has_targets(at) {
+        return;
+    }
+    let level = if failed && options.contains(Flags::LOG_SEPARATE_ERRORS) {
+        ERR
+    } else {
+        INFO
+    };
+    stream.record.origin = origin;
+    let size = shared.logs.size;
+    let structured = compiled(&proxy.logging.structured)
+        .map(|f| f.render(stream, size))
+        .unwrap_or_default();
+    let line = format.render(stream, size);
+    shared.logs.proxies[at]
+        .count
+        .fetch_add(1, Ordering::Relaxed);
+    shared.logs.send(
+        at,
+        level,
+        proxy.logging.tag.as_deref(),
+        &line,
+        &structured,
+        shared.local_time,
+    );
+    stream.record.pending = false;
+}
+
+/// Makes the unique id of the stream from `unique-id-format`, if it was not
+/// yet. `None` without the format.
+pub(crate) fn unique_id(stream: &mut Stream<'_>) -> Option<Vec<u8>> {
+    if stream.record.unique_id.is_none() {
+        let shared = stream.shared.clone();
+        let proxy = &shared.proxies[stream.session.frontend];
+        let format = compiled(&proxy.logging.unique_id)?;
+        // A format that names itself gets nothing.
+        stream.record.unique_id = Some(Vec::new());
+        let id = format.render(stream, UNIQUE_ID_SIZE);
+        stream.record.unique_id = Some(id);
+    }
+    stream.record.unique_id.clone()
+}
+
+/// A session which fails before it has a stream (`_sess_log`): the request
+/// could not be read, ending as `termination` says, with `status` answered.
+/// `received` tells whether anything came.
+pub(crate) fn session_error(
+    shared: &Shared,
+    session: &mut Session,
+    status: u16,
+    termination: [u8; 2],
+    received: bool,
+) {
+    let at = session.frontend;
+    let proxy = &shared.proxies[at];
+    if !received && proxy.options.on.contains(Flags::DONTLOGNULL) {
+        return;
+    }
+    if !shared.logs.has_targets(at) || !proxy.caps.contains(Caps::FE) {
+        return;
+    }
+    let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
+        ERR
+    } else {
+        INFO
+    };
+    let format = compiled(&proxy.logging.error).or_else(|| compiled(&proxy.logging.format));
+    let size = shared.logs.size;
+    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let mut context = Failed {
+        number: shared.logs.requests.fetch_add(1, Ordering::Relaxed),
+        shared,
+        session,
+        status,
+        termination,
+        close,
+    };
+    let structured = compiled(&proxy.logging.structured)
+        .map(|f| f.render(&mut context, size))
+        .unwrap_or_default();
+    let line = format
+        .map(|f| f.render(&mut context, size))
+        .unwrap_or_default();
+    shared.logs.proxies[at]
+        .count
+        .fetch_add(1, Ordering::Relaxed);
+    shared.logs.send(
+        at,
+        level,
+        proxy.logging.tag.as_deref(),
+        &line,
+        &structured,
+        shared.local_time,
+    );
+}
+
+/// A session without a stream, as its line sees it.
+struct Failed<'a> {
+    shared: &'a Shared,
+    session: &'a mut Session,
+    number: u32,
+    status: u16,
+    termination: [u8; 2],
+    close: i64,
+}
+
+impl Context for Failed<'_> {
+    fn bufsize(&self) -> usize {
+        self.shared.global.tune.bufsize as usize
+    }
+
+    fn local_time(&self, seconds: i64) -> LocalTime {
+        (self.shared.local_time)(seconds)
+    }
+
+    fn random(&mut self) -> u32 {
+        crate::runtime::random()
+    }
+
+    fn env_var(&self, name: &[u8]) -> Option<&[u8]> {
+        self.shared.env.get(name)
+    }
+
+    fn hostname(&self) -> &[u8] {
+        &self.shared.hostname
+    }
+
+    fn thread(&self) -> (i64, i64) {
+        let thread = self.session.thread;
+        (thread.index as i64, thread.group as i64 + 1)
+    }
+
+    fn uptime(&self) -> i64 {
+        self.shared.started.elapsed().as_secs() as i64
+    }
+
+    fn stopping(&self) -> bool {
+        self.shared.stopping()
+    }
+
+    fn client(&self) -> Addresses {
+        Addresses {
+            source: self.session.source,
+            destination: self.session.destination,
+        }
+    }
+
+    fn names(&self) -> Names<'_> {
+        let proxy = &self.shared.proxies[self.session.frontend];
+        let name = (proxy.name.as_slice(), i64::from(proxy.uuid));
+        Names {
+            frontend: Some(name),
+            backend: Some(name),
+            server: None,
+            listener: Some((b"", self.session.listener)),
+        }
+    }
+
+    fn as_log(&mut self) -> Option<&mut dyn LogContext> {
+        Some(self)
+    }
+
+    fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
+        let mut scopes = VarScopes {
+            proc: &mut self.shared.proc_vars.lock(),
+            sess: Some(&mut self.session.vars),
+            txn: None,
+            reqres: None,
+        };
+        f(&mut scopes, &self.shared.var_limits);
+    }
+}
+
+/// An address of the client's connection; one of a UNIX socket has none.
+pub(crate) fn address(of: Option<SocketAddr>) -> Option<LogAddress> {
+    Some(of.map_or(LogAddress::Unix, LogAddress::Ip))
+}
+
+impl LogContext for Failed<'_> {
+    fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
+        match end {
+            Endpoint::Client => address(self.session.source),
+            Endpoint::Frontend => address(self.session.destination),
+            Endpoint::BackendSource | Endpoint::Server => None,
+        }
+    }
+
+    fn timing(&self) -> Timing {
+        Timing {
+            accept: self.session.accepted,
+            handshake: self.session.handshake,
+            idle: self.session.idle.unwrap_or(0),
+            close: self.close,
+            ..Timing::default()
+        }
+    }
+
+    fn counts(&self) -> Counts {
+        let at = self.session.frontend;
+        Counts {
+            connections: self.shared.connections.load(Ordering::Relaxed).into(),
+            frontend: self.shared.states[at]
+                .connections
+                .load(Ordering::Relaxed)
+                .into(),
+            logs: self.shared.logs.proxies[at].count.load(Ordering::Relaxed),
+            request: self.number,
+            ..Counts::default()
+        }
+    }
+
+    fn status(&self) -> i64 {
+        self.status.into()
+    }
+
+    fn logs_early(&self) -> bool {
+        !self.shared.logs.proxies[self.session.frontend]
+            .needs
+            .contains(Needs::BYTES)
+    }
+
+    fn http_backend(&self) -> bool {
+        self.shared.proxies[self.session.frontend].mode == Mode::Http
+    }
+
+    fn termination(&self) -> [u8; 2] {
+        self.termination
+    }
+
+    fn log_origin(&self) -> &str {
+        "sess_error"
+    }
+}

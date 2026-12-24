@@ -111,6 +111,11 @@ impl Balancer {
         }
     }
 
+    /// How many streams `server` has now.
+    pub fn served(&self, server: usize) -> u32 {
+        self.served[server].load(Ordering::Relaxed)
+    }
+
     /// Counts a stream on `server` until the guard goes.
     pub fn serve(&self, server: usize) -> Served<'_> {
         self.served[server].fetch_add(1, Ordering::Relaxed);

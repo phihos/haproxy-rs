@@ -15,6 +15,7 @@
 //! - [`balance`]: choosing the server.
 //! - [`server`]: connecting, timeouts and retries.
 //! - [`errors`]: the responses the proxy makes itself.
+//! - [`log`]: the `log` lines and the logging of streams.
 //! - [`cli`]: `stats socket`, so far only accepted.
 //!
 //! Parts to come, and where they plug in:
@@ -22,8 +23,6 @@
 //! - `tcp`: `tcp-request` and `tcp-response` rules and `mode tcp`; called
 //!   from the empty phases of `stream::phases`, forwarding with
 //!   `stream::tunnel`.
-//! - `log`: log servers and the logging of streams; a `Stream` is a
-//!   `LogContext` already, and its `termination` is set where streams end.
 //! - `stats`: counters and the statistics page; `runtime::ProxyState` holds
 //!   the counters, the page intercepts in `stream::phases`.
 //! - `check`: health checks; they change what `balance` may choose.
@@ -35,6 +34,7 @@ mod errors;
 mod h1;
 mod http_rules;
 mod listener;
+mod log;
 mod runtime;
 mod server;
 mod session;
@@ -126,6 +126,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             connections: Arc::new(AtomicU32::new(0)),
             accepted: AtomicU64::new(0),
             streams: AtomicU64::new(0),
+            current: AtomicU32::new(0),
         })
         .collect();
     let max_rewrite = global.tune.max_rewrite.max(0) as usize;
@@ -148,6 +149,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .max_accept
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     Shared {
+        logs: log::Logs::new(&global, &proxies),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
         uri_length: global.tune.requri_len.map_or(1024, |n| n.get() as usize) - 1,
@@ -252,11 +254,13 @@ fn soft_stop(shared: &Arc<Shared>, warn: &mut dyn FnMut(String)) {
             .filter(move |(p, _)| !p.disabled && listens(p) == wanted)
     });
     for (proxy, state) in order {
-        warn(format!(
+        let message = format!(
             "Proxy {} stopped (cumulated conns: FE: {}, BE: {}).",
             String::from_utf8_lossy(&proxy.name),
             state.accepted.load(Ordering::Relaxed),
             state.streams.load(Ordering::Relaxed),
-        ));
+        );
+        log::proxy_event(shared, proxy, log::WARNING, &message);
+        warn(message);
     }
 }

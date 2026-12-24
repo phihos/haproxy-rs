@@ -181,7 +181,12 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::TCP_SMART_ACCEPT)
     .union(Flags::TCP_SMART_CONNECT)
     .union(Flags::INDEPENDENT_STREAMS)
-    .union(Flags::HTTP_NO_DELAY);
+    .union(Flags::HTTP_NO_DELAY)
+    // served by the logs
+    .union(Flags::DONTLOGNULL)
+    .union(Flags::DONTLOG_NORMAL)
+    .union(Flags::LOG_SEPARATE_ERRORS)
+    .union(Flags::LOGASAP);
 
 /// `common_options`, the options with code of their own, for suggestions.
 const OTHERS: &[&str] = &[
@@ -635,7 +640,6 @@ fn log_option(line: &mut Line, state: Line2) -> Outcome {
     }
     let origin = format.origin();
     set_log_format(line, format, origin);
-    served_not(line, if http { "httplog" } else { "tcplog" });
     state.outcome()
 }
 

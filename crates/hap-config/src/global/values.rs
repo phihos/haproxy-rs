@@ -7,6 +7,7 @@ use super::settings::{ExternalCheck, ServerVerify, UnreliableRules};
 use super::tune::{time, time_error};
 use super::{KeywordResult, alert, repeated, too_many};
 use crate::parse::{Context, Modifier, Statement};
+use crate::proxy::logging::parse_logger;
 
 /// The switches without argument. Some accept `no` in front.
 pub(super) fn boolean(context: &mut Context, statement: &Statement) -> KeywordResult {
@@ -187,6 +188,16 @@ pub(super) fn node(context: &mut Context, statement: &Statement) -> KeywordResul
     }
     context.global.node = Some(name.to_vec());
     Ok(())
+}
+
+/// `log` and `no log`
+pub(super) fn log(context: &mut Context, statement: &Statement) -> KeywordResult {
+    let words: Vec<&[u8]> = statement.args_from(0).collect();
+    let delete = statement.modifier == Modifier::No;
+    let mut loggers = std::mem::take(&mut context.global.loggers);
+    let parsed = parse_logger(context, &words, &mut loggers, delete, None);
+    context.global.loggers = loggers;
+    parsed.map_err(|error| alert(&[words[0], b" : ", &error]))
 }
 
 pub(super) fn log_send_hostname(context: &mut Context, statement: &Statement) -> KeywordResult {

@@ -1,0 +1,109 @@
+//! Where a `log` line sends to, and the sending: one non-blocking datagram or
+//! write per line. C: log.c: __do_send_log
+
+use std::cell::RefCell;
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::{SocketAddr as UnixAddr, UnixDatagram};
+
+use hap_config::proxy::logging::LogTarget;
+use hap_core::addr::Address;
+
+/// Where lines go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Destination {
+    Udp(SocketAddr),
+    Unix(Vec<u8>),
+    /// A name in the abstract namespace, padded to the full length for `abns@`.
+    Abstract(Vec<u8>),
+    Fd(i32),
+    /// Rings and log backends, with which nothing starts.
+    None,
+}
+
+/// The length of `sun_path`.
+const UNIX_PATH: usize = 108;
+
+impl Destination {
+    pub fn new(target: &LogTarget) -> Destination {
+        let LogTarget::Address(parsed) = target else {
+            return Destination::None;
+        };
+        let port = parsed.port as u16;
+        match &parsed.address {
+            Address::V4(ip) => Destination::Udp((*ip, port).into()),
+            Address::V6(ip) => Destination::Udp((*ip, port).into()),
+            Address::Unix(path) => Destination::Unix(path.clone()),
+            Address::Abns(name) => {
+                let mut name = name.clone();
+                name.resize(UNIX_PATH - 1, 0);
+                Destination::Abstract(name)
+            }
+            Address::Abnsz(name) => Destination::Abstract(name.clone()),
+            Address::Fd(fd) => Destination::Fd(*fd),
+            Address::Sockpair(_) | Address::Unresolved(_) | Address::Rhttp => Destination::None,
+        }
+    }
+}
+
+/// The sockets a thread sends its datagrams with.
+#[derive(Default)]
+struct Sockets {
+    v4: Option<UdpSocket>,
+    v6: Option<UdpSocket>,
+    unix: Option<UnixDatagram>,
+}
+
+thread_local! {
+    static SOCKETS: RefCell<Sockets> = RefCell::default();
+}
+
+fn udp(slot: &mut Option<UdpSocket>, any: SocketAddr) -> io::Result<&UdpSocket> {
+    let socket = match slot.take() {
+        Some(socket) => socket,
+        None => {
+            let socket = UdpSocket::bind(any)?;
+            socket.set_nonblocking(true)?;
+            socket
+        }
+    };
+    Ok(slot.insert(socket))
+}
+
+fn unix(slot: &mut Option<UnixDatagram>) -> io::Result<&UnixDatagram> {
+    let socket = match slot.take() {
+        Some(socket) => socket,
+        None => {
+            let socket = UnixDatagram::unbound()?;
+            socket.set_nonblocking(true)?;
+            socket
+        }
+    };
+    Ok(slot.insert(socket))
+}
+
+/// Sends one line. An error of kind `WouldBlock` is a line that was dropped.
+pub(super) fn send(destination: &Destination, line: &[u8]) -> io::Result<()> {
+    SOCKETS.with_borrow_mut(|sockets| match destination {
+        Destination::Udp(to) if to.is_ipv4() => {
+            let any = (Ipv4Addr::UNSPECIFIED, 0).into();
+            udp(&mut sockets.v4, any)?.send_to(line, to).map(drop)
+        }
+        Destination::Udp(to) => {
+            let any = (Ipv6Addr::UNSPECIFIED, 0).into();
+            udp(&mut sockets.v6, any)?.send_to(line, to).map(drop)
+        }
+        Destination::Unix(path) => {
+            let path = std::ffi::OsStr::from_bytes(path);
+            unix(&mut sockets.unix)?.send_to(line, path).map(drop)
+        }
+        Destination::Abstract(name) => {
+            let to = UnixAddr::from_abstract_name(name)?;
+            unix(&mut sockets.unix)?.send_to_addr(line, &to).map(drop)
+        }
+        Destination::Fd(fd) => hap_net::write_line(*fd, line),
+        Destination::None => Ok(()),
+    })
+}

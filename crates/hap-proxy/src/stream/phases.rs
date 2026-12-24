@@ -5,7 +5,6 @@
 //! http_eval_after_res_rules; stream.c: process_switching_rules
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
@@ -22,6 +21,7 @@ use super::{Outcome, Stream};
 use crate::http_rules::{self, Phase, Position, Verdict, Wait};
 use crate::runtime::Shared;
 use crate::server::millis;
+use crate::log;
 
 /// How processing ends other than by forwarding. The two bytes are the
 /// termination state.
@@ -71,23 +71,26 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     stream
         .captured
         .headers(frontend, Direction::Request, &stream.request);
+    log::request_read(stream);
     // wait for the body: `option http-buffer-request`
     if let Err(intercept) = http_process(stream, client, frontend).await {
         return answer(stream, client, intercept).await;
     }
     switching(stream, frontend);
     let backend = &shared.proxies[stream.backend];
-    shared.states[stream.backend]
-        .streams
-        .fetch_add(1, Ordering::Relaxed);
+    stream.assign_backend();
     // filters start (BE), tcp-request content (BE): filters, tcp-rules
     if stream.backend != stream.session.frontend
         && let Err(intercept) = http_process(stream, client, backend).await
     {
         return answer(stream, client, intercept).await;
     }
-    // `use-server`, inner processing (cookies, forwardfor), RDP cookie,
-    // stickiness, filter headers: their items
+    client_cookie(stream);
+    if !log::request_processed(stream) {
+        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+    }
+    // tarpit, `use-server`, inner processing (cookies, forwardfor), RDP
+    // cookie, stickiness, filter headers: their items
     transfer::run(stream, client).await
 }
 
@@ -209,6 +212,10 @@ async fn http_process<'a, C: Client>(
         match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
             Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
             verdict => match intercept(verdict, Phase::Request) {
+                Some(end @ (Intercept::Tarpit(_) | Intercept::Reply(_, [b'P', _]))) => {
+                    client_cookie(stream);
+                    return Err(end);
+                }
                 Some(end) => return Err(end),
                 None => break,
             },
@@ -232,6 +239,15 @@ async fn http_process<'a, C: Client>(
         }
     }
     Ok(())
+}
+
+/// `capture cookie` takes it of requests that go on, are denied or are held
+/// by a tarpit, not of those the proxy answers otherwise.
+fn client_cookie(stream: &mut Stream<'_>) {
+    let frontend = &stream.shared.proxies[stream.session.frontend];
+    stream
+        .captured
+        .cookie(frontend, Direction::Request, &stream.request);
 }
 
 /// Whether `wait-for-body` has seen enough of `message`.
