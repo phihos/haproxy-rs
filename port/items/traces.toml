@@ -1,0 +1,11 @@
+title = "Traces"
+status = "ready"
+priority = 13
+depends_on = ["log-runtime", "h2-frontend"]
+touches = ["crates/hap-proxy/src/trace/"]
+subsystems = []
+upstream = ["src/trace.c, src/sink.c, the trace sources of the muxes, streams and checks"]
+vtc = []
+details = """
+The section `traces`, -dt, the trace commands of the runtime API: sources, events, levels, sinks, lockon, start and stop conditions. Decide with C which texts a user can rely on. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

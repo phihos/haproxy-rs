@@ -11,4 +11,6 @@ The entries on TLS details in docs/DEVIATIONS.md, one by one, each removed or ex
 signed certificate timestamps (.sctl), tune.ssl.maxrecord which C lifts while streaming, the alert for a missing client certificate in TLS 1.2, the choice of a key share among several groups of a tuple.
 Not tested so far: OCSP stapling, throttling by maxsslrate, maxsslconn at its limit, ssl-security-level other than the default. A setting that does nothing must not be silent: decide with the C code whether a user would notice.
 Speed: a handshake costs 1.26 times C's CPU, bulk transfer 1.4 times; look for what is cheap to win.
+`@SECLEVEL=n` in the ciphers of a bind line does not change the level client certificates are held to. In TLS to servers: a name that is no DNS name is verified but not sent as SNI, a trailing dot is dropped, allow-0rtt never
+sends early data, WebSocket requests do not narrow ALPN, one session per server is shared by all threads, and each new SNI builds a configuration (measure memory with changing names).
 """

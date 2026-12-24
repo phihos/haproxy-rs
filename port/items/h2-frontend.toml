@@ -18,4 +18,5 @@ Memory per connection must stay bounded whatever the peer sends: buffers of a st
 Proof: the tests; a scripted client that sends the same frames, also invalid ones and in odd states, to both proxies and compares the frames that come back (one process, two threads at most).
 Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
 tls-frontend drops h2 from the ALPN offer in mode http and refuses `alpn h2` alone: remove both in alpn() in crates/hap-proxy/src/tls/build.rs.
+reg-tests/ssl/ssl_alpn.vtc needs h2 on bind lines, use-server and ssl_fc_alpn: take it into `vtc` when persistence and samples-tls are there.
 """

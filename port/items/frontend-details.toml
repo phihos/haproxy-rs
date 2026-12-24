@@ -1,0 +1,12 @@
+title = "Frontends: monitor-uri, shards, thread placement"
+status = "ready"
+priority = 9
+depends_on = ["h1-connections", "process-signals"]
+touches = ["crates/hap-proxy/src/listener/shards.rs", "crates/hap-proxy/src/stream/monitor.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_process_req_common() on monitors", "src/listener.c, src/protocol.c: shards, thread sets", "src/cpu_topo.c, src/thread.c"]
+vtc = []
+details = """
+monitor-uri and monitor fail (health checks of load balancers in front of us use it), `bind ... shards` and `thread`, tcp-ut, defer-accept, tfo and mptcp on bind lines, how connections spread over threads compared with C (ours gives most
+sequential clients to one thread), cpu-map, cpu-policy, numa settings and ulimits that have no effect today. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

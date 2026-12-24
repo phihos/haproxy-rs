@@ -54,3 +54,6 @@ on another item's branch blocks that item's merge.
 
 When an item only reads the configuration of something, plan the item that does it at the same time: health checks, stick tables, the cache, peers and
 resolvers had one half of their items for days. Implementers cannot change `vtc`, so it is set before the start.
+
+Every few merges ask which settings refuse a start and are in no open item: `not_served` in `crates/hap-config/src`, tried by starting one small configuration
+for each. Cookies, `use-server`, `monitor-uri` and logging to rings were missing from the plan until somebody looked.

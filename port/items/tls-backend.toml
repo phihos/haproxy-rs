@@ -5,7 +5,7 @@ depends_on = ["tls-frontend", "server-connections"]
 touches = ["crates/hap-tls/src/client/", "crates/hap-proxy/src/server/tls.rs"]
 subsystems = []
 upstream = ["src/ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_srv_verifycbk(), ssl_sock_srv_hostcheck()"]
-vtc = ["reg-tests/ssl/verifyhost_san.vtc", "reg-tests/ssl/ssl_simple_crt-list.vtc", "reg-tests/ssl/ssl_alpn.vtc"]
+vtc = ["reg-tests/ssl/verifyhost_san.vtc", "reg-tests/ssl/ssl_simple_crt-list.vtc", "reg-tests/ssl/wrong_ctx_storage.vtc", "reg-tests/ssl/ssl_crt-list_curves.vtc"]
 details = """
 `server ... ssl`: verify none and required, verifyhost and SNI (sni, sni-auto) with C's host name rules, client certificates, ALPN and the choice of the protocol, session reuse, 0-RTT as far as rustls allows.
 server/idle.rs shares idle connections by a Key of address, port and pool-conn-name: SNI, client certificate and ALPN belong into it as in be_calculate_conn_hash(), or requests cross over.

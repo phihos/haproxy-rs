@@ -1,0 +1,12 @@
+title = "Logging to rings, backends and stream servers; mode log; log-forward"
+status = "ready"
+priority = 8
+depends_on = ["config-log-sections", "logging-core", "server-connections"]
+touches = ["crates/hap-proxy/src/log/targets/", "crates/hap-proxy/src/ring/"]
+subsystems = []
+upstream = ["src/log.c: process_send_log(), log backends, profiles, log-forward", "src/ring.c, src/sink.c"]
+vtc = []
+details = """
+log ring@, log backend@ with `mode log` and log-hash, stream servers, log profiles, log-steps, do-log, log-forward over UDP and TCP, `ring` sections with their servers, show events. No line is lost or mixed under load beyond what C
+loses, and a slow or missing log server never holds up traffic. 20 tests use rings or log sections. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""

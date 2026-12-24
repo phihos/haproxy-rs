@@ -1,0 +1,11 @@
+title = "Reverse HTTP"
+status = "ready"
+priority = 15
+depends_on = ["h2-backend", "actions-rest"]
+touches = ["crates/hap-proxy/src/rhttp/"]
+subsystems = []
+upstream = ["src/proto_rhttp.c", "src/tcp_act.c: attach-srv"]
+vtc = []
+details = """
+bind rhttp@, server rhttp@, tcp-request session attach-srv, preconnect and its limits. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+"""
