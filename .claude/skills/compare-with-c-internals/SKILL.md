@@ -1,0 +1,41 @@
+---
+name: compare-with-c-internals
+description: Call C functions of the reference directly from a throwaway harness and diff their results with the Rust code over hundreds of thousands of random inputs. Use for parsers, encoders, hashes and other code whose internal results (error position, parser state, flags, exact bytes) the running reference does not show or shows too slowly.
+---
+# Compare with the C functions themselves
+
+The reference proxy shows a status code. The function shows everything, at about 5000 cases a second. The HTTP/1 parser
+reached byte-exact agreement this way; hand-written cases had missed most differences.
+
+1. Write `/tmp/<item>/harness.c` (never in the repository: no C there). It includes the `haproxy/*.h` headers, reads one
+   case per line from stdin and prints a text dump, then a line with `.`:
+
+   ```c
+   int main(int argc, char **argv)
+   {
+   	RUN_INITCALLS(STG_PREPARE); RUN_INITCALLS(STG_LOCK); RUN_INITCALLS(STG_REGISTER);
+   	RUN_INITCALLS(STG_ALLOC); RUN_INITCALLS(STG_POOL);
+   	init_trash_buffers(1);
+   	global.tune.bufsize = 16384; global.tune.maxrewrite = 1024; global.tune.max_http_hdr = 101;
+   	/* per case: set globals, build struct buffer with b_make(), call, dump, fflush */
+   }
+   ```
+
+2. `sh .claude/skills/compare-with-c-internals/scripts/link-harness.sh /tmp/<item>/harness.c /tmp/<item>/harness`
+   links it with every object of the reference (compiler notes about `-Wno-*` are harmless).
+3. Print the same dump from Rust: put the dump function in the crate's `tests/support/mod.rs`, and in `/tmp/<item>/` a
+   small cargo project (`[workspace]` in its Cargo.toml) that includes it with `#[path]`.
+4. A Python driver mutates seed inputs (insert syntax characters, delete, duplicate, truncate), varies options, sizes and
+   split points, sends batches of 500 to both and prints one smallest case per kind of difference.
+5. Record a few hundred C dumps as test data, so `cargo test` holds the result without C. See
+   `crates/hap-http/tests/data/record.py`, which also records the proxy's answers.
+
+## Traps
+
+- A static C function (much of `mux_*.c`) cannot be called; copy it into the harness, and check that part against the
+  proxy too.
+- A harness that sets state the real caller does not (flags of the other direction, a fresh struct each call) invents
+  differences. Copy the caller's loop.
+- Functions that take `struct buffer` treat a full buffer specially; vary the buffer size, not only the input.
+- `http-hardening` rules are in the thread-local `http_hdng_chk.rules`; violations in `global.acc_h*_vio` plus
+  `err_pos = -1`.

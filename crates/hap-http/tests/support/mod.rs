@@ -40,12 +40,7 @@ impl Case {
             "-" => Vec::new(),
             s => s.split(',').filter_map(|n| n.parse().ok()).collect(),
         };
-        let input = match next()? {
-            "-" => Vec::new(),
-            s => (0..s.len() / 2)
-                .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
-                .collect::<Option<_>>()?,
-        };
+        let input = unpack(next()?)?;
         Some(Case {
             response,
             lenient,
@@ -83,6 +78,25 @@ impl Case {
             Parser::request(options)
         }
     }
+}
+
+/// Reads hex, `+`-joined, with runs written as `xx*count`; `-` is nothing.
+pub fn unpack(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    if text == "-" {
+        return Some(out);
+    }
+    for part in text.split('+') {
+        if let Some((byte, count)) = part.split_once('*') {
+            let byte = u8::from_str_radix(byte, 16).ok()?;
+            out.resize(out.len() + count.parse::<usize>().ok()?, byte);
+        } else {
+            for i in 0..part.len() / 2 {
+                out.push(u8::from_str_radix(part.get(2 * i..2 * i + 2)?, 16).ok()?);
+            }
+        }
+    }
+    Some(out)
 }
 
 fn hex(out: &mut String, bytes: &[u8]) {
@@ -156,7 +170,10 @@ pub fn run(case: &Case, split: Option<&[usize]>) -> String {
     let mut cuts = splits.iter().copied();
     let mut error = None;
     loop {
-        let next = cuts.next().unwrap_or(case.input.len()).min(case.input.len());
+        let next = cuts
+            .next()
+            .unwrap_or(case.input.len())
+            .min(case.input.len());
         let last = next == case.input.len();
         loop {
             let add = next

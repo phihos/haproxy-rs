@@ -1,0 +1,1252 @@
+host-abs-0 Q trusted 200 47455420687474703a2f2f746f746f3a706f756540686f73746e616d652f633120485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-0 Q lenient same
+host-abs-0 Q basic-web same
+host-abs-0 Q all-reject same
+host-abs-1 Q trusted 200 47455420687474703a2f2f686f73746e616d653a383038302f633220485454502f312e310d0a686f73743a20686f73746e616d653a383038300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-1 Q lenient same
+host-abs-1 Q basic-web same
+host-abs-1 Q all-reject same
+host-abs-2 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f633320485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-2 Q lenient same
+host-abs-2 Q basic-web same
+host-abs-2 Q all-reject same
+host-abs-3 Q trusted 200 4745542068747470733a2f2f686f73746e616d653a38302f633420485454502f312e310d0a686f73743a20686f73746e616d653a38300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-3 Q lenient same
+host-abs-3 Q basic-web same
+host-abs-3 Q all-reject same
+host-abs-4 Q trusted 200 47455420687474703a2f2f686f73746e616d652f63323020485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-4 Q lenient same
+host-abs-4 Q basic-web same
+host-abs-4 Q all-reject same
+host-abs-5 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f63323120485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-5 Q lenient same
+host-abs-5 Q basic-web same
+host-abs-5 Q all-reject same
+host-abs-6 Q trusted 200 47455420687474703a2f2f686f73746e616d652f63323220485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-6 Q lenient same
+host-abs-6 Q basic-web same
+host-abs-6 Q all-reject same
+host-abs-7 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f63323320485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-7 Q lenient same
+host-abs-7 Q basic-web same
+host-abs-7 Q all-reject same
+host-abs-8 Q trusted 200 47455420687474703a2f2f686f73746e616d652f63323420485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-8 Q lenient same
+host-abs-8 Q basic-web same
+host-abs-8 Q all-reject same
+host-abs-9 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f63323520485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-9 Q lenient same
+host-abs-9 Q basic-web same
+host-abs-9 Q all-reject same
+host-abs-10 Q trusted 200 47455420687474703a2f2f686f73746e616d652f63323620485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-10 Q lenient same
+host-abs-10 Q basic-web same
+host-abs-10 Q all-reject same
+host-abs-11 Q trusted 200 47455420687474703a2f2f686f73746e616d652f63323820485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-11 Q lenient same
+host-abs-11 Q basic-web same
+host-abs-11 Q all-reject same
+host-abs-12 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f63333120485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-12 Q lenient same
+host-abs-12 Q basic-web same
+host-abs-12 Q all-reject same
+host-abs-13 Q trusted 200 47455420687474703a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-13 Q lenient same
+host-abs-13 Q basic-web same
+host-abs-13 Q all-reject same
+host-abs-14 Q trusted 200 47455420687474703a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-14 Q lenient same
+host-abs-14 Q basic-web same
+host-abs-14 Q all-reject same
+host-abs-15 Q trusted 200 4745542068747470733a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-15 Q lenient same
+host-abs-15 Q basic-web same
+host-abs-15 Q all-reject same
+host-abs-16 Q trusted 200 4745542068747470733a2f2f686f73746e616d653a3434342f20485454502f312e310d0a686f73743a20686f73746e616d653a3434340d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-16 Q lenient same
+host-abs-16 Q basic-web same
+host-abs-16 Q all-reject same
+host-abs-17 Q trusted 200 47455420687474703a2f2f686f73746e616d653f613d6220485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-17 Q lenient same
+host-abs-17 Q basic-web same
+host-abs-17 Q all-reject same
+host-abs-18 Q trusted 200 47455420687474703a2f2f686f73746e616d653f633d6420485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-18 Q lenient same
+host-abs-18 Q basic-web same
+host-abs-18 Q all-reject same
+host-abs-19 Q trusted 400 -
+host-abs-19 Q lenient 200 47455420687474703a2f2f686f73746e616d65312f20485454502f312e310d0a686f73743a20686f73746e616d65320d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-19 Q basic-web same
+host-abs-19 Q all-reject same
+host-abs-20 Q trusted 400 -
+host-abs-20 Q lenient 200 47455420687474703a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-20 Q basic-web same
+host-abs-20 Q all-reject same
+host-abs-21 Q trusted 400 -
+host-abs-21 Q lenient 200 47455420687474703a2f2f686f73746e616d653a383038302f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-21 Q basic-web same
+host-abs-21 Q all-reject same
+host-abs-22 Q trusted 400 -
+host-abs-22 Q lenient 200 47455420687474703a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d653a38310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-22 Q basic-web same
+host-abs-22 Q all-reject same
+host-abs-23 Q trusted 400 -
+host-abs-23 Q lenient 200 47455420687474703a2f2f2f20485454502f312e310d0a686f73743a200d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-23 Q basic-web same
+host-abs-23 Q all-reject same
+host-abs-24 Q trusted 400 -
+host-abs-24 Q lenient 200 4745542068747470733a2f2f2f20485454502f312e310d0a686f73743a200d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-24 Q basic-web same
+host-abs-24 Q all-reject same
+host-abs-25 Q trusted 200 47455420485454503a2f2f486f73744e616d652f7820485454502f312e310d0a686f73743a20486f73744e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-25 Q lenient same
+host-abs-25 Q basic-web same
+host-abs-25 Q all-reject same
+host-abs-26 Q trusted 200 474554206674703a2f2f686f73746e616d653a38302f7820485454502f312e310d0a686f73743a20686f73746e616d653a38300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-26 Q lenient same
+host-abs-26 Q basic-web same
+host-abs-26 Q all-reject same
+host-abs-27 Q trusted 200 4745542075726e3a2f2f686f73746e616d652f20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-abs-27 Q lenient same
+host-abs-27 Q basic-web same
+host-abs-27 Q all-reject same
+host-connect-0 Q trusted 200 434f4e4e45435420686f73746e616d653a383020485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-0 Q lenient same
+host-connect-0 Q basic-web 405 -
+host-connect-0 Q all-reject 405 -
+host-connect-1 Q trusted 200 434f4e4e45435420686f73746e616d653a383020485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-1 Q lenient same
+host-connect-1 Q basic-web 405 -
+host-connect-1 Q all-reject 405 -
+host-connect-2 Q trusted 200 434f4e4e45435420686f73746e616d653a383020485454502f312e310d0a686f73743a20686f73746e616d653a0d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-2 Q lenient same
+host-connect-2 Q basic-web 405 -
+host-connect-2 Q all-reject 405 -
+host-connect-3 Q trusted 200 434f4e4e45435420686f73746e616d653a34343320485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-3 Q lenient same
+host-connect-3 Q basic-web 405 -
+host-connect-3 Q all-reject 405 -
+host-connect-4 Q trusted 200 434f4e4e45435420686f73746e616d653a34343320485454502f312e310d0a686f73743a20686f73746e616d653a0d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-4 Q lenient same
+host-connect-4 Q basic-web 405 -
+host-connect-4 Q all-reject 405 -
+host-connect-5 Q trusted 200 434f4e4e45435420686f73746e616d653a3834343320485454502f312e310d0a686f73743a20686f73746e616d653a383434330d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-5 Q lenient same
+host-connect-5 Q basic-web 405 -
+host-connect-5 Q all-reject 405 -
+host-connect-6 Q trusted 400 -
+host-connect-6 Q lenient 200 434f4e4e45435420686f73746e616d6520485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-6 Q basic-web same
+host-connect-6 Q all-reject same
+host-connect-7 Q trusted 400 -
+host-connect-7 Q lenient 200 434f4e4e45435420686f73746e616d653a20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-7 Q basic-web same
+host-connect-7 Q all-reject same
+host-connect-8 Q trusted 400 -
+host-connect-8 Q lenient 200 434f4e4e45435420686f73746e616d65313a383020485454502f312e310d0a686f73743a20686f73746e616d65323a38300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-8 Q basic-web same
+host-connect-8 Q all-reject same
+host-connect-9 Q trusted 400 -
+host-connect-9 Q lenient 200 434f4e4e45435420686f73746e616d653a383020485454502f312e310d0a686f73743a20686f73746e616d653a3434330d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-9 Q basic-web same
+host-connect-9 Q all-reject same
+host-connect-10 Q trusted 400 -
+host-connect-10 Q lenient 200 434f4e4e45435420686f73746e616d653a3830383020485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-10 Q basic-web same
+host-connect-10 Q all-reject same
+host-connect-11 Q trusted 400 -
+host-connect-11 Q lenient same
+host-connect-11 Q basic-web same
+host-connect-11 Q all-reject same
+host-connect-12 Q trusted 400 -
+host-connect-12 Q lenient 200 434f4e4e454354207573657240686f73746e616d653a383020485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-12 Q basic-web same
+host-connect-12 Q all-reject same
+host-connect-13 Q trusted 400 -
+host-connect-13 Q lenient 200 434f4e4e45435420686f73746e616d653a38302f7061746820485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-13 Q basic-web same
+host-connect-13 Q all-reject same
+host-connect-14 Q trusted 400 -
+host-connect-14 Q lenient 200 434f4e4e45435420686f73746e616d653a38303f7120485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-14 Q basic-web same
+host-connect-14 Q all-reject same
+host-connect-15 Q trusted 400 -
+host-connect-15 Q lenient same
+host-connect-15 Q basic-web same
+host-connect-15 Q all-reject same
+host-connect-16 Q trusted 200 434f4e4e454354205b3a3a315d3a34343320485454502f312e310d0a686f73743a205b3a3a315d0d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-16 Q lenient same
+host-connect-16 Q basic-web 405 -
+host-connect-16 Q all-reject 405 -
+host-connect-17 Q trusted 400 -
+host-connect-17 Q lenient 200 434f4e4e454354203a383020485454502f312e310d0a686f73743a203a38300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-connect-17 Q basic-web same
+host-connect-17 Q all-reject same
+connect-no-host Q trusted 200 434f4e4e45435420686f73746e616d653a3830383020485454502f312e310d0a686f73743a20686f73746e616d653a383038300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+connect-no-host Q lenient same
+connect-no-host Q basic-web 405 -
+connect-no-host Q all-reject 405 -
+connect-no-host-default Q trusted 200 434f4e4e45435420686f73746e616d653a34343320485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+connect-no-host-default Q lenient same
+connect-no-host-default Q basic-web 405 -
+connect-no-host-default Q all-reject 405 -
+connect-10 Q trusted 200 434f4e4e45435420613a3120485454502f312e300d0a686f73743a20613a310d0a0d0a
+connect-10 Q lenient same
+connect-10 Q basic-web 405 -
+connect-10 Q all-reject 405 -
+abs-no-host Q trusted 200 47455420687474703a2f2f686f73746e616d652f6e20485454502f312e310d0a686f73743a20686f73746e616d650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+abs-no-host Q lenient same
+abs-no-host Q basic-web same
+abs-no-host Q all-reject same
+abs-no-host-userinfo Q trusted 200 47455420687474703a2f2f753a7040686f73746e616d653a38312f6e20485454502f312e310d0a686f73743a20686f73746e616d653a38310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+abs-no-host-userinfo Q lenient same
+abs-no-host-userinfo Q basic-web same
+abs-no-host-userinfo Q all-reject same
+abs-no-host-empty Q trusted 400 -
+abs-no-host-empty Q lenient 200 47455420687474703a2f2f2f6e20485454502f312e310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+abs-no-host-empty Q basic-web same
+abs-no-host-empty Q all-reject same
+abs-empty-authority-other-scheme Q trusted 200 4745542066696c653a2f2f2f65746320485454502f312e310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+abs-empty-authority-other-scheme Q lenient same
+abs-empty-authority-other-scheme Q basic-web same
+abs-empty-authority-other-scheme Q all-reject same
+host-twice-same Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-twice-same Q lenient same
+host-twice-same Q basic-web same
+host-twice-same Q all-reject 400 -
+host-twice-different Q trusted 400 -
+host-twice-different Q lenient same
+host-twice-different Q basic-web same
+host-twice-different Q all-reject same
+host-twice-port Q trusted 400 -
+host-twice-port Q lenient same
+host-twice-port Q basic-web same
+host-twice-port Q all-reject same
+host-empty Q trusted 200 474554202f20485454502f312e310d0a686f73743a200d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-empty Q lenient same
+host-empty Q basic-web same
+host-empty Q all-reject same
+host-chars-0 Q trusted 400 -
+host-chars-0 Q lenient same
+host-chars-0 Q basic-web same
+host-chars-0 Q all-reject same
+host-chars-1 Q trusted 400 -
+host-chars-1 Q lenient same
+host-chars-1 Q basic-web same
+host-chars-1 Q all-reject same
+host-chars-2 Q trusted 400 -
+host-chars-2 Q lenient same
+host-chars-2 Q basic-web same
+host-chars-2 Q all-reject same
+host-chars-3 Q trusted 400 -
+host-chars-3 Q lenient same
+host-chars-3 Q basic-web same
+host-chars-3 Q all-reject same
+host-chars-4 Q trusted 400 -
+host-chars-4 Q lenient same
+host-chars-4 Q basic-web same
+host-chars-4 Q all-reject same
+host-chars-5 Q trusted 400 -
+host-chars-5 Q lenient same
+host-chars-5 Q basic-web same
+host-chars-5 Q all-reject same
+host-chars-6 Q trusted 400 -
+host-chars-6 Q lenient same
+host-chars-6 Q basic-web same
+host-chars-6 Q all-reject same
+host-chars-7 Q trusted 400 -
+host-chars-7 Q lenient same
+host-chars-7 Q basic-web same
+host-chars-7 Q all-reject same
+host-chars-8 Q trusted 400 -
+host-chars-8 Q lenient same
+host-chars-8 Q basic-web same
+host-chars-8 Q all-reject same
+host-chars-9 Q trusted 400 -
+host-chars-9 Q lenient same
+host-chars-9 Q basic-web same
+host-chars-9 Q all-reject same
+host-chars-10 Q trusted 400 -
+host-chars-10 Q lenient same
+host-chars-10 Q basic-web same
+host-chars-10 Q all-reject same
+host-chars-11 Q trusted 400 -
+host-chars-11 Q lenient same
+host-chars-11 Q basic-web same
+host-chars-11 Q all-reject same
+host-chars-12 Q trusted 200 474554202f20485454502f312e310d0a686f73743a205b3a3a315d3a38300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-chars-12 Q lenient same
+host-chars-12 Q basic-web same
+host-chars-12 Q all-reject same
+host-chars-13 Q trusted 200 474554202f20485454502f312e310d0a686f73743a20615f620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+host-chars-13 Q lenient same
+host-chars-13 Q basic-web same
+host-chars-13 Q all-reject same
+line-0 Q trusted 200 4f5054494f4e53202a20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-0 Q lenient same
+line-0 Q basic-web same
+line-0 Q all-reject same
+line-1 Q trusted 400 -
+line-1 Q lenient same
+line-1 Q basic-web same
+line-1 Q all-reject same
+line-2 Q trusted 400 -
+line-2 Q lenient same
+line-2 Q basic-web same
+line-2 Q all-reject same
+line-3 Q trusted 400 -
+line-3 Q lenient same
+line-3 Q basic-web 405 -
+line-3 Q all-reject 405 -
+line-4 Q trusted 200 464f4f202a20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-4 Q lenient same
+line-4 Q basic-web 405 -
+line-4 Q all-reject 405 -
+line-5 Q trusted 400 -
+line-5 Q lenient same
+line-5 Q basic-web same
+line-5 Q all-reject same
+line-6 Q trusted 400 -
+line-6 Q lenient same
+line-6 Q basic-web same
+line-6 Q all-reject same
+line-7 Q trusted 400 -
+line-7 Q lenient 200 474554202f236672616720485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-7 Q basic-web same
+line-7 Q all-reject same
+line-8 Q trusted 400 -
+line-8 Q lenient 200 474554202f61806220485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-8 Q basic-web same
+line-8 Q all-reject same
+line-9 Q trusted 400 -
+line-9 Q lenient same
+line-9 Q basic-web same
+line-9 Q all-reject same
+line-10 Q trusted 400 -
+line-10 Q lenient same
+line-10 Q basic-web same
+line-10 Q all-reject same
+line-11 Q trusted 400 -
+line-11 Q lenient 200 47455420687474703a2f2f61802f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-11 Q basic-web same
+line-11 Q all-reject same
+line-12 Q trusted 400 -
+line-12 Q lenient 200 47455420687474703a2f2f5b615d2f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-12 Q basic-web same
+line-12 Q all-reject same
+line-13 Q trusted 400 -
+line-13 Q lenient 200 47455420687474703a2f2f612c622f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-13 Q basic-web same
+line-13 Q all-reject same
+line-14 Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-14 Q lenient same
+line-14 Q basic-web same
+line-14 Q all-reject same
+line-15 Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-15 Q lenient same
+line-15 Q basic-web same
+line-15 Q all-reject same
+line-16 Q trusted 200 474554202f20485454502f312e300d0a686f73743a20610d0a0d0a
+line-16 Q lenient same
+line-16 Q basic-web same
+line-16 Q all-reject same
+line-17 Q trusted 400 -
+line-17 Q lenient 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-17 Q basic-web same
+line-17 Q all-reject same
+line-18 Q trusted 400 -
+line-18 Q lenient 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-18 Q basic-web same
+line-18 Q all-reject same
+line-19 Q trusted 400 -
+line-19 Q lenient 200 474554202f20485454502f302e390d0a686f73743a20610d0a0d0a
+line-19 Q basic-web same
+line-19 Q all-reject same
+line-20 Q trusted 400 -
+line-20 Q lenient same
+line-20 Q basic-web same
+line-20 Q all-reject same
+line-21 Q trusted 400 -
+line-21 Q lenient 200 474554202f20485454502f31310d0a686f73743a20610d0a0d0a
+line-21 Q basic-web same
+line-21 Q all-reject same
+line-22 Q trusted 400 -
+line-22 Q lenient same
+line-22 Q basic-web same
+line-22 Q all-reject same
+line-23 Q trusted 400 -
+line-23 Q lenient same
+line-23 Q basic-web same
+line-23 Q all-reject same
+line-24 Q trusted 400 -
+line-24 Q lenient 200 474554202f20525453502f312e300d0a686f73743a20610d0a0d0a
+line-24 Q basic-web same
+line-24 Q all-reject same
+line-25 Q trusted 400 -
+line-25 Q lenient 200 474554202f20485454502f312e300d0a0d0a
+line-25 Q basic-web same
+line-25 Q all-reject same
+line-26 Q trusted 400 -
+line-26 Q lenient 200 474554202f20485454502f312e300d0a0d0a
+line-26 Q basic-web same
+line-26 Q all-reject same
+line-27 Q trusted 400 -
+line-27 Q lenient same
+line-27 Q basic-web same
+line-27 Q all-reject same
+line-28 Q trusted 400 -
+line-28 Q lenient same
+line-28 Q basic-web same
+line-28 Q all-reject same
+line-29 Q trusted 200 676574202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-29 Q lenient same
+line-29 Q basic-web 400 -
+line-29 Q all-reject 400 -
+line-30 Q trusted 200 476574202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-30 Q lenient same
+line-30 Q basic-web 400 -
+line-30 Q all-reject 400 -
+line-31 Q trusted 400 -
+line-31 Q lenient same
+line-31 Q basic-web same
+line-31 Q all-reject same
+line-32 Q trusted 400 -
+line-32 Q lenient same
+line-32 Q basic-web same
+line-32 Q all-reject same
+line-33 Q trusted 200 5155455259202f7120485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-33 Q lenient same
+line-33 Q basic-web same
+line-33 Q all-reject same
+line-34 Q trusted 200 5041544348202f7120485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-34 Q lenient same
+line-34 Q basic-web same
+line-34 Q all-reject same
+line-35 Q trusted 200 44454c455445202f7120485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-35 Q lenient same
+line-35 Q basic-web same
+line-35 Q all-reject same
+line-36 Q trusted 200 5452414345202f7120485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-36 Q lenient same
+line-36 Q basic-web 405 -
+line-36 Q all-reject 405 -
+line-37 Q trusted 200 42524557202f7120485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-37 Q lenient same
+line-37 Q basic-web 405 -
+line-37 Q all-reject 405 -
+line-38 Q trusted 400 -
+line-38 Q lenient same
+line-38 Q basic-web same
+line-38 Q all-reject same
+line-39 Q trusted 400 -
+line-39 Q lenient same
+line-39 Q basic-web same
+line-39 Q all-reject same
+line-leading-crlf Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-leading-crlf Q lenient same
+line-leading-crlf Q basic-web same
+line-leading-crlf Q all-reject same
+line-leading-cr Q trusted 400 -
+line-leading-cr Q lenient same
+line-leading-cr Q basic-web same
+line-leading-cr Q all-reject same
+line-bare-lf Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+line-bare-lf Q lenient same
+line-bare-lf Q basic-web same
+line-bare-lf Q all-reject same
+line-cr-without-lf Q trusted 400 -
+line-cr-without-lf Q lenient same
+line-cr-without-lf Q basic-web same
+line-cr-without-lf Q all-reject same
+end-cr-without-lf Q trusted 400 -
+end-cr-without-lf Q lenient same
+end-cr-without-lf Q basic-web same
+end-cr-without-lf Q all-reject same
+long-uri Q trusted 200 474554202f+61*15000+20485454502f312e310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+long-uri Q lenient same
+long-uri Q basic-web same
+long-uri Q all-reject same
+too-long-uri Q trusted 414 -
+too-long-uri Q lenient same
+too-long-uri Q basic-web same
+too-long-uri Q all-reject same
+too-long-header Q trusted 431 -
+too-long-header Q lenient same
+too-long-header Q basic-web same
+too-long-header Q all-reject same
+headers-over-rewrite Q trusted 431 -
+headers-over-rewrite Q lenient same
+headers-over-rewrite Q basic-web same
+headers-over-rewrite Q all-reject same
+headers-under-rewrite Q trusted 200 474554202f20485454502f312e310d0a683a20+76*15200+0d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+headers-under-rewrite Q lenient same
+headers-under-rewrite Q basic-web same
+headers-under-rewrite Q all-reject same
+maxhdr-fits Q trusted 200 474554202f20485454502f312e310d0a686f73743a20610d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a783a20310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+maxhdr-fits Q lenient same
+maxhdr-fits Q basic-web same
+maxhdr-fits Q all-reject same
+maxhdr-over Q trusted 400 -
+maxhdr-over Q lenient same
+maxhdr-over Q basic-web same
+maxhdr-over Q all-reject same
+long-name Q trusted 400 -
+long-name Q lenient same
+long-name Q basic-web same
+long-name Q all-reject same
+name-255 Q trusted 200 474554202f20485454502f312e310d0a+6e*255+3a20310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+name-255 Q lenient same
+name-255 Q basic-web same
+name-255 Q all-reject same
+hdr-values Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a613a20620d0a633a20640d0a653a200d0a663a200d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-values Q lenient same
+hdr-values Q basic-web same
+hdr-values Q all-reject same
+hdr-duplicates Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a783a20310d0a783a20320d0a783a20310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-duplicates Q lenient same
+hdr-duplicates Q basic-web same
+hdr-duplicates Q all-reject same
+hdr-empty-name Q trusted 400 -
+hdr-empty-name Q lenient same
+hdr-empty-name Q basic-web same
+hdr-empty-name Q all-reject same
+hdr-space-before-colon Q trusted 400 -
+hdr-space-before-colon Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-space-before-colon Q basic-web same
+hdr-space-before-colon Q all-reject same
+hdr-no-colon Q trusted 400 -
+hdr-no-colon Q lenient same
+hdr-no-colon Q basic-web same
+hdr-no-colon Q all-reject same
+hdr-paren-name Q trusted 400 -
+hdr-paren-name Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-paren-name Q basic-web same
+hdr-paren-name Q all-reject same
+hdr-space-name Q trusted 400 -
+hdr-space-name Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-space-name Q basic-web same
+hdr-space-name Q all-reject same
+hdr-utf8-name Q trusted 400 -
+hdr-utf8-name Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-utf8-name Q basic-web same
+hdr-utf8-name Q all-reject same
+hdr-underscore Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a785f613a20310d0a782d623a20320d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-underscore Q lenient same
+hdr-underscore Q basic-web 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-underscore Q all-reject 400 -
+hdr-x-headers Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a782d666f6f3a20310d0a782d6261723a20320d0a666f6f3a20330d0a78613a20340d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-x-headers Q lenient same
+hdr-x-headers Q basic-web 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a20330d0a78613a20340d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-x-headers Q all-reject same
+hdr-ctl-value Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a206101620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-ctl-value Q lenient same
+hdr-ctl-value Q basic-web 400 -
+hdr-ctl-value Q all-reject 400 -
+hdr-del-value Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a20617f620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-del-value Q lenient same
+hdr-del-value Q basic-web 400 -
+hdr-del-value Q all-reject 400 -
+hdr-tab-obs-value Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a20610962e9630d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-tab-obs-value Q lenient same
+hdr-tab-obs-value Q basic-web same
+hdr-tab-obs-value Q all-reject same
+hdr-nul-value Q trusted 400 -
+hdr-nul-value Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a206100620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-nul-value Q basic-web same
+hdr-nul-value Q all-reject same
+hdr-cr-value Q trusted 400 -
+hdr-cr-value Q lenient same
+hdr-cr-value Q basic-web same
+hdr-cr-value Q all-reject same
+hdr-fold Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a2061202020620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-fold Q lenient same
+hdr-fold Q basic-web 400 -
+hdr-fold Q all-reject 400 -
+hdr-fold-first Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a20620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-fold-first Q lenient same
+hdr-fold-first Q basic-web 400 -
+hdr-fold-first Q all-reject 400 -
+hdr-fold-twice Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a20612020096220202020630d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-fold-twice Q lenient same
+hdr-fold-twice Q basic-web 400 -
+hdr-fold-twice Q all-reject 400 -
+hdr-fold-empty Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a666f6f3a200d0a6261723a20310d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-fold-empty Q lenient same
+hdr-fold-empty Q basic-web 400 -
+hdr-fold-empty Q all-reject 400 -
+hdr-fold-before-first Q trusted 400 -
+hdr-fold-before-first Q lenient same
+hdr-fold-before-first Q basic-web same
+hdr-fold-before-first Q all-reject same
+hdr-te-header Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a74653a20747261696c6572730d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-te-header Q lenient same
+hdr-te-header Q basic-web same
+hdr-te-header Q all-reject same
+hdr-expect Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a6578706563743a203130302d636f6e74696e75650d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-expect Q lenient same
+hdr-expect Q basic-web same
+hdr-expect Q all-reject same
+hdr-connection-close Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-close Q lenient same
+hdr-connection-close Q basic-web same
+hdr-connection-close Q all-reject same
+hdr-connection-keep-alive Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-keep-alive Q lenient same
+hdr-connection-keep-alive Q basic-web same
+hdr-connection-keep-alive Q all-reject same
+hdr-connection-list Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20666f6f2c6261720d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-list Q lenient same
+hdr-connection-list Q basic-web same
+hdr-connection-list Q all-reject same
+hdr-connection-quoted Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a2022612c636c6f7365222c20620d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-quoted Q lenient same
+hdr-connection-quoted Q basic-web same
+hdr-connection-quoted Q all-reject same
+hdr-upgrade-without-connection Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-upgrade-without-connection Q lenient same
+hdr-upgrade-without-connection Q basic-web same
+hdr-upgrade-without-connection Q all-reject same
+hdr-connection-without-upgrade Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20780d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-without-upgrade Q lenient same
+hdr-connection-without-upgrade Q basic-web same
+hdr-connection-without-upgrade Q all-reject same
+hdr-connection-only-upgrade Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-connection-only-upgrade Q lenient same
+hdr-connection-only-upgrade Q basic-web same
+hdr-connection-only-upgrade Q all-reject same
+hdr-upgrade Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20757067726164650d0a757067726164653a20666f6f2c206261720d0a0d0a
+hdr-upgrade Q lenient same
+hdr-upgrade Q basic-web 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-upgrade Q all-reject 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-upgrade-h2c Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+hdr-upgrade-h2c Q lenient same
+hdr-upgrade-h2c Q basic-web same
+hdr-upgrade-h2c Q all-reject same
+hdr-upgrade-h2c-list Q trusted 400 -
+hdr-upgrade-h2c-list Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20757067726164650d0a757067726164653a20776562736f636b65742c7765627472616e73706f72742c780d0a7365632d776562736f636b65742d6b65793a207578646c446e517847314f3953703345644b6f7278413d3d0d0a0d0a
+hdr-upgrade-h2c-list Q basic-web same
+hdr-upgrade-h2c-list Q all-reject same
+hdr-websocket-no-key Q trusted 400 -
+hdr-websocket-no-key Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20757067726164650d0a757067726164653a20776562736f636b65740d0a7365632d776562736f636b65742d6b65793a205a2f4e4549735546437833487a4d33594939524344513d3d0d0a0d0a
+hdr-websocket-no-key Q basic-web same
+hdr-websocket-no-key Q all-reject same
+hdr-websocket-short-key Q trusted 400 -
+hdr-websocket-short-key Q lenient 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20757067726164650d0a757067726164653a20776562736f636b65740d0a7365632d776562736f636b65742d6b65793a206162630d0a0d0a
+hdr-websocket-short-key Q basic-web same
+hdr-websocket-short-key Q all-reject same
+hdr-websocket Q trusted 200 474554202f6820485454502f312e310d0a686f73743a20610d0a636f6e6e656374696f6e3a20557067726164650d0a757067726164653a20576562536f636b65740d0a7365632d776562736f636b65742d6b65793a206447686c49484e68625842735a5342756232356a5a513d3d0d0a0d0a
+hdr-websocket Q lenient same
+hdr-websocket Q basic-web same
+hdr-websocket Q all-reject same
+websocket-10 Q trusted 400 -
+websocket-10 Q lenient 200 474554202f20485454502f312e300d0a636f6e6e656374696f6e3a20757067726164650d0a757067726164653a20776562736f636b65740d0a7365632d776562736f636b65742d6b65793a207a726e53796875764b444577754554365663565451673d3d0d0a0d0a
+websocket-10 Q basic-web same
+websocket-10 Q all-reject same
+frame-cl Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20350d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a68656c6c6f
+frame-cl Q lenient same
+frame-cl Q basic-web same
+frame-cl Q all-reject same
+frame-cl-zero Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+frame-cl-zero Q lenient same
+frame-cl-zero Q basic-web same
+frame-cl-zero Q all-reject same
+frame-cl-leading-zero Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20350d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a68656c6c6f
+frame-cl-leading-zero Q lenient same
+frame-cl-leading-zero Q basic-web 400 -
+frame-cl-leading-zero Q all-reject 400 -
+frame-cl-zeros Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20300d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a
+frame-cl-zeros Q lenient same
+frame-cl-zeros Q basic-web 400 -
+frame-cl-zeros Q all-reject 400 -
+frame-cl-list Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20350d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a68656c6c6f
+frame-cl-list Q lenient same
+frame-cl-list Q basic-web 400 -
+frame-cl-list Q all-reject 400 -
+frame-cl-twice Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a636f6e74656e742d6c656e6774683a20350d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a68656c6c6f
+frame-cl-twice Q lenient same
+frame-cl-twice Q basic-web 400 -
+frame-cl-twice Q all-reject 400 -
+frame-cl-differ Q trusted 400 -
+frame-cl-differ Q lenient same
+frame-cl-differ Q basic-web same
+frame-cl-differ Q all-reject same
+frame-cl-list-differ Q trusted 400 -
+frame-cl-list-differ Q lenient same
+frame-cl-list-differ Q basic-web same
+frame-cl-list-differ Q all-reject same
+frame-cl-empty Q trusted 400 -
+frame-cl-empty Q lenient same
+frame-cl-empty Q basic-web same
+frame-cl-empty Q all-reject same
+frame-cl-comma Q trusted 400 -
+frame-cl-comma Q lenient same
+frame-cl-comma Q basic-web same
+frame-cl-comma Q all-reject same
+frame-cl-plus Q trusted 400 -
+frame-cl-plus Q lenient same
+frame-cl-plus Q basic-web same
+frame-cl-plus Q all-reject same
+frame-cl-negative Q trusted 400 -
+frame-cl-negative Q lenient same
+frame-cl-negative Q basic-web same
+frame-cl-negative Q all-reject same
+frame-cl-space Q trusted 400 -
+frame-cl-space Q lenient same
+frame-cl-space Q basic-web same
+frame-cl-space Q all-reject same
+frame-cl-overflow Q trusted 400 -
+frame-cl-overflow Q lenient same
+frame-cl-overflow Q basic-web same
+frame-cl-overflow Q all-reject same
+frame-te-chunked Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+frame-te-chunked Q lenient same
+frame-te-chunked Q basic-web 400 -
+frame-te-chunked Q all-reject 400 -
+frame-te-case Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+frame-te-case Q lenient same
+frame-te-case Q basic-web 400 -
+frame-te-case Q all-reject 400 -
+frame-te-gzip-chunked Q trusted 422 -
+frame-te-gzip-chunked Q lenient same
+frame-te-gzip-chunked Q basic-web 400 -
+frame-te-gzip-chunked Q all-reject 400 -
+frame-te-chunked-gzip Q trusted 400 -
+frame-te-chunked-gzip Q lenient same
+frame-te-chunked-gzip Q basic-web same
+frame-te-chunked-gzip Q all-reject same
+frame-te-gzip Q trusted 400 -
+frame-te-gzip Q lenient same
+frame-te-gzip Q basic-web same
+frame-te-gzip Q all-reject same
+frame-te-twice Q trusted 400 -
+frame-te-twice Q lenient same
+frame-te-twice Q basic-web same
+frame-te-twice Q all-reject same
+frame-te-split Q trusted 422 -
+frame-te-split Q lenient same
+frame-te-split Q basic-web 400 -
+frame-te-split Q all-reject 400 -
+frame-te-empty Q trusted 400 -
+frame-te-empty Q lenient same
+frame-te-empty Q basic-web same
+frame-te-empty Q all-reject same
+frame-te-trailing-comma Q trusted 400 -
+frame-te-trailing-comma Q lenient same
+frame-te-trailing-comma Q basic-web same
+frame-te-trailing-comma Q all-reject same
+frame-te-and-cl Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+frame-te-and-cl Q lenient same
+frame-te-and-cl Q basic-web 400 -
+frame-te-and-cl Q all-reject 400 -
+frame-cl-and-te Q trusted 200 504f5354202f6620485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+frame-cl-and-te Q lenient same
+frame-cl-and-te Q basic-web 400 -
+frame-cl-and-te Q all-reject 400 -
+frame-te-10 Q trusted 200 504f5354202f20485454502f312e300d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a300d0a0d0a
+frame-te-10 Q lenient same
+frame-te-10 Q basic-web 400 -
+frame-te-10 Q all-reject 400 -
+frame-get-body Q trusted 200 474554202f6620485454502f312e310d0a636f6e74656e742d6c656e6774683a20320d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a6869
+frame-get-body Q lenient same
+frame-get-body Q basic-web 400 -
+frame-get-body Q all-reject 400 -
+frame-get-10-body Q trusted 413 -
+frame-get-10-body Q lenient same
+frame-get-10-body Q basic-web 400 -
+frame-get-10-body Q all-reject 400 -
+frame-head-10-chunked Q trusted 413 -
+frame-head-10-chunked Q lenient same
+frame-head-10-chunked Q basic-web 400 -
+frame-head-10-chunked Q all-reject 400 -
+frame-options-10-body Q trusted 200 4f5054494f4e53202f6620485454502f312e300d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6869
+frame-options-10-body Q lenient same
+frame-options-10-body Q basic-web 400 -
+frame-options-10-body Q all-reject 400 -
+frame-post-10 Q trusted 200 504f5354202f6620485454502f312e300d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6869
+frame-post-10 Q lenient same
+frame-post-10 Q basic-web same
+frame-post-10 Q all-reject same
+frame-connect-cl Q trusted 502 -
+frame-connect-cl Q lenient same
+frame-connect-cl Q basic-web 405 -
+frame-connect-cl Q all-reject 405 -
+chunk-size-0 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-0 Q lenient same
+chunk-size-0 Q basic-web 400 -
+chunk-size-0 Q all-reject 400 -
+chunk-size-1 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-1 Q lenient same
+chunk-size-1 Q basic-web 400 -
+chunk-size-1 Q all-reject 400 -
+chunk-size-2 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-2 Q lenient same
+chunk-size-2 Q basic-web 400 -
+chunk-size-2 Q all-reject 400 -
+chunk-size-3 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-3 Q lenient same
+chunk-size-3 Q basic-web 400 -
+chunk-size-3 Q all-reject 400 -
+chunk-size-4 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-4 Q lenient same
+chunk-size-4 Q basic-web 400 -
+chunk-size-4 Q all-reject 400 -
+chunk-size-5 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-5 Q lenient same
+chunk-size-5 Q basic-web 400 -
+chunk-size-5 Q all-reject 400 -
+chunk-size-6 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-6 Q lenient same
+chunk-size-6 Q basic-web 400 -
+chunk-size-6 Q all-reject 400 -
+chunk-size-7 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-7 Q lenient same
+chunk-size-7 Q basic-web 400 -
+chunk-size-7 Q all-reject 400 -
+chunk-size-8 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-8 Q lenient same
+chunk-size-8 Q basic-web 400 -
+chunk-size-8 Q all-reject 400 -
+chunk-size-9 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-9 Q lenient same
+chunk-size-9 Q basic-web 400 -
+chunk-size-9 Q all-reject 400 -
+chunk-size-10 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-10 Q lenient same
+chunk-size-10 Q basic-web 400 -
+chunk-size-10 Q all-reject 400 -
+chunk-size-11 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-11 Q lenient same
+chunk-size-11 Q basic-web 400 -
+chunk-size-11 Q all-reject 400 -
+chunk-size-12 Q trusted 400 -
+chunk-size-12 Q lenient same
+chunk-size-12 Q basic-web same
+chunk-size-12 Q all-reject same
+chunk-size-13 Q trusted 400 -
+chunk-size-13 Q lenient same
+chunk-size-13 Q basic-web same
+chunk-size-13 Q all-reject same
+chunk-size-14 Q trusted 400 -
+chunk-size-14 Q lenient same
+chunk-size-14 Q basic-web same
+chunk-size-14 Q all-reject same
+chunk-size-15 Q trusted 400 -
+chunk-size-15 Q lenient same
+chunk-size-15 Q basic-web same
+chunk-size-15 Q all-reject same
+chunk-size-16 Q trusted 400 -
+chunk-size-16 Q lenient same
+chunk-size-16 Q basic-web same
+chunk-size-16 Q all-reject same
+chunk-size-17 Q trusted 400 -
+chunk-size-17 Q lenient same
+chunk-size-17 Q basic-web same
+chunk-size-17 Q all-reject same
+chunk-size-18 Q trusted 400 -
+chunk-size-18 Q lenient same
+chunk-size-18 Q basic-web same
+chunk-size-18 Q all-reject same
+chunk-size-19 Q trusted 400 -
+chunk-size-19 Q lenient same
+chunk-size-19 Q basic-web same
+chunk-size-19 Q all-reject same
+chunk-size-20 Q trusted 400 -
+chunk-size-20 Q lenient same
+chunk-size-20 Q basic-web same
+chunk-size-20 Q all-reject same
+chunk-size-21 Q trusted 400 -
+chunk-size-21 Q lenient same
+chunk-size-21 Q basic-web same
+chunk-size-21 Q all-reject same
+chunk-size-22 Q trusted 400 -
+chunk-size-22 Q lenient same
+chunk-size-22 Q basic-web same
+chunk-size-22 Q all-reject same
+chunk-size-23 Q trusted 400 -
+chunk-size-23 Q lenient same
+chunk-size-23 Q basic-web same
+chunk-size-23 Q all-reject same
+chunk-size-24 Q trusted 400 -
+chunk-size-24 Q lenient same
+chunk-size-24 Q basic-web same
+chunk-size-24 Q all-reject same
+chunk-size-25 Q trusted 400 -
+chunk-size-25 Q lenient same
+chunk-size-25 Q basic-web same
+chunk-size-25 Q all-reject same
+chunk-size-26 Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+chunk-size-26 Q lenient same
+chunk-size-26 Q basic-web 400 -
+chunk-size-26 Q all-reject 400 -
+chunk-size-27 Q trusted 400 -
+chunk-size-27 Q lenient same
+chunk-size-27 Q basic-web same
+chunk-size-27 Q all-reject same
+chunk-size-28 Q trusted 400 -
+chunk-size-28 Q lenient same
+chunk-size-28 Q basic-web same
+chunk-size-28 Q all-reject same
+chunk-bare-lf-size Q trusted 400 -
+chunk-bare-lf-size Q lenient same
+chunk-bare-lf-size Q basic-web same
+chunk-bare-lf-size Q all-reject same
+chunk-bare-lf-data Q trusted 400 -
+chunk-bare-lf-data Q lenient same
+chunk-bare-lf-data Q basic-web same
+chunk-bare-lf-data Q all-reject same
+chunk-short-data Q trusted 400 -
+chunk-short-data Q lenient same
+chunk-short-data Q basic-web same
+chunk-short-data Q all-reject same
+chunk-cr-junk Q trusted 400 -
+chunk-cr-junk Q lenient same
+chunk-cr-junk Q basic-web same
+chunk-cr-junk Q all-reject same
+chunk-two Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a380d0a68656c6c6f6162630d0a300d0a0d0a
+chunk-two Q lenient same
+chunk-two Q basic-web 400 -
+chunk-two Q all-reject 400 -
+chunk-last-ext Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+chunk-last-ext Q lenient same
+chunk-last-ext Q basic-web 400 -
+chunk-last-ext Q all-reject 400 -
+chunk-last-zeros Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a0d0a
+chunk-last-zeros Q lenient same
+chunk-last-zeros Q basic-web 400 -
+chunk-last-zeros Q all-reject 400 -
+chunk-large Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a3430300d0a+7a*1024+0d0a300d0a0d0a
+chunk-large Q lenient same
+chunk-large Q basic-web 400 -
+chunk-large Q all-reject 400 -
+chunk-trailers Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a330d0a6162630d0a300d0a782d743a20310d0a666f6f3a20620d0a0d0a
+chunk-trailers Q lenient same
+chunk-trailers Q basic-web 400 -
+chunk-trailers Q all-reject 400 -
+chunk-trailer-fold Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a666f6f3a2061202020620d0a0d0a
+chunk-trailer-fold Q lenient same
+chunk-trailer-fold Q basic-web 400 -
+chunk-trailer-fold Q all-reject 400 -
+chunk-trailer-underscore Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a785f613a20310d0a623a20320d0a0d0a
+chunk-trailer-underscore Q lenient same
+chunk-trailer-underscore Q basic-web 400 -
+chunk-trailer-underscore Q all-reject 400 -
+chunk-trailer-ctl Q trusted 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a666f6f3a206101620d0a0d0a
+chunk-trailer-ctl Q lenient same
+chunk-trailer-ctl Q basic-web 400 -
+chunk-trailer-ctl Q all-reject 400 -
+chunk-trailer-nul Q trusted 400 -
+chunk-trailer-nul Q lenient same
+chunk-trailer-nul Q basic-web same
+chunk-trailer-nul Q all-reject same
+chunk-trailer-bad-name Q trusted 400 -
+chunk-trailer-bad-name Q lenient 200 504f5354202f6320485454502f312e310d0a686f73743a20610d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a300d0a633a20320d0a0d0a
+chunk-trailer-bad-name Q basic-web same
+chunk-trailer-bad-name Q all-reject same
+chunk-trailer-host Q trusted 400 -
+chunk-trailer-host Q lenient same
+chunk-trailer-host Q basic-web same
+chunk-trailer-host Q all-reject same
+chunk-trailer-cl Q trusted 400 -
+chunk-trailer-cl Q lenient same
+chunk-trailer-cl Q basic-web same
+chunk-trailer-cl Q all-reject same
+chunk-trailer-te Q trusted 400 -
+chunk-trailer-te Q lenient same
+chunk-trailer-te Q basic-web same
+chunk-trailer-te Q all-reject same
+chunk-trailer-te-te Q trusted 400 -
+chunk-trailer-te-te Q lenient same
+chunk-trailer-te-te Q basic-web same
+chunk-trailer-te-te Q all-reject same
+chunk-trailer-connection Q trusted 400 -
+chunk-trailer-connection Q lenient same
+chunk-trailer-connection Q basic-web same
+chunk-trailer-connection Q all-reject same
+chunk-trailer-no-colon Q trusted 400 -
+chunk-trailer-no-colon Q lenient same
+chunk-trailer-no-colon Q basic-web same
+chunk-trailer-no-colon Q all-reject same
+chunk-trailer-maxhdr Q trusted 400 -
+chunk-trailer-maxhdr Q lenient same
+chunk-trailer-maxhdr Q basic-web same
+chunk-trailer-maxhdr Q all-reject same
+chunk-too-long-ext Q trusted 400 -
+chunk-too-long-ext Q lenient same
+chunk-too-long-ext Q basic-web same
+chunk-too-long-ext Q all-reject same
+status-line-0 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-0 R lenient same
+status-line-0 R basic-web same
+status-line-0 R all-reject same
+status-line-1 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-1 R lenient same
+status-line-1 R basic-web same
+status-line-1 R all-reject same
+status-line-2 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-2 R lenient same
+status-line-2 R basic-web same
+status-line-2 R all-reject same
+status-line-3 R trusted 200 485454502f312e31203230302054776f2020776f7264730d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-3 R lenient same
+status-line-3 R basic-web same
+status-line-3 R all-reject same
+status-line-4 R trusted 200 485454502f312e312032303020610162e90d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-4 R lenient same
+status-line-4 R basic-web same
+status-line-4 R all-reject same
+status-line-5 R trusted 200 485454502f312e3020323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a636f6e6e656374696f6e3a206b6565702d616c6976650d0a0d0a6f6b
+status-line-5 R lenient same
+status-line-5 R basic-web same
+status-line-5 R all-reject same
+status-line-6 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-6 R lenient same
+status-line-6 R basic-web same
+status-line-6 R all-reject same
+status-line-7 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-7 R lenient same
+status-line-7 R basic-web same
+status-line-7 R all-reject same
+status-line-8 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-8 R lenient 20 485454502f312e312032302073686f72740d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-8 R basic-web same
+status-line-8 R all-reject same
+status-line-9 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-9 R lenient 2 485454502f312e3120322073686f72740d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-9 R basic-web same
+status-line-9 R all-reject same
+status-line-10 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-10 R lenient 2000 485454502f312e312032303030206c6f6e670d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-10 R basic-web same
+status-line-10 R all-reject same
+status-line-11 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-11 R lenient same
+status-line-11 R basic-web same
+status-line-11 R all-reject same
+status-line-12 R trusted 099 485454502f312e3120303939206c6f770d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-12 R lenient same
+status-line-12 R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-12 R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-13 R trusted 600 485454502f312e312036303020686967680d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-13 R lenient same
+status-line-13 R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-13 R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-14 R trusted 999 485454502f312e312039393920686967680d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-14 R lenient same
+status-line-14 R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-14 R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-15 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-15 R lenient same
+status-line-15 R basic-web same
+status-line-15 R all-reject same
+status-line-16 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-16 R lenient same
+status-line-16 R basic-web same
+status-line-16 R all-reject same
+status-line-17 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-17 R lenient same
+status-line-17 R basic-web same
+status-line-17 R all-reject same
+status-line-18 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-18 R lenient same
+status-line-18 R basic-web same
+status-line-18 R all-reject same
+status-line-19 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-19 R lenient 00 485454502f313120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a636f6e6e656374696f6e3a206b6565702d616c6976650d0a0d0a6f6b
+status-line-19 R basic-web same
+status-line-19 R all-reject same
+status-line-20 R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+status-line-20 R lenient - 525453502f312e3020323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a636f6e6e656374696f6e3a206b6565702d616c6976650d0a0d0a6f6b
+status-line-20 R basic-web same
+status-line-20 R all-reject same
+status-line-21 R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+status-line-21 R lenient same
+status-line-21 R basic-web same
+status-line-21 R all-reject same
+res-cl R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20350d0a0d0a68656c6c6f
+res-cl R lenient same
+res-cl R basic-web same
+res-cl R all-reject same
+res-close-delimited R trusted 200 485454502f312e3120323030204f4b0d0a636f6e6e656374696f6e3a20636c6f73650d0a0d0a756e74696c2074686520656e64
+res-close-delimited R lenient same
+res-close-delimited R basic-web same
+res-close-delimited R all-reject same
+res-chunked R trusted 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a
+res-chunked R lenient same
+res-chunked R basic-web same
+res-chunked R all-reject same
+res-chunked-trailers R trusted 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a320d0a68690d0a300d0a785f613a20310d0a782d623a20320d0a0d0a
+res-chunked-trailers R lenient same
+res-chunked-trailers R basic-web 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a320d0a68690d0a300d0a0d0a
+res-chunked-trailers R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-chunked-bad-trailer R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-chunked-bad-trailer R lenient same
+res-chunked-bad-trailer R basic-web same
+res-chunked-bad-trailer R all-reject same
+res-cl-te R trusted 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a320d0a6f6b0d0a300d0a0d0a
+res-cl-te R lenient same
+res-cl-te R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-te R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-dup R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-cl-dup R lenient same
+res-cl-dup R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-dup R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-differ R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-differ R lenient same
+res-cl-differ R basic-web same
+res-cl-differ R all-reject same
+res-cl-zero-lead R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-cl-zero-lead R lenient same
+res-cl-zero-lead R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-zero-lead R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-bad R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-cl-bad R lenient same
+res-cl-bad R basic-web same
+res-cl-bad R all-reject same
+res-te-gzip R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-te-gzip R lenient same
+res-te-gzip R basic-web same
+res-te-gzip R all-reject same
+res-te-gzip-chunked R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-te-gzip-chunked R lenient same
+res-te-gzip-chunked R basic-web same
+res-te-gzip-chunked R all-reject same
+res-te-chunked-gzip R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-te-chunked-gzip R lenient same
+res-te-chunked-gzip R basic-web same
+res-te-chunked-gzip R all-reject same
+res-te-twice R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-te-twice R lenient 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a300d0a0d0a
+res-te-twice R basic-web same
+res-te-twice R all-reject same
+res-te-empty R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-te-empty R lenient 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-te-empty R basic-web same
+res-te-empty R all-reject same
+res-fold R trusted 200 485454502f312e3120323030204f4b0d0a666f6f3a2061202020620d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-fold R lenient same
+res-fold R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-fold R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-underscore R trusted 200 485454502f312e3120323030204f4b0d0a785f613a20310d0a782d666f6f3a20320d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-underscore R lenient same
+res-underscore R basic-web 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-underscore R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-ctl R trusted 200 485454502f312e3120323030204f4b0d0a666f6f3a206101620d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-ctl R lenient same
+res-ctl R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-ctl R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-nul R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-nul R lenient 200 485454502f312e3120323030204f4b0d0a666f6f3a206100620d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-nul R basic-web same
+res-nul R all-reject same
+res-bad-name R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-bad-name R lenient 200 485454502f312e3120323030204f4b0d0a633a20320d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-bad-name R basic-web same
+res-bad-name R all-reject same
+res-empty-name R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-empty-name R lenient same
+res-empty-name R basic-web same
+res-empty-name R all-reject same
+res-connection-close R trusted 200 485454502f312e3120323030204f4b0d0a636f6e6e656374696f6e3a20780d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-connection-close R lenient same
+res-connection-close R basic-web same
+res-connection-close R all-reject same
+res-upgrade-without-connection R trusted 200 485454502f312e3120323030204f4b0d0a757067726164653a20666f6f0d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-upgrade-without-connection R lenient same
+res-upgrade-without-connection R basic-web 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-upgrade-without-connection R all-reject 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-host R trusted 200 485454502f312e3120323030204f4b0d0a686f73743a206120620d0a686f73743a20630d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-host R lenient same
+res-host R basic-web same
+res-host R all-reject same
+res-maxhdr R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-maxhdr R lenient same
+res-maxhdr R basic-web same
+res-maxhdr R all-reject same
+res-big-headers R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-big-headers R lenient same
+res-big-headers R basic-web same
+res-big-headers R all-reject same
+res-too-big-headers R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-too-big-headers R lenient same
+res-too-big-headers R basic-web same
+res-too-big-headers R all-reject same
+res-no-end R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-no-end R lenient same
+res-no-end R basic-web same
+res-no-end R all-reject same
+res-empty R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-empty R lenient same
+res-empty R basic-web same
+res-empty R all-reject same
+res-chunk-bad R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-chunk-bad R lenient same
+res-chunk-bad R basic-web same
+res-chunk-bad R all-reject same
+res-204 R trusted 204 485454502f312e3120323034204e6f20436f6e74656e740d0a0d0a
+res-204 R lenient same
+res-204 R basic-web same
+res-204 R all-reject same
+res-204-cl R trusted 204 485454502f312e3120323034204e6f20436f6e74656e740d0a0d0a
+res-204-cl R lenient same
+res-204-cl R basic-web same
+res-204-cl R all-reject same
+res-204-cl-body R trusted 204 485454502f312e3120323034204e6f20436f6e74656e740d0a0d0a
+res-204-cl-body R lenient same
+res-204-cl-body R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-204-cl-body R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-204-te R trusted 204 485454502f312e3120323034204e6f20436f6e74656e740d0a0d0a
+res-204-te R lenient same
+res-204-te R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-204-te R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-304-cl R trusted 304 485454502f312e3120333034204e6f74204d6f6469666965640d0a636f6e74656e742d6c656e6774683a2031300d0a0d0a
+res-304-cl R lenient same
+res-304-cl R basic-web same
+res-304-cl R all-reject same
+res-304-te R trusted 304 485454502f312e3120333034204e6f74204d6f6469666965640d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a
+res-304-te R lenient same
+res-304-te R basic-web same
+res-304-te R all-reject same
+res-100 R trusted 100 485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-100 R lenient same
+res-100 R basic-web same
+res-100 R all-reject same
+res-103 R trusted 103 485454502f312e3120313033204561726c792048696e74730d0a6c696e6b3a203c2f613e0d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-103 R lenient same
+res-103 R basic-web same
+res-103 R all-reject same
+res-100-cl R trusted 100 485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20300d0a0d0a
+res-100-cl R lenient same
+res-100-cl R basic-web 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-100-cl R all-reject 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-100-bad-next R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-100-bad-next R lenient same
+res-100-bad-next R basic-web same
+res-100-bad-next R all-reject same
+res-101-unasked R trusted 502 485454502f312e31203530322042616420476174657761790d0a636f6e74656e742d6c656e6774683a203130370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e3530322042616420476174657761793c2f68313e0a546865207365727665722072657475726e656420616e20696e76616c6964206f7220696e636f6d706c65746520726573706f6e73652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-101-unasked R lenient same
+res-101-unasked R basic-web same
+res-101-unasked R all-reject same
+res-head R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a203130300d0a0d0a
+res-head R lenient same
+res-head R basic-web same
+res-head R all-reject same
+res-head-chunked R trusted 200 485454502f312e3120323030204f4b0d0a7472616e736665722d656e636f64696e673a206368756e6b65640d0a0d0a
+res-head-chunked R lenient same
+res-head-chunked R basic-web same
+res-head-chunked R all-reject same
+res-connect R trusted 200 485454502f312e312032303020436f6e6e656374696f6e2065737461626c69736865640d0a0d0a74756e6e656c
+res-connect R lenient same
+res-connect R basic-web 405 485454502f312e3120343035204d6574686f64204e6f7420416c6c6f7765640d0a636f6e74656e742d6c656e6774683a203134370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e343035204d6574686f64204e6f7420416c6c6f7765643c2f68313e0a41207265717565737420776173206d616465206f662061207265736f75726365207573696e6720612072657175657374206d6574686f64206e6f7420737570706f727465642062792074686174207265736f757263652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-connect R all-reject 405 485454502f312e3120343035204d6574686f64204e6f7420416c6c6f7765640d0a636f6e74656e742d6c656e6774683a203134370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e343035204d6574686f64204e6f7420416c6c6f7765643c2f68313e0a41207265717565737420776173206d616465206f662061207265736f75726365207573696e6720612072657175657374206d6574686f64206e6f7420737570706f727465642062792074686174207265736f757263652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-connect-refused R trusted 403 485454502f312e312034303320466f7262696464656e0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6e6f
+res-connect-refused R lenient same
+res-connect-refused R basic-web 405 485454502f312e3120343035204d6574686f64204e6f7420416c6c6f7765640d0a636f6e74656e742d6c656e6774683a203134370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e343035204d6574686f64204e6f7420416c6c6f7765643c2f68313e0a41207265717565737420776173206d616465206f662061207265736f75726365207573696e6720612072657175657374206d6574686f64206e6f7420737570706f727465642062792074686174207265736f757263652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-connect-refused R all-reject 405 485454502f312e3120343035204d6574686f64204e6f7420416c6c6f7765640d0a636f6e74656e742d6c656e6774683a203134370d0a63616368652d636f6e74726f6c3a206e6f2d63616368650d0a636f6e74656e742d747970653a20746578742f68746d6c0d0a0d0a3c68746d6c3e3c626f64793e3c68313e343035204d6574686f64204e6f7420416c6c6f7765643c2f68313e0a41207265717565737420776173206d616465206f662061207265736f75726365207573696e6720612072657175657374206d6574686f64206e6f7420737570706f727465642062792074686174207265736f757263652e0a3c2f626f64793e3c2f68746d6c3e0a
+res-lf-only R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-lf-only R lenient same
+res-lf-only R basic-web same
+res-lf-only R all-reject same
+res-leading-crlf R trusted 200 485454502f312e3120323030204f4b0d0a636f6e74656e742d6c656e6774683a20320d0a0d0a6f6b
+res-leading-crlf R lenient same
+res-leading-crlf R basic-web same
+res-leading-crlf R all-reject same
