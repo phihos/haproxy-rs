@@ -118,6 +118,23 @@ fn sockets(shared: &Shared, proxy: usize) -> impl Iterator<Item = usize> {
         .map(|(at, _)| at)
 }
 
+/// Stops the socket at `listener` from accepting at once (`suspend_listener`).
+/// One handed down is shared with the process which did: it is only left
+/// alone.
+fn disconnect(shared: &Shared, listener: usize) {
+    let listener = &shared.listeners[listener];
+    let crate::Owner::Frontend { proxy, bind } = listener.owner else {
+        return;
+    };
+    let inherited = shared.proxies[proxy].binds[bind]
+        .argument
+        .starts_with(b"fd@");
+    if !inherited && let Some(socket) = listener.socket.lock().as_ref() {
+        // What cannot be stopped is no longer accepted from.
+        let _ = socket.suspend();
+    }
+}
+
 fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = frontend(client, args.get(2))?;
@@ -132,17 +149,7 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     shared.states[at].set_status(Status::Paused);
     for socket in sockets(shared, at) {
-        let listener = &shared.listeners[socket];
-        let crate::Owner::Frontend { bind, .. } = listener.owner else {
-            continue;
-        };
-        // One handed down is shared with the process which did: it is only
-        // left alone.
-        let inherited = shared.proxies[at].binds[bind].argument.starts_with(b"fd@");
-        if !inherited && let Some(socket) = listener.socket.lock().as_ref() {
-            // What cannot be stopped is no longer accepted from.
-            let _ = socket.suspend();
-        }
+        disconnect(shared, socket);
     }
     wake(shared);
     let proxy = &shared.proxies[at];
@@ -215,6 +222,7 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
     shared.states[at].set_status(Status::Stopped);
     // The threads drop their descriptors, and with this one the socket goes.
     for socket in sockets(shared, at) {
+        disconnect(shared, socket);
         shared.listeners[socket].socket.lock().take();
     }
     wake(shared);

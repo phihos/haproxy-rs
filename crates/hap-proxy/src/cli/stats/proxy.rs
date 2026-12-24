@@ -9,7 +9,9 @@ use hap_core::addr::Address;
 use hap_core::ip::format_ip;
 
 use super::columns::{self, BE, FE, LI, PROXY, SV, px};
-use super::{AVERAGE, COUNTER, Field, Form, Format, GAUGE, MAXIMUM, RATE, Selection, Tags, Value};
+use super::{
+    AVERAGE, COUNTER, Field, Form, Format, GAUGE, MAXIMUM, RATE, Row, Selection, Tags, Value,
+};
 use crate::Owner;
 use crate::runtime::counters::{Backend, Frontend, epoch_seconds};
 use crate::runtime::{ProxyState, Shared, Status};
@@ -298,10 +300,11 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     line.set(px::SMAX, Field::u32(MAXIMUM, c.max_connections));
     line.set(px::SLIM, Field::u32(LIMIT, state.max_connections.into()));
     let limit = state.max_connections;
-    let status = match shared.states[at].status() {
-        Status::Open if limit != 0 && current >= limit => "FULL",
-        Status::Open => "OPEN",
-        _ => frontend_status(&shared.states[at]),
+    // A listener which is paused or stopped still says it is open.
+    let status = if limit != 0 && current >= limit {
+        "FULL"
+    } else {
+        "OPEN"
     };
     line.set(px::STATUS, Field::str(STATUS, status));
     let address = &state.endpoint.address;
@@ -523,7 +526,7 @@ fn lines(shared: &Shared, at: usize, selection: &Selection) -> Vec<Line> {
     lines
 }
 
-fn write_line(out: &mut Vec<u8>, line: &Line, form: Form) {
+fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {
     let letter = match line.kind {
         TYPE_FE => 'F',
         TYPE_BE => 'B',
@@ -535,33 +538,43 @@ fn write_line(out: &mut Vec<u8>, line: &Line, form: Form) {
         .iter()
         .enumerate()
         .filter_map(|(at, field)| Some((at, field.as_ref()?)));
+    let mut row = Row::new(size);
+    let mut piece = Vec::new();
     match form.format {
         Format::Plain => {
             for (at, field) in line.fields.iter().enumerate() {
                 if let Some(field) = field {
-                    field.raw(out);
+                    piece.clear();
+                    field.raw(&mut piece);
+                    row.append(&piece);
                 }
-                out.push(b',');
-                if at + 1 == PROXY.len() {
-                    out.extend_from_slice(b"-,");
+                if !row.end(b",") || at + 1 == PROXY.len() && !row.end(b"-,") {
+                    return;
                 }
             }
-            out.push(b'\n');
+            let _ = row.end(b"\n");
+            out.extend(row.data);
         }
         Format::Typed => {
             for (at, field) in present {
                 let (name, description) = name_and_description(at);
                 let (proxy, id) = (line.proxy, line.id);
-                let place = format!("{letter}.{proxy}.{id}.{at}.{name}.1:");
-                out.extend_from_slice(place.as_bytes());
+                row.append(format!("{letter}.{proxy}.{id}.{at}.{name}.1:").as_bytes());
+                piece.clear();
                 let shared = PROXY.get(at).is_some_and(|c| c.shared);
-                field.typed_tags(out, shared);
-                field.typed(out);
+                field.typed_tags(&mut piece, shared);
+                row.append(&piece);
+                piece.clear();
+                field.typed(&mut piece);
+                row.append(&piece);
                 if form.descriptions {
-                    out.extend_from_slice(format!(":\"{description}\"").as_bytes());
+                    row.append(format!(":\"{description}\"").as_bytes());
                 }
-                out.push(b'\n');
+                if !row.end(b"\n") {
+                    return;
+                }
             }
+            out.extend(row.data);
         }
         Format::Json => {
             let kind = match line.kind {
@@ -594,24 +607,29 @@ fn write_line(out: &mut Vec<u8>, line: &Line, form: Form) {
 }
 
 /// `# name,name,...`
-fn header(names: impl Iterator<Item = &'static str>, separator_after: usize) -> Vec<u8> {
-    let mut out = b"# ".to_vec();
+fn header(
+    names: impl Iterator<Item = &'static str>,
+    separator_after: usize,
+    size: usize,
+) -> Vec<u8> {
+    let mut row = Row::new(size);
+    row.append(b"# ");
     for (at, name) in names.enumerate() {
-        out.extend_from_slice(name.as_bytes());
-        out.push(b',');
+        row.append(format!("{name},").as_bytes());
         if at + 1 == separator_after {
-            out.extend_from_slice(b"-,");
+            row.append(b"-,");
         }
     }
-    out.push(b'\n');
-    out
+    row.append(b"\n");
+    row.data
 }
 
 pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
     let mut out = match form.format {
         Format::Plain => {
             let proxy = PROXY.iter().map(|c| c.name);
-            header(proxy.chain(extra_columns().map(|c| c.0)), PROXY.len())
+            let names = proxy.chain(extra_columns().map(|c| c.0));
+            header(names, PROXY.len(), shared.global.tune.bufsize as usize)
         }
         Format::Json => b"[".to_vec(),
         Format::Typed => Vec::new(),
@@ -629,7 +647,7 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
                 out.push(b',');
             }
             started = true;
-            write_line(&mut out, &line, form);
+            write_line(&mut out, &line, form, shared.global.tune.bufsize as usize);
         }
     }
     if form.format == Format::Json {
@@ -639,9 +657,9 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
 }
 
 /// The statistics of name servers, of which there are none.
-pub(super) fn no_resolvers(form: Form) -> Vec<u8> {
+pub(super) fn no_resolvers(form: Form, size: usize) -> Vec<u8> {
     match form.format {
-        Format::Plain => header(RESOLVER_COLUMNS.into_iter(), 0),
+        Format::Plain => header(RESOLVER_COLUMNS.into_iter(), 0, size),
         Format::Json => b"[]\n".to_vec(),
         Format::Typed => Vec::new(),
     }

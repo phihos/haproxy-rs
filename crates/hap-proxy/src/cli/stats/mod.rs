@@ -178,7 +178,40 @@ impl Field {
             _ => self.raw(out),
         }
         out.extend_from_slice(quote.as_bytes());
-        out.extend_from_slice(b"}}");
+        out.push(b'}');
+    }
+}
+
+/// A row of CSV or typed output as C builds it in a buffer of
+/// `tune.bufsize`: what does not fit is left out piece by piece
+/// (`chunk_appendf`), and a fixed string that does not fit ends the row
+/// (`chunk_strcat`).
+struct Row {
+    data: Vec<u8>,
+    size: usize,
+}
+
+impl Row {
+    fn new(size: usize) -> Row {
+        Row {
+            data: Vec::new(),
+            size,
+        }
+    }
+
+    fn append(&mut self, piece: &[u8]) {
+        if piece.len() < self.size - self.data.len() {
+            self.data.extend_from_slice(piece);
+        }
+    }
+
+    #[must_use]
+    fn end(&mut self, text: &[u8]) -> bool {
+        let fits = self.data.len() + text.len() < self.size;
+        if fits {
+            self.data.extend_from_slice(text);
+        }
+        fits
     }
 }
 
@@ -281,7 +314,7 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
         }
     }
     Ok(Reply::Output(if resolvers {
-        proxy::no_resolvers(form)
+        proxy::no_resolvers(form, shared.global.tune.bufsize as usize)
     } else {
         proxy::dump(shared, &selection, form)
     }))
@@ -356,7 +389,7 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&out),
             "\"tags\":{\"origin\":\"Key\",\"nature\":\"Name\",\"scope\":\"Service\"},\
-             \"value\":{\"type\":\"str\",\"value\":\"a,b\"}}"
+             \"value\":{\"type\":\"str\",\"value\":\"a,b\"}"
         );
     }
 

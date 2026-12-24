@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""Sends the same bytes to the stats sockets of the reference and of ours, after
+the same traffic, and shows what differs.
+
+    python3 -B cli_compare.py <reference dir> <our haproxy> [-k word] [-v]
+
+A case is a name and steps (CASES below). Each binary runs each group of cases
+in a fresh process. Pids, dates, times and timings are masked, and what
+`help` lists is cut to the commands we have."""
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+CONFIG = """
+global
+    stats socket {dir}/adm.sock level admin
+    stats socket {dir}/op.sock
+    stats socket {dir}/usr.sock level user severity-output number
+    stats timeout 3s
+    tune.bufsize {bufsize}
+
+defaults
+    mode http
+    timeout client 3s
+    timeout server 3s
+    timeout connect 500ms
+
+frontend fe
+    bind 127.0.0.1:{fe}
+    http-request deny if {{ path /deny }}
+    http-request redirect location /x if {{ path /redir }}
+    default_backend be
+
+backend be
+    balance roundrobin
+    server s1 127.0.0.1:{s1}
+    server s2 127.0.0.1:{s2} backup
+    server s3 127.0.0.1:1 disabled weight 5
+
+listen li
+    bind 127.0.0.1:{li}
+    option socket-stats
+    server x 127.0.0.1:{s1}
+"""
+
+
+def free_ports(count):
+    sockets = [socket.socket() for _ in range(count)]
+    for s in sockets:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in sockets]
+    for s in sockets:
+        s.close()
+    return ports
+
+
+def serve(sock):
+    """A server which answers every request head with `ok` and keeps the
+    connection."""
+
+    def handle(c):
+        data = b""
+        try:
+            while True:
+                more = c.recv(65536)
+                if not more:
+                    break
+                data += more
+                while b"\r\n\r\n" in data:
+                    data = data.split(b"\r\n\r\n", 1)[1]
+                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        except OSError:
+            pass
+        c.close()
+
+    while True:
+        c, _ = sock.accept()
+        threading.Thread(target=handle, args=(c,), daemon=True).start()
+
+
+def backend():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(64)
+    threading.Thread(target=serve, args=(s,), daemon=True).start()
+    return s.getsockname()[1]
+
+
+class Run:
+    def __init__(self, binary, ports, bufsize):
+        self.dir = tempfile.mkdtemp(prefix="clic")
+        self.ports = ports
+        config = CONFIG.format(dir=self.dir, bufsize=bufsize, **ports)
+        with open(self.dir + "/a.cfg", "w") as f:
+            f.write(config)
+        self.log = open(self.dir + "/log", "w+b")
+        self.process = subprocess.Popen(
+            [binary, "-f", self.dir + "/a.cfg", "-db"], stdout=self.log, stderr=self.log
+        )
+        for _ in range(200):
+            if os.path.exists(self.dir + "/adm.sock"):
+                try:
+                    self.talk("adm", [b"\n"])
+                    break
+                except OSError:
+                    pass
+            time.sleep(0.02)
+        self.seen = self.log.seek(0, 2)
+
+    def connect(self, who):
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(8)
+        s.connect(f"{self.dir}/{who}.sock")
+        return s
+
+    def talk(self, who, pieces, shut=True, pause=0.05):
+        s = self.connect(who)
+        out = b""
+        try:
+            for piece in pieces:
+                s.sendall(piece)
+                if len(pieces) > 1:
+                    time.sleep(pause)
+            if shut:
+                s.shutdown(socket.SHUT_WR)
+            while True:
+                more = s.recv(65536)
+                if not more:
+                    break
+                out += more
+        except OSError as e:
+            out += b"<%s>" % type(e).__name__.encode()
+        s.close()
+        return out
+
+    def http(self, port, requests):
+        """One connection to `port`, the raw requests one after the other."""
+        out = []
+        s = socket.socket()
+        s.settimeout(5)
+        try:
+            s.connect(("127.0.0.1", self.ports[port]))
+        except OSError as e:
+            return type(e).__name__.encode()
+        for request in requests:
+            data = b""
+            try:
+                s.sendall(request)
+                while b"\r\n\r\n" not in data:
+                    more = s.recv(65536)
+                    if not more:
+                        break
+                    data += more
+            except OSError as e:
+                data += type(e).__name__.encode()
+            out.append(data.split(b"\r\n", 1)[0])
+        s.close()
+        time.sleep(0.05)
+        return b"\n".join(out)
+
+    def said(self):
+        """The warnings and alerts since the last call."""
+        time.sleep(0.02)
+        self.log.seek(self.seen)
+        data = self.log.read()
+        self.seen = self.log.tell()
+        return re.sub(rb"\(\d+\)", b"(PID)", data)
+
+    def stop(self):
+        self.process.terminate()
+        try:
+            self.process.wait(5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+GET = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
+TRAFFIC = [
+    ("http", "fe", [GET]),
+    ("http", "fe", [GET, GET]),
+    ("http", "li", [GET]),
+    ("http", "fe", [b"GET /deny HTTP/1.1\r\nhost: a\r\n\r\n"]),
+    ("http", "fe", [b"GET /redir HTTP/1.1\r\nhost: a\r\n\r\n"]),
+    ("http", "fe", [b"GET / HTTP/1.1\r\nbad header\x01: x\r\n\r\n"]),
+]
+
+
+def cli(text, who="adm", **options):
+    pieces = text if isinstance(text, list) else [text]
+    return ("cli", who, [p.encode() if isinstance(p, str) else p for p in pieces], options)
+
+
+# name -> steps. A step is cli(...), ("http", "fe"|"li", [requests]) or
+# ("said",) for what the process has said on its standard error.
+CASES = {
+    "lines": [
+        cli("\n"),
+        cli(";;\n"),
+        cli("echo a\\;b;echo c\\\\ d\n"),
+        cli("echo a\\\nb\n"),
+        cli("echo a\0echo b\n"),
+        cli("echo x"),
+        cli("echo a  b   c;echo\n"),
+        cli("show cli level\r\n"),
+        cli("show cli level;\n"),
+        cli("quit\nshow cli level\n"),
+        cli("show cli level;quit;show cli level\n"),
+        cli("echo" + " a" * 63 + "\n"),
+        cli("echo" + " a" * 64 + "\n"),
+        cli("echo" + " a" * 63 + "  \n"),
+        cli(["echo sp", "lit\n"]),
+        cli("echo first\necho second\n"),
+    ],
+    "prompt": [
+        cli("prompt\nshow cli level\n\nfoo\n"),
+        cli("prompt\r\nshow cli level\r\nquit\r\n"),
+        cli("prompt\nshow cli level;show cli level\n"),
+        cli("prompt i\nshow cli level;show cli level\nshow cli level\n"),
+        cli("prompt p;echo a\necho b\n"),
+        cli("prompt n\necho b\n"),
+        cli("prompt\nprompt\necho b\n"),
+        cli("prompt timed\n\n"),
+        cli("prompt help\n"),
+        cli("prompt xx\n"),
+        cli("prompt\necho a\necho b"),
+        cli(["prompt\n", "echo a\n", "echo b;echo c\n", "quit\n"]),
+        cli("set severity-output number\nshow cli level\n"),
+    ],
+    "payload": [
+        cli("echo <<EOF\nl1\nEOF\n"),
+        cli("<<EOF\n"),
+        cli("prompt\necho <<\nl1\n\nshow cli level\n"),
+        cli("prompt\necho <<EOF\nl1\nl2\nEOF\necho z\n"),
+        cli(["prompt\necho <<EOF\n", "l1\n", "l", "2\nEOF\n"]),
+        cli(["echo <<E\n", "x" * 100 + "\n", "E\n"]),
+        cli("echo <<" + "P" * 65 + "\n"),
+        cli("prompt\necho <<" + "P" * 64 + "\nx\n" + "P" * 64 + "\n"),
+        cli("add map virt@none <<\nk v\n\n"),
+    ],
+    "limits": [
+        cli("echo " + "a" * 17000 + "\n"),
+        cli("a" * 17000),
+        cli("echo " + "a" * (16384 - 6) + "\n"),
+        cli("echo " + "a" * (16384 - 5) + "\n"),
+        cli("echo hi\necho " + "a" * 17000 + "\n"),
+        cli("prompt\necho " + "a" * 17000 + "\n"),
+        cli("echo <<E\n" + ("x" * 1000 + "\n") * 100 + "E\n"),
+        cli("echo <<E\n" + "x" * 40000 + "\nE\n"),
+        cli("echo <<E\n" + ("x" * 1000 + "\n") * 200 + "E\n"),
+    ],
+    "unknown": [
+        cli("help\n"),
+        cli("foo\n"),
+        cli("show\n"),
+        cli("show cli\n"),
+        cli("help quit;help prompt\n"),
+        cli("help set maxconn\n"),
+        cli("help show cli\n"),
+        cli("show stats\n"),
+        cli("set server\n"),
+    ],
+    "levels": [
+        cli("show cli level\n", "adm"),
+        cli("show cli level\n", "op"),
+        cli("show cli level\n", "usr"),
+        cli("operator;show cli level;user;show cli level;operator;show cli level\n"),
+        cli("user;show env;set maxconn global 1;set server be/s1 state maint\n"),
+        cli("operator;set maxconn global 1;clear counters;clear counters all;user;clear counters\n"),
+        cli("expert-mode\nexpert-mode on\n"),
+        cli("expert-mode;expert-mode on;expert-mode;experimental-mode on;experimental-mode;user;expert-mode\n"),
+        cli("operator -;echo a;user -;echo b\n"),
+        cli("set maxconn global 5;add acl x y;add map x y z;set rate-limit sessions global 1\n", "op"),
+        cli("foo;show env nope;show cli level\n", "usr"),
+        cli("set severity-output number;foo\n"),
+        cli("set severity-output string;show env NOPE;show cli level;set severity-output none;show cli level\n"),
+        cli("set severity-output;set severity-output foo;set severity-output none x\n"),
+        cli("set severity-output string -;show version\n"),
+    ],
+    "general": [
+        cli("show version\n"),
+        cli("show env HAPROXY_LOCALPEER;show env NOPE;show env HAPROXY_LOC\n"),
+        cli("show cli sockets\n"),
+        cli("show anon;set anon on 5;show anon;set anon off;show anon\n"),
+        cli("set anon on 0;set anon off x;set anon global-key 5;set anon global-key x\n"),
+        cli("show anon\n", "usr"),
+        cli("set timeout;set timeout cli;set timeout cli 0;set timeout cli x;set timeout foo 1;set timeout cli 3\n"),
+    ],
+    "settings": [
+        cli("set maxconn global;set maxconn global 100000000\n"),
+        cli("set maxconn global 1234;show info\n", keep="Maxconn"),
+        cli("set maxconn global 0;show info\n", keep="Maxconn"),
+        cli("set maxconn frontend;set maxconn frontend nosuch 1;set maxconn frontend fe;set maxconn frontend fe -1;set maxconn frontend be 1\n"),
+        cli("set maxconn frontend fe 12;set maxconn server be/s1 3\n"),
+        cli("show stat\n", columns="pxname,svname,slim"),
+        cli("set maxconn server be;set maxconn server be/x;set maxconn server be/s1;set maxconn server be/s1 x;set maxconn server be/s1 1x;set maxconn server nob/s1 3\n"),
+        cli("set rate-limit;set rate-limit connections global;set rate-limit connections global -1;set rate-limit connections x 1\n"),
+        cli("set rate-limit connections global 100;set rate-limit sessions global 50;set rate-limit ssl-sessions global 7;set rate-limit http-compression global 2;show info\n", keep="Limit|RateLim"),
+    ],
+    "servers": TRAFFIC[:2] + [
+        cli("set server be;set server be/;set server /s1;set server x/s1;set server be/x;set server be/s1\n"),
+        cli("set server be/s1 foo;set server be/s1 state foo;set server be/s1 weight;set server be/s1 weight x;set server be/s1 weight 257;set server be/s1 weight -1;set server be/s1 weight -1%;set server be/s1 weight 1x\n"),
+        cli("set server be/s1 health foo;set server be/s1 agent up;set server be/s1 agent-addr;set server be/s1 agent-port 1;set server be/s1 agent-send x;set server be/s1 check-port 1;set server be/s1 check-addr;set server be/s1 fqdn;set server be/s1 fqdn a;set server be/s1 name;set server be/s1 ssl on\n"),
+        cli("get weight;get weight be;get weight x/y;get weight be/y;get weight be/s3;get weight #3/#1\n"),
+        cli("set weight;set weight be/s1;set weight be/s1 50%;get weight be/s1;set weight be/s1 5;get weight be/s1;enable server;disable server be\n"),
+        ("said",),
+        cli("set server be/s1 state maint\n"),
+        cli("set server be/s1 state maint\n"),
+        cli("show stat\n", columns="pxname,svname,status,weight,act,bck,chkdown"),
+        cli("set server be/s1 state drain\n"),
+        cli("set server be/s1 state ready\n"),
+        cli("set server be/s2 state maint\n"),
+        ("said",),
+        cli("set server be/s1 state maint\n"),
+        ("said",),
+        cli("show stat\n", columns="pxname,svname,status,weight,act,bck,chkdown,downtime"),
+        ("http", "fe", [GET]),
+        cli("set server be/s2 state ready;set server be/s1 state ready\n"),
+        cli("set server be/s1 state drain;set server be/s1 state maint;set server be/s1 state drain\n"),
+        cli("set server be/s1 health down;set server be/s1 state ready;set server be/s1 health down;set server be/s1 state maint;set server be/s1 state ready\n"),
+        cli("set server be/s1 health down;set server be/s1 health up;set server be/s1 health stopping\n"),
+        cli("show stat be 4 -1\n", columns="svname,status,weight,act,bck"),
+        ("http", "fe", [GET]),
+        cli("set server be/s1 health up;disable server be/s3;enable server be/s3;set server be/s3 state maint\n"),
+        ("said",),
+        cli("set server be/s1 addr\n"),
+        cli("set server be/s1 addr x\n"),
+        cli("set server be/s1 addr 127.0.0.1\n"),
+        cli("set server be/s1 addr 127.0.0.2 port x\n"),
+        cli("set server be/s1 addr 127.0.0.2 port 80\n"),
+        cli("set server be/s1 addr ::1\n"),
+        cli("set server be/s1 addr 127.0.0.1 port +1\n"),
+        cli("set server be/s1 addr 127.0.0.1 port -1\n"),
+        cli("show stat\n", columns="pxname,svname,addr"),
+    ],
+    "frontends": [
+        cli("disable frontend;disable frontend x;enable frontend;enable frontend fe;shutdown frontend;shutdown frontend nosuch;disable frontend be\n"),
+        ("said",),
+        cli("disable frontend fe\n"),
+        ("http", "fe", [GET]),
+        cli("show stat fe 1 -1\n", columns="pxname,status"),
+        cli("disable frontend fe\n"),
+        cli("enable frontend fe\n"),
+        ("http", "fe", [GET]),
+        cli("disable frontend li;show stat li 8 -1\n", columns="svname,status"),
+        cli("enable frontend li\n"),
+        ("http", "li", [GET]),
+        ("said",),
+        cli("shutdown frontend fe\n"),
+        ("http", "fe", [GET]),
+        cli("disable frontend fe;enable frontend fe;shutdown frontend fe\n"),
+        cli("show stat\n", columns="pxname,svname,status"),
+        ("said",),
+    ],
+    "stat": TRAFFIC + [
+        cli("show stat\n"),
+        cli("show stat\n", "usr"),
+        cli("user;show stat\n"),
+        cli("show stat typed\n"),
+        cli("show stat desc typed\n"),
+        cli("show stat json\n"),
+        cli("show stat no-maint up\n"),
+        cli("show stat fe -1 -1\n"),
+        cli("show stat li 8 -1\n"),
+        cli("show stat li 8 1\n"),
+        cli("show stat li 8 9 typed\n"),
+        cli("show stat be 4 2 json\n"),
+        cli("show stat 3 6 -1\n"),
+        cli("show stat -1 2 -1\n"),
+        cli("show stat #2 1 -1\n"),
+        cli("show stat x;show stat 1 2;show stat nosuch 1 1;show stat 0 1 1\n"),
+        cli("show stat domain;show stat domain x;show stat domain proxy be 2 -1\n"),
+    ],
+    "info": TRAFFIC + [
+        cli("show info\n"),
+        cli("show info typed\n"),
+        cli("show info desc\n"),
+        cli("show info json\n"),
+        cli("show info typed desc float\n"),
+        cli("show info float\n"),
+        cli("show schema json\n"),
+    ],
+    "clear": TRAFFIC + [
+        cli("clear counters\n"),
+        cli("show stat\n", columns="pxname,svname,stot,smax,rate_max,req_tot"),
+        cli("clear counters server;clear counters server be;clear counters server be/x;clear counters server x/y\n"),
+        cli("clear counters server be/s1 x\n"),
+        cli("show stat\n", columns="pxname,svname,stot,lbtot"),
+        cli("clear counters all\n"),
+        cli("show stat\n"),
+        ("http", "fe", [GET]),
+        cli("show stat\n", columns="pxname,svname,stot,bin,bout,req_tot"),
+    ],
+}
+
+# What depends on the moment or on the machine.
+VOLATILE_INFO = (
+    "Pid|Uptime|Uptime_sec|uptime|PoolAlloc_MB|PoolUsed_MB|PoolAlloc_bytes|PoolUsed_bytes|"
+    "Tasks|Run_queue|Idle_pct|TotalBytesOut|BytesOutRate|Start_time_sec|BootTime_ms|Worker_id|"
+    "ConnRate|SessRate|MaxConnRate|MaxSessRate|PatternsAdded"
+)
+VOLATILE_COLUMNS = set(
+    "lastchg lastsess qtime ctime rtime ttime qtime_max ctime_max rtime_max ttime_max "
+    "rate rate_max req_rate req_rate_max conn_rate conn_rate_max "
+    # Nothing counts for the multiplexers, and there are no connection pools.
+    "h1_open_connections h1_open_streams h1_total_connections h1_total_streams h1_bytes_in "
+    "h1_bytes_out srv_icur idle_conn_cur safe_conn_cur used_conn_cur need_conn_est".split()
+)
+
+
+def mask_csv(text, columns):
+    out, names = [], None
+    for line in text.split("\n"):
+        if line.startswith("# "):
+            names = line[2:].split(",")
+            if columns:
+                line = "# " + columns
+        elif names and line.count(",") >= 3:
+            fields = line.split(",")
+            if columns:
+                line = ",".join(fields[names.index(c)] for c in columns.split(","))
+            else:
+                line = ",".join(
+                    "*" if n in VOLATILE_COLUMNS and v else v for n, v in zip(names, fields)
+                )
+        out.append(line)
+    return "\n".join(out)
+
+
+def mask(data, run, options):
+    text = data.decode("latin1").replace(run.dir, "DIR")
+    # Both close with input unread, where the reset may or may not be seen.
+    text = text.replace("<ConnectionResetError>", "")
+    for name, port in run.ports.items():
+        text = re.sub(rf"\b{port}\b", name.upper(), text)
+    text = re.sub(r"\b(src|to) 127\.0\.0\.1:\d+", r"\1 127.0.0.1:N", text)
+    if options.get("keep"):
+        return "\n".join(l for l in text.split("\n") if re.search(options["keep"], l))
+    if "# pxname" in text:
+        text = mask_csv(text, options.get("columns"))
+    # show info, plain, typed and JSON
+    text = re.sub(rf"(?m)^({VOLATILE_INFO}): .*$", r"\1: *", text)
+    text = re.sub(rf"(?m)^(\d+\.({VOLATILE_INFO})\.1:\w+:\w+:)[^:\n]*", r"\1*", text)
+    text = re.sub(rf'("name":"({VOLATILE_INFO})"}},.*?"value":{{"type":"\w+","value":)("[^"]*"|[\d.]+)', r"\1*", text)
+    # show stat, typed and JSON
+    volatile = "|".join(sorted(VOLATILE_COLUMNS))
+    text = re.sub(rf"(?m)^([FBLS]\.\d+\.\d+\.\d+\.({volatile})\.1:\w+:\w+:)[^:\n]*", r"\1*", text)
+    text = re.sub(rf'("name":"({volatile})"}},.*?"value":{{"type":"\w+","value":)-?\d+', r"\1*", text)
+    text = re.sub(r"\[\d+:\d\d:\d\d:\d\d\]", "[UPTIME]", text)
+    return text
+
+
+def commands(help_text):
+    return {l for l in help_text.split("\n") if l.startswith("  ")}
+
+
+def cut_help(reference, ours, known):
+    """Cuts lists of commands in the reference's answer to those we have."""
+    if "commands" not in reference:
+        return reference, ours
+    out, lists_more = [], False
+    for line in reference.split("\n"):
+        if line.startswith("  ") and line not in known:
+            lists_more = True
+        else:
+            out.append(line)
+    if lists_more and "Unknown command" in reference:
+        # Suggestions are chosen among all commands: only the frame compares.
+        frame = lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("  "))
+        return frame(reference), frame(ours)
+    return "\n".join(out), ours
+
+
+def run_group(binary, ports, steps, bufsize=16384):
+    run = Run(binary, ports, bufsize)
+    results, known = [], set()
+    try:
+        known = commands(run.talk("adm", [b"expert-mode on;help\n"]).decode("latin1"))
+        for step in steps:
+            if step[0] == "cli":
+                _, who, pieces, options = step
+                out = mask(run.talk(who, pieces), run, options)
+                label = f"{who} {b''.join(pieces)[:150]!r}"
+            elif step[0] == "http":
+                out = run.http(step[1], step[2]).decode("latin1")
+                label = f"http {step[1]} {step[2][0][:60]!r}"
+            else:
+                out = mask(run.said(), run, {})
+                label = "standard error"
+            results.append((label, out))
+        # Whatever happened, it still answers.
+        results.append(("alive", run.talk("adm", [b"echo alive\n"]).decode("latin1")))
+    finally:
+        run.stop()
+    return results, known
+
+
+def concurrent(binary, ports):
+    """Two interactive clients taking turns, and one which does not read."""
+    run = Run(binary, ports, 16384)
+    out = []
+    try:
+        a, b = run.connect("adm"), run.connect("op")
+        for s, text in ((a, b"prompt\n"), (b, b"prompt\n"), (a, b"echo a\n"), (b, b"show cli level\n"),
+                        (a, b"user\n"), (b, b"show cli level\n"), (a, b"show cli level\n")):
+            s.sendall(text)
+            time.sleep(0.05)
+            out.append(("two clients " + repr(text), s.recv(65536).decode("latin1")))
+        deaf = run.connect("adm")
+        deaf.sendall(b"prompt\n" + b"show stat\n" * 1000)
+        time.sleep(0.3)
+        started = time.time()
+        a.sendall(b"echo still here\n")
+        out.append(("beside a client which does not read", a.recv(65536).decode("latin1")))
+        out.append(("within a second", str(time.time() - started < 1)))
+        # `stats timeout` ends an idle connection.
+        time.sleep(3.5)
+        out.append(("idle", b.recv(65536).decode("latin1")))
+    finally:
+        run.stop()
+    return out
+
+
+def main():
+    args = sys.argv[1:]
+    verbose = "-v" in args
+    args = [a for a in args if a != "-v"]
+    wanted = None
+    if "-k" in args:
+        at = args.index("-k")
+        wanted = args[at + 1]
+        del args[at : at + 2]
+    if len(args) != 2:
+        sys.exit(__doc__)
+    reference, ours = args[0] + "/haproxy", os.path.abspath(args[1])
+    servers = {"s1": backend(), "s2": backend()}
+    total = differ = 0
+    for name, steps in list(CASES.items()) + [("concurrent", None)]:
+        if wanted and wanted not in name:
+            continue
+        fe, li = free_ports(2)
+        ports = dict(servers, fe=fe, li=li)
+        if steps is None:
+            theirs, mine = concurrent(reference, ports), concurrent(ours, ports)
+            known = set()
+        else:
+            # Rows of typed output with descriptions are cut to the buffer,
+            # and where depends on values which are masked.
+            size = 65536 if name in ("stat", "info") else 16384
+            theirs, _ = run_group(reference, ports, steps, size)
+            mine, known = run_group(ours, ports, steps, size)
+        for (label, r), (_, o) in zip(theirs, mine):
+            total += 1
+            r, o = cut_help(r, o, known)
+            if r != o:
+                differ += 1
+                print(f"=== {name}: {label}")
+                show_difference(r, o, verbose)
+    print(f"{differ} of {total} steps differ")
+    sys.exit(differ != 0)
+
+
+def show_difference(reference, ours, verbose):
+    import difflib
+
+    lines = list(
+        difflib.unified_diff(reference.split("\n"), ours.split("\n"), "reference", "ours", n=0, lineterm="")
+    )
+    for line in lines if verbose else lines[:14]:
+        print("  " + line[: 1000 if verbose else 220])
+
+
+if __name__ == "__main__":
+    main()

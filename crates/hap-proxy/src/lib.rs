@@ -16,7 +16,8 @@
 //! - [`server`]: connecting, timeouts and retries.
 //! - [`errors`]: the responses the proxy makes itself.
 //! - [`log`]: the `log` lines and the logging of streams.
-//! - [`cli`]: `stats socket`, so far only accepted.
+//! - [`cli`]: `stats socket`: the command line interface, `show stat` and
+//!   `show info`.
 //!
 //! Parts to come, and where they plug in:
 //!

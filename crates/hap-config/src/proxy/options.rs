@@ -181,6 +181,8 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::TCP_SMART_ACCEPT)
     .union(Flags::TCP_SMART_CONNECT)
     .union(Flags::INDEPENDENT_STREAMS)
+    // served by `show stat`
+    .union(Flags::SOCKET_STATS)
     .union(Flags::HTTP_NO_DELAY)
     // served by the logs
     .union(Flags::DONTLOGNULL)

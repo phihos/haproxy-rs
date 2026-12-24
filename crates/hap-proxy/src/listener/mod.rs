@@ -117,6 +117,8 @@ fn accept(
     match pending.accept(options) {
         Some(Ok(accepted)) => {
             shared.jobs.fetch_add(1, Ordering::AcqRel);
+            // While no other thread holds counts it may give back.
+            count(shared, socket);
             let slot = Slot {
                 shared: shared.clone(),
                 counts: Some(counts),
@@ -199,17 +201,26 @@ fn throttled(shared: &Shared) -> Option<Duration> {
     Some(Duration::from_millis(u64::from(1000 / full).max(1)))
 }
 
-/// Accepts on `receiver` until the soft stop.
-pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiver: Receiver) {
-    let listener = match Listener::new(receiver) {
+/// Watches the socket for connections. It is done again after `disable
+/// frontend`, as what the socket said while it was disconnected would stay.
+fn register(receiver: &Receiver) -> Listener {
+    match receiver.try_clone().and_then(Listener::new) {
         Ok(listener) => listener,
         Err(error) => {
             // Without it the process would look alive and serve nothing.
             eprintln!("Cannot register a listener: {error}");
             std::process::exit(1);
         }
-    };
-    let destination = listener.local_address().ok().and_then(|a| a.inet());
+    }
+}
+
+/// Accepts on `receiver` until the soft stop.
+pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiver: Receiver) {
+    let mut registered = Some(register(&receiver));
+    let destination = registered
+        .as_ref()
+        .and_then(|l| l.local_address().ok())
+        .and_then(|a| a.inet());
     let options = AcceptOptions {
         max_fd: shared.max_fd,
         ..AcceptOptions::default()
@@ -234,6 +245,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 // The socket goes with the last thread's descriptor.
                 Status::Stopped => return,
                 Status::Paused => {
+                    registered = None;
                     if state.changed().await.is_err() {
                         return;
                     }
@@ -248,6 +260,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 continue;
             }
         }
+        let listener = registered.get_or_insert_with(|| register(&receiver));
         let pending = tokio::select! {
             pending = listener.pending() => pending,
             _ = state.changed() => continue,
@@ -279,13 +292,11 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 continue;
             }
         };
-        count(&shared, &socket);
         match socket.owner {
             Owner::Cli { bind } => {
                 let shared = shared.clone();
                 spawn_local(async move {
-                    cli::run(shared.clone(), bind, accepted.transport).await;
-                    shared.totals.lock().current_streams -= 1;
+                    cli::run(shared, bind, accepted.transport).await;
                     drop(slot);
                 });
             }

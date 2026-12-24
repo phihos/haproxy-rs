@@ -53,6 +53,7 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
         .cli_max_payload_size
         .map_or(DEFAULT_MAX_PAYLOAD, |n| n as usize);
     let mut client = Client::new(shared, bind);
+    // The listener counts the connection as a stream.
     let mut input = Input::new(bufsize, max_payload);
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut buffer = Vec::new();
@@ -122,7 +123,11 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
             }
         }
     }
+    client.shared.totals.lock().current_streams -= 1;
     let _ = writer.shutdown().await;
+    if ended {
+        return;
+    }
     // Closing with unread input would reset the connection.
     let mut left = 16 * bufsize;
     let drain = async {

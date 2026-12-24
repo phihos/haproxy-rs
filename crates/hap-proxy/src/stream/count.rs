@@ -82,6 +82,15 @@ impl Stream<'_> {
                     self.both(|c| c.denied_responses += 1);
                 }
             }
+            // A redirection is intercepted; other answers of rules are not.
+            Verdict::Respond(message)
+                if request
+                    && message
+                        .status_line()
+                        .is_some_and(|line| matches!(line.status, 301..=303 | 307 | 308)) =>
+            {
+                self.front(|c| c.intercepted += 1);
+            }
             Verdict::Invalid if request => self.front(|c| c.failed_requests += 1),
             Verdict::RewriteFailed => {
                 self.front(|c| {
