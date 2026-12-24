@@ -1,14 +1,29 @@
-//! What is captured of messages for the logs: `capture` and `declare capture`.
-//! C: cfgparse-listen.c: proxy_parse_capture(), proxy.c: proxy_parse_declare()
+//! What a section says about itself and its place among the others: captured
+//! fields, monitoring, `guid`, publishing and server state files.
+//! C: cfgparse-listen.c: proxy_parse_capture(), proxy_parse_monitor(),
+//! proxy_parse_be_opts(), proxy.c: proxy_parse_declare(), proxy_parse_guid()
 
 use hap_core::number::{atol, strtol};
+use hap_core::text::invalid_name_char;
+use hap_sample::acl::Condition;
 
+use super::http_rules::misplaced_http_request;
 use super::keywords::{Line, Outcome, Table, alert};
+use super::switching::condition;
 use super::{Caps, Mode, Proxy};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::Global;
 
-pub(super) const KEYWORDS: Table = &[("capture", capture), ("declare", declare)];
+pub(super) const KEYWORDS: Table = &[
+    ("be-unpublished", be_unpublished),
+    ("capture", capture),
+    ("declare", declare),
+    ("guid", guid),
+    ("load-server-state-from-file", load_server_state),
+    ("monitor", monitor),
+    ("monitor-uri", monitor_uri),
+    ("server-state-file-name", server_state_file_name),
+];
 
 /// One slot of `req.hdr` or `res.hdr` captures.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +42,33 @@ pub struct Captures {
     pub response: Vec<CaptureHeader>,
     /// `capture cookie`: the name and the length.
     pub cookie: Option<(Vec<u8>, u32)>,
+}
+
+/// `monitor-uri` and `monitor fail`.
+#[derive(Debug, Default, Clone)]
+pub struct Monitor {
+    pub uri: Option<Vec<u8>>,
+    /// Monitor requests fail when one of these holds. Never inherited.
+    pub fail: Vec<Condition>,
+}
+
+/// `load-server-state-from-file`
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum StateSource {
+    #[default]
+    None,
+    /// The file of the global `server-state-file`.
+    Global,
+    /// A file of the backend's own.
+    Local,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ServerState {
+    pub source: StateSource,
+    /// `server-state-file-name`; [`finish_server_state`] fills it in
+    /// for a local file without one.
+    pub file_name: Option<Vec<u8>>,
 }
 
 /// Takes the next slot of a direction.
@@ -173,6 +215,187 @@ fn declare(line: &mut Line) -> Outcome {
     Ok(())
 }
 
+fn monitor_uri(line: &mut Line) -> Outcome {
+    line.warn_without(Caps::FE, "");
+    line.at_most(1)?;
+    let (keyword, uri) = (line.statement.arg(0), line.statement.arg(1));
+    if uri.is_empty() {
+        return Err(alert(&[b"'", keyword, b"' expects an URI."]));
+    }
+    line.proxy.monitor.uri = Some(uri.to_vec());
+    line.context.not_served(keyword);
+    Ok(())
+}
+
+fn monitor(line: &mut Line) -> Outcome {
+    line.warn_without(Caps::FE, "");
+    let (keyword, what) = (line.statement.arg(0), line.statement.arg(1));
+    if line.proxy.caps.contains(Caps::DEF) {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' not allowed in 'defaults' section.",
+        ]));
+    }
+    if what != b"fail" {
+        return Err(alert(&[b"'", keyword, b"' only supports 'fail'."]));
+    }
+    if !matches!(line.arg(2), b"if" | b"unless") {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b" ",
+            what,
+            b"' requires either 'if' or 'unless' followed by a condition.",
+        ]));
+    }
+    // C: warnif_misplaced_monitor()
+    if line.proxy.http_request.is_empty() {
+        misplaced_http_request(line.context, line.proxy, &[keyword, what]);
+    } else {
+        line.context.warning(&[
+            b" : a '",
+            keyword,
+            b" ",
+            what,
+            b"' rule placed after an 'http-request' rule will still be processed before.",
+        ]);
+    }
+    let words: Vec<&[u8]> = line.statement.args_from(2).collect();
+    let parsed = condition(line.context, line.proxy, &words).map_err(|why| {
+        alert(&[
+            b"error detected while parsing a '",
+            keyword,
+            b" ",
+            what,
+            b"' condition : ",
+            why.as_bytes(),
+            b".",
+        ])
+    })?;
+    line.proxy.monitor.fail.push(parsed);
+    line.context.not_served(b"monitor fail");
+    Ok(())
+}
+
+/// What `guid_name()` calls a proxy.
+fn guid_owner(proxy: &Proxy) -> Vec<u8> {
+    [proxy.type_name().as_bytes(), b" ", &proxy.name].concat()
+}
+
+/// `guid_is_valid_fmt()` and `guid_insert()`
+fn guid(line: &mut Line) -> Outcome {
+    let (keyword, value) = (line.statement.arg(0), line.statement.arg(1));
+    if line.proxy.caps.contains(Caps::DEF) {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' not allowed in 'defaults' section.",
+        ]));
+    }
+    if value.is_empty() {
+        return Err(alert(&[b"'", keyword, b"' : expects an argument"]));
+    }
+    let failed = |why: &[&[u8]]| {
+        let why = why.concat();
+        Err(alert(&[b"'", keyword, b"': ", &why]))
+    };
+    if value.len() > 127 {
+        return failed(&[b"invalid length"]);
+    }
+    if let Some(at) = invalid_name_char(value) {
+        return failed(&[b"invalid character '", &value[at..=at], b"'"]);
+    }
+    let owner = guid_owner(line.proxy);
+    let guids = &mut line.context.proxies.guids;
+    // A proxy that has one already gets the new one in its place, and C does
+    // not look whether another has it.
+    if let Some((guid, _)) = guids.iter_mut().find(|(_, o)| *o == owner) {
+        *guid = value.to_vec();
+        return Ok(());
+    }
+    if let Some((_, other)) = guids.iter().find(|(g, _)| g == value) {
+        return failed(&[b"duplicate entry with ", other]);
+    }
+    guids.push((value.to_vec(), owner));
+    Ok(())
+}
+
+fn be_unpublished(line: &mut Line) -> Outcome {
+    let keyword = line.statement.arg(0);
+    let refuse = |tail: &[u8]| Err(alert(&[b"'", keyword, tail]));
+    if line.proxy.caps.contains(Caps::DEF) {
+        return refuse(b"' not allowed in 'defaults' section.");
+    }
+    if !line.proxy.caps.contains(Caps::BE) {
+        return refuse(b"' only available in backend or listen section.");
+    }
+    line.proxy.unpublished = true;
+    line.context.not_served(keyword);
+    Ok(())
+}
+
+fn load_server_state(line: &mut Line) -> Outcome {
+    line.warn_without(Caps::BE, "");
+    let (keyword, value) = (line.statement.arg(0), line.statement.arg(1));
+    line.proxy.server_state.source = match value {
+        b"global" => StateSource::Global,
+        b"local" => StateSource::Local,
+        b"none" => StateSource::None,
+        _ => {
+            return Err(alert(&[
+                b"'",
+                keyword,
+                b"' expects 'global', 'local' or 'none'. Got '",
+                value,
+                b"'",
+            ]));
+        }
+    };
+    // Without a global `server-state-file`, which we do not know yet, there is
+    // nothing to load for `global`.
+    if line.proxy.server_state.source == StateSource::Local {
+        line.context.not_served(keyword);
+    }
+    Ok(())
+}
+
+fn server_state_file_name(line: &mut Line) -> Outcome {
+    line.warn_without(Caps::BE, "");
+    line.at_most(1)?;
+    let name = match line.statement.arg(1) {
+        b"" | b"use-backend-name" => line.proxy.name.clone(),
+        name => name.to_vec(),
+    };
+    line.proxy.server_state.file_name = Some(name);
+    Ok(())
+}
+
+/// Warns about a state file that is asked for but not set, and names the local
+/// one. C: proxy.c: proxy_finalize(), cfgparse.c: check_config_validity()
+pub(super) fn finish_server_state(diag: &mut Diagnostics, proxy: &mut Proxy) -> ErrorCode {
+    match proxy.server_state.source {
+        StateSource::None => {}
+        // There is no global `server-state-file` yet.
+        StateSource::Global => {
+            diag.warning(format!(
+                "backend '{}' configured to load server state file from global section \
+                 'server-state-file' directive. Unfortunately, 'server-state-file' is not set!",
+                String::from_utf8_lossy(&proxy.name)
+            ));
+            return ErrorCode::WARN;
+        }
+        StateSource::Local => {
+            let name = &proxy.name;
+            proxy
+                .server_state
+                .file_name
+                .get_or_insert_with(|| name.clone());
+        }
+    }
+    ErrorCode::empty()
+}
+
 /// Cuts a cookie capture to what `tune.http.cookielen` allows.
 /// C: proxy.c: proxy_finalize()
 pub(super) fn truncate_cookie(
@@ -196,11 +419,18 @@ pub(super) fn truncate_cookie(
     ErrorCode::WARN
 }
 
-/// `capture cookie` needs HTTP.
+/// `capture cookie` and `monitor-uri` need HTTP.
 pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &Proxy) {
-    if proxy.captures.cookie.is_some() && proxy.mode != Mode::Http {
+    if proxy.mode == Mode::Http {
+        return;
+    }
+    let statements = [
+        ("capture", proxy.captures.cookie.is_some()),
+        ("monitor-uri", proxy.monitor.uri.is_some()),
+    ];
+    for (statement, _) in statements.iter().filter(|(_, there)| *there) {
         diag.warning(format!(
-            "'capture' statement ignored for {} '{}' as it requires HTTP mode.",
+            "'{statement}' statement ignored for {} '{}' as it requires HTTP mode.",
             proxy.type_name(),
             String::from_utf8_lossy(&proxy.name)
         ));

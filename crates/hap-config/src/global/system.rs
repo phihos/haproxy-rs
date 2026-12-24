@@ -21,6 +21,11 @@ pub trait System {
     fn socket(&self, fd: i32) -> Result<SocketInfo, String>;
     /// Reads a whole file the configuration names.
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>>;
+    /// The size `stat()` gives for a path, 0 when there is none. Only messages
+    /// about what cannot be read, a directory, ask for it.
+    fn file_size(&self, _path: &Path) -> u64 {
+        0
+    }
     fn current_dir(&self) -> io::Result<PathBuf>;
     fn set_current_dir(&self, path: &Path) -> io::Result<()>;
     fn set_niceness(&self, niceness: i32) -> io::Result<()>;

@@ -305,6 +305,11 @@ fn misplaced(context: &mut Context, proxy: &Proxy, set: RuleSet, words: &[&[u8]]
     if before_content && placed_after(context, words, &rules.content, "tcp-request content") {
         return;
     }
+    if !proxy.monitor.fail.is_empty() {
+        let tail = b"' rule placed after a 'monitor fail' rule will still be processed before.";
+        context.warning(&[b" : a '", &words.join(&b' '), tail]);
+        return;
+    }
     if !placed_after(context, words, &proxy.http_request, "http-request") {
         misplaced_http_request(context, proxy, words);
     }

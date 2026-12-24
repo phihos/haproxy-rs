@@ -12,6 +12,7 @@ use super::ssl::missing_certificate;
 use super::target::{Prefix, lossy};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ServerVerify, System};
+use crate::proxy::connections::RetryOn;
 use crate::proxy::options::Check;
 use crate::proxy::{Caps, Mode, Proxy};
 
@@ -25,10 +26,10 @@ pub(in crate::proxy) struct Outcome {
 /// The server of the built-in HTTP client, which C checks after all others.
 pub(in crate::proxy) const HTTP_CLIENT: &[u8] = b"'server <HTTPCLIENT>/<HTTPCLIENT>' : ";
 
-/// The checks of the servers of `list[at]`. `fatal` says that a `healthcheck`
-/// was not found before, after which every proxy gives up at its first server
-/// (`proxy_finalize()` looks at the error code it was handed); it is set when
-/// that happens here.
+/// The checks of the servers of `list[at]`. `fatal` says that something was
+/// fatal before, such as a `healthcheck` that was not found, after which every
+/// proxy gives up at its first server (`proxy_finalize()` looks at the error
+/// code it was handed); it is set when a check is not found here.
 pub(in crate::proxy) fn check_servers(
     list: &mut [Proxy],
     at: usize,
@@ -84,7 +85,8 @@ pub(in crate::proxy) fn check_servers(
             errors += check_tls(proxy, server, global, system, &mut prefix, diag);
         }
 
-        if server.settings.fast_open {
+        let replayable = RetryOn::DISCONNECTED | RetryOn::TIMEOUT;
+        if server.settings.fast_open && !proxy.connections.retry_on.contains(replayable) {
             prefix.warning(
                 diag,
                 b"server has tfo activated, the backend should be configured with at least \
@@ -104,7 +106,16 @@ pub(in crate::proxy) fn check_servers(
         }
     }
 
-    let proxy = &mut list[at];
+    Outcome {
+        errors,
+        stopped: false,
+    }
+}
+
+/// Whether the servers fit the proxy's mode, which C looks at after the rules.
+/// Returns the number of errors.
+pub(in crate::proxy) fn check_modes(proxy: &mut Proxy, diag: &mut Diagnostics) -> usize {
+    let mut errors = 0;
     let http = proxy.mode == Mode::Http;
     let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
     for server in &mut proxy.servers {
@@ -117,6 +128,13 @@ pub(in crate::proxy) fn check_servers(
         if !http && server.settings.cookie.is_some() {
             diag.warning(format!(
                 "{about}ignoring cookie for server '{}' as HTTP mode is disabled.",
+                lossy(&server.name)
+            ));
+        }
+        if server.map_ports && proxy.persistence.rdp {
+            diag.warning(format!(
+                "{about}RDP cookie persistence will not work for server '{}' because it lacks \
+                 an explicit port number.",
                 lossy(&server.name)
             ));
         }
@@ -137,7 +155,7 @@ pub(in crate::proxy) fn check_servers(
                  mode.",
                 lossy(&server.name)
             ));
-            return give_up(errors + 1);
+            return errors + 1;
         }
     }
 
@@ -160,10 +178,7 @@ pub(in crate::proxy) fn check_servers(
             errors += 1;
         }
     }
-    Outcome {
-        errors,
-        stopped: false,
-    }
+    errors
 }
 
 /// The TLS versions the server is left with.

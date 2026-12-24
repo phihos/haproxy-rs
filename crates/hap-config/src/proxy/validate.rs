@@ -16,8 +16,8 @@ use super::sample::{Surroundings, print};
 use super::server;
 use super::stick::{DataType, StickTable, find_table};
 use super::{
-    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, errors, logging,
-    misc, options, persistence,
+    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections,
+    errors, logging, misc, options, persistence,
 };
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
@@ -127,8 +127,10 @@ pub(crate) fn check(
 
     status |= global.check_http_buffers(diag);
     assign_numbers(&mut proxies.list);
-    // A `healthcheck` that was not found: fatal, but not the end of the checks.
-    let mut fatal = false;
+    // Something was fatal, such as a `healthcheck` that was not found or an
+    // unknown `errorfiles` section: not the end of the checks, but every proxy
+    // gives up at its first server.
+    let mut fatal = status.contains(ErrorCode::FATAL);
     for at in 0..proxies.list.len() {
         if proxies.list[at].disabled {
             continue;
@@ -149,6 +151,7 @@ pub(crate) fn check(
             return status | checks.status | ErrorCode::ALERT_FATAL;
         }
         status |= checks.status;
+        fatal |= status.contains(ErrorCode::FATAL);
     }
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
@@ -370,7 +373,9 @@ impl Checks<'_> {
     fn finalize(&mut self, list: &mut [Proxy], at: usize) -> usize {
         let mut errors = 0;
         persistence::ignored_without_http(self.diag, &list[at]);
+        balance::ignored_without_http(self.diag, &mut list[at]);
         logging::fall_back_to_tcp(self.diag, &mut list[at]);
+        balance::ignored_without_log(self.diag, &mut list[at]);
         let proxy = &list[at];
         let kind = proxy.type_name();
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
@@ -424,6 +429,7 @@ impl Checks<'_> {
         }
         let (global, system) = (self.global, self.system);
         errors += logging::compile(global, system, self.state, self.diag, proxy);
+        errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
         errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
 
         let t = &proxy.timeouts;
@@ -449,6 +455,7 @@ impl Checks<'_> {
         }
         proxy.number_servers();
         self.status |= misc::truncate_cookie(self.global, self.diag, proxy);
+        self.status |= misc::finish_server_state(self.diag, proxy);
         let outcome =
             server::check_servers(list, at, self.global, self.system, self.diag, self.fatal);
         errors += outcome.errors;
@@ -475,8 +482,9 @@ impl Checks<'_> {
                 }
             }
             options::ignored_without_http(self.diag, &mut list[at]);
+            connections::ignored_without_http(self.diag, &mut list[at]);
         }
-        errors
+        errors + server::check_modes(&mut list[at], self.diag)
     }
 
     /// `option external-check` needs the global keyword and a command.

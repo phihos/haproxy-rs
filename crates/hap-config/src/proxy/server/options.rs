@@ -292,6 +292,15 @@ fn guid(t: &mut Target) -> Result<(), Problem> {
             [&b"'guid': invalid character '"[..], &[c], b"'"].concat(),
         ));
     }
+    // C does not look whether another has the new one.
+    if let Some((taken, _)) = t
+        .settings
+        .guid
+        .and_then(|at| t.context.proxies.guids.get_mut(at))
+    {
+        *taken = guid;
+        return Ok(());
+    }
     if let Some((_, owner)) = t.context.proxies.guids.iter().find(|(g, _)| *g == guid) {
         return Err(Problem::Fatal(
             [b"'guid': duplicate entry with ", owner.as_slice()].concat(),
@@ -304,6 +313,7 @@ fn guid(t: &mut Target) -> Result<(), Problem> {
         t.name.unwrap_or(t.statement.arg(1)),
     ]
     .concat();
+    t.settings.guid = Some(t.context.proxies.guids.len());
     t.context.proxies.guids.push((guid, owner));
     Ok(())
 }

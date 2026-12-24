@@ -4,7 +4,7 @@ use hap_core::number::atol;
 use hap_core::units::TimeError;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert, warning};
-use super::{Balance, Caps, Mode, Timeouts};
+use super::{Caps, Mode, Timeouts};
 use crate::global::time;
 
 /// The keywords of this module.
@@ -15,7 +15,6 @@ pub(super) const KEYWORDS: Table = &[
     ("srvtimeout", timeout),
     ("appsession", removed),
     ("backlog", limit),
-    ("balance", balance),
     ("bind-process", removed),
     ("block", removed),
     ("cliexp", removed),
@@ -119,23 +118,6 @@ pub(super) fn retries(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.retries = atol(value) as i32;
-    Ok(())
-}
-
-/// `balance`
-pub(super) fn balance(line: &mut Line) -> Outcome {
-    line.warn_without(Caps::BE, "");
-    line.proxy.balance = match line.arg(1) {
-        b"" => Balance::Random,
-        b"roundrobin" => Balance::RoundRobin,
-        _ => {
-            return Err(alert(&[
-                b"balance only supports 'roundrobin', 'static-rr', 'leastconn', 'source', 'uri', \
-                  'url_param', 'hash', 'hdr(name)', 'rdp-cookie(name)', 'log-hash' and 'sticky' \
-                  options.",
-            ]));
-        }
-    };
     Ok(())
 }
 

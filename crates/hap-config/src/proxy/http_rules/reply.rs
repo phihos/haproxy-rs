@@ -279,18 +279,28 @@ pub(crate) fn error_file(context: &mut Context, path: &[u8]) -> Result<Arc<Messa
     let limits = limits(context);
     let system = context.system;
     let diag = &mut *context.diag;
-    context.proxies.messages.file(
+    // C opens a directory and looks at its size before the read fails.
+    let mut directory_size = 0;
+    let message = context.proxies.messages.file(
         path,
         limits,
         || {
-            let content = system.read_file(OsStr::from_bytes(path).as_ref());
-            content.map_err(|error| match error.kind() {
-                io::ErrorKind::IsADirectory => ReadError::Read,
+            let file = OsStr::from_bytes(path).as_ref();
+            system.read_file(file).map_err(|error| match error.kind() {
+                io::ErrorKind::IsADirectory => {
+                    directory_size = system.file_size(file);
+                    ReadError::Read
+                }
                 _ => ReadError::Open,
             })
         },
         |warning| diag.warning(warning),
-    )
+    );
+    if directory_size > limits.buffer_size as u64 {
+        let size = format!("' larger than {} bytes. Truncating.", limits.buffer_size);
+        diag.warning([b"custom error message file '", path, size.as_bytes()].concat());
+    }
+    message
 }
 
 /// The settings error messages depend on.

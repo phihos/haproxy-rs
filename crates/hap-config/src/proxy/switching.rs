@@ -77,6 +77,13 @@ pub(super) fn condition(
 
 /// `warnif_cond_conflicts()`: says when a condition cannot work at `places`.
 pub(super) fn warn_conflicts(context: &mut Context, condition: &Condition, places: u32) {
+    if let Some(message) = conflict_message(condition, places) {
+        context.warning(&[b" : '", message.as_bytes(), b"'."]);
+    }
+}
+
+/// Why `condition` cannot work at `places`.
+pub(super) fn conflict_message(condition: &Condition, places: u32) -> Option<String> {
     let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let place = place_name(places);
     let message = if let Some(acl) = condition.conflict(places) {
@@ -105,9 +112,9 @@ pub(super) fn warn_conflicts(context: &mut Context, condition: &Condition, place
             )
         }
     } else {
-        return;
+        return None;
     };
-    context.warning(&[b" : '", message.as_bytes(), b"'."]);
+    Some(message)
 }
 
 /// `use-server <server> {if|unless} <condition>`

@@ -3,8 +3,8 @@
 use hap_core::fingerprint::best_match;
 
 use super::{
-    Proxy, Timeouts, balance, bind, errors, http_rules, logging, misc, options, persistence,
-    server, settings, stick, switching, tcp_rules,
+    Proxy, Timeouts, balance, bind, connections, errors, http_rules, logging, misc, options,
+    persistence, server, settings, stick, switching, tcp_rules,
 };
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
@@ -101,6 +101,7 @@ pub(super) type Table = &'static [(&'static str, Handler)];
 const FAMILIES: &[Table] = &[
     balance::KEYWORDS,
     bind::KEYWORDS,
+    connections::KEYWORDS,
     errors::KEYWORDS,
     http_rules::KEYWORDS,
     logging::KEYWORDS,
@@ -290,6 +291,7 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
         return ErrorCode::ALERT_FATAL;
     };
     let name = statement.arg(0);
+    current.proxy.last_line = context.line;
     let handler = handler(name);
     let outcome = match handler {
         Some(handler) => handler(&mut Line {

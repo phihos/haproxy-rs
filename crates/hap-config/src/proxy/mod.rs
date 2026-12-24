@@ -3,6 +3,7 @@
 
 pub mod balance;
 mod bind;
+pub mod connections;
 pub mod errors;
 pub mod http_rules;
 mod keywords;
@@ -31,6 +32,7 @@ use hap_sample::expr::BadRegex;
 use hap_sample::logformat::LogFormat;
 
 pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
+pub use balance::Balance;
 pub use http_rules::HttpRule;
 pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
@@ -112,15 +114,6 @@ impl Mode {
             Mode::Spop => "spop",
         }
     }
-}
-
-/// The load balancing algorithm.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Balance {
-    /// No `balance` line, and `balance` without an argument.
-    #[default]
-    Random,
-    RoundRobin,
 }
 
 /// The `timeout` settings in milliseconds, 0 waiting for ever.
@@ -235,6 +228,14 @@ pub struct Proxy {
     pub persistence: persistence::Persistence,
     pub hashing: balance::Hashing,
     pub captures: misc::Captures,
+    pub connections: connections::Connections,
+    pub monitor: misc::Monitor,
+    pub server_state: misc::ServerState,
+    /// `be-unpublished`
+    pub unpublished: bool,
+    /// The last line of the section that was read, where C places arguments
+    /// it resolves late.
+    last_line: u32,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
     /// Regular expressions that did not compile; reported at the end.
@@ -285,6 +286,11 @@ impl Proxy {
             persistence: persistence::Persistence::default(),
             hashing: balance::Hashing::default(),
             captures: misc::Captures::default(),
+            connections: connections::Connections::default(),
+            monitor: misc::Monitor::default(),
+            server_state: misc::ServerState::default(),
+            unpublished: false,
+            last_line: 0,
             rules_from: None,
             bad_regexes: Vec::new(),
             http_upgrade: false,
@@ -303,6 +309,7 @@ impl Proxy {
         self.persistence.inherit(&from.persistence, self.caps);
         self.tcp.request_inspect_delay = from.tcp.request_inspect_delay;
         self.tcp.response_inspect_delay = from.tcp.response_inspect_delay;
+        self.connections.inherit(&from.connections, self.caps);
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
@@ -311,12 +318,14 @@ impl Proxy {
             (t.tarpit, t.http_request, t.http_keep_alive) =
                 (d.tarpit, d.http_request, d.http_keep_alive);
             self.default_backend.clone_from(&from.default_backend);
+            self.monitor.uri.clone_from(&from.monitor.uri);
             self.request_captures = from.request_captures;
             self.response_captures = from.response_captures;
         }
         if self.caps.contains(Caps::BE) {
-            self.balance = from.balance;
+            self.balance.clone_from(&from.balance);
             self.hashing = from.hashing;
+            self.server_state.source = from.server_state.source;
             self.retries = from.retries;
             (t.connect, t.server, t.server_fin) = (d.connect, d.server, d.server_fin);
             (t.check, t.queue, t.tunnel) = (d.check, d.queue, d.tunnel);

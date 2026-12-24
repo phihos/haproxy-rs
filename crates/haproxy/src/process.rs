@@ -65,6 +65,10 @@ impl System for Host {
         std::fs::read(path)
     }
 
+    fn file_size(&self, path: &Path) -> u64 {
+        std::fs::metadata(path).map_or(0, |m| m.len())
+    }
+
     fn current_dir(&self) -> io::Result<PathBuf> {
         std::env::current_dir()
     }

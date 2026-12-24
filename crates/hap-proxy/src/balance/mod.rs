@@ -46,7 +46,7 @@ impl Balancer {
             .iter()
             .position(|s| usable(s) && s.settings.backup);
         let algorithm = match proxy.balance {
-            Balance::Random => Algorithm::Random,
+            Balance::Random { .. } => Algorithm::Random,
             Balance::RoundRobin => {
                 let weights: Vec<u32> = proxy
                     .servers
@@ -65,6 +65,8 @@ impl Balancer {
                         .collect(),
                 )
             }
+            // A start refuses the algorithms that are not served.
+            _ => Algorithm::Random,
         };
         Balancer {
             active,

@@ -17,6 +17,7 @@ use super::options::{number, time};
 use super::settings::{ProxyProtocol, Tlv, UseSource};
 use super::target::{Problem, Target, fatal, lossy};
 use crate::global::ParserEnv;
+use crate::parse::Context;
 
 pub(super) fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name))
@@ -41,13 +42,26 @@ pub(super) fn lookup<'a>(t: &'a Target) -> impl Fn(&[u8], Option<IpFamily>) -> O
 }
 
 /// An address that connections are made from or through.
-fn address(t: &Target, text: &[u8], opts: AddrOpts) -> Result<ParsedAddr, Vec<u8>> {
+pub(in crate::proxy) fn source_address(
+    context: &Context,
+    text: &[u8],
+    opts: AddrOpts,
+) -> Result<ParsedAddr, Vec<u8>> {
     let request = AddrRequest {
         opts: AddrOpts::RESOLVE | AddrOpts::PORT_OK | AddrOpts::STREAM | AddrOpts::CONNECT | opts,
-        experimental: t.context.global.experimental_allowed,
+        experimental: context.global.experimental_allowed,
         ..AddrRequest::default()
     };
-    parse_address(text, &request, &address_env(t))
+    let env = ParserEnv {
+        env: context.env,
+        system: context.system,
+        gai: context.global.getaddrinfo,
+    };
+    parse_address(text, &request, &env)
+}
+
+fn address(t: &Target, text: &[u8], opts: AddrOpts) -> Result<ParsedAddr, Vec<u8>> {
+    source_address(t.context, text, opts)
 }
 
 /// `'<keyword> <address>' : <why>`
@@ -193,7 +207,7 @@ pub(super) fn source(t: &mut Target) -> Result<(), Problem> {
 }
 
 /// `hdr_ip(name,occurrence)` after the parenthesis.
-fn header_source(text: &[u8]) -> UseSource {
+pub(in crate::proxy) fn header_source(text: &[u8]) -> UseSource {
     let space = |c: &u8| hap_core::number::is_space(*c);
     let start = text.iter().position(|c| !space(c)).unwrap_or(text.len());
     let text = &text[start..];

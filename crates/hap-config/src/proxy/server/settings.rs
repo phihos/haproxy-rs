@@ -282,6 +282,9 @@ pub struct Congestion {
 /// What the options of `server` and `default-server` lines set.
 #[derive(Debug, Clone)]
 pub struct ServerSettings {
+    /// Where its `guid` is among those taken; a second one on the line
+    /// replaces it.
+    pub guid: Option<usize>,
     pub weight: u16,
     pub backup: bool,
     /// Starts in maintenance.
@@ -344,6 +347,7 @@ pub struct ServerSettings {
 impl Default for ServerSettings {
     fn default() -> Self {
         Self {
+            guid: None,
             weight: 1,
             backup: false,
             disabled: false,

@@ -1,14 +1,27 @@
 //! Keeping connections to servers for later requests, and requests to the
 //! server they were on.
+//! C: cfgparse-listen.c: proxy_parse_cookie(), proxy_parse_persist(),
+//! proxy_parse_be_opts(), proxy.c: proxy_parse_force_be_switch()
 
 use bitflags::bitflags;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
+use hap_sample::acl::Condition;
+use hap_sample::place::val;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
+use super::switching::{condition, conflict_message, warn_conflicts};
 use super::{Caps, Mode, Proxy};
 use crate::diag::Diagnostics;
 
-pub(super) const KEYWORDS: Table = &[("cookie", cookie), ("http-reuse", http_reuse)];
+pub(super) const KEYWORDS: Table = &[
+    ("cookie", cookie),
+    ("dynamic-cookie-key", dynamic_cookie_key),
+    ("force-be-switch", force_be_switch),
+    ("force-persist", force_persist),
+    ("http-reuse", http_reuse),
+    ("ignore-persist", force_persist),
+    ("persist", persist),
+];
 
 /// `http-reuse`: which requests may go over a connection another one opened.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -52,18 +65,44 @@ pub struct Cookie {
     pub max_life: u32,
 }
 
+/// What a rule with a condition decides about persistence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistAction {
+    Force,
+    Ignore,
+    /// `force-be-switch`: use the backend although it is not published.
+    BackendSwitch,
+}
+
+#[derive(Debug, Clone)]
+pub struct PersistRule {
+    pub action: PersistAction,
+    pub condition: Condition,
+}
+
 /// The settings that tie requests to connections and servers.
 #[derive(Debug, Default, Clone)]
 pub struct Persistence {
     pub reuse: Reuse,
     pub cookie: Cookie,
+    /// `dynamic-cookie-key`
+    pub dynamic_cookie_key: Option<Vec<u8>>,
+    /// `persist rdp-cookie`
+    pub rdp: bool,
+    /// Its cookie, which only backends take over from their defaults.
+    pub rdp_cookie: Vec<u8>,
+    /// `force-persist`, `ignore-persist` and `force-be-switch`, in order.
+    pub rules: Vec<PersistRule>,
 }
 
 impl Persistence {
     pub(super) fn inherit(&mut self, from: &Persistence, caps: Caps) {
         self.reuse = from.reuse;
+        self.rdp = from.rdp;
         if caps.contains(Caps::BE) {
             self.cookie.clone_from(&from.cookie);
+            self.dynamic_cookie_key.clone_from(&from.dynamic_cookie_key);
+            self.rdp_cookie.clone_from(&from.rdp_cookie);
         }
     }
 }
@@ -91,6 +130,125 @@ fn http_reuse(line: &mut Line) -> Outcome {
     if matches!(reuse, Reuse::Aggressive | Reuse::Always) {
         line.context.not_served(b"http-reuse");
     }
+    Ok(())
+}
+
+fn dynamic_cookie_key(line: &mut Line) -> Outcome {
+    line.warn_without(Caps::BE, "");
+    let (keyword, key) = (line.statement.arg(0), line.statement.arg(1));
+    if key.is_empty() {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' expects <secret_key> as argument.",
+        ]));
+    }
+    line.proxy.persistence.dynamic_cookie_key = Some(key.to_vec());
+    line.context.not_served(keyword);
+    Ok(())
+}
+
+fn persist(line: &mut Line) -> Outcome {
+    line.at_most(1)?;
+    let method = line.statement.arg(1);
+    if method.is_empty() {
+        return Err(alert(&[b"missing persist method."]));
+    }
+    let Some(rest) = method.strip_prefix(b"rdp-cookie") else {
+        return Err(alert(&[b"unknown persist method."]));
+    };
+    line.proxy.persistence.rdp = true;
+    let name = match rest.strip_prefix(b"(") {
+        Some(name) => name
+            .iter()
+            .position(|&c| c == b')')
+            .filter(|&end| end > 0)
+            .map(|end| &name[..end]),
+        None => rest.is_empty().then_some(&b"msts"[..]),
+    };
+    let Some(name) = name else {
+        return Err(alert(&[
+            b"persist rdp-cookie(name)' requires an rdp cookie name.",
+        ]));
+    };
+    line.proxy.persistence.rdp_cookie = name.to_vec();
+    line.context.not_served(line.statement.arg(0));
+    Ok(())
+}
+
+/// `'<keyword>' <tail>`
+fn refuse(line: &Line, tail: &str) -> Failure {
+    alert(&[b"'", line.arg(0), b"' ", tail.as_bytes()])
+}
+
+fn not_in_defaults(line: &Line) -> Outcome {
+    if line.proxy.caps.contains(Caps::DEF) {
+        return Err(refuse(line, "not allowed in 'defaults' section."));
+    }
+    Ok(())
+}
+
+/// The condition from the word `if` or `unless` at 1 on.
+fn rule_condition(line: &mut Line) -> Result<Condition, Result<Failure, String>> {
+    if !matches!(line.arg(1), b"if" | b"unless") {
+        return Err(Ok(refuse(
+            line,
+            "requires either 'if' or 'unless' followed by a condition.",
+        )));
+    }
+    let words: Vec<&[u8]> = line.statement.args_from(1).collect();
+    condition(line.context, line.proxy, &words).map_err(Err)
+}
+
+/// `force-persist` and `ignore-persist`
+fn force_persist(line: &mut Line) -> Outcome {
+    not_in_defaults(line)?;
+    line.warn_without(Caps::BE, "");
+    let condition = rule_condition(line).map_err(|error| {
+        error.unwrap_or_else(|why| {
+            alert(&[
+                b"error detected while parsing a '",
+                line.arg(0),
+                b"' rule : ",
+                why.as_bytes(),
+                b".",
+            ])
+        })
+    })?;
+    warn_conflicts(line.context, &condition, val::BE_REQ_CNT);
+    let action = if line.arg(0) == b"force-persist" {
+        PersistAction::Force
+    } else {
+        PersistAction::Ignore
+    };
+    line.proxy
+        .persistence
+        .rules
+        .push(PersistRule { action, condition });
+    line.context.not_served(line.statement.arg(0));
+    Ok(())
+}
+
+fn force_be_switch(line: &mut Line) -> Outcome {
+    not_in_defaults(line)?;
+    if !line.proxy.caps.contains(Caps::FE) {
+        return Err(refuse(
+            line,
+            "only available in frontend or listen section.",
+        ));
+    }
+    let failed =
+        |line: &Line, why: String| alert(&[b"'", line.arg(0), b"' : ", why.as_bytes(), b"."]);
+    let condition =
+        rule_condition(line).map_err(|error| error.unwrap_or_else(|why| failed(line, why)))?;
+    if let Some(why) = conflict_message(&condition, val::FE_REQ_CNT) {
+        return Err(failed(line, why));
+    }
+    line.proxy.persistence.rules.push(PersistRule {
+        action: PersistAction::BackendSwitch,
+        condition,
+    });
+    line.context.not_served(line.statement.arg(0));
     Ok(())
 }
 
