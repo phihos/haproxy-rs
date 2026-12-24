@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 RUN_TYPES = {"default", "bug", "devel", "slow"}
@@ -27,6 +27,7 @@ class Result:
     status: str  # pass | fail | flaky | skip
     seconds: float
     detail: str = ""
+    causes: list[str] = field(default_factory=list)
 
 
 def discover(upstream: Path, prefixes: list[str] | None = None) -> list[str]:
@@ -52,6 +53,24 @@ def haproxy_args(upstream: Path) -> str:
     if not found:
         raise SystemExit("cannot find HAPROXY_ARGS in scripts/run-regtests.sh")
     return found[1]
+
+
+def causes_of(log: str, status: str, test: Path) -> list[str]:
+    """What the binary itself says is missing. Far more useful than the client's timeout that follows from it."""
+    if status == "skip":
+        return sorted({f"feature {f}" for f in re.findall(r"feature\((\w+)\)", test.read_text(errors="replace"))}) or ["skipped, see its feature commands"]
+    if status != "fail":
+        return []
+    found = {}
+    for alert in re.findall(r"\[ALERT\]\s+\(\d+\) : (.*)", log):
+        if m := re.search(r"('[^']+') is not served yet", alert):
+            found[f"not served: {m[1]}"] = 1
+        elif m := re.search(r"unknown keyword '([^']+)'", alert):
+            found[f"unknown keyword: '{m[1]}'"] = 1
+        elif "rror(s) found in config" not in alert and "Fatal errors found" not in alert:
+            text = re.sub(r"\[?/\S+?:\d+\]?|'[^']*/[^']*'", "#", alert)
+            found[f"refused: {text[:150]}"] = 1
+    return list(found) or ["runs, but behaves differently"]
 
 
 def _run_one(test: str, upstream: Path, binary: Path, vtest: Path, logs: Path | None, timeout: int) -> Result:
@@ -82,7 +101,7 @@ def _run_one(test: str, upstream: Path, binary: Path, vtest: Path, logs: Path | 
             logs.mkdir(parents=True, exist_ok=True)
             (logs / (test.replace("/", "_") + ".log")).write_text(log)
     shutil.rmtree(tmp, ignore_errors=True)
-    return Result(test, status, round(seconds, 2), detail)
+    return Result(test, status, round(seconds, 2), detail, causes_of(log, status, upstream / test))
 
 
 def run(tests: list[str], upstream: Path, binary: Path, vtest: Path, *, jobs: int = 6,

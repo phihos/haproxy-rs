@@ -435,6 +435,20 @@ def check(args) -> None:
     sys.exit("\n\n".join(errors)) if errors else print("all gates pass")
 
 
+def blockers(results: dict, exe: Path) -> list[dict]:
+    """What keeps the tests from passing, by how many need it. `alone`: tests that lack nothing else."""
+    lacking = features(REFERENCE / "haproxy") - features(exe)
+    needs = {}
+    for name, r in results.items():
+        if r.status != "pass":
+            causes = [c for c in r.causes if not c.startswith("feature ") or "+" + c.removeprefix("feature ") in lacking]
+            needs[name] = causes or ["runs, but behaves differently"]
+    count = Counter(c for causes in needs.values() for c in causes)
+    alone = Counter(causes[0] for causes in needs.values() if len(causes) == 1)
+    return [{"cause": c, "tests": n, "alone": alone[c], "examples": [t for t, causes in needs.items() if c in causes][:3]}
+            for c, n in sorted(count.items(), key=lambda kv: (-alone[kv[0]], -kv[1], kv[0]))]
+
+
 def parity(args) -> None:
     sh(["cargo", "build", "--workspace", "--quiet"], MAIN)
     exe, before = MAIN / "target/debug/haproxy", ratchet(MAIN, "passing.txt")
@@ -462,6 +476,7 @@ def parity(args) -> None:
     save(PORT / "parity/strictness-gaps.json", dict(Counter(strict.group(n) for n, d in strictness.items() if d).most_common()))
     silent = messages.measure(MAIN, REFERENCE, sorted(strict.home_of(REFERENCE)[0].glob("coverage/*")), make_options())
     save(PORT / "parity/uncompared-messages.json", silent)
+    save(PORT / "parity/test-blockers.json", blockers(results, exe))
     real = [n for n in strictness if n.startswith("vtc")]
     answers = strict.expected(REFERENCE)[1]
     valid = {n for n in strictness if answers[n].startswith("exit=0\n")}
