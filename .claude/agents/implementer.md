@@ -28,6 +28,8 @@ write idiomatic Rust, do not transliterate C.
   cases in total as the behaviour needs. What really takes longer (a build of everything, constant garbage collection) goes to the
   background while you work on; never wait with `sleep`. Unit tests run in every item's gates: a crate's tests take seconds. A test that
   does not end is a bug to find, not a timeout to wait for.
+- Compare and load test with `target/debug` (opt-level 1), which the gates build anyway. A release build compiles all dependencies a second time: at most
+  one per item, only to measure speed.
 - Correct first, then fast: measure speed once, fix what is cheap, name the factor and hand in.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more
   lenient nor stricter. Run the groups you work on before you finish:

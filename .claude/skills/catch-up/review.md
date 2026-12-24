@@ -36,3 +36,8 @@ closed only after five seconds. In comparisons of your own, print how long each 
 
 A deviation is accepted only if it is impossible to avoid with Rust-only dependencies. "Our library does not have it" is no such reason: ask whether the
 library takes it from outside, whether another crate has it, or whether we can write it. Until that is answered it is open work, with an item.
+
+Review and merge before starting anything new, while the author still knows the code and `main` has not moved under it.
+Test with the build the gates have made (`target/debug`, opt-level 1). A release build compiles every dependency again, up to ten minutes on a busy machine:
+make one per item at most, and only where speed is the question. Never share a target directory between worktrees. A difference in time that
+shows while others run load tests is measured again before it counts.

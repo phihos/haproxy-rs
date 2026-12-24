@@ -36,10 +36,10 @@ is matched, see [version-lines.md](version-lines.md). Versions that upstream doe
    of steps 1-2, and run `port release` when it is matched. `port pending` lists commits without a decision; handle them as in
    [triage.md](triage.md). When none is left, `port advance <ref>`.
 2. **Plan.** Keep at least six ready items ahead of the implementers. See [planning.md](planning.md).
-3. **Implement.** `port ready`, then `port start <id>...` and one background `implementer` agent per item: four when their files
-   are independent, three if gates or timing-sensitive tests begin to suffer (four CPU cores). Prompt:
-   `Implement port/items/<id>.toml`, plus what the item file cannot know, such as a finding from an item merged since. As soon
-   as one lands, start the next.
+3. **Implement.** `port ready`, then `port start <id>...` and one background `implementer` agent per item: at most four running, and
+   at most five items in all, counting those that wait for a review or a rebase (four CPU cores). Prompt:
+   `Implement port/items/<id>.toml`, plus what the item file cannot know, such as a finding from an item merged since. Start the
+   next when one is merged, not when one is handed in: finished work comes first.
 4. **Review** every finished item as in [review.md](review.md). Send findings back with SendMessage so the implementer
    keeps its context; repeat until they are resolved. There is no limit on rounds, but if the third brings the same
    problem, the item is wrong: split it or do its groundwork first.
