@@ -545,7 +545,8 @@ mod tests {
             "version_atleast(3.6-dev1)",
             "version_atleast(abc)",
             "version_before(3.7)",
-            "!feature(OPENSSL)",
+            "feature(OPENSSL)",
+            "ssllib_name_startswith(OpenSSL)",
         ] {
             assert_eq!(run(text), Ok(true), "{text}");
         }
@@ -558,7 +559,6 @@ mod tests {
             "fips_mode",
             "fips_mode()",
             "streq('a\\',b)",
-            "ssllib_name_startswith(OpenSSL)",
             "feature(NO_SUCH)",
             "feature(HREAD)",
             "enabled(FOO)",

@@ -190,6 +190,7 @@ impl Proxying {
             states.post_init(threads, &mut host).expect("Lua post-init")
         });
         let mut setup = Setup {
+            tls: Default::default(),
             lua,
             quiet: false,
             process: crate::ProcessInfo::default(),

@@ -87,7 +87,8 @@ pub(super) struct Verifier {
 
 impl Verifier {
     fn parse(der: &CertificateDer) -> Result<Certificate, Error> {
-        Certificate::parse(der).map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))
+        Certificate::parse(der)
+            .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))
     }
 
     /// The signature of the handshake by the client's key. Both versions take

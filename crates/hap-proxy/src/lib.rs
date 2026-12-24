@@ -41,9 +41,9 @@ mod server;
 mod session;
 mod stream;
 mod tcp;
-pub mod tls;
 #[cfg(test)]
 mod tests;
+pub mod tls;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};

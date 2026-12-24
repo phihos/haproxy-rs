@@ -452,7 +452,7 @@ pub(crate) fn address(of: Option<SocketAddr>) -> Option<LogAddress> {
 
 impl LogContext for Failed<'_> {
     fn frontend_is_ssl(&self) -> bool {
-        crate::tls::on_line(&self.shared, self.session)
+        crate::tls::on_line(self.shared, self.session)
     }
 
     fn ssl_version(&self) -> Option<&[u8]> {

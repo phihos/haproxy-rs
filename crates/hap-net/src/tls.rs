@@ -276,7 +276,9 @@ impl Read for Sniffing<'_, '_> {
 /// about the suites first.
 fn old_version(first: &[u8]) -> bool {
     matches!(first, [22, 3, _, _, _, 1, ..])
-        && first.get(9..11).is_some_and(|version| *version < [3, 3][..])
+        && first
+            .get(9..11)
+            .is_some_and(|version| *version < [3, 3][..])
 }
 
 /// A fatal alert before anything is encrypted.
@@ -296,13 +298,10 @@ pub(crate) async fn accept(
     let mut acceptor = Acceptor::default();
     let accepted = loop {
         let read = loop {
-            let mut guard = io
-                .readable()
-                .await
-                .map_err(|error| HandshakeError::Io {
-                    error,
-                    hello: false,
-                })?;
+            let mut guard = io.readable().await.map_err(|error| HandshakeError::Io {
+                error,
+                hello: false,
+            })?;
             let first = &mut first;
             let read = guard.try_io(|io| {
                 acceptor.read_tls(&mut Sniffing {

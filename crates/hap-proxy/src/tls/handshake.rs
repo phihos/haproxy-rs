@@ -122,7 +122,7 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
     if not_tls {
         return if [&b"GET "[..], b"POST ", b"HEAD ", b"PUT "]
             .iter()
-            .any(|m| first.starts_with(*m))
+            .any(|m| first.starts_with(m))
         {
             said(0x0A00_009C, "http request")
         } else if first.starts_with(b"CONNE") {
@@ -136,9 +136,7 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
             0x0A00_0000 + 1000 + u32::from(u8::from(*alert)),
             alert_reason(*alert)?,
         ),
-        Error::NoCertificatesPresented => {
-            said(0x0A00_00C7, "peer did not return a certificate")
-        }
+        Error::NoCertificatesPresented => said(0x0A00_00C7, "peer did not return a certificate"),
         Error::PeerIncompatible(why) => match why {
             PeerIncompatible::Tls12NotOfferedOrEnabled
             | PeerIncompatible::Tls13RequiredForQuic
@@ -185,7 +183,10 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
             // C looks at `SO_ERROR` before it reads, so a reset which comes
             // with the first bytes is only a failed handshake.
             let pending = transport.take_error();
-            match error.raw_os_error().or(pending.and_then(|e| e.raw_os_error())) {
+            match error
+                .raw_os_error()
+                .or(pending.and_then(|e| e.raw_os_error()))
+            {
                 Some(errno) if hello => ErrorCode::from_errno(errno).into(),
                 _ => ErrorCode::SslHandshake.into(),
             }
@@ -209,29 +210,25 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
             code: ErrorCode::SslHandshake,
             detail: Some(openssl(0x0A00_0102, "unsupported protocol")),
         },
-        HandshakeError::Tls { error, first } => {
-            match offer.outcome.and_then(|o| o.refused_ca) {
-                Some(true) => ErrorCode::SslCaFail.into(),
-                Some(false) => ErrorCode::SslCertFail.into(),
-                None => match error {
-                    Error::PeerIncompatible(PeerIncompatible::NoSignatureSchemesInCommon) => {
-                        no_signature()
-                    }
-                    Error::PeerIncompatible(PeerIncompatible::NoKxGroupsInCommon)
-                        if offer.tls13 =>
-                    {
-                        Failure {
-                            code: ErrorCode::SslHandshake,
-                            detail: Some(openssl(0x0A00_0065, "no suitable key share")),
-                        }
-                    }
-                    _ => Failure {
+        HandshakeError::Tls { error, first } => match offer.outcome.and_then(|o| o.refused_ca) {
+            Some(true) => ErrorCode::SslCaFail.into(),
+            Some(false) => ErrorCode::SslCertFail.into(),
+            None => match error {
+                Error::PeerIncompatible(PeerIncompatible::NoSignatureSchemesInCommon) => {
+                    no_signature()
+                }
+                Error::PeerIncompatible(PeerIncompatible::NoKxGroupsInCommon) if offer.tls13 => {
+                    Failure {
                         code: ErrorCode::SslHandshake,
-                        detail: detail(&error, &first),
-                    },
+                        detail: Some(openssl(0x0A00_0065, "no suitable key share")),
+                    }
+                }
+                _ => Failure {
+                    code: ErrorCode::SslHandshake,
+                    detail: detail(&error, &first),
                 },
-            }
-        }
+            },
+        },
     }
 }
 
@@ -281,7 +278,9 @@ pub async fn accept(
             .is_some(),
         ..Offer::default()
     };
-    let line_tls13 = shared.proxies[session.frontend].binds[bind].tls_versions(None).1;
+    let line_tls13 = shared.proxies[session.frontend].binds[bind]
+        .tls_versions(None)
+        .1;
     let result = transport
         .accept_tls(|hello| {
             offer.tls13 = line_tls13

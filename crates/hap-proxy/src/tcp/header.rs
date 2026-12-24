@@ -73,8 +73,7 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
                         .signature_algorithm
                         .map(str::as_bytes)
                         .filter(|_| wanted(ProxyProtocol::SIG_ALG)),
-                    cipher: Some(tls.cipher.as_bytes())
-                        .filter(|_| wanted(ProxyProtocol::SSL_CIPHER)),
+                    cipher: wanted(ProxyProtocol::SSL_CIPHER).then_some(tls.cipher.as_bytes()),
                 }
             }),
         }),

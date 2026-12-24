@@ -164,8 +164,7 @@ impl StoresServerSessions for View {
         if !(self.allowed)() {
             return false;
         }
-        self.sessions
-            .put(key, [&self.context[..], &value].concat())
+        self.sessions.put(key, [&self.context[..], &value].concat())
     }
 
     fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
@@ -230,7 +229,7 @@ impl TicketKeys {
                 Some(TicketKey { name, key })
             })
             .collect::<Option<_>>()?;
-        let current = keys.len().checked_sub(2).unwrap_or(0);
+        let current = keys.len().saturating_sub(2);
         (!keys.is_empty()).then_some(TicketKeys { keys, current })
     }
 
@@ -293,8 +292,7 @@ impl ProducesTickets for Tickets {
         let plain = self.keys.open(ticket)?;
         let (expires, rest) = plain.split_first_chunk::<8>()?;
         let (context, session) = rest.split_first_chunk::<8>()?;
-        (u64::from_be_bytes(*expires) > now() && *context == self.context)
-            .then(|| session.to_vec())
+        (u64::from_be_bytes(*expires) > now() && *context == self.context).then(|| session.to_vec())
     }
 }
 

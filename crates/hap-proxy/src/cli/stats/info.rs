@@ -113,10 +113,7 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::MAX_SSL_CONNS,
         Field::u32(*b"MMP", tls.limit.load(Ordering::Relaxed).into()),
     );
-    set(
-        inf::CURR_SSL_CONNS,
-        Field::u32(GAUGE, load(&tls.current)),
-    );
+    set(inf::CURR_SSL_CONNS, Field::u32(GAUGE, load(&tls.current)));
     set(
         inf::CUM_SSL_CONNS,
         Field::u32(COUNTER, tls.total.load(Ordering::Relaxed)),
@@ -170,7 +167,10 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::SSL_FRONTEND_KEY_RATE,
         rate(if floats { RATE } else { GAUGE }, &keys, now, floats),
     );
-    set(inf::SSL_FRONTEND_MAX_KEY_RATE, Field::u32(*b"MMP", max_keys));
+    set(
+        inf::SSL_FRONTEND_MAX_KEY_RATE,
+        Field::u32(*b"MMP", max_keys),
+    );
     // The share of the connections which needed no new key.
     let (made, needed) = (handshakes.read(now), keys.read(now));
     let reused = if needed < made {
@@ -179,7 +179,10 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         0
     };
     let tags = if floats { RATE } else { GAUGE };
-    set(inf::SSL_FRONTEND_SESSION_REUSE_PCT, Field::u32(tags, reused));
+    set(
+        inf::SSL_FRONTEND_SESSION_REUSE_PCT,
+        Field::u32(tags, reused),
+    );
     set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &none, now, floats));
     set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
     set(inf::COMPRESS_BPS_IN, rate(RATE, &none, now, floats));

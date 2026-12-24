@@ -643,9 +643,7 @@ impl BindLine {
         if min == 0 {
             min = if max == 0 || max >= TLS12 { TLS12 } else { max };
         }
-        let allowed = |v: u8| {
-            disabled & (1 << (v - 1)) == 0 && v >= min && (max == 0 || v <= max)
-        };
+        let allowed = |v: u8| disabled & (1 << (v - 1)) == 0 && v >= min && (max == 0 || v <= max);
         let Some(entry) = entry else {
             return (allowed(TLS12), allowed(TLS12 + 1));
         };

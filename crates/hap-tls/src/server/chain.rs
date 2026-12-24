@@ -52,14 +52,14 @@ const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 19];
 const NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 30];
 /// The other extensions OpenSSL does not mind being critical.
 const HANDLED: &[&[u8]] = &[
-    &[0x55, 0x1d, 15],                                  // keyUsage
-    &[0x55, 0x1d, 17],                                  // subjectAltName
-    &[0x55, 0x1d, 32],                                  // certificatePolicies
-    &[0x55, 0x1d, 33],                                  // policyMappings
-    &[0x55, 0x1d, 36],                                  // policyConstraints
-    &[0x55, 0x1d, 54],                                  // inhibitAnyPolicy
-    &[0x60, 0x86, 0x48, 1, 0x86, 0xf8, 0x42, 1, 1],     // nsCertType
-    &[0x2b, 6, 1, 5, 5, 7, 1, 14],                      // proxyCertInfo
+    &[0x55, 0x1d, 15],                              // keyUsage
+    &[0x55, 0x1d, 17],                              // subjectAltName
+    &[0x55, 0x1d, 32],                              // certificatePolicies
+    &[0x55, 0x1d, 33],                              // policyMappings
+    &[0x55, 0x1d, 36],                              // policyConstraints
+    &[0x55, 0x1d, 54],                              // inhibitAnyPolicy
+    &[0x60, 0x86, 0x48, 1, 0x86, 0xf8, 0x42, 1, 1], // nsCertType
+    &[0x2b, 6, 1, 5, 5, 7, 1, 14],                  // proxyCertInfo
 ];
 /// The signature algorithms over SHA-1, which no level above 0 takes.
 const SHA1_SIGNATURES: &[&[u8]] = &[
@@ -104,9 +104,7 @@ struct Details<'a> {
 
 fn details(der: &[u8]) -> Result<Details<'_>, DerError> {
     let mut out = Details::default();
-    let mut tbs = Der::new(der)
-        .enter(der::SEQUENCE)?
-        .enter(der::SEQUENCE)?;
+    let mut tbs = Der::new(der).enter(der::SEQUENCE)?.enter(der::SEQUENCE)?;
     tbs.optional(context(0))?;
     // Serial, signature algorithm, issuer, validity, subject.
     for _ in 0..5 {
@@ -167,9 +165,7 @@ pub struct Crl {
 
 impl Crl {
     pub fn parse(bytes: &[u8]) -> Result<Crl, DerError> {
-        let mut tbs = Der::new(bytes)
-            .enter(der::SEQUENCE)?
-            .enter(der::SEQUENCE)?;
+        let mut tbs = Der::new(bytes).enter(der::SEQUENCE)?.enter(der::SEQUENCE)?;
         tbs.optional(der::INTEGER)?;
         tbs.expect(der::SEQUENCE)?;
         let issuer = tbs.expect(der::SEQUENCE)?.whole.to_vec();

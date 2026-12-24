@@ -31,10 +31,13 @@ fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
 
 /// What a line offers with ALPN, HTTP/2 not being served yet in `mode http`.
 /// `None` where nothing else would be left of the protocols it asks for.
-fn alpn(global: &Global, mode: Mode, line: &BindTls, entry: Option<&BindTls>) -> Option<Vec<Vec<u8>>> {
-    let given = entry
-        .and_then(|e| e.alpn.as_ref())
-        .or(line.alpn.as_ref());
+fn alpn(
+    global: &Global,
+    mode: Mode,
+    line: &BindTls,
+    entry: Option<&BindTls>,
+) -> Option<Vec<Vec<u8>>> {
+    let given = entry.and_then(|e| e.alpn.as_ref()).or(line.alpn.as_ref());
     let http = mode == Mode::Http;
     let mut names = match given {
         Some(wire) => protocols(wire),
@@ -207,8 +210,8 @@ impl Tls {
                         made
                     }
                 };
-                let server = line(global, proxy, bind, &sessions, &keys, &ticket_files)
-                    .map_err(|why| {
+                let server =
+                    line(global, proxy, bind, &sessions, &keys, &ticket_files).map_err(|why| {
                         format!(
                             "Proxy '{}': cannot serve bind '{}' at [{}:{}]: {why}.",
                             String::from_utf8_lossy(&proxy.name),
