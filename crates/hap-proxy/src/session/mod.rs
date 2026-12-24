@@ -1,0 +1,167 @@
+//! A session: one client connection and the streams on it, one after the
+//! other while it is kept alive.
+//! C: session.c, mux_h1.c: h1_process, h1_timeout_task
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use hap_http::h1::{Options, ParseError, Parser};
+use hap_http::message::Message;
+use hap_net::Transport;
+use hap_sample::vars::Vars;
+use tokio::io::AsyncWriteExt;
+use tokio::time::Instant;
+
+use crate::errors;
+use crate::h1::{Front, ReadError, Reader, write_all};
+use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
+use crate::server::millis;
+use crate::stream::{Outcome, Stream};
+
+/// What a connection keeps from one stream to the next.
+pub struct Session {
+    pub frontend: usize,
+    pub thread: ThreadInfo,
+    pub source: Option<SocketAddr>,
+    pub destination: Option<SocketAddr>,
+    /// When it was accepted, or the previous response ended.
+    pub accepted: (i64, u32),
+    /// `sess` variables.
+    pub vars: Vars,
+}
+
+/// How the wait for a request ended.
+enum Request {
+    Head(Message),
+    /// Refused with this status.
+    Refused(u16),
+    /// Nothing to answer.
+    Gone,
+}
+
+fn now() -> (i64, u32) {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_micros()))
+}
+
+/// Waits for a request head, with `timeout http-request`, `http-keep-alive`
+/// and `client` as C arms them.
+async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first: bool) -> Request {
+    let timeouts = shared.proxies[frontend].timeouts;
+    let client = millis(timeouts.client);
+    let request = millis(timeouts.http_request);
+    let keep_alive = millis(timeouts.http_keep_alive);
+    let after = |limit: Option<std::time::Duration>| limit.map(|l| Instant::now() + l);
+
+    let mut waiting = !first && front.reader.buffer.is_empty();
+    let mut deadline = after(if waiting {
+        keep_alive.or(request)
+    } else {
+        request
+    });
+    let mut message = Message::new(shared.message_capacity());
+    let mut state = shared.state.subscribe();
+    loop {
+        if !front.reader.buffer.is_empty() {
+            let parsed = front.parser.parse(
+                &mut front.reader.buffer,
+                &mut message,
+                shared.payload_limit(),
+            );
+            match parsed {
+                Ok(parsed) => {
+                    front.reader.buffer.drain(..parsed.consumed);
+                }
+                Err(ParseError { status, .. }) => return Request::Refused(status),
+            }
+            if message.request_line().is_some() {
+                return Request::Head(message);
+            }
+        }
+        // A soft stop closes connections that wait for a next request.
+        if waiting && *state.borrow_and_update() == State::Stopping {
+            return Request::Gone;
+        }
+        // Without a deadline of its own an idle connection has that of the
+        // client.
+        let inactivity = if waiting && deadline.is_some() {
+            None
+        } else {
+            client
+        };
+        let read = tokio::select! {
+            read = front.reader.fill_before(inactivity, deadline) => read,
+            changed = state.changed(), if waiting => {
+                if changed.is_ok() {
+                    continue;
+                }
+                return Request::Gone;
+            }
+        };
+        let nothing = front.reader.buffer.is_empty();
+        match read {
+            Ok(_) => {
+                if waiting {
+                    waiting = false;
+                    deadline = after(request);
+                }
+            }
+            Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
+            Err(ReadError::TimedOut) => return Request::Refused(408),
+            Err(_) if waiting && nothing => return Request::Gone,
+            Err(_) => return Request::Refused(400),
+        }
+    }
+}
+
+fn parser_options(shared: &Shared, source: Option<SocketAddr>) -> Options {
+    let mut options = shared.client_parser;
+    if source.is_some_and(|a| is_untrusted(a.ip())) {
+        options.hardening = hap_http::h1::Hardening::UNTRUSTED;
+    }
+    options
+}
+
+/// Serves a connection accepted for the frontend of `session`.
+pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport) {
+    let options = parser_options(&shared, session.source);
+    let (read, writer) = tokio::io::split(transport);
+    let mut front = Front::new(
+        Reader::new(read, shared.global.tune.bufsize as usize),
+        writer,
+        Parser::request(options),
+        shared.payload_limit(),
+    );
+    session.accepted = now();
+    let mut first = true;
+    loop {
+        front.reset(Parser::request(options));
+        let request = read_request(&shared, &mut front, session.frontend, first).await;
+        let message = match request {
+            Request::Head(message) => message,
+            Request::Gone => break,
+            Request::Refused(status) => {
+                let reply = errors::raw(status, shared.limits);
+                let timeout = millis(shared.proxies[session.frontend].timeouts.client);
+                let _ = write_all(&mut front.writer, &reply, timeout).await;
+                break;
+            }
+        };
+        front.set_stopping(shared.stopping());
+        front.set_stopping(shared.stopping());
+        if let Some(line) = message.request_line() {
+            front
+                .exchange
+                .client_request(line.method, front.parser.flags(), shared.stopping());
+        }
+        let stream = Stream::new(shared.clone(), &mut session, message, first);
+        if stream.run(&mut front).await == Outcome::Close {
+            break;
+        }
+        first = false;
+        session.accepted = now();
+    }
+    let _ = front.writer.shutdown().await;
+    front.reader.drain().await;
+}

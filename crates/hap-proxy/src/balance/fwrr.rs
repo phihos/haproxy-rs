@@ -1,0 +1,211 @@
+//! Fast weighted round robin, with C's exact order: the trees of `lb_fwrr.c`
+//! are ordered maps whose equal keys keep their insertion order.
+
+use std::collections::BTreeMap;
+
+/// `BE_WEIGHT_SCALE`
+const SCALE: u32 = 16;
+/// `SRV_UWGHT_RANGE`
+const USER_RANGE: u32 = 256;
+/// `SRV_EWGHT_MAX`
+const MAX_WEIGHT: u32 = USER_RANGE * SCALE;
+
+type Tree = BTreeMap<(u32, u64), usize>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    None,
+    Current,
+    /// One of the two trees that alternate as `init` and `next`.
+    Weights(usize),
+}
+
+#[derive(Debug, Clone)]
+struct Server {
+    weight: u32,
+    next_position: i32,
+    last_position: i32,
+    remainder: u32,
+    place: Place,
+    key: (u32, u64),
+}
+
+#[derive(Debug)]
+pub(super) struct Fwrr {
+    servers: Vec<Server>,
+    current: Tree,
+    weights: [Tree; 2],
+    /// Which of `weights` is `init`; the other is `next`.
+    init: usize,
+    position: i32,
+    current_weight: u32,
+    total_weight: u32,
+    sequence: u64,
+}
+
+impl Fwrr {
+    /// `weights` has the configured weight of every server, 0 for those that do
+    /// not serve. Group `group` starts `group` servers further on.
+    pub fn new(weights: &[u32], group: usize) -> Fwrr {
+        let servers: Vec<Server> = weights
+            .iter()
+            .map(|&w| Server {
+                weight: w * SCALE,
+                next_position: 0,
+                last_position: 0,
+                remainder: 0,
+                place: Place::None,
+                key: (0, 0),
+            })
+            .collect();
+        let total = servers.iter().map(|s| s.weight).sum();
+        let mut tree = Fwrr {
+            servers,
+            current: Tree::new(),
+            weights: [Tree::new(), Tree::new()],
+            init: 0,
+            position: total as i32,
+            current_weight: total,
+            total_weight: total,
+            sequence: 0,
+        };
+        let count = tree.servers.len();
+        let skip = group.min(count);
+        for server in (skip..count).chain(0..skip) {
+            if tree.servers[server].weight != 0 {
+                tree.queue_by_weight(0, server);
+            }
+        }
+        tree
+    }
+
+    fn insert_key(&mut self, key: u32) -> (u32, u64) {
+        self.sequence += 1;
+        (key, self.sequence)
+    }
+
+    fn queue_by_weight(&mut self, tree: usize, server: usize) {
+        let key = self.insert_key(MAX_WEIGHT - self.servers[server].weight);
+        self.weights[tree].insert(key, server);
+        self.servers[server].key = key;
+        self.servers[server].place = Place::Weights(tree);
+    }
+
+    fn dequeue(&mut self, server: usize) {
+        let key = self.servers[server].key;
+        match self.servers[server].place {
+            Place::Current => {
+                self.current.remove(&key);
+            }
+            Place::Weights(tree) => {
+                self.weights[tree].remove(&key);
+            }
+            Place::None => {}
+        }
+        // the place is kept: C only unlinks the node
+    }
+
+    fn queue(&mut self, server: usize) {
+        let s = &self.servers[server];
+        let weight = self.total_weight;
+        if s.weight == 0
+            || s.next_position >= 2 * self.current_weight as i32
+            || s.next_position >= (self.current_weight + weight) as i32
+        {
+            self.servers[server].next_position -= self.current_weight as i32;
+            self.queue_by_weight(1 - self.init, server);
+        } else {
+            let fraction = (MAX_WEIGHT + s.remainder).wrapping_sub(s.weight) / SCALE;
+            let key = USER_RANGE
+                .wrapping_mul(s.next_position as u32)
+                .wrapping_add(fraction);
+            let key = self.insert_key(key);
+            self.current.insert(key, server);
+            self.servers[server].key = key;
+            self.servers[server].place = Place::Current;
+        }
+    }
+
+    fn first_of_group(&mut self) -> Option<usize> {
+        let first = self.current.values().next().copied();
+        if let Some(s) = first
+            && self.servers[s].next_position <= self.position
+        {
+            return Some(s);
+        }
+        if let Some(&s) = self.weights[self.init].values().next() {
+            self.servers[s].next_position = 0;
+            self.servers[s].remainder = 0;
+            return Some(s);
+        }
+        first
+    }
+
+    fn update_position(&mut self, server: usize) {
+        let weight = self.total_weight;
+        let position = self.position;
+        let s = &mut self.servers[server];
+        if s.next_position == 0 {
+            s.next_position = position;
+        }
+        s.last_position = s.next_position;
+        s.next_position += (weight / s.weight) as i32;
+        s.remainder += weight % s.weight;
+        if s.remainder >= s.weight {
+            s.remainder -= s.weight;
+            s.next_position += 1;
+        }
+    }
+
+    pub fn next(&mut self) -> Option<usize> {
+        if self.total_weight == 0 {
+            return None;
+        }
+        let mut switched = false;
+        let server = loop {
+            if let Some(server) = self.first_of_group() {
+                break server;
+            }
+            if switched {
+                return None;
+            }
+            switched = true;
+            self.init = 1 - self.init;
+            self.current_weight = self.total_weight;
+            self.position = self.current_weight as i32;
+        };
+        self.update_position(server);
+        self.dequeue(server);
+        self.position += 1;
+        self.queue(server);
+        Some(server)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sequence(weights: &[u32], n: usize) -> Vec<usize> {
+        let mut tree = Fwrr::new(weights, 0);
+        (0..n).map(|_| tree.next().expect("a server")).collect()
+    }
+
+    #[test]
+    fn equal_weights_take_turns() {
+        assert_eq!(sequence(&[1, 1, 1, 1], 9), [0, 1, 2, 3, 0, 1, 2, 3, 0]);
+    }
+
+    #[test]
+    fn heavy_servers_are_spread() {
+        // The order the reference gives for weights 5, 1 and 1.
+        assert_eq!(sequence(&[5, 1, 1], 7), [0, 0, 0, 1, 0, 0, 2]);
+        assert_eq!(sequence(&[3, 2], 10), [0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn servers_without_weight_are_left_out() {
+        assert_eq!(sequence(&[0, 1, 0], 3), [1, 1, 1]);
+        assert_eq!(Fwrr::new(&[0], 0).next(), None);
+    }
+}

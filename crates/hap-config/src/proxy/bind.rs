@@ -96,6 +96,12 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
             }
         }
     }
+    if bind.accept_proxy {
+        line.context.not_served(b"bind accept-proxy");
+    }
+    if bind.netscaler_cip.is_some() {
+        line.context.not_served(b"bind accept-netscaler-cip");
+    }
     // The line stays even so: later messages depend on its listeners.
     line.proxy.binds.push(bind);
     if failed {

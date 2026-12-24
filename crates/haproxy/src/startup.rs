@@ -3,25 +3,25 @@
 //!
 //! C: the rest of `step_init_2()` to the poll loop in `main()`.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use hap_config::diag::Diagnostics;
+use hap_config::env::Environment;
 use hap_config::global::Global;
-use hap_config::proxy::Proxies;
+use hap_config::proxy::{Mode, Proxies};
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
+use hap_core::features;
+use hap_proxy::{Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
 use crate::limits::{self, Input};
-use crate::listeners::{self, Bound, OldProcesses};
+use crate::listeners::{self, OldProcesses};
+use crate::output;
 use crate::privileges::{self, OldPids, Root};
-use crate::process::{self, OpenFiles, Readiness};
-
-/// Serves the bound sockets until the process ends, with its exit code.
-///
-/// Whoever writes it starts the threads and then, as C does in each, forbids
-/// new privileges (`insecure-setuid-wanted`) and forks
-/// (`insecure-fork-wanted`).
-pub type Serve = fn(Bound) -> u8;
+use crate::process::{self, OpenFiles, Readiness, Restrictions};
 
 /// What the start needs.
 pub struct Start<'a> {
@@ -30,26 +30,34 @@ pub struct Start<'a> {
     /// Its file name.
     pub program: &'a str,
     pub options: &'a Options,
-    pub global: &'a Global,
-    pub proxies: &'a Proxies,
+    pub global: Global,
+    pub proxies: Proxies,
+    /// The environment as the configuration left it.
+    pub env: &'a Environment,
     pub unserved: &'a Unserved,
-    pub threads: usize,
+    /// The (group, thread of the group) of every thread.
+    pub layout: Vec<(usize, usize)>,
+    /// The processors each thread is to run on, if any.
+    pub cpus: Vec<Option<BTreeSet<u16>>>,
     /// In daemon mode.
     pub readiness: Option<Readiness>,
 }
 
 /// Starts, in C's order, and serves. Returns the exit code.
-pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
+pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let Start {
         invoked,
         program,
         options,
         global,
         proxies,
+        env,
         unserved,
-        threads,
+        layout,
+        cpus,
         readiness,
     } = start;
+    let threads = layout.len();
     let main = |text: &str| [&b"["[..], invoked, b".main()] ", text.as_bytes()].concat();
     if options.master_worker {
         diag.alert("master-worker mode (-W, -Ws) is not implemented yet");
@@ -57,14 +65,14 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
     }
 
     // Before anything outside this process is touched.
-    if unserved.refuse(diag) {
+    if unserved.refuse(diag) || refuse_modes(&proxies, diag) {
         return 1;
     }
 
     // The sockets of proxies count, though the runtime will bind them.
-    let listening = listeners::count(global) + proxies.sockets();
+    let listening = listeners::count(&global) + proxies.sockets();
     let input = Input::new(
-        global,
+        &global,
         process::descriptor_limits_at_boot(),
         (options.maxconn, options.memory_limit),
         threads,
@@ -98,7 +106,24 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
     let mut old = OldPids::new(&options.old_pids, options.terminate_old);
-    let Some(bound) = listeners::bind_all(global, limits.maxsock, &mut old, program, diag) else {
+    // `list_pollers()` and `list_filter_classes()`
+    if diag.verbose || options.debug {
+        diag.print_err(format!(
+            "{}\nAvailable filter classes :\n\t<none>\n\n",
+            output::poller_text(features::has)
+        ));
+        diag.print_err("Using epoll() as the polling mechanism.\n");
+    }
+    let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
+    let Some(bound) = listeners::bind_all(
+        &global,
+        &proxies.list,
+        max_conn,
+        limits.maxsock,
+        &mut old,
+        program,
+        diag,
+    ) else {
         return 1;
     };
     if listening == 0 {
@@ -167,10 +192,9 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    // Old processes are only ended by one that can take their place.
-    if serve.is_some() {
-        old.finish();
-    }
+    old.finish();
+    // A parent may have left these ignored.
+    process::die_on_interrupt();
     if privileges::set_identity(uid, gid, invoked, diag).is_none() {
         return 1;
     }
@@ -186,16 +210,6 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
              'setcap' in the configurationmanual).",
         ));
     }
-    let Some(serve) = serve else {
-        let what = if proxies.has_listener() {
-            "proxies"
-        } else {
-            "a stats socket"
-        };
-        diag.alert(format!("serving {what} is not implemented yet"));
-        return 1;
-    };
-
     if readiness.is_some() && (!diag.quiet || diag.verbose) {
         privileges::detach_stdio();
         diag.verbose = false;
@@ -215,5 +229,49 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         ));
         return 1;
     }
-    serve(bound)
+
+    let places: Vec<ThreadInfo> = layout
+        .iter()
+        .enumerate()
+        .map(|(index, &(group, _))| ThreadInfo { index, group })
+        .collect();
+    let restrict = Restrictions {
+        cpus,
+        new_privileges: global.insecure_setuid,
+        forks: global.insecure_fork,
+    };
+    let hostname = process::host_name();
+    let env = env.clone();
+    let restrict = Arc::new(restrict);
+    let on_thread = restrict.clone();
+    let after = restrict.clone();
+    let setup = Setup {
+        global,
+        proxies: proxies.list,
+        env,
+        hostname,
+        threads: places,
+        sockets: bound,
+        max_conn,
+        max_fd: i32::try_from(limits.maxsock).ok(),
+        local_time: process::local_time,
+        on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
+        on_threads_started: Box::new(move || after.seal_process()),
+        seed: process::random_seed(),
+    };
+    hap_proxy::serve(setup, &mut |message| diag.warning(message))
+}
+
+/// Frontends in a mode nothing serves yet. True if there is one.
+fn refuse_modes(proxies: &Proxies, diag: &mut Diagnostics) -> bool {
+    let mut refused = Unserved::default();
+    for proxy in &proxies.list {
+        if !proxy.disabled
+            && proxy.mode != Mode::Http
+            && proxy.binds.iter().any(|b| !b.listen.is_empty())
+        {
+            refused.add(b"mode tcp", &proxy.file, proxy.line);
+        }
+    }
+    refused.refuse(diag)
 }

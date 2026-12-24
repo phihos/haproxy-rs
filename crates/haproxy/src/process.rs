@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::mem::MaybeUninit;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -12,8 +13,11 @@ use std::path::{Path, PathBuf};
 use hap_config::diag::Diagnostics;
 use hap_config::global::System;
 use hap_core::addr::{IpFamily, SocketInfo};
-use nix::sched::{CpuSet, sched_getaffinity};
+use hap_sample::LocalTime;
+use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
+use nix::sys::prctl;
 use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
+use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
 use nix::sys::utsname::uname;
 use nix::sys::wait::{WaitStatus, waitpid};
 use nix::unistd::{ForkResult, Group, Pid, SysconfVar, User, fork, pipe, setsid, sysconf};
@@ -235,4 +239,96 @@ fn await_daemon(mut pipe: File, child: Pid, program: &str, diag: &mut Diagnostic
         "Process {child} exited with code {status} ({name})"
     ));
     if status == 143 { 0 } else { status as u8 }
+}
+
+/// What a serving process gives up, unless the configuration keeps it.
+pub struct Restrictions {
+    /// The processors of each thread.
+    pub cpus: Vec<Option<BTreeSet<u16>>>,
+    /// `insecure-setuid-wanted`
+    pub new_privileges: bool,
+    /// `insecure-fork-wanted`
+    pub forks: bool,
+}
+
+impl Restrictions {
+    /// Binds the calling thread, which is number `thread`, to its processors and
+    /// keeps it from gaining privileges.
+    pub fn enter_thread(&self, thread: usize) {
+        if let Some(Some(cpus)) = self.cpus.get(thread) {
+            let mut set = CpuSet::new();
+            for &cpu in cpus {
+                let _ = set.set(cpu.into());
+            }
+            // C ignores a refusal.
+            let _ = sched_setaffinity(Pid::from_raw(0), &set);
+        }
+        if !self.new_privileges && prctl::set_no_new_privs().is_err() {
+            eprintln!(
+                "[WARNING]  Failed to disable setuid, please report to developers with detailed \
+                 information about your operating system. You can silence this warning by adding \
+                 'insecure-setuid-wanted' in the 'global' section."
+            );
+        }
+    }
+
+    /// Once every thread runs, no more threads or processes.
+    pub fn seal_process(&self) {
+        if !self.forks && setrlimit(Resource::RLIMIT_NPROC, 0, 0).is_err() {
+            eprintln!(
+                "[WARNING]  Failed to disable forks, please report to developers with detailed \
+                 information about your operating system. You can silence this warning by adding \
+                 'insecure-fork-wanted' in the 'global' section."
+            );
+        }
+    }
+}
+
+/// `localtime_r()` in the zone of the process.
+pub fn local_time(seconds: i64) -> LocalTime {
+    let mut tm = MaybeUninit::<libc::tm>::zeroed();
+    let time = seconds as libc::time_t;
+    // SAFETY: both pointers are valid, and localtime_r() writes the structure
+    // unless it returns null.
+    let done = unsafe { !libc::localtime_r(&time, tm.as_mut_ptr()).is_null() };
+    if !done {
+        return hap_proxy::utc(seconds);
+    }
+    // SAFETY: localtime_r() succeeded, and all fields were zeroed before.
+    let tm = unsafe { tm.assume_init() };
+    let zone = if tm.tm_zone.is_null() {
+        String::new()
+    } else {
+        // SAFETY: tm_zone points to the NUL-terminated abbreviation that the C
+        // library keeps.
+        unsafe { CStr::from_ptr(tm.tm_zone) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let offset = tm.tm_gmtoff;
+    LocalTime {
+        tm: hap_core::time::gmtime(seconds + offset),
+        seconds,
+        offset: offset as i32,
+        zone,
+    }
+}
+
+/// A seed for the random choices of the runtime.
+pub fn random_seed() -> u64 {
+    let mut bytes = [0; 8];
+    // Without a source of randomness the process id still differs.
+    match File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
+        Ok(()) => u64::from_ne_bytes(bytes),
+        Err(_) => u64::from(std::process::id()),
+    }
+}
+
+/// Makes `SIGINT` and `SIGTERM` end the process by signal again.
+pub fn die_on_interrupt() {
+    let action = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+    for signal in [Signal::SIGINT, Signal::SIGTERM] {
+        // SAFETY: SIG_DFL installs no handler, so no code of ours runs in one.
+        let _ = unsafe { sigaction(signal, &action) };
+    }
 }

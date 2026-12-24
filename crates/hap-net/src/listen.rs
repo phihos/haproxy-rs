@@ -100,6 +100,16 @@ pub struct Receiver {
     pub(crate) endpoint: Endpoint,
 }
 
+impl Receiver {
+    /// Another descriptor of the same socket, for a thread to accept on.
+    pub fn try_clone(&self) -> std::io::Result<Receiver> {
+        Ok(Receiver {
+            socket: self.socket.try_clone()?,
+            endpoint: self.endpoint.clone(),
+        })
+    }
+}
+
 impl AsRawFd for Receiver {
     fn as_raw_fd(&self) -> RawFd {
         self.socket.as_raw_fd()

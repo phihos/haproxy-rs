@@ -1,0 +1,102 @@
+//! A stream: one request and its response, taken through the analysers in C's
+//! order (`process_stream()`, stream.c).
+//!
+//! Request: filters start (FE), `tcp-request content` (FE), wait for the
+//! request (done by the session), wait for the body, HTTP processing (FE),
+//! `use_backend`, filters start (BE), `tcp-request content` (BE), HTTP
+//! processing (BE), tarpit, `use-server`, inner processing, RDP cookie,
+//! stickiness rules, filter headers, body forwarding.
+//!
+//! Response: filters start, `tcp-response content`, wait for the response,
+//! `stick store-response`, HTTP processing (BE then FE), filter headers, body
+//! forwarding.
+//!
+//! The phases that nothing fills yet are empty functions in [`phases`], where
+//! their items plug in.
+
+pub mod client;
+pub mod context;
+mod phases;
+mod transfer;
+mod tunnel;
+
+use std::sync::Arc;
+
+use hap_http::message::Message;
+use hap_sample::vars::Vars;
+
+use crate::runtime::Shared;
+use crate::session::Session;
+use client::Client;
+
+/// Whether the client connection goes on after the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    KeepAlive,
+    Close,
+}
+
+/// The state of one transaction.
+pub struct Stream<'a> {
+    pub shared: Arc<Shared>,
+    pub session: &'a mut Session,
+    /// The request as far as the proxy still holds it, then the response.
+    pub request: Message,
+    pub response: Message,
+    /// The frontend until a backend is chosen.
+    pub backend: usize,
+    pub server: Option<usize>,
+    /// `txn` variables.
+    pub vars: Vars,
+    /// `req` and then `res` variables.
+    pub message_vars: Vars,
+    /// Whether this is the first request of the connection.
+    pub first: bool,
+    /// The request line for logs.
+    pub uri: Option<Vec<u8>>,
+    /// The status the client gets.
+    pub status: u16,
+    /// Cause and state of the end, as logs show them.
+    pub termination: [u8; 2],
+}
+
+impl<'a> Stream<'a> {
+    pub fn new(
+        shared: Arc<Shared>,
+        session: &'a mut Session,
+        request: Message,
+        first: bool,
+    ) -> Stream<'a> {
+        let capacity = shared.message_capacity();
+        let backend = session.frontend;
+        let uri = request
+            .request_line()
+            .map(|line| context::format_request_line(line, shared.uri_length));
+        Stream {
+            shared,
+            session,
+            request,
+            response: Message::new(capacity),
+            backend,
+            server: None,
+            vars: Vars::default(),
+            message_vars: Vars::default(),
+            first,
+            uri,
+            status: 0,
+            termination: *b"--",
+        }
+    }
+
+    /// Notes how the stream ends; the first cause stays.
+    pub fn end(&mut self, termination: &[u8; 2]) {
+        if self.termination == *b"--" {
+            self.termination = *termination;
+        }
+    }
+
+    /// Runs the stream to its end.
+    pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
+        phases::run(&mut self, client).await
+    }
+}

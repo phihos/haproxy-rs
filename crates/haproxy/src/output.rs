@@ -55,7 +55,7 @@ pub fn build_text() -> String {
 }
 
 /// `list_pollers()`: the pollers `has` says work, best first.
-fn poller_text(has: fn(&str) -> bool) -> String {
+pub fn poller_text(has: fn(&str) -> bool) -> String {
     const POLLERS: [(&str, &str, u32); 2] = [("EPOLL", "epoll", 300), ("POLL", "poll", 200)];
     let working: Vec<_> = POLLERS.iter().filter(|p| has(p.0)).collect();
     let mut text = String::from("Available polling systems :\n");

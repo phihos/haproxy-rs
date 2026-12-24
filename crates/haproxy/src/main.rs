@@ -22,11 +22,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hap_config::cond::{self, Facts};
 use hap_config::diag::{Diagnostics, ErrorCode};
 use hap_config::env::Environment;
-use hap_config::global::{ServerVerify, Startup, Takeover};
+use hap_config::global::{Global, ServerVerify, Startup, Takeover};
 use hap_config::load::{self, ConfigFile};
 use hap_config::parse::Parser;
 use hap_config::read;
 use hap_config::text::os_error;
+use hap_http::h1::parse_raw_response;
+use hap_http::status;
 
 use cli::{Options, Stop};
 use topology::Topology;
@@ -197,7 +199,7 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, &mut parser, readiness, diag)
+    finish(invoked, options, &mut parser, env, readiness, diag)
 }
 
 /// The name of the program without its directory.
@@ -227,6 +229,7 @@ fn finish(
     invoked: &[u8],
     options: &Options,
     parser: &mut Parser,
+    env: &Environment,
     readiness: Option<process::Readiness>,
     diag: &mut Diagnostics,
 ) -> u8 {
@@ -254,7 +257,9 @@ fn finish(
         );
         return 1;
     }
-    if parser.check_validity(diag).contains(ErrorCode::FATAL) {
+    let status = parser.check_validity(diag);
+    let messages_load = default_messages_load(&parser.global, diag);
+    if status.contains(ErrorCode::FATAL) || !messages_load {
         return 1;
     }
     threads.check_binding(&layout, diag);
@@ -262,6 +267,7 @@ fn finish(
         return 1;
     }
     let listening = parser.proxies.has_listener();
+    let cpus: Vec<_> = layout.iter().map(|&at| threads.cpus(at).cloned()).collect();
     let global = &parser.global;
 
     if diag.warned() && diag.zero_warning {
@@ -295,17 +301,33 @@ fn finish(
         invoked,
         program: &program(invoked),
         options,
-        global,
-        proxies: &parser.proxies,
+        global: std::mem::take(&mut parser.global),
+        proxies: std::mem::take(&mut parser.proxies),
+        env,
         unserved: &parser.unserved,
-        threads: threads.count,
+        layout,
+        cpus,
         readiness,
     };
-    startup::run(start, RUNTIME, diag)
+    startup::run(start, diag)
 }
 
-/// What serves once the process has started. There is none yet.
-const RUNTIME: Option<startup::Serve> = None;
+/// The default error messages must fit the configured limits
+/// (`http_htx_init`).
+fn default_messages_load(global: &Global, diag: &mut Diagnostics) -> bool {
+    let buffer = global.tune.bufsize as usize;
+    let headers = global.tune.max_http_headers.into();
+    let mut load = true;
+    for code in status::ERROR_CODES {
+        if let Err(why) = parse_raw_response(status::error_message(code), buffer, headers) {
+            diag.alert(format!(
+                "Internal error: invalid default message for HTTP return code {code}: {why}."
+            ));
+            load = false;
+        }
+    }
+    load
+}
 
 /// A UUID of version 7, which orders by the time it was made.
 fn worker_id() -> String {

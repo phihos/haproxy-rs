@@ -1,0 +1,125 @@
+//! Choosing a server of a backend. One balancer per backend; fast weighted
+//! round robin keeps a tree per thread group, as C does.
+//! C: backend.c: assign_server, lb_fwrr.c
+
+mod fwrr;
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hap_config::proxy::{Balance, Proxy, Server};
+use parking_lot::Mutex;
+
+use fwrr::Fwrr;
+
+/// Servers that may be chosen: in service, with a weight.
+fn usable(server: &Server) -> bool {
+    !server.settings.disabled && !server.unresolved && server.settings.weight != 0
+}
+
+enum Algorithm {
+    RoundRobin(Vec<Mutex<Fwrr>>),
+    Random,
+}
+
+/// The state of load balancing in one backend.
+pub struct Balancer {
+    /// Usable servers of each class, by their position in the backend.
+    active: Vec<(usize, u32)>,
+    /// Only the first backup server serves (no `option allbackups`).
+    backup: Option<usize>,
+    /// Streams each server has now.
+    served: Vec<AtomicU32>,
+    algorithm: Algorithm,
+}
+
+impl Balancer {
+    pub fn new(proxy: &Proxy, groups: usize) -> Balancer {
+        let active: Vec<(usize, u32)> = proxy
+            .servers
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| usable(s) && !s.settings.backup)
+            .map(|(i, s)| (i, u32::from(s.settings.weight)))
+            .collect();
+        let backup = proxy
+            .servers
+            .iter()
+            .position(|s| usable(s) && s.settings.backup);
+        let algorithm = match proxy.balance {
+            Balance::Random => Algorithm::Random,
+            Balance::RoundRobin => {
+                let weights: Vec<u32> = proxy
+                    .servers
+                    .iter()
+                    .map(|s| {
+                        if usable(s) && !s.settings.backup {
+                            u32::from(s.settings.weight)
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                Algorithm::RoundRobin(
+                    (0..groups.max(1))
+                        .map(|group| Mutex::new(Fwrr::new(&weights, group)))
+                        .collect(),
+                )
+            }
+        };
+        Balancer {
+            active,
+            backup,
+            served: proxy.servers.iter().map(|_| AtomicU32::new(0)).collect(),
+            algorithm,
+        }
+    }
+
+    /// The server for the next stream of a thread of `group`, given random
+    /// numbers by `random`.
+    pub fn pick(&self, group: usize, random: &mut dyn FnMut() -> u32) -> Option<usize> {
+        if self.active.is_empty() {
+            return self.backup;
+        }
+        match &self.algorithm {
+            Algorithm::RoundRobin(groups) => groups[group % groups.len()].lock().next(),
+            Algorithm::Random => Some(self.draw(random)),
+        }
+    }
+
+    /// Two draws by weight, and the less loaded of them.
+    fn draw(&self, random: &mut dyn FnMut() -> u32) -> usize {
+        let total: u32 = self.active.iter().map(|&(_, w)| w).sum();
+        let mut draw = || {
+            let mut at = random() % total.max(1);
+            for &(server, weight) in &self.active {
+                if at < weight {
+                    return (server, u64::from(weight));
+                }
+                at -= weight;
+            }
+            (self.active[0].0, u64::from(self.active[0].1))
+        };
+        let (first, first_weight) = draw();
+        let (second, second_weight) = draw();
+        let load = |server: usize| u64::from(self.served[server].load(Ordering::Relaxed));
+        if load(second) * first_weight > load(first) * second_weight {
+            first
+        } else {
+            second
+        }
+    }
+
+    /// Counts a stream on `server` until the guard goes.
+    pub fn serve(&self, server: usize) -> Served<'_> {
+        self.served[server].fetch_add(1, Ordering::Relaxed);
+        Served(&self.served[server])
+    }
+}
+
+pub struct Served<'a>(&'a AtomicU32);
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}

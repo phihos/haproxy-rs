@@ -1,0 +1,537 @@
+//! The server side of a stream: connecting, forwarding the request, waiting for
+//! the response, its rules, and forwarding it, both directions at once.
+//! C: http_ana.c: http_wait_for_response, http_process_res_common,
+//! http_{request,response}_forward_body, http_return_srv_error
+
+use std::cell::Cell;
+
+use hap_config::proxy::Mode;
+use hap_config::proxy::http_rules::Reply;
+use hap_http::h1::Parser;
+use hap_http::message::{Block, LineFlags, Message};
+use hap_http::method::Method;
+use hap_net::{ConnectOptions, KeepAlive, Transport};
+use hap_sample::Direction;
+use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::sync::Notify;
+
+use super::client::{Client, Request, RequestError, Response, SendError};
+use super::{Outcome, Stream, tunnel};
+use crate::h1::{Exchange, ReadError, Reader, Writer, announced, write_all};
+use crate::http_rules::{self, Verdict};
+use crate::server::{self, millis};
+use crate::{errors, runtime::Shared};
+
+/// A response made by the proxy.
+#[derive(Debug)]
+pub(super) enum Local<'a> {
+    Reply(&'a Reply),
+    Error(u16),
+}
+
+/// What stops the response.
+#[derive(Debug)]
+enum ResponseError<'a> {
+    ServerClosed,
+    ServerTimeout,
+    Invalid,
+    ClientGone,
+    /// A rule replaces the response.
+    Rule(Local<'a>, [u8; 2]),
+}
+
+impl From<SendError> for ResponseError<'_> {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::Unwritable => ResponseError::Invalid,
+            SendError::Gone => ResponseError::ClientGone,
+        }
+    }
+}
+
+/// What both directions tell each other.
+#[derive(Default)]
+struct Progress {
+    request_done: Cell<bool>,
+    response_done: Cell<bool>,
+    /// The final response head has gone to the client.
+    head_sent: Cell<bool>,
+    changed: Notify,
+}
+
+fn build_message(stream: &mut Stream<'_>, local: &Local<'_>) -> (u16, Option<Message>) {
+    let shared = stream.shared.clone();
+    let limits = shared.limits;
+    match local {
+        Local::Error(status) => (*status, errors::default_message(*status, limits)),
+        Local::Reply(reply) => {
+            stream.status = reply.status;
+            match errors::reply(reply, stream, shared.message_capacity(), limits) {
+                Ok(message) => (reply.status, Some(message)),
+                Err(errors::TooLarge) => (500, errors::default_message(500, limits)),
+            }
+        }
+    }
+}
+
+/// Sends a response of the proxy's own and ends the request
+/// (`http_reply_and_close`).
+pub(super) async fn answer<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    local: Local<'_>,
+) -> Outcome {
+    let (status, message) = build_message(stream, &local);
+    stream.status = status;
+    let Some(mut message) = message else {
+        return Outcome::Close;
+    };
+    let shared = stream.shared.clone();
+    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let complete = {
+        let (mut request, mut response) = client.split();
+        if response.send(&mut message, 0, timeout).await.is_err() {
+            return Outcome::Close;
+        }
+        drain_request(&mut request, &shared, timeout).await;
+        request.complete()
+    };
+    if complete && client.keeps_alive() {
+        Outcome::KeepAlive
+    } else {
+        Outcome::Close
+    }
+}
+
+/// Reads and drops what is left of a request whose response is out.
+async fn drain_request(
+    request: &mut impl Request,
+    shared: &Shared,
+    timeout: Option<std::time::Duration>,
+) {
+    while !request.complete() {
+        let mut sink = Message::new(shared.message_capacity());
+        if request.receive(&mut sink, timeout).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
+    let tune = &stream.shared.global.tune;
+    let size = |value: u32| (value != 0).then_some(value as i32);
+    ConnectOptions {
+        keepalive: None::<KeepAlive>,
+        sndbuf: size(tune.server_sndbuf),
+        rcvbuf: size(tune.server_rcvbuf),
+        max_fd: stream.shared.max_fd,
+        ..ConnectOptions::default()
+    }
+}
+
+pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
+    let shared = stream.shared.clone();
+    let backend = &shared.proxies[stream.backend];
+    let state = &shared.states[stream.backend];
+    let group = stream.session.thread.group;
+    let mut random = crate::runtime::random;
+    let Some(server) = state.balancer.pick(group, &mut random) else {
+        stream.end(b"SC");
+        return answer(stream, client, Local::Error(503)).await;
+    };
+    stream.server = Some(server);
+    let _served = state.balancer.serve(server);
+
+    let options = connect_options(stream);
+    let opened = {
+        let (mut request, _) = client.split();
+        server::open(
+            backend,
+            &backend.servers[server],
+            stream.session.destination,
+            &options,
+            // abortonclose, which HTTP has unless told otherwise
+            request.gone(),
+        )
+        .await
+    };
+    let transport = match opened {
+        Ok(transport) => transport,
+        Err(server::Failure::Aborted) => {
+            stream.end(b"CC");
+            return Outcome::Close;
+        }
+        Err(failure) => {
+            stream.end(if failure == server::Failure::Timeout {
+                b"sC"
+            } else {
+                b"SC"
+            });
+            return answer(stream, client, Local::Error(503)).await;
+        }
+    };
+    forward(stream, client, transport).await
+}
+
+/// The parts of the server side that the directions share out.
+struct Back {
+    reader: Reader<ReadHalf<Transport>>,
+    writer: WriteHalf<Transport>,
+    parser: Parser,
+    exchange: Exchange,
+}
+
+async fn forward<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    transport: Transport,
+) -> Outcome {
+    let shared = stream.shared.clone();
+    let method = stream
+        .request
+        .request_line()
+        .map_or(Method::Other, |line| line.method);
+    let (read, writer) = tokio::io::split(transport);
+    let mut request_writer = Writer::new(false);
+    let mut exchange = Exchange::default();
+    let mut head = Vec::new();
+    let more = client.split().0.announced();
+    if request_writer
+        .write(
+            &mut exchange,
+            &mut stream.request,
+            more,
+            shared.stopping(),
+            &mut head,
+        )
+        .is_err()
+    {
+        stream.end(b"IC");
+        return answer(stream, client, Local::Error(500)).await;
+    }
+    // The method may have been changed by a rule.
+    let sent_method = if head.starts_with(b"HEAD ") {
+        Method::Head
+    } else if head.starts_with(b"CONNECT ") {
+        Method::Connect
+    } else {
+        method
+    };
+    let mut back = Back {
+        reader: Reader::new(read, shared.global.tune.bufsize as usize),
+        writer,
+        parser: Parser::response(shared.server_parser, sent_method, None),
+        exchange,
+    };
+
+    let progress = Progress::default();
+    let frontend = &shared.proxies[stream.session.frontend];
+    let client_timeout = millis(frontend.timeouts.client);
+    let (mut client_request, mut client_response) = client.split();
+    let (request_result, response_result) = {
+        let request = send_request(
+            &shared,
+            &mut client_request,
+            (&mut back.writer, &mut request_writer, back.exchange.clone()),
+            head,
+            &progress,
+            client_timeout,
+        );
+        let response = receive_response(
+            &shared,
+            stream,
+            &mut back.reader,
+            &mut back.parser,
+            &mut back.exchange,
+            &mut client_response,
+            &progress,
+        );
+        tokio::pin!(request, response);
+        let mut request_result = None;
+        let response_result = loop {
+            tokio::select! {
+                biased;
+                result = &mut response => break Some(result),
+                result = &mut request, if request_result.is_none() => {
+                    let failed = result.is_err();
+                    request_result = Some(result);
+                    if failed {
+                        break None;
+                    }
+                }
+            }
+        };
+        if matches!(response_result, Some(Ok(()))) {
+            progress.response_done.set(true);
+            if !progress.request_done.get() && request_result.is_none() {
+                request_result = Some(request.await);
+            }
+        }
+        (request_result, response_result)
+    };
+
+    if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
+        let server = (back.reader, back.parser, back.writer);
+        return tunnel::run(stream, client_request, client_response, server).await;
+    }
+    drop((client_request, client_response));
+    match (response_result, request_result) {
+        (Some(Ok(())), _) => {
+            let _ = back.writer.shutdown().await;
+            if progress.request_done.get() && client.keeps_alive() {
+                Outcome::KeepAlive
+            } else {
+                Outcome::Close
+            }
+        }
+        (Some(Err(error)), _) => response_failed(stream, client, &progress, error).await,
+        (None, Some(Err(error))) => request_failed(stream, client, &progress, error).await,
+        (None, _) => Outcome::Close,
+    }
+}
+
+/// Ends a stream whose response could not be had or finished.
+async fn response_failed<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    progress: &Progress,
+    error: ResponseError<'_>,
+) -> Outcome {
+    let started = progress.head_sent.get();
+    let phase = if started { b'D' } else { b'H' };
+    let (cause, local) = match error {
+        ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
+        ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
+        ResponseError::Invalid => (b'P', Some(Local::Error(502))),
+        ResponseError::ClientGone => (b'C', None),
+        ResponseError::Rule(local, termination) => {
+            stream.end(&termination);
+            (termination[0], Some(local))
+        }
+    };
+    stream.end(&[cause, phase]);
+    match local {
+        // Nothing can be said once the response is under way.
+        Some(local) if !started => answer(stream, client, local).await,
+        _ => Outcome::Close,
+    }
+}
+
+async fn request_failed<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    progress: &Progress,
+    error: RequestError,
+) -> Outcome {
+    let started = progress.head_sent.get();
+    let phase = if !started && progress.request_done.get() {
+        b'H'
+    } else {
+        b'D'
+    };
+    let (cause, status) = match error {
+        RequestError::Closed => (b'C', 400),
+        // C answers an upload that stalls as it does one that is cut off.
+        RequestError::TimedOut => (b'c', 400),
+        RequestError::Invalid(status) => (b'P', status),
+    };
+    stream.end(&[cause, phase]);
+    // A client gone after its whole request is not answered.
+    let gone = error == RequestError::Closed && progress.request_done.get();
+    if started || gone {
+        return Outcome::Close;
+    }
+    client.close_after();
+    stream.status = status;
+    let (_, message) = build_message(stream, &Local::Error(status));
+    if let Some(mut message) = message {
+        let (_, mut response) = client.split();
+        let _ = response.send(&mut message, 0, None).await;
+    }
+    Outcome::Close
+}
+
+/// Forwards the request, then watches the client until the response is over.
+async fn send_request(
+    shared: &Shared,
+    client: &mut impl Request,
+    (server, writer, mut exchange): (&mut WriteHalf<Transport>, &mut Writer, Exchange),
+    head: Vec<u8>,
+    progress: &Progress,
+    client_timeout: Option<std::time::Duration>,
+) -> Result<(), RequestError> {
+    // A server that stops reading may still answer.
+    let mut server_reads = write_all(server, &head, None).await.is_ok();
+    drop(head);
+    let mut message = Message::new(shared.message_capacity());
+    let mut out = Vec::new();
+    while !client.complete() {
+        client.receive(&mut message, client_timeout).await?;
+        out.clear();
+        let more = client.announced();
+        writer
+            .write(
+                &mut exchange,
+                &mut message,
+                more,
+                shared.stopping(),
+                &mut out,
+            )
+            .map_err(|_| RequestError::Invalid(500))?;
+        if server_reads && !out.is_empty() {
+            server_reads = write_all(server, &out, None).await.is_ok();
+        }
+    }
+    progress.request_done.set(true);
+    progress.changed.notify_one();
+    if progress.response_done.get() {
+        return Ok(());
+    }
+    // abortonclose, which HTTP has unless told otherwise
+    client.gone().await;
+    Err(RequestError::Closed)
+}
+
+async fn receive_response<'r>(
+    shared: &'r Shared,
+    stream: &mut Stream<'_>,
+    reader: &mut Reader<ReadHalf<Transport>>,
+    parser: &mut Parser,
+    back: &mut Exchange,
+    client: &mut impl Response,
+    progress: &Progress,
+) -> Result<(), ResponseError<'r>> {
+    let backend = &shared.proxies[stream.backend];
+    let server_timeout = millis(backend.timeouts.server);
+    let client_timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let mut closed = false;
+    let mut head_done = false;
+    loop {
+        let parsed = parser
+            .parse(
+                &mut reader.buffer,
+                &mut stream.response,
+                shared.payload_limit(),
+            )
+            .map_err(|_| ResponseError::Invalid)?;
+        reader.buffer.drain(..parsed.consumed);
+        if closed && parsed.consumed == 0 && !parser.end_of_input(&mut stream.response) {
+            return Err(ResponseError::ServerClosed);
+        }
+        while !head_done {
+            let Some(line) = stream.response.status_line() else {
+                break;
+            };
+            let (status, flags) = (line.status, line.flags);
+            if status < 200 && status != 101 {
+                // Interim responses need HTTP/1.1 on both sides.
+                if !flags.has(LineFlags::VER_11) || !client.takes_interim() {
+                    return Err(ResponseError::Invalid);
+                }
+                let mut interim = Message::new(shared.message_capacity());
+                while let Some(block) = stream.response.pop_front() {
+                    let end = block == Block::EndOfHeaders;
+                    interim.push(block).map_err(|_| ResponseError::Invalid)?;
+                    if end {
+                        break;
+                    }
+                }
+                client.send(&mut interim, 0, client_timeout).await?;
+                continue;
+            }
+            if status == 101 && !flags.has(LineFlags::CONN_UPG) {
+                return Err(ResponseError::Invalid);
+            }
+            head_done = true;
+            stream.status = status;
+            back.server_response(status, parser.flags(), shared.stopping());
+            response_rules(shared, stream)?;
+        }
+        if head_done {
+            let more = announced(parser);
+            client
+                .send(&mut stream.response, more, client_timeout)
+                .await?;
+            progress.head_sent.set(true);
+            if client.complete() {
+                return Ok(());
+            }
+        }
+        if parsed.consumed != 0 && !reader.buffer.is_empty() {
+            continue;
+        }
+        if closed {
+            if parser.end_of_input(&mut stream.response) {
+                continue;
+            }
+            return Err(ResponseError::ServerClosed);
+        }
+        // The server's time runs once it has the whole request.
+        let timeout = server_timeout.filter(|_| progress.request_done.get());
+        let waiting = !progress.request_done.get();
+        let read = tokio::select! {
+            read = reader.fill_before(timeout, None) => Some(read),
+            () = progress.changed.notified(), if waiting => None,
+        };
+        match read {
+            None | Some(Ok(_)) => {}
+            Some(Err(ReadError::TimedOut)) => return Err(ResponseError::ServerTimeout),
+            Some(Err(ReadError::Failed)) => return Err(ResponseError::ServerClosed),
+            Some(Err(ReadError::Closed)) => {
+                if !head_done {
+                    // A head cut short is a bad one.
+                    if !reader.buffer.is_empty() {
+                        return Err(ResponseError::Invalid);
+                    }
+                    return Err(ResponseError::ServerClosed);
+                }
+                closed = true;
+            }
+        }
+    }
+}
+
+/// `http-response` rules: the backend's, then the frontend's.
+fn response_rules<'r>(
+    shared: &'r Shared,
+    stream: &mut Stream<'_>,
+) -> Result<(), ResponseError<'r>> {
+    let backend = &shared.proxies[stream.backend];
+    let frontend = &shared.proxies[stream.session.frontend];
+    let mut proxies = vec![backend];
+    if stream.backend != stream.session.frontend {
+        proxies.push(frontend);
+    }
+    for proxy in proxies {
+        if proxy.mode != Mode::Http {
+            continue;
+        }
+        // A defaults section both share runs once, with the backend.
+        let shared_defaults = !std::ptr::eq(proxy, backend)
+            && match (&proxy.rules_from, &backend.rules_from) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                _ => false,
+            };
+        let defaults = proxy.rules_from.as_deref().filter(|_| !shared_defaults);
+        for rules in defaults
+            .map(|d| &d.http_response)
+            .into_iter()
+            .chain([&proxy.http_response])
+        {
+            match http_rules::run(rules, Direction::Response, stream) {
+                Verdict::Continue => {}
+                Verdict::Stop => break,
+                Verdict::Deny(reply) => {
+                    return Err(ResponseError::Rule(Local::Reply(reply), *b"PH"));
+                }
+                Verdict::Return(reply) => {
+                    return Err(ResponseError::Rule(Local::Reply(reply), *b"LH"));
+                }
+                Verdict::Failed => {
+                    return Err(ResponseError::Rule(Local::Error(500), *b"IH"));
+                }
+            }
+        }
+    }
+    Ok(())
+}

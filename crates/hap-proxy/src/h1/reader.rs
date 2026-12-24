@@ -1,0 +1,101 @@
+//! Bounded input and output of a connection. Nothing is read while the buffer
+//! is full, so a slow peer holds the other back.
+
+use std::io;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::time::{Instant, timeout, timeout_at};
+
+/// Why nothing more came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    Closed,
+    Failed,
+    TimedOut,
+}
+
+/// A connection's receiving side and what has not been parsed yet.
+#[derive(Debug)]
+pub struct Reader<R> {
+    io: R,
+    pub buffer: Vec<u8>,
+    capacity: usize,
+}
+
+impl<R: AsyncRead + Unpin> Reader<R> {
+    pub fn new(io: R, capacity: usize) -> Reader<R> {
+        Reader {
+            io,
+            buffer: Vec::new(),
+            capacity,
+        }
+    }
+
+    /// Reads once into the free room of the buffer and returns how much came.
+    /// Cancelling it loses nothing.
+    pub async fn fill(&mut self) -> Result<usize, ReadError> {
+        let room = self.capacity.saturating_sub(self.buffer.len());
+        if room == 0 {
+            // The parser refuses a full buffer it cannot use; wait for ever
+            // rather than spin.
+            std::future::pending::<()>().await;
+        }
+        self.buffer.reserve(room.min(self.capacity));
+        let mut limited = (&mut self.io).take(room as u64);
+        match limited.read_buf(&mut self.buffer).await {
+            Ok(0) => Err(ReadError::Closed),
+            Ok(n) => Ok(n),
+            Err(_) => Err(ReadError::Failed),
+        }
+    }
+
+    /// [`Reader::fill`] with a limit of inactivity and a deadline.
+    pub async fn fill_before(
+        &mut self,
+        inactivity: Option<Duration>,
+        deadline: Option<Instant>,
+    ) -> Result<usize, ReadError> {
+        let idle = inactivity.map(|t| Instant::now() + t);
+        match deadline.into_iter().chain(idle).min() {
+            Some(at) => timeout_at(at, self.fill())
+                .await
+                .unwrap_or(Err(ReadError::TimedOut)),
+            None => self.fill().await,
+        }
+    }
+
+    /// Takes in what has already arrived and forgets it, so that closing does
+    /// not reset the connection before the peer has read the response.
+    pub async fn drain(&mut self) {
+        let mut scratch = [0; 4096];
+        for _ in 0..16 {
+            match timeout(Duration::ZERO, self.io.read(&mut scratch)).await {
+                Ok(Ok(n)) if n > 0 => {}
+                _ => break,
+            }
+        }
+    }
+}
+
+/// Writes all of `data`, failing when the peer takes nothing for `inactivity`.
+pub async fn write_all<W: AsyncWrite + Unpin>(
+    io: &mut W,
+    mut data: &[u8],
+    inactivity: Option<Duration>,
+) -> io::Result<()> {
+    while !data.is_empty() {
+        let write = io.write(data);
+        let written = match inactivity {
+            Some(limit) => timeout(limit, write)
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??,
+            None => write.await?,
+        };
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        data = &data[written..];
+    }
+    Ok(())
+}

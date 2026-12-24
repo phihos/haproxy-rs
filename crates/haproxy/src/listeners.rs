@@ -1,5 +1,5 @@
-//! Binding what the configuration listens on, so far the `stats socket`
-//! lines. Accepting connections is the runtime's.
+//! Binding what the configuration listens on: the `stats socket` lines and the
+//! `bind` lines of proxies. Accepting connections is the runtime's.
 //!
 //! C: `bind_listeners()`, `protocol_bind_all()`.
 
@@ -9,8 +9,13 @@ use std::time::Duration;
 
 use hap_config::diag::Diagnostics;
 use hap_config::global::{BindLine, Global};
+use hap_config::proxy::Proxy;
 use hap_core::addr::{Address, Protocol};
-use hap_net::{BindOptions, Endpoint, ErrorFlags, InheritedFds, Receiver, Status, bind_receiver};
+use hap_net::{
+    BindOptions, Endpoint, ErrorFlags, InheritedFds, Receiver, Status, bind_receiver,
+    listener_backlog,
+};
+use hap_proxy::Owner;
 
 /// How often C tries again while old processes still hold addresses.
 const RETRIES: u32 = 200;
@@ -28,6 +33,10 @@ pub trait OldProcesses {
 /// One address of one port.
 struct Listener<'a> {
     line: &'a BindLine,
+    owner: Owner,
+    /// How messages name the proxy: `frontend x`.
+    frontend: (&'a str, &'a [u8]),
+    backlog: u32,
     protocol: Protocol,
     endpoint: Endpoint,
     /// The descriptor `fd@` or `sockpair@` names.
@@ -37,12 +46,13 @@ struct Listener<'a> {
 
 /// The number of sockets `global` listens on.
 pub fn count(global: &Global) -> usize {
-    listeners(global).len()
+    listeners(global, &[], 0).len()
 }
 
-fn listeners(global: &Global) -> Vec<Listener<'_>> {
+/// Every socket to bind, `max_conn` being what a proxy without `maxconn` gets.
+fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec<Listener<'a>> {
     let mut all = Vec::new();
-    for line in &global.stats.sockets {
+    let mut add = |line: &'a BindLine, owner, frontend, backlog| {
         for listen in &line.listen {
             let parsed = &listen.address;
             let Some(protocol) = parsed.protocol else {
@@ -56,6 +66,9 @@ fn listeners(global: &Global) -> Vec<Listener<'_>> {
                 };
                 all.push(Listener {
                     line,
+                    owner,
+                    frontend,
+                    backlog,
                     protocol,
                     endpoint: Endpoint {
                         address: parsed.address.clone(),
@@ -66,6 +79,24 @@ fn listeners(global: &Global) -> Vec<Listener<'_>> {
                     bound: None,
                 });
             }
+        }
+    };
+    for (bind, line) in global.stats.sockets.iter().enumerate() {
+        // The CLI frontend's `maxconn`.
+        let backlog = global.stats.max_conn.max(0) as u32;
+        let frontend = ("frontend", &b"GLOBAL"[..]);
+        add(line, Owner::Cli { bind }, frontend, backlog);
+    }
+    for (proxy, p) in proxies.iter().enumerate().filter(|(_, p)| !p.disabled) {
+        let own = if p.max_conn == 0 {
+            max_conn
+        } else {
+            p.max_conn
+        };
+        for (bind, line) in p.binds.iter().enumerate() {
+            let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, own);
+            let frontend = (p.type_name(), p.name.as_slice());
+            add(line, Owner::Frontend { proxy, bind }, frontend, backlog);
         }
     }
     // C binds protocol by protocol, in this order.
@@ -90,13 +121,12 @@ fn rank(protocol: Protocol) -> (u8, &'static str) {
 }
 
 /// The sockets of the process, listening.
-#[derive(Debug)]
-pub struct Bound(#[expect(dead_code, reason = "held open for the runtime")] Vec<Receiver>);
+pub type Bound = Vec<(Owner, Receiver)>;
 
 /// Reports a `status` which is worth it. `phase` is `Binding` or `Starting`.
 fn report(
     phase: &str,
-    listener: (&BindLine, Protocol),
+    listener: (&BindLine, Protocol, (&str, &[u8])),
     status: &Status,
     verbose: bool,
     diag: &mut Diagnostics,
@@ -108,13 +138,14 @@ fn report(
     {
         return;
     }
-    let (line, protocol) = listener;
+    let (line, protocol, (kind, name)) = listener;
     let message = [
         format!("{phase} [").as_bytes(),
         &line.file,
+        format!(":{}] for {kind} ", line.line).as_bytes(),
+        name,
         format!(
-            ":{}] for frontend GLOBAL: protocol {}: {}.",
-            line.line,
+            ": protocol {}: {}.",
             rank(protocol).1,
             status.message.as_deref().unwrap_or_default()
         )
@@ -131,18 +162,18 @@ fn report(
 /// Binds and listens on whatever is not yet, returning C's error bits.
 fn bind_once(
     all: &mut [Listener],
-    options: &dyn Fn(&BindLine) -> BindOptions,
+    options: &dyn Fn(&Listener) -> BindOptions,
     inherited: &mut InheritedFds,
     verbose: bool,
     diag: &mut Diagnostics,
 ) -> ErrorFlags {
     let mut flags = ErrorFlags::empty();
     for listener in all.iter_mut().filter(|l| l.bound.is_none()) {
-        let options = options(listener.line);
+        let options = options(listener);
         let owned: Option<OwnedFd> = listener.inherited.and_then(|fd| inherited.claim(fd).ok());
         let (status, receiver) = bind_receiver(&listener.endpoint, owned, &options);
         flags |= status.flags;
-        let place = (listener.line, listener.protocol);
+        let place = (listener.line, listener.protocol, listener.frontend);
         report("Binding", place, &status, verbose, diag);
         if !(status.flags & !ErrorFlags::WARN).is_empty() {
             if status.flags.contains(ErrorFlags::ABORT) {
@@ -168,22 +199,34 @@ fn bind_once(
 /// alerts of a failure.
 pub fn bind_all(
     global: &Global,
+    proxies: &[Proxy],
+    max_conn: u32,
     max_fd: i64,
     old: &mut dyn OldProcesses,
     program: &str,
     diag: &mut Diagnostics,
 ) -> Option<Bound> {
-    let options = |line: &BindLine| BindOptions {
-        // The CLI frontend's `maxconn`.
-        backlog: global.stats.max_conn.max(0) as u32,
-        no_reuseport: !global.reuseport,
-        uid: line.uid,
-        gid: line.gid,
-        mode: line.mode,
-        max_fd: i32::try_from(max_fd).ok(),
-        ..BindOptions::default()
+    let options = |listener: &Listener| {
+        let line = listener.line;
+        BindOptions {
+            backlog: listener.backlog,
+            no_reuseport: !global.reuseport,
+            uid: line.uid,
+            gid: line.gid,
+            mode: line.mode,
+            v4v6: line.v4v6,
+            v6only: line.v6only,
+            transparent: line.transparent,
+            interface: line.interface.clone(),
+            mss: line.mss,
+            defer_accept: line.defer_accept,
+            tfo: line.tfo,
+            tcp_user_timeout: line.tcp_user_timeout,
+            max_fd: i32::try_from(max_fd).ok(),
+            ..BindOptions::default()
+        }
     };
-    let mut all = listeners(global);
+    let mut all = listeners(global, proxies, max_conn);
     let mut inherited = InheritedFds::default();
     let mut retry = RETRIES;
     let flags = loop {
@@ -210,5 +253,9 @@ pub fn bind_all(
         }
         return None;
     }
-    Some(Bound(all.into_iter().filter_map(|l| l.bound).collect()))
+    Some(
+        all.into_iter()
+            .filter_map(|l| Some((l.owner, l.bound?)))
+            .collect(),
+    )
 }

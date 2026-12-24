@@ -383,13 +383,16 @@ impl Threads {
         Some(places.collect())
     }
 
+    /// The processors the thread at `place` is mapped to.
+    pub fn cpus(&self, place: (usize, usize)) -> Option<&BTreeSet<u16>> {
+        let cpus = self.everywhere.as_ref().or_else(|| self.map.get(&place));
+        cpus.filter(|c| !c.is_empty())
+    }
+
     /// `thread_detect_binding_discrepancies()` and
     /// `thread_detect_more_than_cpus()`.
     pub fn check_binding(&self, layout: &[(usize, usize)], diag: &mut Diagnostics) {
-        let cpus = |place: &(usize, usize)| {
-            let cpus = self.everywhere.as_ref().or_else(|| self.map.get(place));
-            cpus.filter(|c| !c.is_empty())
-        };
+        let cpus = |place: &(usize, usize)| self.cpus(*place);
         let bound: Vec<usize> = (0..layout.len())
             .filter(|&t| cpus(&layout[t]).is_some())
             .collect();

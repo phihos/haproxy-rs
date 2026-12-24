@@ -1,0 +1,91 @@
+//! The client as a stream sees it, whatever version of HTTP it speaks:
+//! messages in, messages out. Each mux implements these; HTTP/1 does in
+//! [`crate::h1`].
+
+use std::time::Duration;
+
+use hap_http::message::Message;
+
+/// What stops the request from being read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestError {
+    Closed,
+    TimedOut,
+    /// Refused with this status.
+    Invalid(u16),
+}
+
+/// Why something could not be sent to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendError {
+    /// The message cannot be written as it is.
+    Unwritable,
+    /// The client takes no more.
+    Gone,
+}
+
+/// The receiving half of one exchange.
+pub trait Request {
+    /// Adds to `message` more of the request, waiting at most `inactivity`
+    /// for the client. Once [`Request::tunnel`] was called it is the bytes of
+    /// the tunnel, and `Closed` their end.
+    async fn receive(
+        &mut self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), RequestError>;
+
+    /// Whether the whole request has been given out.
+    fn complete(&self) -> bool;
+
+    /// Bytes the client has announced and not sent yet, which keep a chunk in
+    /// one piece.
+    fn announced(&self) -> u64;
+
+    /// Waits for the client to leave, keeping what it sends for later.
+    async fn gone(&mut self);
+
+    /// What follows the request belongs to another protocol.
+    fn tunnel(&mut self);
+}
+
+/// The sending half of one exchange.
+pub trait Response {
+    /// Writes what `message` holds, which is left empty. `announced` is as
+    /// [`Request::announced`], for the sender of the response.
+    async fn send(
+        &mut self,
+        message: &mut Message,
+        announced: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError>;
+
+    /// Whether the response is out, or has turned into a tunnel.
+    fn complete(&self) -> bool;
+
+    fn is_tunnel(&self) -> bool;
+
+    /// Whether `1xx` responses may be sent.
+    fn takes_interim(&self) -> bool;
+
+    /// Ends the sending direction.
+    async fn finish(&mut self);
+}
+
+/// A client connection for the time of one stream.
+pub trait Client {
+    type Request<'a>: Request
+    where
+        Self: 'a;
+    type Response<'a>: Response
+    where
+        Self: 'a;
+
+    fn split(&mut self) -> (Self::Request<'_>, Self::Response<'_>);
+
+    /// Whether another request may follow on the connection.
+    fn keeps_alive(&self) -> bool;
+
+    /// No more requests on this connection.
+    fn close_after(&mut self);
+}

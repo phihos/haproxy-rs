@@ -1,0 +1,145 @@
+//! What all threads see. The configuration does not change after start-up;
+//! what does is in atomics and short locks.
+
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::time::Instant;
+
+use hap_config::env::Environment;
+use hap_config::global::Global;
+use hap_config::proxy::Proxy;
+use hap_http::error_file::Limits;
+use hap_http::h1::Options;
+use hap_http::message::BUFFER_HEADER_SIZE;
+use hap_sample::LocalTime;
+use hap_sample::vars::{VarLimits, Vars};
+use parking_lot::Mutex;
+use tokio::sync::{Notify, watch};
+
+use super::State;
+use crate::balance::Balancer;
+
+/// Where a thread is in C's numbering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadInfo {
+    /// From 0.
+    pub index: usize,
+    /// The thread group, from 0.
+    pub group: usize,
+}
+
+/// The changing part of a proxy.
+pub struct ProxyState {
+    pub balancer: Balancer,
+    /// Client connections it has now.
+    pub connections: AtomicU32,
+    /// Connections it has accepted, as a frontend.
+    pub accepted: AtomicU64,
+    /// Streams it has taken, as a backend.
+    pub streams: AtomicU64,
+}
+
+pub struct Shared {
+    pub global: Global,
+    pub proxies: Vec<Proxy>,
+    pub states: Vec<ProxyState>,
+    pub state: watch::Sender<State>,
+    /// Told when a connection ends.
+    pub released: Notify,
+    /// Connections of the whole process (`actconn`).
+    pub connections: AtomicU32,
+    /// `global.maxconn`
+    pub max_connections: u32,
+    /// Connections accepted in one go.
+    pub max_accept: u32,
+    /// `global.maxsock`
+    pub max_fd: Option<i32>,
+    pub limits: Limits,
+    pub client_parser: Options,
+    pub server_parser: Options,
+    /// `tune.http.logurilen`
+    pub uri_length: usize,
+    pub proc_vars: Mutex<Vars>,
+    pub var_limits: VarLimits,
+    pub env: Environment,
+    pub hostname: Vec<u8>,
+    pub local_time: fn(i64) -> LocalTime,
+    pub started: Instant,
+    pub seed: u64,
+}
+
+impl Shared {
+    pub fn stopping(&self) -> bool {
+        *self.state.borrow() == State::Stopping
+    }
+
+    /// The room of a message: a buffer less its header.
+    pub fn message_capacity(&self) -> usize {
+        (self.global.tune.bufsize as usize).saturating_sub(BUFFER_HEADER_SIZE)
+    }
+
+    /// What parsing may add to a message, which leaves rules
+    /// `tune.maxrewrite`.
+    pub fn payload_limit(&self) -> usize {
+        self.message_capacity()
+            .saturating_sub(self.global.tune.max_rewrite.max(0) as usize)
+    }
+
+    /// `maxconn` of a frontend, which defaults to the global one.
+    pub fn frontend_limit(&self, proxy: usize) -> u32 {
+        match self.proxies[proxy].max_conn {
+            0 => self.max_connections,
+            limit => limit,
+        }
+    }
+}
+
+/// Whether an address may be outside our own networks, which makes the
+/// default HTTP hardening stricter (`is_ip_untrusted`).
+pub fn is_untrusted(address: IpAddr) -> bool {
+    let local_v4 = |v4: std::net::Ipv4Addr| {
+        v4.octets()[0] == 0 || v4.is_loopback() || v4.is_private() || v4.is_link_local()
+    };
+    match address {
+        IpAddr::V4(v4) => !local_v4(v4),
+        IpAddr::V6(v6) => {
+            let high = (u128::from(v6) >> 64) as u64;
+            let low = u128::from(v6) as u64;
+            if high != 0 {
+                // unique local, link local and site local
+                let local = high & 0xfe00_0000_0000_0000 == 0xfc00_0000_0000_0000
+                    || high & 0xffc0_0000_0000_0000 == 0xfe80_0000_0000_0000
+                    || high & 0xffc0_0000_0000_0000 == 0xfec0_0000_0000_0000;
+                !local
+            } else if low >> 32 != 0xffff {
+                low > 1
+            } else {
+                !local_v4(std::net::Ipv4Addr::from(low as u32))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_local_addresses_are_trusted() {
+        for trusted in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "::1",
+            "fe80::1",
+            "::ffff:192.168.0.1",
+        ] {
+            assert!(
+                !is_untrusted(trusted.parse().expect("address")),
+                "{trusted}"
+            );
+        }
+        for public in ["8.8.8.8", "2001:db8::1", "::ffff:100.64.0.1"] {
+            assert!(is_untrusted(public.parse().expect("address")), "{public}");
+        }
+    }
+}

@@ -1,0 +1,32 @@
+---
+name: compare-http-exchanges
+description: Send raw bytes, split and broken ones included, through the reference haproxy and ours to scripted servers and diff what client and server see; also compare which server each request reaches. Use for any work on the runtime (framing, rules, timeouts, errors, load balancing, connection modes).
+---
+# Compare exchanges with the reference
+
+```sh
+cargo build
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_h1.py          # all cases
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
+python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 60 1   # server order
+```
+
+Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` describes it): rules go in `config`, which is
+appended to a `listen` section, and may open further sections. About 50 cases take a minute.
+
+## Differences that are not yours
+
+- The reference reuses a server connection for the next request of a session, so it sees both requests on one
+  connection, and a server that answers only once leaves the second request unanswered: `serve: [REQ, OK, REQ, OK]`.
+- Pids, temporary file names and the binary's path in start-up messages.
+- `10.255.255.1` is answered by this sandbox's egress proxy; do not use it for connect timeouts.
+
+## How the reference behaves where guessing goes wrong
+
+- A client that half-closes after a whole request gets nothing (`abortonclose`); one that half-closes inside a request
+  gets 400, and so does an upload that stalls until `timeout client` (not 408).
+- A chunk is written with the size the sender announced, even when its data arrives in pieces.
+- A refused server is retried after `min(1s, timeout connect)`; a timed out one at once.
+- `-c` fails when the default error messages do not fit (`tune.bufsize`, `tune.http.maxhdr`).
+- Start and stop by signal: a shell's background job ignores `SIGINT`; kill what a script leaves with `pgrep -f`.

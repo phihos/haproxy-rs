@@ -14,7 +14,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("DL", false),
     ("ECH", false),
     ("ENGINE", false),
-    ("EPOLL", false),
+    ("EPOLL", true),
     ("EVPORTS", false),
     ("FCGI", false),
     ("GETADDRINFO", false),
@@ -68,7 +68,7 @@ pub const FEATURES: &[(&str, bool)] = &[
 /// command line can switch each of them off.
 pub const RUNTIME_OPTIONS: &[(&str, bool)] = &[
     ("POLL", false),
-    ("EPOLL", false),
+    ("EPOLL", true),
     ("KQUEUE", false),
     ("EVPORTS", false),
     ("SPLICE", false),

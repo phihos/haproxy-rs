@@ -1,0 +1,315 @@
+//! The runtime on real sockets: a configuration read by the real parser, its
+//! threads, and clients and servers of the standard library.
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver as Channel, channel};
+use std::thread;
+use std::time::Duration;
+
+use hap_config::cond::Facts;
+use hap_config::diag::Diagnostics;
+use hap_config::env::Environment;
+use hap_config::global::System;
+use hap_config::load::ConfigFile;
+use hap_config::parse::Parser;
+use hap_config::read;
+use hap_core::addr::{Address, IpFamily, SocketInfo};
+use hap_net::{BindOptions, Endpoint, bind_receiver};
+
+use super::*;
+
+struct TestSystem;
+
+impl System for TestSystem {
+    fn user_id(&self, _: &[u8]) -> Result<u32, i32> {
+        Err(0)
+    }
+    fn group_id(&self, _: &[u8]) -> Result<u32, i32> {
+        Err(0)
+    }
+    fn host_name(&self) -> Vec<u8> {
+        b"host".to_vec()
+    }
+    fn resolve(&self, _: &[u8], _: Option<IpFamily>, _: bool) -> Option<IpAddr> {
+        None
+    }
+    fn socket(&self, _: i32) -> Result<SocketInfo, String> {
+        Err("none".to_string())
+    }
+    fn read_file(&self, _: &Path) -> io::Result<Vec<u8>> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+    fn current_dir(&self) -> io::Result<PathBuf> {
+        Ok(PathBuf::from("/"))
+    }
+    fn set_current_dir(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn set_niceness(&self, _: i32) -> io::Result<()> {
+        Ok(())
+    }
+    fn niceness(&self) -> io::Result<i32> {
+        Ok(0)
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.local_addr().expect("address").port()
+}
+
+/// A running proxy, stopped when dropped.
+struct Proxying {
+    shared: Arc<Shared>,
+    running: Option<runtime::Running>,
+}
+
+impl Proxying {
+    /// Runs `config`, whose `bind` lines all have one address.
+    fn start(config: &str) -> Proxying {
+        let mut parser = Parser::new(
+            Facts::of_this_build(Default::default()),
+            Box::new(TestSystem),
+        );
+        let mut env = Environment::new(std::iter::empty());
+        let (mut diag, _, errors) = Diagnostics::captured();
+        let files = [ConfigFile {
+            name: b"test.cfg".to_vec(),
+            content: config.as_bytes().to_vec(),
+        }];
+        let read = read::read(&files, &mut parser, &mut env, &mut diag, false);
+        assert!(read.is_ok(), "{}", errors.text());
+        parser.check_validity(&mut diag);
+        assert!(parser.resolve_servers(&mut diag), "{}", errors.text());
+
+        let mut sockets = Vec::new();
+        for (proxy, p) in parser.proxies.list.iter().enumerate() {
+            for (bind, line) in p.binds.iter().enumerate() {
+                let address = &line.listen[0].address;
+                assert!(matches!(address.address, Address::V4(_)));
+                let endpoint = Endpoint {
+                    address: address.address.clone(),
+                    port: address.port_low as u16,
+                    mptcp: false,
+                };
+                let options = BindOptions {
+                    backlog: 64,
+                    ..BindOptions::default()
+                };
+                let (status, receiver) = bind_receiver(&endpoint, None, &options);
+                let receiver = receiver.unwrap_or_else(|| panic!("{status:?}"));
+                let (status, receiver) = receiver.listen(&options);
+                let receiver = receiver.unwrap_or_else(|| panic!("{status:?}"));
+                sockets.push((Owner::Frontend { proxy, bind }, receiver));
+            }
+        }
+        let mut setup = Setup {
+            global: std::mem::take(&mut parser.global),
+            proxies: std::mem::take(&mut parser.proxies.list),
+            env,
+            hostname: b"host".to_vec(),
+            threads: Vec::new(),
+            sockets,
+            max_conn: 100,
+            max_fd: None,
+            local_time: utc,
+            on_thread_start: Arc::new(|_| {}),
+            on_threads_started: Box::new(|| {}),
+            seed: 1,
+        };
+        let threads = [ThreadInfo { index: 0, group: 0 }];
+        let (shared, sockets) = prepare(&mut setup, &threads);
+        let running = runtime::start(&shared, &threads, sockets, setup.on_thread_start.clone())
+            .expect("threads");
+        Proxying {
+            shared,
+            running: Some(running),
+        }
+    }
+}
+
+impl Drop for Proxying {
+    fn drop(&mut self) {
+        self.shared.state.send_replace(State::Stopping);
+        let ended = self
+            .running
+            .take()
+            .is_some_and(|r| r.wait(Some(Duration::from_secs(5))));
+        if !thread::panicking() {
+            assert!(ended, "the threads did not stop");
+        }
+    }
+}
+
+/// A server that answers each request with `response`; the requests it saw
+/// come back on the channel.
+fn server(response: &'static [u8]) -> (u16, Channel<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let (send, seen) = channel();
+    thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                return;
+            };
+            let send = send.clone();
+            thread::spawn(move || {
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                // Until the head and, if it is chunked, the last chunk are in.
+                loop {
+                    let Ok(n @ 1..) = connection.read(&mut buffer) else {
+                        return;
+                    };
+                    request.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    let chunked = text.contains("chunked");
+                    if text.contains("\r\n\r\n") && (!chunked || text.ends_with("0\r\n\r\n")) {
+                        break;
+                    }
+                }
+                let _ = send.send(request);
+                let _ = connection.write_all(response);
+                if response.starts_with(b"HTTP") {
+                    // wait for the proxy to close
+                    let _ = connection.read(&mut buffer);
+                } else {
+                    thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
+    });
+    (port, seen)
+}
+
+fn connect(port: u16) -> TcpStream {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let client = TcpStream::connect(address).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    client
+}
+
+/// Reads until what came ends with `end`, or the proxy closes.
+fn read_to(client: &mut TcpStream, end: &str) -> String {
+    let mut got = Vec::new();
+    let mut buffer = [0; 4096];
+    while end.is_empty() || !got.ends_with(end.as_bytes()) {
+        match client.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => got.extend_from_slice(&buffer[..n]),
+            Err(error) => panic!("{error}: {}", String::from_utf8_lossy(&got)),
+        }
+    }
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+fn exchange(client: &mut TcpStream, request: &str, end: &str) -> String {
+    client.write_all(request.as_bytes()).expect("send");
+    read_to(client, end)
+}
+
+const DEFAULTS: &str = "\
+defaults
+    mode http
+    timeout client 5s
+    timeout server 5s
+    timeout connect 1s
+";
+
+#[test]
+fn requests_are_forwarded_and_connections_kept() {
+    let (port, seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let fe = free_port();
+    let proxy = Proxying::start(&format!(
+        "{DEFAULTS}listen li\n    bind 127.0.0.1:{fe}\n    server s 127.0.0.1:{port}\n"
+    ));
+    let mut client = connect(fe);
+    for _ in 0..2 {
+        let got = exchange(&mut client, "GET /a HTTP/1.1\r\nHost: x\r\n\r\n", "ok");
+        assert_eq!(got, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+        let request = seen.recv_timeout(Duration::from_secs(5)).expect("request");
+        assert_eq!(request, b"GET /a HTTP/1.1\r\nhost: x\r\n\r\n");
+    }
+    let got = exchange(
+        &mut client,
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+         3\r\nabc\r\n0\r\n\r\n",
+        "",
+    );
+    assert_eq!(
+        got,
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+    );
+    let request = seen.recv_timeout(Duration::from_secs(5)).expect("request");
+    assert_eq!(
+        String::from_utf8_lossy(&request),
+        "POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+    );
+    drop(proxy);
+}
+
+#[test]
+fn rules_and_backends() {
+    let (one, seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1");
+    let (two, _other) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n2");
+    let fe = free_port();
+    let proxy = Proxying::start(&format!(
+        "{DEFAULTS}frontend fe\n    bind 127.0.0.1:{fe}\n    \
+         http-request deny if {{ path /no }}\n    \
+         http-request return status 200 content-type text/plain lf-string %[path] \
+         if {{ path /me }}\n    \
+         http-request set-var(txn.p) path\n    http-response set-header x-p %[var(txn.p)]\n    \
+         default_backend b\n\
+         backend b\n    balance roundrobin\n    http-request add-header x-be yes\n    \
+         server one 127.0.0.1:{one}\n    server two 127.0.0.1:{two}\n"
+    ));
+    let get = |path: &str, end: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n");
+        exchange(&mut connect(fe), &request, end)
+    };
+    assert!(get("/no", "</html>\n").starts_with("HTTP/1.1 403 Forbidden\r\n"));
+    assert_eq!(
+        get("/me", "/me"),
+        "HTTP/1.1 200 OK\r\ncontent-length: 3\r\ncontent-type: text/plain\r\n\r\n/me"
+    );
+    assert_eq!(
+        get("/b", "1"),
+        "HTTP/1.1 200 OK\r\ncontent-length: 1\r\nx-p: /b\r\n\r\n1"
+    );
+    let request = seen.recv_timeout(Duration::from_secs(5)).expect("request");
+    assert_eq!(request, b"GET /b HTTP/1.1\r\nhost: x\r\nx-be: yes\r\n\r\n");
+    assert!(get("/c", "2").ends_with("\r\n\r\n2"));
+    assert!(get("/d", "1").ends_with("\r\n\r\n1"));
+    drop(proxy);
+}
+
+#[test]
+fn errors_and_timeouts() {
+    let (silent, _seen) = server(b"");
+    let dead = free_port();
+    let (fe, fe_dead) = (free_port(), free_port());
+    let proxy = Proxying::start(&format!(
+        "{DEFAULTS}    timeout server 100ms\n    timeout http-request 100ms\n\
+         listen li\n    bind 127.0.0.1:{fe}\n    server s 127.0.0.1:{silent}\n\
+         listen dead\n    bind 127.0.0.1:{fe_dead}\n    retries 0\n    \
+         server s 127.0.0.1:{dead}\n"
+    ));
+    let request = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    let status = |port: u16, request: &str| {
+        let got = exchange(&mut connect(port), request, "</html>\n");
+        got.lines().next().unwrap_or_default().to_string()
+    };
+    assert_eq!(status(fe_dead, request), "HTTP/1.1 503 Service Unavailable");
+    assert_eq!(status(fe, request), "HTTP/1.1 504 Gateway Time-out");
+    assert_eq!(status(fe, "GET / HT"), "HTTP/1.1 408 Request Time-out");
+    assert_eq!(
+        status(fe, "G(T / HTTP/1.1\r\n\r\n"),
+        "HTTP/1.1 400 Bad request"
+    );
+    drop(proxy);
+}

@@ -1,0 +1,531 @@
+//! Message blocks to bytes on the wire, with the framing and `Connection`
+//! headers HTTP/1 needs.
+//! C: mux_h1.c: h1_make_reqline, h1_make_stline, h1_make_headers, h1_make_eoh,
+//! h1_make_data, h1_make_trailers, h1_set_cli_conn_mode, h1_set_srv_conn_mode
+
+use hap_http::h1::{Hardening, MsgFlags, parse_connection, parse_upgrade, serialize};
+use hap_http::header::parse_content_length;
+use hap_http::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
+use hap_http::method::Method;
+
+/// What is to become of a connection after the exchange (`H1S_F_WANT_*`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Want {
+    #[default]
+    KeepAlive,
+    Close,
+    Tunnel,
+}
+
+/// One connection's view of a request and its response (C's `struct h1s`).
+#[derive(Debug, Clone)]
+pub struct Exchange {
+    pub method: Method,
+    pub status: u16,
+    pub want: Want,
+    /// The message flags of the request on this connection.
+    pub request_flags: u32,
+    /// No body goes out with the response.
+    pub bodyless_response: bool,
+    /// The request's body was replaced by `content-length: 0`.
+    bodyless_request: bool,
+}
+
+impl Default for Exchange {
+    fn default() -> Exchange {
+        Exchange {
+            method: Method::Other,
+            status: 0,
+            want: Want::KeepAlive,
+            request_flags: 0,
+            bodyless_response: false,
+            bodyless_request: false,
+        }
+    }
+}
+
+fn has(flags: u32, mask: u32) -> bool {
+    flags & mask != 0
+}
+
+impl Exchange {
+    /// The request of a client has been read. `stopping` closes what would
+    /// have been kept.
+    pub fn client_request(&mut self, method: Method, flags: MsgFlags, stopping: bool) {
+        self.method = method;
+        self.request_flags = flags.0;
+        self.bodyless_response = method == Method::Head;
+        if !has(flags.0, MsgFlags::VER_11 | MsgFlags::CONN_KAL) || has(flags.0, MsgFlags::CONN_CLO)
+        {
+            self.want = Want::Close;
+        }
+        self.stop_keeping(stopping);
+    }
+
+    /// The response of a server has been read.
+    pub fn server_response(&mut self, status: u16, flags: MsgFlags, stopping: bool) {
+        self.status = status;
+        if self.tunnels() {
+            self.want = Want::Tunnel;
+        } else if self.want == Want::KeepAlive
+            && (!has(flags.0, MsgFlags::XFER_LEN)
+                || has(flags.0, MsgFlags::CONN_CLO)
+                || !has(flags.0, MsgFlags::VER_11 | MsgFlags::CONN_KAL))
+        {
+            self.want = Want::Close;
+        }
+        self.stop_keeping(stopping);
+    }
+
+    fn tunnels(&self) -> bool {
+        self.method == Method::Connect && (200..300).contains(&self.status) || self.status == 101
+    }
+
+    fn stop_keeping(&mut self, stopping: bool) {
+        if stopping && self.want == Want::KeepAlive {
+            self.want = Want::Close;
+        }
+    }
+}
+
+/// Where the writer is in the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    Start,
+    Headers,
+    Body,
+    /// Past the data, in the trailer section.
+    Trailers,
+    Done,
+    Tunnel,
+}
+
+/// The message cannot be written as it is (`H1S_F_PROCESSING_ERROR`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unwritable;
+
+/// The writer of one message (C's output `struct h1m`).
+#[derive(Debug)]
+pub struct Writer {
+    pub progress: Progress,
+    flags: u32,
+    remaining: u64,
+    body_len: u64,
+    have_length: bool,
+    have_chunked: bool,
+    have_connection: bool,
+    /// Bytes still to come of the chunk whose size has gone out.
+    chunk_left: u64,
+}
+
+impl Writer {
+    pub fn new(response: bool) -> Writer {
+        let mut flags = MsgFlags::CLEAN_CONN_HDR;
+        if response {
+            flags |= MsgFlags::RESP;
+        }
+        Writer {
+            progress: Progress::Start,
+            flags,
+            remaining: 0,
+            body_len: 0,
+            have_length: false,
+            have_chunked: false,
+            have_connection: false,
+            chunk_left: 0,
+        }
+    }
+
+    /// Whether the whole message has been written.
+    pub fn is_done(&self) -> bool {
+        self.progress == Progress::Done
+    }
+
+    pub fn is_tunnel(&self) -> bool {
+        self.progress == Progress::Tunnel
+    }
+
+    /// Switches to copying bytes.
+    pub fn set_tunnel(&mut self) {
+        self.progress = Progress::Tunnel;
+        self.flags &= !(MsgFlags::XFER_LEN | MsgFlags::CLEN | MsgFlags::CHNK);
+    }
+
+    fn response(&self) -> bool {
+        has(self.flags, MsgFlags::RESP)
+    }
+
+    fn skips_payload(&self, ex: &Exchange) -> bool {
+        if self.response() {
+            ex.bodyless_response
+        } else {
+            ex.bodyless_request
+        }
+    }
+
+    fn chunked(&self) -> bool {
+        has(self.flags, MsgFlags::CHNK)
+    }
+
+    /// Appends to `out` everything `message` holds, which is left empty.
+    /// `stopping` is the soft stop, seen when the connection mode is decided.
+    /// `announced` is how many bytes the sender has said will follow those in
+    /// `message`, so that a chunk keeps the size it came with (C's `kop`).
+    pub fn write(
+        &mut self,
+        ex: &mut Exchange,
+        message: &mut Message,
+        announced: u64,
+        stopping: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Unwritable> {
+        let ended = message.eom();
+        while let Some(block) = message.pop_front() {
+            let last = ended && message.is_empty();
+            match block {
+                Block::Request(line) => self.request_line(ex, &line, out),
+                Block::Response(line) => self.status_line(ex, &line, out),
+                Block::Header(field) => self.header(ex, field, out)?,
+                Block::EndOfHeaders => self.end_of_headers(ex, last, stopping, out),
+                Block::Data(data) => self.data(ex, &data, announced, last, out)?,
+                Block::Trailer(field) => {
+                    self.last_chunk(ex, out);
+                    if self.chunked() && !self.skips_payload(ex) {
+                        serialize::header(&field.name, &field.value, None, out);
+                    }
+                }
+                Block::EndOfTrailers => {
+                    self.last_chunk(ex, out);
+                    if self.chunked() && !self.skips_payload(ex) {
+                        out.extend_from_slice(b"\r\n");
+                    }
+                    self.progress = Progress::Done;
+                }
+                Block::Tunnel(data) => out.extend_from_slice(&data),
+            }
+        }
+        // The end came with nothing to carry it.
+        if ended && self.progress == Progress::Body {
+            if self.chunked() && !self.skips_payload(ex) {
+                out.extend_from_slice(b"0\r\n\r\n");
+            }
+            self.progress = Progress::Done;
+        }
+        Ok(())
+    }
+
+    /// The zero chunk that opens the trailer section.
+    fn last_chunk(&mut self, ex: &Exchange, out: &mut Vec<u8>) {
+        if self.progress == Progress::Body {
+            self.progress = Progress::Trailers;
+            if self.chunked() && !self.skips_payload(ex) {
+                out.extend_from_slice(serialize::LAST_CHUNK);
+            }
+        }
+    }
+
+    fn line_flags(&mut self, flags: LineFlags) {
+        for (from, to) in [
+            (LineFlags::CHNK, MsgFlags::CHNK),
+            (LineFlags::CLEN, MsgFlags::CLEN),
+            (LineFlags::XFER_ENC, MsgFlags::XFER_ENC),
+        ] {
+            if flags.has(from) {
+                self.flags |= to;
+            }
+        }
+    }
+
+    fn version(&mut self, version: &[u8]) {
+        if let [_, _, _, _, _, major, _, minor] = version
+            && (*major > b'1' || (*major == b'1' && *minor >= b'1'))
+        {
+            self.flags |= MsgFlags::VER_11;
+        }
+    }
+
+    fn request_line(&mut self, ex: &mut Exchange, line: &RequestLine, out: &mut Vec<u8>) {
+        serialize::request_line(line, out);
+        ex.method = line.method;
+        self.version(&line.version);
+        self.flags |= MsgFlags::XFER_LEN;
+        self.line_flags(line.flags);
+        if line.flags.has(LineFlags::BODYLESS) && !has(self.flags, MsgFlags::CLEN) {
+            self.flags = (self.flags & !MsgFlags::CHNK) | MsgFlags::CLEN;
+            self.have_length = true;
+        }
+        if line.flags.has(LineFlags::BODYLESS_RESP) || line.method == Method::Head {
+            ex.bodyless_response = true;
+        }
+        self.progress = Progress::Headers;
+    }
+
+    fn status_line(&mut self, ex: &mut Exchange, line: &StatusLine, out: &mut Vec<u8>) {
+        serialize::status_line(line, out);
+        ex.status = line.status;
+        self.version(&line.version);
+        if line.flags.has(LineFlags::XFER_LEN) {
+            self.flags |= MsgFlags::XFER_LEN;
+            self.line_flags(line.flags);
+        }
+        if line.status < 200 {
+            self.have_connection = true;
+        } else if matches!(line.status, 204 | 304) {
+            ex.bodyless_response = true;
+        }
+        // No chunks to an HTTP/1.0 client.
+        if !has(ex.request_flags, MsgFlags::VER_11)
+            && line.status >= 200
+            && !has(self.flags, MsgFlags::CLEN)
+        {
+            if ex.bodyless_response {
+                self.flags &= !(MsgFlags::XFER_ENC | MsgFlags::CHNK);
+            } else {
+                self.flags &= !(MsgFlags::XFER_LEN | MsgFlags::XFER_ENC | MsgFlags::CHNK);
+            }
+        }
+        self.progress = Progress::Headers;
+    }
+
+    fn header(
+        &mut self,
+        ex: &Exchange,
+        mut field: Field,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Unwritable> {
+        let response = self.response();
+        let mut value = std::mem::take(&mut field.value);
+        match field.name.as_slice() {
+            [b':', ..] => return Ok(()),
+            b"transfer-encoding" => {
+                if response && (ex.status < 200 || ex.status == 204)
+                    || !self.chunked()
+                    || self.have_chunked
+                {
+                    return Ok(());
+                }
+                value = b"chunked".to_vec();
+                self.have_chunked = true;
+            }
+            b"content-length" => {
+                let previous = self.have_length.then_some(self.body_len);
+                let (length, keep) =
+                    parse_content_length(&value, previous, |_| false).map_err(|_| Unwritable)?;
+                if length == 0 && response && (ex.status < 200 || ex.status == 204) {
+                    self.flags |= MsgFlags::CLEN;
+                }
+                if !has(self.flags, MsgFlags::CLEN) || self.have_length {
+                    return Ok(());
+                }
+                value = value[keep].to_vec();
+                self.have_length = true;
+                self.remaining = length;
+                self.body_len = length;
+            }
+            b"connection" => {
+                let mut flags = MsgFlags(self.flags);
+                let len = parse_connection(&mut flags, &mut value);
+                self.flags = flags.0;
+                value.truncate(len);
+                if value.is_empty() {
+                    return Ok(());
+                }
+            }
+            b"upgrade" => {
+                let mut flags = MsgFlags(self.flags);
+                let len = parse_upgrade(&mut flags, &mut value, |_: Hardening| false);
+                self.flags = flags.0;
+                value.truncate(len);
+                if value.is_empty() {
+                    return Ok(());
+                }
+            }
+            b"te" => {
+                // Only the `trailers` token may be passed on.
+                let found = value
+                    .windows(8)
+                    .position(|w| w.eq_ignore_ascii_case(b"trailers"));
+                match found {
+                    Some(at) if value.len() == at + 8 || value[at + 8] == b',' => {
+                        value = b"trailers".to_vec();
+                    }
+                    _ => return Ok(()),
+                }
+            }
+            _ => {}
+        }
+        serialize::header(&field.name, &value, None, out);
+        Ok(())
+    }
+
+    /// The connection mode as the message going out settles it, and the
+    /// `Connection` header that says so.
+    fn connection(&mut self, ex: &mut Exchange, stopping: bool) -> Option<&'static [u8]> {
+        let ver_11 = has(self.flags, MsgFlags::VER_11);
+        if self.response() {
+            if ex.method == Method::Connect && (200..300).contains(&ex.status) || ex.status == 101 {
+                ex.want = Want::Tunnel;
+            } else if ex.want == Want::KeepAlive
+                && (!has(self.flags, MsgFlags::XFER_LEN) || has(self.flags, MsgFlags::CONN_CLO))
+            {
+                ex.want = Want::Close;
+            }
+        } else if has(self.flags, MsgFlags::CONN_CLO) {
+            ex.want = Want::Close;
+        }
+        ex.stop_keeping(stopping);
+        if ex.want == Want::Tunnel || has(self.flags, MsgFlags::CONN_UPG) {
+            return None;
+        }
+        match ex.want {
+            Want::KeepAlive => {
+                let needed = if self.response() {
+                    !ver_11 || !has(self.flags & ex.request_flags, MsgFlags::VER_11)
+                } else {
+                    !ver_11
+                };
+                needed.then_some(b"keep-alive")
+            }
+            _ => ver_11.then_some(b"close"),
+        }
+    }
+
+    fn end_of_headers(&mut self, ex: &mut Exchange, last: bool, stopping: bool, out: &mut Vec<u8>) {
+        let response = self.response();
+        let length = has(self.flags, MsgFlags::CLEN);
+        // A rule removed the header that framed the message.
+        if (length && !self.have_length) || (self.chunked() && !self.have_chunked) {
+            if self.have_length {
+                self.flags &= !(MsgFlags::XFER_ENC | MsgFlags::CHNK);
+            } else if self.have_chunked {
+                self.remaining = 0;
+                self.body_len = 0;
+                self.flags &= !MsgFlags::CLEN;
+            } else if response {
+                self.flags &=
+                    !(MsgFlags::XFER_LEN | MsgFlags::XFER_ENC | MsgFlags::CLEN | MsgFlags::CHNK);
+            } else {
+                serialize::header(b"content-length", b"0", None, out);
+                self.flags = (self.flags & !(MsgFlags::XFER_ENC | MsgFlags::CHNK)) | MsgFlags::CLEN;
+                self.have_length = true;
+                ex.bodyless_request = true;
+                self.remaining = 0;
+                self.body_len = 0;
+            }
+        }
+
+        if !self.have_connection {
+            let te_and_length = MsgFlags::XFER_ENC | MsgFlags::CLEN;
+            if self.flags & te_and_length == te_and_length {
+                self.flags &= !MsgFlags::CLEN;
+                ex.want = Want::Close;
+            } else if self.flags & (MsgFlags::VER_11 | MsgFlags::XFER_ENC) == MsgFlags::XFER_ENC {
+                ex.want = Want::Close;
+            } else if has(self.flags, MsgFlags::CLEN)
+                && self.body_len != 0
+                && last
+                && (!response || !ex.bodyless_response)
+            {
+                // announced data that will never come
+                ex.want = Want::Close;
+            }
+            if let Some(value) = self.connection(ex, stopping) {
+                serialize::header(b"connection", value, None, out);
+            }
+            self.have_connection = true;
+        }
+
+        let framing = MsgFlags::VER_11
+            | MsgFlags::RESP
+            | MsgFlags::CLEN
+            | MsgFlags::CHNK
+            | MsgFlags::XFER_LEN;
+        let connect = ex.method == Method::Connect;
+        let request_needs =
+            !connect && self.flags & framing == (MsgFlags::VER_11 | MsgFlags::XFER_LEN);
+        let response_needs = ex.status >= 200
+            && !ex.bodyless_response
+            && !(connect && ex.status < 300)
+            && self.flags & framing == (MsgFlags::VER_11 | MsgFlags::RESP | MsgFlags::XFER_LEN);
+        if request_needs || response_needs {
+            if !self.have_chunked {
+                serialize::header(b"transfer-encoding", b"chunked", None, out);
+                self.have_chunked = true;
+            }
+            self.flags |= MsgFlags::CHNK;
+        }
+
+        out.extend_from_slice(b"\r\n");
+        if !response && connect {
+            self.progress = Progress::Done;
+        } else if response && (connect && (200..300).contains(&ex.status) || ex.status == 101) {
+            self.set_tunnel();
+        } else if response && ex.status < 200 && (ex.status == 100 || ex.status >= 102) {
+            *self = Writer::new(true);
+        } else if last {
+            if self.chunked() && !(response && ex.bodyless_response) {
+                out.extend_from_slice(b"0\r\n\r\n");
+            }
+            self.progress = Progress::Done;
+        } else {
+            self.progress = Progress::Body;
+        }
+    }
+
+    fn data(
+        &mut self,
+        ex: &Exchange,
+        data: &[u8],
+        announced: u64,
+        last: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Unwritable> {
+        if self.progress != Progress::Body {
+            return Err(Unwritable);
+        }
+        if !self.skips_payload(ex) {
+            if self.chunked() {
+                self.chunk(data, announced, out);
+            } else {
+                out.extend_from_slice(data);
+            }
+            if has(self.flags, MsgFlags::CLEN) {
+                let sent = data.len() as u64;
+                if sent > self.remaining || last && sent < self.remaining {
+                    return Err(Unwritable);
+                }
+                self.remaining -= sent;
+            }
+        }
+        if last {
+            if self.chunked() && !self.skips_payload(ex) {
+                if self.chunk_left != 0 {
+                    return Err(Unwritable);
+                }
+                out.extend_from_slice(b"0\r\n\r\n");
+            }
+            self.progress = Progress::Done;
+        }
+        Ok(())
+    }
+
+    /// Writes data as part of a chunk, opening one if none is under way.
+    fn chunk(&mut self, data: &[u8], announced: u64, out: &mut Vec<u8>) {
+        let mut data = data;
+        while !data.is_empty() {
+            if self.chunk_left == 0 {
+                self.chunk_left = data.len() as u64 + announced;
+                serialize::chunk_size(self.chunk_left, out);
+            }
+            let take = usize::try_from(self.chunk_left)
+                .unwrap_or(usize::MAX)
+                .min(data.len());
+            out.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            self.chunk_left -= take as u64;
+            if self.chunk_left == 0 {
+                out.extend_from_slice(b"\r\n");
+            }
+        }
+    }
+}
