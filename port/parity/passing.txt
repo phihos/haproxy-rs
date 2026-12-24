@@ -1,6 +1,10 @@
 reg-tests/balance/balance-rr.vtc
+reg-tests/balance/balance-uri.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
 reg-tests/cli/levels.vtc
+reg-tests/connection/http_reuse_aggressive.vtc
+reg-tests/connection/http_reuse_never.vtc
+reg-tests/connection/http_reuse_safe.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/arith.vtc
 reg-tests/converter/be2dec.vtc
