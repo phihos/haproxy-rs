@@ -1,7 +1,9 @@
-//! Connections to servers: the address, the connect timeout and the retries.
-//! Idle connections and their reuse plug in here.
+//! Connections to servers: the address, the connect timeout and the retries,
+//! and in [`idle`] and [`reuse`] those kept for later requests.
 //! C: backend.c: connect_server, back_handle_st_cer
 
+pub mod idle;
+pub mod reuse;
 pub mod state;
 
 use state::Settings;
@@ -29,7 +31,7 @@ pub enum Failure {
 }
 
 /// Where a server is for a client that connected to `client_destination`.
-fn destination(server: &Settings, client_destination: Option<SocketAddr>) -> (Address, u16) {
+pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) -> (Address, u16) {
     let mut address = server.address.clone();
     let mut port = server.port;
     if server.map_ports {

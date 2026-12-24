@@ -452,9 +452,6 @@ fn conn_limit(line: &mut Line) -> Outcome {
     } else {
         line.warn_without(Caps::FE, "");
         line.proxy.connections.session_server_connections = number;
-        if number != DEFAULT_SESSION_SERVER_CONNECTIONS {
-            line.context.not_served(keyword);
-        }
     }
     Ok(())
 }

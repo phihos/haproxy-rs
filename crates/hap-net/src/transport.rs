@@ -31,6 +31,24 @@ pub struct ClientOptions {
     pub rcvbuf: Option<i32>,
 }
 
+/// A connection between two runtimes.
+#[derive(Debug)]
+pub struct Detached {
+    socket: Socket,
+    inet: bool,
+    linger_risk: bool,
+    port: Option<PortLease>,
+}
+
+impl Detached {
+    /// Registers with the runtime of the calling thread.
+    pub fn attach(self) -> io::Result<Transport> {
+        let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);
+        transport.linger_risk = self.linger_risk;
+        Ok(transport)
+    }
+}
+
 /// A connected, non-blocking stream socket registered with the thread's
 /// runtime.
 #[derive(Debug)]
@@ -69,6 +87,26 @@ impl Transport {
 
     pub fn is_inet(&self) -> bool {
         self.inet
+    }
+
+    /// Takes the socket off this thread's runtime, so that another thread may
+    /// [`Detached::attach`] it to its own.
+    pub fn detach(mut self) -> Detached {
+        let port = self._port.take();
+        let linger_risk = std::mem::take(&mut self.linger_risk);
+        let inet = self.inet;
+        // `Drop` has nothing left to do, and the descriptor has to outlive the
+        // registration.
+        let this = std::mem::ManuallyDrop::new(self);
+        // SAFETY: `this` is never used or dropped again, so `io` is moved out
+        // exactly once; the fields left behind own nothing.
+        let io = unsafe { std::ptr::read(&this.io) };
+        Detached {
+            socket: io.into_inner(),
+            inet,
+            linger_risk,
+            port,
+        }
     }
 
     /// `getpeername()`: the source of a client, the destination of a server.

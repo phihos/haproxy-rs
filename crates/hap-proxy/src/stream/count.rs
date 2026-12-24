@@ -131,9 +131,11 @@ impl Stream<'_> {
         self.back(|c| c.failed_connections += 1);
     }
 
-    /// Load balancing has chosen the server (`assign_server`).
-    pub(super) fn count_chosen(&self) {
-        self.both(|c| c.balanced += 1);
+    /// A server is chosen, by load balancing or not (`assign_server`).
+    pub(super) fn count_chosen(&self, balanced: bool) {
+        if balanced {
+            self.both(|c| c.balanced += 1);
+        }
         self.back(|c| c.last_session = epoch_seconds());
     }
 

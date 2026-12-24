@@ -154,6 +154,8 @@ pub struct Shared {
     pub connections: Arc<AtomicU32>,
     /// Connections of `stats socket` lines.
     pub cli_connections: Arc<AtomicU32>,
+    /// Open connections to servers, idle ones included.
+    pub server_connections: AtomicU32,
     /// Every connection, which a soft stop waits for (`jobs`).
     pub jobs: AtomicU32,
     /// Held while a connection is counted and accepted.

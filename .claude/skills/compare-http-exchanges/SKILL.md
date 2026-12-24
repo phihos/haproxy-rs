@@ -17,6 +17,18 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slo
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 ```
 
+## Server connections
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/reuse.py [name-part] [-v]   # which connection, idle counts
+python3 -B .claude/skills/compare-http-exchanges/scripts/reuseload.py BINARY always  # 4 threads; once per proxy
+```
+
+`reuse.py`'s server numbers connections and requests (`c2r3`), so reuse shows in the body; its steps can also send
+CLI commands. Under load compare the two histograms of `reuseload.py`: the `408`s are the server's junk taken for an
+answer, as often in the reference. The reference closes idle server connections with a reset, and hands a new
+client connection to the threads in turn, which ours does not: cases with `nbthread` compare answers only.
+
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
 ## Log lines

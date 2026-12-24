@@ -9,7 +9,6 @@ use hap_config::proxy::Mode;
 use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::Transport;
-use hap_sample::logformat::LogAddress;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
@@ -18,7 +17,7 @@ use crate::errors;
 use crate::h1::{Front, ReadError, Reader, write_all};
 use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
-use crate::server::millis;
+use crate::server::{idle, millis};
 use crate::stream::{Outcome, Stream};
 
 /// What a connection keeps from one stream to the next.
@@ -43,20 +42,11 @@ pub struct Session {
     pub socket: usize,
     /// `sess` variables.
     pub vars: Vars,
-    /// The server connection the last response left open.
-    pub idle_server: Option<IdleServer>,
-}
-
-/// A server connection kept for the next request of the session. Sharing idle
-/// connections between sessions (`http-reuse`) is not done.
-pub struct IdleServer {
-    pub backend: usize,
-    pub server: usize,
-    /// Of the server's address when the connection was opened.
-    pub generation: u32,
-    pub transport: Transport,
-    /// What the logs say of its two ends.
-    pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
+    /// Server connections only this session may use (`sess->priv_conns`).
+    pub private: idle::Private,
+    /// A server asked for authentication which ties it to the connection:
+    /// the next request goes there too (`SESS_FL_PREFER_LAST`).
+    pub prefer_last: bool,
 }
 
 /// How the wait for a request ended.

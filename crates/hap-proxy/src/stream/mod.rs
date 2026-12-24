@@ -84,6 +84,11 @@ pub struct Stream<'a> {
     pub(crate) sent: counters::Bytes,
     /// Whether the server counts a connection of the stream.
     connected: bool,
+    /// The server's response ties its connection to this session.
+    server_private: bool,
+    /// Nothing is to be said of how it ended: the client is to send the
+    /// request again (C: http_wait_for_response, `abort_keep_alive`).
+    unlogged: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -122,6 +127,8 @@ impl<'a> Stream<'a> {
             assigned: false,
             sent: counters::Bytes::default(),
             connected: false,
+            server_private: false,
+            unlogged: false,
         }
     }
 
@@ -175,7 +182,9 @@ impl<'a> Stream<'a> {
             let state = &self.shared.states[self.backend];
             state.current.fetch_sub(1, Ordering::Relaxed);
         }
-        log::stream_ended(&mut self);
+        if !self.unlogged {
+            log::stream_ended(&mut self);
+        }
         self.count_stream(false);
         outcome
     }

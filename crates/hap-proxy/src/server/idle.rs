@@ -1,0 +1,768 @@
+//! The connections of a server which wait for another request: those any
+//! session may take, safe and not, and those a session keeps to itself.
+//!
+//! A connection stays with the thread which made it, in a task that watches it.
+//! The server's [`Pool`] only names it; taking it asks the task to hand it
+//! over, to another thread too (`tune.idle-pool.shared`).
+//! C: server.c: srv_add_to_idle_list, srv_cleanup_idle_conns,
+//! srv_cleanup_connections; backend.c: conn_backend_get,
+//! kill_random_idle_conn
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use hap_core::addr::Address;
+use hap_net::{Detached, Transport};
+use hap_sample::logformat::LogAddress;
+use parking_lot::Mutex;
+use tokio::sync::oneshot;
+use tokio::task::spawn_local;
+use tokio::time::sleep;
+
+use crate::runtime::{Shared, ThreadInfo};
+
+/// What makes a connection fit a request (`be_calculate_conn_hash`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    pub address: Address,
+    pub port: u16,
+    /// The value of `pool-conn-name`.
+    pub name: Option<Vec<u8>>,
+}
+
+/// The server a connection belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub backend: usize,
+    pub server: usize,
+}
+
+/// Counts a connection among the descriptors of the process, as long as it is
+/// open.
+struct Open(Arc<Shared>);
+
+impl Open {
+    fn new(shared: &Arc<Shared>) -> Open {
+        shared.server_connections.fetch_add(1, Ordering::Relaxed);
+        Open(shared.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.server_connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Counts a connection a stream holds among the used ones of its server.
+struct Used(Arc<Shared>, Place);
+
+impl Drop for Used {
+    fn drop(&mut self) {
+        pool(&self.0, self.1).lists.lock().used -= 1;
+    }
+}
+
+/// What goes with the transport of a server connection.
+pub struct Lease {
+    pub place: Place,
+    pub key: Key,
+    /// What the logs say of its two ends.
+    pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
+    /// Only the session which has it may use it again.
+    pub private: bool,
+    /// It has carried a response before, which makes it safe for the first
+    /// request of another client.
+    pub served: bool,
+    _open: Open,
+    used: Option<Used>,
+}
+
+impl Lease {
+    /// For a connection about to be made. A private one is not counted as used,
+    /// though it has raised the estimate of those needed (`conn_new`).
+    pub fn new(shared: &Arc<Shared>, place: Place, key: Key, private: bool) -> Lease {
+        let mut lease = Lease {
+            place,
+            key,
+            log_addresses: (None, None),
+            private,
+            served: false,
+            _open: Open::new(shared),
+            used: None,
+        };
+        pool(shared, place).lists.lock().count_used();
+        lease.used = Some(Used(shared.clone(), place));
+        if private {
+            lease.set_private();
+        }
+        lease
+    }
+
+    /// The connection becomes the session's own (`conn_set_private`).
+    pub fn set_private(&mut self) {
+        self.private = true;
+        self.used = None;
+    }
+}
+
+/// How long an idle connection may be taken by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Idle,
+    Safe,
+    Private,
+}
+
+/// Asks the task of an idle connection for it.
+struct Claim {
+    thread: usize,
+    reply: oneshot::Sender<Handed>,
+}
+
+enum Handed {
+    Here(Transport, Lease),
+    Moved(Detached, Lease),
+}
+
+struct Entry {
+    id: u64,
+    kind: Kind,
+    key: Key,
+    /// Dropping it closes the connection.
+    claim: oneshot::Sender<Claim>,
+}
+
+#[derive(Default)]
+struct Thread {
+    group: usize,
+    /// In the order they were put here, which is the order they are taken and
+    /// purged in.
+    entries: Vec<Entry>,
+    purging: bool,
+}
+
+impl Thread {
+    fn first(&self, kind: Kind, key: &Key) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| e.kind == kind && e.key == *key)
+    }
+
+    /// Whether it holds connections others may take.
+    fn shares(&self) -> bool {
+        self.entries.iter().any(|e| e.kind != Kind::Private)
+    }
+}
+
+/// The counts `show stat` has of a server's connections.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// `curr_idle_nb`
+    pub idle: u32,
+    /// `curr_safe_nb`
+    pub safe: u32,
+    /// `curr_used_conns`
+    pub used: u32,
+    /// `est_need_conns`
+    pub need: u32,
+    /// `curr_sess_idle_conns`
+    pub private: u32,
+}
+
+impl Counts {
+    /// `curr_idle_conns`
+    pub fn shared(&self) -> u32 {
+        self.idle + self.safe
+    }
+}
+
+#[derive(Default)]
+struct Lists {
+    threads: Vec<Thread>,
+    idle: u32,
+    safe: u32,
+    used: u32,
+    max_used: u32,
+    need: u32,
+    private: u32,
+    /// The thread each group looks at first for a connection to take over.
+    next_takeover: Vec<usize>,
+    next_id: u64,
+}
+
+impl Lists {
+    /// `srv_use_conn`
+    fn count_used(&mut self) {
+        self.used += 1;
+        self.max_used = self.max_used.max(self.used);
+        self.need = self.need.max(self.used);
+    }
+
+    fn thread(&mut self, thread: ThreadInfo) -> &mut Thread {
+        if self.threads.len() <= thread.index {
+            self.threads.resize_with(thread.index + 1, Thread::default);
+        }
+        let entry = &mut self.threads[thread.index];
+        entry.group = thread.group;
+        entry
+    }
+
+    fn remove(&mut self, thread: usize, at: usize) -> Entry {
+        let entry = self.threads[thread].entries.remove(at);
+        match entry.kind {
+            Kind::Idle => self.idle -= 1,
+            Kind::Safe => self.safe -= 1,
+            Kind::Private => self.private -= 1,
+        }
+        entry
+    }
+
+    fn remove_id(&mut self, thread: usize, id: u64) -> Option<Entry> {
+        let at = self
+            .threads
+            .get(thread)?
+            .entries
+            .iter()
+            .position(|e| e.id == id)?;
+        Some(self.remove(thread, at))
+    }
+
+    /// The oldest shared connection of `thread`.
+    fn oldest(&mut self, thread: usize) -> Option<Entry> {
+        let at = self
+            .threads
+            .get(thread)?
+            .entries
+            .iter()
+            .position(|e| e.kind != Kind::Private)?;
+        Some(self.remove(thread, at))
+    }
+
+    /// One period of `pool-purge-delay` is over on `thread`: closes half of the
+    /// connections nobody has needed. Returns whether there are any left.
+    fn purge(&mut self, thread: usize) -> bool {
+        let idle = self.idle + self.safe;
+        if idle != 0 {
+            let high = self.max_used.max(self.need);
+            let spare = (self.used + idle) as i32 - high as i32;
+            // C's rounding, which closes one where `spare` is -1.
+            let spare = spare / 2 + (spare & 1);
+            self.need = ((self.need + self.max_used) / 2).max(self.max_used);
+            self.max_used = self.used;
+            if spare > 0 {
+                let here = self.threads[thread]
+                    .entries
+                    .iter()
+                    .filter(|e| e.kind != Kind::Private)
+                    .count() as u32;
+                let most = spare as u32 * here / idle + 1;
+                for _ in 0..most {
+                    if self.oldest(thread).is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        self.threads[thread].shares()
+    }
+}
+
+/// The idle connections of one server.
+#[derive(Default)]
+pub struct Pool {
+    lists: Mutex<Lists>,
+}
+
+pub fn pool(shared: &Shared, place: Place) -> &Pool {
+    &shared.states[place.backend].servers[place.server].idle
+}
+
+/// Descriptors in use, as near as they are known (`ha_used_fds`): the
+/// listeners, two for each thread and the connections.
+fn used_descriptors(shared: &Shared) -> u64 {
+    shared.listeners.len() as u64
+        + 2 * u64::from(shared.threads)
+        + u64::from(shared.connections.load(Ordering::Relaxed))
+        + u64::from(shared.cli_connections.load(Ordering::Relaxed))
+        + u64::from(shared.server_connections.load(Ordering::Relaxed))
+}
+
+/// `pool_low_count` and `pool_high_count`
+fn descriptor_limit(shared: &Shared, ratio: u8) -> u64 {
+    (shared.process.max_sockets * u64::from(ratio)).div_ceil(100)
+}
+
+fn below_low(shared: &Shared) -> bool {
+    used_descriptors(shared) < descriptor_limit(shared, shared.global.tune.pool_low_fd_ratio)
+}
+
+/// What a request looks for.
+#[derive(Debug, Clone, Copy)]
+pub enum Wanted {
+    /// Any shared connection, one that is not yet safe before a safe one.
+    Any,
+    /// Only one which is safe for a first request.
+    Safe,
+}
+
+impl Pool {
+    pub fn counts(&self) -> Counts {
+        let lists = self.lists.lock();
+        Counts {
+            idle: lists.idle,
+            safe: lists.safe,
+            used: lists.used,
+            need: lists.need,
+            private: lists.private,
+        }
+    }
+
+    /// Closes all that wait (`srv_cleanup_connections`).
+    pub fn clear(&self) {
+        let mut lists = self.lists.lock();
+        for thread in &mut lists.threads {
+            thread.entries.clear();
+        }
+        (lists.idle, lists.safe, lists.private) = (0, 0, 0);
+    }
+
+    /// Takes a shared connection off the lists, from the thread of the caller
+    /// first, and counts it as used. Returns its thread and entry.
+    fn pick(
+        &self,
+        shared: &Shared,
+        low: u32,
+        key: &Key,
+        wanted: Wanted,
+        thread: ThreadInfo,
+    ) -> Option<(usize, Entry)> {
+        let kinds: &[Kind] = match wanted {
+            Wanted::Any => &[Kind::Idle, Kind::Safe],
+            Wanted::Safe => &[Kind::Safe],
+        };
+        let mut lists = self.lists.lock();
+        let of = |lists: &Lists, at: usize| {
+            kinds
+                .iter()
+                .find_map(|&kind| lists.threads.get(at)?.first(kind, key))
+        };
+        let mut found = of(&lists, thread.index).map(|at| (thread.index, at));
+        // `pool-low-conn` keeps the few there are for their own threads while
+        // new ones can be had.
+        let kept = lists.idle + lists.safe < low && below_low(shared);
+        if found.is_none() && shared.global.tune.idle_pool_shared && !kept {
+            let everyone = matches!(
+                shared.global.tune.idle_takeover,
+                Some(hap_config::global::Takeover::Full)
+            );
+            let count = lists.threads.len();
+            let next = lists.next_takeover.get(thread.group).copied().unwrap_or(0);
+            let others = (0..count).map(|at| (next + at) % count.max(1));
+            let own = |at: &usize| lists.threads[*at].group == thread.group;
+            let (near, far): (Vec<usize>, Vec<usize>) =
+                others.filter(|&at| at != thread.index).partition(own);
+            let far = if everyone { far } else { Vec::new() };
+            found = near
+                .into_iter()
+                .chain(far)
+                .find_map(|other| of(&lists, other).map(|at| (other, at)));
+        }
+        let (from, at) = found?;
+        if lists.next_takeover.len() <= thread.group {
+            lists.next_takeover.resize(thread.group + 1, 0);
+        }
+        lists.next_takeover[thread.group] = from + 1;
+        let entry = lists.remove(from, at);
+        lists.count_used();
+        Some((from, entry))
+    }
+}
+
+/// Asks for the connection of `entry`. `None` if it has ended meanwhile.
+async fn claim(claim: oneshot::Sender<Claim>, thread: usize) -> Option<(Transport, Lease)> {
+    let (reply, handed) = oneshot::channel();
+    claim.send(Claim { thread, reply }).ok()?;
+    let (transport, lease) = match handed.await.ok()? {
+        Handed::Here(transport, lease) => (transport, lease),
+        Handed::Moved(detached, lease) => (detached.attach().ok()?, lease),
+    };
+    // The server may have closed it before its task has seen that.
+    transport.is_quiet().then_some((transport, lease))
+}
+
+/// A shared connection for `key`, if there is one to be had. `low` is the
+/// server's `pool-low-conn`.
+pub async fn take(
+    shared: &Arc<Shared>,
+    place: Place,
+    low: u32,
+    key: &Key,
+    wanted: Wanted,
+    thread: ThreadInfo,
+) -> Option<(Transport, Lease)> {
+    let pool = pool(shared, place);
+    loop {
+        let (_, entry) = pool.pick(shared, low, key, wanted, thread)?;
+        let used = Used(shared.clone(), place);
+        if let Some((transport, mut lease)) = claim(entry.claim, thread.index).await {
+            lease.used = Some(used);
+            return Some((transport, lease));
+        }
+    }
+}
+
+/// A connection one session keeps (an entry of `sess->priv_conns`).
+#[derive(Debug, Clone, Copy)]
+struct Own {
+    place: Place,
+    thread: usize,
+    id: u64,
+}
+
+/// The idle connections of a session, which end with it.
+#[derive(Default)]
+pub struct Private {
+    shared: Option<Arc<Shared>>,
+    connections: Vec<Own>,
+}
+
+impl Private {
+    /// Drops the names of those the server has closed.
+    fn prune(&mut self) {
+        let Some(shared) = &self.shared else {
+            return;
+        };
+        self.connections.retain(|own| {
+            let lists = pool(shared, own.place).lists.lock();
+            lists
+                .threads
+                .get(own.thread)
+                .is_some_and(|t| t.entries.iter().any(|e| e.id == own.id))
+        });
+    }
+
+    /// The server of the first connection in `backend` which `usable` accepts
+    /// (`prefer-last-server`).
+    pub fn server_in(&mut self, backend: usize, usable: impl Fn(usize) -> bool) -> Option<usize> {
+        self.prune();
+        self.connections
+            .iter()
+            .filter(|own| own.place.backend == backend)
+            .map(|own| own.place.server)
+            .find(|&server| usable(server))
+    }
+
+    /// The session's own connection to `place` for `key` (`session_get_conn`).
+    pub async fn take(&mut self, place: Place, key: &Key) -> Option<(Transport, Lease)> {
+        let shared = self.shared.clone()?;
+        let mut at = 0;
+        while at < self.connections.len() {
+            let own = self.connections[at];
+            if own.place != place {
+                at += 1;
+                continue;
+            }
+            let entry = {
+                let mut lists = pool(&shared, place).lists.lock();
+                let fits = lists
+                    .threads
+                    .get(own.thread)
+                    .and_then(|t| t.entries.iter().find(|e| e.id == own.id))
+                    .map(|e| e.key == *key);
+                match fits {
+                    Some(true) => lists.remove_id(own.thread, own.id),
+                    Some(false) => {
+                        at += 1;
+                        continue;
+                    }
+                    None => None,
+                }
+            };
+            self.connections.remove(at);
+            if let Some(entry) = entry
+                && let Some(taken) = claim(entry.claim, own.thread).await
+            {
+                return Some(taken);
+            }
+        }
+        None
+    }
+
+    /// Keeps a private connection, unless the session has `most` already or
+    /// the server is in maintenance (`session_check_idle_conn`).
+    pub fn keep(
+        &mut self,
+        shared: &Arc<Shared>,
+        thread: ThreadInfo,
+        most: i32,
+        transport: Transport,
+        lease: Lease,
+    ) {
+        self.shared = Some(shared.clone());
+        self.prune();
+        let server = &shared.states[lease.place.backend].servers[lease.place.server];
+        if self.connections.len() as i64 >= i64::from(most) || server.settings().maint {
+            return;
+        }
+        let place = lease.place;
+        let id = add(shared, thread, Kind::Private, transport, lease);
+        self.connections.push(Own {
+            place,
+            thread: thread.index,
+            id,
+        });
+    }
+}
+
+impl Drop for Private {
+    fn drop(&mut self) {
+        if let Some(shared) = &self.shared {
+            for own in &self.connections {
+                pool(shared, own.place)
+                    .lists
+                    .lock()
+                    .remove_id(own.thread, own.id);
+            }
+        }
+    }
+}
+
+/// Keeps a connection whose exchange is over for any session, if its server
+/// wants it; else it is closed (`srv_add_to_idle_list`).
+pub fn keep(shared: &Arc<Shared>, thread: ThreadInfo, transport: Transport, mut lease: Lease) {
+    use hap_config::proxy::persistence::Reuse;
+
+    let place = lease.place;
+    let proxy = &shared.proxies[place.backend];
+    let settings = &proxy.servers[place.server].settings;
+    let state = &shared.states[place.backend].servers[place.server];
+    // A connection which has carried an exchange before goes among the safe.
+    let safe = lease.served;
+    lease.served = true;
+    if settings.pool_purge_delay == 0
+        || state.settings().maint
+        || proxy.persistence.reuse == Reuse::Never
+        || used_descriptors(shared)
+            >= descriptor_limit(shared, shared.global.tune.pool_high_fd_ratio)
+    {
+        return;
+    }
+    let room = below_low(shared);
+    {
+        let mut lists = state.idle.lists.lock();
+        let idle = lists.idle + lists.safe;
+        if settings.pool_max_conn >= 0 && i64::from(idle) >= i64::from(settings.pool_max_conn) {
+            return;
+        }
+        let used = lists.used;
+        let need = lists.need;
+        let entries = &lists.thread(thread).entries;
+        // Each thread may have one of each kind; more only while they may be
+        // needed.
+        let first = !entries.iter().any(|e| e.kind == Kind::Safe)
+            && (safe || !entries.iter().any(|e| e.kind == Kind::Idle));
+        let needed = room && used + idle <= used.max(need) + settings.pool_low_conn;
+        if !first && !needed {
+            return;
+        }
+    }
+    let kind = if safe { Kind::Safe } else { Kind::Idle };
+    add(shared, thread, kind, transport, lease);
+}
+
+/// Puts a connection on the lists of `thread` and starts the task which holds
+/// it.
+fn add(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    kind: Kind,
+    transport: Transport,
+    mut lease: Lease,
+) -> u64 {
+    let place = lease.place;
+    let (sender, receiver) = oneshot::channel();
+    let used = lease.used.take();
+    let delay = shared.proxies[place.backend].servers[place.server]
+        .settings
+        .pool_purge_delay;
+    let (id, purge) = {
+        let mut lists = pool(shared, place).lists.lock();
+        lists.next_id += 1;
+        let id = lists.next_id;
+        match kind {
+            Kind::Idle => lists.idle += 1,
+            Kind::Safe => lists.safe += 1,
+            Kind::Private => lists.private += 1,
+        }
+        let entry = Entry {
+            id,
+            kind,
+            key: lease.key.clone(),
+            claim: sender,
+        };
+        let slot = lists.thread(thread);
+        slot.entries.push(entry);
+        let purge = kind != Kind::Private && delay != 0 && !slot.purging;
+        slot.purging |= purge;
+        (id, purge)
+    };
+    // Outside of the lock, which dropping it takes.
+    drop(used);
+    spawn_local(hold(
+        shared.clone(),
+        thread.index,
+        id,
+        transport,
+        lease,
+        receiver,
+    ));
+    if purge {
+        let delay = Duration::from_millis(delay.into());
+        spawn_local(purge_every(shared.clone(), place, thread.index, delay));
+    }
+    id
+}
+
+/// Watches an idle connection until it is claimed, closed by either side or
+/// written to.
+async fn hold(
+    shared: Arc<Shared>,
+    thread: usize,
+    id: u64,
+    transport: Transport,
+    lease: Lease,
+    claimed: oneshot::Receiver<Claim>,
+) {
+    let mut byte = [0];
+    let claimed = tokio::select! {
+        biased;
+        claimed = claimed => Some(claimed),
+        _ = transport.peek(&mut byte) => None,
+    };
+    match claimed {
+        Some(Ok(Claim { thread: to, reply })) => {
+            let handed = if to == thread {
+                Handed::Here(transport, lease)
+            } else {
+                Handed::Moved(transport.detach(), lease)
+            };
+            // Nobody waits any more: the connection goes with the reply.
+            let _ = reply.send(handed);
+        }
+        // Purged or cleared.
+        Some(Err(_)) => {}
+        None => {
+            let entry = pool(&shared, lease.place)
+                .lists
+                .lock()
+                .remove_id(thread, id);
+            drop(entry);
+        }
+    }
+}
+
+/// The purge task of one server's connections on one thread.
+async fn purge_every(shared: Arc<Shared>, place: Place, thread: usize, delay: Duration) {
+    loop {
+        sleep(delay).await;
+        let mut lists = pool(&shared, place).lists.lock();
+        if !lists.purge(thread) {
+            lists.threads[thread].purging = false;
+            return;
+        }
+    }
+}
+
+/// With more descriptors in use than `tune.pool-high-fd-ratio` allows, closes
+/// an idle connection of the server, the oldest of this thread if it has one.
+pub fn relieve(shared: &Shared, place: Place, thread: ThreadInfo) {
+    if used_descriptors(shared) <= descriptor_limit(shared, shared.global.tune.pool_high_fd_ratio) {
+        return;
+    }
+    let mut lists = pool(shared, place).lists.lock();
+    if lists.oldest(thread.index).is_some() {
+        return;
+    }
+    let count = lists.threads.len();
+    let others = (1..count).map(|at| (thread.index + at) % count);
+    let take = if shared.global.tune.idle_pool_shared {
+        count
+    } else {
+        1
+    };
+    for other in others.take(take) {
+        if lists.oldest(other).is_some() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> Key {
+        Key {
+            address: Address::V4(std::net::Ipv4Addr::LOCALHOST),
+            port: 80,
+            name: None,
+        }
+    }
+
+    fn lists(kinds: &[Kind], used: u32, max_used: u32, need: u32) -> Lists {
+        let mut lists = Lists {
+            used,
+            max_used,
+            need,
+            ..Lists::default()
+        };
+        for (id, &kind) in kinds.iter().enumerate() {
+            match kind {
+                Kind::Idle => lists.idle += 1,
+                Kind::Safe => lists.safe += 1,
+                Kind::Private => lists.private += 1,
+            }
+            let (claim, _) = oneshot::channel();
+            lists
+                .thread(ThreadInfo { index: 0, group: 0 })
+                .entries
+                .push(Entry {
+                    id: id as u64,
+                    kind,
+                    key: key(),
+                    claim,
+                });
+        }
+        lists
+    }
+
+    #[test]
+    fn an_unused_connection_lives_three_periods() {
+        // One request: one connection was in use, and is idle now.
+        let mut lists = lists(&[Kind::Idle], 0, 1, 1);
+        assert!(lists.purge(0));
+        assert_eq!((lists.need, lists.max_used), (1, 0));
+        assert!(lists.purge(0));
+        assert_eq!(lists.need, 0);
+        assert!(!lists.purge(0));
+        assert_eq!(lists.idle, 0);
+    }
+
+    #[test]
+    fn half_of_the_spare_ones_go_each_period() {
+        let kinds = [Kind::Idle; 8];
+        let mut lists = lists(&kinds, 0, 0, 0);
+        assert!(lists.purge(0));
+        // Four spare, and one more than the thread's share.
+        assert_eq!(lists.idle, 3);
+    }
+
+    #[test]
+    fn private_ones_are_not_purged() {
+        let mut lists = lists(&[Kind::Private, Kind::Safe], 0, 0, 0);
+        assert!(!lists.purge(0));
+        assert_eq!((lists.private, lists.safe), (1, 0));
+    }
+}

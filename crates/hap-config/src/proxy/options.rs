@@ -184,6 +184,8 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     // served by `show stat`
     .union(Flags::SOCKET_STATS)
     .union(Flags::HTTP_NO_DELAY)
+    // served by the choice of a server
+    .union(Flags::PREFER_LAST_SERVER)
     // served by the logs
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)

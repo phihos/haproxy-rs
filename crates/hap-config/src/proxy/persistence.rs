@@ -125,11 +125,6 @@ fn http_reuse(line: &mut Line) -> Outcome {
         }
     };
     line.proxy.persistence.reuse = reuse;
-    // Connections are not reused yet: `never` is what happens and `safe` is
-    // what a proxy does without a line.
-    if matches!(reuse, Reuse::Aggressive | Reuse::Always) {
-        line.context.not_served(b"http-reuse");
-    }
     Ok(())
 }
 

@@ -11,6 +11,20 @@ use parking_lot::{Mutex, RwLock};
 
 use fwrr::Fwrr;
 
+/// Whether the algorithm chooses by something in the request, so that the same
+/// request reaches the same server (`BE_LB_KIND_HI`).
+pub fn hashes(balance: &Balance) -> bool {
+    matches!(
+        balance,
+        Balance::Source
+            | Balance::Uri { .. }
+            | Balance::UrlParam(_)
+            | Balance::Hash(_)
+            | Balance::Header { .. }
+            | Balance::RdpCookie(_)
+    )
+}
+
 /// Servers that may be chosen: in service, with a weight.
 fn usable(server: &Server) -> bool {
     !server.settings.disabled && !server.unresolved && server.settings.weight != 0

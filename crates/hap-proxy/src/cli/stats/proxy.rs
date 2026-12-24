@@ -396,20 +396,20 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
             line.set(px::COOKIE, Field::str(NAME, cookie.clone()));
         }
     }
-    // There are no pools of connections.
     if config.settings.pool_max_conn != -1 {
         let limit = config.settings.pool_max_conn as u64;
         line.set(px::SRV_ILIM, Field::u32(LIMIT, limit));
     }
-    for column in [
-        px::SRV_ICUR,
-        px::IDLE_CONN_CUR,
-        px::SAFE_CONN_CUR,
-        px::USED_CONN_CUR,
-        px::NEED_CONN_EST,
-        px::PRIV_IDLE_CUR,
+    let connections = run.idle.counts();
+    for (column, value) in [
+        (px::SRV_ICUR, connections.shared()),
+        (px::IDLE_CONN_CUR, connections.idle),
+        (px::SAFE_CONN_CUR, connections.safe),
+        (px::USED_CONN_CUR, connections.used),
+        (px::NEED_CONN_EST, connections.need),
+        (px::PRIV_IDLE_CUR, connections.private),
     ] {
-        line.set(column, gauge(0));
+        line.set(column, gauge(value));
     }
     line.protocols(SV);
     line

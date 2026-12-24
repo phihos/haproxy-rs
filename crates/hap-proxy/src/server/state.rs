@@ -9,6 +9,7 @@ use hap_config::proxy::{Caps, Proxy, Server};
 use hap_core::addr::Address;
 use parking_lot::Mutex;
 
+use super::idle;
 use crate::runtime::ProxyState;
 use crate::runtime::counters::{self, epoch_seconds};
 
@@ -49,6 +50,8 @@ pub struct ServerState {
     pub counters: Mutex<counters::Backend>,
     /// Streams connecting or connected (`cur_sess`).
     pub current: AtomicU32,
+    /// The connections that wait for another request.
+    pub idle: idle::Pool,
 }
 
 impl ServerState {
@@ -81,6 +84,7 @@ impl ServerState {
                 ..counters::Backend::default()
             }),
             current: AtomicU32::new(0),
+            idle: idle::Pool::default(),
         }
     }
 
@@ -92,7 +96,15 @@ impl ServerState {
     /// Only the fields `change` writes are touched, here and in [`apply`], so
     /// that the two do not undo each other.
     pub fn change(&self, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.settings.lock());
+        let mut settings = self.settings.lock();
+        let generation = settings.generation;
+        change(&mut settings);
+        let moved = settings.generation != generation;
+        drop(settings);
+        // Connections to where it was are of no use.
+        if moved {
+            self.idle.clear();
+        }
     }
 }
 
@@ -208,6 +220,9 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
         settings.operational = after.operational;
         settings.weight = after.weight;
     });
+    if matches!(change, Change::Maint(true)) {
+        run.idle.clear();
+    }
     state.balancer.update(
         at,
         after.usable().then_some(after.weight),

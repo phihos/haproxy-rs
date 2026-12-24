@@ -7,11 +7,13 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::Reply;
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::persistence::Reuse;
 use hap_http::h1::Parser;
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
-use hap_sample::Direction;
+use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
@@ -19,10 +21,12 @@ use tokio::time::{Instant, sleep_until};
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
+use crate::balance;
 use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
 use crate::log;
+use crate::server::idle::{Key, Lease, Place};
+use crate::server::reuse::{self, Demand};
 use crate::server::{self, millis};
-use crate::session::IdleServer;
 use crate::{errors, runtime::Shared};
 
 /// A response made by the proxy.
@@ -190,37 +194,56 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let shared = stream.shared.clone();
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
-    let group = stream.session.thread.group;
+    let thread = stream.session.thread;
     let mut random = crate::runtime::random;
-    let Some(server) = state.balancer.pick(group, &mut random) else {
+    let preferred = preferred_server(stream);
+    let chosen = preferred.or_else(|| state.balancer.pick(thread.group, &mut random));
+    let Some(server) = chosen else {
         stream.end(b"SC");
         stream.count_no_server();
         return answer(stream, client, Local::Error(503)).await;
     };
     stream.server = Some(server);
     stream.record.queue = stream.elapsed();
-    stream.count_chosen();
+    stream.count_chosen(preferred.is_none());
     let _served = state.balancer.serve(server);
     let settings = state.servers[server].settings();
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         return phases::answer(stream, client, redirect).await;
     }
 
-    // The session's own connection to this server serves again, unless the
-    // server has closed it meanwhile.
-    let kept = stream
-        .session
-        .idle_server
-        .take()
-        .filter(|idle| (idle.backend, idle.server) == (stream.backend, server))
-        .filter(|idle| idle.generation == settings.generation)
-        .filter(|idle| idle.transport.is_quiet());
-    if let Some(idle) = kept {
-        (stream.record.source_address, stream.record.server_address) = idle.log_addresses;
+    let (address, port) = server::destination(&settings, stream.session.destination);
+    let name = backend.servers[server]
+        .pool_conn_name
+        .as_ref()
+        .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
+        .map(|sample| sample.data.bytes().to_vec());
+    let key = Key {
+        address,
+        port,
+        name,
+    };
+    let place = Place {
+        backend: stream.backend,
+        server,
+    };
+    let demand = Demand {
+        place,
+        key: &key,
+        thread,
+        first: stream.first,
+    };
+    if let Some((transport, lease)) =
+        reuse::acquire(&shared, &mut stream.session.private, demand).await
+    {
+        (stream.record.source_address, stream.record.server_address) = lease.log_addresses;
         stream.record.connect = stream.elapsed();
         stream.count_connection(true);
-        return forward(stream, client, idle.transport, true).await;
+        return forward(stream, client, transport, lease, true).await;
     }
+    // Without `http-reuse` a connection is the session's own from the start.
+    let private = backend.persistence.reuse == Reuse::Never;
+    let mut lease = Lease::new(&shared, place, key, private);
     let options = connect_options(stream);
     stream.count_connection(false);
     let opened = {
@@ -254,7 +277,25 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, Local::Error(503)).await;
         }
     };
-    forward(stream, client, transport, false).await
+    lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+    forward(stream, client, transport, lease, false).await
+}
+
+/// The server the session has a connection of its own to, which it goes back
+/// to under `option prefer-last-server` or once it has to. Algorithms which
+/// hash the request do not care. C: backend.c: assign_server
+fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
+    let backend = &stream.shared.proxies[stream.backend];
+    let wanted =
+        stream.session.prefer_last || backend.options.on.contains(Flags::PREFER_LAST_SERVER);
+    if !wanted || balance::hashes(&backend.balance) {
+        return None;
+    }
+    let servers = &stream.shared.states[stream.backend].servers;
+    stream
+        .session
+        .private
+        .server_in(stream.backend, |server| servers[server].settings().usable())
 }
 
 /// The parts of the server side that the directions share out.
@@ -269,6 +310,7 @@ async fn forward<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     transport: Transport,
+    mut lease: Lease,
     reused: bool,
 ) -> Outcome {
     let shared = stream.shared.clone();
@@ -375,14 +417,21 @@ async fn forward<C: Client>(
                 && sent_method != Method::Connect
                 && !shared.closing(stream.backend);
             if reusable {
-                let states = &shared.states[stream.backend].servers;
-                stream.session.idle_server = stream.server.map(|server| IdleServer {
-                    generation: states[server].settings().generation,
-                    backend: stream.backend,
-                    server,
-                    log_addresses: (stream.record.source_address, stream.record.server_address),
-                    transport: back.reader.into_inner().unsplit(back.writer),
-                });
+                if stream.server_private {
+                    lease.set_private();
+                }
+                let most = shared.proxies[stream.session.frontend]
+                    .connections
+                    .session_server_connections;
+                let transport = back.reader.into_inner().unsplit(back.writer);
+                reuse::release(
+                    &shared,
+                    &mut stream.session.private,
+                    stream.session.thread,
+                    most,
+                    transport,
+                    lease,
+                );
             } else {
                 let _ = back.writer.shutdown().await;
             }
@@ -415,6 +464,7 @@ async fn forward<C: Client>(
         // client learns of it by losing its own (C: SF_SRV_REUSED).
         (Some(Err(ResponseError::ServerClosed)), _) if reused && !progress.head_sent.get() => {
             stream.end(b"SH");
+            stream.unlogged = true;
             Outcome::Close
         }
         (Some(Err(error)), _) => response_failed(stream, client, &progress, error).await,
@@ -596,6 +646,26 @@ async fn receive(
     }
 }
 
+/// Whether the response asks for an authentication which belongs to the
+/// connection, `NTLM` or `Negotiate`. C: http_ana.c: http_process_res_common
+fn ties_connection(status: u16, response: &Message) -> bool {
+    let name: &[u8] = match status {
+        401 => b"www-authenticate",
+        407 => b"proxy-authenticate",
+        _ => return false,
+    };
+    let mut after = None;
+    while let Some(at) = response.find_header(name, after.as_ref(), false) {
+        let value = response.header_value(&at);
+        let scheme = value.get(..4).unwrap_or_default();
+        if scheme.eq_ignore_ascii_case(b"nego") || scheme.eq_ignore_ascii_case(b"ntlm") {
+            return true;
+        }
+        after = Some(at);
+    }
+    false
+}
+
 async fn receive_response<'r>(
     shared: &'r Shared,
     stream: &mut Stream<'_>,
@@ -659,6 +729,10 @@ async fn receive_response<'r>(
             }
             head_done = true;
             stream.status = status;
+            if ties_connection(status, &stream.response) {
+                stream.server_private = true;
+                stream.session.prefer_last = true;
+            }
             stream.record.server_status = Some(status);
             back.server_response(status, parser.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();

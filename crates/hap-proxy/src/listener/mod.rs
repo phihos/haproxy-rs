@@ -331,7 +331,8 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     listener: number,
                     socket: socket.at,
                     vars: Vars::default(),
-                    idle_server: None,
+                    private: Default::default(),
+                    prefer_last: false,
                 };
                 let shared = shared.clone();
                 spawn_local(async move {
