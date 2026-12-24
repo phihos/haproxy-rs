@@ -59,3 +59,22 @@ For library functions also make `make_room` collect on every call and `intern_co
 the fast paths, for one run): a value held only in Rust then disappears at the next allocation. Use `new_string`, which
 pins, for a value that must survive another allocation; `intern_collecting` does not. Run the cases one by one with
 `lua-run` (the whole corpus in one test takes over ten minutes like that).
+
+## The HAProxy API, against the reference binary
+
+`core`, `TXN` and the actions need haproxy itself. Put one `core.register_action` per case into one script, route to
+them with `http-request lua.<name> if { path /<case> }`, and send each path once; run both binaries and diff the
+answers and standard output.
+
+- `log stdout format raw local0` and a `log-format "%ST %ts %{+Q}r"` show status and termination state next to
+  each script message. Sed away pids and the `[info] DDD/HHMMSS (pid)` stamps; lines of different proxies and
+  `Lua function` errors may swap places.
+- `-c` stops after parsing: `register_init`, the per-thread states of threads 2 and up and the "not referenced in
+  all thread" checks only run at a start (`-db`, with a `timeout`).
+- Client states matter. C ends a stream whose action waits when the client half-closes, after one more call with
+  yielding refused; try half-close, reset and close for every wait.
+- A function which returns nothing gets the value an earlier function of the same stream returned (C leaves it on
+  the coroutine's stack). Probe such leftovers with `act.YIELD` and `act.wake_time`.
+- Load: `nbthread 4`, the script both with `lua-load` and `lua-load-per-thread` (pass a suffix as argument for the
+  names), a small `tune.lua.maxmem`, and loops, allocations, errors and yields at once, then plain requests again.
+  A state which broke only shows in the requests that follow.
