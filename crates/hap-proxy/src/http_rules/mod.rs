@@ -107,6 +107,9 @@ pub fn run<'a>(
             Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
                 scopes.unset(var, limits);
             }),
+            // The configuration refuses to start with any other action
+            // (`is_served`); one that slips through fails the request.
+            _ => return Verdict::Failed,
         }
     }
     Verdict::Continue
