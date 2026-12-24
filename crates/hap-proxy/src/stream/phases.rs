@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
+use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::Server;
 use hap_config::proxy::{Balance, Caps, Mode, Proxy, Target};
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
@@ -89,7 +90,11 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         .captured
         .headers(frontend, Direction::Request, &stream.request);
     log::request_read(stream);
-    // wait for the body: `option http-buffer-request`
+    // wait for the body: `option http-buffer-request` of the proxy the stream
+    // is on, the frontend unless it was upgraded.
+    if let Err(intercept) = buffer_request(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
     if !stream.abandoned[0]
         && let Err(intercept) = http_process(stream, client, frontend).await
     {
@@ -111,6 +116,14 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     stream.assign_backend();
     // filters start (BE): filters
     if stream.backend != stream.session.frontend {
+        // A backend which asks for it where the frontend did not gets the body
+        // before its rules (`stream_set_backend`).
+        if !stream.upgraded
+            && !buffers_requests(frontend)
+            && let Err(intercept) = buffer_request(stream, client).await
+        {
+            return answer(stream, client, intercept).await;
+        }
         if let Err(intercept) = content_rules(stream, client, backend, Some(frontend)).await {
             return answer(stream, client, intercept).await;
         }
@@ -289,6 +302,28 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         }
     }
     Ok(())
+}
+
+fn buffers_requests(proxy: &Proxy) -> bool {
+    proxy.options.on.contains(Flags::HTTP_BUFFER_REQUEST)
+}
+
+/// Waits for as much of the body as the buffer takes, where the proxy of the
+/// stream says so (`http_wait_for_request_body`).
+async fn buffer_request<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let backend = &stream.shared.proxies[stream.backend];
+    if !buffers_requests(backend) {
+        return Ok(());
+    }
+    let wait = Wait::Body {
+        time: backend.timeouts.http_request,
+        at_least: 0,
+        no_fail: false,
+    };
+    hold_request(stream, client, wait).await
 }
 
 /// What a server with `redir` answers instead of being connected to, which only
@@ -570,11 +605,11 @@ async fn hold_request<'a, C: Client>(
                     Ok(()) => {}
                     Err(RequestError::TimedOut) if no_fail => break,
                     Err(RequestError::TimedOut) => return Err(Intercept::Error(408, *b"cR")),
-                    // C answers 400 to a client which may still read.
+                    // The analysis goes on; what would be sent is lost
+                    // and no server is connected to.
                     Err(RequestError::Closed) => {
-                        left(stream);
-                        stream.status = 400;
-                        return Err(gone);
+                        stream.client_left = true;
+                        break;
                     }
                     Err(RequestError::Invalid(status)) => {
                         return Err(Intercept::Error(status, *b"PR"));

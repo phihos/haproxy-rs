@@ -152,6 +152,9 @@ pub(super) async fn answer<C: Client>(
     let Some(mut message) = finished_message(stream, local) else {
         return Outcome::Close;
     };
+    if stream.client_left {
+        return Outcome::Close;
+    }
     let shared = stream.shared.clone();
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let complete = {
@@ -205,6 +208,11 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     let thread = stream.session.thread;
+    if stream.client_left {
+        stream.status = 400;
+        stream.end(b"CR");
+        return Outcome::Close;
+    }
     let preferred = preferred_server(stream);
     let chosen = preferred.or_else(|| state.balancer.pick(thread.group, stream));
     let Some(server) = chosen else {

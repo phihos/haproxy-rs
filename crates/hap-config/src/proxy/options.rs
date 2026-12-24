@@ -187,6 +187,8 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     // served by the choice of a server
     .union(Flags::PREFER_LAST_SERVER)
     .union(Flags::ALLBACKUPS)
+    // served by the streams
+    .union(Flags::HTTP_BUFFER_REQUEST)
     // served by the logs
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)

@@ -257,7 +257,10 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
 
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Socket, Receiver)>) {
-    let global = std::mem::take(&mut setup.global);
+    let mut global = std::mem::take(&mut setup.global);
+    // Rules never get more than half of a buffer (`init`).
+    let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
+    global.tune.max_rewrite = global.tune.max_rewrite.min(half);
     let mut shared = shared(setup, global, threads);
     let mut numbers = vec![0; shared.proxies.len()];
     let mut command_sockets = 0;

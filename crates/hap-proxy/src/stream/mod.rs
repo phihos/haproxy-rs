@@ -93,6 +93,9 @@ pub struct Stream<'a> {
     response_scope: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
+    /// The client left while its request was awaited. The rules still run,
+    /// but nothing is connected to or sent (`abortonclose`).
+    pub(crate) client_left: bool,
     /// The request line for logs.
     pub uri: Option<Vec<u8>>,
     /// The status the client gets.
@@ -181,6 +184,7 @@ impl<'a> Stream<'a> {
             captured,
             body_sizes: [0; 2],
             first,
+            client_left: false,
             uri,
             status: 0,
             termination: *b"--",
