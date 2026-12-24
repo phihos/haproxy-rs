@@ -1,5 +1,13 @@
-# Paths are relative to the main checkout.
+# One HAProxy version line per git branch. `port.py cut` writes these for a stable branch.
+line            = "dev"                   # "dev", or a stable version such as "3.5"
+branch          = "main"
+upstream_remote = "origin"                # remote of this line in the upstream clone
+
+# Paths are relative to the checkout.
 upstream_url    = "https://github.com/haproxy/haproxy.git"
+dev_url         = "https://github.com/haproxy/haproxy.git"
+stable_url      = "https://git.haproxy.org/git/haproxy-{version}.git"
+versions_url    = "https://www.haproxy.org/"   # its table says which versions are maintained
 upstream_branch = "master"
 upstream        = "../upstream/haproxy"   # clone that follows upstream
 reference       = "../upstream/ref"       # C build at the pinned commit: the oracle
