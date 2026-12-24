@@ -1,8 +1,23 @@
-//! Cookies in `Cookie` and `Set-Cookie` values.
+//! Cookies in `Cookie` and `Set-Cookie` values, and the joining of the `cookie`
+//! fields that HTTP/2 and HTTP/3 may send apart.
 //! C: http.c: http_find_cookie_value_end, http_extract_cookie_value,
-//! http_extract_next_cookie_name
+//! http_extract_next_cookie_name; http_htx.c: http_cookie_register,
+//! http_cookie_merge
 
 use crate::chars::is_spht;
+use crate::message::{Block, Field, Full, Message};
+
+/// Adds one `cookie` header with all `values` joined, if there is any. The
+/// values are taken as they are.
+pub fn merge(values: &[&[u8]], out: &mut Message) -> Result<(), Full> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    out.push(Block::Header(Field {
+        name: b"cookie".to_vec(),
+        value: values.join(&b"; "[..]),
+    }))
+}
 
 /// Offset of the `;` or `,` ending a cookie value, or the length. Those in
 /// quoted strings do not count.

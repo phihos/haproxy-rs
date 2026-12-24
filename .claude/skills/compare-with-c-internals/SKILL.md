@@ -60,8 +60,15 @@ One case is a line of operations applied to one object, both sides printing afte
   `.fixed` (read by sample fetches) stay wrong unnoticed if the harness leaves them out.
 - Run one driver with only the seeds and sizes of a rare path (no room, retry); mixed runs hit it a handful of times.
 
-- A static C function (much of `mux_*.c`) cannot be called; copy it into the harness, and check that part against the
-  proxy too.
+- A static C function (much of `mux_*.c`) cannot be called. If its output goes on the wire, capture it from the
+  running reference with a fake peer instead of copying it: `crates/hap-http/tests/data/record_h2_send.py` records the
+  HEADERS frames for HTTP/1 messages in both directions, and the Rust test replays them from the H1 parser's message.
+  Otherwise copy it into the harness, and check that part against the proxy too.
+- A fake peer must read a whole header block (up to END_HEADERS), even after the frame that carries END_STREAM.
+- Symbol names of the reference may clash with the harness's (`pools`). HTX marks the end of a message on a block
+  (`HTX_BLK_FL_EOM`), the Rust `Message` with a flag.
+- HPACK, HTTP/2 and header list cases: `crates/hap-http/tests/data/record_h2.py` (`compare` and `record`); its case
+  format (`tests/support/h2.rs`) takes table, buffer and list sizes and the hardening masks.
 - A harness that sets state the real caller does not (flags of the other direction, a fresh struct each call) invents
   differences. Copy the caller's loop.
 - Functions that take `struct buffer` treat a full buffer specially; vary the buffer size, not only the input.
