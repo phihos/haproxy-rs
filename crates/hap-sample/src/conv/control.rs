@@ -113,6 +113,19 @@ fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
     Ok(())
 }
 
+/// The state of the stream a `when` asks about, from its checked arguments.
+/// `stopping` and `acl` are not states of the stream.
+pub(crate) fn condition_of(conv: &Conv, args: &[Arg]) -> Option<&'static str> {
+    if conv.name != "when" {
+        return None;
+    }
+    let which = usize::try_from(args.sint_at(1)?).ok()?;
+    CONDITIONS
+        .get(which)
+        .copied()
+        .filter(|&c| c != "stopping" && c != "acl")
+}
+
 /// Passes the value only if the condition holds.
 fn when(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let mut negated = args.sint_at(0) == Some(1);

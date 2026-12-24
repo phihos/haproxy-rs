@@ -211,13 +211,17 @@ impl Parser {
         }
         self.sections.hardening.report_unserved(&mut self.unserved);
         self.sections.traces.report_unserved(&mut self.unserved);
-        proxy::check_validity(
+        let status = proxy::check_validity(
             &mut self.proxies,
             &mut self.global,
             &mut self.sections,
             self.system.as_ref(),
             diag,
-        )
+        );
+        // Some expressions are only compiled by the checks.
+        let expressions = std::mem::take(&mut self.proxies.sample.unserved);
+        self.unserved.append(expressions);
+        status
     }
 
     /// The checks C leaves for a start, which `-c` does not reach

@@ -12,6 +12,7 @@ use super::Proxy;
 use crate::diag::Diagnostics;
 use crate::global::System;
 use crate::parse::Context;
+use crate::unserved::Unserved;
 
 /// What the sample engine keeps from one line to the next.
 #[derive(Debug, Default)]
@@ -19,6 +20,8 @@ pub struct SampleState {
     pub patterns: PatternStore,
     /// `proc` variables that rules declare.
     pub proc_vars: Vec<VarDesc>,
+    /// The fetches and converters in use that the runtime cannot answer.
+    pub unserved: Unserved,
 }
 
 /// Runs `parse` with the ACLs of `proxy` and prints what it warned about.
@@ -75,6 +78,10 @@ impl Surroundings<'_> {
         env.acls = std::mem::take(&mut proxy.acls);
 
         let result = parse(&mut env);
+
+        for keyword in env.unanswered.drain(..) {
+            state.unserved.add(keyword.as_bytes(), self.file, self.line);
+        }
 
         state.patterns = std::mem::take(&mut env.patterns);
         state.proc_vars = std::mem::take(&mut env.proc_vars);

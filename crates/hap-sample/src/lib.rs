@@ -23,6 +23,7 @@ pub mod place;
 pub mod regex;
 pub mod registry;
 mod sample;
+mod served;
 mod strftime;
 pub mod vars;
 

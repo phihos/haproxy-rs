@@ -339,6 +339,7 @@ pub fn compile(
                             out.options &= opts;
                         }
                     } else {
+                        env.note_use(&format!("%{}", alias.name));
                         out.nodes
                             .push(Node::Alias(alias, pending.format(fmt, opts)));
                     }

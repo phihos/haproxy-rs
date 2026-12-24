@@ -26,6 +26,16 @@ impl Unserved {
         });
     }
 
+    /// Takes over the entries of `other` that are not there yet. A line of a
+    /// `defaults` section is compiled once for each proxy that uses it.
+    pub fn append(&mut self, other: Unserved) {
+        for setting in other.0 {
+            if !self.0.contains(&setting) {
+                self.0.push(setting);
+            }
+        }
+    }
+
     pub fn settings(&self) -> &[Setting] {
         &self.0
     }

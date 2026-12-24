@@ -101,6 +101,8 @@ pub struct ParseEnv<'a> {
     pub proc_vars: Vec<VarDesc>,
     /// The ACLs of the current proxy.
     pub acls: AclSet,
+    /// The keywords used that the runtime cannot answer yet (see `served`).
+    pub unanswered: Vec<&'static str>,
     /// The keywords being parsed, for late messages.
     keywords: (&'static str, &'static str),
 }
@@ -120,6 +122,7 @@ impl<'a> ParseEnv<'a> {
             patterns: PatternStore::default(),
             proc_vars: Vec::new(),
             acls: AclSet::default(),
+            unanswered: Vec::new(),
             keywords: ("", ""),
         }
     }
@@ -143,6 +146,11 @@ impl<'a> ParseEnv<'a> {
             diag: true,
             message,
         });
+    }
+
+    /// Records that `keyword` is used, if the runtime cannot answer it.
+    pub(crate) fn note_use(&mut self, keyword: &str) {
+        self.unanswered.extend(crate::served::unanswered(keyword));
     }
 
     /// Names the keyword in the late messages of the arguments recorded since
@@ -316,6 +324,7 @@ impl Expr {
         text: &[u8],
         env: &mut ParseEnv,
     ) -> Result<(Vec<Arg>, usize), FetchArgError> {
+        env.note_use(fetch.name);
         env.set_keywords(fetch.name, "");
         let parsed = args::parse(text, fetch.args, env.bufsize)
             .map_err(|e| FetchArgError::Syntax(e.message))?;
@@ -403,6 +412,10 @@ impl Expr {
             if let Some(check) = conv.check {
                 check(&mut list, env)
                     .map_err(|e| format!("invalid args in converter '{}' : {e}", conv.name))?;
+            }
+            match crate::conv::condition_of(conv, &list) {
+                Some(condition) => env.note_use(&format!("when({condition})")),
+                None => env.note_use(conv.name),
             }
             self.convs.push(Converter { conv, args: list });
         }
