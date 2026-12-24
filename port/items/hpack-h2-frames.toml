@@ -1,5 +1,5 @@
 title = "HPACK and HTTP/2 framing (sans-I/O)"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["http-values"]
 touches = ["crates/hap-http/"]
