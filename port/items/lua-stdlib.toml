@@ -12,6 +12,10 @@ The libraries lua-core left out, each opened separately because tune.lua.openlib
 - table (sort with the same comparison errors), math (xoshiro256**, integer and float rules), utf8, os, io on files, debug as far as scripts can use it.
 - package and require with package.path, for lua-prepend-path; loading C modules (package.cpath, loadlib) is impossible: answer as a C build
   without dynamic loading does, and name it in the report as a deviation.
+- dofile and loadfile, left out by lua-core because they read files; Lua::load_file() has the rules for the first line. File access goes through the host.
+- The string metatable, with arithmetic on numeric strings. A public "a < b with metamethods" for sort.
+- Every function that builds data charges the heap first: string.rep, table.concat, format and pack must fail with `not enough memory` before they allocate.
+- Speed: calls and table loops take 2.5 to 3 times as long as in liblua. Profile once, and fix what is cheap without unsafe code.
 Library functions that call back into Lua (gsub, sort) follow C on yielding: `attempt to yield across a C-call boundary`.
 Proof: scripts run by a program linked with liblua5.4 and by ours, results stored as test data; random comparison for patterns, format, pack.
 """
