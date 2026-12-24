@@ -143,6 +143,8 @@ pub struct Writer {
     have_length: bool,
     have_chunked: bool,
     have_connection: bool,
+    /// `option http-drop-request-trailers` or its response counterpart.
+    pub drop_trailers: bool,
     /// A response: the `Sec-WebSocket-Key` of its request.
     pub ws_key: [u8; 24],
     /// A request: the key made up for a server because it had none.
@@ -167,6 +169,7 @@ impl Writer {
             have_length: false,
             have_chunked: false,
             have_connection: false,
+            drop_trailers: false,
             ws_key: [0; 24],
             generated_key: None,
             have_ws_key: false,
@@ -233,7 +236,7 @@ impl Writer {
                 Block::Data(data) => self.data(ex, &data, announced, last, out)?,
                 Block::Trailer(field) => {
                     self.last_chunk(ex, out);
-                    if self.chunked() && !self.skips_payload(ex) {
+                    if self.chunked() && !self.skips_payload(ex) && !self.drop_trailers {
                         serialize::header(&field.name, &field.value, self.case_map.as_deref(), out);
                     }
                 }

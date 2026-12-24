@@ -365,6 +365,10 @@ async fn forward<C: Client>(
     let (read, writer) = tokio::io::split(transport);
     let mut request_writer = Writer::new(false);
     let backend = &shared.proxies[stream.backend];
+    request_writer.drop_trailers = backend
+        .options
+        .on
+        .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
     if backend
         .options
         .on
@@ -662,11 +666,9 @@ async fn request_failed<C: Client>(
     if started {
         return Outcome::Close;
     }
-    // A client gone after its whole request is not answered.
-    let gone =
-        matches!(error, RequestError::Closed | RequestError::Reset) && progress.request_done.get();
     stream.status = status;
-    if gone {
+    // A client which has closed is not answered: the status is for the log.
+    if matches!(error, RequestError::Closed | RequestError::Reset) {
         return Outcome::Close;
     }
     client.close_after();

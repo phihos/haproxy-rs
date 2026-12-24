@@ -100,6 +100,10 @@ async fn read_request(
     } else {
         request
     });
+    let ignores_probes = shared.proxies[frontend]
+        .options
+        .on
+        .contains(Flags::HTTP_IGNORE_PROBES);
     let closes_idle = !shared.proxies[frontend]
         .options
         .on
@@ -161,6 +165,9 @@ async fn read_request(
                     deadline = after(request);
                 }
             }
+            // `option http-ignore-probes` says nothing of a connection which
+            // sent nothing (`h1_handle_req_tout`).
+            Err(_) if nothing && ignores_probes => return Request::Gone,
             Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
             Err(ReadError::TimedOut) => {
                 return Request::Refused {
@@ -312,7 +319,12 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
         {
             front.adjust_case(shared.case_map.clone());
         }
+        let options = &shared.proxies[session.frontend].options;
         front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
+        front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
+        if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
+            front.drop_trailers();
+        }
         if let Some(line) = message.request_line() {
             front.exchange.client_request(
                 line.method,

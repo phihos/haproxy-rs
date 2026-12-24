@@ -190,6 +190,10 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     // served by the streams
     .union(Flags::HTTP_BUFFER_REQUEST)
     .union(Flags::NOLINGER)
+    .union(Flags::ABORTONCLOSE)
+    .union(Flags::HTTP_IGNORE_PROBES)
+    .union(Flags::HTTP_DROP_REQUEST_TRAILERS)
+    .union(Flags::HTTP_DROP_RESPONSE_TRAILERS)
     .union(Flags::HTTP_PRETEND_KEEPALIVE)
     .union(Flags::IDLE_CLOSE_ON_RESPONSE)
     .union(Flags::ACCEPT_UNSAFE_REQUEST)

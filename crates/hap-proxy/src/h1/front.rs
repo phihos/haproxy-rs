@@ -17,6 +17,9 @@ use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
 /// The client connection, as sessions and streams use it.
 pub struct Front {
+    /// `no option abortonclose`: a client which closes its side while the
+    /// response is awaited is waited for no further.
+    pub ignore_close: bool,
     pub reader: Reader<ReadHalf<Transport>>,
     pub writer: WriteHalf<Transport>,
     /// Of the request being read.
@@ -38,6 +41,7 @@ impl Front {
         limit: usize,
     ) -> Front {
         Front {
+            ignore_close: false,
             reader,
             writer,
             parser,
@@ -49,6 +53,11 @@ impl Front {
     }
 
     /// Makes ready for the next request.
+    /// Leaves the trailers of the next response out.
+    pub fn drop_trailers(&mut self) {
+        self.output.drop_trailers = true;
+    }
+
     /// Writes the headers of the next response as `map` spells them.
     pub fn adjust_case(&mut self, map: Arc<CaseMap>) {
         self.output.case_map = Some(map);
@@ -84,6 +93,7 @@ impl Client for Front {
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
+            ignore_close: self.ignore_close,
         };
         let response = H1Response {
             io: &mut self.writer,
@@ -108,6 +118,7 @@ pub struct H1Request<'a> {
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
+    ignore_close: bool,
 }
 
 impl Request for H1Request<'_> {
@@ -161,8 +172,12 @@ impl Request for H1Request<'_> {
             if let Some(sent) = sent {
                 sent.set(!self.reader.buffer.is_empty());
             }
-            if self.reader.fill().await.is_err() {
-                break;
+            match self.reader.fill().await {
+                Ok(_) => {}
+                Err(ReadError::Closed) if self.ignore_close && self.parser.is_done() => {
+                    std::future::pending::<()>().await;
+                }
+                Err(_) => break,
             }
         }
     }
