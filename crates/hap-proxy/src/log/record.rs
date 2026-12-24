@@ -38,6 +38,8 @@ pub(crate) struct Record {
     pub number: u32,
     /// The log of the end is still to be written (`logwait`).
     pub pending: bool,
+    /// The proxy has answered in place of a server.
+    pub answered: bool,
     /// Where the line being built was asked for (`%OG`).
     pub origin: &'static str,
     pub unique_id: Option<Vec<u8>>,
@@ -64,6 +66,7 @@ impl Record {
             server_status: None,
             number: number.fetch_add(1, Ordering::Relaxed),
             pending: true,
+            answered: false,
             origin: "unspec",
             unique_id: None,
             server_address: None,

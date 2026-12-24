@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_core::ip::format_ip;
+use hap_http::message::{Block, Message, RequestLine};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Context, LocalTime, Names};
@@ -159,6 +160,9 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
         INFO
     };
     stream.record.origin = origin;
+    if stream.record.answered {
+        late_unique_id(stream);
+    }
     let size = shared.logs.size;
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(stream, size))
@@ -191,6 +195,27 @@ pub(crate) fn unique_id(stream: &mut Stream<'_>) -> Option<Vec<u8>> {
         stream.record.unique_id = Some(id);
     }
     stream.record.unique_id.clone()
+}
+
+/// The unique id of a request the proxy answered before it got as far as a
+/// server, made when it is logged: the reply has wiped all of the request but
+/// its method.
+fn late_unique_id(stream: &mut Stream<'_>) {
+    if stream.record.unique_id.is_some() {
+        return;
+    }
+    let mut method = Message::new(stream.shared.message_capacity());
+    if let Some(line) = stream.request.request_line() {
+        let line = RequestLine {
+            uri: Vec::new(),
+            ..line.clone()
+        };
+        // An empty message has room for a start line.
+        let _ = method.push(Block::Request(line));
+    }
+    let request = std::mem::replace(&mut stream.request, method);
+    unique_id(stream);
+    stream.request = request;
 }
 
 /// A session which fails before it has a stream (`_sess_log`): the request

@@ -32,6 +32,13 @@ It collects UDP syslog, stdout and stderr, and masks dates, ports, pids and dura
 also moves the moment of the log (see `hap-proxy/src/log/needs.rs`). The expected differences: the reference
 reuses the server connection, so a slow scripted server delays only its first request there.
 
+Under load (lost, doubled or mixed lines, two threads), run `scripts/logload.py BINARY NAME PORT` for each
+proxy and compare the histograms; only the two kinds of `/abort` line vary from run to run.
+
+What C records depends on how the stream ends: the cookie capture is taken of requests that go on, are
+denied or tarpitted, not of returned or redirected ones, and a unique id made at log time after the proxy
+has replied sees only the method. Add a `kept-*` case for any new way a stream can end.
+
 Traps: `no option httplog` is an error, leave it out of `defaults` instead; a UNIX log socket is unreachable
 (`ENOENT`) for both proxies, which chroot at start; an abstract name from Python is `abnsz@`, not `abns@`.
 

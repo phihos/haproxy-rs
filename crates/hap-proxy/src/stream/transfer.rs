@@ -107,6 +107,7 @@ fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Mess
 /// (`http_reply_and_close`).
 fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message> {
     let (mut status, mut message) = build_message(stream, local);
+    stream.record.answered = true;
     let mut rules = true;
     loop {
         stream.status = status;

@@ -12,8 +12,8 @@ use hap_sample::{Addresses, Direction, LocalTime, Names};
 
 use super::Stream;
 use crate::http_rules::Target;
-use crate::runtime::{Shared, is_untrusted};
 use crate::log::{self, Needs};
+use crate::runtime::{Shared, is_untrusted};
 
 impl hap_sample::Context for Stream<'_> {
     fn bufsize(&self) -> usize {

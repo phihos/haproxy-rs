@@ -4,6 +4,7 @@
 
 use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::Action;
+use hap_config::proxy::misc::CaptureHeader;
 use hap_sample::logformat::{Field, LogFormat, Node};
 use hap_sample::place::use_;
 
@@ -83,13 +84,12 @@ pub(super) fn of(proxy: &Proxy) -> Needs {
     let captured_by_rule = inherited
         .chain(&proxy.http_request)
         .any(|r| matches!(r.action, Action::Capture { .. }));
-    if proxy.captures.cookie.is_some() || captured_by_rule {
+    // Slots that `declare capture` adds wait for nothing.
+    let header = |slots: &[CaptureHeader]| slots.iter().any(|s| !s.name.is_empty());
+    if proxy.captures.cookie.is_some() || captured_by_rule || header(&proxy.captures.request) {
         needs |= Needs::REQHDR;
     }
-    if !proxy.captures.request.is_empty() {
-        needs |= Needs::REQHDR;
-    }
-    if !proxy.captures.response.is_empty() {
+    if header(&proxy.captures.response) {
         needs |= Needs::RSPHDR;
     }
     // `option logasap` does not wait for the end.

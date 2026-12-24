@@ -19,9 +19,9 @@ use super::client::{Client, Request, RequestError, Response};
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
 use crate::http_rules::{self, Phase, Position, Verdict, Wait};
+use crate::log;
 use crate::runtime::Shared;
 use crate::server::millis;
-use crate::log;
 
 /// How processing ends other than by forwarding. The two bytes are the
 /// termination state.
