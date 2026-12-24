@@ -1,0 +1,15 @@
+title = "Lua: services, tasks and the feature itself"
+status = "ready"
+priority = 7
+depends_on = ["lua-fetches"]
+touches = ["crates/hap-lua/src/api/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+upstream = ["src/hlua.c: register_service, register_task, register_cli, HTTPMessage, AppletHTTP and AppletTCP", "src/hlua_fcn.c: get_info, parse_addr, match_addr, dates, Regex, Queue, Patref"]
+vtc = ["reg-tests/lua/early_hint_deny.vtc", "reg-tests/lua/wrong_types_usage.vtc", "reg-tests/lua/applet_error.vtc", "reg-tests/lua/bad_http_clt_req_duration.vtc", "reg-tests/lua/close_wait_lf.vtc", "reg-tests/lua/h_txn_get_priv.vtc", "reg-tests/lua/set_var.vtc", "reg-tests/lua/txn_get_priv.vtc", "reg-tests/lua/txn_get_priv-thread.vtc"]
+details = """
+Part 2 of lua-fetches. The feature LUA is reported at the end, which lets 33 tests run: name in the report what each that still fails needs.
+Services are the first applets of the runtime: use-service of actions-rest, the statistics page and Prometheus build on the same structure, whose answers go through the response filters (compression) as in C.
+set_loglevel, mark, tos, priorities, nice; http-buffer-request and bodies for scripts; core.log to syslog while parsing; tune.fd.tables against lua-load; os.getenv; internal_errors and failed_req.
+A converter in Lua reached through a built-in fetch inside a running script (txn.f:unique_id() with lua.x in the format) works in C and fails in ours: it needs a way back into the interpreter that is running.
+A call of a registered fetch costs 3 times C's, since each makes a coroutine: reuse the stream's.
+"""

@@ -11,4 +11,7 @@ accept_date, request_date, fc_* and bc_* (addresses, is_local, rtt and the other
 cur_max_retries, last_rule_*, last_entity, waiting_entity, term_events, txn.*, dst_conn, internal.htx* and internal.strm.is_htx. The names are registered by sample-registry; remove their lines from served.rs.
 internal.htx* shows C's block layout: find out what a configuration can observe and give the same, or list it as a deviation with the reason.
 Proof: record-reference-samples and exchange.py with every fetch in requests, responses, logs and TCP rules.
+The method fetch: C remembers txn->meth, so in response rules `method` is GET where ours is empty, and after set-method it is the original. capture.req.uri is there in C only with %r in the log.
+When the server resets while `tcp-response content` rules still hold its data, C drops the data and ours forwards it. A POST answered before its end whose client then leaves is logged `CL` by C, `--` by ours. A request with
+`Connection: upgrade` and early bytes in the same write keeps the connection in C, ours closes it.
 """
