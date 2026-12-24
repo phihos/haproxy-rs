@@ -223,8 +223,13 @@ pub trait Context {
         None
     }
 
-    /// The algorithm the response is being compressed with, if it is
-    /// (`HTTP_MSGF_COMPRESSING`).
+    /// Whether the response is being compressed (`HTTP_MSGF_COMPRESSING`).
+    fn response_compressed(&self) -> bool {
+        false
+    }
+
+    /// The algorithm it is compressed with, while the filter which does it
+    /// is there to be asked.
     fn response_compression(&self) -> Option<&'static str> {
         None
     }

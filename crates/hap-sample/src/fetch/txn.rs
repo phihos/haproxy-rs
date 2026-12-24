@@ -93,7 +93,7 @@ fn server_status(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn response_compressed(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    smp.set_bool(ctx.response_compression().is_some());
+    smp.set_bool(ctx.response_compressed());
     true
 }
 

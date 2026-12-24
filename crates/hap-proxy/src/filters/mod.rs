@@ -88,6 +88,10 @@ pub(crate) struct Chain {
     order: [Vec<usize>; 2],
     /// Those which see the body of each direction.
     data: [Vec<usize>; 2],
+    /// How many of `filters` are the frontend's; they come first.
+    frontend: usize,
+    /// The exchange is over, and the backend's filters have left.
+    released: bool,
 }
 
 fn side(direction: Direction) -> usize {
@@ -115,6 +119,8 @@ pub(crate) fn attach(shared: &Arc<Shared>, frontend: usize, backend: usize) -> O
         filters: Vec::new(),
         order: [Vec::new(), Vec::new()],
         data: [Vec::new(), Vec::new()],
+        frontend: 0,
+        released: false,
     };
     for at in proxies {
         let proxy = &shared.proxies[at];
@@ -149,6 +155,9 @@ pub(crate) fn attach(shared: &Arc<Shared>, frontend: usize, backend: usize) -> O
         };
         chain.order[0].extend(of(&proxy.filters.request));
         chain.order[1].splice(0..0, of(&proxy.filters.response));
+        if at == frontend {
+            chain.frontend = chain.filters.len();
+        }
     }
     (!chain.filters.is_empty()).then(|| Rc::new(RefCell::new(chain)))
 }
@@ -259,10 +268,23 @@ impl Chain {
         }
     }
 
+    /// Both messages are through: what is asked from now on, by the log,
+    /// only finds the frontend's filters (`flt_end_analyze()`).
+    pub fn release_backend(&mut self) {
+        self.released = true;
+    }
+
+    /// `res.comp`, which outlives the filters.
+    pub fn response_compressed(&self) -> bool {
+        let mut filters = self.filters.iter();
+        filters.any(|f| f.response_compression().is_some())
+    }
+
     /// `res.comp_algo`, if the response is compressed.
     pub fn response_compression(&self) -> Option<&'static str> {
         self.order[1]
             .iter()
+            .filter(|&&at| !self.released || at < self.frontend)
             .find_map(|&at| self.filters[at].response_compression())
     }
 }

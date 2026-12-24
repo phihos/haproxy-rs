@@ -543,6 +543,11 @@ async fn forward<C: Client>(
             Outcome::Close
         }
         (Some(Ok(())), upload) => {
+            if let Some(filters) = &filters
+                && progress.request_done.get()
+            {
+                filters.borrow_mut().release_backend();
+            }
             // Kept if both messages are through and the server does not close.
             let reusable = !matches!(upload, Some(Err(_)))
                 && progress.request_done.get()
