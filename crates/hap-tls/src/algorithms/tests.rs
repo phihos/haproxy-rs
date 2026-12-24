@@ -83,3 +83,29 @@ fn parameter_files() {
     ));
     assert!(!dh_parameters(b""));
 }
+
+#[test]
+fn selections_that_leave_nothing() {
+    let all = support::Selection {
+        ciphers: Some(b"AES128-SHA"),
+        curves: Some(b"secp521r1:?bogus"),
+        sigalgs: Some(b"ed25519"),
+        tls12: true,
+        tls13: true,
+        ..support::Selection::default()
+    };
+    let found: Vec<_> = all.unusable().collect();
+    assert_eq!(
+        found,
+        [
+            "ciphers with no suite that rustls has",
+            "curves with no group that rustls has"
+        ]
+    );
+    let only13 = support::Selection {
+        tls12: false,
+        curves: None,
+        ..all
+    };
+    assert_eq!(only13.unusable().count(), 0);
+}

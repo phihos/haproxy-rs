@@ -77,6 +77,55 @@ pub(crate) fn version_option(word: &[u8], versions: &mut TlsVersions) -> bool {
     true
 }
 
+/// Which of TLS 1.2 and 1.3, all that rustls has, the limits leave. Without
+/// `ssl-min-ver` a `bind` line starts at TLS 1.2 (`ssl_initial_ctx()`).
+pub(crate) fn served(versions: &TlsVersions) -> (bool, bool) {
+    let left = |number: u8| {
+        versions.disabled & (1 << (number - 1)) == 0
+            && (versions.min == 0 || number >= versions.min)
+            && (versions.max == 0 || number <= versions.max)
+    };
+    (left(4), left(5))
+}
+
+/// A file name under `ca-base` or `crt-base`: absolute ones and those of
+/// stores (`@`) stay.
+pub(crate) fn based(base: Option<&Vec<u8>>, name: &[u8]) -> Vec<u8> {
+    match base {
+        Some(base) if !name.starts_with(b"/") && !name.starts_with(b"@") => {
+            [base, &b"/"[..], name].concat()
+        }
+        _ => name.to_vec(),
+    }
+}
+
+impl TlsVersions {
+    /// The limits of a `crt-list` line, which override those of its line.
+    pub(crate) fn of_entry(&self, entry: Option<&TlsVersions>) -> TlsVersions {
+        let mut versions = *self;
+        if let Some(entry) = entry {
+            if entry.min > 0 {
+                versions.min = entry.min;
+            }
+            if entry.max > 0 {
+                versions.max = entry.max;
+            }
+        }
+        versions
+    }
+
+    /// What the `ssl-default-*-options` add to a line's own.
+    pub(crate) fn add_defaults(&mut self, defaults: &TlsVersions) {
+        self.disabled |= defaults.disabled;
+        if self.min == 0 {
+            self.min = defaults.min;
+        }
+        if self.max == 0 {
+            self.max = defaults.max;
+        }
+    }
+}
+
 /// What is left of the versions when the bits of `disabled` are taken out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Range {

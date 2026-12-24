@@ -11,6 +11,7 @@ use std::sync::Arc;
 use hap_tls::store::{Entry, Store};
 
 use crate::bind::BindTls;
+use crate::env::Environment;
 use crate::global::System;
 use crate::text::os_error;
 
@@ -24,6 +25,9 @@ pub struct Certificates {
     /// The `crt-list` files and certificate directories, which C reads once
     /// however many lines name them.
     pub(crate) lists: BTreeMap<Vec<u8>, Arc<Vec<Entry<BindTls>>>>,
+    /// The variables as the last file left them, for the pass phrase command
+    /// of certificates that are loaded by the checks.
+    pub(crate) env: Environment,
 }
 
 #[derive(Clone, Copy)]
@@ -31,7 +35,12 @@ pub(crate) struct Files<'a> {
     pub system: &'a dyn System,
     /// Where `@system-ca` points: `SSL_CERT_DIR`, or [`CA_DIR`].
     pub ca_dir: &'a [u8],
+    /// What the pass phrase command inherits.
+    pub env: &'a Environment,
 }
+
+/// `PEM_BUFSIZE`, all that is taken of a pass phrase.
+const PHRASE_SIZE: u64 = 1024;
 
 fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name))
@@ -62,10 +71,15 @@ impl hap_tls::store::Environment for Files<'_> {
         os_error(error)
     }
 
-    /// `ssl-passphrase-cmd` is not a keyword yet, so no command is ever
-    /// configured; running it fails as a missing program does.
-    fn passphrase(&self, _command: &[Vec<u8>], _key_path: &[u8]) -> (u8, Vec<u8>) {
-        (1, Vec::new())
+    /// `ssl_sock_passwd_cb()`: the command gets the path of the key as its
+    /// first argument.
+    fn passphrase(&self, command: &[Vec<u8>], key_path: &[u8]) -> (u8, Vec<u8>) {
+        let mut words: Vec<&[u8]> = command.iter().map(Vec::as_slice).collect();
+        words.insert(words.len().min(1), key_path);
+        // C's child exits with 1 when it cannot run the program.
+        self.system
+            .run(&words, self.env, PHRASE_SIZE)
+            .unwrap_or((1, Vec::new()))
     }
 
     fn system_ca_dir(&self) -> Vec<u8> {

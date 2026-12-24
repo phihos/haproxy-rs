@@ -2,10 +2,11 @@
 //! once all of the configuration is read, as C does.
 //! C: cfgparse-ssl.c: srv_kws, cfgparse-quic.c: srv_parse_quic_cc_algo()
 
-use super::settings::{ProxyProtocol, Verify};
+use super::settings::{ProxyProtocol, ServerSettings, Verify};
 use super::target::{Problem, Target, fatal, lossy};
 use crate::certificates::{self, Files};
 use crate::tls::{self, CcError};
+use hap_tls::algorithms::support::Selection;
 use hap_tls::store::CaKind;
 
 fn missing<T>(t: &Target, what: &str) -> Result<T, Problem> {
@@ -20,13 +21,55 @@ fn text(t: &mut Target, what: &str) -> Result<Vec<u8>, Problem> {
     Ok(t.value().to_vec())
 }
 
+/// `ssl_sock_init_srv()`: what `ssl-default-server-*` say, for what the
+/// server does not have yet.
+fn defaults(t: &mut Target) {
+    let global = &t.context.global.ssl;
+    let (defaults, ssl) = (&global.server, &mut t.settings.ssl);
+    let fill = |mine: &mut Option<Vec<u8>>, default: &Option<Vec<u8>>| {
+        if mine.is_none() {
+            mine.clone_from(default);
+        }
+    };
+    fill(&mut ssl.ciphers, &defaults.ciphers);
+    fill(&mut ssl.ciphersuites, &defaults.ciphersuites);
+    fill(&mut ssl.sigalgs, &defaults.sigalgs);
+    fill(&mut ssl.client_sigalgs, &defaults.client_sigalgs);
+    fill(&mut ssl.curves, &defaults.curves);
+    ssl.no_tickets |= defaults.no_tickets;
+    ssl.versions.add_defaults(&defaults.versions);
+    ssl.renegotiate = ssl.renegotiate.or(global.renegotiate);
+}
+
 pub(super) fn ssl(t: &mut Target) -> Result<(), Problem> {
     t.settings.ssl.enabled = 1;
+    defaults(t);
     Ok(())
 }
 
+/// What leaves rustls nothing of a server with TLS.
+pub(in crate::proxy) fn unusable(settings: &ServerSettings) -> Vec<&'static str> {
+    let ssl = &settings.ssl;
+    if ssl.enabled != 1 && settings.check.use_ssl != 1 {
+        return Vec::new();
+    }
+    let (tls12, tls13) = tls::served(&ssl.versions);
+    let selection = Selection {
+        ciphers: ssl.ciphers.as_deref(),
+        ciphersuites: ssl.ciphersuites.as_deref(),
+        curves: ssl.curves.as_deref(),
+        sigalgs: ssl.sigalgs.as_deref(),
+        client_sigalgs: ssl.client_sigalgs.as_deref(),
+        tls12,
+        tls13,
+    };
+    selection.unusable().collect()
+}
+
 pub(super) fn no_ssl(t: &mut Target) -> Result<(), Problem> {
-    if t.settings.ssl.enabled != 1 {
+    if t.settings.ssl.enabled == 1 {
+        defaults(t);
+    } else {
         t.settings.ssl.ciphers = None;
     }
     t.settings.ssl.enabled = -1;
@@ -35,12 +78,16 @@ pub(super) fn no_ssl(t: &mut Target) -> Result<(), Problem> {
 
 pub(super) fn check_ssl(t: &mut Target) -> Result<(), Problem> {
     t.settings.check.use_ssl = 1;
+    defaults(t);
     Ok(())
 }
 
 pub(super) fn no_check_ssl(t: &mut Target) -> Result<(), Problem> {
     t.settings.check.use_ssl = -1;
     t.settings.ssl.ciphers = None;
+    if t.context.global.ssl.server.no_tickets {
+        t.settings.ssl.no_tickets = false;
+    }
     Ok(())
 }
 
@@ -69,7 +116,9 @@ pub(super) fn verify_host(t: &mut Target) -> Result<(), Problem> {
 /// them.
 fn store(t: &mut Target, what: &str, kind: CaKind) -> Result<Vec<u8>, Problem> {
     let value = text(t, what)?;
+    let value = tls::based(t.context.global.ssl.ca_base.as_ref(), &value);
     let files = Files {
+        env: t.context.env,
         system: t.context.system,
         ca_dir: t
             .context
@@ -106,7 +155,8 @@ pub(super) fn crl_file(t: &mut Target) -> Result<(), Problem> {
 }
 
 pub(super) fn crt(t: &mut Target) -> Result<(), Problem> {
-    t.settings.ssl.client_crt = Some(text(t, "certificate file path")?);
+    let value = text(t, "certificate file path")?;
+    t.settings.ssl.client_crt = Some(tls::based(t.context.global.ssl.crt_base.as_ref(), &value));
     Ok(())
 }
 

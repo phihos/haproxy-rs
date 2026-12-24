@@ -320,6 +320,7 @@ pub struct Global {
     /// The certificates and CA files of the configuration, which belong to
     /// the settings they were loaded under.
     pub tls: crate::certificates::Certificates,
+    pub ssl: super::SslGlobal,
     /// `tune.stick-counters`
     pub stick_counters: u32,
     /// The system takes `SO_REUSEPORT` on no IPv6 socket, as without IPv6.
@@ -423,6 +424,7 @@ impl Default for Global {
     fn default() -> Self {
         Self {
             tls: Default::default(),
+            ssl: Default::default(),
             startup: Startup::default(),
             experimental_allowed: false,
             deprecated_allowed: false,

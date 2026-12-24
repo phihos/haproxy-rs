@@ -2,15 +2,17 @@
 //! forks. The only place in the binary that may need `unsafe`.
 
 use std::collections::BTreeSet;
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, ToSocketAddrs};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use hap_config::diag::Diagnostics;
+use hap_config::env::Environment;
 use hap_config::global::System;
 use hap_core::addr::{IpFamily, SocketInfo};
 use hap_sample::LocalTime;
@@ -89,10 +91,38 @@ impl System for Host {
         Ok(std::fs::metadata(path)?.is_dir())
     }
 
+    fn is_file(&self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::metadata(path)?.is_file())
+    }
+
     fn read_dir(&self, path: &Path) -> io::Result<Vec<Vec<u8>>> {
         std::fs::read_dir(path)?
             .map(|entry| Ok(entry?.file_name().into_encoded_bytes()))
             .collect()
+    }
+
+    fn run(&self, command: &[&[u8]], env: &Environment, limit: u64) -> io::Result<(u8, Vec<u8>)> {
+        let Some((program, args)) = command.split_first() else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let variables = env
+            .entries()
+            .map(|(name, value)| (OsStr::from_bytes(name), OsStr::from_bytes(value)));
+        let mut child = Command::new(OsStr::from_bytes(program))
+            .args(args.iter().map(|a| OsStr::from_bytes(a)))
+            .env_clear()
+            .envs(variables)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut output = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            // The pipe closes before the child is waited for.
+            stdout.take(limit).read_to_end(&mut output)?;
+        }
+        // A child that a signal ends has exit status 0 for C.
+        let status = child.wait()?.code().unwrap_or(0);
+        Ok((status as u8, output))
     }
 
     fn current_dir(&self) -> io::Result<PathBuf> {

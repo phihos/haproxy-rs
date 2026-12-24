@@ -5,6 +5,7 @@
 use std::net::IpAddr;
 
 use hap_core::addr::{Address, ParsedAddr, SockType};
+use hap_tls::algorithms;
 use hap_tls::store::Store;
 
 use super::Server;
@@ -272,6 +273,10 @@ fn check_tls(
         prefix.alert(diag, message);
         errors += 1;
     }
+    for message in refused_lists(proxy, server) {
+        prefix.alert(diag, &message);
+        errors += 1;
+    }
     if ssl.post_handshake_auth && ssl.client_crt.is_none() {
         let message = [
             b"Proxy '",
@@ -283,6 +288,65 @@ fn check_tls(
         errors += 1;
     }
     errors
+}
+
+/// What OpenSSL does not accept of the server's lists, in the order of
+/// `ssl_sock_prepare_srv_ssl_ctx()`.
+fn refused_lists(proxy: &Proxy, server: &Server) -> Vec<Vec<u8>> {
+    let ssl = &server.settings.ssl;
+    let refused = |list: &Option<Vec<u8>>, accepts: fn(&[u8]) -> bool| {
+        list.as_ref().filter(|l| !accepts(l)).cloned()
+    };
+    let signature: fn(&[u8]) -> bool = |v| algorithms::sigalgs(v).is_some();
+    let mut messages = Vec::new();
+    let unnamed = [
+        (
+            "SSL cipher list",
+            refused(&ssl.ciphers, |v| algorithms::ciphers(v).is_some()),
+        ),
+        (
+            "TLS 1.3 cipher suites",
+            refused(&ssl.ciphersuites, |v| algorithms::ciphersuites(v).is_some()),
+        ),
+    ];
+    for (what, list) in unnamed {
+        if let Some(list) = list {
+            let head = format!("unable to set {what} to '");
+            messages.push([head.as_bytes(), &list, b"'."].concat());
+        }
+    }
+    let named = [
+        (
+            "SSL Signature Algorithm list",
+            refused(&ssl.sigalgs, signature),
+        ),
+        (
+            "SSL Client Signature Algorithm list",
+            refused(&ssl.client_sigalgs, signature),
+        ),
+        (
+            "SSL curves list",
+            refused(&ssl.curves, |v| algorithms::groups(v).is_some()),
+        ),
+    ];
+    for (what, list) in named {
+        if let Some(list) = list {
+            let middle = format!("': unable to set {what} to '");
+            messages.push(
+                [
+                    b"Proxy '",
+                    &proxy.name[..],
+                    middle.as_bytes(),
+                    &list,
+                    b"' for server '",
+                    &server.name,
+                    b"'.",
+                ]
+                .concat(),
+            );
+        }
+    }
+    messages
 }
 
 /// `srv_apply_track()`: the server `list[at].servers[index]` follows.

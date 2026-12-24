@@ -22,6 +22,7 @@ use super::{
 use crate::bind;
 use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, ErrorCode};
+use crate::env::Environment;
 use crate::global::{Global, System};
 use crate::sections::Sections;
 use crate::sections::userlist::Userlists;
@@ -90,6 +91,7 @@ struct Checks<'a> {
     system: &'a dyn System,
     /// Taken out of `global` while the servers are checked.
     certificates: &'a mut hap_tls::store::Store,
+    env: &'a Environment,
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
     http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
@@ -158,6 +160,7 @@ pub(crate) fn check(
             global,
             system,
             certificates: &mut certificates.store,
+            env: &certificates.env,
             diag,
             state: &mut proxies.sample,
             http_errors: &sections.http_errors,
@@ -551,6 +554,7 @@ impl Checks<'_> {
             self.global,
             Files {
                 system: self.system,
+                env: self.env,
                 // Only `@system-ca` asks, and CA files are loaded already.
                 ca_dir: certificates::CA_DIR,
             },

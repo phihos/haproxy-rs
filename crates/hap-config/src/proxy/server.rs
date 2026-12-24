@@ -710,6 +710,12 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     }
     parsed.settings.tlvs = tlvs;
     check_protocols(line, prefix, &parsed.settings)?;
+    if kind != Kind::Default {
+        for what in ssl::unusable(&parsed.settings) {
+            line.context
+                .not_served(&[b"server ", what.as_bytes()].concat());
+        }
+    }
 
     let statement = line.statement;
     let names: Box<dyn Iterator<Item = Vec<u8>>> = match kind {

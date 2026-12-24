@@ -293,6 +293,17 @@ impl Parser {
         }
         file.run(content);
         let errors = file.errors;
+        if file
+            .context
+            .global
+            .tls
+            .store
+            .options
+            .passphrase_command
+            .is_some()
+        {
+            file.context.global.tls.env = file.context.env.clone();
+        }
         self.global.default_path.restore(self.system.as_ref());
         Some(errors)
     }

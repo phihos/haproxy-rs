@@ -17,6 +17,8 @@ use hap_http::h1::Hardening;
 use hap_tls::store::Report;
 
 use crate::certificates::{self as loaded, Certificates};
+use crate::env::Environment;
+use crate::global::SslGlobal;
 use crate::global::{ParserEnv, Shards, System};
 use crate::parse::Context;
 use crate::proxy::server::Mux;
@@ -180,8 +182,11 @@ pub(crate) struct Options<'a> {
     pub experimental_used: bool,
     pub h2_frontend: bool,
     pub quic_interop: bool,
+    /// What the `global` section says about TLS.
+    pub ssl: &'a SslGlobal,
     /// Where `@system-ca` points.
     ca_dir: &'a [u8],
+    env: &'a Environment,
     /// Taken out of the settings while the option loads into it.
     certificates: Certificates,
     /// Messages of its own that an option prints, before what it returns.
@@ -199,6 +204,8 @@ impl<'a> Options<'a> {
         Options {
             ca_dir: context.env.get(b"SSL_CERT_DIR").unwrap_or(loaded::CA_DIR),
             certificates,
+            env: context.env,
+            ssl: &context.global.ssl,
             system: context.system,
             others,
             hardening: &context.sections.hardening,

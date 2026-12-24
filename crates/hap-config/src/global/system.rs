@@ -39,8 +39,23 @@ pub trait System {
             Err(e) => Err(e),
         }
     }
+    /// `stat()`: whether `path` is a regular file.
+    fn is_file(&self, path: &Path) -> io::Result<bool> {
+        Ok(!self.is_dir(path)?)
+    }
     /// The names of what a directory holds.
     fn read_dir(&self, _path: &Path) -> io::Result<Vec<Vec<u8>>> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    /// Runs `command`, which `ssl-passphrase-cmd` names, with the variables
+    /// of the configuration: its exit status and the first `limit` bytes of
+    /// its output. Nothing runs where this is not supplied.
+    fn run(
+        &self,
+        _command: &[&[u8]],
+        _env: &Environment,
+        _limit: u64,
+    ) -> io::Result<(u8, Vec<u8>)> {
         Err(ErrorKind::Unsupported.into())
     }
     fn current_dir(&self) -> io::Result<PathBuf>;

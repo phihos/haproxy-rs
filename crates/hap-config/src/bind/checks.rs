@@ -5,9 +5,10 @@
 
 use hap_core::addr::{Address, Protocol, SockType};
 use hap_core::text::invalid_name_char;
+use hap_tls::algorithms;
 
 use super::threads::{self, ThreadGroup};
-use super::{BindLine, BindShards};
+use super::{BindLine, BindShards, BindTls};
 use crate::diag::Diagnostics;
 use crate::global::{Global, System};
 use crate::parse::Context;
@@ -356,13 +357,13 @@ struct Line<'a> {
 
 impl Line<'_> {
     /// `Proxy 'x': <head> '<bind>' at [file:line]<tail>`
-    fn message(&self, head: &str, tail: &str) -> Vec<u8> {
+    fn message(&self, head: impl AsRef<[u8]>, tail: &str) -> Vec<u8> {
         let line = self.bind.line.to_string();
         cat(&[
             b"Proxy '",
             self.front.name,
             b"': ",
-            head.as_bytes(),
+            head.as_ref(),
             b" '",
             &self.bind.argument,
             b"' at [",
@@ -434,6 +435,9 @@ pub(crate) fn prepare(
             let what = "verify is enabled but no CA file specified for bind";
             lacking.extend(line.message(what, ".\n"));
         }
+        for what in refused_lists(tls, entry) {
+            lacking.extend(line.message(what, ".\n"));
+        }
     }
     if lacking.pop().is_some() {
         diag.alert(lacking);
@@ -475,6 +479,47 @@ pub(crate) fn prepare(
         }
     }
     failed
+}
+
+/// What OpenSSL does not accept of the lists of one context, those of a
+/// `crt-list` line before those of its `bind` line. C: `ssl_sock_prepare_ctx()`
+fn refused_lists(line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
+    type List = fn(&BindTls) -> &Option<Vec<u8>>;
+    let value = |list: List| {
+        entry
+            .and_then(|e| list(e).as_deref())
+            .or(list(line).as_deref())
+    };
+    type Accepts = fn(&[u8]) -> bool;
+    let cipher: Accepts = |v| algorithms::ciphers(v).is_some();
+    let suites: Accepts = |v| algorithms::ciphersuites(v).is_some();
+    let group: Accepts = |v| algorithms::groups(v).is_some();
+    let signature: Accepts = |v| algorithms::sigalgs(v).is_some();
+    // `ecdhe` is only looked at without `curves`.
+    let ecdhe = value(|t| &t.curves).map_or(value(|t| &t.ecdhe), |_| None);
+    [
+        ("SSL cipher list", value(|t| &t.ciphers), cipher),
+        ("TLS 1.3 cipher suites", value(|t| &t.ciphersuites), suites),
+        ("SSL curves list", value(|t| &t.curves), group),
+        ("elliptic named curve", ecdhe, group),
+        (
+            "SSL Signature Algorithm list",
+            value(|t| &t.sigalgs),
+            signature,
+        ),
+        (
+            "SSL Signature Algorithm list",
+            value(|t| &t.client_sigalgs),
+            signature,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(what, list, accepts)| {
+        let list = list.filter(|l| !accepts(l))?;
+        let head = format!("unable to set {what} to '");
+        Some([head.as_bytes(), list, b"' for bind"].concat())
+    })
+    .collect()
 }
 
 /// Whether the limits of a `crt-list` line and of its `bind` line leave no
@@ -570,6 +615,7 @@ impl BindLine {
             .filter_map(|&(set, name)| set.then_some(name))
             // Keywords of `crt-list` lines.
             .chain(self.tls.unserved.iter().copied())
+            .chain(self.tls.unusable())
             .collect()
     }
 }

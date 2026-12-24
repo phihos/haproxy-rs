@@ -15,6 +15,7 @@ mod process;
 mod quic;
 mod services;
 mod settings;
+mod ssl;
 mod stats;
 mod stopping;
 mod suggestions;
@@ -45,6 +46,7 @@ pub use settings::{
     CpuMap, EpollEvents, ExternalCheck, Global, H1, ListenerQueue, NoEffect, Purge, ServerVerify,
     Shards, Startup, Takeover, Tune, UnixBind, UnreliableRules,
 };
+pub use ssl::{SslGlobal, TlsDefaults};
 pub(crate) use system::ParserEnv;
 pub use system::System;
 pub use threads::{
@@ -416,7 +418,8 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
         return ErrorCode::ALERT_FATAL;
     }
 
-    if let Some(keyword) = KEYWORDS.iter().find(|k| k.name.as_bytes() == name) {
+    let mut keywords = KEYWORDS.iter().chain(ssl::KEYWORDS);
+    if let Some(keyword) = keywords.find(|k| k.name.as_bytes() == name) {
         if context.discovery && !keyword.discovery {
             return ErrorCode::empty();
         }

@@ -11,8 +11,12 @@ use hap_tls::store::{BindOptions, CaKind, Entry, Keyword, Named, Report, Store};
 
 use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
 use crate::certificates::Files;
+use crate::tls;
 
 type Outcome = Result<(), Error>;
+
+/// `MAXPATHLEN`
+const MAX_PATH: usize = 4096;
 
 /// One certificate of a line, with what C makes a TLS context of.
 #[derive(Debug, Clone)]
@@ -155,6 +159,12 @@ pub(super) fn crt(
     value: &[u8],
 ) -> Outcome {
     let value = required(word, value, "certificate location")?;
+    let base = options.ssl.crt_base.as_ref();
+    let path = tls::based(base, value);
+    if path != value && path.len() >= MAX_PATH {
+        return Err(Error::Fatal([b"'", word, b"' : path too long"].concat()));
+    }
+    let value = &path[..];
     let default = Default::of(bind, word.starts_with(b"d"));
     let files = options.files();
     let store = &mut options.certificates.store;
@@ -261,7 +271,8 @@ pub(super) fn crt_list(
                 file: bind.file.clone(),
                 line: bind.line,
             };
-            let read = store.crt_list(&files, name, None, &mut brackets, &mut reports);
+            let base = brackets.options.ssl.crt_base.clone();
+            let read = store.crt_list(&files, name, base.as_deref(), &mut brackets, &mut reports);
             options.certificates.store = store;
             read.map(|(entries, warned)| {
                 said = warned;
@@ -305,6 +316,7 @@ pub(super) fn store(
         ),
     };
     let value = required(word, value, what)?;
+    let value = &tls::based(options.ssl.ca_base.as_ref(), value)[..];
     *slot = Some(value.to_vec());
     let files = options.files();
     let mut reports = Vec::new();
@@ -324,6 +336,7 @@ impl<'a> Options<'a> {
         Files {
             system: self.system,
             ca_dir: self.ca_dir,
+            env: self.env,
         }
     }
 }

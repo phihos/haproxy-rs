@@ -1,9 +1,11 @@
 //! The TLS and QUIC options of `bind` lines that load nothing.
 //! C: cfgparse-ssl.c: bind_kws, cfgparse-quic.c: bind_kws
 
+use hap_tls::algorithms::support::Selection;
 use hap_tls::store::SniNames;
 
 use super::{BindLine, Error, Instance, Options, required};
+use crate::global::TlsDefaults;
 use crate::proxy::server::{Congestion, TlsVersions};
 use crate::tls::{self, CcError};
 
@@ -86,9 +88,68 @@ fn kept(word: &[u8], value: &[u8], what: &str) -> Result<Option<Vec<u8>>, Error>
     Ok(Some(required(word, value, what)?.to_vec()))
 }
 
-pub(super) fn ssl(_: &mut Options, bind: &mut BindLine, _: &[u8], _: &[u8]) -> Outcome {
+/// `ssl`, which gives the line what `ssl-default-bind-*` say and it does not
+/// have yet.
+pub(super) fn ssl(options: &mut Options, bind: &mut BindLine, _: &[u8], _: &[u8]) -> Outcome {
     bind.tls.enabled = true;
+    bind.tls.apply_defaults(&options.ssl.bind);
     Ok(())
+}
+
+impl BindTls {
+    /// The lists and limits that leave rustls nothing, of the line and of
+    /// each certificate with options of its own.
+    pub(super) fn unusable(&self) -> Vec<&'static str> {
+        let mut found: Vec<&'static str> = Vec::new();
+        if !self.enabled {
+            return found;
+        }
+        let entries = self
+            .instances
+            .iter()
+            .filter_map(|i| i.entry.settings.as_deref())
+            .map(Some);
+        for entry in std::iter::once(None).chain(entries) {
+            let own = |list: fn(&BindTls) -> &Option<Vec<u8>>| {
+                entry
+                    .and_then(|e| list(e).as_deref())
+                    .or(list(self).as_deref())
+            };
+            let versions = self.versions.of_entry(entry.map(|e| &e.versions));
+            let (tls12, tls13) = tls::served(&versions);
+            let selection = Selection {
+                ciphers: own(|t| &t.ciphers),
+                ciphersuites: own(|t| &t.ciphersuites),
+                curves: own(|t| &t.curves).or(own(|t| &t.ecdhe)),
+                sigalgs: own(|t| &t.sigalgs),
+                client_sigalgs: own(|t| &t.client_sigalgs),
+                tls12,
+                tls13,
+            };
+            for what in selection.unusable() {
+                if !found.contains(&what) {
+                    found.push(what);
+                }
+            }
+        }
+        found
+    }
+
+    fn apply_defaults(&mut self, defaults: &TlsDefaults) {
+        let fill = |mine: &mut Option<Vec<u8>>, default: &Option<Vec<u8>>| {
+            if mine.is_none() {
+                mine.clone_from(default);
+            }
+        };
+        fill(&mut self.ciphers, &defaults.ciphers);
+        fill(&mut self.curves, &defaults.curves);
+        fill(&mut self.sigalgs, &defaults.sigalgs);
+        fill(&mut self.ciphersuites, &defaults.ciphersuites);
+        self.no_tickets |= defaults.no_tickets;
+        self.prefer_client_ciphers |= defaults.prefer_client_ciphers;
+        self.strict_sni |= defaults.strict_sni;
+        self.versions.add_defaults(&defaults.versions);
+    }
 }
 
 /// The options without value.
@@ -162,12 +223,13 @@ pub(super) fn verify(_: &mut Options, bind: &mut BindLine, word: &[u8], value: &
 }
 
 pub(super) fn ca_sign_file(
-    _: &mut Options,
+    options: &mut Options,
     bind: &mut BindLine,
     word: &[u8],
     value: &[u8],
 ) -> Outcome {
-    bind.tls.ca_sign_file = kept(word, value, "CAfile path")?;
+    let value = required(word, value, "CAfile path")?;
+    bind.tls.ca_sign_file = Some(tls::based(options.ssl.ca_base.as_ref(), value));
     Ok(())
 }
 

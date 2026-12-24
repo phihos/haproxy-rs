@@ -500,6 +500,11 @@ impl Store {
         Ok(content)
     }
 
+    /// Forgets the chains of an earlier `issuers-chain-path`.
+    pub fn clear_issuer_chains(&mut self) {
+        self.issuers.clear();
+    }
+
     /// `ssl_load_global_issuer_from_BIO()`: a chain to complete certificates
     /// with. The warning, if there is one, is returned.
     pub fn add_issuer_chain(&mut self, path: &[u8], content: &[u8]) -> Option<Vec<u8>> {
