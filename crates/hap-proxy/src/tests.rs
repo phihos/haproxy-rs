@@ -62,6 +62,19 @@ fn free_port() -> u16 {
     listener.local_addr().expect("address").port()
 }
 
+/// A port that refuses connections for as long as the socket lives: bound and
+/// not listening, so that no other test can be given it.
+fn dead_port() -> (u16, impl Sized) {
+    let port = free_port();
+    let endpoint = Endpoint {
+        address: Address::V4([127, 0, 0, 1].into()),
+        port,
+        mptcp: false,
+    };
+    let (status, socket) = bind_receiver(&endpoint, None, &BindOptions::default());
+    (port, socket.unwrap_or_else(|| panic!("{status:?}")))
+}
+
 /// A running proxy, stopped when dropped.
 struct Proxying {
     shared: Arc<Shared>,
@@ -299,7 +312,7 @@ fn rules_and_backends() {
 #[test]
 fn errors_and_timeouts() {
     let (silent, _seen) = server(b"");
-    let dead = free_port();
+    let (dead, _held) = dead_port();
     let (fe, fe_dead) = (free_port(), free_port());
     let proxy = Proxying::start(&format!(
         "{DEFAULTS}    timeout server 100ms\n    timeout http-request 100ms\n\

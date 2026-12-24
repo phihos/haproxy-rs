@@ -109,7 +109,8 @@ fn strip_dot_dot(path: &[u8], full: bool) -> Vec<u8> {
     let mut up = 0usize;
     if left >= 3 && path.ends_with(b"/..") {
         up += 1;
-        left -= 3;
+        // The slash before it stays to be looked at.
+        left -= 2;
     }
     while left > 0 {
         if path[..left].ends_with(b"/../") {
@@ -203,6 +204,7 @@ mod tests {
             ("/a/..", "/", "/"),
             ("/../a", "/../a", "/a"),
             ("/a/../../b/..", "/../", "/"),
+            ("/../..", "/../../", "/"),
             ("/a//../b", "/a/b", "/a/b"),
         ] {
             assert_eq!(
