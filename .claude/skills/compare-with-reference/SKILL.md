@@ -45,6 +45,18 @@ unit tests and name the cases in the report.
 
 Do not put keywords with side effects in `keywords` (paths that are written, `force-cfg-parser-pause` with long times).
 
+## Why strictness cases differ
+
+```sh
+cargo build && python3 -B .claude/skills/compare-with-reference/scripts/strict_causes.py mut:listen
+```
+
+Run it after every family of keywords instead of reading `strict.py` output: it sets aside the cases that stop at
+something not written yet and shows what is left, one case per cause.
+
+Registering every section name for suggestions looks right and is not: with only part of a section's keywords known,
+a name wins where the reference, comparing all of them, suggests nothing, and cases that passed break.
+
 ## "did you mean" ties
 
 The first registered keyword wins, so a keyword table is in C's registration order: the link order of the objects,
