@@ -1,4 +1,5 @@
 examples/mptcp.cfg
+examples/option-http_proxy.cfg
 examples/quick-test.cfg
 examples/traces.cfg
 examples/transparent_proxy.cfg
@@ -38,12 +39,14 @@ port/configs/env-default-first-line.cfg
 port/configs/env-expand.cfg
 port/configs/global-buffers.cfg
 port/configs/global-case-file.cfg
+port/configs/global-cli-bad.cfg
 port/configs/global-cpu-bad.cfg
 port/configs/global-empty.cfg
 port/configs/global-experimental-unused.cfg
 port/configs/global-http-bad.cfg
 port/configs/global-limits-bad.cfg
 port/configs/global-limits.cfg
+port/configs/global-log-bad.cfg
 port/configs/global-process-bad.cfg
 port/configs/global-process.cfg
 port/configs/global-stats-bad.cfg
@@ -170,6 +173,7 @@ tests/conf/test-cookie-insert.cfg
 tests/conf/test-cookie-passive.cfg
 tests/conf/test-cookie-prefix.cfg
 tests/conf/test-cookie-rewrite.cfg
+tests/conf/test-hash-preseve-affinity.cfg
 tests/conf/test-http-send-name-hdr.cfg
 tests/conf/test-http-set-status.cfg
 tests/conf/test-inspect-smtp.cfg

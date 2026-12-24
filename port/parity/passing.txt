@@ -33,6 +33,7 @@ reg-tests/http-messaging/h1_chunked_resp_to_http10.vtc
 reg-tests/http-messaging/h1_connect_no_host_no_body.vtc
 reg-tests/http-messaging/h1_connect_target_validation.vtc
 reg-tests/http-messaging/h1_error_after_content_length.vtc
+reg-tests/http-messaging/h1_host_normalization.vtc
 reg-tests/http-messaging/h1_request_target_validation.vtc
 reg-tests/http-messaging/h1_set_method_head_resp.vtc
 reg-tests/http-messaging/h1_to_h1.vtc
@@ -47,6 +48,7 @@ reg-tests/http-rules/headers_bin.vtc
 reg-tests/http-rules/http_return.vtc
 reg-tests/http-rules/map_ordering.vtc
 reg-tests/http-rules/map_regm_in_acl.vtc
+reg-tests/http-rules/map_regm_with_backref.vtc
 reg-tests/http-rules/path_and_pathq.vtc
 reg-tests/http-rules/redirect-self-path.vtc
 reg-tests/http-rules/replace_backref_injection.vtc
@@ -55,6 +57,7 @@ reg-tests/http-rules/replace_header_host_authority.vtc
 reg-tests/http-rules/replace_header_limits.vtc
 reg-tests/http-rules/replace_uri.vtc
 reg-tests/log/load_balancing.vtc
+reg-tests/log/log_filtering.vtc
 reg-tests/log/log_uri.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/cook.vtc
@@ -67,4 +70,5 @@ reg-tests/spoe/wrong_init.vtc
 reg-tests/startup/check_condition.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
+reg-tests/stream/unique-id.vtc
 reg-tests/webstats/missing-stats-fields.vtc

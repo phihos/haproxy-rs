@@ -30,14 +30,14 @@
   "tests": 33
  },
  {
-  "alone": 19,
+  "alone": 13,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/cli/cmdline_full_buffer.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/levels.vtc"
+   "reg-tests/cli/payload_parsing.vtc",
+   "reg-tests/cli/unintr.vtc"
   ],
-  "tests": 19
+  "tests": 13
  },
  {
   "alone": 11,
@@ -50,14 +50,14 @@
   "tests": 20
  },
  {
-  "alone": 9,
-  "cause": "unknown keyword: 'log'",
+  "alone": 6,
+  "cause": "not served: 'bind proto'",
   "examples": [
-   "reg-tests/http-cookies/cookie_insert_indirect.vtc",
-   "reg-tests/http-messaging/drop_trailers.vtc",
-   "reg-tests/http-messaging/http_no_delay.vtc"
+   "reg-tests/balance/balance-uri-path-only.vtc",
+   "reg-tests/connection/reverse_connect_full.vtc",
+   "reg-tests/connection/reverse_server.vtc"
   ],
-  "tests": 11
+  "tests": 23
  },
  {
   "alone": 6,
@@ -70,24 +70,24 @@
   "tests": 7
  },
  {
-  "alone": 5,
-  "cause": "not served: 'bind proto'",
-  "examples": [
-   "reg-tests/balance/balance-uri-path-only.vtc",
-   "reg-tests/connection/reverse_connect_full.vtc",
-   "reg-tests/connection/reverse_server.vtc"
-  ],
-  "tests": 23
- },
- {
-  "alone": 5,
+  "alone": 6,
   "cause": "refused: master-worker mode (-W, -Ws) is not implemented yet",
   "examples": [
    "reg-tests/connection/http_reuse_always.vtc",
    "reg-tests/http-rules/acl_cli_spaces.vtc",
-   "reg-tests/mcli/mcli_show_info.vtc"
+   "reg-tests/mcli/mcli_debug_dev.vtc"
   ],
-  "tests": 5
+  "tests": 6
+ },
+ {
+  "alone": 5,
+  "cause": "not served: 'option http-buffer-request'",
+  "examples": [
+   "reg-tests/converter/json_query.vtc",
+   "reg-tests/http-messaging/h1_big_chunk_size_line.vtc",
+   "reg-tests/http-messaging/h1_to_h2_upgrade.vtc"
+  ],
+  "tests": 13
  },
  {
   "alone": 4,
@@ -118,16 +118,6 @@
    "reg-tests/mcli/mcli_proc_ids.vtc"
   ],
   "tests": 4
- },
- {
-  "alone": 3,
-  "cause": "not served: 'option http-buffer-request'",
-  "examples": [
-   "reg-tests/converter/json_query.vtc",
-   "reg-tests/http-messaging/h1_big_chunk_size_line.vtc",
-   "reg-tests/http-messaging/h1_to_h2_upgrade.vtc"
-  ],
-  "tests": 13
  },
  {
   "alone": 3,
@@ -181,6 +171,24 @@
  },
  {
   "alone": 2,
+  "cause": "not served: 'mode tcp'",
+  "examples": [
+   "reg-tests/log/wrong_ip_port_logging.vtc",
+   "reg-tests/proxy/proxy_id.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 2,
+  "cause": "not served: 'option accept-unsafe-violations-in-http-request'",
+  "examples": [
+   "reg-tests/http-messaging/h1_authority_fragment_char.vtc",
+   "reg-tests/http-rules/normalize_uri.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 2,
   "cause": "unknown keyword: 'tcp-check'",
   "examples": [
    "reg-tests/checks/tcp-check_min-recv.vtc",
@@ -207,16 +215,6 @@
    "reg-tests/proxy/cli_del_backend.vtc"
   ],
   "tests": 4
- },
- {
-  "alone": 1,
-  "cause": "not served: 'bind accept-proxy'",
-  "examples": [
-   "reg-tests/connection/proxy_protocol_send_unique_id.vtc",
-   "reg-tests/http-rules/converters_ipmask_concat_strcmp_field_word.vtc",
-   "reg-tests/stream/unique-id-from-proxy.vtc"
-  ],
-  "tests": 3
  },
  {
   "alone": 1,
@@ -253,24 +251,6 @@
   "examples": [
    "reg-tests/checks/http-monitor-uri.vtc",
    "reg-tests/proxy/monitor.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'option accept-unsafe-violations-in-http-request'",
-  "examples": [
-   "reg-tests/http-messaging/h1_authority_fragment_char.vtc",
-   "reg-tests/http-rules/normalize_uri.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'unique-id-format'",
-  "examples": [
-   "reg-tests/connection/proxy_protocol_send_unique_id.vtc",
-   "reg-tests/stream/unique-id.vtc"
   ],
   "tests": 2
  },
@@ -317,14 +297,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'mode tcp'",
-  "examples": [
-   "reg-tests/proxy/proxy_id.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'option checkcache'",
   "examples": [
    "reg-tests/proxy/checkcache.vtc"
@@ -333,9 +305,33 @@
  },
  {
   "alone": 1,
+  "cause": "not served: 'so_name'",
+  "examples": [
+   "reg-tests/sample_fetches/so_name.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
   "cause": "refused: Parsing #: failed to parse log-format : failed to parse sample expression <last_rule_file]:%[last_rule_line]> : unknown fetch method 'last_rule_file'.",
   "examples": [
    "reg-tests/log/last_rule.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: Parsing #: failed to parse log-format : failed to parse sample expression <txn.sess_term_state] last=%[last_entity] wait=%[waiting_entity] retries=%[t",
+  "examples": [
+   "reg-tests/log/txn_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: Parsing #: failed to parse log-format : failed to parse sample expression <txn.sess_term_state] st=%[txn.status]> : unknown fetch method 'txn.sess_ter",
+  "examples": [
+   "reg-tests/http-rules/tarpit_deny_drop.vtc"
   ],
   "tests": 1
  },
@@ -421,16 +417,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'log'",
-  "examples": [
-   "reg-tests/checks/1be_40srv_odd_health_checks.vtc",
-   "reg-tests/checks/40be_2srv_odd_health_checks.vtc",
-   "reg-tests/checks/4be_1srv_health_checks.vtc"
-  ],
-  "tests": 29
- },
- {
-  "alone": 0,
   "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
   "examples": [
    "reg-tests/cache/basic.vtc",
@@ -477,7 +463,7 @@
    "reg-tests/checks/mysql-check.vtc",
    "reg-tests/checks/observe_error_limit.vtc"
   ],
-  "tests": 20
+  "tests": 22
  },
  {
   "alone": 0,
@@ -497,7 +483,7 @@
    "reg-tests/checks/mysql-check.vtc",
    "reg-tests/checks/pgsql-check.vtc"
   ],
-  "tests": 15
+  "tests": 16
  },
  {
   "alone": 0,
@@ -511,21 +497,21 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'server check'",
-  "examples": [
-   "reg-tests/checks/1be_40srv_odd_health_checks.vtc",
-   "reg-tests/checks/40be_2srv_odd_health_checks.vtc",
-   "reg-tests/checks/ldap-check.vtc"
-  ],
-  "tests": 13
- },
- {
-  "alone": 0,
   "cause": "not served: 'tcp-request content accept'",
   "examples": [
    "reg-tests/checks/ldap-check.vtc",
    "reg-tests/checks/mysql-check.vtc",
    "reg-tests/checks/observe_error_limit.vtc"
+  ],
+  "tests": 14
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'server check'",
+  "examples": [
+   "reg-tests/checks/1be_40srv_odd_health_checks.vtc",
+   "reg-tests/checks/40be_2srv_odd_health_checks.vtc",
+   "reg-tests/checks/ldap-check.vtc"
   ],
   "tests": 13
  },
@@ -541,23 +527,13 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'log-format'",
-  "examples": [
-   "reg-tests/http-messaging/h1_authority_fragment_char.vtc",
-   "reg-tests/http-messaging/h1_host_normalization.vtc",
-   "reg-tests/http-messaging/http_hardening_report.vtc"
-  ],
-  "tests": 10
- },
- {
-  "alone": 0,
   "cause": "not served: 'tcp-request content set-var'",
   "examples": [
+   "reg-tests/http-messaging/drop_trailers.vtc",
    "reg-tests/http-messaging/h2_upgrade_early_data.vtc",
-   "reg-tests/http-messaging/http_hardening_trailers.vtc",
-   "reg-tests/sample_fetches/ssl_client_hello.vtc"
+   "reg-tests/http-messaging/http_hardening_trailers.vtc"
   ],
-  "tests": 8
+  "tests": 10
  },
  {
   "alone": 0,
@@ -568,16 +544,6 @@
    "reg-tests/filters/config-mode.vtc"
   ],
   "tests": 8
- },
- {
-  "alone": 0,
-  "cause": "not served: 'option httplog'",
-  "examples": [
-   "reg-tests/http-capture/multiple_headers.vtc",
-   "reg-tests/http-messaging/h1_big_chunk_size_line.vtc",
-   "reg-tests/http-messaging/http_abortonclose.vtc"
-  ],
-  "tests": 6
  },
  {
   "alone": 0,
@@ -661,11 +627,41 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'bind accept-proxy'",
+  "examples": [
+   "reg-tests/connection/proxy_protocol_send_unique_id.vtc",
+   "reg-tests/http-rules/converters_ipmask_concat_strcmp_field_word.vtc",
+   "reg-tests/stream/unique-id-from-proxy.vtc"
+  ],
+  "tests": 3
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'server maxconn'",
   "examples": [
    "reg-tests/balance/balance-hash-maxconn.vtc",
    "reg-tests/http-messaging/http_abortonclose.vtc",
    "reg-tests/server/server_settings.vtc"
+  ],
+  "tests": 3
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'tcp-response content set-var'",
+  "examples": [
+   "reg-tests/http-messaging/drop_trailers.vtc",
+   "reg-tests/tcp-rules/default_rules.vtc",
+   "reg-tests/tcp-rules/payload.vtc"
+  ],
+  "tests": 3
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'tcp-response inspect-delay'",
+  "examples": [
+   "reg-tests/http-messaging/drop_trailers.vtc",
+   "reg-tests/tcp-rules/default_rules.vtc",
+   "reg-tests/tcp-rules/payload.vtc"
   ],
   "tests": 3
  },
@@ -751,6 +747,15 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'fc_pp_unique_id'",
+  "examples": [
+   "reg-tests/connection/proxy_protocol_send_unique_id.vtc",
+   "reg-tests/stream/unique-id-from-proxy.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'http-request set-src'",
   "examples": [
    "reg-tests/http-rules/except-forwardfor-originalto.vtc",
@@ -800,6 +805,15 @@
   "examples": [
    "reg-tests/connection/reverse_connect_full.vtc",
    "reg-tests/connection/reverse_server.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'tcp-response content accept'",
+  "examples": [
+   "reg-tests/tcp-rules/default_rules.vtc",
+   "reg-tests/tcp-rules/payload.vtc"
   ],
   "tests": 2
  },
@@ -893,6 +907,78 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'bs.hdng.fixed'",
+  "examples": [
+   "reg-tests/http-messaging/http_hardening_report.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'bs.hdng.found'",
+  "examples": [
+   "reg-tests/http-messaging/http_hardening_report.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cookie'",
+  "examples": [
+   "reg-tests/http-cookies/cookie_insert_indirect.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_calls'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_ns_avg'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_ns_tot'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_usage_grp'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_usage_proc'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'cpu_usage_thr'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'default-server http-hardening'",
   "examples": [
    "reg-tests/http-messaging/http_hardening_profiles.vtc"
@@ -904,6 +990,22 @@
   "cause": "not served: 'default-server init-state'",
   "examples": [
    "reg-tests/server/server_settings.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'fs.hdng.fixed'",
+  "examples": [
+   "reg-tests/http-messaging/http_hardening_report.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'fs.hdng.found'",
+  "examples": [
+   "reg-tests/http-messaging/http_hardening_report.vtc"
   ],
   "tests": 1
  },
@@ -957,6 +1059,38 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'http_auth'",
+  "examples": [
+   "reg-tests/http-rules/http_auth.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'http_auth_group'",
+  "examples": [
+   "reg-tests/http-rules/http_auth.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'lat_ns_avg'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'lat_ns_tot'",
+  "examples": [
+   "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'monitor fail'",
   "examples": [
    "reg-tests/proxy/monitor.vtc"
@@ -968,14 +1102,6 @@
   "cause": "not served: 'option abortonclose'",
   "examples": [
    "reg-tests/http-messaging/http_abortonclose.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'option dontlog-normal'",
-  "examples": [
-   "reg-tests/http-messaging/h1_big_chunk_size_line.vtc"
   ],
   "tests": 1
  },
@@ -1064,6 +1190,14 @@
   "cause": "not served: 'option spop-check'",
   "examples": [
    "reg-tests/checks/spop-check.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'server cookie'",
+  "examples": [
+   "reg-tests/http-cookies/cookie_insert_indirect.vtc"
   ],
   "tests": 1
  },
@@ -1197,41 +1331,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'tcp-response content accept'",
-  "examples": [
-   "reg-tests/tcp-rules/default_rules.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'tcp-response content reject'",
   "examples": [
    "reg-tests/tcp-rules/default_rules.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-response content set-var'",
-  "examples": [
-   "reg-tests/tcp-rules/default_rules.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-response inspect-delay'",
-  "examples": [
-   "reg-tests/tcp-rules/default_rules.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'unique-id-header'",
-  "examples": [
-   "reg-tests/connection/proxy_protocol_send_unique_id.vtc"
   ],
   "tests": 1
  },
@@ -1840,6 +1942,14 @@
   "cause": "refused: config : parsing # : error detected in frontend 'fe' while parsing 'http-after-response set-header' rule : failed to parse sample expression <sc_kbyte",
   "examples": [
    "reg-tests/stick-table/sc_counters.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "refused: config : parsing # : error detected in frontend 'fe' while parsing 'http-after-response set-header' rule : failed to parse sample expression <sr",
+  "examples": [
+   "reg-tests/stick-table/sc_gpc_gpt.vtc"
   ],
   "tests": 1
  },
@@ -2781,14 +2891,6 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing # : error detected in frontend 'fe5' while parsing 'http-after-response set-header' rule : failed to parse sample expression <be_queu",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "refused: config : parsing # : error detected in frontend 'fe5' while parsing 'http-after-response set-header' rule : failed to parse sample expression <be_serv",
   "examples": [
    "reg-tests/http-rules/set_timeout.vtc"
@@ -3496,6 +3598,22 @@
   "cause": "refused: config : parsing #: too many fatal errors (50), stopping now.",
   "examples": [
    "reg-tests/stick-table/sc_gpc_gpt.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "refused: config : parsing [/tmp/vtc-v4hdvjox/vtc.14224.6152faf1/hap",
+  "examples": [
+   "reg-tests/http-rules/set_timeout.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "refused: parsing # :",
+  "examples": [
+   "reg-tests/http-messaging/http_hardening_trailers.vtc"
   ],
   "tests": 1
  },

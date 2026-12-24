@@ -827,7 +827,6 @@
  "configuration keywords: tcp-response content set-vars-from-map*",
  "configuration keywords: tcp-response content silent-drop",
  "configuration keywords: tcp-response content unset-var*",
- "configuration keywords: tune.cli.max-payload-size",
  "configuration keywords: tune.comp.res.ring",
  "configuration keywords: tune.ring.queues",
  "configuration keywords: tune.ssl.cachesize",
