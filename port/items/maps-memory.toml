@@ -1,0 +1,14 @@
+title = "Maps: memory and speed of large files"
+status = "ready"
+priority = 14
+depends_on = ["cli-maps", "lua-fetches"]
+touches = ["crates/hap-sample/src/pattern/"]
+subsystems = []
+upstream = ["src/pattern.c: the trees and what an entry costs"]
+vtc = []
+details = """
+After repeated replacement of a map with 100000 lines ours holds 250 to 330 MB, C 60 MB; adding the lines takes three times as long, and one request was once held for 510 ms (C 123 ms) without a known reason. An entry keeps
+its key about five times (line, by_key, indexes). Measure the bytes per entry, share the key, look for what holds a thread (large payloads in one go, freeing), and measure again on an idle machine.
+Users load lists of a million addresses: compare start time, memory, and lookups per second for str, ip, beg, end, sub and reg with C.
+Proof: the comparisons of compare-cli for maps unchanged, before and after in numbers.
+"""
