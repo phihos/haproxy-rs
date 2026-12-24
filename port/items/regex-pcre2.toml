@@ -1,0 +1,19 @@
+title = "Regular expressions: PCRE2's syntax check, error texts and offsets"
+status = "ready"
+priority = 10
+depends_on = ["samples-http-rest"]
+touches = ["crates/hap-sample/src/regex.rs", "crates/hap-sample/src/regex/"]
+subsystems = []
+upstream = ["src/regex.c: regex_comp()", "PCRE2 as the reference links it: pcre2_compile.c (parse_regex()), pcre2_error.c, pcre2pattern(3)"]
+vtc = []
+details = """
+The owner wants no deviation here: the same configuration gives the same errors. Today an invalid pattern shows the text of the Rust library and `erroffset=0`.
+Write a parser of PCRE2's pattern syntax that finds the first error exactly as pcre2_compile() does with the options HAProxy sets (case, no auto capture, JIT irrelevant), with its error text and offset:
+groups and names, references and their existence, quantifiers and their limits, classes with POSIX names and ranges, escapes, \\Q..\\E, options (?i), comments, conditions, lookbehind lengths, verbs, callouts, \\p,
+nesting and size limits. Patterns are bytes, not UTF-8.
+From the parsed form produce what regex::bytes or fancy-regex runs, so that valid patterns mean the same: `$` before a final newline, `\\Z`, `\\R`, `\\h`, dot and newlines, POSIX classes in bytes, possessive and atomic
+groups. A valid pattern neither library can run (recursion, verbs) is accepted with -c as in C and makes a start refuse, named like an unserved setting.
+Then drop the entry about error texts from docs/DEVIATIONS.md, or bring me the single cases which cannot match.
+Proof: the reference's libpcre2 through ctypes: hundreds of thousands of random and mutated patterns, valid and broken, comparing accept, text and offset, and for valid ones the captures on random subjects.
+Matching must not become slower than linear for patterns regex::bytes can run.
+"""
