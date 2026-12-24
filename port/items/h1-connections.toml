@@ -5,7 +5,7 @@ depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer.rs"]
 subsystems = []
 upstream = ["src/mux_h1.c", "src/http_ana.c: http_wait_for_request(), http_wait_for_response(), http_end_*()"]
-vtc = ["reg-tests/http-messaging/h1_connect_target_validation.vtc", "reg-tests/http-messaging/h1_connect_no_host_no_body.vtc", "reg-tests/http-messaging/h1_to_h1.vtc"]
+vtc = ["reg-tests/http-messaging/h1_connect_target_validation.vtc", "reg-tests/http-messaging/h1_connect_no_host_no_body.vtc", "reg-tests/http-messaging/h1_to_h1.vtc", "reg-tests/http-errorfiles/errorfiles.vtc", "reg-tests/http-errorfiles/http_deny_errors.vtc"]
 details = """
 http-server-close, httpclose, http-pretend-keepalive, server keep-alive as far as reuse is not needed, 100-continue, upgrade and CONNECT tunnels with timeout tunnel, HEAD and bodyless
 responses, half-close and nolinger, http-ignore-probes, timeouts http-request and http-keep-alive, h1-case-adjust, accepted violations and hardening, the text of connection headers.
@@ -14,4 +14,5 @@ can use the waiting of wait-for-body.
 For one split of a request (content-length 15280, wait-for-body, seed 42 of random_rules.py's predecessor) C has 15222 bytes of the body in the buffer and ours 15214: a block less or more.
 Proof: the reg-tests of http-messaging that need nothing else, and byte comparison through both proxies.
 Remove the lines of crates/hap-sample/src/served.rs this implements: the *.hdng.found and *.hdng.fixed fetches (Context::hardening), req and res byte counts if logging-core has not.
+An empty error page (`errorfile 408 /dev/null`, also 500, 503 of a backend, with a body pending) closes the client connection at once in C; ours keeps it until timeout client.
 """
