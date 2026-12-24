@@ -6,7 +6,7 @@ use hap_sample::expr::ArgContext;
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
 use hap_sample::place::{use_, val};
 
-use super::http_rules::{Action, Body, HttpRule, VarValue};
+use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::{Caps, Mode, Proxies, Proxy, SampleState, Target};
 use crate::diag::{Diagnostics, ErrorCode};
@@ -27,7 +27,8 @@ pub(crate) fn check(
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     for defaults in &proxies.defaults {
-        if report_regexes(&defaults.proxy, diag) > 0 {
+        let errors = check_rules(global, diag, &defaults.proxy);
+        if errors + report_regexes(&defaults.proxy, diag) > 0 {
             status |= ErrorCode::ALERT_FATAL;
         }
     }
@@ -50,6 +51,11 @@ pub(crate) fn check(
         }
     }
 
+    let max_rewrite = usize::try_from(global.tune.max_rewrite).unwrap_or_default();
+    for warning in proxies.messages.rewrite_warnings(max_rewrite) {
+        diag.warning(warning);
+        status |= ErrorCode::WARN;
+    }
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         check_formats(&mut proxies.list, global, system, &mut proxies.sample, diag);
@@ -110,10 +116,8 @@ impl Checks<'_> {
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
 
+        errors += check_rules(self.global, self.diag, &list[at]);
         let proxy = &mut list[at];
-        for rule in proxy.http_request.iter().chain(&proxy.http_response) {
-            l6_ignored(self.diag, proxy, rule.condition.as_ref());
-        }
         errors += report_regexes(proxy, self.diag);
 
         let t = &proxy.timeouts;
@@ -143,6 +147,8 @@ impl Checks<'_> {
             for (rules, keyword) in [
                 (&proxy.http_request, "http-request"),
                 (&proxy.http_response, "http-response"),
+                (&proxy.http_after_response, "http-after-response"),
+                (&proxy.redirects, "redirect"),
             ] {
                 if !rules.is_empty() {
                     self.diag.warning(format!(
@@ -303,6 +309,24 @@ fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
         .position(|p| p.name == name && p.caps.contains(Caps::BE))
 }
 
+/// `check_action_rules()` for every rule set: returns the number of errors.
+fn check_rules(global: &Global, diag: &mut Diagnostics, proxy: &Proxy) -> usize {
+    let mut errors = 0;
+    let rules = proxy
+        .http_request
+        .iter()
+        .chain(&proxy.http_response)
+        .chain(&proxy.http_after_response);
+    for rule in rules {
+        if let Err(error) = checks::check(global, proxy, rule) {
+            checks::report(diag, proxy, &error);
+            errors += 1;
+        }
+        l6_ignored(diag, proxy, rule.condition.as_ref());
+    }
+    errors
+}
+
 /// `warnif_tcp_http_cond()`
 fn l6_ignored(diag: &mut Diagnostics, proxy: &Proxy, condition: Option<&Condition>) {
     let Some(condition) = condition else {
@@ -320,8 +344,14 @@ fn l6_ignored(diag: &mut Diagnostics, proxy: &Proxy, condition: Option<&Conditio
 
 /// The log-format strings of a rule.
 fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
+    fn text(text: &mut Option<RedirectText>) -> Option<&mut LogFormat> {
+        match text {
+            Some(RedirectText::Format(format)) => Some(format),
+            _ => None,
+        }
+    }
     match &mut rule.action {
-        Action::Deny(reply) | Action::Return(reply) => {
+        Action::Deny(reply) | Action::Return(reply) | Action::Tarpit(reply) => {
             let mut all: Vec<&mut LogFormat> =
                 reply.headers.iter_mut().map(|(_, value)| value).collect();
             if let Body::Format(body) = &mut reply.body {
@@ -329,8 +359,21 @@ fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
             }
             all
         }
+        Action::Redirect(redirect) => text(&mut redirect.destination)
+            .into_iter()
+            .chain(text(&mut redirect.cookie))
+            .collect(),
+        Action::UpdateMap { key, value, .. } => {
+            let mut all: Vec<&mut LogFormat> = vec![key];
+            all.extend(value.as_deref_mut());
+            all
+        }
         Action::SetHeader { value, .. }
         | Action::AddHeader { value, .. }
+        | Action::EarlyHint { value, .. }
+        | Action::ReplaceHeader { value, .. }
+        | Action::ReplaceLine { value, .. }
+        | Action::SetLine { value, .. }
         | Action::SetMethod(value)
         | Action::SetVar {
             value: VarValue::Format(value),
@@ -352,6 +395,7 @@ fn check_formats(
     for proxy in proxies.iter_mut().filter(|p| !p.disabled) {
         let mut request = std::mem::take(&mut proxy.http_request);
         let mut response = std::mem::take(&mut proxy.http_response);
+        let mut after = std::mem::take(&mut proxy.http_after_response);
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
@@ -367,7 +411,7 @@ fn check_formats(
             line: 0,
         };
         let warnings = surroundings.run(state, diag, proxy, ArgContext::Log, |env| {
-            for rule in request.iter_mut().chain(&mut response) {
+            for rule in request.iter_mut().chain(&mut response).chain(&mut after) {
                 for format in formats(rule) {
                     format.check(described, env);
                 }
@@ -377,5 +421,6 @@ fn check_formats(
         print(diag, warnings);
         proxy.http_request = request;
         proxy.http_response = response;
+        proxy.http_after_response = after;
     }
 }

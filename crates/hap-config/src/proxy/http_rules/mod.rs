@@ -1,26 +1,43 @@
-//! `http-request` and `http-response` rules.
-//! C: http_rules.c, http_act.c, vars.c: parse_store()
+//! `http-request`, `http-response`, `http-after-response` and `redirect`.
+//! C: http_rules.c, http_act.c, cfgparse-listen.c: proxy_parse_http_rules()
 
 mod actions;
+pub(crate) mod checks;
+mod headers;
+mod misc;
+pub(crate) mod names;
+mod redirect;
 mod reply;
+mod state;
 
-use hap_core::fingerprint::Fingerprint;
+use std::sync::Arc;
+
 use hap_sample::acl::Condition;
+use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::logformat::LogFormat;
 use hap_sample::place::{use_, val};
 use hap_sample::regex::Regex;
-use hap_sample::vars::VarDesc;
+use hap_sample::vars::{Scope, VarDesc};
 
+pub use redirect::{Redirect, RedirectKind, RedirectText};
 pub use reply::{Body, Reply};
+
+use actions::Args;
+use names::Names;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::switching::{condition, warn_conflicts};
 use super::{Caps, Proxy};
 use crate::global::UnreliableRules;
-use crate::parse::Context;
+use crate::parse::{Context, Statement};
 
 /// The keywords of this module.
-pub(super) const KEYWORDS: Table = &[("http-request", request), ("http-response", response)];
+pub(super) const KEYWORDS: Table = &[
+    ("http-request", request),
+    ("http-response", response),
+    ("http-after-response", after_response),
+    ("redirect", redirect_line),
+];
 
 /// One rule.
 #[derive(Debug, Clone)]
@@ -33,6 +50,7 @@ pub struct HttpRule {
 
 /// What a rule does.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Action {
     /// The message goes on without further rules of its set.
     Allow,
@@ -58,12 +76,120 @@ pub enum Action {
         value: VarValue,
     },
     UnsetVar(VarDesc),
+    /// Closes without a response.
+    Reject,
+    /// `deny` with a delay.
+    Tarpit(Box<Reply>),
+    Auth {
+        realm: Option<Vec<u8>>,
+    },
+    Redirect(Box<Redirect>),
+    /// `replace-header`, and `replace-value` which works on each value of a
+    /// list.
+    ReplaceHeader {
+        name: Vec<u8>,
+        regex: Arc<Regex>,
+        value: Box<LogFormat>,
+        each_value: bool,
+    },
+    ReplaceLine {
+        part: LinePart,
+        regex: Arc<Regex>,
+        value: Box<LogFormat>,
+    },
+    /// `set-path`, `set-pathq`, `set-query` and `set-uri`
+    SetLine {
+        part: LinePart,
+        value: Box<LogFormat>,
+    },
+    SetHeadersBin {
+        headers: Box<Expr>,
+        prefix: Option<Vec<u8>>,
+        /// `set-headers-bin` rather than `add-headers-bin`.
+        replace: bool,
+    },
+    DelHeadersBin {
+        names: Box<Expr>,
+        matching: NameMatch,
+    },
+    EarlyHint {
+        name: Vec<u8>,
+        value: Box<LogFormat>,
+    },
+    SetStatus {
+        status: u16,
+        reason: Option<Vec<u8>>,
+    },
+    NormalizeUri(Normalizer),
+    Pause(Delay),
+    SetTimeout {
+        kind: TimeoutKind,
+        value: Delay,
+    },
+    StrictMode(bool),
+    WaitForBody {
+        /// Milliseconds.
+        time: u32,
+        /// 0 is the whole body.
+        at_least: u32,
+        large_buffer: bool,
+        no_fail: bool,
+    },
+    DisableL7Retry,
+    DoLog {
+        profile: Option<Vec<u8>>,
+        /// Names of `loggers` sections, separated by commas.
+        loggers: Option<Vec<u8>>,
+    },
+    /// `add-acl`, `del-acl`, `del-map` and `set-map`
+    UpdateMap {
+        op: MapOp,
+        file: Vec<u8>,
+        key: Box<LogFormat>,
+        value: Option<Box<LogFormat>>,
+    },
+    Capture {
+        expr: Box<Expr>,
+        slot: CaptureSlot,
+    },
+    SetAddress {
+        part: AddressPart,
+        value: Box<Expr>,
+    },
+    SetMark {
+        /// Of the connection to the server rather than the client.
+        server: bool,
+        value: IntValue,
+    },
+    SetTos {
+        server: bool,
+        value: IntValue,
+    },
+    SilentDrop {
+        /// 0 sends nothing at all.
+        rst_ttl: u8,
+    },
+    SetVarsFromMap {
+        scope: Scope,
+        map: Vec<u8>,
+        value_type: MapValueType,
+    },
 }
 
 impl Action {
     /// Whether no later rule is reached once this one applies.
     fn is_final(&self) -> bool {
-        matches!(self, Action::Allow | Action::Deny(_) | Action::Return(_))
+        match self {
+            Action::Redirect(redirect) => !redirect.ignore_empty,
+            _ => matches!(
+                self,
+                Action::Allow
+                    | Action::Deny(_)
+                    | Action::Return(_)
+                    | Action::Tarpit(_)
+                    | Action::Auth { .. }
+            ),
+        }
     }
 }
 
@@ -74,36 +200,127 @@ pub enum NameMatch {
     Prefix,
     Suffix,
     Substring,
-    Regex(std::sync::Arc<Regex>),
+    Regex(Arc<Regex>),
 }
 
 /// What `set-var` and `set-var-fmt` store.
 #[derive(Debug, Clone)]
 pub enum VarValue {
-    Expression(Box<hap_sample::Expr>),
+    Expression(Box<Expr>),
     Format(Box<LogFormat>),
+}
+
+/// The part of the request line an action writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinePart {
+    Path,
+    PathAndQuery,
+    Query,
+    Uri,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Normalizer {
+    PathMergeSlashes,
+    PathStripDot,
+    PathStripDotDot { full: bool },
+    QuerySortByName,
+    PercentToUppercase { strict: bool },
+    PercentDecodeUnreserved { strict: bool },
+    FragmentStrip,
+    FragmentEncode,
+}
+
+#[derive(Debug, Clone)]
+pub enum Delay {
+    Millis(u32),
+    Expression(Box<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeoutKind {
+    Client,
+    Connect,
+    Queue,
+    Server,
+    Tarpit,
+    Tunnel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapOp {
+    AddAcl,
+    SetMap,
+    DelAcl,
+    DelMap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureSlot {
+    /// A slot the rule declares.
+    New { index: u32, length: u32 },
+    /// One declared elsewhere.
+    Id(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressPart {
+    Source,
+    SourcePort,
+    Destination,
+    DestinationPort,
+}
+
+#[derive(Debug, Clone)]
+pub enum IntValue {
+    Constant(u32),
+    Expression(Box<Expr>),
+}
+
+/// How `set-vars-from-map` reads the values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapValueType {
+    Str,
+    Int,
+    Bool,
 }
 
 /// Which rule set a line adds to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Set {
+pub(crate) enum RuleSet {
     Request,
     Response,
+    AfterResponse,
 }
 
-impl Set {
+impl RuleSet {
     fn keyword(self) -> &'static str {
         match self {
-            Set::Request => "http-request",
-            Set::Response => "http-response",
+            RuleSet::Request => "http-request",
+            RuleSet::Response => "http-response",
+            RuleSet::AfterResponse => "http-after-response",
         }
     }
 
+    fn actions(self) -> Names {
+        match self {
+            RuleSet::Request => names::REQUEST,
+            RuleSet::Response => names::RESPONSE,
+            RuleSet::AfterResponse => names::AFTER_RESPONSE,
+        }
+    }
+
+    /// Whether the rules see responses.
+    fn is_response(self) -> bool {
+        self != RuleSet::Request
+    }
+
     /// The points of processing where rules of a proxy with `caps` run.
-    fn places(self, caps: Caps) -> u32 {
-        let (fe, be) = match self {
-            Set::Request => (val::FE_HRQ_HDR, val::BE_HRQ_HDR),
-            Set::Response => (val::FE_HRS_HDR, val::BE_HRS_HDR),
+    pub(crate) fn places(self, caps: Caps) -> u32 {
+        let (fe, be) = if self.is_response() {
+            (val::FE_HRS_HDR, val::BE_HRS_HDR)
+        } else {
+            (val::FE_HRQ_HDR, val::BE_HRQ_HDR)
         };
         let mut places = 0;
         if caps.contains(Caps::FE) {
@@ -114,198 +331,74 @@ impl Set {
         }
         places
     }
-}
 
-pub(super) fn request(line: &mut Line) -> Outcome {
-    rule(line, Set::Request)
-}
-
-pub(super) fn response(line: &mut Line) -> Outcome {
-    rule(line, Set::Response)
-}
-
-/// The actions of the reference in registration order; those with `true` are
-/// followed by arguments in the same word, shown as `(*)`.
-const REQUEST_ACTIONS: &[(&str, bool)] = &[
-    ("send-spoe-group", false),
-    ("wait-for-handshake", false),
-    ("do-ocsp-request", false),
-    ("set-retries", false),
-    ("set-log-level", false),
-    ("set-nice", false),
-    ("use-service", false),
-    ("sc-add-gpc", true),
-    ("sc-inc-gpc", true),
-    ("sc-inc-gpc0", true),
-    ("sc-inc-gpc1", true),
-    ("sc-set-gpt", true),
-    ("sc-set-gpt0", true),
-    ("do-resolve", true),
-    ("cache-use", false),
-    ("add-acl", true),
-    ("add-header", false),
-    ("add-headers-bin", false),
-    ("allow", false),
-    ("auth", false),
-    ("capture", false),
-    ("del-acl", true),
-    ("del-header", false),
-    ("del-headers-bin", false),
-    ("del-map", true),
-    ("deny", false),
-    ("disable-l7-retry", false),
-    ("do-log", false),
-    ("early-hint", false),
-    ("normalize-uri", false),
-    ("pause", false),
-    ("redirect", false),
-    ("reject", false),
-    ("replace-header", false),
-    ("replace-path", false),
-    ("replace-pathq", false),
-    ("replace-uri", false),
-    ("replace-value", false),
-    ("return", false),
-    ("set-header", false),
-    ("set-headers-bin", false),
-    ("set-map", true),
-    ("set-method", false),
-    ("set-path", false),
-    ("set-pathq", false),
-    ("set-query", false),
-    ("set-uri", false),
-    ("strict-mode", false),
-    ("tarpit", false),
-    ("track-sc", true),
-    ("set-timeout", false),
-    ("wait-for-body", false),
-    ("set-var-fmt", true),
-    ("set-var", true),
-    ("unset-var", true),
-    ("set-vars-from-map", true),
-    ("set-bc-mark", false),
-    ("set-bc-tos", false),
-    ("set-dst", false),
-    ("set-dst-port", false),
-    ("set-fc-mark", false),
-    ("set-fc-tos", false),
-    ("set-mark", false),
-    ("set-src", false),
-    ("set-src-port", false),
-    ("set-tos", false),
-    ("silent-drop", false),
-    ("set-bandwidth-limit", false),
-    ("set-priority-class", false),
-    ("set-priority-offset", false),
-];
-
-const RESPONSE_ACTIONS: &[(&str, bool)] = &[
-    ("send-spoe-group", false),
-    ("set-log-level", false),
-    ("set-nice", false),
-    ("sc-add-gpc", true),
-    ("sc-inc-gpc", true),
-    ("sc-inc-gpc0", true),
-    ("sc-inc-gpc1", true),
-    ("sc-set-gpt", true),
-    ("sc-set-gpt0", true),
-    ("cache-store", false),
-    ("add-acl", true),
-    ("add-header", false),
-    ("add-headers-bin", false),
-    ("allow", false),
-    ("capture", false),
-    ("del-acl", true),
-    ("del-header", false),
-    ("del-headers-bin", false),
-    ("del-map", true),
-    ("deny", false),
-    ("do-log", false),
-    ("pause", false),
-    ("redirect", false),
-    ("replace-header", false),
-    ("replace-value", false),
-    ("return", false),
-    ("set-header", false),
-    ("set-headers-bin", false),
-    ("set-map", true),
-    ("set-status", false),
-    ("strict-mode", false),
-    ("track-sc", true),
-    ("set-timeout", false),
-    ("wait-for-body", false),
-    ("set-var-fmt", true),
-    ("set-var", true),
-    ("unset-var", true),
-    ("set-vars-from-map", true),
-    ("set-fc-mark", false),
-    ("set-fc-tos", false),
-    ("set-mark", false),
-    ("set-tos", false),
-    ("silent-drop", false),
-    ("set-bandwidth-limit", false),
-];
-
-/// The action a word names, if it is one we have (`action_lookup()`).
-fn lookup(set: Set, word: &[u8]) -> Option<actions::Kind> {
-    let table = match set {
-        Set::Request => REQUEST_ACTIONS,
-        Set::Response => RESPONSE_ACTIONS,
-    };
-    let exact = table.iter().find(|(name, _)| name.as_bytes() == word);
-    let found = exact.or_else(|| {
-        table
-            .iter()
-            .filter(|(name, prefix)| *prefix && word.starts_with(name.as_bytes()))
-            .max_by_key(|(name, _)| name.len())
-    });
-    actions::Kind::of(set, found?.0)
-}
-
-/// The message about a word that is no action.
-fn unknown(set: Set, word: &[u8]) -> Vec<u8> {
-    let table = match set {
-        Set::Request => REQUEST_ACTIONS,
-        Set::Response => RESPONSE_ACTIONS,
-    };
-    let names: Vec<String> = table
-        .iter()
-        .map(|(name, prefix)| format!("'{name}{}'", if *prefix { "(*)" } else { "" }))
-        .collect();
-    let mut message = [
-        b"'",
-        set.keyword().as_bytes(),
-        b"' expects ",
-        names.join(", ").as_bytes(),
-        b", but got '",
-        word,
-        b"'",
-    ]
-    .concat();
-    if word.is_empty() {
-        message.extend_from_slice(b" (missing argument)");
+    /// What the arguments of expressions are parsed as.
+    pub(crate) fn arguments(self) -> ArgContext {
+        if self.is_response() {
+            ArgContext::Hrs
+        } else {
+            ArgContext::Hrq
+        }
     }
-    message.push(b'.');
-    // `action_suggest()`, which is more lenient with the prefix actions.
-    let wanted = Fingerprint::new(word);
-    let best = table
-        .iter()
-        .filter(|(name, _)| name.as_bytes() != word)
-        .map(|&(name, prefix)| {
-            let distance = wanted.distance(&Fingerprint::new(name.as_bytes()));
-            (distance, name, prefix)
-        })
-        .min_by_key(|&(distance, ..)| distance);
-    if let Some((distance, name, prefix)) = best
-        && !word.is_empty()
-        && distance <= (2 + usize::from(prefix)) * word.len().min(name.len())
-    {
-        message.extend(format!(" Did you mean '{name}' maybe ?").into_bytes());
+
+    fn rules(self, proxy: &mut Proxy) -> &mut Vec<HttpRule> {
+        match self {
+            RuleSet::Request => &mut proxy.http_request,
+            RuleSet::Response => &mut proxy.http_response,
+            RuleSet::AfterResponse => &mut proxy.http_after_response,
+        }
     }
-    message
 }
 
-fn rule(line: &mut Line, set: Set) -> Outcome {
+fn request(line: &mut Line) -> Outcome {
+    rule(line, RuleSet::Request)
+}
+
+fn response(line: &mut Line) -> Outcome {
+    rule(line, RuleSet::Response)
+}
+
+fn after_response(line: &mut Line) -> Outcome {
+    rule(line, RuleSet::AfterResponse)
+}
+
+/// Says that a rule of `arg1 arg2` runs before one of `earlier`, which was
+/// written first.
+fn placed_after(context: &mut Context, words: &[&[u8]], earlier: &str) {
+    let what = words.join(&b' ');
+    let article = if earlier.starts_with("http-") {
+        "an"
+    } else {
+        "a"
+    };
+    let tail =
+        format!("' rule placed after {article} '{earlier}' rule will still be processed before.");
+    context.warning(&[b" : a '", &what, tail.as_bytes()]);
+}
+
+/// `warnif_misplaced_redirect()`. `words` name the line's keyword.
+pub(crate) fn misplaced_redirect(context: &mut Context, proxy: &Proxy, words: &[&[u8]]) -> bool {
+    let misplaced = !proxy.switching_rules.is_empty();
+    if misplaced {
+        placed_after(context, words, "use_backend");
+    }
+    misplaced
+}
+
+/// `warnif_misplaced_http_req()`
+pub(crate) fn misplaced_http_request(
+    context: &mut Context,
+    proxy: &Proxy,
+    words: &[&[u8]],
+) -> bool {
+    if !proxy.redirects.is_empty() {
+        placed_after(context, words, "redirect");
+        return true;
+    }
+    misplaced_redirect(context, proxy, words)
+}
+
+fn rule(line: &mut Line, set: RuleSet) -> Outcome {
     let keyword = set.keyword();
     if line.proxy.caps.contains(Caps::DEF) && line.proxy.name.is_empty() {
         return Err(alert(&[
@@ -314,11 +407,8 @@ fn rule(line: &mut Line, set: Set) -> Outcome {
             b"' not allowed in anonymous 'defaults' section.",
         ]));
     }
-    let rules = match set {
-        Set::Request => &line.proxy.http_request,
-        Set::Response => &line.proxy.http_response,
-    };
-    if rules
+    if set
+        .rules(line.proxy)
         .last()
         .is_some_and(|r| r.condition.is_none() && r.action.is_final())
     {
@@ -331,34 +421,107 @@ fn rule(line: &mut Line, set: Set) -> Outcome {
         line.context.diag.warning(message);
     }
     let rule = parse(line.context, line.proxy, set, line.statement)?;
-    if set == Set::Request && !line.proxy.switching_rules.is_empty() {
-        line.context.warning(&[
-            b" : a '",
-            line.statement.arg(0),
-            b"' rule placed after a 'use_backend' rule will still be processed before.",
-        ]);
+    if set == RuleSet::Request {
+        misplaced_http_request(line.context, line.proxy, &[line.statement.arg(0)]);
     }
     if let Some(condition) = &rule.condition {
         warn_conflicts(line.context, condition, set.places(line.proxy.caps));
     }
-    match set {
-        Set::Request => line.proxy.http_request.push(rule),
-        Set::Response => line.proxy.http_response.push(rule),
-    }
+    set.rules(line.proxy).push(rule);
     Ok(())
 }
 
-/// `parse_http_req_cond()` and `parse_http_res_cond()`.
+/// `redirect ...`, outside of the rule sets.
+fn redirect_line(line: &mut Line) -> Outcome {
+    if line.proxy.caps.contains(Caps::DEF) {
+        return Err(alert(&[
+            b"'",
+            line.arg(0),
+            b"' not allowed in 'defaults' section.",
+        ]));
+    }
+    let words: Vec<&[u8]> = line.statement.args_from(1).collect();
+    let set = RuleSet::Request;
+    let parsed = redirect::parse(line.context, line.proxy, set, false, &words);
+    let (redirect, condition) = parsed.map_err(|error| {
+        let kind = line.proxy.type_name().as_bytes();
+        Failure::Alert(
+            [
+                b"error detected in ",
+                kind,
+                b" '",
+                &line.proxy.name,
+                b"' while parsing redirect rule : ",
+                &error,
+                b".",
+            ]
+            .concat(),
+        )
+    })?;
+    line.proxy.redirects.push(HttpRule {
+        action: Action::Redirect(Box::new(redirect)),
+        condition,
+        file: line.context.file.to_vec(),
+        line: line.context.line,
+    });
+    misplaced_redirect(line.context, line.proxy, &[line.statement.arg(0)]);
+    if let Some(condition) = line
+        .proxy
+        .redirects
+        .last()
+        .and_then(|r| r.condition.as_ref())
+    {
+        warn_conflicts(line.context, condition, set.places(line.proxy.caps));
+    }
+    line.context.not_served(b"redirect");
+    Ok(())
+}
+
+/// The message about a word that is no action.
+fn unknown(set: RuleSet, word: &[u8]) -> Vec<u8> {
+    let head = format!(
+        "'{}' expects {}, but got '",
+        set.keyword(),
+        names::list(set.actions())
+    );
+    let missing = if word.is_empty() {
+        " (missing argument)"
+    } else {
+        ""
+    };
+    let tail = format!("'{missing}.{}", names::suggestion(set.actions(), &[], word));
+    [head.as_bytes(), word, tail.as_bytes()].concat()
+}
+
+/// Whether the runtime does what the action says.
+fn is_served(set: RuleSet, action: &Action) -> bool {
+    let reply = |reply: &Reply| !matches!(reply.body, Body::ErrorFile(_) | Body::ErrorFiles(_));
+    set != RuleSet::AfterResponse
+        && match action {
+            Action::Deny(r) | Action::Return(r) => reply(r),
+            Action::Allow
+            | Action::SetHeader { .. }
+            | Action::AddHeader { .. }
+            | Action::DelHeader { .. }
+            | Action::SetMethod(_)
+            | Action::SetVar { .. }
+            | Action::UnsetVar(_) => true,
+            _ => false,
+        }
+}
+
+/// `parse_http_req_cond()` and its siblings.
 fn parse(
     context: &mut Context,
     proxy: &mut Proxy,
-    set: Set,
-    statement: &crate::parse::Statement,
+    set: RuleSet,
+    statement: &Statement,
 ) -> Result<HttpRule, Failure> {
     let keyword = set.keyword();
     let mut words: Vec<&[u8]> = statement.args_from(1).collect();
     let action = words.first().copied().unwrap_or_default();
-    let Some(kind) = lookup(set, action) else {
+    let found = names::lookup(set.actions(), action);
+    let Some((name, kind)) = found.and_then(|n| Some((n, actions::keyword(n)?))) else {
         let file = String::from_utf8_lossy(context.file);
         let mut message = format!("parsing [{file}:{}]: ", context.line).into_bytes();
         message.extend(unknown(set, action));
@@ -367,7 +530,7 @@ fn parse(
     };
 
     // Actions that restrict access accept `no-warn` before the condition.
-    let access_control = set == Set::Request && kind == actions::Kind::Deny;
+    let access_control = set == RuleSet::Request && kind.access_control;
     let mut no_warn = false;
     if access_control {
         let condition_at = words
@@ -382,10 +545,30 @@ fn parse(
             no_warn = true;
         }
     }
+    if kind.experimental {
+        if !context.global.experimental_allowed {
+            let text = format!(
+                " : '{name}' action is experimental, must be allowed via a global \
+                 'expose-experimental-directives'"
+            );
+            context.alert(&[text.as_bytes()]);
+            return Err(Failure::Reported);
+        }
+        context.global.experimental_used = true;
+    }
 
-    let mut at = 1;
-    let parsed = actions::parse(context, proxy, set, kind, &words, &mut at);
-    let (action_parsed, warning) = match parsed {
+    let mut args = Args {
+        context: &mut *context,
+        proxy: &mut *proxy,
+        set,
+        words: &words,
+        at: 1,
+        warning: None,
+        condition: None,
+    };
+    let parsed = (kind.parse)(&mut args);
+    let (at, warning, mut built) = (args.at, args.warning.take(), args.condition.take());
+    let action_parsed = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
             let (kind_name, name) = (proxy.type_name(), proxy.name.clone());
@@ -410,7 +593,6 @@ fn parse(
     }
 
     let next = words.get(at).copied().unwrap_or_default();
-    let mut built = None;
     if matches!(next, b"if" | b"unless") {
         let parsed = match condition(context, proxy, &words[at..]) {
             Ok(parsed) => parsed,
@@ -445,6 +627,9 @@ fn parse(
             .concat(),
         );
         return Err(Failure::Reported);
+    }
+    if !is_served(set, &action_parsed) {
+        context.not_served([keyword, " ", name].concat().as_bytes());
     }
     Ok(HttpRule {
         action: action_parsed,
@@ -485,3 +670,6 @@ fn unreliable(context: &mut Context, condition: &Condition, action: &[u8], word:
         context.diag.notice(message);
     }
 }
+
+#[cfg(test)]
+mod tests;

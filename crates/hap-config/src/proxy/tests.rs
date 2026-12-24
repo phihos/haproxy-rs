@@ -9,7 +9,7 @@ use crate::parse::Parser;
 
 /// Reads and checks a configuration; the messages come without labels and
 /// process ids.
-fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
+pub(super) fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
     let (mut diag, _, err) = Diagnostics::captured();
     let facts = Facts::of_this_build(Switches::default());
     let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));
@@ -30,13 +30,13 @@ fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
     (parser, status, messages)
 }
 
-fn accepted(config: &str) -> Proxies {
+pub(super) fn accepted(config: &str) -> Proxies {
     let (parser, status, messages) = load(config);
     assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
     parser.proxies
 }
 
-fn messages(config: &str) -> Vec<String> {
+pub(super) fn messages(config: &str) -> Vec<String> {
     load(config).2
 }
 

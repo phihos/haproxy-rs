@@ -4,16 +4,20 @@
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
 
 use hap_core::fingerprint::best_match;
 use hap_core::number::atol;
+use hap_http::error_file::{Limits, ReadError};
+use hap_http::message::Message;
 use hap_http::status::ERROR_CODES;
-use hap_sample::logformat::{LogFormat, options};
+use hap_sample::logformat::{self, LogFormat, options};
 
-use super::Set;
-use super::actions::format;
+use super::actions::{Args, Parsed};
+use super::{Action, RuleSet};
 use crate::parse::Context;
 use crate::proxy::Proxy;
+use crate::proxy::sample::with_env;
 
 /// A response the proxy makes itself.
 #[derive(Debug, Clone)]
@@ -25,10 +29,15 @@ pub struct Reply {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Body {
     Empty,
     /// The default error message of the status.
     ErrorMessage,
+    /// `errorfile`
+    ErrorFile(Arc<Message>),
+    /// `errorfiles`: the `http-errors` section of that name.
+    ErrorFiles(Vec<u8>),
     /// `string` and `file`
     Raw(Vec<u8>),
     /// `lf-string` and `lf-file`
@@ -48,40 +57,45 @@ const KEYWORDS: &[&str] = &[
     "hdr",
 ];
 
+/// `return ...`
+pub(super) fn respond(a: &mut Args) -> Parsed {
+    let words = a.words;
+    parse(a.context, a.proxy, a.set, words, &mut a.at, 200).map(Action::Return)
+}
+
 /// `deny [deny_status <code> | status <code>] [...]`
-pub(super) fn deny(
-    context: &mut Context,
-    proxy: &mut Proxy,
-    set: Set,
-    words: &[&[u8]],
-    at: &mut usize,
-) -> Result<Box<Reply>, Vec<u8>> {
-    let status = if set == Set::Request { 403 } else { 502 };
-    let word = |i: usize| words.get(i).copied().unwrap_or_default();
-    let ends = |w: &[u8]| w.is_empty() || w == b"if" || w == b"unless";
-    let synthetic = |context: &mut Context, proxy: &mut Proxy, words: &[&[u8]]| {
-        parse(context, proxy, set, words, &mut 0, status)
-    };
-    if ends(word(*at)) {
-        return synthetic(context, proxy, &[b"default-errorfiles"]);
+pub(super) fn deny(a: &mut Args) -> Parsed {
+    let status = if a.set == RuleSet::Request { 403 } else { 502 };
+    refusal(a, status).map(Action::Deny)
+}
+
+/// `tarpit ...`, with the arguments of `deny`.
+pub(super) fn tarpit(a: &mut Args) -> Parsed {
+    refusal(a, 500).map(Action::Tarpit)
+}
+
+fn refusal(a: &mut Args, status: u16) -> Result<Box<Reply>, Vec<u8>> {
+    let synthetic =
+        |a: &mut Args, words: &[&[u8]]| parse(a.context, a.proxy, a.set, words, &mut 0, status);
+    if a.ends(0) {
+        return synthetic(a, &[b"default-errorfiles"]);
     }
-    if word(*at) == b"deny_status" {
-        if ends(word(*at + 2)) {
-            let code = word(*at + 1);
-            *at += 2;
-            return synthetic(context, proxy, &[b"status", code, b"default-errorfiles"]);
+    let mut renamed = a.words.to_vec();
+    if a.peek(0) == b"deny_status" {
+        if a.ends(2) {
+            let code = a.peek(1);
+            a.at += 2;
+            return synthetic(a, &[b"status", code, b"default-errorfiles"]);
         }
-        let mut renamed = words.to_vec();
-        renamed[*at] = b"status";
-        return parse(context, proxy, set, &renamed, at, status);
+        renamed[a.at] = b"status";
     }
-    parse(context, proxy, set, words, at, status)
+    parse(a.context, a.proxy, a.set, &renamed, &mut a.at, status)
 }
 
 pub(super) fn parse(
     context: &mut Context,
     proxy: &mut Proxy,
-    set: Set,
+    set: RuleSet,
     words: &[&[u8]],
     at: &mut usize,
     default_status: u16,
@@ -108,8 +122,7 @@ pub(super) fn parse(
     while !matches!(word(i), b"" | b"if" | b"unless") {
         let keyword = word(i);
         let known = KEYWORDS.iter().any(|k| k.as_bytes() == keyword);
-        // `errorfile` and `errorfiles` need the error message store.
-        if !known || matches!(keyword, b"errorfile" | b"errorfiles") {
+        if !known {
             let others = KEYWORDS.iter().map(|k| k.as_bytes());
             let mut message = [b"unknown keyword '", keyword, b"' in '", word(0), b"'."].concat();
             if let Some(best) = best_match(keyword, others.filter(|&k| k != keyword)) {
@@ -120,7 +133,13 @@ pub(super) fn parse(
         }
         let payload = matches!(
             keyword,
-            b"default-errorfiles" | b"file" | b"string" | b"lf-file" | b"lf-string"
+            b"errorfiles"
+                | b"default-errorfiles"
+                | b"errorfile"
+                | b"file"
+                | b"string"
+                | b"lf-file"
+                | b"lf-string"
         );
         if payload {
             if !matches!(reply.body, Body::Empty) || is_format {
@@ -150,6 +169,15 @@ pub(super) fn parse(
                 i += 1;
             }
             b"default-errorfiles" => reply.body = Body::ErrorMessage,
+            b"errorfiles" => {
+                reply.body = Body::ErrorFiles(needs(i, "<name> as argument")?.to_vec());
+                i += 1;
+            }
+            b"errorfile" => {
+                let path = needs(i, "<fmt> as argument")?;
+                reply.body = Body::ErrorFile(error_file(context, path)?);
+                i += 1;
+            }
             b"file" | b"lf-file" => {
                 let path = needs(i, "<file> as argument")?;
                 let mut content = read(context, path)?;
@@ -193,7 +221,7 @@ pub(super) fn parse(
                         b"' always ignored by the http reply.",
                     ]);
                 } else {
-                    let value = format(context, proxy, set, value, options::HTTP)?;
+                    let value = log_format(context, proxy, set, value, options::HTTP)?;
                     reply.headers.push((name.to_vec(), *value));
                 }
                 i += 2;
@@ -202,6 +230,21 @@ pub(super) fn parse(
     }
     *at = i;
     finish(context, proxy, set, reply, chosen, source)
+}
+
+fn log_format(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    set: RuleSet,
+    text: &[u8],
+    forced: u32,
+) -> Result<Box<LogFormat>, Vec<u8>> {
+    let places = set.places(proxy.caps);
+    with_env(context, proxy, set.arguments(), |env| {
+        logformat::compile(text, env, forced, places)
+    })
+    .map(Box::new)
+    .map_err(String::into_bytes)
 }
 
 fn read(context: &mut Context, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
@@ -221,11 +264,40 @@ fn read(context: &mut Context, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
     Ok(content)
 }
 
+/// `http_load_errorfile()`
+fn error_file(context: &mut Context, path: &[u8]) -> Result<Arc<Message>, Vec<u8>> {
+    let tune = &context.global.tune;
+    let limits = Limits {
+        buffer_size: tune.bufsize as usize,
+        max_rewrite: usize::try_from(tune.max_rewrite).unwrap_or_default(),
+        max_headers: usize::from(tune.max_http_headers),
+    };
+    let system = context.system;
+    // Said when the file is first read, even if it then does not parse, which
+    // the store's own warning cannot do.
+    let mut truncated = false;
+    let loaded = context.proxies.messages.file(path, limits, || {
+        let content = system.read_file(OsStr::from_bytes(path).as_ref());
+        let content = content.map_err(|error| match error.kind() {
+            io::ErrorKind::IsADirectory => ReadError::Read,
+            _ => ReadError::Open,
+        })?;
+        truncated = content.len() > limits.buffer_size;
+        Ok(content)
+    });
+    if truncated {
+        let size = format!("' larger than {} bytes. Truncating.", limits.buffer_size);
+        let message = [b"custom error message file '", path, size.as_bytes()];
+        context.diag.warning(message.concat());
+    }
+    Ok(loaded?.message)
+}
+
 /// What can only be told once all words are read.
 fn finish(
     context: &mut Context,
     proxy: &mut Proxy,
-    set: Set,
+    set: RuleSet,
     mut reply: Reply,
     chosen: &[u8],
     source: Option<Vec<u8>>,
@@ -249,7 +321,7 @@ fn finish(
         if reply.content_type.is_none() {
             return Err(b"a content type must be defined with a log-format payload".to_vec());
         }
-        reply.body = Body::Format(format(context, proxy, set, &text, 0)?);
+        reply.body = Body::Format(log_format(context, proxy, set, &text, 0)?);
         return Ok(Box::new(reply));
     }
     match &reply.body {
@@ -258,8 +330,9 @@ fn finish(
             &mut reply,
             "because neither errorfile nor payload defined.",
         ),
-        Body::ErrorMessage => {
-            if !ERROR_CODES.contains(&status) {
+        Body::ErrorMessage | Body::ErrorFiles(_) | Body::ErrorFile(_) => {
+            // A file brings its own status.
+            if !matches!(reply.body, Body::ErrorFile(_)) && !ERROR_CODES.contains(&status) {
                 let message = format!("status code '{status}' not handled by default with '");
                 return Err([message.as_bytes(), chosen, b"' argument."].concat());
             }

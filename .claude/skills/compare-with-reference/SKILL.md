@@ -57,6 +57,19 @@ something not written yet and shows what is left, one case per cause.
 Registering every section name for suggestions looks right and is not: with only part of a section's keywords known,
 a name wins where the reference, comparing all of them, suggests nothing, and cases that passed break.
 
+## Rule actions
+
+- The actions a rule set accepts, in registration order: give it a bogus one (`http-after-response bogus`,
+  `tcp-request session bogus`) and read the alert.
+- Which proxies a rule's message comes from matters: parse errors name the section, checks after parsing say
+  `Proxy 'x': ...` and only run when the whole file parsed, so put them in a case file of their own.
+- `fuzz_config.py` with whole `lines` built from every action name and a pool of their argument words finds the
+  rest in seconds (`-c` on 2500 files takes 25 s). Regex messages differ by design, and a fetch that hap-sample
+  lacks shows as `unknown fetch method`: leave both out of the pool.
+- C remembers a map file whose load failed: a second line naming it succeeds there.
+- In strict case names, `_` joins keyword and action: the group `kw:listen.http-after-response.` is the keyword
+  alone, `kw:listen.http-after-response_capture.` an action.
+
 ## "did you mean" ties
 
 The first registered keyword wins, so a keyword table is in C's registration order: the link order of the objects,

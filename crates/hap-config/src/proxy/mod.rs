@@ -17,6 +17,7 @@ mod tests;
 use std::sync::Arc;
 
 use bitflags::bitflags;
+use hap_http::error_file::ErrorMessages;
 use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::BadRegex;
 use hap_sample::logformat::LogFormat;
@@ -181,6 +182,12 @@ pub struct Proxy {
     pub acls: AclSet,
     pub http_request: Vec<HttpRule>,
     pub http_response: Vec<HttpRule>,
+    pub http_after_response: Vec<HttpRule>,
+    /// The `redirect` lines, which run after the request rules.
+    pub redirects: Vec<HttpRule>,
+    /// How many capture slots requests and responses have.
+    pub request_captures: u32,
+    pub response_captures: u32,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
     /// Regular expressions that did not compile; reported at the end.
@@ -215,6 +222,10 @@ impl Proxy {
             acls: AclSet::default(),
             http_request: Vec::new(),
             http_response: Vec::new(),
+            http_after_response: Vec::new(),
+            redirects: Vec::new(),
+            request_captures: 0,
+            response_captures: 0,
             rules_from: None,
             bad_regexes: Vec::new(),
             http_upgrade: false,
@@ -235,6 +246,8 @@ impl Proxy {
             (t.tarpit, t.http_request, t.http_keep_alive) =
                 (d.tarpit, d.http_request, d.http_keep_alive);
             self.default_backend.clone_from(&from.default_backend);
+            self.request_captures = from.request_captures;
+            self.response_captures = from.response_captures;
         }
         if self.caps.contains(Caps::BE) {
             self.balance = from.balance;
@@ -251,7 +264,9 @@ impl Proxy {
     }
 
     fn has_rules(&self) -> bool {
-        !self.http_request.is_empty() || !self.http_response.is_empty()
+        !self.http_request.is_empty()
+            || !self.http_response.is_empty()
+            || !self.http_after_response.is_empty()
     }
 }
 
@@ -293,6 +308,8 @@ pub struct Proxies {
     last_defaults: Option<usize>,
     current: Option<Current>,
     pub sample: SampleState,
+    /// The error messages `errorfile` arguments loaded.
+    pub messages: ErrorMessages,
 }
 
 impl Proxies {

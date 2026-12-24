@@ -280,6 +280,14 @@ fn find_defaults(context: &Context, name: &[u8]) -> Option<usize> {
 fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), String> {
     let entry = &mut context.proxies.defaults[at];
     let from = &entry.proxy;
+    let captures = from.request_captures > 0 || from.response_captures > 0;
+    if proxy.caps.contains(Caps::BE) && captures {
+        return Err(format!(
+            "backend or defaults sections cannot inherit from a defaults section defining \
+             captures (defaults section at {})",
+            place(&from.file, from.line)
+        ));
+    }
     if !from.has_rules() {
         return Ok(());
     }

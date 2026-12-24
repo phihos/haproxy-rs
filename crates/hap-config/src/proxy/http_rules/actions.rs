@@ -1,256 +1,149 @@
-//! The arguments of the actions.
+//! Which parser an action has, and what parsers work with. Nothing here
+//! depends on which rule sets there are: parsers ask the set for the places
+//! and the argument context, so that other rule sets can register them.
+//! C: the `action_kw_list` tables of http_act.c, tcp_act.c and vars.c
 
-use hap_http::chars::is_token;
-use hap_sample::expr::{ArgContext, Expr};
+use hap_sample::acl::Condition;
+use hap_sample::expr::Expr;
 use hap_sample::logformat::{self, LogFormat, options};
 use hap_sample::place::source_names;
-use hap_sample::regex::Regex;
-use hap_sample::vars::{self, VarDesc};
 
-use super::reply;
-use super::{Action, NameMatch, Set, VarValue};
+use super::{Action, RuleSet, headers, misc, redirect, reply, state};
 use crate::parse::Context;
 use crate::proxy::Proxy;
 use crate::proxy::sample::with_env;
 
-/// The actions that are implemented.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Allow,
-    Deny,
-    Return,
-    SetHeader,
-    AddHeader,
-    DelHeader,
-    SetMethod,
-    SetVar,
-    SetVarFmt,
-    UnsetVar,
+/// The words of a rule from the action on, and where its parser stands.
+pub(crate) struct Args<'p, 'c, 'w> {
+    pub context: &'p mut Context<'c>,
+    pub proxy: &'p mut Proxy,
+    pub set: RuleSet,
+    pub words: &'p [&'w [u8]],
+    /// The next word to take.
+    pub at: usize,
+    /// Something to say about a rule that is accepted.
+    pub warning: Option<Vec<u8>>,
+    /// The condition, for the parsers which read it themselves.
+    pub condition: Option<Condition>,
 }
 
-impl Kind {
-    pub(super) fn of(set: Set, name: &str) -> Option<Kind> {
-        Some(match name {
-            "allow" => Kind::Allow,
-            "deny" => Kind::Deny,
-            "return" => Kind::Return,
-            "set-header" => Kind::SetHeader,
-            "add-header" => Kind::AddHeader,
-            "del-header" => Kind::DelHeader,
-            "set-method" if set == Set::Request => Kind::SetMethod,
-            "set-var" => Kind::SetVar,
-            "set-var-fmt" => Kind::SetVarFmt,
-            "unset-var" => Kind::UnsetVar,
-            _ => return None,
+pub(crate) type Parsed = Result<Action, Vec<u8>>;
+
+/// The parser of one action.
+pub(crate) struct ActionKeyword {
+    pub parse: fn(&mut Args) -> Parsed,
+    /// Accepts `no-warn` and is warned about after unreliable conditions.
+    pub access_control: bool,
+    /// Needs `expose-experimental-directives`.
+    pub experimental: bool,
+}
+
+/// The parser of the registered action `name`, if there is one.
+pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
+    let parse: fn(&mut Args) -> Parsed = match name {
+        "add-acl" | "del-acl" | "del-map" | "set-map" => state::update_map,
+        "add-header" | "early-hint" | "set-header" => headers::set_header,
+        "add-headers-bin" | "set-headers-bin" => headers::set_headers_bin,
+        "allow" => |_| Ok(Action::Allow),
+        "auth" => misc::auth,
+        "capture" => state::capture,
+        "del-header" => headers::del_header,
+        "del-headers-bin" => headers::del_headers_bin,
+        "deny" => reply::deny,
+        "disable-l7-retry" => |_| Ok(Action::DisableL7Retry),
+        "do-log" => misc::do_log,
+        "normalize-uri" => misc::normalize_uri,
+        "pause" => misc::pause,
+        "redirect" => redirect::action,
+        "reject" => |_| Ok(Action::Reject),
+        "replace-header" | "replace-value" => headers::replace_header,
+        "replace-path" | "replace-pathq" | "replace-uri" => headers::replace_line,
+        "return" => reply::respond,
+        "set-bc-mark" | "set-fc-mark" | "set-mark" => misc::set_mark,
+        "set-bc-tos" | "set-fc-tos" | "set-tos" => misc::set_tos,
+        "set-dst" | "set-dst-port" | "set-src" | "set-src-port" => misc::set_address,
+        "set-method" | "set-path" | "set-pathq" | "set-query" | "set-uri" => headers::set_line,
+        "set-status" => misc::set_status,
+        "set-timeout" => misc::set_timeout,
+        "set-var" | "set-var-fmt" | "unset-var" => state::variable,
+        "set-vars-from-map" => state::variables_from_map,
+        "silent-drop" => misc::silent_drop,
+        "strict-mode" => misc::strict_mode,
+        "tarpit" => reply::tarpit,
+        "wait-for-body" => misc::wait_for_body,
+        _ => return None,
+    };
+    Some(ActionKeyword {
+        parse,
+        access_control: matches!(name, "auth" | "deny" | "reject" | "tarpit" | "silent-drop"),
+        experimental: name == "normalize-uri",
+    })
+}
+
+impl<'w> Args<'_, '_, 'w> {
+    /// Word `i`, empty past the last one.
+    pub fn word(&self, i: usize) -> &'w [u8] {
+        self.words.get(i).copied().unwrap_or_default()
+    }
+
+    /// The word `ahead` of the next one.
+    pub fn peek(&self, ahead: usize) -> &'w [u8] {
+        self.word(self.at + ahead)
+    }
+
+    /// The word which named the action.
+    pub fn action(&self) -> &'w [u8] {
+        self.word(0)
+    }
+
+    /// Whether the rule ends here: nothing but a condition follows.
+    pub fn ends(&self, ahead: usize) -> bool {
+        matches!(self.peek(ahead), b"" | b"if" | b"unless")
+    }
+
+    /// Compiles a log-format word of the rule.
+    pub fn format(&mut self, text: &[u8], forced: u32) -> Result<Box<LogFormat>, Vec<u8>> {
+        let places = self.set.places(self.proxy.caps);
+        let arguments = self.set.arguments();
+        with_env(self.context, self.proxy, arguments, |env| {
+            logformat::compile(text, env, forced, places)
         })
+        .map(Box::new)
+        .map_err(String::into_bytes)
     }
-}
 
-/// An action and what there is to warn about, or why it was refused.
-type Parsed = Result<(Action, Option<Vec<u8>>), Vec<u8>>;
-
-fn word<'a>(words: &[&'a [u8]], at: usize) -> &'a [u8] {
-    words.get(at).copied().unwrap_or_default()
-}
-
-/// What rule arguments are parsed as.
-pub(super) fn arguments(set: Set) -> ArgContext {
-    match set {
-        Set::Request => ArgContext::Hrq,
-        Set::Response => ArgContext::Hrs,
+    /// A log-format word in the HTTP encoding.
+    pub fn http_format(&mut self, text: &[u8]) -> Result<Box<LogFormat>, Vec<u8>> {
+        self.format(text, options::HTTP)
     }
-}
 
-/// Compiles a log-format word of a rule.
-pub(super) fn format(
-    context: &mut Context,
-    proxy: &mut Proxy,
-    set: Set,
-    text: &[u8],
-    forced: u32,
-) -> Result<Box<LogFormat>, Vec<u8>> {
-    let places = set.places(proxy.caps);
-    with_env(context, proxy, arguments(set), |env| {
-        logformat::compile(text, env, forced, places)
-    })
-    .map(Box::new)
-    .map_err(String::into_bytes)
-}
-
-/// Parses the words from `*at` on, which is left after the last one taken.
-pub(super) fn parse(
-    context: &mut Context,
-    proxy: &mut Proxy,
-    set: Set,
-    kind: Kind,
-    words: &[&[u8]],
-    at: &mut usize,
-) -> Parsed {
-    let action = word(words, 0);
-    match kind {
-        Kind::Allow => Ok((Action::Allow, None)),
-        Kind::Deny => {
-            reply::deny(context, proxy, set, words, at).map(|reply| (Action::Deny(reply), None))
-        }
-        Kind::Return => reply::parse(context, proxy, set, words, at, 200)
-            .map(|reply| (Action::Return(reply), None)),
-        Kind::SetHeader | Kind::AddHeader => {
-            let (name, value) = (word(words, *at), word(words, *at + 1));
-            if name.is_empty() || value.is_empty() {
-                return Err(b"expects exactly 2 arguments".to_vec());
-            }
-            let value = format(context, proxy, set, value, options::HTTP)?;
-            // Only said: some such names work all the same.
-            let bad = name
-                .iter()
-                .enumerate()
-                .find(|&(i, &c)| !is_token(c) && !(i == 0 && c == b':'));
-            let warning = bad.map(|(_, &c)| {
-                [
-                    b"header name '",
-                    name,
-                    b"' contains forbidden character '",
-                    &[c],
-                    b"'",
-                ]
-                .concat()
-            });
-            *at += 2;
-            let name = name.to_vec();
-            let action = if kind == Kind::SetHeader {
-                Action::SetHeader { name, value }
-            } else {
-                Action::AddHeader { name, value }
-            };
-            Ok((action, warning))
-        }
-        Kind::DelHeader => del_header(words, at).map(|action| (action, None)),
-        Kind::SetMethod => {
-            let (text, next) = (word(words, *at), word(words, *at + 1));
-            if text.is_empty() || !(next.is_empty() || next == b"if" || next == b"unless") {
-                return Err(b"expects exactly 1 argument <format>".to_vec());
-            }
-            let value = format(context, proxy, set, text, options::HTTP)?;
-            *at += 1;
-            Ok((Action::SetMethod(value), None))
-        }
-        Kind::SetVar | Kind::SetVarFmt | Kind::UnsetVar => {
-            variable(context, proxy, set, kind, action, words, at).map(|action| (action, None))
-        }
+    /// Parses the sample expression that starts at the next word.
+    pub fn expression(&mut self) -> Result<Box<Expr>, Vec<u8>> {
+        let arguments = self.set.arguments();
+        let (words, mut at) = (self.words, self.at);
+        let parsed = with_env(self.context, self.proxy, arguments, |env| {
+            Expr::parse(words, &mut at, env)
+        });
+        self.at = at;
+        parsed.map(Box::new).map_err(String::into_bytes)
     }
-}
 
-fn del_header(words: &[&[u8]], at: &mut usize) -> Result<Action, Vec<u8>> {
-    let name = word(words, *at);
-    if name.is_empty() {
-        return Err(b"expects at least 1 argument".to_vec());
-    }
-    let mut matching = NameMatch::Exact;
-    if word(words, *at + 1) == b"-m" {
-        *at += 2;
-        let method = word(words, *at);
-        matching = match method {
-            b"" => return Err(b"-m flag expects exactly 1 argument".to_vec()),
-            b"str" => NameMatch::Exact,
-            b"beg" => NameMatch::Prefix,
-            b"end" => NameMatch::Suffix,
-            b"sub" => NameMatch::Substring,
-            b"reg" => {
-                let regex = Regex::new(name, false).map_err(|error| {
-                    [
-                        b"regex '",
-                        name,
-                        b"' is invalid (error=",
-                        error.as_bytes(),
-                        b")",
-                    ]
-                    .concat()
-                })?;
-                NameMatch::Regex(std::sync::Arc::new(regex))
-            }
-            _ => {
-                return Err([b"-m with unsupported matching method '", method, b"'"].concat());
-            }
-        };
-    }
-    *at += 1;
-    Ok(Action::DelHeader {
-        name: name.to_vec(),
-        matching,
-    })
-}
-
-/// `set-var(<name>[,<condition> ...]) <expression>` and its relatives.
-fn variable(
-    context: &mut Context,
-    proxy: &mut Proxy,
-    set: Set,
-    kind: Kind,
-    action: &[u8],
-    words: &[&[u8]],
-    at: &mut usize,
-) -> Result<Action, Vec<u8>> {
-    const EXPECTS: &[u8] =
-        b"'. Expects 'set-var(<var-name>)', 'set-var-fmt(<var-name>)' or 'unset-var(<var-name>)'";
-    let skip = match kind {
-        Kind::SetVarFmt => "set-var-fmt".len(),
-        Kind::SetVar => "set-var".len(),
-        _ => "unset-var".len(),
-    };
-    let Some(rest) = action.get(skip..).and_then(|r| r.strip_prefix(b"(")) else {
-        return Err([b"invalid or incomplete action '", action, EXPECTS].concat());
-    };
-    let Some(inside) = rest.strip_suffix(b")") else {
-        return Err([b"incomplete argument after action '", action, EXPECTS].concat());
-    };
-    let mut parts = inside.split(|&c| c == b',');
-    let name = parts.next().unwrap_or_default();
-    let mut conditions = 0;
-    for (i, condition) in parts.enumerate() {
-        // An empty word ends the list.
-        if condition.is_empty() {
-            break;
-        }
-        if i == 0 && kind == Kind::UnsetVar {
-            return Err(
-                b"unset-var does not expect parameters after the variable name. Only \
-                        \"set-var\" and \"set-var-fmt\" manage conditions"
-                    .to_vec(),
+    /// An expression which must be available at one of `places`. The message
+    /// calls it `name`, by default its last word.
+    pub fn expression_at(
+        &mut self,
+        places: u32,
+        name: Option<&[u8]>,
+    ) -> Result<Box<Expr>, Vec<u8>> {
+        let expr = self.expression()?;
+        if expr.fetch.places() & places == 0 {
+            let name = name.unwrap_or_else(|| self.word(self.at.saturating_sub(1)));
+            let tail = format!(
+                "' extracts information from '{}', none of which is available here",
+                source_names(expr.fetch.use_bits)
             );
+            return Err([b"fetch method '", name, tail.as_bytes()].concat());
         }
-        conditions |= vars::cond::parse(condition).map_err(String::into_bytes)?;
+        Ok(expr)
     }
-    let var = VarDesc::parse(name)
-        // C leaves no message for some names and prints the null pointer.
-        .map_err(|error| error.map_or_else(|| b"(null)".to_vec(), String::into_bytes))?;
-    if var.scope == vars::Scope::Proc {
-        context.proxies.sample.proc_vars.push(var.clone());
-    }
-    let value = match kind {
-        Kind::UnsetVar => return Ok(Action::UnsetVar(var)),
-        Kind::SetVarFmt => {
-            let value = format(context, proxy, set, word(words, *at), 0)?;
-            *at += 1;
-            VarValue::Format(value)
-        }
-        _ => {
-            let expr = with_env(context, proxy, arguments(set), |env| {
-                Expr::parse(words, at, env)
-            })
-            .map_err(String::into_bytes)?;
-            if expr.fetch.places() & set.places(proxy.caps) == 0 {
-                let message = format!(
-                    "' extracts information from '{}', none of which is available here",
-                    source_names(expr.fetch.use_bits)
-                );
-                return Err([b"fetch method '", action, message.as_bytes()].concat());
-            }
-            VarValue::Expression(Box::new(expr))
-        }
-    };
-    Ok(Action::SetVar {
-        var,
-        conditions,
-        value,
-    })
 }
