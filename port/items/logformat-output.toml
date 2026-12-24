@@ -1,0 +1,13 @@
+title = "Log-format rendering"
+status = "ready"
+priority = 9
+depends_on = ["sample-engine"]
+touches = ["crates/hap-sample/src/logformat", "crates/hap-sample/tests/"]
+subsystems = []
+upstream = ["src/log.c: sess_build_logline_orig(), lf_text_len(), lf_encode_*, lf_int, _lf_cbor_*", "src/cbor.c"]
+vtc = []
+details = """
+Turn a compiled LogFormat into bytes: text and separators, +Q +X +E +M +bin +utf8, typecasts, JSON and CBOR encoding with names, `-` for empty values, the length
+limit, and every alias through a trait the stream implements. http-request return, set-header and set-var-fmt need this as much as logs do.
+Proof: values recorded from the reference with `log-format` to stdout and with `http-request return hdr`, random formats included.
+"""

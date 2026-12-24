@@ -1,0 +1,19 @@
+title = "Remaining HTTP and core fetches and converters"
+status = "ready"
+priority = 8
+depends_on = ["sample-engine"]
+touches = ["crates/hap-sample/"]
+subsystems = []
+upstream = ["src/http_fetch.c", "src/http_conv.c", "src/sample.c", "src/vars.c: smp_fetch_dump_all_vars()", "src/payload.c", "src/acl.c: the cook families and default ACLs", "src/arg.c: proxy, server, table, userlist and id arguments, smp_resolve_args()"]
+vtc = []
+details = """
+What sample-engine left out:
+- Fetches: cookies in all forms, capture.*, req/res.body*, req/res.hdrs*, http_auth, http_auth_group, server_status, txn.status, unique-id, *.hdng.*, act_conn, uuid,
+  cpu_*, lat_ns_*, bytes_*, the timers, worker_id, master_id, dump_all_vars, h2_enabled and quic_enabled; the payload fetches and wait_end, which the
+  default ACLs RDP_COOKIE, REQ_CONTENT and WAIT_END need.
+- Converters: when, debug, capture-req, capture-res, hdng_rej_name, sha2, digest, hmac, crypto as far as RustCrypto has it, fix_*, mqtt_*, protobuf, ungrpc.
+  jwt_* and jwe belong to the jose subsystem. Those that C registers only with OpenSSL stay out until the OPENSSL feature is on.
+- Argument types proxy, server, table, userlist, id and protobuf field, with late resolution through a trait and C's messages.
+Split protobuf, ungrpc, fix and mqtt off as an item of its own if this grows beyond 3000 lines.
+Proof: record-reference-samples with new cases for each keyword; the recorder needs a server behind the proxy for response fetches.
+"""
