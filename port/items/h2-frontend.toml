@@ -1,5 +1,5 @@
 title = "HTTP/2 connections from clients"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["h1-connections", "hpack-h2-frames", "config-bind-options", "config-mux-tuning"]
 touches = ["crates/hap-proxy/src/h2/"]
