@@ -181,7 +181,7 @@ All muxes convert to and from one version-independent form; everything above the
   `408 Request Time-out`, `407 Unauthorized`. Copy them verbatim.
 
 ## 5. HTTP/1 rules most likely to break parity
-* Request line and header parser decides 400 vs 501 (501 when the parser flags an unimplemented feature, mux_h1.c:4283); HAProxy never emits 505; position is kept for `show errors`.
+* Request line and header parser decides the 400 cases. mux_h1.c:4279 can send 501, but nothing sets `H1S_F_NOT_IMPL_ERROR`, so it never happens; HAProxy never emits 505; position is kept for `show errors`.
 * Conflicting or repeated Content-Length, `Transfer-Encoding` combined with Content-Length, unknown codings, CR/LF/NUL in
   values, empty names: each has a specific outcome in h1.c. TE+CL on requests forces the connection to close.
 * Host vs authority: absolute URI and CONNECT must match Host, otherwise 400 (h1.c:116, 167).

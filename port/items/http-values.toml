@@ -1,0 +1,19 @@
+title = "Rest of the HTTP value helpers: cookies, URL parameters, stored messages"
+status = "ready"
+priority = 7
+depends_on = ["http1-parser"]
+touches = ["crates/hap-http/"]
+subsystems = []
+upstream = [
+  "src/http.c: http_find_cookie_value_end(), http_extract_cookie_value(), http_find_next_url_param(), http_parse_header(), http_parse_stline(), http_parse_status_val(), language range matching",
+  "src/http_htx.c: http_replace_req_uri/path/query(), http_replace_res_status/reason(), http_append/prepend_header_value(), prefix, suffix, substring and regex header search, http_update_host(), http_str_to_htx(), http_check_http_reply()",
+]
+vtc = []
+details = """
+What http1-parser left out of hap-http and samples, http-request rules and error files need.
+- Message operations: set-uri also clears NORMALIZED_URI and updates Host, as http_replace_req_uri() does; the present set_request_uri() only replaces
+  the target. Failure (no room) is a value the rules turn into a rewrite error.
+- http_str_to_htx() with its error texts, for errorfile, http-errors and return rules; warnings about bodies larger than bufsize - maxrewrite.
+- The existing find, add, replace and remove operations were never run against C: include them in the comparison.
+Proof: compare-with-c-internals harness over http_htx.c with random header lists and edit sequences, size accounting included; recorded cases as test data.
+"""
