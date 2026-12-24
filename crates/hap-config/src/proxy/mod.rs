@@ -1,0 +1,338 @@
+//! Proxies: the `defaults`, `frontend`, `backend` and `listen` sections, as
+//! typed configuration.
+
+mod bind;
+pub mod http_rules;
+mod keywords;
+mod sample;
+mod section;
+pub mod server;
+mod settings;
+mod switching;
+mod validate;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use bitflags::bitflags;
+use hap_sample::acl::{AclSet, Condition};
+use hap_sample::expr::BadRegex;
+use hap_sample::logformat::LogFormat;
+
+pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
+pub use http_rules::HttpRule;
+pub use sample::SampleState;
+pub use server::{Server, ServerSettings};
+pub(crate) use validate::check as check_validity;
+
+use crate::parse::{Context, Section};
+
+pub const LISTEN: Section = section("listen");
+pub const FRONTEND: Section = section("frontend");
+pub const BACKEND: Section = section("backend");
+pub const DEFAULTS: Section = section("defaults");
+
+const fn section(name: &'static str) -> Section {
+    Section {
+        name,
+        parse: section::parse,
+        post: Some(close),
+    }
+}
+
+/// Puts the section being read away once it is over.
+fn close(context: &mut Context) -> crate::diag::ErrorCode {
+    context.proxies.close();
+    crate::diag::ErrorCode::empty()
+}
+
+/// The configuration keywords of proxy sections that are implemented.
+pub fn keyword_names() -> impl Iterator<Item = &'static str> {
+    keywords::implemented()
+}
+
+bitflags! {
+    /// What a section can do (`PR_CAP_*`). `listen` has both halves.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Caps: u8 {
+        const FE = 1;
+        const BE = 2;
+        const DEF = 4;
+    }
+}
+
+impl Caps {
+    pub const LISTEN: Caps = Caps::FE.union(Caps::BE);
+
+    /// How messages call a section of these capabilities (`proxy_cap_str()`).
+    pub fn type_name(self) -> &'static str {
+        if self.contains(Caps::DEF) {
+            "defaults"
+        } else if self.contains(Caps::LISTEN) {
+            "proxy"
+        } else if self.contains(Caps::FE) {
+            "frontend"
+        } else {
+            "backend"
+        }
+    }
+}
+
+/// `mode`
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Tcp,
+    Http,
+    Log,
+    Spop,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Tcp => "tcp",
+            Mode::Http => "http",
+            Mode::Log => "syslog",
+            Mode::Spop => "spop",
+        }
+    }
+}
+
+/// The load balancing algorithm.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Balance {
+    /// No `balance` line, and `balance` without an argument.
+    #[default]
+    Random,
+    RoundRobin,
+}
+
+/// The `timeout` settings in milliseconds, 0 waiting for ever.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub client: u32,
+    pub client_hs: u32,
+    pub client_fin: u32,
+    pub tarpit: u32,
+    pub http_request: u32,
+    pub http_keep_alive: u32,
+    pub connect: u32,
+    pub server: u32,
+    pub server_fin: u32,
+    pub check: u32,
+    pub queue: u32,
+    pub tunnel: u32,
+}
+
+/// The backend a rule or `default_backend` leads to.
+#[derive(Debug, Clone)]
+pub enum Target {
+    /// As written, until everything has been read.
+    Name(Vec<u8>),
+    /// Position in [`Proxies::list`].
+    Proxy(usize),
+    /// The name is made for each request.
+    Dynamic(Box<LogFormat>),
+}
+
+/// A `use_backend` rule.
+#[derive(Debug, Clone)]
+pub struct SwitchingRule {
+    pub target: Target,
+    pub condition: Option<Condition>,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
+
+/// One section.
+#[derive(Debug)]
+pub struct Proxy {
+    /// Empty for a `defaults` section without a name.
+    pub name: Vec<u8>,
+    pub caps: Caps,
+    pub file: Vec<u8>,
+    pub line: u32,
+    /// The number `show stat` and `be_id` know it by.
+    pub uuid: u32,
+    pub mode: Mode,
+    /// A `mode` line said so, here or in the defaults.
+    pub explicit_mode: bool,
+    pub disabled: bool,
+    pub description: Option<Vec<u8>>,
+
+    /// Connections of the frontend; 0 is the global limit.
+    pub max_conn: u32,
+    pub backlog: u32,
+    /// Connection attempts after the first.
+    pub retries: i32,
+    pub balance: Balance,
+    pub timeouts: Timeouts,
+
+    pub binds: Vec<BindLine>,
+    pub servers: Vec<Server>,
+    /// `default-server`
+    pub server_defaults: ServerSettings,
+
+    pub default_backend: Option<Target>,
+    pub switching_rules: Vec<SwitchingRule>,
+    pub acls: AclSet,
+    pub http_request: Vec<HttpRule>,
+    pub http_response: Vec<HttpRule>,
+    /// The named defaults section whose rules run before these.
+    pub rules_from: Option<Arc<Proxy>>,
+    /// Regular expressions that did not compile; reported at the end.
+    bad_regexes: Vec<BadRegex>,
+    /// Some backend it may switch to speaks HTTP.
+    pub http_upgrade: bool,
+}
+
+impl Proxy {
+    /// What a section is before any keyword (`init_new_proxy()`).
+    fn new(name: &[u8], caps: Caps, max_conn: u32) -> Proxy {
+        Proxy {
+            name: name.to_vec(),
+            caps,
+            file: Vec::new(),
+            line: 0,
+            uuid: 0,
+            mode: Mode::default(),
+            explicit_mode: false,
+            disabled: false,
+            description: None,
+            max_conn,
+            backlog: 0,
+            retries: 3,
+            balance: Balance::default(),
+            timeouts: Timeouts::default(),
+            binds: Vec::new(),
+            servers: Vec::new(),
+            server_defaults: ServerSettings::default(),
+            default_backend: None,
+            switching_rules: Vec::new(),
+            acls: AclSet::default(),
+            http_request: Vec::new(),
+            http_response: Vec::new(),
+            rules_from: None,
+            bad_regexes: Vec::new(),
+            http_upgrade: false,
+        }
+    }
+
+    /// Takes over what the section before `from` sets (`proxy_defproxy_cpy()`).
+    fn inherit(&mut self, from: &Proxy) {
+        self.disabled = from.disabled;
+        self.explicit_mode = from.explicit_mode;
+        self.mode = from.mode;
+        self.server_defaults = from.server_defaults;
+        let (t, d) = (&mut self.timeouts, &from.timeouts);
+        if self.caps.contains(Caps::FE) {
+            self.max_conn = from.max_conn;
+            self.backlog = from.backlog;
+            (t.client, t.client_hs, t.client_fin) = (d.client, d.client_hs, d.client_fin);
+            (t.tarpit, t.http_request, t.http_keep_alive) =
+                (d.tarpit, d.http_request, d.http_keep_alive);
+            self.default_backend.clone_from(&from.default_backend);
+        }
+        if self.caps.contains(Caps::BE) {
+            self.balance = from.balance;
+            self.retries = from.retries;
+            (t.connect, t.server, t.server_fin) = (d.connect, d.server, d.server_fin);
+            (t.check, t.queue, t.tunnel) = (d.check, d.queue, d.tunnel);
+            (t.tarpit, t.http_request, t.http_keep_alive) =
+                (d.tarpit, d.http_request, d.http_keep_alive);
+        }
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        self.caps.type_name()
+    }
+
+    fn has_rules(&self) -> bool {
+        !self.http_request.is_empty() || !self.http_response.is_empty()
+    }
+}
+
+/// A `defaults` section and how it has been referred to.
+#[derive(Debug)]
+struct Defaults {
+    proxy: Arc<Proxy>,
+    /// Named in `from`.
+    explicit: bool,
+    /// Used because it came last.
+    implicit: bool,
+    /// The kind of the proxies sharing its rules.
+    shared_with: Caps,
+    /// No longer found by name: a later section has the same one.
+    hidden: bool,
+    /// Where an earlier section of the same name was.
+    previous: Option<(Vec<u8>, u32)>,
+}
+
+/// The section whose lines are being read.
+#[derive(Debug)]
+struct Current {
+    proxy: Proxy,
+    /// The keyword that opened it.
+    section: &'static str,
+    /// The timeouts it started from; `None` for a `defaults` section.
+    inherited: Option<Timeouts>,
+    /// For a `defaults` section.
+    previous: Option<(Vec<u8>, u32)>,
+}
+
+/// All proxies of a configuration.
+#[derive(Debug, Default)]
+pub struct Proxies {
+    /// `frontend`, `backend` and `listen` sections in order of declaration.
+    pub list: Vec<Proxy>,
+    defaults: Vec<Defaults>,
+    /// The defaults sections later proxies start from.
+    last_defaults: Option<usize>,
+    current: Option<Current>,
+    pub sample: SampleState,
+}
+
+impl Proxies {
+    /// Puts away the section being read.
+    fn close(&mut self) {
+        let Some(current) = self.current.take() else {
+            return;
+        };
+        if current.proxy.caps.contains(Caps::DEF) {
+            self.last_defaults = Some(self.defaults.len());
+            self.defaults.push(Defaults {
+                proxy: Arc::new(current.proxy),
+                explicit: false,
+                implicit: false,
+                shared_with: Caps::LISTEN,
+                hidden: false,
+                previous: current.previous,
+            });
+        } else {
+            self.list.push(current.proxy);
+        }
+    }
+
+    /// The frontend or backend (`proxy_find_by_name()`): `#n` asks by number.
+    pub fn find(&self, name: &[u8], caps: Caps) -> Option<usize> {
+        let fits = |p: &Proxy| p.caps.contains(caps);
+        if let Some(number) = name.strip_prefix(b"#") {
+            let number = hap_core::number::atol(number);
+            return self
+                .list
+                .iter()
+                .position(|p| i64::from(p.uuid) == number && fits(p));
+        }
+        self.list.iter().position(|p| p.name == name && fits(p))
+    }
+
+    /// Whether anything would be listening.
+    pub fn has_listener(&self) -> bool {
+        self.list
+            .iter()
+            .any(|p| !p.disabled && !p.binds.iter().all(|b| b.listen.is_empty()))
+    }
+}

@@ -49,6 +49,13 @@ impl System for FakeSystem {
         })
     }
 
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match path.to_str() {
+            Some("/etc/ha/page") => Ok(b"hello".to_vec()),
+            _ => Err(io::Error::from_raw_os_error(2)),
+        }
+    }
+
     fn current_dir(&self) -> io::Result<PathBuf> {
         Ok("/start".into())
     }

@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hap_config::cond::{self, Facts};
 use hap_config::diag::{Diagnostics, ErrorCode};
 use hap_config::env::Environment;
-use hap_config::global::{Global, ServerVerify, Startup, Takeover};
+use hap_config::global::{ServerVerify, Startup, Takeover};
 use hap_config::load::{self, ConfigFile};
 use hap_config::parse::Parser;
 use hap_config::read;
@@ -121,6 +121,7 @@ fn start(
         master_worker: options.master_worker,
         systemd: options.systemd,
         local_peer_on_command_line: options.local_peer.is_some(),
+        max_per_proxy: options.maxpconn.try_into().unwrap_or(0),
     };
     global.local_peer = options
         .local_peer
@@ -195,7 +196,7 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, &mut parser.global, readiness, diag)
+    finish(invoked, options, &mut parser, readiness, diag)
 }
 
 /// The name of the program without its directory.
@@ -224,10 +225,11 @@ fn load_files(
 fn finish(
     invoked: &[u8],
     options: &Options,
-    global: &mut Global,
+    parser: &mut Parser,
     readiness: Option<process::Readiness>,
     diag: &mut Diagnostics,
 ) -> u8 {
+    let global = &mut parser.global;
     let bound = process::affinity();
     let mut topology = Topology::detect(
         Path::new(topology::SYSFS),
@@ -251,10 +253,15 @@ fn finish(
         );
         return 1;
     }
-    if global.check_validity(diag).contains(ErrorCode::FATAL) {
+    if parser.check_validity(diag).contains(ErrorCode::FATAL) {
         return 1;
     }
     threads.check_binding(&layout, diag);
+    if !parser.resolve_servers(diag) {
+        return 1;
+    }
+    let listening = parser.proxies.has_listener();
+    let global = &parser.global;
 
     if diag.warned() && diag.zero_warning {
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
@@ -267,8 +274,7 @@ fn finish(
         if diag.warned() {
             diag.say("Warnings were found.\n");
         }
-        // Stats sockets are the only listeners a section can declare yet.
-        if !global.stats.sockets.is_empty() {
+        if listening || !global.stats.sockets.is_empty() {
             if options.verbose {
                 diag.say("Configuration file is valid\n");
             }

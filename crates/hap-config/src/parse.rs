@@ -8,6 +8,7 @@ use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
+use crate::proxy::{self, Proxies};
 use crate::registry;
 use crate::text::{c_str, cat};
 
@@ -78,6 +79,8 @@ pub struct Context<'a> {
     /// What `enabled()` and the other predicates answer from.
     pub facts: &'a mut Facts,
     pub system: &'a dyn System,
+    /// The `defaults`, `frontend`, `backend` and `listen` sections.
+    pub proxies: &'a mut Proxies,
     /// A section other than `global` has been opened.
     pub after_other_section: bool,
 }
@@ -112,6 +115,7 @@ pub struct Parser {
     non_global_section_seen: bool,
     /// What the `global` sections read so far have configured.
     pub global: Global,
+    pub proxies: Proxies,
     system: Box<dyn System>,
 }
 
@@ -174,8 +178,27 @@ impl Parser {
             explained_empty_argument: false,
             non_global_section_seen: false,
             global: Global::default(),
+            proxies: Proxies::default(),
             system,
         }
+    }
+
+    /// `check_config_validity()`: what can only be told once everything has
+    /// been read. A fatal result ends the start.
+    pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        proxy::check_validity(
+            &mut self.proxies,
+            &mut self.global,
+            self.system.as_ref(),
+            diag,
+        )
+    }
+
+    /// Looks up the host names of server addresses. False ends the start.
+    pub fn resolve_servers(&mut self, diag: &mut Diagnostics) -> bool {
+        let gai = self.global.getaddrinfo;
+        self.proxies
+            .resolve_servers(self.system.as_ref(), gai, diag)
     }
 
     /// Forgets the section order before the configuration is read again.
@@ -206,6 +229,7 @@ impl Parser {
                 global: &mut self.global,
                 facts: &mut self.facts,
                 system: self.system.as_ref(),
+                proxies: &mut self.proxies,
                 after_other_section: false,
             },
             errors: ErrorCode::empty(),

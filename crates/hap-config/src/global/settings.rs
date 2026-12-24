@@ -25,6 +25,8 @@ pub struct Startup {
     pub systemd: bool,
     /// `-L` named the local peer, which `localpeer` then cannot change.
     pub local_peer_on_command_line: bool,
+    /// `-N`: the `maxconn` a proxy starts with.
+    pub max_per_proxy: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +39,15 @@ pub enum ExternalCheck {
 pub enum ServerVerify {
     None,
     Required,
+}
+
+/// `on-unreliable-rules`: how loudly such rules are reported.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum UnreliableRules {
+    #[default]
+    Notice,
+    Warn,
+    Ignore,
 }
 
 /// `unix-bind`: defaults of the UNIX sockets of proxies.
@@ -323,6 +334,9 @@ pub struct Global {
     pub active_close: bool,
     /// `mworker-max-reloads`
     pub max_reloads: u32,
+    /// `unresolvable-server-fqdn warn`
+    pub unresolvable_server_warns: bool,
+    pub on_unreliable_rules: UnreliableRules,
     pub pp2_never_send_local: bool,
     pub http_err_codes: StatusCodes,
     pub http_fail_codes: StatusCodes,
@@ -402,6 +416,8 @@ impl Default for Global {
             close_spread_ms: 0,
             active_close: true,
             max_reloads: 50,
+            unresolvable_server_warns: false,
+            on_unreliable_rules: UnreliableRules::default(),
             pp2_never_send_local: false,
             http_err_codes: StatusCodes::client_errors(),
             http_fail_codes: StatusCodes::server_errors(),
@@ -440,7 +456,7 @@ impl Default for Global {
 
 impl Global {
     /// The first of C's checks after everything is read. The binary maps the
-    /// threads between it and [`Global::check_validity`], and clamps
+    /// threads between it and the checks of the proxies, and clamps
     /// `nbthread` when it counts them.
     pub fn check_buffers(&mut self, diag: &mut Diagnostics) {
         let tune = &mut self.tune;
@@ -467,14 +483,12 @@ impl Global {
         }
     }
 
-    /// What `check_config_validity()` says and does about the section once
-    /// everything is read. A fatal result ends the start.
-    pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
-        let size = self.tune.bufsize;
-        // C checks this for every HTTP proxy, and its own HTTP client is one.
+    /// The limit of the buffers of HTTP proxies. C has it in its loop over
+    /// them, and its own HTTP client is one.
+    pub fn check_http_buffers(&self, diag: &mut Diagnostics) -> ErrorCode {
         let mut status = ErrorCode::empty();
         for (keyword, value) in [
-            ("tune.bufsize", size),
+            ("tune.bufsize", self.tune.bufsize),
             ("tune.bufsize_large", self.tune.bufsize_large),
         ] {
             if value >= 256 << 20 {
@@ -486,7 +500,22 @@ impl Global {
                 status |= ErrorCode::ALERT_FATAL;
             }
         }
-        status |= http::load_case_adjust_file(self, diag);
+        status
+    }
+
+    /// What is checked after [`Global::check_buffers`] when there is no proxy.
+    #[cfg(test)]
+    pub(crate) fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        let status = self.check_http_buffers(diag);
+        if status.contains(ErrorCode::FATAL) {
+            return status;
+        }
+        status | self.check_rest(diag)
+    }
+
+    /// The part of the checks that comes after the proxies.
+    pub fn check_rest(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        let status = http::load_case_adjust_file(self, diag);
 
         if self.experimental_allowed && !self.experimental_used {
             diag.warning(

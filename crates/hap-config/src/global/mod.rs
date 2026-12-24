@@ -27,18 +27,21 @@ pub(crate) use tests::FakeSystem;
 
 use hap_core::fingerprint::best_match;
 
-pub use bind::{AccessLevel, BindLine, Listen, SeverityOutput, Stats};
+pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
+pub use bind::Stats;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
 pub use http::StatusCodes;
 pub use path::{DefaultPath, Mode as DefaultPathMode};
 pub use settings::{
     CpuMap, EpollEvents, ExternalCheck, Global, H1, ListenerQueue, NoEffect, Purge, ServerVerify,
-    Shards, Startup, Takeover, Tune, UnixBind,
+    Shards, Startup, Takeover, Tune, UnixBind, UnreliableRules,
 };
+pub(crate) use system::ParserEnv;
 pub use system::System;
 pub use threads::{
     Assignments, GroupRange, MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP, Threads,
 };
+pub(crate) use tune::time;
 pub use vars::VarLimits;
 
 use crate::diag::ErrorCode;
@@ -121,6 +124,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("tune.idle-pool.shared", network::idle_pool_shared),
     keyword("tune.pool-high-fd-ratio", network::pool_fd_ratio),
     keyword("tune.pool-low-fd-ratio", network::pool_fd_ratio),
+    keyword("unresolvable-server-fqdn", values::unresolvable_fqdn),
     keyword("default-path", values::default_path),
     keyword("stats", stats::stats),
     keyword("pp2-never-send-local", network::pp2_never_send_local),
@@ -262,6 +266,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("thread-group", threads::thread_group),
     keyword("thread-groups", threads::thread_groups),
     keyword("max-threads-per-group", threads::max_threads_per_group),
+    keyword("on-unreliable-rules", values::unreliable_rules),
     keyword("http-err-codes", http::status_codes),
     keyword("http-fail-codes", http::status_codes),
     keyword(

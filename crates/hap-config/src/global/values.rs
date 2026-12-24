@@ -3,7 +3,7 @@
 use hap_core::number::{atol, strtol};
 
 use super::path::Mode;
-use super::settings::{ExternalCheck, ServerVerify};
+use super::settings::{ExternalCheck, ServerVerify, UnreliableRules};
 use super::tune::{time, time_error};
 use super::{KeywordResult, alert, repeated, too_many};
 use crate::parse::{Context, Modifier, Statement};
@@ -370,4 +370,37 @@ pub(super) fn default_path(context: &mut Context, statement: &Statement) -> Keyw
             b".",
         ]),
     })
+}
+
+pub(super) fn unresolvable_fqdn(context: &mut Context, statement: &Statement) -> KeywordResult {
+    too_many(statement, 1)?;
+    context.global.unresolvable_server_warns = match statement.arg(1) {
+        b"warn" => true,
+        b"fail" => false,
+        _ => {
+            return Err(alert(&[
+                b"'",
+                statement.arg(0),
+                b"' expects either 'warn' or 'fail'",
+            ]));
+        }
+    };
+    Ok(())
+}
+
+pub(super) fn unreliable_rules(context: &mut Context, statement: &Statement) -> KeywordResult {
+    too_many(statement, 1)?;
+    context.global.on_unreliable_rules = match statement.arg(1) {
+        b"warn" => UnreliableRules::Warn,
+        b"notice" => UnreliableRules::Notice,
+        b"ignore" => UnreliableRules::Ignore,
+        _ => {
+            return Err(alert(&[
+                b"'",
+                statement.arg(0),
+                b"' expects either 'warn', 'notice' or 'ignore' as argument.",
+            ]));
+        }
+    };
+    Ok(())
 }

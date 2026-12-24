@@ -1,0 +1,381 @@
+//! The checks that need all sections.
+//! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
+
+use hap_sample::acl::Condition;
+use hap_sample::expr::ArgContext;
+use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
+use hap_sample::place::{use_, val};
+
+use super::http_rules::{Action, Body, HttpRule, VarValue};
+use super::sample::{Surroundings, print};
+use super::{Caps, Mode, Proxies, Proxy, SampleState, Target};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::global::{Global, System};
+
+struct Checks<'a> {
+    global: &'a Global,
+    system: &'a dyn System,
+    diag: &'a mut Diagnostics,
+    state: &'a mut SampleState,
+}
+
+pub(crate) fn check(
+    proxies: &mut Proxies,
+    global: &mut Global,
+    system: &dyn System,
+    diag: &mut Diagnostics,
+) -> ErrorCode {
+    let mut status = ErrorCode::empty();
+    for defaults in &proxies.defaults {
+        if report_regexes(&defaults.proxy, diag) > 0 {
+            status |= ErrorCode::ALERT_FATAL;
+        }
+    }
+
+    status |= global.check_http_buffers(diag);
+    assign_numbers(&mut proxies.list);
+    for at in 0..proxies.list.len() {
+        if proxies.list[at].disabled {
+            continue;
+        }
+        let mut checks = Checks {
+            global,
+            system,
+            diag,
+            state: &mut proxies.sample,
+        };
+        // An error ends the checks with the proxy that has it.
+        if checks.finalize(&mut proxies.list, at) > 0 {
+            return status | ErrorCode::ALERT_FATAL;
+        }
+    }
+
+    status |= global.check_rest(diag);
+    if !status.contains(ErrorCode::FATAL) {
+        check_formats(&mut proxies.list, global, system, &mut proxies.sample, diag);
+    }
+    status
+}
+
+/// Proxies without `id` get the lowest free numbers from 2 on.
+fn assign_numbers(proxies: &mut [Proxy]) {
+    let mut used: Vec<u32> = proxies.iter().map(|p| p.uuid).collect();
+    used.sort_unstable();
+    let mut next = 2u32;
+    for proxy in proxies {
+        if proxy.uuid == 0 {
+            while used.binary_search(&next).is_ok() {
+                next += 1;
+            }
+            proxy.uuid = next;
+            next += 1;
+        }
+    }
+}
+
+/// `smp_resolve_args()`: the regular expressions that did not compile.
+fn report_regexes(proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+    let name = String::from_utf8_lossy(&proxy.name);
+    let messages: Vec<String> = proxy.bad_regexes.iter().map(|b| b.message(&name)).collect();
+    match messages.as_slice() {
+        [] => {}
+        [message] => diag.alert(message.trim_end_matches('\n')),
+        messages => {
+            let lines: String = messages
+                .iter()
+                .flat_map(|m| m.lines())
+                .map(|line| format!("\n        {line}"))
+                .collect();
+            diag.alert(format!("multiple argument resolution errors:{lines}"));
+        }
+    }
+    messages.len()
+}
+
+impl Checks<'_> {
+    /// Returns the number of errors.
+    fn finalize(&mut self, list: &mut [Proxy], at: usize) -> usize {
+        let mut errors = 0;
+        let proxy = &list[at];
+        let kind = proxy.type_name();
+        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+
+        if proxy.caps.contains(Caps::FE) && proxy.binds.iter().all(|b| b.listen.is_empty()) {
+            self.diag.warning(format!(
+                "{kind} '{name}' has no 'bind' directive. Please declare it as a backend if this \
+                 was intended."
+            ));
+        }
+
+        errors += self.default_backend(list, at);
+        errors += self.switching_rules(list, at);
+
+        let proxy = &mut list[at];
+        for rule in proxy.http_request.iter().chain(&proxy.http_response) {
+            l6_ignored(self.diag, proxy, rule.condition.as_ref());
+        }
+        errors += report_regexes(proxy, self.diag);
+
+        let t = &proxy.timeouts;
+        let http = proxy.mode == Mode::Http;
+        let no_client = proxy.caps.contains(Caps::FE) && t.client == 0;
+        let no_server_side = proxy.caps.contains(Caps::BE)
+            && !proxy.servers.is_empty()
+            && (t.connect == 0 || (t.server == 0 && (http || t.tunnel == 0)));
+        if matches!(proxy.mode, Mode::Tcp | Mode::Http) && (no_client || no_server_side) {
+            self.diag.warning(format!(
+                "missing timeouts for {kind} '{name}'.\n   \
+                 | While not properly invalid, you will certainly encounter various problems\n   \
+                 | with such a configuration. To fix this, please ensure that all following\n   \
+                 | timeouts are set to a non-zero value: 'client', 'connect', 'server'."
+            ));
+        }
+        // Once inherited from the connect timeout.
+        if proxy.timeouts.tarpit == 0 {
+            proxy.timeouts.tarpit = proxy.timeouts.connect;
+        }
+        if proxy.caps.contains(Caps::BE) && proxy.timeouts.queue == 0 {
+            proxy.timeouts.queue = proxy.timeouts.connect;
+        }
+        proxy.number_servers();
+
+        if proxy.mode != Mode::Http && !proxy.http_upgrade {
+            for (rules, keyword) in [
+                (&proxy.http_request, "http-request"),
+                (&proxy.http_response, "http-response"),
+            ] {
+                if !rules.is_empty() {
+                    self.diag.warning(format!(
+                        "'{keyword}' rules ignored for {kind} '{name}' as they require HTTP mode."
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
+    /// The backend called `wanted` that `list[at]` may use, or what is wrong
+    /// with it. `how` ends the message about a wrong mode.
+    fn backend(
+        &mut self,
+        list: &[Proxy],
+        at: usize,
+        wanted: &[u8],
+        keyword: &str,
+        how: &str,
+    ) -> Option<usize> {
+        let proxy = &list[at];
+        let found = find(list, wanted);
+        let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let target = match found {
+            None => {
+                let head = format!(
+                    "Proxy '{}': unable to find required {keyword}: '",
+                    lossy(&proxy.name)
+                );
+                self.diag.alert([head.as_bytes(), wanted, b"'."].concat());
+                return None;
+            }
+            Some(target) if target == at => {
+                let head = format!(
+                    "Proxy '{}': loop detected for {keyword}: '",
+                    lossy(&proxy.name)
+                );
+                self.diag.alert([head.as_bytes(), wanted, b"'."].concat());
+                return None;
+            }
+            Some(target) => target,
+        };
+        let other = &list[target];
+        if other.mode != proxy.mode && !(proxy.mode == Mode::Tcp && other.mode == Mode::Http) {
+            let describe = |p: &Proxy| {
+                (
+                    format!("{} {} '{}'", p.mode.name(), p.type_name(), lossy(&p.name)),
+                    format!("({}:{})", lossy(&p.file), p.line),
+                )
+            };
+            let ((this, here), (that, there)) = (describe(proxy), describe(other));
+            self.diag.alert(format!(
+                "{this} {here} tries to use incompatible {that} {there} {how} (see 'mode')."
+            ));
+            return None;
+        }
+        Some(target)
+    }
+
+    fn default_backend(&mut self, list: &mut [Proxy], at: usize) -> usize {
+        let Some(Target::Name(wanted)) = &list[at].default_backend else {
+            return 0;
+        };
+        let wanted = wanted.clone();
+        let Some(target) = self.backend(
+            list,
+            at,
+            &wanted,
+            "default_backend",
+            "as its default backend",
+        ) else {
+            return 1;
+        };
+        let http = list[target].mode == Mode::Http;
+        let proxy = &mut list[at];
+        proxy.default_backend = Some(Target::Proxy(target));
+        proxy.http_upgrade |= http;
+        if !proxy.servers.is_empty() {
+            self.diag.warning(format!(
+                "In proxy '{}', the 'default_backend' rule always has precedence over the \
+                 servers, which will never be used.",
+                String::from_utf8_lossy(&proxy.name)
+            ));
+        }
+        0
+    }
+
+    fn switching_rules(&mut self, list: &mut [Proxy], at: usize) -> usize {
+        let mut errors = 0;
+        for i in 0..list[at].switching_rules.len() {
+            let rule = &list[at].switching_rules[i];
+            let Target::Name(wanted) = &rule.target else {
+                continue;
+            };
+            let (wanted, file, line) = (wanted.clone(), rule.file.clone(), rule.line);
+            let surroundings = Surroundings {
+                system: self.system,
+                gai: self.global.getaddrinfo,
+                bufsize: self.global.tune.bufsize as usize,
+                file: &file,
+                line,
+            };
+            let compiled = surroundings.run(
+                self.state,
+                self.diag,
+                &mut list[at],
+                ArgContext::Ubk,
+                |env| logformat::compile(&wanted, env, 0, val::FE_HRQ_HDR),
+            );
+            let target = match compiled {
+                Err(error) => {
+                    let head = format!(
+                        "Parsing [{}:{line}]: failed to parse use_backend rule '",
+                        String::from_utf8_lossy(&file)
+                    );
+                    let tail = format!("' : {error}.");
+                    self.diag
+                        .alert([head.as_bytes(), &wanted, tail.as_bytes()].concat());
+                    errors += 1;
+                    continue;
+                }
+                Ok(format) if !matches!(format.nodes.as_slice(), [] | [Node::Text(_)]) => {
+                    list[at].http_upgrade = true;
+                    list[at].switching_rules[i].target = Target::Dynamic(Box::new(format));
+                    continue;
+                }
+                Ok(_) => self.backend(list, at, &wanted, "use_backend", "in a 'use_backend' rule"),
+            };
+            match target {
+                Some(target) => {
+                    let http = list[target].mode == Mode::Http;
+                    list[at].switching_rules[i].target = Target::Proxy(target);
+                    list[at].http_upgrade |= http;
+                }
+                None => errors += 1,
+            }
+            let proxy = &list[at];
+            l6_ignored(
+                self.diag,
+                proxy,
+                proxy.switching_rules[i].condition.as_ref(),
+            );
+        }
+        errors
+    }
+}
+
+/// `proxy_be_by_name()`
+fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
+    if let Some(number) = name.strip_prefix(b"#") {
+        let number = hap_core::number::atol(number);
+        return list
+            .iter()
+            .position(|p| i64::from(p.uuid) == number && p.caps.contains(Caps::BE));
+    }
+    list.iter()
+        .position(|p| p.name == name && p.caps.contains(Caps::BE))
+}
+
+/// `warnif_tcp_http_cond()`
+fn l6_ignored(diag: &mut Diagnostics, proxy: &Proxy, condition: Option<&Condition>) {
+    let Some(condition) = condition else {
+        return;
+    };
+    if proxy.mode == Mode::Http && condition.use_bits & (use_::L6REQ | use_::L6RES) != 0 {
+        diag.warning(format!(
+            "Proxy '{}': L6 sample fetches ignored on HTTP proxies (declared at {}:{}).",
+            String::from_utf8_lossy(&proxy.name),
+            condition.file,
+            condition.line
+        ));
+    }
+}
+
+/// The log-format strings of a rule.
+fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
+    match &mut rule.action {
+        Action::Deny(reply) | Action::Return(reply) => {
+            let mut all: Vec<&mut LogFormat> =
+                reply.headers.iter_mut().map(|(_, value)| value).collect();
+            if let Body::Format(body) = &mut reply.body {
+                all.push(body);
+            }
+            all
+        }
+        Action::SetHeader { value, .. }
+        | Action::AddHeader { value, .. }
+        | Action::SetMethod(value)
+        | Action::SetVar {
+            value: VarValue::Format(value),
+            ..
+        } => vec![value],
+        _ => Vec::new(),
+    }
+}
+
+/// What C checks of the log-format strings once the proxies are complete
+/// (`postcheck_logformat_proxy()`): it says in diagnostic mode which need HTTP.
+fn check_formats(
+    proxies: &mut [Proxy],
+    global: &Global,
+    system: &dyn System,
+    state: &mut SampleState,
+    diag: &mut Diagnostics,
+) {
+    for proxy in proxies.iter_mut().filter(|p| !p.disabled) {
+        let mut request = std::mem::take(&mut proxy.http_request);
+        let mut response = std::mem::take(&mut proxy.http_response);
+        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+        let described = LogProxy {
+            http: proxy.mode == Mode::Http || proxy.http_upgrade,
+            defaults: false,
+            kind: proxy.type_name(),
+            id: &name,
+        };
+        let surroundings = Surroundings {
+            system,
+            gai: global.getaddrinfo,
+            bufsize: global.tune.bufsize as usize,
+            file: b"",
+            line: 0,
+        };
+        let warnings = surroundings.run(state, diag, proxy, ArgContext::Log, |env| {
+            for rule in request.iter_mut().chain(&mut response) {
+                for format in formats(rule) {
+                    format.check(described, env);
+                }
+            }
+            std::mem::take(&mut env.warnings)
+        });
+        print(diag, warnings);
+        proxy.http_request = request;
+        proxy.http_response = response;
+    }
+}

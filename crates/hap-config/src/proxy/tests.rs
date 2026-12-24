@@ -1,0 +1,177 @@
+//! Messages as the reference prints them, and the values that come out.
+
+use super::*;
+use crate::cond::{Facts, Switches};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::env::Environment;
+use crate::global::FakeSystem;
+use crate::parse::Parser;
+
+/// Reads and checks a configuration; the messages come without labels and
+/// process ids.
+fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
+    let (mut diag, _, err) = Diagnostics::captured();
+    let facts = Facts::of_this_build(Switches::default());
+    let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));
+    let mut env = Environment::default();
+    let mut status = parser
+        .parse(b"t.cfg", config.as_bytes(), &mut env, &mut diag, false)
+        .unwrap_or(ErrorCode::ABORT);
+    if !status.intersects(ErrorCode::ABORT | ErrorCode::FATAL) {
+        status |= parser.check_validity(&mut diag);
+    }
+    let messages = err
+        .text()
+        .split("\n[")
+        .filter(|m| !m.contains("haproxy version"))
+        .filter_map(|m| m.split_once(") : "))
+        .map(|(_, m)| m.trim_end().to_string())
+        .collect();
+    (parser, status, messages)
+}
+
+fn accepted(config: &str) -> Proxies {
+    let (parser, status, messages) = load(config);
+    assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
+    parser.proxies
+}
+
+fn messages(config: &str) -> Vec<String> {
+    load(config).2
+}
+
+const HEAD: &str = "defaults\n mode http\n timeout client 1s\n timeout server 2s\n \
+                    timeout connect 3s\n";
+
+#[test]
+fn sections_and_inheritance() {
+    let proxies = accepted(
+        "defaults base\n mode http\n timeout client 5s\n timeout connect 1s\n \
+         timeout server 1m\n default-server weight 7\n maxconn 9\n\
+         defaults\n mode tcp\n\
+         frontend f from base\n bind :80\n default_backend b\n\
+         backend b from base\n balance roundrobin\n server s 127.0.0.1:81\n \
+         server t localhost backup id 1\n",
+    );
+    let [frontend, backend] = proxies.list.as_slice() else {
+        panic!("two proxies");
+    };
+    assert_eq!((frontend.mode, frontend.max_conn), (Mode::Http, 9));
+    assert_eq!(frontend.timeouts.client, 5000);
+    assert_eq!(frontend.timeouts.server, 0);
+    assert!(matches!(frontend.default_backend, Some(Target::Proxy(1))));
+    assert_eq!((frontend.uuid, backend.uuid), (2, 3));
+    assert_eq!(backend.balance, Balance::RoundRobin);
+    assert_eq!(backend.max_conn, 0);
+    assert_eq!(backend.timeouts.queue, 1000);
+    let [s, t] = backend.servers.as_slice() else {
+        panic!("two servers");
+    };
+    assert_eq!((s.settings.weight, s.id, s.address.port), (7, 2, 81));
+    assert_eq!((t.id, t.settings.backup, t.map_ports), (1, true, true));
+}
+
+#[test]
+fn rules_of_named_defaults_are_shared() {
+    let proxies = accepted(
+        "defaults d\n mode http\n timeout client 1s\n http-request set-header a b\n\
+         frontend f from d\n bind :1\n",
+    );
+    let shared = proxies.list[0].rules_from.as_ref().unwrap();
+    assert_eq!(shared.http_request.len(), 1);
+    assert!(proxies.list[0].http_request.is_empty());
+}
+
+#[test]
+fn rules() {
+    let config = format!(
+        "{HEAD}frontend f\n bind :1\n acl a path /x\n \
+         http-request deny deny_status 429 unless a\n \
+         http-request return status 200 content-type text/plain lf-string \"%[path]\" hdr x y\n \
+         http-request set-var(txn.v,ifempty) int(1)\n http-request del-header x- -m beg\n \
+         http-request set-method HEAD\n http-response set-header a %[res.hdr(b)]\n \
+         use_backend %[path] if a\n"
+    );
+    let proxies = accepted(&config);
+    let f = &proxies.list[0];
+    assert_eq!((f.http_request.len(), f.http_response.len()), (5, 1));
+    let http_rules::Action::Deny(reply) = &f.http_request[0].action else {
+        panic!("deny");
+    };
+    assert_eq!(reply.status, 429);
+    assert!(f.http_request[0].condition.as_ref().unwrap().unless);
+    assert!(matches!(f.switching_rules[0].target, Target::Dynamic(_)));
+}
+
+#[test]
+fn messages_of_rules() {
+    let config = format!(
+        "{HEAD}frontend f\n bind :1\n http-request deny\n http-request deny xyz\n \
+         http-request set-headr a b\n http-request set-var(txn) int(1)\n"
+    );
+    assert_eq!(
+        messages(&config)[..3],
+        [
+            "config : parsing [t.cfg:9]: previous 'http-request' action is final and has no \
+             condition attached, further entries are NOOP.",
+            "config : parsing [t.cfg:9] : error detected in frontend 'f' while parsing \
+             'http-request deny' rule : unknown keyword 'xyz' in 'deny'.\n.",
+            "config : parsing [t.cfg:10]: previous 'http-request' action is final and has no \
+             condition attached, further entries are NOOP.",
+        ]
+        .map(|m| m.replace("config : ", ""))
+    );
+    let text = messages(&config).join("\n");
+    assert!(text.contains("but got 'set-headr'. Did you mean 'set-header' maybe ?"));
+    assert!(text.contains("while parsing 'http-request set-var(txn)' rule : (null)."));
+}
+
+#[test]
+fn references_and_timeouts() {
+    let text = messages("frontend f\n bind :1\n mode http\n use_backend nope\n");
+    assert_eq!(
+        text[0],
+        "Proxy 'f': unable to find required use_backend: 'nope'."
+    );
+    assert!(text[1].starts_with("missing timeouts for frontend 'f'.\n"));
+    assert_eq!(
+        messages(&format!("{HEAD}frontend f\n bind :1\n timeout client 5\n")),
+        [
+            "parsing [t.cfg:8] : 'timeout client 5' in frontend 'f' is suspiciously small for a \
+             value in milliseconds. Please use an explicit unit ('5ms') if that was the intent."
+        ]
+    );
+}
+
+#[test]
+fn server_and_bind_lines() {
+    let text = messages(
+        "backend b\n server s 1.1.1.1 weight 300\n server t\n\
+         frontend f\n bind :1 nam x\n server u 1.1.1.1\n",
+    );
+    assert_eq!(
+        text,
+        [
+            "[t.cfg:2] : 'server b/s' : weight of server s is not within 0 and 256 (300)..",
+            "[t.cfg:3] : 'server' expects <name> and <addr>[:<port>] as arguments.",
+            "parsing [t.cfg:5] : 'bind :1' in section 'frontend': unknown keyword 'nam'; did you \
+             mean 'name' maybe ?",
+            "[t.cfg:6] : parsing [t.cfg:6] : 'server' not allowed because frontend 'f' has no \
+             backend capability.",
+        ]
+    );
+}
+
+#[test]
+fn host_names_are_looked_up_afterwards() {
+    let (mut parser, status, _) =
+        load("backend b\n server s nowhere.invalid:1\n server t localhost:1\n");
+    assert!(!status.contains(ErrorCode::FATAL));
+    let (mut diag, _, err) = Diagnostics::captured();
+    assert!(!parser.resolve_servers(&mut diag));
+    assert!(
+        err.text()
+            .contains("[t.cfg:2] : 'server b/s' : could not resolve address 'nowhere.invalid'.")
+    );
+    assert!(parser.proxies.list[0].servers[1].resolved.is_some());
+}

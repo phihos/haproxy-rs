@@ -12,7 +12,7 @@ use crate::text::{c_str, cat, os_error};
 
 /// A time in milliseconds. The warning about trailing characters is emitted
 /// here, whatever becomes of the value.
-pub(super) fn time(context: &mut Context, text: &[u8]) -> Result<u32, TimeError> {
+pub(crate) fn time(context: &mut Context, text: &[u8]) -> Result<u32, TimeError> {
     let parsed = parse_time(text, TimeUnit::Millis);
     if let Some(warning) = parsed.warning {
         let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);

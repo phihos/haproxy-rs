@@ -213,13 +213,13 @@ mod tests {
 
     #[test]
     fn unknown_keywords() {
-        let text = bad("global\n setnv a b\n zzz\nfrontend f\n");
+        let text = bad("global\n setnv a b\n zzz\nuserlist f\n");
         assert!(text.contains(
             "parsing [t.cfg:2] : unknown keyword 'setnv' in 'global' section; did you mean 'setenv' maybe ?"
         ));
         assert!(text.contains("parsing [t.cfg:3] : unknown keyword 'zzz' in 'global' section\n"));
         assert!(
-            text.contains("parsing [t.cfg:4] : unknown keyword 'frontend' in 'global' section")
+            text.contains("parsing [t.cfg:4] : unknown keyword 'userlist' in 'global' section")
         );
     }
 

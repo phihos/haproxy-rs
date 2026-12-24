@@ -118,6 +118,7 @@ dependencies = [
  "bitflags",
  "hap-core",
  "hap-http",
+ "hap-sample",
 ]
 
 [[package]]

@@ -19,6 +19,8 @@ pub trait System {
     fn resolve(&self, name: &[u8], family: Option<IpFamily>, gai: bool) -> Option<IpAddr>;
     /// Inspects an inherited socket. The error is the system's message.
     fn socket(&self, fd: i32) -> Result<SocketInfo, String>;
+    /// Reads a whole file the configuration names.
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>>;
     fn current_dir(&self) -> io::Result<PathBuf>;
     fn set_current_dir(&self, path: &Path) -> io::Result<()>;
     fn set_niceness(&self, niceness: i32) -> io::Result<()>;

@@ -57,6 +57,10 @@ impl System for Host {
         hap_net::socket_info(fd)
     }
 
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+
     fn current_dir(&self) -> io::Result<PathBuf> {
         std::env::current_dir()
     }
