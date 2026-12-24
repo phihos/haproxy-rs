@@ -115,10 +115,7 @@ pub(super) fn max_updates_at_once(context: &mut Context, statement: &Statement) 
     Ok(())
 }
 
-pub(super) fn max_checks_per_thread(
-    context: &mut Context,
-    statement: &Statement,
-) -> KeywordResult {
+pub(super) fn max_checks_per_thread(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
     context.global.tune.max_checks_per_thread = atol(statement.arg(1)) as u32;
     Ok(())

@@ -83,8 +83,10 @@ cargo build && python3 -B .claude/skills/compare-with-reference/scripts/strict_c
 Run it after every family of keywords instead of reading `strict.py` output: it sets aside the cases that stop at
 something not written yet and shows what is left, one case per cause.
 
-Registering every section name for suggestions looks right and is not: with only part of a section's keywords known,
-a name wins where the reference, comparing all of them, suggests nothing, and cases that passed break.
+A suggestion is chosen from everything C has, so from part of the names it comes out wrong, also with every section
+name added. `global` therefore has C's full list (`crates/hap-config/src/global/suggestions.rs`); a new keyword or
+section there needs the list renewed, which `scripts/registry.py <reference dir>` prints (with gdb, in C's order).
+Another section with the same trouble wants the same: the second argument is the `CFG_*` number of `cfgparse.h`.
 
 ## Rule actions
 
@@ -108,6 +110,8 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 
 ## Reference behaviour that looks like a bug and is not
 
+- `-c` dies with SIGSEGV (and, piped, no output) when `httpclient.ssl.ca-file` cannot be loaded; `-dD` shows the
+  alerts before it. `fuzz_config.py` reports it as `exit -11`.
 - `-c` reads the configuration twice: a discovery pass (only `global` keywords flagged for it; errors end the process
   there) and then everything. So a keyword's message can come from either pass, and `setenv` from pass one is visible in
   pass two.

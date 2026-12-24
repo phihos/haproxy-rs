@@ -77,6 +77,8 @@ impl System for FakeSystem {
     }
 }
 
+mod mux;
+
 struct Run {
     status: ErrorCode,
     /// The messages without labels, process ids and location.

@@ -182,11 +182,7 @@ fn window(keyword: &[u8], text: &[u8]) -> Result<u64, KeywordError> {
         end += 1;
     }
     if !(10240..=4 << 30).contains(&size) {
-        return Err(alert(&[
-            b"'",
-            keyword,
-            b"' : should be between 10k and 4g",
-        ]));
+        return Err(alert(&[b"'", keyword, b"' : should be between 10k and 4g"]));
     }
     if end != text.len() {
         return Err(alert(&[
@@ -219,11 +215,7 @@ pub(super) fn number(context: &mut Context, statement: &Statement) -> KeywordRes
     let (keyword, value) = (statement.arg(0), statement.arg(1));
     let number = atol(value) as u32;
     if number == 0 {
-        return Err(alert(&[
-            b"'",
-            keyword,
-            b"' expects a positive integer.",
-        ]));
+        return Err(alert(&[b"'", keyword, b"' expects a positive integer."]));
     }
     match setting(keyword) {
         b"mem.tx-max" => {
