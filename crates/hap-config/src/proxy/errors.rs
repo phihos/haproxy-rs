@@ -74,7 +74,6 @@ impl Errors {
 }
 
 fn add(line: &mut Line, rule: Rule) -> Outcome {
-    line.context.not_served(line.statement.arg(0));
     line.proxy.errors.rules.push(ErrorRule {
         rule,
         file: line.context.file.to_vec(),

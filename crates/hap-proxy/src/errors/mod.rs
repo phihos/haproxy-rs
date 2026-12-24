@@ -1,8 +1,11 @@
-//! The responses the proxy makes itself: the default error messages and the
-//! replies of `return` and `deny`. `errorfile` and `http-errors` plug in here.
+//! The responses the proxy makes itself: its error messages, those of
+//! `errorfile` and `http-errors` among them, and the replies of `return` and
+//! `deny`.
 //! C: http_ana.c: http_reply_to_htx, mux_h1.c: h1_send_error
 
+use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::{Body, Reply};
+use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::{parse_raw_response, serialize};
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
@@ -19,35 +22,84 @@ pub fn default_message(status: u16, limits: Limits) -> Option<Message> {
     .ok()
 }
 
-/// The bytes sent for an error found before there is a stream: the default
-/// message as it is, whatever the request was.
-pub fn raw(status: u16, limits: Limits) -> Vec<u8> {
+/// The bytes sent for an error found before there is a stream: the frontend's
+/// `errorfile` or else the default message, as it is, whatever the request was
+/// (`h1_send_error`).
+pub fn raw(status: u16, frontend: &Proxy, limits: Limits) -> Vec<u8> {
     let mut out = Vec::new();
-    if let Some(message) = default_message(status, limits) {
+    let own = match own_reply(frontend, status).map(|reply| &reply.body) {
+        Some(Body::ErrorFile(message)) => Some(Message::clone(message)),
+        _ => default_message(status, limits),
+    };
+    if let Some(message) = own {
         serialize::message(&message, None, &mut out);
     }
     out
+}
+
+/// What `errorfile` and its relatives give `proxy` for `status`.
+fn own_reply(proxy: &Proxy, status: u16) -> Option<&Reply> {
+    proxy.errors.replies[status::error_index(status)].as_deref()
 }
 
 /// The reply did not fit in a buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooLarge;
 
-/// The response a `return` or `deny` rule asks for.
-pub fn reply(
+/// What replies are made from.
+pub struct Sources<'a> {
+    pub http_errors: &'a HttpErrors,
+    pub backend: &'a Proxy,
+    pub frontend: &'a Proxy,
+    pub capacity: usize,
+    pub limits: Limits,
+}
+
+impl Sources<'_> {
+    /// The error message of `status`: the backend's, the frontend's, or the
+    /// built-in one (`http_error_message`).
+    pub fn error_message(
+        &self,
+        status: u16,
+        context: &mut dyn LogContext,
+    ) -> Result<Message, TooLarge> {
+        let own = own_reply(self.backend, status).or_else(|| own_reply(self.frontend, status));
+        match own {
+            Some(reply) if !matches!(reply.body, Body::ErrorMessage) => self.reply(reply, context),
+            _ => default_message(status, self.limits).ok_or(TooLarge),
+        }
+    }
+
+    /// The response a `return` or `deny` rule asks for
+    /// (`http_reply_to_htx`).
+    pub fn reply(&self, reply: &Reply, context: &mut dyn LogContext) -> Result<Message, TooLarge> {
+        let body = match &reply.body {
+            Body::ErrorMessage => return self.error_message(reply.status, context),
+            Body::ErrorFile(message) => return Ok(Message::clone(message)),
+            Body::ErrorFiles(name) => {
+                let section = self.http_errors.iter().find(|s| s.name == *name);
+                let index = status::error_index(reply.status);
+                if let Some(found) = section.and_then(|s| s.replies[index].as_deref()) {
+                    return self.reply(found, context);
+                }
+                // A status the section does not have gets no payload.
+                None
+            }
+            Body::Raw(body) => Some(body.clone()),
+            Body::Format(format) => Some(format.render(context, self.limits.buffer_size)),
+            _ => None,
+        };
+        build(reply, body, context, self.capacity, self.limits)
+    }
+}
+
+fn build(
     reply: &Reply,
+    body: Option<Vec<u8>>,
     context: &mut dyn LogContext,
     capacity: usize,
     limits: Limits,
 ) -> Result<Message, TooLarge> {
-    if matches!(reply.body, Body::ErrorMessage) {
-        return default_message(reply.status, limits).ok_or(TooLarge);
-    }
-    let body = match &reply.body {
-        Body::Raw(body) => Some(body.clone()),
-        Body::Format(format) => Some(format.render(context, limits.buffer_size)),
-        _ => None,
-    };
     let body = body.filter(|b| !b.is_empty());
     let mut flags = LineFlags::IS_RESP | LineFlags::VER_11 | LineFlags::XFER_LEN | LineFlags::CLEN;
     if body.is_none() {

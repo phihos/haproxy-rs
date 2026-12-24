@@ -87,6 +87,11 @@ impl hap_sample::Context for Stream<'_> {
         Some(self)
     }
 
+    fn set_capture(&mut self, direction: Direction, index: usize, value: &[u8]) -> bool {
+        let frontend = &self.shared.proxies[self.session.frontend];
+        self.captured.set(frontend, direction, index, value)
+    }
+
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
@@ -119,6 +124,14 @@ impl LogContext for Stream<'_> {
         Counts::default()
     }
 
+    fn request_captures(&self) -> Option<&[Option<Vec<u8>>]> {
+        self.captured.request.values()
+    }
+
+    fn response_captures(&self) -> Option<&[Option<Vec<u8>>]> {
+        self.captured.response.values()
+    }
+
     fn status(&self) -> i64 {
         self.status.into()
     }
@@ -140,8 +153,17 @@ impl Target for Stream<'_> {
         }
     }
 
+    fn error_message(&mut self, status: u16) -> Option<Message> {
+        let shared = self.shared.clone();
+        self.reply_sources(&shared).error_message(status, self).ok()
+    }
+
     fn shared(&self) -> &Arc<Shared> {
         &self.shared
+    }
+
+    fn frontend_name(&self) -> &[u8] {
+        &self.shared.proxies[self.session.frontend].name
     }
 
     fn rejects_ctl(&self) -> bool {

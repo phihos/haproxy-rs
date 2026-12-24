@@ -14,6 +14,7 @@
 //! The phases that nothing fills yet are empty functions in [`phases`], where
 //! their items plug in.
 
+mod captures;
 pub mod client;
 pub mod context;
 mod phases;
@@ -25,6 +26,9 @@ use std::sync::Arc;
 use hap_http::message::Message;
 use hap_sample::vars::Vars;
 
+use captures::Captured;
+
+use crate::errors::Sources;
 use crate::runtime::Shared;
 use crate::session::Session;
 use client::Client;
@@ -53,6 +57,7 @@ pub struct Stream<'a> {
     pub vars: Vars,
     /// `req` and then `res` variables.
     pub message_vars: Vars,
+    pub captured: Captured,
     /// Whether `message_vars` holds `res` variables.
     response_scope: bool,
     /// Whether this is the first request of the connection.
@@ -87,6 +92,7 @@ impl<'a> Stream<'a> {
             vars: Vars::default(),
             message_vars: Vars::default(),
             response_scope: false,
+            captured: Captured::default(),
             first,
             uri,
             status: 0,
@@ -98,6 +104,17 @@ impl<'a> Stream<'a> {
     pub fn end(&mut self, termination: &[u8; 2]) {
         if self.termination == *b"--" {
             self.termination = *termination;
+        }
+    }
+
+    /// Where the responses of the proxy come from.
+    pub fn reply_sources<'s>(&self, shared: &'s Shared) -> Sources<'s> {
+        Sources {
+            http_errors: &shared.http_errors,
+            backend: &shared.proxies[self.backend],
+            frontend: &shared.proxies[self.session.frontend],
+            capacity: shared.message_capacity(),
+            limits: shared.limits,
         }
     }
 

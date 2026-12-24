@@ -159,7 +159,6 @@ fn capture(line: &mut Line) -> Outcome {
         return Err(bad_length(&[keyword, what, b"header"], value));
     }
     add(line, what == b"response", name, length as u32);
-    line.context.not_served(b"capture");
     Ok(())
 }
 
@@ -211,7 +210,6 @@ fn declare(line: &mut Line) -> Outcome {
         return Err(alert(&[b"length must be > 0"]));
     }
     add(line, direction == b"response", b"", length as u32);
-    line.context.not_served(b"declare capture");
     Ok(())
 }
 

@@ -303,6 +303,7 @@ fn finish(
         options,
         global: std::mem::take(&mut parser.global),
         proxies: std::mem::take(&mut parser.proxies),
+        http_errors: std::mem::take(&mut parser.sections.http_errors),
         env,
         unserved: &parser.unserved,
         layout,

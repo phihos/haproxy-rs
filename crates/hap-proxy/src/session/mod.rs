@@ -152,7 +152,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
             Request::Head(message) => message,
             Request::Gone => break,
             Request::Refused(status) => {
-                let reply = errors::raw(status, shared.limits);
+                let reply = errors::raw(status, &shared.proxies[session.frontend], shared.limits);
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
                 break;

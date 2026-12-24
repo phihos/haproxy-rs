@@ -9,6 +9,7 @@ use std::time::Instant;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
+use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::Options;
 use hap_http::message::BUFFER_HEADER_SIZE;
@@ -78,6 +79,8 @@ pub struct Shared {
     pub patterns: Vec<Arc<File>>,
     /// Held while a rule looks an entry up and changes it.
     pub pattern_updates: Mutex<()>,
+    /// The `http-errors` sections.
+    pub http_errors: HttpErrors,
 }
 
 impl Shared {

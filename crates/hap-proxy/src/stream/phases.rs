@@ -13,7 +13,7 @@ use hap_config::proxy::server::Server;
 use hap_config::proxy::{Caps, Mode, Proxy, Target};
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
-use hap_sample::{Context, opt};
+use hap_sample::{Context, Direction, opt};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
@@ -67,6 +67,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
     }
+    stream
+        .captured
+        .headers(frontend, Direction::Request, &stream.request);
     // wait for the body: `option http-buffer-request`
     if let Err(intercept) = http_process(stream, client, frontend).await {
         return answer(stream, client, intercept).await;

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{
-    Action, Delay, HttpRule, LinePart, NameMatch, Reply, VarValue,
+    Action, CaptureSlot, Delay, HttpRule, LinePart, NameMatch, Reply, VarValue,
 };
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_sample::logformat::LogContext;
@@ -25,7 +25,6 @@ use hap_sample::{Data, Direction, Sample, SmpType, opt};
 
 pub use redirect::{redirect, server_redirect};
 
-use crate::errors;
 use crate::runtime::Shared;
 
 /// What the rules decided (`HTTP_RULE_RES_*`).
@@ -111,7 +110,10 @@ pub struct Position {
 /// What rules work on: the stream, which also answers their expressions.
 pub trait Target: LogContext {
     fn message_mut(&mut self, direction: Direction) -> &mut Message;
+    /// The proxy's error message of `status` (`http_error_message`).
+    fn error_message(&mut self, status: u16) -> Option<Message>;
     fn shared(&self) -> &Arc<Shared>;
+    fn frontend_name(&self) -> &[u8];
     /// Whether control characters are refused in header values
     /// (`reject-ctl-in-header-trailer`).
     fn rejects_ctl(&self) -> bool;
@@ -314,6 +316,7 @@ fn apply<'a>(
                 no_fail: *no_fail,
             })));
         }
+        Action::Capture { expr, slot } => capture(expr, *slot, proxy, phase, target),
         Action::UpdateMap {
             op,
             file,
@@ -347,6 +350,26 @@ fn apply<'a>(
         _ => return Err(Error::Internal),
     }
     Ok(None)
+}
+
+/// `capture`: the slots are those of the frontend, so a rule which declares
+/// one does nothing elsewhere.
+fn capture(
+    expr: &hap_sample::expr::Expr,
+    slot: CaptureSlot,
+    proxy: &[u8],
+    phase: Phase,
+    target: &mut dyn Target,
+) {
+    let index = match slot {
+        CaptureSlot::New { index, .. } if target.frontend_name() == proxy => index,
+        CaptureSlot::New { .. } => return,
+        CaptureSlot::Id(id) => id,
+    };
+    if let Some(sample) = expr.fetch_as(phase.options(), SmpType::Str, as_context(target)) {
+        let value = sample.data.bytes();
+        as_context(target).set_capture(phase.direction(), index as usize, value);
+    }
 }
 
 fn binary(expr: &hap_sample::expr::Expr, phase: Phase, target: &mut dyn Target) -> Option<Vec<u8>> {
@@ -412,8 +435,7 @@ fn interim(status: u16, reason: &[u8], capacity: usize) -> Result<Box<Message>, 
 
 /// The `401` of `auth` (`http_action_auth`).
 fn challenge(realm: &[u8], target: &mut dyn Target) -> Result<Message, Error> {
-    let mut message =
-        errors::default_message(401, target.shared().limits).ok_or(Error::Internal)?;
+    let mut message = target.error_message(401).ok_or(Error::Internal)?;
     remove_headers(&mut message, HeaderMatch::Exact(b"www-authenticate"));
     let value = [b"Basic realm=\"", realm, b"\""].concat();
     message

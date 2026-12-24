@@ -604,37 +604,39 @@ fn unknown(set: RuleSet, word: &[u8]) -> Vec<u8> {
 /// Whether the runtime does what the action says. Every rule set may use what
 /// it accepts of these.
 fn is_served(action: &Action) -> bool {
-    let reply = |reply: &Reply| !matches!(reply.body, Body::ErrorFile(_) | Body::ErrorFiles(_));
-    match action {
-        Action::Deny(r) | Action::Return(r) | Action::Tarpit(r) => reply(r),
-        Action::Allow
-        | Action::SetHeader { .. }
-        | Action::AddHeader { .. }
-        | Action::DelHeader { .. }
-        | Action::SetMethod(_)
-        | Action::SetVar { .. }
-        | Action::UnsetVar(_)
-        | Action::ReplaceHeader { .. }
-        | Action::ReplaceLine { .. }
-        | Action::SetLine { .. }
-        | Action::SetStatus { .. }
-        | Action::Redirect(_)
-        | Action::Auth { .. }
-        | Action::Reject
-        | Action::SilentDrop { .. }
-        | Action::NormalizeUri(_)
-        | Action::StrictMode(_)
-        | Action::SetHeadersBin { .. }
-        | Action::DelHeadersBin { .. }
-        | Action::EarlyHint { .. }
-        | Action::Pause(_)
-        | Action::UpdateMap { .. }
-        | Action::WaitForBody {
-            large_buffer: false,
-            ..
-        } => true,
-        _ => false,
-    }
+    matches!(
+        action,
+        Action::Deny(_)
+            | Action::Return(_)
+            | Action::Tarpit(_)
+            | Action::Allow
+            | Action::SetHeader { .. }
+            | Action::AddHeader { .. }
+            | Action::DelHeader { .. }
+            | Action::SetMethod(_)
+            | Action::SetVar { .. }
+            | Action::UnsetVar(_)
+            | Action::ReplaceHeader { .. }
+            | Action::ReplaceLine { .. }
+            | Action::SetLine { .. }
+            | Action::SetStatus { .. }
+            | Action::Redirect(_)
+            | Action::Auth { .. }
+            | Action::Reject
+            | Action::SilentDrop { .. }
+            | Action::NormalizeUri(_)
+            | Action::StrictMode(_)
+            | Action::SetHeadersBin { .. }
+            | Action::DelHeadersBin { .. }
+            | Action::EarlyHint { .. }
+            | Action::Pause(_)
+            | Action::UpdateMap { .. }
+            | Action::Capture { .. }
+            | Action::WaitForBody {
+                large_buffer: false,
+                ..
+            }
+    )
 }
 
 /// `parse_http_req_cond()` and its siblings.

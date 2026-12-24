@@ -49,6 +49,7 @@ use std::time::Instant;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy};
+use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::{Hardening, Options, Violations};
 use hap_net::Receiver;
@@ -100,6 +101,8 @@ pub struct Setup {
     pub seed: u64,
     /// The pattern files the configuration has loaded.
     pub patterns: Vec<Arc<PatternFile>>,
+    /// The `http-errors` sections, which replies name.
+    pub http_errors: HttpErrors,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -169,6 +172,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         seed: setup.seed,
         patterns: std::mem::take(&mut setup.patterns),
         pattern_updates: Mutex::new(()),
+        http_errors: std::mem::take(&mut setup.http_errors),
         global,
     }
 }

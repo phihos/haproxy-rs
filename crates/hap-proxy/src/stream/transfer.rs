@@ -11,6 +11,7 @@ use hap_http::h1::Parser;
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
+use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
@@ -80,20 +81,21 @@ struct Progress {
 
 fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
     let shared = stream.shared.clone();
-    let limits = shared.limits;
-    match local {
-        Local::Error(status) => (status, errors::default_message(status, limits)),
+    let sources = stream.reply_sources(&shared);
+    let (status, message) = match local {
+        Local::Error(status) => (status, sources.error_message(status, stream)),
         Local::Made(message) => {
             let status = message.status_line().map_or(500, |line| line.status);
-            (status, Some(*message))
+            (status, Ok(*message))
         }
         Local::Reply(reply) => {
             stream.status = reply.status;
-            match errors::reply(reply, stream, shared.message_capacity(), limits) {
-                Ok(message) => (reply.status, Some(message)),
-                Err(errors::TooLarge) => (500, errors::default_message(500, limits)),
-            }
+            (reply.status, sources.reply(reply, stream))
         }
+    };
+    match message {
+        Ok(message) => (status, Some(message)),
+        Err(errors::TooLarge) => (500, errors::default_message(500, shared.limits)),
     }
 }
 
@@ -112,7 +114,13 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
         }
         rules = status != 500;
         status = 500;
-        message = errors::default_message(500, stream.shared.limits);
+        let shared = stream.shared.clone();
+        message = stream
+            .reply_sources(&shared)
+            .error_message(500, stream)
+            .ok()
+            // The last attempt cannot fail.
+            .or_else(|| errors::default_message(500, shared.limits));
     }
 }
 
@@ -614,6 +622,11 @@ async fn receive_response<'r>(
             stream.status = status;
             back.server_response(status, parser.flags(), shared.stopping());
             stream.enter_response_scope();
+            stream.captured.headers(
+                &shared.proxies[stream.session.frontend],
+                Direction::Response,
+                &stream.response,
+            );
         }
         // The response rules may wait for more of the body.
         while head_done && !rules.done {

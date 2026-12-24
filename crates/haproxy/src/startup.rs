@@ -10,6 +10,7 @@ use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Mode, Proxies};
+use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_core::features;
@@ -32,6 +33,8 @@ pub struct Start<'a> {
     pub options: &'a Options,
     pub global: Global,
     pub proxies: Proxies,
+    /// The `http-errors` sections.
+    pub http_errors: HttpErrors,
     /// The environment as the configuration left it.
     pub env: &'a Environment,
     pub unserved: &'a Unserved,
@@ -51,6 +54,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         options,
         global,
         proxies,
+        http_errors,
         env,
         unserved,
         layout,
@@ -248,6 +252,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let setup = Setup {
         global,
         patterns: proxies.sample.patterns.files().to_vec(),
+        http_errors,
         proxies: proxies.list,
         env,
         hostname,
