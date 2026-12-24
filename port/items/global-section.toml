@@ -13,5 +13,7 @@ line for addresses, level, mode, user, group, expose-fd: VTest injects two such 
 pollers) are parsed and validated, and marked in the type as having no effect. Keywords whose feature is not built yet stay unknown.
 `default-path` too, which parse_cfg() and the loader must then honour (cfg_apply_default_path()). Keywords go into global::KEYWORDS in C's registration
 order, which decides ties between suggestions. Scopes `[name]` are only validated so far; the filter items need the current scope from the parser.
+Addresses, times and sizes come from hap-core (addr, units). parse_time() returns a warning that must be emitted even when the value is refused.
+The caller supplies AddrEnv: environment of the parser, descriptors, and a resolver that behaves as gethostbyname(), which accepts `1.2.3` too.
 Proof: a port/configs case per keyword group, good and bad values, proposed in the report; identical to the reference with -c.
 """

@@ -97,6 +97,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | TLS | `rustls` with `rustls-graviola` | the only maintained TLS stack here without C; `ring` and `aws-lc-rs` build C |
 | X.509 | `x509-parser` without `verify`, `rustls-pki-types` | certificate samples, SNI from CN and SAN |
 | hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
+| XXH32, XXH64, XXH3 | `xxhash-rust` | pure Rust, and the values must be exactly those of C |
 | regular expressions | `regex::bytes`, then `fancy-regex` for lookaround and backreferences | leftmost-first like PCRE |
 | data structures | `bytes`, `memchr`, `smallvec`, `bitflags`, `parking_lot` | |
 | errors | `thiserror` in libraries | messages are part of the behaviour, so no `anyhow` |

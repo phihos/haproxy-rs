@@ -11,6 +11,8 @@ The hap-net crate for TCP and unix streams; UDP and QUIC come later.
 - Binding from the address type of core-values: options (backlog, v4v6, v6only, transparent, interface, mss, defer-accept, tfo, tcp-ut), unix sockets
   through a temporary name and rename with mode, uid and gid, abns and abnsz, C's error texts for each failure.
 - fd@N and sockpair@N: adopt the inherited descriptor, set O_NONBLOCK, address from getsockname, never bind or unlink.
+- The socket inspection that hap_core::addr::AddrEnv::socket() needs, for fd@ and sockpair@, with the system's error texts (strerror, without
+  Rust's `(os error N)`). global-section works at the same time and cannot use it yet; say in the report what is left to connect.
 - Accept that tells temporary exhaustion (EMFILE, ENFILE, ENOBUFS, ENOMEM) from other errors. Connect with source address, port ranges
   and the socket options of server lines.
 - `Transport`: one type for plain streams now, with room for TLS; half-close, lingering reset (nolinger), read and write readiness on a

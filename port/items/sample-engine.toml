@@ -12,6 +12,8 @@ registries as const tables with their validity places (SMP_USE_*, SMP_VAL_*), ex
 implements, ACL expressions with match methods and flags, conditions (if/unless, or, !, anonymous), log-format strings to a node list, variables with scopes
 and size accounting. First keywords: constants (str, int, bool, bin, ipv4, ipv6, meth), var, the string, integer and hash converters of
 sample.c, and the HTTP fetches the first 40 tests of docs/analysis/testing.md section 5 use.
+hap-core has the hashes, encoders, dates and number parsers. Still to write where the converters need them, all in src/tools.c: utf8_next() (json),
+strftime as utime/ltime use it. get_gmtime(0) returns a zeroed struct in C while its cache is empty: check `int(0),utime(...)` against the reference.
 Proof: tests/conf/test-sample-fetch-args.cfg and test-sample-fetch-conv.cfg errors for the keywords implemented; unit tests with
 reference results.
 """
