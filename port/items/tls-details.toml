@@ -1,0 +1,14 @@
+title = "TLS details that differ without need"
+status = "ready"
+priority = 14
+depends_on = ["tls-backend"]
+touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: maxrecord, keyupdate limit, certificate compression, sctl", "OpenSSL 3.5: ssl/statem"]
+vtc = []
+details = """
+The entries on TLS details in docs/DEVIATIONS.md, one by one, each removed or explained in one sentence as impossible with rustls: certificate compression (rustls has the hooks), ssl-mode-async, tune.ssl.keyupdate-rate-limit,
+signed certificate timestamps (.sctl), tune.ssl.maxrecord which C lifts while streaming, the alert for a missing client certificate in TLS 1.2, the choice of a key share among several groups of a tuple.
+Not tested so far: OCSP stapling, throttling by maxsslrate, maxsslconn at its limit, ssl-security-level other than the default. A setting that does nothing must not be silent: decide with the C code whether a user would notice.
+Speed: a handshake costs 1.26 times C's CPU, bulk transfer 1.4 times; look for what is cheap to win.
+"""
