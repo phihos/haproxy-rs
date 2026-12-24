@@ -15,6 +15,7 @@ pub mod fingerprint;
 pub mod hash;
 pub mod ip;
 pub mod number;
+pub mod slz;
 pub mod text;
 pub mod time;
 pub mod units;

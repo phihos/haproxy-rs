@@ -54,6 +54,15 @@ One case is a line of operations applied to one object, both sides printing afte
 - Generate only calls a real caller makes (no request-line setter on a response).
 - Use small buffer sizes (100-900) so that "no room" and compaction are common.
 
+## Self-contained C (slz and the like)
+
+- Link only the objects it needs (`cc h.c src/slz.o src/slz_common.o -Iinclude`), which builds in a second, and use a
+  binary protocol on stdin: 300000 cases then take minutes (`crates/hap-core/src/slz/testdata/record.py`).
+- Which branches did the random cases reach? Compile the C file with `--coverage` into a second harness and read
+  `gcov -o . file.o` (`#####` marks lines never run), then write generators for those. The system's `llvm-cov` is too
+  old for rustc's profiles, the C side's coverage does instead.
+- Cores are shared, so timings vary by half. `valgrind --tool=callgrind` instruction counts of both programs do not.
+
 ## Traps
 
 - Dump every output the runtime can see, not only the returned data: side channels such as `http_hdng_chk.found` and
