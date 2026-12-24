@@ -34,6 +34,7 @@ GIT_DIR = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cw
 MAIN = GIT_DIR.parent  # the main checkout, also when called from a worktree
 PORT = MAIN / "port"
 CFG = tomllib.loads((PORT / "config.toml").read_text())
+LINE, BRANCH = CFG["line"], CFG["branch"]
 UPSTREAM, REFERENCE, VTEST = ((MAIN / CFG[k]).resolve() for k in ("upstream", "reference", "vtest"))
 
 
@@ -95,7 +96,7 @@ def policy(tree: Path) -> list[str]:
 
 def branch_policy(tree: Path) -> list[str]:
     errors = []
-    changed = git("diff", "--name-only", "main...HEAD", cwd=tree).splitlines()
+    changed = git("diff", "--name-only", f"{BRANCH}...HEAD", cwd=tree).splitlines()
     if touched := [f for f in changed if is_protected(f)]:
         errors.append(f"protected files were changed, restore them: {', '.join(touched)}")
     if dirty := git("status", "--porcelain", cwd=tree):

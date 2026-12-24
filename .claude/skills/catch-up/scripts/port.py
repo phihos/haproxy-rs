@@ -3,6 +3,9 @@
 this measures, records and merges.
 
   bootstrap              fetch and build the C reference and VTest, record the baseline
+  lines                  refresh the supported HAProxy versions and show how far each branch is
+  cut VERSION            create the branch and checkout of a supported stable version
+  wait-line VERSION      return when that version's own run has ended
   where                  locations of the upstream clone, the reference and VTest
   status [TARGET]        what is left before the goal is met
   pending [N]            next N upstream commits without a decision (default 20)
@@ -26,15 +29,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import html
 import re
 import shutil
 import sys
 import time
+import urllib.request
 from collections import Counter
 
 import configs
 import vtc
-from common import (CFG, GIT_DIR, MAIN, PORT, REFERENCE, UPSTREAM, VTEST, branch_policy, gates, git, items, load, locked,
+from common import (BRANCH, CFG, GIT_DIR, LINE, MAIN, PORT, REFERENCE, UPSTREAM, VTEST, branch_policy, gates, git, items, load, locked,
                     ratchet, reference_tests, run_vtc, save, sh, top, write_ratchet)
 from pathlib import Path
 
@@ -57,7 +62,7 @@ def push(*refs: str) -> None:
         return
     for wait in (0, 2, 5, 10):
         time.sleep(wait)
-        done = sh(["git", "push", "-q", "origin", *(refs or ("main",))], MAIN, check=False, env={"GIT_TERMINAL_PROMPT": "0"})
+        done = sh(["git", "push", "-q", "origin", *(refs or (BRANCH,))], MAIN, check=False, env={"GIT_TERMINAL_PROMPT": "0"})
         if done.returncode == 0:
             return
         if "[rejected]" in done.stdout:  # someone else pushed; never overwrite that
@@ -67,7 +72,7 @@ def push(*refs: str) -> None:
 
 def resolve(target: str) -> str:
     if target == "latest":
-        target = f"origin/{CFG['upstream_branch']}"
+        target = f"{CFG['upstream_remote']}/{CFG['upstream_branch']}"
     return git("rev-parse", f"{target}^{{commit}}", cwd=UPSTREAM)
 
 
@@ -82,9 +87,14 @@ def undecided(target: str) -> list[str]:
 def build_reference(sha: str) -> None:
     if not REFERENCE.exists():
         git("clone", "-q", str(UPSTREAM), str(REFERENCE), cwd=REFERENCE.parent)
-    git("fetch", "-q", "--tags", "origin", cwd=REFERENCE)
+    # The clone's remote branches, not only its local one, which never moves.
+    git("fetch", "-q", "--tags", "origin", "+refs/remotes/*:refs/upstream/*", cwd=REFERENCE)
     git("checkout", "-q", "--detach", sha, cwd=REFERENCE)
-    sh(["make", "-j4", *CFG["make"]], REFERENCE)
+    known = (REFERENCE / "Makefile").read_text()  # older versions lack some options
+    options = [o for o in CFG["make"] if o.split("=")[0] in known]
+    if not any("QUIC_OPENSSL_COMPAT" in o for o in options):
+        options = [o for o in options if "QUIC" not in o]  # needs a TLS library with a native QUIC API
+    sh(["make", "-j4", *options], REFERENCE)
     # The version is observable (-v, version_atleast(), stats), so it is mirrored too.
     version = re.search(r"version (\S+) (\d{4}/\d\d/\d\d)", sh([str(REFERENCE / "haproxy"), "-v"], REFERENCE).stdout)
     (MAIN / "crates/hap-core/VERSION").write_text(f"{version[1]}\n{version[2]}\n")
@@ -102,18 +112,22 @@ def bootstrap(args) -> None:
         sys.exit(f"missing: {', '.join(need)} (Debian: apt-get install build-essential socat libssl-dev libpcre2-dev liblua5.4-dev)")
     UPSTREAM.parent.mkdir(parents=True, exist_ok=True)
     if not UPSTREAM.exists():
-        git("clone", "-q", CFG["upstream_url"], str(UPSTREAM), cwd=UPSTREAM.parent)
+        git("clone", "-q", CFG["dev_url"], str(UPSTREAM), cwd=UPSTREAM.parent)
+    if CFG["upstream_remote"] not in git("remote", cwd=UPSTREAM).split():
+        git("remote", "add", CFG["upstream_remote"], CFG["upstream_url"], cwd=UPSTREAM)
+    git("fetch", "-q", "--tags", CFG["upstream_remote"], cwd=UPSTREAM)
     if not VTEST.exists():
         sh(["sh", str(UPSTREAM / "scripts/build-vtest.sh")], UPSTREAM, env={"DESTDIR": str(VTEST.parent)})
-    state = load(STATE, {"pinned": git("rev-parse", "HEAD", cwd=UPSTREAM), "commits": {}})
+    state = load(STATE, {"pinned": resolve("latest"), "commits": {}})
     save(STATE, state)
     build_reference(state["pinned"])
+    commit(f"Record the baseline of HAProxy {(MAIN / 'crates/hap-core/VERSION').read_text().split()[0]}")
 
 
 # --- following upstream --------------------------------------------------------
 
 def pending(args) -> None:
-    git("fetch", "-q", "--tags", "origin", cwd=UPSTREAM)
+    git("fetch", "-q", "--tags", CFG["upstream_remote"], cwd=UPSTREAM)
     state, target = load(STATE, {}), resolve(args.target)
     owner = {f: s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", []) for f in s["c_files"]}
     ported = {s for i in items().values() if i["status"] == "done" for s in i["subsystems"]}
@@ -132,8 +146,22 @@ def pending(args) -> None:
         print(sha, git("log", "-1", "--format=%s", sha, cwd=UPSTREAM))
         print("   ", ", ".join(f"{s} ({'ported' if s in ported else 'not ported'})" for s in subs) or "tests or docs only")
         print("   ", " ".join(relevant[:12]))
+        if LINE != "dev":
+            print("   ", backport_hint(sha))
     save(STATE, state)
     print(f"{shown} shown, {auto} recorded automatically as not touching source, {len(undecided(target))} undecided in total")
+
+
+def backport_hint(sha: str) -> str:
+    """Stable commits are backports; main usually has the port already."""
+    origin = re.findall(r"cherry picked from commit ([0-9a-f]{40})", git("show", "-s", "--format=%B", sha, cwd=UPSTREAM))
+    if not origin:
+        return "not a backport"
+    state = json.loads(git("show", "origin/main:port/upstream.json", cwd=MAIN))
+    known = state["commits"].get(origin[0])  # the first line names the commit in the development branch
+    if known is None:
+        return f"backport of {origin[0]}, older than main's first pin: compare the code"
+    return f"backport of {origin[0]}: main decided {known['decision']} ({known.get('item') or known['reason']})"
 
 
 def decide(args) -> None:
@@ -259,7 +287,7 @@ def lessons(args) -> None:
 def merge(args) -> None:
     item = items().get(args.item) or sys.exit("no such item")
     tree = next((Path(t) for t in re.findall(r"^worktree (.+)$", git("worktree", "list", "--porcelain", cwd=MAIN), re.M)
-                 if Path(t) != MAIN and f"Item: {args.item}" in git("log", "--format=%B", "main..HEAD", cwd=Path(t)).splitlines()), None)
+                 if Path(t) != MAIN and f"Item: {args.item}" in git("log", "--format=%B", f"{BRANCH}..HEAD", cwd=Path(t)).splitlines()), None)
     if tree is None:
         sys.exit(f"no worktree has commits with the trailer `Item: {args.item}`")
     if len(args.lesson.split()) < 4:
@@ -268,12 +296,12 @@ def merge(args) -> None:
     if not head.startswith(args.sha) or len(args.sha) < 7:
         sys.exit(f"the branch is at {head[:12]}, not at the commit you reviewed; review the difference first")
     with locked("merge"):
-        if git("branch", "--show-current", cwd=MAIN) != "main":
-            sys.exit("the main checkout is not on main")
-        if sh(["git", "rebase", "main"], tree, check=False).returncode:
+        if git("branch", "--show-current", cwd=MAIN) != BRANCH:
+            sys.exit(f"the main checkout is not on {BRANCH}")
+        if sh(["git", "rebase", BRANCH], tree, check=False).returncode:
             files = git("diff", "--name-only", "--diff-filter=U", cwd=tree)
             git("rebase", "--abort", cwd=tree, check=False)
-            sys.exit(f"conflict with main in:\n{files}\nAsk the implementer to rebase onto main and resolve it.")
+            sys.exit(f"conflict with {BRANCH} in:\n{files}\nAsk the implementer to rebase onto {BRANCH} and resolve it.")
         # Gate the exact tree that will land.
         if errors := branch_policy(tree) + gates(tree, item["vtc"]):
             sys.exit("NOT MERGED\n\n" + "\n\n".join(errors))
@@ -328,10 +356,12 @@ def parity(args) -> None:
     write_ratchet("passing-configs.txt", ratchet(MAIN, "passing-configs.txt") | same)
     save(PORT / "parity/failing.json", {t: f"{r.status}: {r.detail[:300]}" for t, r in results.items() if t not in good}
          | {n: d[:1200] for n, d in diffs.items() if d})
-    missing = keywords(REFERENCE / "haproxy") - keywords(exe)
+    theirs, ours = keywords(REFERENCE / "haproxy"), keywords(exe)
+    missing, extra = theirs - ours, ours - theirs
     save(PORT / "parity/missing-keywords.json", sorted(missing))
+    save(PORT / "parity/extra-keywords.json", sorted(extra))
     commit("Update parity")
-    print(f"{len(missing)} registered keywords missing")
+    print(f"{len(missing)} registered keywords missing, {len(extra)} that this version does not have")
     print(f"tests {len(good)}/{len(results)} ({len(good - before)} new), config checks {len(same)}/{len(diffs)} identical")
     if lost := sorted(before - good):
         print("LOST: " + ", ".join(lost))
@@ -339,6 +369,8 @@ def parity(args) -> None:
 
 def remaining(target: str) -> list[str]:
     """Everything between here and the goal. Empty: the goal is met."""
+    if LINE != "dev" and not supported().get(LINE):
+        return []  # unmaintained upstream: nothing more is done here
     state, out, todo = load(STATE, None), [], items()
     if state is None or not (REFERENCE / "haproxy").exists():
         return ["the reference is not built; run bootstrap"]
@@ -359,12 +391,110 @@ def remaining(target: str) -> list[str]:
     missing = load(PORT / "parity/missing-keywords.json", None)
     if missing is None or missing:
         out.append("parity was never measured" if missing is None else f"{len(missing)} registered keywords missing")
+    if extra := load(PORT / "parity/extra-keywords.json", []):
+        out.append(f"{len(extra)} registered keywords that this version does not have")
     ported = {s for i in todo.values() if i["status"] == "done" for s in i["subsystems"]}
     skip = set(CFG.get("not_ported", []))
-    every = {s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", [])}
+    every = {s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", [])
+             if not s["c_files"] or any((REFERENCE / f).exists() for f in s["c_files"])}
     if missing := sorted(every - ported - skip):
         out.append(f"{len(missing)} subsystems without finished work: {', '.join(missing)}")
+    if LINE == "dev" and not out:  # stable branches are cut from finished work, newest first
+        out = [f"version {v}: {s}" for v in supported() if (s := line_state(v)) != "matched"]
     return out
+
+
+# --- version lines -------------------------------------------------------------
+
+def supported() -> dict[str, dict]:
+    """Stable versions upstream still maintains, newest first. Others are not reimplemented."""
+    lines = load(PORT / "lines.json", {})
+    return {v: lines[v] for v in sorted(lines, key=lambda v: [int(n) for n in v.split(".")], reverse=True)}
+
+
+def checkout_of(version: str) -> Path:
+    return MAIN.parent / f"{MAIN.name}-{version}"
+
+
+def line_state(version: str) -> str:
+    tree = checkout_of(version)
+    if not (tree / "port").exists():
+        exists = git("ls-remote", "--heads", "origin", version, cwd=MAIN, check=False).strip()
+        return "branch exists, no checkout here" if exists else "no branch yet"
+    out = sh([sys.executable, "-B", str(tree / ".claude/skills/catch-up/scripts/port.py"), "status"], tree, check=False).stdout
+    left = [l[2:] for l in out.splitlines() if l.startswith("- ")]
+    return "; ".join(left) if left else "matched" if "goal met" in out else out[-300:]
+
+
+def lines(args) -> None:
+    if LINE != "dev":
+        sys.exit("run this on main")
+    with urllib.request.urlopen(urllib.request.Request(CFG["versions_url"], headers={"User-Agent": "curl/8"}), timeout=30) as r:
+        page = r.read().decode(errors="replace")
+    found = {}
+    for row in re.findall(r"<tr.*?</tr>", page, re.S | re.I):
+        cells = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", c)).split())
+                 for c in re.findall(r"<t[dh].*?</t[dh]>", row, re.S | re.I)]
+        if len(cells) > 4 and re.fullmatch(r"\d+\.\d+", cells[0]) and "(" in cells[2]:
+            found[cells[0]] = {"support": cells[2], "release": cells[3]}
+    kept = {v: d for v, d in found.items() if "unmaintained" not in d["support"]}
+    if len(found) < 10 or not 2 <= len(kept) <= 15:
+        sys.exit(f"cannot read the version table of {CFG['versions_url']} any more; port/lines.json is unchanged")
+    for gone in supported().keys() - kept.keys():
+        print(f"{gone} is no longer maintained upstream: no further work on it")
+    save(PORT / "lines.json", kept)
+    commit("Update the supported HAProxy versions")
+    for v, d in supported().items():
+        print(f"{v:5} {d['release']:8} {d['support']:32} {line_state(v)}")
+
+
+def cut(args) -> None:
+    v, order, tree = args.version, list(supported()), checkout_of(args.version)
+    if LINE != "dev":
+        sys.exit("run this on main")
+    if v not in order:
+        sys.exit(f"{v} is not maintained upstream, so it is not reimplemented. Supported: {', '.join(order)}")
+    if tree.exists():
+        sys.exit(f"{tree} exists")
+    url = git("remote", "get-url", "origin", cwd=MAIN, check=False)
+    url = str(MAIN) if url.startswith("error") else url
+    git("clone", "-q", url, str(tree), cwd=MAIN.parent)
+    for key in ("user.name", "user.email"):
+        if value := git("config", key, cwd=MAIN, check=False):
+            git("config", key, value, cwd=tree)
+    if git("ls-remote", "--heads", "origin", v, cwd=tree):
+        git("checkout", "-q", v, cwd=tree)
+        print(f"checked out the existing branch in {tree}; run its `port.py bootstrap`")
+        return
+    # Its own .0 release if we made it, else the next newer version: least to change.
+    newer = order[order.index(v) - 1] if order.index(v) else "main"
+    base = f"v{v}.0" if git("tag", "-l", f"v{v}.0", cwd=tree) else f"origin/{newer}"
+    state = remaining("latest") if newer == "main" else [s] if (s := line_state(newer)) != "matched" else []
+    if state and not (newer == "main" and all(s.startswith("version ") for s in state)) and not base.startswith("v"):
+        shutil.rmtree(tree)
+        sys.exit(f"{newer} is not matched yet, and {v} would inherit its gaps:\n" + "\n".join(state))
+    git("checkout", "-q", "--no-track", "-b", v, base, cwd=tree)
+    config = tree / "port/config.toml"
+    text = config.read_text()
+    for key, value in {"line": v, "branch": v, "upstream_remote": v, "reference": f"../upstream/ref-{v}",
+                       "upstream_url": CFG["stable_url"].format(version=v)}.items():
+        text = re.sub(rf'^({key}\s*=\s*)"[^"]*"', rf'\g<1>"{value}"', text, count=1, flags=re.M)
+    config.write_text(text)
+    # Everything measured or planned belongs to the version it was measured for.
+    for old in [*(tree / "port/items").glob("*.toml"), tree / "port/upstream.json", tree / "port/lessons.jsonl",
+                *(p for p in (tree / "port/parity").iterdir() if p.name not in ("passing.txt", "passing-configs.txt"))]:
+        old.unlink(missing_ok=True)
+    (tree / "port/items").mkdir(exist_ok=True)
+    git("add", "-A", cwd=tree)
+    git("commit", "-q", "-m", f"Start the {v} branch from {base.removeprefix('origin/')}", cwd=tree)
+    print(f"created {tree} from {base}; run its `port.py bootstrap`, then its scripts/run.sh")
+
+
+def wait_line(args) -> None:
+    pid = GIT_DIR.parent.parent / f"{MAIN.name}-{args.version}/.git/port-run.pid"
+    while pid.exists() and Path(f"/proc/{pid.read_text().strip()}").exists():
+        time.sleep(20)
+    print(f"{args.version}: {line_state(args.version)}")
 
 
 def where(args) -> None:
@@ -372,8 +502,9 @@ def where(args) -> None:
 
 
 def status(args) -> None:
-    state = load(STATE, {"pinned": "?"})
-    print(f"pinned to {git('describe', '--tags', state['pinned'], cwd=UPSTREAM)}, target {args.target}")
+    state = load(STATE, None)
+    pin = git("describe", "--tags", state["pinned"], cwd=UPSTREAM, check=False) if state else "nothing yet"
+    print(f"{BRANCH}: pinned to {pin}, target {args.target}")
     print("\n".join(f"- {r}" for r in remaining(args.target)) or "goal met")
     if GOAL.exists():
         print("active goal:", GOAL.read_text())
@@ -387,7 +518,7 @@ def release(args) -> None:
     if left := remaining(pinned):
         sys.exit("not matched yet:\n" + "\n".join(left))
     git("tag", "-a", tag, "-m", f"Matches HAProxy {tag}", cwd=MAIN)
-    push("main", tag)
+    push(BRANCH, tag)
     print(f"tagged {tag}")
 
 
@@ -408,7 +539,7 @@ def goal(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True, metavar="command")
-    for fn in (bootstrap, where, ready, lessons, parity, decide, release):
+    for fn in (bootstrap, lines, where, ready, lessons, parity, decide, release):
         sub.add_parser(fn.__name__).set_defaults(fn=fn)
     for fn in (status, advance, pending):
         p = sub.add_parser(fn.__name__)
@@ -416,6 +547,10 @@ def main() -> None:
         if fn is pending:
             p.add_argument("count", nargs="?", type=int, default=20)
         p.add_argument("target", nargs="?", default="latest")
+    for name, fn in (("cut", cut), ("wait-line", wait_line)):
+        p = sub.add_parser(name)
+        p.add_argument("version")
+        p.set_defaults(fn=fn)
     p = sub.add_parser("check")
     p.add_argument("item", nargs="?")
     p.set_defaults(fn=check)

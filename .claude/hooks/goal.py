@@ -14,6 +14,8 @@ if goal is None or goal["session"] != event["session_id"]:
     sys.exit(0)
 if any(t.get("type") == "subagent" for t in event.get("background_tasks") or []):
     sys.exit(0)  # paused, not stopped: a finishing implementer wakes the session
+if any("wait-line" in t.get("command", "") for t in event.get("background_tasks") or []):
+    sys.exit(0)  # another version line is being worked on by a session of its own
 
 from port import remaining  # noqa: E402  (slow import only when needed)
 

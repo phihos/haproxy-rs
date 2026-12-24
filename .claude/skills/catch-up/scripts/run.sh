@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../../../.." || exit 1
 goal=$(git rev-parse --path-format=absolute --git-common-dir)/port-goal.json
 log=${CATCH_UP_LOG:-target/catch-up.jsonl}
 mkdir -p "$(dirname "$log")"
+echo $$ >"${goal%/*}/port-run.pid"
 # By default headless Claude Code kills background agents after 10 minutes; implementers need longer.
 export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=1000
 

@@ -5,6 +5,16 @@ like the original. Work in progress; the current state is one command away:
 
     python3 .claude/skills/catch-up/scripts/port.py status
 
+## Versions
+
+| Branch | Follows |
+|---|---|
+| `main` | HAProxy's development version |
+| `3.5`, `3.4`, ... | that stable version, while upstream maintains it; created once `main` is matched |
+
+`port.py lines` shows the supported versions and how far each branch is. Versions that upstream no longer maintains are not
+reimplemented.
+
 ## Catching up with HAProxy
 
 Open Claude Code in this directory, in auto mode so it can work unattended, and run:

@@ -13,7 +13,7 @@ rules are in `CLAUDE.md` and `docs/ARCHITECTURE.md`. Below, `port` means `python
 
 ## Start
 
-1. `port status`. If the reference is missing, `port bootstrap`; install what it asks for.
+1. `port status`, and on `main` also `port lines`. If the reference is missing, `port bootstrap`; install what it asks for.
 2. Unless `port status` shows a goal for this session already: `port goal set ${CLAUDE_SESSION_ID} <target> [limits]`.
 3. Items marked `active` without a running agent were interrupted. Their worktrees (`git worktree list`) keep the work, committed
    or not. In a resumed session, wake the same implementer with SendMessage; it still knows what it was doing. Otherwise commit
@@ -24,6 +24,10 @@ The goal is met when every upstream commit up to the target has a decision and i
 and tests, config checks and registered keywords equal the reference. A hook measures this whenever you stop, and sends
 you back while anything is left. Only the user ends it earlier. Do not ask whether to go on, do not summarise and wait.
 Ask the user only for what nobody else can provide, and continue with other work meanwhile.
+
+A git branch is one HAProxy version line: `main` is the development version, `3.5` is HAProxy 3.5. Everything here concerns the
+branch of this checkout. On `main`, the goal also includes every stable version upstream still maintains; they start once `main`
+is matched, see [version-lines.md](version-lines.md). Versions that upstream does not maintain are never worked on.
 
 ## Loop
 
@@ -45,6 +49,8 @@ Ask the user only for what nobody else can provide, and continue with other work
    and refusals showed, apply it with the improve-loop skill, and record it as the merge's `--lesson`. Hold a
    retrospective after every five merges, and whenever progress stalls.
 8. After every few merges `port parity`, which finds tests that pass as a side effect. Then go on with step 1.
+
+When `main` itself is matched, take the supported versions one at a time, newest first.
 
 A `BLOCKED:` report is information, not an end. Read the evidence yourself, `port block <id> <reason>`, plan something
 different, and `port supersede <id> <new ids>`. An open blocked item keeps the goal open.

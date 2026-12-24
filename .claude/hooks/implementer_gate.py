@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import _lib  # noqa: F401
-from common import GIT_DIR, MAIN, branch_policy, gates, git, items, top
+from common import BRANCH, GIT_DIR, MAIN, branch_policy, gates, git, items, top
 
 event = json.load(sys.stdin)
 tree = top(Path(event["cwd"]))
@@ -18,7 +18,7 @@ def refuse(reason: str) -> None:
     sys.exit(2)
 
 
-names = set(re.findall(r"^Item: (\S+)$", git("log", "--format=%B", "main..HEAD", cwd=tree), re.M))
+names = set(re.findall(r"^Item: (\S+)$", git("log", "--format=%B", f"{BRANCH}..HEAD", cwd=tree), re.M))
 known = items(tree)
 if len(names) != 1 or not names <= known.keys():
     refuse("Commit your work with the trailer line `Item: <id>`, naming your one item from port/items/. "

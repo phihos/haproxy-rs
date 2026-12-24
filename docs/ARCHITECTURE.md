@@ -14,6 +14,17 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    `-vv` and `feature()` list a feature only once it works.
 4. **Untrusted input never panics** and never grows memory beyond the configured limits (`tune.*`).
 
+## Version lines
+
+Branches mirror HAProxy's: `main` follows the development version, and each stable version that upstream still maintains has a
+branch named after it (`3.5`), which follows that version's own upstream repository and carries its release tags. The versions
+come from the table on haproxy.org (`port/lines.json`). Unmaintained versions are not implemented, and a branch gets no more work
+once its version reaches its end of life.
+
+A stable branch is cut from the next newer one and then behaves as *its* version does: newer keywords are unknown, older defaults
+and messages apply. Differences are made in the code of that branch, never by runtime version checks. So keep version-dependent
+facts (defaults, keyword tables, messages) in one place each, where a branch can change them with a small diff.
+
 ## What is not ported
 
 Memory pools, buffer wait queues, intrusive lists, ebtrees, hand-written refcounts, tasklets, the poller

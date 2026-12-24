@@ -151,6 +151,30 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(code, 0, "a failed push does not stop the work")
         self.assertIn("push failed", out)
 
+    def test_version_lines(self):
+        (self.repo / "port/lines.json").write_text(json.dumps({"3.5": {"support": "stable", "release": "3.5.2"}}))
+        self.git("commit", "-qam", "lines", "--allow-empty")
+        run(["git", "init", "-q", "--bare", "-b", "main", str(self.tmp / "remote")], self.tmp)
+        self.git("remote", "add", "origin", str(self.tmp / "remote"))
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("not maintained upstream", self.port("cut", "3.1")[1])
+        self.assertIn("would inherit its gaps", self.port("cut", "3.5")[1])
+        self.assertFalse((self.tmp / "repo-3.5").exists())
+        self.git("tag", "v3.5.0")
+        self.git("push", "-q", "origin", "v3.5.0")
+        code, out = self.port("cut", "3.5")
+        self.assertEqual(code, 0, out)
+        line = self.tmp / "repo-3.5"
+        self.assertEqual(self.git("branch", "--show-current", cwd=line), "3.5")
+        config = (line / "port/config.toml").read_text()
+        for expected in ('"3.5"', "haproxy-3.5.git", "../upstream/ref-3.5"):
+            self.assertIn(expected, config)
+        self.assertEqual(list((line / "port/items").iterdir()), [], "plans of another version do not carry over")
+        script = str(line / ".claude/skills/catch-up/scripts/port.py")
+        self.assertIn("run bootstrap", run([sys.executable, "-B", script, "status"], line)[1])
+        (line / "port/lines.json").write_text("{}")
+        self.assertIn("goal met", run([sys.executable, "-B", script, "status"], line)[1], "end of life ends the work")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
