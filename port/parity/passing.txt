@@ -2,6 +2,7 @@ reg-tests/balance/balance-rr.vtc
 reg-tests/balance/balance-uri.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
 reg-tests/cli/levels.vtc
+reg-tests/cli/payload_parsing.vtc
 reg-tests/compression/basic.vtc
 reg-tests/compression/etags_conversion.vtc
 reg-tests/compression/filter-before-options.vtc
@@ -55,13 +56,17 @@ reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
 reg-tests/http-messaging/http_no_delay.vtc
 reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
+reg-tests/http-rules/acl_icase_tree.vtc
+reg-tests/http-rules/acl_map_updates.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
 reg-tests/http-rules/capture_len_listen_as_backend.vtc
+reg-tests/http-rules/cli_acl_map.vtc
 reg-tests/http-rules/declare_capture.vtc
 reg-tests/http-rules/default_rules.vtc
 reg-tests/http-rules/del_header.vtc
 reg-tests/http-rules/headers_bin.vtc
 reg-tests/http-rules/http_return.vtc
+reg-tests/http-rules/map_acl_long_lines.vtc
 reg-tests/http-rules/map_ordering.vtc
 reg-tests/http-rules/map_regm_in_acl.vtc
 reg-tests/http-rules/map_regm_with_backref.vtc

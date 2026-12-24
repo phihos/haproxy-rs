@@ -1,5 +1,5 @@
 title = "Runtime API: maps, ACLs and payloads"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["cli-core", "sample-registry"]
 touches = ["crates/hap-proxy/src/cli/maps.rs", "crates/hap-sample/src/pattern/"]
