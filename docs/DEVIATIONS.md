@@ -1,4 +1,10 @@
 # Deviations from C HAProxy
 
-Only differences that Rust-only dependencies force. The harness appends approved ones, with the work item.
+Only differences that Rust-only dependencies force. The coordinator adds them, with the work item.
 
+- `-vv` names rustls as the TLS library, while `ssllib_name_startswith()` and `openssl_version_atleast()` answer like
+  OpenSSL 3.0, so existing configurations take the same branches.
+- TLS 1.0 and 1.1, DHE and static RSA key exchange, and engines are not available: rustls does not implement them.
+- OpenSSL error strings in logs and samples cannot be reproduced in full.
+- PCRE2 recursion and backtracking verbs are not supported in regular expressions.
+- 51Degrees, DeviceAtlas and WURFL are proprietary C libraries and are left out.

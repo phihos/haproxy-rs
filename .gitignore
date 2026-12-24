@@ -1,3 +1,4 @@
 /target
 __pycache__/
-/harness/logs/
+/.claude/worktrees/
+/.claude/settings.local.json

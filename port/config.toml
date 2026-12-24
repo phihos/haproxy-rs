@@ -1,0 +1,15 @@
+# Paths are relative to the main checkout.
+upstream_url    = "https://github.com/haproxy/haproxy.git"
+upstream_branch = "master"
+upstream        = "../upstream/haproxy"   # clone that follows upstream
+reference       = "../upstream/ref"       # C build at the pinned commit: the oracle
+vtest           = "../upstream/bin/vtest"
+make            = ["TARGET=linux-glibc", "USE_OPENSSL=1", "USE_QUIC=1", "USE_QUIC_OPENSSL_COMPAT=1", "USE_PCRE2=1", "USE_LUA=1", "LUA_INC=/usr/include/lua5.4"]
+vtc_jobs        = 8
+
+# Crates that wrap or build C. Checked against Cargo.lock, so transitive use counts.
+forbidden_crates = ["cc", "cmake", "bindgen", "pkg-config", "vcpkg", "ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys", "openssl", "openssl-sys", "mlua", "mlua-sys", "pcre2", "pcre2-sys", "libz-sys", "libz-ng-sys", "lua-src", "luajit-src"]
+# Implementers may not change these: they define what "correct" means.
+protected = [".claude/", "port/", "docs/", "CLAUDE.md"]
+# Subsystems that do not count towards the goal, see docs/ARCHITECTURE.md.
+not_ported = ["device-detection", "bench-tools", "buffers-memory", "containers", "event-loop", "connection-layer", "time-counters"]

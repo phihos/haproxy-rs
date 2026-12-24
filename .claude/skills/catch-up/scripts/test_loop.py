@@ -1,0 +1,140 @@
+"""Tests the loop's hooks and merge path in a throwaway repository, without calling a model.
+
+    python3 .claude/skills/catch-up/scripts/test_loop.py
+"""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+ITEM = '''title = "t"\nstatus = "ready"\npriority = 1\ndepends_on = []\ntouches = ["{touches}"]
+subsystems = []\nupstream = []\nvtc = []\ndetails = "d"\n'''
+
+
+def run(cmd, cwd, stdin=""):
+    p = subprocess.run(cmd, cwd=cwd, input=stdin, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return p.returncode, p.stdout
+
+
+class LoopTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="lt-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = self.tmp / "repo"
+        for name in (".claude", "docs", "port"):
+            shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("worktrees", "__pycache__", "items"))
+        (self.tmp / "upstream").symlink_to(ROOT.parent / "upstream")
+        (self.repo / ".gitignore").write_text("/target\n__pycache__/\n/.claude/worktrees/\n")
+        for name in ("passing.txt", "passing-configs.txt"):
+            (self.repo / "port/parity" / name).write_text("")
+        for crate in ("hap-core", "hap-http"):  # not the real crates, so the test stays fast
+            src = self.repo / "crates" / crate / "src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_text("//! x\n")
+            (src.parent / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\nversion = "0.1.0"\nedition = "2024"\n')
+        (self.repo / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n')
+        (self.repo / "port/items").mkdir()
+        for name, touches in (("a", "crates/hap-core/"), ("b", "crates/hap-http/"), ("c", "crates/hap-core/src/")):
+            (self.repo / f"port/items/{name}.toml").write_text(ITEM.format(touches=touches))
+        self.git("init", "-qb", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        run(["cargo", "metadata", "--format-version", "1", "--offline"], self.repo)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+
+    def git(self, *args, cwd=None):
+        code, out = run(["git", *args], cwd or self.repo)
+        self.assertEqual(code, 0, out)
+        return out.strip()
+
+    def port(self, *args, cwd=None):
+        return run([sys.executable, "-B", str(self.repo / ".claude/skills/catch-up/scripts/port.py"), *args], cwd or self.repo)
+
+    def hook(self, name, **event):
+        event = {"session_id": "s1", "cwd": str(self.repo), **event}
+        return run([sys.executable, "-B", str(self.repo / f".claude/hooks/{name}.py")], self.repo, json.dumps(event))
+
+    def worktree(self, name):
+        tree = self.repo / ".claude/worktrees" / name
+        self.git("worktree", "add", "-q", "--lock", "-b", f"w-{name}", str(tree))
+        return tree
+
+    def test_goal_holds_until_met(self):
+        self.assertEqual(self.hook("goal")[0], 0, "sessions without a goal are left alone")
+        self.port("goal", "set", "s1", "latest")
+        code, out = self.hook("goal")
+        self.assertEqual(code, 2)
+        self.assertIn("reference tests do not pass", out)
+        self.assertEqual(self.hook("goal", session_id="other")[0], 0)
+        self.assertEqual(self.hook("goal", background_tasks=[{"type": "subagent"}])[0], 0, "waiting is not stopping")
+        for _ in range(12):
+            code, out = self.hook("goal")
+            self.assertEqual(code, 2, "stalling is no way out")
+        self.assertIn("Nothing landed", out)
+
+    def test_limits_only_when_set(self):
+        self.port("goal", "set", "s1", "latest", "--hours", "0.0000001")
+        code, out = self.hook("goal")
+        self.assertEqual(code, 0)
+        self.assertIn("limit the user set", out)
+
+    def test_guard(self):
+        self.port("goal", "set", "s1", "latest")
+        bash = lambda c, **e: self.hook("guard", tool_name="Bash", tool_input={"command": c}, **e)[0]
+        edit = lambda f, **e: self.hook("guard", tool_name="Edit", tool_input={"file_path": str(f)}, **e)[0]
+        self.assertEqual(bash("python3 .claude/skills/catch-up/scripts/port.py goal stop"), 2)
+        self.assertEqual(bash("rm .git/port-goal.json"), 2)
+        self.assertEqual(bash("cargo build"), 0)
+        self.assertEqual(edit(self.repo / "crates/hap-core/src/lib.rs"), 2, "the coordinator does not write code")
+        self.assertEqual(edit(self.repo / "port/items/a.toml"), 0)
+        tree = self.worktree("a")
+        me = {"agent_type": "implementer", "cwd": str(tree)}
+        self.assertEqual(edit(tree / "crates/hap-core/src/lib.rs", **me), 0)
+        self.assertEqual(edit(tree / "port/parity/passing.txt", **me), 2)
+        self.assertEqual(edit(self.repo / "crates/hap-core/src/lib.rs", **me), 2)
+        self.assertEqual(bash("python3 x/port.py merge a 1234567", **me), 2)
+
+    def test_scheduling(self):
+        self.assertEqual(self.port("ready")[1].split(), ["a", "b"], "c overlaps a")
+        self.assertEqual(self.port("start", "a", "b")[0], 0)
+        self.assertNotEqual(self.port("start", "c")[0], 0)
+        self.port("block", "a", 'needs "x" first')
+        self.assertIn('note = "needs \\"x\\" first"', (self.repo / "port/items/a.toml").read_text())
+        self.assertEqual(self.port("ready")[1].split(), ["c"])
+        self.assertEqual(self.port("supersede", "a", "c")[0], 0)
+
+    def test_gate_and_merge(self):
+        self.port("start", "a")
+        tree = self.worktree("a")
+        stop = lambda msg="done": self.hook("implementer_gate", cwd=str(tree), agent_type="implementer", last_assistant_message=msg)
+        self.assertIn("trailer", stop()[1])
+        lib = tree / "crates/hap-core/src/lib.rs"
+        lib.write_text("//! Bad.\npub fn  x( ){}\n")
+        self.git("commit", "-qam", "Add x\n\nItem: a", cwd=tree)
+        code, out = stop()
+        self.assertEqual(code, 2)
+        self.assertIn("cargo fmt", out)
+        self.assertEqual(stop("BLOCKED: no idea")[0], 0)
+        reviewed = self.git("rev-parse", "HEAD", cwd=tree)
+        self.assertIn("NOT MERGED", self.port("merge", "a", reviewed)[1])
+        lib.write_text("//! Good.\n")
+        self.git("commit", "-qam", "Fix\n\nItem: a", cwd=tree)
+        self.assertEqual(stop()[0], 0)
+        self.assertIn("review the difference", self.port("merge", "a", reviewed)[1])
+        (self.repo / "docs/DEVIATIONS.md").write_text("moved\n")
+        self.git("commit", "-qam", "main moved")
+        code, out = self.port("merge", "a", self.git("rev-parse", "HEAD", cwd=tree))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / "crates/hap-core/src/lib.rs").read_text(), "//! Good.\n")
+        self.assertIn('status = "done"', (self.repo / "port/items/a.toml").read_text())
+        self.assertFalse(tree.exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

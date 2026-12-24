@@ -1,7 +1,7 @@
 """Second oracle: `haproxy -c` on upstream's sample configs plus our own.
 
 Exit code and messages must equal the reference's. Our own cases live in
-parity/configs/*.cfg; a `# args: ...` first line adds command-line arguments.
+port/configs/*.cfg; a `# args: ...` first line adds command-line arguments.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ NOISE = [(re.compile(r"\(\d+\) : "), "(PID) : "), (re.compile(r"/\S*/haproxy\b")
 def cases(upstream: Path, root: Path) -> dict[str, Path]:
     found = sorted((upstream / "tests/conf").glob("*.cfg")) + sorted((upstream / "examples").glob("*.cfg"))
     out = {str(p.relative_to(upstream)): p for p in found}
-    out |= {str(p.relative_to(root)): p for p in sorted((root / "parity/configs").glob("*.cfg"))}
+    out |= {str(p.relative_to(root)): p for p in sorted((root / "port/configs").glob("*.cfg"))}
     return out
 
 

@@ -1,0 +1,17 @@
+# Review an item
+
+The gates already passed; do not repeat them. Look for what they cannot see. In the implementer's worktree:
+
+1. `git diff main...HEAD`, all of it. Compare it with the C code named in `upstream`, function by function.
+2. For doubtful behaviour, run both binaries side by side on the same input. Try inputs the tests do not: malformed, oversized,
+   split across packets, wrong argument counts.
+3. Check the report against the diff: is everything the item asks for there?
+
+Send back:
+- behaviour that differs from C and belongs to this item;
+- anything claimed done but missing, stubbed, or made to pass by recognising the test;
+- panics or unbounded memory reachable from the network, blocking calls on an event loop, unsafe code without need;
+- structure that breaks `docs/ARCHITECTURE.md`, C transliterated into Rust, or designs that force later rewrites.
+
+Each finding: file and line, what C does and where, what this does instead. Style preferences are not findings. If nothing is
+left, merge exactly the commit you reviewed.

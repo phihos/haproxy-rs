@@ -1,0 +1,30 @@
+{
+  "model": "claude-opus-5-6",
+  "worktree": { "baseRef": "head" },
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "1000"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(python3 .claude/skills/catch-up/scripts/port.py *)",
+      "Bash(cargo build *)", "Bash(cargo test *)", "Bash(cargo clippy *)", "Bash(cargo fmt *)", "Bash(cargo check *)",
+      "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git add *)", "Bash(git commit *)",
+      "Agent(implementer)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\"", "timeout": 60 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{ "type": "command", "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"", "timeout": 30 }] }
+    ],
+    "SubagentStop": [
+      { "matcher": "^implementer$", "hooks": [{ "type": "command", "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/implementer_gate.py\"", "timeout": 1800 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/goal.py\"", "timeout": 120 }] }
+    ]
+  }
+}

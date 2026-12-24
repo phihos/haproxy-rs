@@ -3233,7 +3233,7 @@
  "reg_test_dirs": [
   "reg-tests/jwt"
  ],
- "rust_port_notes": "RustCrypto rsa/p256/p384/p521/ed25519-dalek; error return values of jwt_verify (-1..-5) are part of the contract. rsa crate has a known timing advisory.",
+ "rust_port_notes": "RustCrypto rsa/p256/p384/p521/ed25519-dalek; return values of jwt_verify (0, 1, -1..-7, include/haproxy/jwt-t.h:83-92) are part of the contract. rsa crate has a known timing advisory.",
  "size": "L",
  "priority": 3
 },
