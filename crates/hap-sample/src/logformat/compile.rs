@@ -1,28 +1,12 @@
-//! Log-format strings, compiled to a list of nodes.
+//! Compiling a log-format string into its nodes and finishing it once the
+//! proxy is known.
 //! C: log.c: lf_expr_compile, parse_logformat_node_args, lf_expr_postcheck
 
+use super::alias::{ALIASES, Alias, Field, lw};
+use super::options;
 use crate::expr::{Expr, ParseEnv};
 use crate::place::{source_names, use_, val};
 use crate::sample::SmpType;
-
-/// Options of a node (`LOG_OPT_*`).
-pub mod options {
-    pub const HEXA: u32 = 0x0001;
-    pub const MANDATORY: u32 = 0x0002;
-    pub const QUOTE: u32 = 0x0004;
-    pub const REQ_CAP: u32 = 0x0008;
-    pub const RES_CAP: u32 = 0x0010;
-    /// The value is encoded for use in HTTP.
-    pub const HTTP: u32 = 0x0020;
-    pub const ESC: u32 = 0x0040;
-    /// Runs of spaces become one separator.
-    pub const MERGE_SPACES: u32 = 0x0080;
-    pub const BIN: u32 = 0x0100;
-    pub const UTF8: u32 = 0x0200;
-    pub const JSON: u32 = 0x1000;
-    pub const CBOR: u32 = 0x2000;
-    pub const ENCODE: u32 = JSON | CBOR;
-}
 
 const ARGUMENT_FLAGS: [(&[u8], u32); 8] = [
     (b"M", options::MANDATORY),
@@ -33,126 +17,6 @@ const ARGUMENT_FLAGS: [(&[u8], u32); 8] = [
     (b"utf8", options::UTF8),
     (b"json", options::JSON),
     (b"cbor", options::CBOR),
-];
-
-/// What an alias needs from the proxy that logs it (`LW_*` and its mode).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Needs {
-    /// Nothing particular.
-    Nothing,
-    /// The request or the response, which needs HTTP.
-    Message,
-    /// The source address of the server connection.
-    SourceAddress,
-}
-
-/// A `%name` of the log-format language.
-#[derive(Debug)]
-pub struct Alias {
-    pub name: &'static str,
-    /// Only available in HTTP mode.
-    pub http: bool,
-    pub needs: Needs,
-}
-
-const fn tcp(name: &'static str) -> Alias {
-    Alias {
-        name,
-        http: false,
-        needs: Needs::Nothing,
-    }
-}
-
-const fn http(name: &'static str) -> Alias {
-    Alias {
-        name,
-        http: true,
-        needs: Needs::Nothing,
-    }
-}
-
-const fn message(name: &'static str, http: bool) -> Alias {
-    Alias {
-        name,
-        http,
-        needs: Needs::Message,
-    }
-}
-
-const fn source(name: &'static str) -> Alias {
-    Alias {
-        name,
-        http: false,
-        needs: Needs::SourceAddress,
-    }
-}
-
-pub const ALIASES: &[Alias] = &[
-    tcp("o"),
-    tcp("OG"),
-    tcp("B"),
-    http("CC"),
-    http("CS"),
-    tcp("H"),
-    tcp("ID"),
-    message("ST", false),
-    tcp("T"),
-    http("Ta"),
-    tcp("Tc"),
-    tcp("Th"),
-    http("Ti"),
-    tcp("Tl"),
-    http("Tq"),
-    http("Tr"),
-    http("TR"),
-    tcp("Td"),
-    tcp("Ts"),
-    tcp("Tt"),
-    tcp("Tu"),
-    tcp("Tw"),
-    tcp("U"),
-    tcp("ac"),
-    tcp("b"),
-    tcp("bc"),
-    source("bi"),
-    source("bp"),
-    tcp("bq"),
-    tcp("ci"),
-    tcp("cp"),
-    tcp("f"),
-    tcp("fc"),
-    tcp("fi"),
-    tcp("fp"),
-    tcp("ft"),
-    tcp("hr"),
-    tcp("hrl"),
-    tcp("hs"),
-    tcp("hsl"),
-    message("HM", true),
-    message("HP", true),
-    message("HPO", true),
-    message("HQ", true),
-    message("HU", true),
-    message("HV", true),
-    tcp("lc"),
-    tcp("ms"),
-    tcp("pid"),
-    message("r", true),
-    tcp("rc"),
-    message("rt", false),
-    tcp("s"),
-    tcp("sc"),
-    tcp("si"),
-    tcp("sp"),
-    tcp("sq"),
-    tcp("sslc"),
-    tcp("sslv"),
-    tcp("t"),
-    http("tr"),
-    http("trg"),
-    http("trl"),
-    tcp("ts"),
-    tcp("tsc"),
 ];
 
 /// The output type asked for in `%(name:type)`.
@@ -463,7 +327,7 @@ pub fn compile(
                     if let Some(arg) = pending.argument(fmt) {
                         opts = apply_flags(opts, arg);
                     }
-                    if alias.name == "o" {
+                    if alias.field == Field::Options {
                         // the options of all the following nodes
                         defaults = opts;
                         if out.options == 0 {
@@ -544,9 +408,9 @@ fn expression(
 /// Resolves options that exclude each other (`_lf_expr_postcheck_node_opt`).
 fn resolve(mut node: u32, global: u32) -> u32 {
     if node & options::HTTP != 0 {
-        if global & (options::HTTP | options::ENCODE) == global & options::ENCODE
-            && global & options::ENCODE != 0
-        {
+        // Both encodings at once cannot be asked for, so in practice the HTTP
+        // option always wins.
+        if global & (options::HTTP | options::ENCODE) == options::ENCODE {
             node &= !options::HTTP;
         } else {
             node &= !options::ENCODE;
@@ -559,6 +423,11 @@ fn resolve(mut node: u32, global: u32) -> u32 {
 }
 
 impl LogFormat {
+    /// Whether there is nothing to build (`lf_expr_isempty`).
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     /// Finishes the options once the proxy is known and says what it has to
     /// provide (`lf_expr_postcheck`).
     pub fn check(&mut self, proxy: LogProxy<'_>, env: &mut ParseEnv) -> Requirements {
@@ -588,14 +457,16 @@ impl LogFormat {
                 Node::Alias(alias, format) => {
                     if !proxy.defaults
                         && !proxy.http
-                        && (alias.http || alias.needs == Needs::Message)
+                        && (alias.http || alias.lw & (lw::REQ | lw::RESP) != 0)
                     {
                         env.diag(format!(
                             "parsing [{file}:{line}]: format alias '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n",
                             alias.name, proxy.kind, proxy.id
                         ));
                     }
-                    needs.source_address |= alias.needs == Needs::SourceAddress;
+                    needs.source_address |= alias.lw & lw::BCKIP != 0;
+                    needs.response |= alias.lw & lw::RESP != 0;
+                    needs.complete |= alias.lw & lw::BYTES != 0;
                     format
                 }
             };

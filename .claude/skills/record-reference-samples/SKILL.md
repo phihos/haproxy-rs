@@ -1,6 +1,6 @@
 ---
 name: record-reference-samples
-description: Ask the reference haproxy what a sample expression, converter, fetch, ACL or log-format evaluates to, or what it says when refusing one, and compare thousands of cases with the Rust code. Use when adding or changing a fetch, converter, matching method or rule keyword.
+description: Ask the reference haproxy what a sample expression, converter, fetch, ACL or log-format evaluates to (header values and whole log lines), or what it says when refusing one, and compare thousands of cases with the Rust code. Use when adding or changing a fetch, converter, matching method or rule keyword.
 ---
 # Compare expressions with the reference
 
@@ -22,6 +22,20 @@ Without options `record.py` rewrites the committed records next to it. For a new
 - Fetches that depend on the request target get one request each (`TARGETS`); the proxy normalizes
   absolute targets first (default or empty port, missing path), so replay through the H1 parser.
 - Regexes work on bytes: include non-ASCII values and patterns.
+
+## Whole log lines (`lines.tsv`, `--lines N`)
+
+For aliases, encodings (`+json`, `+cbor`), `+M`, merged spaces and truncation; a header value cannot show them,
+because `http-request return hdr` forces the HTTP encoding, which silently disables `%{+json}o`.
+
+- `log stdout format raw local0`, one `log-format` per frontend, 40 frontends a process, one request each.
+- The sender strips trailing NUL and newline bytes, and a CBOR line may hold any byte: compare hex.
+- After each case, a request to a frontend whose format is `END` marks where its line stops, also when it
+  logged nothing. `-q` silences the log on stdout too, so do not pass it.
+- Lines are 1023 bytes at most: long literals near that length probe the truncation rules.
+- At log time of a returned response: `%ts` is `LR`, `%OG` `txn_close`, `%rt` counts all requests from 0,
+  timers are 0 or -1. Leave out what varies (client port, pid, dates, non-negative timers).
+- A renderer test needs no stream: implement `LogContext` on a struct (tests/reference.rs).
 
 ## Before believing a difference
 

@@ -512,6 +512,157 @@ def chunks(items, size):
     return [items[i:i + size] for i in range(0, len(items), size)]
 
 
+# Whole lines written by `log-format`, one frontend per case.
+LINE_URI = '/p/%20;é"{|}\\?a=1&b=#x'
+LINE_HEADERS = ['Host: h.example:81', 'X-List: a, b,"c,d" ,e', 'X-Cap: a"b#c{d|e}f\\g]h', 'X-U: é€\t"x',
+                'X-Num: -42abc']
+LINE_CAPTURES = [' capture request header x-cap len 64', ' capture request header x-u len 6',
+                 ' capture request header x-missing len 8', ' capture response header content-length len 8']
+LINE_ALIASES = ('rt lc ac fc bc sc rc sq bq B U ts tsc OG ID CC CS hr hrl hs hsl s b Tw Tc Tr '
+                'ci fi fp f ft r HM HP HPO HQ HU HV ST H bi bp si sp sslc sslv').split()
+# samples of every type, with the bytes the encoders treat specially
+LINE_EXPRS = ['str(a)', 'str()', 'str("a b\\\"c]d\\\\e")', 'str(é€)', 'int(0)', 'int(-5)', 'int(1234567890123)',
+              'bool(1)', 'bool(0)', 'bin(00ff2261c285e282ac)', 'bin(c3a9010d0a09080c7f)', 'bin(eda080)',
+              'bin(efbfbe)', 'bin(f4908080c0af)', 'bin(e282)', 'bin(00)', 'bin(61)', 'ipv4(1.2.3.4)',
+              'ipv6(::1)', 'meth(GET)', 'str(12x)', 'req.hdr(x-u)', 'req.hdr(x-cap)', 'req.hdr(missing)', 'path',
+              'method', 'str(a),set-var(txn.z)', 'str("#%22")', 'str(x),length']
+GLOBALS = ['', '', '', '%{+json}o ', '%{+json}o ', '%{+cbor}o ', '%{+cbor}o ', '%{+cbor,+bin}o ',
+           '%{+json,+utf8}o ', '%{+Q}o ', '%{+E}o ', '%{+M}o ', '%{+X}o ', '%{+Q,+M}o ', '%{+E,+Q}o ',
+           '%{+bin}o ', '%{+json,+bin}o ', '%{+json,+Q,+X}o ', '%{+M,+X}o ']
+
+
+def line_atom():
+    r = random.random()
+    if r < 0.12:
+        return random.choice([' ', '  ', 'x', ' - ', '%%', '"', '[', ']', 'é', ' {', '\\'])
+    flags = ''
+    if random.random() < 0.45:
+        flags = '{' + ','.join(random.choice('+-') + random.choice(['Q', 'M', 'X', 'E', 'bin', 'utf8', 'json', 'cbor'])
+                               for _ in range(random.randint(1, 3))) + '}'
+    name = ''
+    if random.random() < 0.55:
+        name = '(' + random.choice(['a', 'b_c', 'n-1', 'x' * 30, '']) + random.choice(
+            ['', '', '', ':str', ':sint', ':bool', ':raw']) + ')'
+    if r < 0.55:
+        return '%' + name + flags + random.choice(LINE_ALIASES) + random.choice(['', ' ', ' '])
+    return '%' + name + flags + '[' + random.choice(LINE_EXPRS) + random.choice(
+        ['', '', '', ',hex', ',upper', ',base64']) + ']' + random.choice(['', ' ', ' '])
+
+
+def line_cases(count):
+    cases = []
+    for _ in range(count):
+        head = random.choice(GLOBALS)
+        body = [line_atom() for _ in range(random.randint(1, 7))]
+        if random.random() < 0.05:
+            body.insert(random.randrange(len(body) + 1), '%{+Q}o ')
+        if random.random() < 0.15:
+            # around the 1024 bytes of a line
+            long = random.randint(960, 1023)
+            body.insert(random.randrange(min(len(body), 2) + 1), random.choice(
+                ['y' * long, '%(l)[str(' + 'y' * long + ')] ', '%[str(' + '"' * 1 + '\\"' * (long // 2) + '")]']))
+        cases.append(head + ''.join(body))
+    return cases
+
+
+def header_cases(count):
+    """Formats as `http-request return hdr` builds them, which escapes values
+    for HTTP and so ignores the encodings."""
+    cases = []
+    while len(cases) < count:
+        atoms = [line_atom() for _ in range(random.randint(1, 5))]
+        # what a stream knows while its rules run is the runtime's to test
+        case = random.choice(GLOBALS) + ''.join(a for a in atoms if '[' in a or len(a) < 3 and '%' not in a)
+        if '%[' in case or ')[' in case or '}[' in case:
+            cases.append(case)
+    return cases
+
+
+def free_range(count):
+    """The first of `count` ports below the ephemeral ones that can be bound."""
+    while True:
+        base = 10000 + (os.getpid() * 131 + random.getrandbits(14)) % 20000
+        held = []
+        try:
+            for port in range(base, base + count):
+                held.append(socket.socket())
+                held[-1].setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                held[-1].bind(('127.0.0.1', port))
+            return base
+        except OSError:
+            pass
+        finally:
+            for s in held:
+                s.close()
+
+
+def record_lines(ref, cases):
+    """Rows of the case, what varies with it and the logged bytes in hex."""
+    log = os.path.join(ref.work, 'lines.log')
+    rows = []
+    base = free_range(101)
+    for group in chunks(cases, 40):
+        lines = ['global', ' nbthread 1', ' log stdout format raw local0', 'defaults', ' mode http',
+                 ' timeout client 5s', ' timeout server 5s', ' timeout connect 5s', ' log global',
+                 ' option accept-unsafe-violations-in-http-request']
+        for i, case in enumerate(['%U %H'] + group):
+            lines += [f'frontend f{i}', f' bind 127.0.0.1:{base + i} name lst'] + LINE_CAPTURES
+            lines += [' log-format ' + quote(case), ' http-request return status 200']
+        lines += ['frontend end', f' bind 127.0.0.1:{base + 100}', ' log-format END',
+                  ' http-request return status 200']
+        path = os.path.join(ref.work, 'lines.cfg')
+        with open(path, 'w') as f:
+            f.write('\n'.join(lines) + '\n')
+        with open(log, 'wb') as out:
+            p = subprocess.Popen([ref.binary, '-db', '-f', path], stdout=out, stderr=subprocess.PIPE,
+                                 env=ref.env, cwd=ref.work)
+        read = 0
+
+        def ask(port):
+            for _ in range(300):
+                try:
+                    s = socket.create_connection(('127.0.0.1', port), timeout=5)
+                    break
+                except OSError:
+                    if p.poll() is not None:
+                        raise SystemExit(p.stderr.read().decode('utf8', 'replace')[:3000])
+                    time.sleep(0.02)
+            request = 'GET %s HTTP/1.1\r\n' % LINE_URI + ''.join(h + '\r\n' for h in LINE_HEADERS) + '\r\n'
+            s.sendall(request.encode())
+            while s.recv(65536).find(b'\r\n\r\n') < 0:
+                pass
+            s.close()
+
+        def logged():
+            nonlocal read
+            for _ in range(500):
+                with open(log, 'rb') as f:
+                    f.seek(read)
+                    data = f.read()
+                at = data.find(b'END\n')
+                if at >= 0:
+                    read += at + 4
+                    return data[:at].removesuffix(b'\n')
+                time.sleep(0.01)
+            raise SystemExit('no log line')
+
+        try:
+            for i, case in enumerate(['%U %H'] + group):
+                ask(base + i)
+                # the sentinel's line marks the end of the case's
+                time.sleep(0.002)
+                ask(base + 100)
+                line = logged()
+                if i == 0:
+                    sent, host = line.decode().split()
+                else:
+                    rows.append((case, f'f{i}', str(base + i), str(2 * i), sent, host, line.hex()))
+        finally:
+            p.kill()
+            p.wait()
+    return rows
+
+
 def record_values(ref, cases, warm=False):
     """`%[...]` expressions evaluated by the proxy, twenty per request. `warm`
     first turns over the four entries of the date caches."""
@@ -566,6 +717,7 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=500)
     parser.add_argument('--fuzz', type=int, default=300)
+    parser.add_argument('--lines', type=int, default=300)
     args = parser.parse_args()
     random.seed(args.seed)
     os.makedirs(args.out, exist_ok=True)
@@ -588,6 +740,10 @@ def main():
         if args.out == here:
             values = values[::4] + [v for v in values if 'req.' in v or 'url' in v or 'map' in v]
         randoms = random_cases(args.random)
+        # leaves the sequence of the cases that follow alone
+        state = random.getstate()
+        randoms += header_cases(args.random)
+        random.setstate(state)
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             fine = list(pool.map(lambda c: ref.refusal(c[0], lf_line(c[1])) == 'OK', enumerate(randoms)))
         values += [c for c, ok in zip(randoms, fine) if ok]
@@ -599,6 +755,11 @@ def main():
         write('values.tsv', [(c, v) for c, v in record_values(ref, values) if warm.get(c, v) == v])
         write('targets.tsv', record_targets(ref))
         write('matches.tsv', record_matches(ref, match_cases(args.random)))
+        lines = line_cases(args.lines)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            fine = list(pool.map(lambda c: ref.refusal(c[0], [' log-format ' + quote(c[1])]) == 'OK',
+                                 enumerate(lines)))
+        write('lines.tsv', record_lines(ref, [c for c, ok in zip(lines, fine) if ok]))
 
 
 if __name__ == '__main__':

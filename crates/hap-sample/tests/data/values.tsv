@@ -1242,3 +1242,502 @@
 %[bin(41),le2dec("&: ",1,0),hex,cpl,hex]FFFFFFFFFFFFF1CC
 %[str("&+#;}-,{\\, ??"),neg,hex]0000000000000000
 %[str("~.;"),has_ctl(),reverse,xor(4611686018427387904),djb2,hex]000000008C288245
+%{+M,+X}o %[path,base64] é L2Rpci9wJTIwO3Y= é
+%{+X}[int(1234567890123)] 1234567890123 
+%{+cbor}o %{-E,+X,-cbor}[bin(61),upper] A
+%{+json,+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+utf8,-E}[str("a b\"c]d\\e")]  a b"c]d\e 
+%[str("a b\"c]d\\e")]a b"c]d\e
+%{+M,+X}o %(:sint)[str()]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[req.hdr(x-u),upper]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){+X,-json}[meth(GET),base64]  R0VU 
+%{+E,+Q}o %[int(-5)] %(b_c:sint){+cbor}[str(12x),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[bin(e282)] %(b_c)[meth(GET),hex] -5 MTJ4 � 474554
+%{+Q}[str(é€),base64] w6nigqw= 
+%{-Q}[bin(e282),hex]  {E282  {
+%{+Q}o %(b_c:raw){-X,+cbor,-bin}[bin(00ff2261c285e282ac),base64]  AP8iYcKF4oKs 
+%{-E,+X,+cbor}[bin(00)] %(n-1:bool)[bool(1)]  1 
+%{+cbor}o %(n-1:sint){-json,-X}[str(a),set-var(txn.z),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-cbor,-E,-cbor}[str(a),upper] YQ== A
+%(b_c:sint)[method,base64] R0VU 
+%{+E,+Q}o %(n-1:str){+bin,+cbor}[str(x),length] %{-Q,-bin,+Q}[str(12x)] %(a)[bin(00),upper]%(b_c:raw){-json}[meth(GET)] 1 12x GET
+%{+E}o \%[str(12x),hex]  \313278 
+%{+json,+Q,+X}o   %(n-1)[str("#%22")] %{+Q,-X,+utf8}[str(),base64]    #%22  
+%{+M,+X}o %[bin(00ff2261c285e282ac),base64]  AP8iYcKF4oKs 
+%{+json}o \%[str("a b\"c]d\\e"),upper] %{-utf8,+X,-X}[bool(0),base64]  \A B"C]D\E AAAAAAAAAAA= 
+%{+M,+X}o %{-bin}[ipv4(1.2.3.4)]  1.2.3.4 
+%{+json}o %()[bin(61)] x%(n-1)[req.hdr(x-cap)] a x
+%{+json,+utf8}o %{+M,-M}[bin(00)]%{+X,+M}[bin(efbfbe)]" ￾"
+%{-Q,+utf8,-Q}[bin(efbfbe)] %(a:bool)[int(1234567890123)]é￾ 1234567890123é
+%(){-json,+X,-X}[bin(61)] %(b_c){+cbor,+cbor}[bin(c3a9010d0a09080c7f),hex]]\a C3A9010D0A09080C7F]\
+%{+M}o %[int(-5),hex] ]\ FFFFFFFFFFFFFFFB ]\
+%{+cbor,+bin}o %{+bin}[bin(eda080)] %(){-Q,-X,+M}[bin(00),hex] %{-Q,-E}[bin(00ff2261c285e282ac)]  ��� 00 %00�"a€ 
+%{+Q}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){-json,-cbor}[bool(0)]%{-utf8,+bin}[req.hdr(x-u)] 0
+%{+E}o \%(n-1)[bin(efbfbe)] %[str("#%22")] %(b_c)[bool(0)] \￾ #%22 0
+%{+json}o %[int(0)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){+E,-E,+M}[str(a),set-var(txn.z),upper]  0A 
+%{+X}o %[meth(GET),upper]  GET 
+%(b_c)[int(0)] %(n-1:sint)[int(1234567890123)] %(n-1:bool){-E,+bin,+E}[bin(eda080),upper] 0 1234567890123 ��� 
+%{+cbor}o %(n-1:str)[meth(GET),hex] %[req.hdr(missing),hex] 474554 
+%{+json}o %(n-1){+Q}[bool(1)]  1 
+%{+cbor}o %[int(1234567890123)]  1234567890123 
+%(b_c:str)[ipv6(::1)] %[str("#%22")] ::1 #%22 
+%(a){-M}[str("#%22"),base64] %(n-1:bool)[ipv6(::1),base64] IyUyMg== AAAAAAAAAAAAAAAAAAAAAQ== 
+%{+json}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){-bin,+M}[bin(e282)] %(:bool)[str("#%22")]  � #%22 
+%{+M}o %{+M}[int(1234567890123),base64]%[bool(1),upper]  AAABH3H7BMs=1 
+%{+E}o %(a:bool)[bin(c3a9010d0a09080c7f)] %[bin(c3a9010d0a09080c7f)] %{+bin,-Q}[bool(1)]  é%01%0D%0A	%08%0C%7F é%01%0D%0A	%08%0C%7F 1 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[str(a),set-var(txn.z)]%(b_c:bool)[bool(1),base64]aAAAAAAAAAAE=
+%{+json}o %[bin(eda080),base64] 7aCA
+%[ipv6(::1)] ::1 
+%{+E}o %(b_c:raw)[int(-5)] %(){+utf8}[str(x),length,upper] %[req.hdr(missing),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-cbor}[meth(GET),hex]  -5 1  474554 
+%{+cbor}o %(:str){+M,+cbor}[meth(GET)]%()[bin(f4908080c0af)]  %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){-utf8,+Q}[path]  GET������  /dir/p%20;v 
+%{+json}o %(:sint)[str(),upper] "  "
+%{+json,+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[meth(GET)]  GET 
+%{+E,+Q}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bool(0),upper]%(:bool)[str(é€),base64]%(a)[int(-5),base64]  0w6nigqw=//////////s= 
+%[bin(00ff2261c285e282ac)]  
+%{+Q}o %(:raw){+cbor,+Q,+json}[bin(00),upper]   
+%{+M,+X}o %(:bool)[int(-5),base64]  //////////s= 
+%{+E}o %[bin(e282),hex]%(:sint){-json,-json}[str("#%22"),hex] E28223253232
+%{+X}o %[bin(00ff2261c285e282ac)] 
+%{+json,+bin}o %(a:sint)[bin(00ff2261c285e282ac),hex] \ 00FF2261C285E282AC \
+%{+json,+utf8}o %[bin(00ff2261c285e282ac)] 
+%{+json,+utf8}o [%(n-1:str){-json}[str(a)] %[method,upper] [a GET
+%{+json,+bin}o %{-cbor}[bin(efbfbe)] xx%(b_c:raw){+Q}[ipv6(::1)]  ￾ xx::1 
+%{+json,+utf8}o %[str(a),hex] %{-X,-M}[method]%[req.hdr(missing)] 61 GET
+%{+json,+bin}o %[str(é€)] é€
+%{+E}o %(){+json,+json}[str(a),set-var(txn.z),hex] %[str(12x)] %{+E}[bin(efbfbe),hex] %(n-1)[ipv6(::1)]  61 12x EFBFBE ::1 
+%{+json,+bin}o %{+cbor,-X}[req.hdr(x-u),upper] 
+%{+Q,+M}o %[bool(1),upper]  1 
+\é%{-X,+cbor,+json}[bin(00ff2261c285e282ac),upper] \é 
+%{+Q,+M}o %()[bin(61),hex]  61 
+%{+E}o %[str(a)]  a 
+%{+Q}o %{+cbor,-cbor,+M}[int(0)]%(b_c){-cbor,-cbor}[bin(e282),hex]  0E282 
+%{+E}o %(a){+Q}[int(-5)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[bin(c3a9010d0a09080c7f),hex] %(b_c:str){+json,-json,+E}[int(1234567890123),base64]  -5 C3A9010D0A09080C7F AAABH3H7BMs= 
+%{+X}o %[ipv6(::1),base64] %[bool(1)] ]%{-cbor,+json}[bin(f4908080c0af),upper]  AAAAAAAAAAAAAAAAAAAAAQ== 1 ]������ 
+%{+bin}o %(:sint){+X}[req.hdr(x-cap),base64]]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(00ff2261c285e282ac)]  ]%00�"a€ 
+%{+E}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+utf8}[method]%(a)[int(1234567890123),hex]" GET0000011F71FB04CB"
+%{+json}o %[method]%[str(é€)] %(a){-Q}[bool(0),base64]  GETé€ AAAAAAAAAAA= 
+%{+cbor}o %(a:sint)[bin(61),upper]  { A  {
+%{+Q,+M}o %{-utf8}[str()]%()[bin(e282)]  � 
+%{+json}o %(){+E,-E}[req.hdr(x-u)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-utf8,-Q,-Q}[req.hdr(x-u),upper]    
+%{+M,+X}o %(:raw){-X,-X}[str(a),set-var(txn.z)] %[str(12x)]%{+utf8,-utf8,-json}[bool(0)]  a 12x0 
+%{+json,+utf8}o %[bin(00ff2261c285e282ac)] %(n-1:sint){-Q}[bin(eda080),upper]  ���
+%{+json,+Q,+X}o %[str(é€),upper]  é€ 
+%{+json}o %[int(0),hex] [ 0000000000000000 [
+%{+json}o %[bin(e282),hex]  E282 
+%{+Q,+M}o %[path] /dir/p%20;v
+%{+json,+bin}o %{+Q,-M}[str(),upper] %(b_c){+cbor}[req.hdr(missing),hex]    
+%{+json,+utf8}o %[int(0)] 0
+%{+json}o %(a:str)[str("a b\"c]d\\e")] %(a:sint){-M,+Q}[bool(0)] %(:sint){+E}[ipv6(::1),hex] %(n-1)[req.hdr(x-cap)]  a b"c]d\e 0 00000000000000000000000000000001  
+%{+cbor}o %(n-1)[bin(00),hex]  00 
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-E,+json,+M}[ipv4(1.2.3.4),hex] 01020304
+%{+M}o %[str(12x)] %(:bool)[bin(efbfbe),base64] %[ipv4(1.2.3.4),upper]  12x 77++ 1.2.3.4 
+%{+E,+Q}o %(:sint)[str("a b\"c]d\\e")] %(a:raw)[str(a),set-var(txn.z)] %[int(-5)] a b\"c\]d\\e a -5
+%{+cbor}o %(:str)[path,upper] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[bool(0)]  /DIR/P%20;V 0 
+%{+E,+Q}o %[str(a),set-var(txn.z)] a
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){+json,+X,+utf8}[req.hdr(missing),hex] %(n-1){+X,+E,+Q}[str(a),set-var(txn.z)]%(a)[int(1234567890123)]  a1234567890123 
+%(a:raw){+cbor,+cbor}[bin(efbfbe),base64]77++
+%(){-cbor}[meth(GET)]%(){+E,-X}[str(12x),upper] GET12X 
+%{+M}o %(b_c:str)[str("#%22"),hex]%(n-1)[path] 23253232/dir/p%20;v
+%{+cbor,+bin}o %[ipv4(1.2.3.4),upper]  1.2.3.4 
+%{+json}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-M}[bin(00ff2261c285e282ac),upper]  %(a){-M}[bin(61)]   a
+%{+X}o %(n-1){+X,-Q}[bin(e282)]  � 
+%{+json,+Q,+X}o %{-bin,+bin,+json}[req.hdr(missing),upper] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool){-cbor,+bin,-cbor}[str("a b\"c]d\\e")]  a b"c]d\e
+%{+E,+Q}o %[req.hdr(missing),upper]%(a){-M,-Q,-Q}[int(1234567890123),hex]  0000011F71FB04CB 
+%{+cbor,+bin}o %(){-cbor,+E,-utf8}[str(x),length]  1 
+%{+bin}o %(n-1:str)[bin(61),hex] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){-bin}[bin(f4908080c0af)]  61 ������ 
+%(n-1)[str("a b\"c]d\\e"),base64]%(n-1:str){-utf8,-json,+E}[str(12x),hex] YSBiImNdZFxl313278 
+%{+E,+Q}o %(n-1:raw)[str("a b\"c]d\\e")]%(n-1){-Q,+bin,+E}[str("a b\"c]d\\e"),upper] %(a:raw){-json}[str("a b\"c]d\\e"),base64] { a b\"c\]d\\eA B\"C\]D\\E YSBiImNdZFxl {
+%(n-1:str)[bin(61),base64] %[bin(efbfbe),hex] YQ== EFBFBE 
+%{+bin}o   %(a:raw){+json,+E,+bin}[meth(GET)] %[str(12x),upper]    GET 12X 
+%{+json,+bin}o %[str("a b\"c]d\\e"),base64]  YSBiImNdZFxl 
+%{+Q}o %[str("#%22")] %{+utf8}[str()] #%22 
+%{+cbor,+bin}o %{-json,-json,+json}[int(0)] %(b_c){-json,-E}[bool(0)] 0 0
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-bin,-utf8}[str(),base64]  
+%{+json,+Q,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[req.hdr(x-cap),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[method]   GET 
+%{+M,+X}o %(n-1:raw)[str(a),upper] %(a:sint)[bin(eda080),base64]  A 7aCA 
+%{+cbor}o %(a)[req.hdr(x-u),hex]%[str(é€)]  é€ 
+%{+cbor}o "%[req.hdr(x-cap)] [ " [
+%{+cbor}o %[int(0)]  0 
+%{+M,+X}o %(n-1:bool){-utf8,-E,-E}[bool(1)] 1
+%{+json,+utf8}o %(n-1)[path,hex]  2F6469722F702532303B76 
+%{+json}o %(n-1:bool){+M}[bin(00),upper] 
+%{+cbor}o %(:raw){+bin}[meth(GET)]  GET 
+%{+cbor}o %(b_c)[bin(efbfbe),hex] EFBFBE
+%{+M,+X}o %{-cbor}[str(),upper]   
+%{+Q,-bin,-Q}[req.hdr(missing)]  
+%{+E,+Q}o %{-Q,-cbor,+bin}[req.hdr(x-cap),base64]%{+utf8,+cbor}[method] %(b_c:raw)[str("#%22")] ]%(n-1)[ipv4(1.2.3.4)] GET #%22 ]1.2.3.4
+%{+Q}o %[int(-5)] %(:bool){+Q,-utf8,+bin}[str("#%22")] -5 #%22
+%{+X}o %[bin(c3a9010d0a09080c7f)] é%01%0D%0A	%08%0C%7F
+%(b_c){-utf8,+utf8}[str(é€),upper]é€
+%{+X,+M}[str(12x)] x%[path,hex] %[bin(eda080),upper]12x x2F6469722F702532303B76 ���
+%{+cbor}o ]%{-M}[path] %(a)[bin(00)] %[ipv4(1.2.3.4)]  ]/dir/p%20;v  1.2.3.4 
+%{+cbor}o %[meth(GET),hex] %[req.hdr(x-cap),base64]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-bin}[str(12x),upper]  474554 12X 
+%{+json,+bin}o %{-Q}[bool(1)]%(n-1:str){+X}[str("#%22")]  1#%22 
+%{+M,+X}o %{-Q}[path,upper] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){+E,+json}[int(0)]%[req.hdr(x-u),upper] /DIR/P%20;V 0
+%{+bin}o %(b_c:sint){-utf8,+Q}[bin(00)]  %00 
+%{+M,+X}o %{+M,+Q,-json}[bin(eda080)] %{+E,+M}[ipv4(1.2.3.4),upper] %[bool(0)] ��� 1.2.3.4 0
+%{+cbor,+bin}o  %{+cbor,+Q}[ipv4(1.2.3.4),base64] %(n-1:bool){-bin,+utf8}[str(12x),upper]  AQIDBA== 12X
+]%{-E,+X}[path,upper] ]/DIR/P%20;V 
+%{+X}o %(:bool){-json,+E,+bin}[str(a),set-var(txn.z)] a
+%{+E,+Q}o [ %(b_c:bool){-bin}[bin(61)] [ a
+%{+cbor}o %[str(12x),base64]%[method]  MTJ4GET 
+%(n-1)[req.hdr(missing)]
+%{+cbor}o %{+bin}[ipv4(1.2.3.4),base64] %[str(x),length,hex]%(:sint)[meth(GET)] %(n-1:bool)[bin(f4908080c0af),upper] AQIDBA== 0000000000000001GET ������
+%[bin(e282)] � 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+X}[req.hdr(x-u),upper] %(:raw){-Q,-utf8,-bin}[bin(c3a9010d0a09080c7f)]%(n-1){-bin,-json}[req.hdr(missing),base64] é é%01%0D%0A	%08%0C%7F é
+%{+cbor}o %(a:sint){-cbor}[method]  GET 
+%{+json}o %[bool(0)]%[bin(61)] %[bool(0)]  0a 0 
+%{+M}o %[bool(0)]  0 
+%{+cbor}o x%(n-1:str)[str(a),set-var(txn.z),hex]  x61 
+%{+M}o %{-bin,+X,-bin}[ipv6(::1)] é ::1 é
+%{+E,+Q}o ]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[str("a b\"c]d\\e"),base64] \%(b_c)[str(a),upper]  ]YSBiImNdZFxl \A 
+%{+E,+Q}o %{+json,+cbor,+M}[method,hex]%{-bin,-cbor}[ipv6(::1),base64] %(a:raw)[bin(00)]  474554AAAAAAAAAAAAAAAAAAAAAQ==  
+%{+Q}o %{+E,-Q}[bin(00)]   
+%{+json,+Q,+X}o %{-E,-Q}[bin(c3a9010d0a09080c7f),hex]  C3A9010D0A09080C7F 
+%{+json,+Q,+X}o %[int(0)]%[bin(f4908080c0af),hex]  0F4908080C0AF 
+%{+cbor}o %(a)[req.hdr(missing),base64]   
+%{+X}o %{-Q}[str("#%22"),base64] %(b_c)[bin(00ff2261c285e282ac)] é IyUyMg==  é
+%{+json,+utf8}o %[str("#%22")] #%22
+%{+bin}o %(n-1)[bool(1)] %(a)[bin(eda080),upper] x 1 ��� x
+%{+json,+utf8}o %[meth(GET)]  GET 
+%{+json,+utf8}o %{+Q}[str(12x)]  12x 
+%{+Q}o %(:sint)[bin(e282),hex] %{-bin}[str(é€)] E282 é€
+%{+cbor}o %(a:str){+json,+cbor}[bin(f4908080c0af)] %(){+Q,+X,-utf8}[bin(eda080),hex] %[int(-5),upper] ������ EDA080 -5
+%{+json}o %(b_c){+Q,-M}[bool(0)] %(n-1)[bin(00),hex] 0 00
+%{+bin}o %(a:raw){+M,-M,+M}[bin(e282),base64]  4oI= 
+%{+cbor}o %(a)[req.hdr(x-u),base64]   
+%{+bin}o %[bin(e282),base64] 4oI=
+%{+json,+Q,+X}o %(b_c:str){+Q,-cbor}[int(-5)] -5
+%{+json,+Q,+X}o %(a:raw){-utf8}[str("#%22")]  #%22 
+%{+M}o %(a:raw)[req.hdr(missing)]   
+%{+M}o é%{+M,+E}[int(0),base64] [ éAAAAAAAAAAA= [
+%(a:bool)[str(a),set-var(txn.z)] a 
+%{+json,+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+X,+X}[bin(00),upper]%(a:str){-E,+M}[bool(0),upper] 0
+%{+json}o é%{+bin}[str(x),length] %{+Q,+X}[bool(0),base64]  é1 AAAAAAAAAAA= 
+%{+json}o é%(b_c:str){+cbor,+M,+utf8}[int(1234567890123)]%(a)[bin(e282)] %{-cbor,-Q}[str(a),set-var(txn.z)]  é1234567890123� a 
+%{+cbor,+bin}o %(:raw)[bin(00ff2261c285e282ac),base64]  AP8iYcKF4oKs 
+%{+bin}o %(a:str)[int(-5)] %[bool(1)]  -5 1 
+%{+Q,+M}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[req.hdr(missing)]  {%[bin(00ff2261c285e282ac)]    { 
+%{+M}o %(a:raw){-json,+bin,+bin}[req.hdr(x-u),hex]%(b_c:str)[bin(efbfbe)] %{-Q,-cbor,+M}[req.hdr(x-cap)]  ￾  
+%{+E,+Q}o %(){+json}[bool(1)] 1
+%{+Q,+M}o %(n-1){+utf8,-bin}[bin(61),base64] %(b_c:str){+bin,-json}[ipv6(::1),hex] %[method] YQ== 00000000000000000000000000000001 GET
+%{+json,+utf8}o %(){+X,+cbor}[bin(00)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[method]  GET 
+%[int(0),hex] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-Q}[ipv6(::1)] 0000000000000000 ::1 
+%{+Q,+M}o %{-E,+E}[bin(e282)] %(n-1){+bin,-E}[bin(c3a9010d0a09080c7f),upper]  � é%01%0D%0A	%08%0C%7F 
+%{+M,+X}o %(a){-json}[bin(61),base64] YQ==
+%{+json,+bin}o %[bin(00ff2261c285e282ac)] %00�"a€
+%{+json,+bin}o %[int(-5),upper] -5
+%{+Q,+M}o %{+utf8,-bin,-cbor}[method] %(:str)[int(-5),hex] GET FFFFFFFFFFFFFFFB
+%{+Q,+M}o x%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool){+cbor,-cbor}[req.hdr(missing)]  x 
+%{+bin}o %[int(1234567890123),base64] AAABH3H7BMs=
+%[meth(GET)] GET 
+%{+json}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[str(é€)] %(){+X,+M}[int(-5)]  é€ -5 
+%{+Q}o %{-json}[str("#%22"),hex] %(:raw){-X,+bin}[req.hdr(x-u)]  23253232  
+%{+M,+X}o %[str(a)]  a 
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[ipv6(::1),hex] %(:str){+json,-X}[bool(1)]  00000000000000000000000000000001 1 
+%{+cbor,+bin}o %(a){-E,+json,+cbor}[bin(eda080)]  ��� 
+%{+json}o %(:bool)[bin(00)] %(a:raw){+M,+json,-Q}[int(1234567890123),upper] %{-utf8}[req.hdr(x-u),upper]   1234567890123  
+%{+cbor}o %{-Q,-X,+X}[int(-5)]  -5 
+%{+X}o %{+cbor,+cbor,+cbor}[bin(f4908080c0af),hex] %[bin(f4908080c0af)] F4908080C0AF ������
+%{+json,+utf8}o %[bin(e282)] �
+%{+E,+Q}o %{-bin}[ipv4(1.2.3.4)] %[str(x),length,base64] é 1.2.3.4 AAAAAAAAAAE= é
+%{+E}o %{-X,+json}[ipv4(1.2.3.4),base64] AQIDBA==
+%(a:raw){-utf8,+E,+X}[req.hdr(missing),hex]  
+%{+M}o %[meth(GET),hex] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[req.hdr(x-u)]  474554  
+%{+X}o x%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(efbfbe),hex] %(b_c){-utf8}[path,base64] %{+json,-utf8}[str("a b\"c]d\\e")] xEFBFBE L2Rpci9wJTIwO3Y= a b"c]d\e
+%{+Q,+M}o %(n-1){+json,+bin,+utf8}[bin(c3a9010d0a09080c7f)] %(n-1){-Q,+M,-utf8}[str(é€),base64]  é%01%0D%0A	%08%0C%7F w6nigqw= 
+%{+json,+utf8}o  %[bool(0),base64]   AAAAAAAAAAA= 
+%{+json,+utf8}o %(a:str)[bin(00ff2261c285e282ac)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){+M,+X,-json}[int(-5),base64] %(a){-M}[bin(61)]   //////////s= a 
+%{+json,+utf8}o %{-Q}[int(-5),hex]   %{-cbor}[bin(eda080),upper] FFFFFFFFFFFFFFFB   ���
+%{+json}o %[bool(1)] %(n-1:raw){+utf8,-M}[method]%(a:bool)[path,base64]  1 GETL2Rpci9wJTIwO3Y= 
+%{+bin}o %(b_c){-E,+E,+bin}[req.hdr(x-u)]   
+%{+bin}[bin(f4908080c0af)]%{+utf8,+utf8}[str(é€)]%{-json,-utf8}[bin(e282),hex]������é€E282
+%{+json}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-cbor,+E}[ipv4(1.2.3.4)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[req.hdr(missing)]  1.2.3.4  
+%{+json,+Q,+X}o %{+cbor,+Q}[meth(GET)]%{-json}[bin(61)] GETa
+%{+cbor}o %(b_c:raw){+X}[bin(00),base64]  AA== 
+%{+X}o %{+M,-Q}[str(é€),hex] %(a)[ipv6(::1),base64]%{-X,+cbor,-json}[req.hdr(x-cap)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){+M,+X,+Q}[bin(f4908080c0af),base64] C3A9E282AC AAAAAAAAAAAAAAAAAAAAAQ== 9JCAgMCv
+%{+json}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(00),hex] 00
+%{+cbor,+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-utf8,+cbor,-X}[bool(1)]  1 
+%[bool(1)]%[method]%{+X}[str(a),upper] %(n-1:raw){-X,-json,+X}[bin(c3a9010d0a09080c7f)] 1GETA é%01%0D%0A	%08%0C%7F 
+%{+X}o %[int(0)]%[req.hdr(x-u)] é 0 é
+%{+json,+utf8}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+E,-M,+utf8}[str()]%{-M}[str(),hex] %(a){-E}[bool(0),base64]   AAAAAAAAAAA= 
+%{+Q}o ][%(a:str)[method] ][GET
+%{+json}o %[req.hdr(x-cap),upper] \x  \x
+%{+json}o %(n-1:raw)[str(12x),upper] 12X
+%{+M}o %(){+Q,+Q}[int(0)] %(a:bool)[int(1234567890123)]%[str("#%22")]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[bin(f4908080c0af),hex]  0 1234567890123#%22F4908080C0AF 
+%{+X}o %()[str("#%22")]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[bin(00),base64]%[bool(0)]  #%22AA==0 
+%{+M,+X}o %(b_c){-Q,-E,+utf8}[str(12x),hex]  313278 
+%{+M,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[str(x),length,upper]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-M,-cbor}[int(1234567890123),upper]  11234567890123 
+%{+json,+bin}o %(a:bool){-E,-bin,-M}[ipv4(1.2.3.4),base64] AQIDBA==
+%{+cbor,+bin}o %(n-1:str){+json}[bin(eda080)]  ��� 
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-E,-M}[bin(e282),base64] %[bin(eda080),upper] é 4oI= ��� é
+%{+E,+Q}o %{+E}[path,upper]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[str("a b\"c]d\\e"),base64]%{-Q}[req.hdr(missing),base64] /DIR/P%20;VYSBiImNdZFxl
+ {%(a:sint)[bin(efbfbe),upper]    {￾   
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){-Q,-json,-X}[int(-5),hex]  FFFFFFFFFFFFFFFB 
+%[bin(f4908080c0af)] \%(n-1:bool)[method] ������ \GET 
+%[bin(00)] %{+E}[str()] 
+%{+json,+bin}o %(b_c:sint){-E}[str("#%22")] %{+E}[str(12x)] #%22 12x
+%{+bin}o %(b_c:str){+Q,+bin}[bin(e282),upper] %(a)[str(a),set-var(txn.z)]  � a 
+%{+cbor,+bin}o %(:raw)[str(a),hex]%[bin(efbfbe)] %(a){+utf8,+bin,-utf8}[bin(f4908080c0af),hex]  61￾ F4908080C0AF 
+%{+M}o %(b_c)[bin(c3a9010d0a09080c7f),hex]  C3A9010D0A09080C7F 
+%(){-X,+bin}[bin(efbfbe)] %{-bin,+bin,-cbor}[str("#%22")] ￾ #%22 
+%{+Q}o %{-utf8}[bool(0),hex]  0000000000000000 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-cbor,-json,+bin}[bin(61),upper] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[bin(e282)]A �
+%{+Q}o   %()[bin(e282),hex] %{+cbor}[str(é€)]     E282 é€  
+%{+json,+bin}o %{-E}[bin(f4908080c0af),base64] %[str("a b\"c]d\\e"),upper] 9JCAgMCv A B"C]D\E
+%{+cbor}o %(:raw)[method,base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+cbor}[bin(61)]  R0VU a 
+%{+E,+Q}o %{-bin,+Q,+json}[bool(1)]  1 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[str()]  
+%{+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[method]%(:bool)[str(a),set-var(txn.z),upper] GETA
+%{+json,+bin}o %{+cbor}[str(12x)] %(a:raw)[bool(0)]%{+json}[str(a),set-var(txn.z)]  12x 0a 
+%{+X}o %{+M,-cbor,+Q}[req.hdr(x-u)]   
+%{+X}o %[str("a b\"c]d\\e")] a b"c]d\e
+%{+json,+Q,+X}o %(:bool)[bin(00),hex] %(n-1:bool){+X}[str(a),set-var(txn.z),base64] %(a)[bin(61),base64] 00 YQ== YQ==
+"%(n-1)[str(x),length,hex]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[bin(61),upper] "0000000000000001A 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){+utf8,+Q,+E}[str(a),base64]%{+bin,+E,-utf8}[bin(61)] YQ==a 
+%{+cbor,+bin}o %(n-1){+E,-E,-bin}[meth(GET)]%(a)[str(),hex] GET
+%{+json}o " {%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[bin(61),upper]  " {A 
+%{+json,+bin}o %(b_c:str)[ipv4(1.2.3.4)]%[req.hdr(x-cap)]  1.2.3.4 
+%{+cbor}o %[str()]%{+bin}[str(x),length] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+M,+json}[str(),upper] x 1  x
+%[ipv4(1.2.3.4),hex] 01020304 
+%{+json,+Q,+X}o %{-bin,-cbor}[bin(61),hex] %[str("a b\"c]d\\e"),base64]  61 YSBiImNdZFxl 
+%{+E}o %(a:raw){+json,-X}[int(1234567890123),hex] %[int(1234567890123)] %{+cbor}[str("#%22")]  0000011F71FB04CB 1234567890123 #%22 
+%{+Q}o %{-X}[str(é€)] é€
+%{+json,+bin}o %[ipv4(1.2.3.4)]  1.2.3.4 
+%{+X}o %{+json,+Q}[str(12x)]%(n-1){+M,-json,+X}[req.hdr(missing)]%(b_c){+X}[meth(GET),base64]  12xR0VU 
+%{+E}o %[req.hdr(x-cap)]   
+%{+cbor,+bin}o [%(n-1)[int(-5),hex]  [FFFFFFFFFFFFFFFB 
+%{+json,+Q,+X}o %[bin(00ff2261c285e282ac)] %(n-1){-bin,+utf8,-utf8}[req.hdr(missing),upper]  
+%{+M,+X}o %[str(x),length] %(a:bool)[str(a)]  1 a 
+%{+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-Q}[bin(f4908080c0af),hex] %()[ipv6(::1),upper] %[int(1234567890123),hex]  F4908080C0AF ::1 0000011F71FB04CB 
+%{+json,+bin}o é%(){+Q,-M}[str(x),length,base64]  { éAAAAAAAAAAE=  {
+%{+E,+Q}o %(n-1:bool){+bin,+cbor,-bin}[str(é€)]] é€]
+%{+Q,+M}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[bin(00)] 
+%[req.hdr(x-u),upper]
+%{+Q,+M}o %{-E,-E}[int(-5),hex] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[req.hdr(x-cap),base64] FFFFFFFFFFFFFFFB 
+%{+json,+utf8}o %(){-M}[str(é€),hex]  C3A9E282AC 
+%{+json}o %(a){+cbor,+Q,+utf8}[bin(61)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[str(a),set-var(txn.z),base64]  a YQ== 
+%{+M}o  {%{-M,-utf8,-M}[bin(eda080),upper]   {��� 
+%{+cbor}o %[bin(00),hex]  00 
+%{+json,+Q,+X}o %[str(é€)] %(b_c:str)[bool(1)]  é€ 1 
+%{+json,+Q,+X}o %[bin(c3a9010d0a09080c7f)]%[bin(c3a9010d0a09080c7f),base64] %(:str)[bin(00),hex]%{+utf8}[bin(f4908080c0af)]  é%01%0D%0A	%08%0C%7Fw6kBDQoJCAx/ 00������ 
+%{+cbor}o %[str(a),set-var(txn.z)]  a 
+%{+json,+Q,+X}o %(b_c){+X}[bool(0)] 0
+%{+json,+utf8}o %(b_c:raw){+bin}[ipv4(1.2.3.4)] ] 1.2.3.4 ]
+%{+E}o %[bin(f4908080c0af)] %[bin(eda080),base64] %(){+M}[bin(00)] %{+Q}[method] %{-X}[int(0),hex]  ������ 7aCA  GET 0000000000000000 
+%{+json,+Q,+X}o %[bin(e282),upper]  � 
+%{+M,+X}o %()[str(a),set-var(txn.z),hex]%[str(x),length,hex]  610000000000000001 
+x%[ipv6(::1),upper] %[str("a b\"c]d\\e"),base64] %(n-1:bool){+Q,+X}[bin(61),upper] x::1 YSBiImNdZFxl A 
+%{+cbor}o %[bool(0)]   0  
+%{+cbor}o %(b_c:str)[int(1234567890123),base64]  %[req.hdr(x-cap)]  AAABH3H7BMs=   
+%{+M}o  {%(:bool){+M}[str("#%22"),hex] %(a:bool){+M}[bin(efbfbe)] \  {23253232 ￾ \
+%{+M}o %[str(a),set-var(txn.z)] %(n-1:raw)[bool(1)] %()[int(1234567890123),upper]  a 1 1234567890123 
+%{+cbor}o %(b_c){-json,-Q}[bin(61),hex]  61 
+%{+cbor}o %(b_c:str){+M,+bin,+json}[bin(00),upper] 
+%{-X,-E,-json}[bin(61),base64]  { {%(){-cbor,-M,-M}[req.hdr(x-cap),hex]YQ==  { {
+%{+json,+Q,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[ipv4(1.2.3.4)] 1.2.3.4
+%()[int(1234567890123),base64] %[bool(1)] AAABH3H7BMs= 1 
+%{+Q}o %(:bool)[ipv6(::1),base64] %(n-1:raw){-E,+cbor,+json}[int(-5)] \ AAAAAAAAAAAAAAAAAAAAAQ== -5 \
+%{+M}o %{+utf8,-json,-Q}[ipv4(1.2.3.4)]  1.2.3.4 
+%{+Q,+M}o %{+Q,+Q,-M}[bin(00ff2261c285e282ac),base64] %[meth(GET)]  AP8iYcKF4oKs GET 
+%(n-1:bool)[ipv4(1.2.3.4),upper] %{+E,+X}[method,hex] 1.2.3.4 474554 
+%{+E}o %(b_c){+M,-utf8,-bin}[str(x),length]  1 
+%{+X}o   %(){+utf8,+bin}[int(1234567890123),base64]    AAABH3H7BMs= 
+%{+X}o %(n-1:raw)[path]\%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+E}[int(-5)]  /dir/p%20;v\-5 
+%{+json}o %[int(0),upper]  0 
+%{+json,+bin}o %(n-1:str){-M,+M,-E}[str("a b\"c]d\\e"),base64] %[bool(0),base64] é YSBiImNdZFxl AAAAAAAAAAA= é
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-E,+M,+bin}[str("a b\"c]d\\e")]%(n-1:str){-X,+cbor}[str(a),set-var(txn.z)] %[str(12x)] a b"c]d\ea 12x 
+]%[bin(61),hex] %{+Q,+M}[str(a),set-var(txn.z)] ]61 a 
+%{+Q}o %{-cbor,-X,-json}[bin(00)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str)[str(é€)]  é€ 
+%{+json,+Q,+X}o %[str(é€),upper] é€
+%(a)[bin(f4908080c0af),upper]%()[ipv6(::1),hex]������00000000000000000000000000000001
+%{+json}o %(n-1:raw){-cbor,+json}[bin(f4908080c0af)]%{+X,-X,-bin}[int(-5),upper]  ������-5 
+%{+json,+Q,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+M,+X}[str("a b\"c]d\\e"),upper]  A B"C]D\E 
+%{+cbor}o %[str(x),length]  1 
+%{+json,+utf8}o %{+json,+json}[int(1234567890123)]  {%(b_c:str){-X}[bin(eda080),base64]  1234567890123  {7aCA 
+%[ipv4(1.2.3.4)] %{-cbor,-cbor}[bin(61)] 1.2.3.4 a 
+%{+json}o %[bin(00)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[method]   GET 
+%{+json}o %[bool(0)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(61),hex] %[req.hdr(x-cap),hex]  061  
+%{+X}o %[path]  /dir/p%20;v 
+%{+M}o %{-Q}[bin(eda080)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-M}[req.hdr(missing)] %{-E}[bin(61),upper] %(n-1){-E,+M,-utf8}[bin(00ff2261c285e282ac),base64] ���  A AP8iYcKF4oKs
+%{+json,+Q,+X}o %[req.hdr(x-u)]%{+Q,+Q,-Q}[req.hdr(missing),base64]   
+%{+Q}o %(a:sint)[bool(0)] 0
+%{+M}o %[bin(00ff2261c285e282ac)] %[bin(c3a9010d0a09080c7f),hex]  C3A9010D0A09080C7F
+%{+X}o "%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){+utf8}[str("#%22"),upper] %[bin(e282)]  "#%22 � 
+%{+E}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[ipv6(::1),upper] ::1
+"%(n-1)[req.hdr(x-cap)] %{+cbor}[str(a),set-var(txn.z),base64] " YQ== 
+%{+E,+Q}o %()[bin(00ff2261c285e282ac)] %(a){+M,+Q}[str(),base64]      
+%{+X,+M}[bin(c3a9010d0a09080c7f),base64]%[bin(f4908080c0af)] w6kBDQoJCAx/������ 
+%{+E,+Q}o  {%[ipv6(::1)]  {::1
+%{+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint)[req.hdr(x-u),base64] %(a:raw){+Q}[bool(0),upper]  0
+%(:raw)[int(-5)]-5
+%(b_c:raw){-E,+bin,+Q}[bin(eda080)] ��� 
+%{+json,+utf8}o %(n-1:sint){-bin,-utf8}[str(x),length]  1 
+%{+X}o %[bin(00),base64] %{-json,+utf8}[int(1234567890123)] %{+M,+M,-E}[req.hdr(missing)]  AA== 1234567890123  
+%{+M,+X}o %{-E,-E}[bin(00)]%(n-1){-bin,-E}[bin(eda080),hex]  EDA080 
+%{+json,+bin}o %(:str)[bin(c3a9010d0a09080c7f)] é%01%0D%0A	%08%0C%7F
+%[str("a b\"c]d\\e")] ]a b"c]d\e ]
+%{+M,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool){+M}[str(é€),base64]  w6nigqw= 
+%{+cbor,+bin}o [%{-M,+M,+M}[str(12x)] %{+Q,+bin}[bin(00)] %[bin(eda080)]  [12x %00 ��� 
+%{+json,+utf8}o %(n-1)[str(é€)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){-X,-Q,-utf8}[req.hdr(missing)]  é€ 
+%{+E}o %{+X,-utf8}[method]%[int(1234567890123)]%[str(x),length,upper]  GET12345678901231 
+%{+cbor,+bin}o %{-cbor,+E}[ipv4(1.2.3.4)]%(b_c)[bin(61),base64] %[int(-5)]%(b_c:str){+Q}[bin(c3a9010d0a09080c7f),base64]  1.2.3.4YQ== -5w6kBDQoJCAx/ 
+%{+E,+Q}o %(b_c:sint)[meth(GET)]  GET 
+%{+M}o %(b_c:sint){+E,-utf8,+X}[str(x),length]%[meth(GET),upper] %[bin(e282)]  1GET � 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-cbor}[str(12x),upper]  12X  
+%{+Q,+M}o %[bool(1),hex] [ 0000000000000001 [
+%{+M}o %(n-1:bool){+M,-X,+bin}[path] %(b_c)[bin(eda080)] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool)[bool(0),upper]  /dir/p%20;v ��� 0 
+%{+json}o %(:bool){+cbor}[req.hdr(missing),upper] %[bin(efbfbe)]%(b_c:str)[bin(c3a9010d0a09080c7f),hex]   ￾C3A9010D0A09080C7F 
+%{+E,+Q}o %(a){+bin}[bin(c3a9010d0a09080c7f)] %{-E}[bin(00)]  é%01%0D%0A	%08%0C%7F  
+%{+json}o %()[str(x),length,base64]\]%(b_c:raw)[str(),upper]%[bin(00ff2261c285e282ac)] AAAAAAAAAAE=\]
+%{+cbor,+bin}o %(n-1){+Q,+E,-cbor}[str(a),set-var(txn.z)] %[req.hdr(x-u)]%{-json}[req.hdr(x-cap)]  a  
+%{+E}o %{-X,-M,-json}[str("a b\"c]d\\e"),base64]  YSBiImNdZFxl 
+%{+cbor,+bin}o %[bin(efbfbe)] ￾
+%{+Q}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-X,-E,+cbor}[bool(0),upper]"%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+Q,-X}[bin(00),hex] %(n-1:bool){+M}[bin(00ff2261c285e282ac),hex] 0"00 00FF2261C285E282AC
+%{+bin}o %(a:str){-bin,+E}[str(x),length]  1 
+%{+cbor}o %{+Q,-E,+cbor}[bin(e282),base64] [[" 4oI= [["
+%[bool(1)] %[str()]1 
+%{+bin}o "%(b_c)[bin(eda080)]  "��� 
+%{+M}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){+json,-X,+X}[bin(efbfbe),hex]  EFBFBE 
+%(n-1:sint){+cbor}[str(a),set-var(txn.z),hex] 61 
+%(b_c)[bool(1)] 1 
+%{+X}o %(b_c:str)[str(a),upper]  { A  {
+%{-json}[bin(61)] a 
+%{+json}o %(a){+M,-bin}[bool(1)]%(b_c:str)[bin(efbfbe)] %(a)[path,base64]  1￾ L2Rpci9wJTIwO3Y= 
+%{+json}o %[int(-5),hex] ]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(e282),upper] FFFFFFFFFFFFFFFB ]�
+%{+E}[req.hdr(missing),hex]  
+%{+Q}o %{+X,+cbor,+json}[int(0)] x%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bool){+X,+bin}[str("a b\"c]d\\e")]  0 xa b"c]d\e 
+%{+json,+bin}o %{+X}[bin(f4908080c0af)]%[bool(0)] %[ipv4(1.2.3.4),upper] %{-E,-cbor,+cbor}[path,upper] ������0 1.2.3.4 /DIR/P%20;V
+%{+json,+utf8}o %{+X,+E,-cbor}[req.hdr(x-cap)] %[method,hex] %{-json,+X,-E}[bin(e282),hex]   474554 E282 
+%(b_c:raw){+X,+utf8,-E}[req.hdr(missing)]  
+%{+json,+Q,+X}o %(a:sint){-M,+cbor,+json}[method,base64]%(b_c:sint)[str("#%22")] R0VU#%22
+%{+Q}o %[bin(c3a9010d0a09080c7f)]  é%01%0D%0A	%08%0C%7F 
+%{+bin}o %(n-1:raw)[int(1234567890123)] 1234567890123
+%[req.hdr(x-u),upper]  
+%(n-1:bool){-cbor,+cbor,+M}[meth(GET)] %{-Q}[bin(f4908080c0af)] GET ������ 
+%(b_c){-M,-M}[bool(0),hex]0000000000000000
+%{+X}o %[int(-5),upper]  -5 
+%{+Q,+M}o %[method,upper] %(b_c:bool)[int(1234567890123)] GET 1234567890123
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+M}[method]%[bool(0),hex]  GET0000000000000000 
+%{+M}o %[req.hdr(x-u),hex]   
+%{+Q,+M}o %{-E}[str("a b\"c]d\\e")] a b"c]d\e
+%{+json,+utf8}o ]%[bin(61),hex]%[str("#%22"),base64] ]61IyUyMg==
+%{+json,+bin}o %[bin(00),hex]  00 
+%{+json}o %(n-1)[bin(e282),upper] %[int(0)]%(:str)[ipv6(::1)]%{-M,-json,-E}[ipv4(1.2.3.4)] � 0::11.2.3.4
+%{+E}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[str("a b\"c]d\\e")] %[path] a b\"c\]d\\e /dir/p%20;v
+%{+json}o %(n-1:raw){+bin}[bool(0)] %{-Q}[meth(GET),base64] 0 R0VU
+%{+cbor}o %{+cbor}[str(é€),upper]  é€ 
+%{+json,+Q,+X}o %(:str)[int(-5),hex]  FFFFFFFFFFFFFFFB 
+%{+M,+X}o %{-utf8,+utf8,-M}[str(),upper] %(b_c:sint){-bin}[int(0),base64] %[int(-5),upper]  AAAAAAAAAAA= -5
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){+X,+json,+M}[str(a)]a
+%{+json,+bin}o %{+Q}[int(0),upper]%()[int(-5),base64]%{-utf8,+utf8,+cbor}[bin(f4908080c0af),upper] 0//////////s=������
+%{+json}o %(n-1){+M,-E,+Q}[int(0),hex] %{+bin,+bin}[ipv4(1.2.3.4),hex] 0000000000000000 01020304
+%{+json}o %(a){+utf8,+Q}[bin(00),upper]   
+%{+bin}o %[str(12x),hex]%[req.hdr(missing)]  313278 
+%{+json}o %[ipv4(1.2.3.4),hex] " 01020304 "
+%{+E}o %(b_c:bool){+json,+json,+Q}[str(é€)] %{-utf8,+cbor}[bool(0)]  é€ 0 
+%{+json}o %(a){-E,-E,-utf8}[str("a b\"c]d\\e"),upper]  A B"C]D\E 
+%{+E,+Q}o %(:sint)[int(1234567890123)]  1234567890123 
+%{+json}o %(:sint)[method]  GET 
+%{+E}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:str){-M}[ipv4(1.2.3.4)] %{-X}[int(1234567890123)] %(){-X,-utf8,+utf8}[req.hdr(x-cap)]  1.2.3.4 1234567890123  
+%{+Q}o %(:bool){+M}[str(a),set-var(txn.z)] %{+cbor}[str()]  a  
+%{+json,+utf8}o %(n-1:raw){-cbor,+cbor}[req.hdr(missing),hex]   
+%{+M,+X}o %(b_c:str){-json,-Q,+json}[bin(efbfbe),hex] EFBFBE
+%(:bool)[meth(GET)] GET 
+%{+json,+Q,+X}o %(:sint)[ipv4(1.2.3.4),base64] %[bin(eda080),hex]%(a){+X,+Q,-E}[req.hdr(missing)]  AQIDBA== EDA080 
+%(){+Q,+M,-cbor}[int(0),upper] %[str()] "0  "
+%{+M,+X}o %[str("a b\"c]d\\e")]%(b_c)[method,hex] %()[req.hdr(missing)]%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(00),base64]  a b"c]d\e474554 AA== 
+%{+M,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[str("#%22"),upper]   #%22  
+%{+cbor}o %[int(-5),base64] %(n-1:str){+E}[bin(e282)] %{-E,-Q,-E}[bin(00ff2261c285e282ac),base64] %(b_c:sint){-bin}[bin(00ff2261c285e282ac),hex] //////////s= � AP8iYcKF4oKs 00FF2261C285E282AC
+%{+json}o %[str(12x)] 12x
+%(b_c)[str()]
+%{+bin}o %(b_c:bool)[ipv6(::1),base64]  AAAAAAAAAAAAAAAAAAAAAQ== 
+%{+cbor}o %(n-1){-cbor,-bin}[str(x),length,hex] %[bin(61),hex] 0000000000000001 61
+%{+cbor,+bin}o %{+M,+json,-cbor}[ipv4(1.2.3.4),base64]%{-utf8,-bin,-bin}[str("a b\"c]d\\e")] %[str(a),set-var(txn.z)]%{-X}[int(0),base64]  AQIDBA==a b"c]d\e aAAAAAAAAAAA= 
+%{+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-E}[bin(f4908080c0af)] %(a:bool)[str("#%22"),hex]  {%()[req.hdr(x-u),upper] ������ 23253232  {
+%{+cbor}o %(:sint)[method]  GET 
+%{+json,+Q,+X}o %(a){+cbor}[ipv6(::1),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){-utf8}[req.hdr(x-u)]%[bin(c3a9010d0a09080c7f)] AAAAAAAAAAAAAAAAAAAAAQ== é%01%0D%0A	%08%0C%7F
+%(n-1){-utf8}[path]/dir/p%20;v
+%{+cbor}o %(n-1:sint){+json,-M,+X}[bin(61),base64] %(a:raw){-cbor}[bool(0),base64]  YQ== AAAAAAAAAAA= 
+%{+json,+bin}o "%(n-1:raw)[int(1234567890123),hex] "0000011F71FB04CB
+%{+json,+utf8}o %(b_c:bool){+Q}[bin(eda080)]%[str()] %(b_c:sint){+E,+bin}[req.hdr(x-cap)]  ���  
+%{+json}o %(n-1)[str("#%22"),upper] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){-json,-X}[bin(eda080),hex] %{+utf8,-E,-bin}[bin(61)]  #%22 EDA080 a 
+%{+json}o  {%(b_c:sint)[req.hdr(x-u)]  {
+%{-X,+utf8}[str(é€),hex] %(n-1:sint)[str(),hex] C3A9E282AC  
+%{+cbor}o %(n-1:raw){-utf8,+X}[bool(0)]  0 
+%{+json,+Q}[path,upper] %{-X,+E}[int(1234567890123),upper] /DIR/P%20;V 1234567890123 
+%{+json}o   %[ipv6(::1),upper]   ::1
+%{+M,+X}o %(a)[str(a)]  a 
+%{+bin}o %[int(0),upper] %{+Q,+X,-M}[str(a),upper] 0 A
+%{+json,+bin}o %(n-1)[method,base64]%(:raw){-M,-utf8,+M}[req.hdr(x-cap),hex]  R0VU 
+%{+Q}o %(n-1){-X,-json}[method]  GET 
+%{+json,+Q,+X}o %(a){-cbor,-utf8}[str(a),upper] " A "
+%{+bin}o %[int(0),base64] %(a:raw)[str(a),upper]  AAAAAAAAAAA= A 
+%{+json}o %[bin(61),base64] %(b_c)[str(x),length]%(b_c:raw)[str(a),set-var(txn.z),hex]  YQ== 161 
+%{+json}o %(:bool){+json,+X,+X}[int(1234567890123)] [ 1234567890123 [
+%{+bin}o %(b_c:sint)[bool(0),upper]%(n-1){+bin}[str(a),set-var(txn.z),base64] 0YQ==
+%(b_c:bool)[bin(eda080),hex]%[bin(61),base64]EDA080YQ==
+%{+json,+Q,+X}o %[int(1234567890123)]%(b_c:bool){+cbor,+E}[req.hdr(x-cap)]  1234567890123 
+%{+Q,+M}o %{-Q}[int(1234567890123),hex]  0000011F71FB04CB 
+%(n-1:raw)[int(0),base64] AAAAAAAAAAA= 
+%{+bin}o %(b_c:raw)[bool(0),upper] 0
+%{+cbor}o %{-utf8}[method] ] GET ]
+%{+json,+bin}o %(:bool)[str(x),length]%(a:raw)[method] %[str()]  1GET  
+%{+json,+Q,+X}o %[meth(GET)]  %(a:sint)[str("#%22"),hex] %{-Q}[bool(0)] %[ipv4(1.2.3.4),hex] GET  23253232 0 01020304
+%{+M,+X}o %(b_c)[str(),upper]%{-utf8,+cbor}[bool(1)]  1 
+%{+M}o %{+bin,+Q,+X}[req.hdr(missing),hex]%(:str){-utf8}[bin(efbfbe)] ￾
+%{+json,+Q,+X}o %[str(x),length,base64]  AAAAAAAAAAE= 
+%{+bin}o %(b_c:str){+X,-M}[req.hdr(missing)]   
+%[bin(e282)] %[req.hdr(missing)] %{-M,-M,-M}[bin(00)]%(a:sint)[bin(61),hex] �  61 
+%(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+M,-json,+X}[meth(GET),hex] 474554 
+%{+X}o %(:sint)[str(é€)] é€
+%(a:sint){+M,-cbor}[ipv4(1.2.3.4)] "%(n-1:raw){-X}[req.hdr(x-u)] 1.2.3.4 " 
+%{+json,+bin}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw){-bin}[ipv6(::1),hex]  00000000000000000000000000000001 
+%{+json,+Q,+X}o %{-E,+utf8}[str(x),length]  1 
+%{+E}o %(a){-Q,+utf8,+json}[str()]%[bin(c3a9010d0a09080c7f)] é%01%0D%0A	%08%0C%7F
+%{+json,+bin}o %{-utf8,-cbor}[bool(0)] %[path,upper]  0 /DIR/P%20;V 
+%{+json}o %(a:sint){+bin}[str("#%22")] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:sint){+utf8,+X}[bin(c3a9010d0a09080c7f)]  %()[bin(61),hex] #%22 é%01%0D%0A	%08%0C%7F  61
+%{+E}o %(a:raw){+json}[str(a)] a
+%{+bin}o %[int(1234567890123),upper]  1234567890123 
+%{+json,+Q,+X}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[bin(00ff2261c285e282ac),base64] %{-cbor}[str(12x),hex] %(a)[str(12x)]  AP8iYcKF4oKs 313278 12x 
+%{+cbor}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+utf8,-cbor}[bool(0),hex]%{+X}[str(é€),base64]  0000000000000000w6nigqw= 
+%{+cbor}[str(a),set-var(txn.z)] a 
+%[str(),base64] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[ipv6(::1),upper] %{-Q,-X,+bin}[ipv6(::1),hex]  ::1 00000000000000000000000000000001 
+%(n-1){+X,+X,+bin}[meth(GET)]%{-E}[bin(f4908080c0af)] GET������ 
+%{+json,+utf8}o %[str(a),set-var(txn.z)]%{-M}[ipv4(1.2.3.4)] x a1.2.3.4 x
+%{+Q,+M}o %[bin(00ff2261c285e282ac)]   
+%{+bin}o %(b_c:str)[bin(e282),upper] %(){-json,-json,+E}[str(a),set-var(txn.z)] � a
+%{+M}o é%{-Q}[method,upper]  éGET 
+%{+cbor}o %(a)[bin(f4908080c0af),base64] 9JCAgMCv
+%{+json,+Q,+X}o %(b_c:str){-utf8,-Q,+json}[int(1234567890123),base64] AAABH3H7BMs=
+%{+E}o %(b_c:bool)[bin(00),base64] AA==
+%{+M}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:raw)[bin(eda080),base64]  7aCA 
+%{+cbor,+bin}o %()[bin(e282)] [%(b_c:str)[req.hdr(x-u),hex]  � [ 
+%{-bin,-utf8,+cbor}[bin(f4908080c0af),hex] F4908080C0AF 
+%{+cbor}o %[str(a),set-var(txn.z)] %[req.hdr(x-u),base64]  a  
+%{-Q,-utf8,-E}[bin(efbfbe)] ￾ 
+%{+E}o %(n-1:str){+E}[ipv6(::1)]%(a:str){-M,+Q,+cbor}[method,base64]  ::1R0VU 
+%{+E,+Q}o %[int(1234567890123),upper] %{+M,+bin,-utf8}[str()] éé%(b_c:str)[meth(GET),base64]  1234567890123  ééR0VU 
+%[str(12x),hex] 313278 
+%{+E}o  {%(:sint){+X,+utf8}[str()]   { 
+%{+E}o %[int(0),hex]%(b_c)[meth(GET),base64]%(b_c)[bin(00ff2261c285e282ac),upper]  0000000000000000R0VU 
+%{+Q,+M}o %[req.hdr(missing),upper]   
+%(:sint)[method] xGET x
+%{+json}o %(b_c:raw)[str(a),upper]é  Aé 
+%{+Q}o %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+cbor,-E,+X}[bin(00)]   
+%{+M,-E,+M}[str(12x),upper] %{-Q,-utf8,+E}[int(1234567890123)] %[int(-5),hex] 12X 1234567890123 FFFFFFFFFFFFFFFB 
+%{+json,+bin}o %(n-1:sint)[bin(efbfbe),upper] %(n-1)[ipv4(1.2.3.4),upper] %[bool(0)]%(b_c){+bin,-E,-M}[int(0),upper]  ￾ 1.2.3.4 00 
+%[str(12x),hex] %{+M}[method,hex]313278 474554
+%{+json}o \%(:raw)[str(x),length] %(n-1:sint){+Q,+Q}[bin(efbfbe),upper]  \1 ￾ 
+%{+X}o %{+M,-Q}[str(é€),base64] %(b_c){-json}[req.hdr(missing),hex] w6nigqw= 
+%{+Q}o %{-json,+cbor,+E}[ipv4(1.2.3.4),hex] %(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx){+E}[str(é€)]  01020304 é€ 
+%{+E,+Q}o %(a:sint){-json}[path,hex] %{-E}[str(a),upper]%(n-1){+utf8,+E}[bin(eda080)]  2F6469722F702532303B76 A��� 
+%[bool(0)] 0 
+%{+X}o %(:sint){+X,+bin,-M}[method] GET
+%{+bin}o   %[bin(00),hex] é   00 é
+%{+json,+Q,+X}o %{-utf8,+json}[bin(e282),upper] %{-X,-bin}[path,hex]  � 2F6469722F702532303B76 
+%[ipv6(::1),base64] %[str(x),length] %[path,hex]%[str("#%22")]AAAAAAAAAAAAAAAAAAAAAQ== 1 2F6469722F702532303B76#%22
+%{+M}o %(b_c:raw){-bin}[bin(00),hex]%(n-1:raw){+utf8,+utf8}[meth(GET)]  00GET 
+%(:bool)[str(a)]%()[ipv6(::1)]a::1
+%{+json}o ]%[str(a),set-var(txn.z),upper][ ]A[
+%{+cbor,+bin}[req.hdr(missing)]
+%{+json,+utf8}o %(b_c)[int(-5)] -5
+%{+json}o ]]%(b_c:str)[req.hdr(x-u)]  ]] 
+%{+json,+utf8}o %(:sint)[int(-5),base64] %[int(1234567890123)] %[bin(61),base64]  //////////s= 1234567890123 YQ== 
+%{+E}o %{+Q,-cbor,+cbor}[ipv6(::1),hex]  00000000000000000000000000000001 
+%{+X}o %(n-1){-utf8}[bool(1)] 1

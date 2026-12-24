@@ -4,10 +4,11 @@ use hap_http::message::{Block, Field, LineFlags, Message, RequestLine};
 use hap_http::method::Method;
 use hap_sample::acl::{AclSet, Condition, Test};
 use hap_sample::expr::ArgContext;
-use hap_sample::logformat::{self, LogFormat, Node};
+use hap_sample::logformat::{self, Counts, LogContext, LogFormat, LogProxy, Timing, options};
 use hap_sample::place::val;
 use hap_sample::vars::{VarLimits, VarScopes, Vars};
-use hap_sample::{Context, Direction, Names, ParseEnv, SmpType, opt};
+use hap_sample::{Addresses, Context, Direction, Names, ParseEnv, opt};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 const URI: &str = "/dir/p%20;v?a=12&B=x&b=&c=1;d&a=3";
@@ -40,6 +41,20 @@ struct Ctx {
     sess: Vars,
     txn: Vars,
     reqres: Vars,
+    /// What a whole log line shows besides the request.
+    log: Logged,
+}
+
+#[derive(Default)]
+struct Logged {
+    frontend: Vec<u8>,
+    hostname: Vec<u8>,
+    port: u16,
+    request: u32,
+    bytes: i64,
+    line: Vec<u8>,
+    captures: Vec<Option<Vec<u8>>>,
+    response_captures: Vec<Option<Vec<u8>>>,
 }
 
 impl Context for Ctx {
@@ -53,10 +68,26 @@ impl Context for Ctx {
     }
 
     fn names(&self) -> Names<'_> {
+        let frontend = match &self.log.frontend[..] {
+            b"" => b"fe",
+            name => name,
+        };
         Names {
-            frontend: Some((b"fe", 2)),
+            frontend: Some((frontend, 2)),
             listener: Some((b"lst", 1)),
             ..Names::default()
+        }
+    }
+
+    fn hostname(&self) -> &[u8] {
+        &self.log.hostname
+    }
+
+    fn client(&self) -> Addresses {
+        let at = |port| Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+        Addresses {
+            source: at(40000),
+            destination: at(self.log.port),
         }
     }
 
@@ -68,6 +99,53 @@ impl Context for Ctx {
             reqres: Some(&mut self.reqres),
         };
         f(&mut scopes, &VarLimits::default())
+    }
+}
+
+/// The stream of a request answered by `http-request return`, at the time it is
+/// logged.
+impl LogContext for Ctx {
+    fn timing(&self) -> Timing {
+        Timing {
+            handshake: 0,
+            idle: 0,
+            request: 0,
+            ..Timing::default()
+        }
+    }
+
+    fn counts(&self) -> Counts {
+        Counts {
+            connections: 1,
+            frontend: 1,
+            request: self.log.request,
+            bytes_from_client: self.log.bytes,
+            ..Counts::default()
+        }
+    }
+
+    fn status(&self) -> i64 {
+        200
+    }
+
+    fn termination(&self) -> [u8; 2] {
+        *b"LR"
+    }
+
+    fn request_line(&self) -> Option<&[u8]> {
+        Some(&self.log.line)
+    }
+
+    fn request_captures(&self) -> Option<&[Option<Vec<u8>>]> {
+        Some(&self.log.captures)
+    }
+
+    fn response_captures(&self) -> Option<&[Option<Vec<u8>>]> {
+        Some(&self.log.response_captures)
+    }
+
+    fn log_origin(&self) -> &str {
+        "txn_close"
     }
 }
 
@@ -145,26 +223,21 @@ fn rooted(case: &str, files: &std::path::Path) -> String {
     })
 }
 
+/// A format as `http-request return hdr` compiles and checks it.
 fn compile(text: &str, env: &mut ParseEnv) -> Result<LogFormat, String> {
-    logformat::compile(text.as_bytes(), env, 0, val::FE_HRQ_HDR)
+    let mut format = logformat::compile(text.as_bytes(), env, options::HTTP, val::FE_HRQ_HDR)?;
+    let proxy = LogProxy {
+        http: true,
+        defaults: false,
+        kind: "frontend",
+        id: "fe",
+    };
+    format.check(proxy, env);
+    Ok(format)
 }
 
 fn render(format: &LogFormat, ctx: &mut Ctx) -> Vec<u8> {
-    let mut out = Vec::new();
-    for node in &format.nodes {
-        match node {
-            Node::Text(text) => out.extend_from_slice(text),
-            Node::Separator => out.push(b' '),
-            Node::Expr(expr, _) => {
-                let option = opt::DIR_REQ | opt::FINAL;
-                if let Some(smp) = expr.fetch_as(option, SmpType::Str, ctx) {
-                    out.extend_from_slice(smp.data.bytes());
-                }
-            }
-            Node::Alias(..) => {}
-        }
-    }
-    out
+    format.render(ctx, 16384)
 }
 
 /// Without the position in the file, which differs, and what follows the first
@@ -315,6 +388,89 @@ fn matches() {
             .map(|c| u8::from(c.test(opt::DIR_REQ | opt::FINAL, &mut ctx) == Test::Pass));
         if said.as_ref().map(u8::to_string).as_ref() != Ok(expected) {
             failures.push(format!("{value:?} {case:?}: C {expected}, ours {said:?}"));
+        }
+    }
+    report(failures, rows.len());
+}
+
+/// The request of the recorder's `LINE_URI` and `LINE_HEADERS`.
+const LINE_URI: &str = "/p/%20;é\"{|}\\?a=1&b=#x";
+const LINE_HEADERS: &[&str] = &[
+    "Host: h.example:81",
+    "X-List: a, b,\"c,d\" ,e",
+    "X-Cap: a\"b#c{d|e}f\\g]h",
+    "X-U: é€\t\"x",
+    "X-Num: -42abc",
+];
+
+#[test]
+fn lines() {
+    let (rows, _) = records("lines.tsv");
+    let mut failures = Vec::new();
+    for row in &rows {
+        let [case, frontend, port, request_id, sent, host, expected] = &row[..] else {
+            panic!("row {row:?}");
+        };
+        let mut ctx = request(LINE_URI, LINE_HEADERS);
+        let capture = |text: &str| Some(text.as_bytes().to_vec());
+        ctx.log = Logged {
+            frontend: frontend.clone().into_bytes(),
+            hostname: host.clone().into_bytes(),
+            port: port.parse().expect("port"),
+            request: request_id.parse().expect("number"),
+            bytes: sent.parse().expect("number"),
+            line: format!("GET {LINE_URI} HTTP/1.1").into_bytes(),
+            // `len 64` and `len 6`, and one that is not there
+            captures: vec![capture("a\"b#c{d|e}f\\g]h"), capture("é€\t"), None],
+            response_captures: vec![None],
+        };
+        let mut env = environment();
+        // `log-format` adds `+M` and merges spaces
+        let forced = options::MANDATORY | options::MERGE_SPACES;
+        let logged = logformat::compile(case.as_bytes(), &mut env, forced, val::FE_LOG_END).map(
+            |mut format| {
+                let proxy = LogProxy {
+                    http: true,
+                    defaults: false,
+                    kind: "frontend",
+                    id: frontend,
+                };
+                format.check(proxy, &mut env);
+                let mut line = format.render(&mut ctx, 1024);
+                // the sender drops these
+                while matches!(line.last(), Some(0 | b'\n')) {
+                    line.pop();
+                }
+                line
+            },
+        );
+        let said = match &logged {
+            Ok(line) => line.iter().map(|b| format!("{b:02x}")).collect(),
+            Err(e) => e.clone(),
+        };
+        if said != *expected {
+            // from where they differ on
+            let at = said
+                .bytes()
+                .zip(expected.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let from = (at / 2).saturating_sub(40);
+            let tail = |hex: &str| {
+                let bytes: Vec<u8> = (from..hex.len() / 2)
+                    .filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok())
+                    .collect();
+                format!(
+                    "{} bytes, ...{:?}",
+                    hex.len() / 2,
+                    String::from_utf8_lossy(&bytes)
+                )
+            };
+            failures.push(format!(
+                "{case:?}\n  C    {}\n  ours {}",
+                tail(expected),
+                tail(&said)
+            ));
         }
     }
     report(failures, rows.len());
