@@ -1,5 +1,5 @@
 title = "Limits, threads count, daemon mode and privileges"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["global-section"]
 touches = ["crates/haproxy/"]
