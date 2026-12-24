@@ -9,6 +9,9 @@ vtc = []
 details = """
 maxconn and the queues with priorities, retries, redispatch, retry-on, turn-around, http-reuse with the idle pools and pool limits, and all balance algorithms with hash-type: identical server for identical
 requests. Split the algorithms off as an item of their own if this grows beyond 3000 lines.
+Found while parsing: without a `balance` line, and for a bare `balance`, C's random algorithm draws one server (arg_opt1 is 0), only an explicit `random` draws two; the balancer always draws two.
+http-rules keeps one server connection per session for its next request (session::IdleServer): replace it. Then the fetches and converters about proxies and servers (nbsrv, be_*, fe_*, srv_*, queue, connslots,
+avg_queue): configurations stop at them.
 Proof: reg-tests/connection/http_reuse_*.vtc and reg-tests/balance, and 1000 requests per algorithm through both proxies.
 Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
 """

@@ -10,5 +10,7 @@ details = """
 A safety net: tune.pt.*, tune.ring.queues, tune.max-checks-per-thread, filter-api, profiling.*, debug.counters, tune.zlib.*, tune.comp.res.ring, server-state-base,
 server-state-file, stats-file and shm-stats-file*. The item of the subsystem should have added each; give the rest what C gives, state files with their
 loading and saving included. `port status` must then list no missing global keyword except those of subsystems still open.
+load-server-state-from-file with an unreadable file: C prints "Proxy 'x': Can't open server state file ..." with -c, ours nothing yet; with the global server-state-file the warning in
+proxy misc::finish_server_state depends on it.
 Proof: fuzz_config.py over them.
 """
