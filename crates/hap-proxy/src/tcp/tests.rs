@@ -54,7 +54,10 @@ fn rest(client: &mut TcpStream) -> Vec<u8> {
 
 fn send_and_shut(client: &mut TcpStream, data: &[u8]) -> Vec<u8> {
     client.write_all(data).expect("send");
-    client.shutdown(Shutdown::Write).expect("shutdown");
+    // The proxy may have refused and reset the connection already.
+    if let Err(error) = client.shutdown(Shutdown::Write) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotConnected, "shutdown");
+    }
     rest(client)
 }
 
