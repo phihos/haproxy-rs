@@ -1,5 +1,5 @@
 title = "Configuration: all options of server, default-server and server-template lines"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["proxy-sections"]
 touches = ["crates/hap-config/src/proxy/server.rs", "crates/hap-config/src/proxy/server/"]

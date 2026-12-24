@@ -1,5 +1,5 @@
 title = "Runtime: the first HTTP/1 request through the proxy"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["proxy-sections", "net-sockets", "process-modes", "global-core-tuning", "logformat-output"]
 touches = ["crates/hap-proxy/", "crates/haproxy/"]
