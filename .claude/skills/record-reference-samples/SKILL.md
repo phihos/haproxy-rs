@@ -85,6 +85,7 @@ Run the case alone. Results that change with the neighbours are C reusing memory
 ## Keywords the runtime cannot answer
 
 A `Context` method that `hap-proxy` does not implement gives nothing in silence. Its keywords are listed in
-`crates/hap-sample/src/served.rs`, which makes a start refuse them; implement the method and remove the line.
+`crates/hap-sample/src/served.rs`, which makes a start refuse them; implement the method and remove the line. A
+fetch that was only declared (`later_fetch`) loses that declaration too, or it is registered twice.
 `served/tests.rs` wants every other keyword listed with the reason it is answered. Another agent's branch is read
 with `git diff main...<branch>` from your own worktree (git in theirs is refused).

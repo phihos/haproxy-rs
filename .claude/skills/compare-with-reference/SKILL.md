@@ -102,7 +102,8 @@ names out of the generator instead of reading those cases.
 cargo build && python3 -B .claude/skills/compare-with-reference/scripts/item_groups.py <item> [more prefixes]
 ```
 
-`strict.py` takes one prefix only; further ones are dropped without a word.
+`strict.py` takes one prefix only; further ones are dropped without a word. A keyword's group is
+`kw:<section>.<keyword>`: a prefix that names nothing, such as `kw:compression`, passes with `0 of 0 identical`.
 
 What a `bind` or `server` option work ran into, and others will:
 
