@@ -94,6 +94,8 @@ pub struct ParseEnv<'a> {
     pub file: String,
     pub line: u32,
     pub context: ArgContext,
+    /// `expose-deprecated-directives`.
+    pub deprecated_allowed: bool,
     /// `tune.bufsize`.
     pub bufsize: usize,
     /// Looks up the names in address patterns.
@@ -125,6 +127,7 @@ impl<'a> ParseEnv<'a> {
             file: String::new(),
             line: 0,
             context: ArgContext::default(),
+            deprecated_allowed: false,
             bufsize: 16384,
             resolve,
             read_file,
@@ -360,15 +363,24 @@ impl Expr {
     ) -> Result<(Vec<Arg>, usize), FetchArgError> {
         env.note_use(fetch.name);
         env.set_keywords(fetch.name, "");
-        let parsed = args::parse(text, fetch.args, env.bufsize)
-            .map_err(|e| FetchArgError::Syntax(e.message))?;
+        let parsed = args::parse(text, fetch.args, env.bufsize).map_err(|mut e| {
+            env.own_names(fetch.args, &mut e.accepted);
+            env.names(fetch.args, &e.accepted);
+            FetchArgError::Syntax(e.message)
+        })?;
         let mut list = parsed.args;
         env.own_names(fetch.args, &mut list);
+        let queued = env.bad_regexes.len();
         env.names(fetch.args, &list);
         if parsed.allocated
             && let Some(check) = fetch.check
         {
-            check(&mut list, env).map_err(FetchArgError::Check)?;
+            // C frees the list of a refused keyword, and with it what was
+            // queued from it
+            check(&mut list, env).map_err(|e| {
+                env.bad_regexes.truncate(queued);
+                FetchArgError::Check(e)
+            })?;
         }
         Ok((list, parsed.end))
     }
@@ -434,6 +446,7 @@ impl Expr {
             env.set_keywords(self.fetch.name, conv.name);
             let parsed = args::parse(text.get(pos..).unwrap_or_default(), conv.args, env.bufsize)
                 .map_err(|e| {
+                env.names(conv.args, &e.accepted);
                 format!(
                     "invalid arg {} in converter '{}' : {}",
                     e.at_arg + 1,
@@ -443,10 +456,13 @@ impl Expr {
             })?;
             pos += parsed.end;
             let mut list = parsed.args;
+            let queued = env.bad_regexes.len();
             env.names(conv.args, &list);
             if let Some(check) = conv.check {
-                check(&mut list, env)
-                    .map_err(|e| format!("invalid args in converter '{}' : {e}", conv.name))?;
+                check(&mut list, env).map_err(|e| {
+                    env.bad_regexes.truncate(queued);
+                    format!("invalid args in converter '{}' : {e}", conv.name)
+                })?;
             }
             match crate::conv::condition_of(conv, &list) {
                 Some(condition) => env.note_use(&format!("when({condition})")),

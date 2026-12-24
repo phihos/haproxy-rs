@@ -115,6 +115,7 @@ pub(crate) fn check(
         system,
         gai: global.getaddrinfo,
         bufsize: global.tune.bufsize as usize,
+        deprecated_allowed: global.deprecated_allowed,
         file: b"",
         line: 0,
     };
@@ -818,6 +819,7 @@ impl Checks<'_> {
             system: self.system,
             gai: self.global.getaddrinfo,
             bufsize: self.global.tune.bufsize as usize,
+            deprecated_allowed: self.global.deprecated_allowed,
             file,
             line,
         };
@@ -1076,7 +1078,15 @@ fn check_each(
         let proxy = &mut proxies.list[at];
         let gai = global.getaddrinfo;
         let bufsize = global.tune.bufsize as usize;
-        status |= options::check_headers(system, gai, bufsize, state, diag, proxy);
+        status |= options::check_headers(
+            system,
+            gai,
+            bufsize,
+            global.deprecated_allowed,
+            state,
+            diag,
+            proxy,
+        );
         if status.contains(ErrorCode::FATAL) {
             break;
         }
@@ -1097,6 +1107,7 @@ fn check_each(
             system,
             gai: global.getaddrinfo,
             bufsize: global.tune.bufsize as usize,
+            deprecated_allowed: global.deprecated_allowed,
             file: b"",
             line: 0,
         };

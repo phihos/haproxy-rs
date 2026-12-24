@@ -314,6 +314,7 @@ pub(super) fn compile_hash(
         system,
         gai: global.getaddrinfo,
         bufsize: global.tune.bufsize as usize,
+        deprecated_allowed: global.deprecated_allowed,
         file: &file,
         line,
     };

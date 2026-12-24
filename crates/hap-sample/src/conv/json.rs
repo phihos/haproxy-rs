@@ -547,6 +547,16 @@ fn unescape(text: &[u8], size: usize) -> Option<Vec<u8>> {
     (out.len() < size).then_some(out)
 }
 
+/// The string `path` designates in `text`, if it is one (`mjson_get_string`).
+pub(super) fn string_at(text: &[u8], path: &[u8], size: usize) -> Option<Vec<u8>> {
+    let (kind, offset, len) = find(text, path)?;
+    if kind != STRING {
+        return None;
+    }
+    let value = &text[offset..offset + len];
+    unescape(&value[1..value.len().max(2) - 1], size)
+}
+
 /// C's `%g`.
 fn format_g(v: f64) -> String {
     if !v.is_finite() {

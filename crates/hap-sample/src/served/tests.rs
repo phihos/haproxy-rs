@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::acl::AclSet;
+use crate::args::ArgType;
 use crate::context::{Condition, Context, Direction, Measure};
 use crate::expr::{Expr, ParseEnv};
 use crate::logformat::{self, ALIASES};
 use crate::place::val;
 use crate::registry::{converters, fetches};
-use crate::sample::{Sample, opt};
+use crate::sample::{Sample, SmpType, opt};
 use hap_http::message::{Block, LineFlags, Message, RequestLine};
 
 /// Every keyword that is not on the list, and why the runtime answers it. A
@@ -240,6 +241,59 @@ fn env() -> ParseEnv<'static> {
     ParseEnv::new(&|_| None, &|_| Err(std::io::ErrorKind::NotFound.into()))
 }
 
+/// Arguments the keyword accepts: what its check wants, else one value for each
+/// mandatory argument.
+fn arguments(name: &str) -> String {
+    let checked = match name {
+        "aes_gcm_enc" => "(128,,,txn.tag)",
+        "aes_gcm_dec" => "(128,,,)",
+        "aes_cbc_enc" | "aes_cbc_dec" => "(128,,)",
+        "digest" => "(sha1)",
+        "hmac" => "(sha1,)",
+        "secure_memcmp" | "jwt_decrypt_cert" | "jwt_decrypt_jwk" => "(txn.x)",
+        "jwt_verify" | "jwt_verify_cert" | "jwt_verify_secret" => "(txn.a,txn.k)",
+        "curve2name" => "(iana)",
+        "protobuf" | "ungrpc" => "(1)",
+        "fix_tag_value" => "(MsgType)",
+        "mqtt_field_value" => "(1,flags)",
+        "fc_rtt" | "fc_rttvar" | "bc_rtt" | "bc_rttvar" => "(ms)",
+        "jwt_decrypt_secret" => "(txn.x)",
+        "internal.htx_blk.type"
+        | "internal.htx_blk.size"
+        | "internal.htx_blk.start_line"
+        | "internal.htx_blk.hdrname"
+        | "internal.htx_blk.hdrval"
+        | "internal.htx_blk.data" => "(head)",
+        _ => "",
+    };
+    if !checked.is_empty() {
+        return checked.to_string();
+    }
+    let spec = fetches()
+        .find(|f| f.name == name)
+        .map(|f| f.args)
+        .or_else(|| converters().find(|c| c.name == name).map(|c| c.args));
+    let Some(spec) = spec.filter(|s| s.min > 0) else {
+        return String::new();
+    };
+    let values: Vec<&str> = spec.types[..spec.min]
+        .iter()
+        .map(|kind| match kind {
+            ArgType::Sint => "1",
+            _ => "x",
+        })
+        .collect();
+    format!("({})", values.join(","))
+}
+
+/// A fetch whose value the converter takes.
+fn subject_of(name: &str) -> &'static str {
+    match converters().find(|c| c.name == name).map(|c| c.input) {
+        Some(SmpType::Sint | SmpType::Bool) => "int(1)",
+        _ => "str(x)",
+    }
+}
+
 #[test]
 fn each_use_is_noted() {
     for &(_, names) in UNANSWERED {
@@ -249,6 +303,8 @@ fn each_use_is_noted() {
                 format!("str(x),when({condition}")
             } else if name == "debug" {
                 "str(x),debug".to_string()
+            } else if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name) {
+                format!("{},{name}{}", subject_of(name), arguments(name))
             } else if name.starts_with("http_auth") {
                 format!("{name}(list)")
             } else if name.starts_with('%') {
@@ -257,7 +313,7 @@ fn each_use_is_noted() {
                 assert_eq!(env.unanswered, [name]);
                 continue;
             } else {
-                name.to_string()
+                format!("{name}{}", arguments(name))
             };
             Expr::parse(&[text.as_bytes()], &mut 0, &mut env).expect(name);
             assert_eq!(env.unanswered, [name], "{text}");

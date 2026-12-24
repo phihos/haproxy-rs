@@ -55,6 +55,21 @@ Add a message or a case to its lists; a new `Context` method needs its stand-in 
 - Default ACLs (`WAIT_END`, `RDP_COOKIE`, ...) are not words of an `acl` line: ask `%[acl(WAIT_END)]`.
 - `url32` hashes the query, `base32` does not. `worker_id` is random in every process.
 
+## Keyword tables
+
+`crates/hap-sample/tests/keywords.rs` holds the registry and the ACL keywords to C's tables: names, argument types and
+minimum, input and output types, use bits, and whether there is an argument check. After an upstream change:
+
+```sh
+python3 -I .claude/skills/record-reference-samples/scripts/keyword_tables.py <reference dir> > crates/hap-sample/tests/data/keywords.tsv
+```
+
+A keyword that only needs declaring is `later_fetch`/`later_conv` with a line in `served.rs`; its argument check is
+written at once, so that `-c` is exact. `strict.py <ref> target/debug/haproxy fetch:` (and `conv:`) takes seconds but
+tries no plausible arguments: for a check, compare thousands of random argument lists in all three places (request,
+response, `log-format`; log formats are compiled after reading, so late name resolution shows there). The index check
+of `sc*_gpc` in a `log-format` makes C print a second alert from freed memory: not a difference to chase.
+
 ## Before believing a difference
 
 Run the case alone. Results that change with the neighbours are C reusing memory:

@@ -35,6 +35,7 @@ pub(crate) fn with_env<T>(
         system: context.system,
         gai: context.global.getaddrinfo,
         bufsize: context.global.tune.bufsize as usize,
+        deprecated_allowed: context.global.deprecated_allowed,
         file: context.file,
         line: context.line,
     };
@@ -47,6 +48,7 @@ pub(crate) struct Surroundings<'a> {
     pub system: &'a dyn System,
     pub gai: bool,
     pub bufsize: usize,
+    pub deprecated_allowed: bool,
     pub file: &'a [u8],
     pub line: u32,
 }
@@ -78,6 +80,7 @@ impl Surroundings<'_> {
             backend: proxy.caps.contains(Caps::BE),
         });
         env.bufsize = self.bufsize;
+        env.deprecated_allowed = self.deprecated_allowed;
         env.patterns = std::mem::take(&mut state.patterns);
         env.proc_vars = std::mem::take(&mut state.proc_vars);
         env.acls = std::mem::take(&mut proxy.acls);

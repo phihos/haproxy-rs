@@ -135,11 +135,14 @@ pub struct Parsed {
 }
 
 /// Why a list was rejected.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ArgError {
     pub message: String,
     /// Number of the arguments accepted before the fault.
     pub at_arg: usize,
+    /// Those arguments: C has queued the names among them to be looked up
+    /// already.
+    pub accepted: Vec<Arg>,
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -208,6 +211,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                                 out.count + 1
                             ),
                             at_arg: out.count,
+                            accepted: out.args,
                         });
                     }
                     let (byte, used) = match next {
@@ -234,6 +238,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                         out.count + 1
                     ),
                     at_arg: out.count,
+                    accepted: out.args,
                 });
             }
 
@@ -259,6 +264,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                         out.count + 1
                     ),
                     at_arg: out.count,
+                    accepted: out.args,
                 });
             }
 
@@ -298,6 +304,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                         out.count + 1
                     ),
                     at_arg: out.count,
+                    accepted: out.args,
                 });
             };
             out.args.push(value);
@@ -321,6 +328,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                 out.count, spec.min
             ),
             at_arg: out.count,
+            accepted: out.args,
         });
     }
     if parens {
@@ -338,7 +346,11 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
             } else {
                 out.count
             };
-            return Err(ArgError { message, at_arg });
+            return Err(ArgError {
+                message,
+                at_arg,
+                accepted: out.args,
+            });
         }
     }
     out.end = pos;

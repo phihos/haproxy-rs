@@ -65,16 +65,19 @@ const OTHERS: &[Keyword] = &[
     keyword("req_ssl_ver", "req.ssl_ver", Match::Int),
     keyword("req.ssl_ver", "req.ssl_ver", Match::Int),
     keyword("req_ver", "req.ver", Match::Str),
+    keyword("ssl_fc_sni_end", "ssl_fc_sni", Match::End),
+    keyword("ssl_fc_sni_reg", "ssl_fc_sni", Match::Reg),
     keyword("resp_ver", "res.ver", Match::Str),
 ];
 
+/// Every ACL keyword.
+pub fn keywords() -> impl Iterator<Item = &'static Keyword> {
+    FAMILIES.iter().flatten().chain(OTHERS)
+}
+
 fn find_keyword(word: &[u8]) -> Option<&'static Keyword> {
     let name = &word[..keyword_len(word)];
-    FAMILIES
-        .iter()
-        .flatten()
-        .chain(OTHERS)
-        .find(|k| k.name.as_bytes() == name)
+    keywords().find(|k| k.name.as_bytes() == name)
 }
 
 /// The patterns of each list of an expression.

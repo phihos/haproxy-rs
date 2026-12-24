@@ -378,6 +378,7 @@ fn expression(
     options: u32,
     places: u32,
 ) -> Result<(Node, usize), String> {
+    let queued = env.bad_regexes.len();
     let (expr, used) = Expr::parse_prefix(text, env)
         .map_err(|e| format!("failed to parse sample expression <{}> : {e}", lossy(text)))?;
     let mut opts = options;
@@ -393,6 +394,8 @@ fn expression(
         opts |= options::RES_CAP;
     }
     if usable == 0 {
+        // C frees the expression, and with it the names queued from it
+        env.bad_regexes.truncate(queued);
         return Err(format!(
             "sample fetch <{}> may not be reliably used here because it needs '{}' which is not available here",
             fetch.name,

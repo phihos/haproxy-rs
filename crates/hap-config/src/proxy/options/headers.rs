@@ -243,6 +243,7 @@ pub(in crate::proxy) fn check_headers(
     system: &dyn System,
     gai: bool,
     bufsize: usize,
+    deprecated_allowed: bool,
     state: &mut SampleState,
     diag: &mut Diagnostics,
     proxy: &mut Proxy,
@@ -279,6 +280,7 @@ pub(in crate::proxy) fn check_headers(
             system,
             gai,
             bufsize,
+            deprecated_allowed,
             file: &file,
             line,
         };

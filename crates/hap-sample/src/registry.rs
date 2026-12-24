@@ -2,7 +2,7 @@
 //! here.
 //! C: sample.c: sample_register_fetches, find_sample_fetch, find_sample_conv
 
-use crate::args::{Arg, Spec};
+use crate::args::{Arg, ArgType, Spec};
 use crate::context::Context;
 use crate::expr::ParseEnv;
 use crate::place::valid_places;
@@ -75,6 +75,39 @@ pub(crate) const fn new_conv(
         output,
         run,
     }
+}
+
+/// The arguments of a keyword, the first `min` of which are mandatory.
+pub(crate) const fn spec(min: usize, types: &'static [ArgType]) -> Spec {
+    Spec { min, types }
+}
+
+/// Stands for what a keyword does until somebody does it: nothing asks for it,
+/// as a start refuses the keyword (see `served`).
+fn not_served(_: &[Arg], _: &mut Sample, _: &mut dyn Context) -> bool {
+    false
+}
+
+/// A fetch that is only declared.
+pub(crate) const fn later_fetch(
+    name: &'static str,
+    args: Spec,
+    check: Option<CheckFn>,
+    output: SmpType,
+    use_bits: u32,
+) -> Fetch {
+    new_fetch(name, args, check, output, use_bits, not_served)
+}
+
+/// A converter that is only declared.
+pub(crate) const fn later_conv(
+    name: &'static str,
+    args: Spec,
+    check: Option<CheckFn>,
+    input: SmpType,
+    output: SmpType,
+) -> Conv {
+    new_conv(name, args, check, input, output, not_served)
 }
 
 /// Every fetch keyword.
