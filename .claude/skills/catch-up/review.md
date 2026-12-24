@@ -21,5 +21,9 @@ Send back:
 
 Skills changed on the branch are part of the review: true, general, short, and no way around a gate.
 
+Send back only faults of the item itself. What you notice beyond it (a neighbour's gap, a missing comparison, an idea) becomes an
+item. An accepted item is merged before anything else that touches the same files: the later one adapts. If main moved under
+it, ask for the rebase alone.
+
 Each finding: file and line, what C does and where, what this does instead. Style preferences are not findings. If nothing is
 left, merge exactly the commit you reviewed.

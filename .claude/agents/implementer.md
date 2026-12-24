@@ -23,9 +23,12 @@ write idiomatic Rust, do not transliterate C.
   doc comment. A second version of the same parser drifts from the first.
 - Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
   such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
-- Four cores are shared by everyone. A script that starts one process after another uses a pool of two workers. One comparison run takes about a minute, two clean seeds are enough, and nothing waits in a
-  long sleep. Unit tests run in every item's gates: a crate's tests take seconds. A test that does not end is a bug to find, not a
-  timeout to wait for.
+- Four cores are shared by everyone. A script that starts one process after another uses a pool of two workers. Limit fuzzers and
+  stress runs by time: about a minute per command, several seeds side by side in one call rather than one long run, and as many
+  cases in total as the behaviour needs. What really takes longer (a build of everything, constant garbage collection) goes to the
+  background while you work on; never wait with `sleep`. Unit tests run in every item's gates: a crate's tests take seconds. A test that
+  does not end is a bug to find, not a timeout to wait for.
+- Correct first, then fast: measure speed once, fix what is cheap, name the factor and hand in.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more
   lenient nor stricter. Run the groups you work on before you finish:
   `python3 -B .claude/skills/catch-up/scripts/strict.py <reference dir> target/debug/haproxy kw:global.tune`
