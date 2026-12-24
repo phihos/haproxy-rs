@@ -1,0 +1,18 @@
+title = "Addresses, times, sizes, hashes, encodings and dumps"
+status = "ready"
+priority = 3
+depends_on = ["startup-and-lexer"]
+touches = ["crates/hap-core/"]
+subsystems = ["foundation-util"]
+upstream = ["src/tools.c", "src/intops.c", "src/hash.c", "src/base64.c", "src/uri_auth.c", "src/chunk.c"]
+vtc = []
+details = """
+The rest of foundation-util in hap-core (parse_line and suggestions exist from startup-and-lexer).
+- str2sa_range() syntax and messages: all prefixes (ipv4@, ipv6@, unix@, abns@, abnsz@, fd@, sockpair@, udp@, quic4@, stream+ ...), port
+  ranges and offsets, environment, which PA_O_* option allows what. Pure parsing: resolving names is a callback.
+- parse_time_err(), parse_size_err() with overflow and underflow results; the integer parsers of intops.c with their partial-read rules.
+- hash_wt6, djb2, sdbm, crc32, crc32c, full_hash and the xxh variants, with vectors computed by the reference through converters.
+- base64 variants, s30tob64, url_decode, encode/escape maps, csv_enc, cbor, dump_text, dump_binary, dump_hex, human_time, log dates, HTTP date
+  parsing, netmask and prefix helpers, hash_anon and hash_ipanon.
+Proof: unit tests with values from the reference, tests/conf/test-address-syntax.cfg and test-str2sa.cfg as sources of address cases.
+"""

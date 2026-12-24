@@ -1,0 +1,17 @@
+title = "Sample types, expression parser, ACLs and log-format compiler"
+status = "ready"
+priority = 5
+depends_on = ["core-values", "http1-parser"]
+touches = ["crates/hap-sample/"]
+subsystems = []
+upstream = ["src/sample.c", "src/arg.c", "src/acl.c", "src/pattern.c", "src/log.c: parse_logformat_string()", "src/vars.c"]
+vtc = []
+details = """
+The frame every rule needs: sample types and casts (c_* functions, table sample_casts), argument lists with C's messages, fetch and converter
+registries as const tables with their validity places (SMP_USE_*, SMP_VAL_*), expression parsing, evaluation against a trait that the stream
+implements, ACL expressions with match methods and flags, conditions (if/unless, or, !, anonymous), log-format strings to a node list, variables with scopes
+and size accounting. First keywords: constants (str, int, bool, bin, ipv4, ipv6, meth), var, the string, integer and hash converters of
+sample.c, and the HTTP fetches the first 40 tests of docs/analysis/testing.md section 5 use.
+Proof: tests/conf/test-sample-fetch-args.cfg and test-sample-fetch-conv.cfg errors for the keywords implemented; unit tests with
+reference results.
+"""

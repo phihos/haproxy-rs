@@ -1,0 +1,60 @@
+title = "Command line, version output, diagnostics, configuration lexer and conditions"
+status = "ready"
+priority = 1
+depends_on = []
+touches = ["crates/hap-core/", "crates/hap-config/", "crates/haproxy/"]
+subsystems = []
+upstream = [
+  "src/haproxy.c: haproxy_init_args(), usage(), display_version*(), display_build_opts(), do_check_condition(), dump_registered_keywords(), and the read_cfg()/-c path of main()",
+  "src/cfgparse.c: parse_cfg(), load_cfg_in_mem(), list_append_cfgfile(), cfg_parse_scope(), cfg_dump_registered_keywords()",
+  "src/cfgcond.c", "src/errors.c",
+  "src/tools.c: parse_line(), sanitize_for_printing(), env_suggest(), make/update_word_fingerprint*(), word_fingerprint_distance(), parse_dotted_uints(), openssl_compare_current_*()",
+  "src/version.c: compare_current_version(), split_version()",
+  "src/arg.c: make_arg_list(), as used by condition predicates",
+  "src/cfgparse-global.c: setenv, presetenv, resetenv, unsetenv",
+]
+vtc = []
+details = """
+The binary starts, reports its version, evaluates conditions, and reads configuration files up to section dispatch.
+No section except `global` exists yet, and `global` knows only setenv, presetenv, resetenv and unsetenv. Everything else is
+rejected as C rejects an unknown keyword. Later items add keywords through tables; design those tables now.
+
+Command line
+- All options of haproxy_init_args(), parsed as C does (prefix matching such as -vfoo, `--`, -sf/-st pid lists, repeated -f,
+  directories loading *.cfg in lexical order). usage() goes to the same stream with the same exit code. Options whose effect
+  belongs to later items (-D, -W, -Ws, -S, -x, -sf, -p, -n, -N, -m, -d*) are parsed into a typed struct; starting in a mode that is
+  not implemented fails with a clear message and exit 1, it never pretends to work. -dM and -dI are accepted, VTest passes them.
+- -v, -vq, -vqs, -vqb byte-identical. -vv keeps the line structure of C (`HAProxy version`, `TARGET  =`, `Feature list :`, Default
+  settings, pollers, mux list, services, filters), names what this build really is, and lists only what works. The feature list
+  has the names of C in C order with + or -. THREAD is + from now on (docs/analysis/testing.md section 2); everything else is -
+  until its item turns it on, in one table that -vv, feature() and enabled() share. The version comes from crates/hap-core/VERSION
+  at build time.
+- -cc: exit 0/1/2 and messages as in do_check_condition().
+- -dK<classes>: same headers and line format as C, driven by the registries, which are nearly empty now. port.py compares this
+  output, so a keyword appears there only when it is implemented.
+
+Diagnostics
+- One `Diagnostics` value as in ARCHITECTURE.md: label padding, `config : ` prefix, the two NOTICE lines before the first message
+  that needs them (not before a plain notice), -q, -V, -dD, -dW, the kept startup log for a later `show startup-logs`, and C's error
+  bits. No other code prints. Messages may contain bytes that are not UTF-8.
+
+Lexer
+- parse_line() semantics complete: quotes, escapes, \\xHH, ${VAR}, ${VAR-default}, ${VAR[*]}, comments, 64 words, position of the first
+  error and of empty arguments, caret lines through sanitize_for_printing(). Keep positions per word, later messages need them.
+  Values are bytes. Growing lines as C does; the file size limit of load_cfg_in_mem().
+- parse_cfg(): scopes `[...]`, .if/.elif/.else/.endif state machine, .alert/.warning/.notice/.diag, empty arguments with `Hint:`, no/default
+  prefixes, 50 fatal errors, missing LF, stray NUL, section start and post-section steps, final messages and exit codes.
+- The parser takes the environment as an explicit value, not the process environment, so unit tests can run in parallel.
+- "did you mean": same algorithm and same choice as C for a given keyword list.
+
+Conditions: all 14 predicates of keywords.json, with argument errors and positions of C. openssl_* and ssllib_* answer as
+ARCHITECTURE.md says, once OPENSSL is +; until then as a C build without OpenSSL does.
+
+After -c without errors there is no listener: `Configuration file has no error but will not start (no listener) => exit(2).`, exit 2.
+Without -c the reference prints an alert containing `No enabled listener found` and exits 1; compare it.
+
+Proof: every port/configs/*.cfg gives the same exit code and output as the reference with `-c` (compare with
+.claude/skills/catch-up/scripts/configs.py: `compare(None, reference, ours, reference_tree, tree)`, keep only names that start with
+port/configs/). Unit tests for parse_line and the condition parser from cases you ran through the reference binary, and a table of
+at least 40 -cc expressions, good and bad, compared with the reference.
+"""

@@ -1,0 +1,15 @@
+title = "global section keywords"
+status = "ready"
+priority = 4
+depends_on = ["core-values"]
+touches = ["crates/hap-config/src/global/", "crates/hap-config/src/lib.rs"]
+subsystems = []
+upstream = ["src/cfgparse-global.c", "src/cfgparse.c: cfg_parse_users(), namespace_list, traces are not part of this"]
+vtc = []
+details = """
+The keywords of cfgparse-global.c into a typed `Global`, through the keyword table of startup-and-lexer, with C's messages, ranges, duplicate and
+ordering rules, no/default prefixes, and the experimental and deprecated gates. Include `stats socket` and `stats timeout` with a typed bind
+line for addresses, level, mode, user, group, expose-fd: VTest injects two such lines in every test. Keywords about C internals (pools, NUMA,
+pollers) are parsed and validated, and marked in the type as having no effect. Keywords whose feature is not built yet stay unknown.
+Proof: a port/configs case per keyword group, good and bad values, proposed in the report; identical to the reference with -c.
+"""

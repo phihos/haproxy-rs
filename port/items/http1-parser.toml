@@ -1,0 +1,51 @@
+title = "HTTP message model and HTTP/1 parser and serializer (sans-I/O)"
+status = "ready"
+priority = 2
+depends_on = []
+touches = ["crates/hap-http/"]
+subsystems = []
+upstream = [
+  "src/h1.c: all but the configuration keyword at the end",
+  "include/haproxy/h1.h: h1_parse_chunk_ext(), h1_parse_chunk_size(), h1_skip_chunk_crlf(), h1m_init_req/res()",
+  "src/h1_htx.c",
+  "src/http.c: methods, status reasons and default error bodies, URI parser, http_validate_scheme(), http_parse_cont_len_header(), header value iteration, http_get_hdr_param(), http_parse_qvalue(), etag comparison",
+  "include/haproxy/http-hdr.h, http.h: character classes",
+  "include/haproxy/htx-t.h, src/htx.c: the semantics of blocks, start-line flags and size accounting, not the layout",
+]
+vtc = []
+details = """
+Everything in hap-http that HTTP/1 needs, without I/O: bytes in, events and bytes out. The runtime item puts it on sockets.
+
+Message model
+- Start line, headers, end of headers, data, trailers, end of message, as in docs/analysis/architecture.md section 4. Start-line flags
+  carry the framing facts of HTX_SL_F_*. Names and values are bytes; order and duplicates are kept. Queued interim 1xx
+  responses must be representable.
+- Accounting as HTX does (8 bytes per block plus payload, against bufsize - maxrewrite), because it decides when a message is refused.
+  The sizes are parameters.
+- Header operations later items need: find by name, iterate comma-separated values as http_find_header() does, add, replace value,
+  remove. Methods, reason phrases and the default error messages verbatim.
+
+Parser
+- Incremental: fed one byte at a time it gives the same result as fed at once, without quadratic work. Results: need more, message head,
+  data, trailers, end, or an error that carries position, parser state name (h1m_state_str) and status (400, 413, 422, 501 ...) as
+  h1m->err_pos, err_state and err_code do; `show errors` prints them later. Capture-only violations (err_pos == -1) are reported
+  without failing.
+- Request and response. Content-Length and Transfer-Encoding rules, their conflicts and repetitions, Connection and Upgrade handling
+  including the clean-up of tokens, Host against authority, HTTP/1.0 and 0.9-like lines, versions, maxhdr, chunk sizes and
+  extensions, trailers, HEAD/CONNECT/204/304 responses, WebSocket keys. Each accepted-violations option of the parser is a field of an
+  options struct (see http-hardening in src/http.c for the list and the profiles).
+- Limits: nothing grows with input beyond the parameters; no panic on any input.
+
+Serializer
+- Request and status lines, headers (lower case, optional case map for h1-case-adjust), chunked and plain data, trailers, last chunk,
+  as h1_format_htx_*() does. Where mux_h1.c decides about Connection and Transfer-Encoding headers, leave it to the runtime item, but
+  provide what it needs.
+
+Proof
+- Unit tests per rule. A test that feeds every sample split at every position and expects the same result as unsplit.
+- Compare with C: run the reference as a proxy (one frontend, one backend, `option http-server-close`, a small raw TCP server in Python
+  or socat behind it) over a corpus of at least 150 good and malformed requests and responses, and compare accepted or refused, the status,
+  and the bytes the server receives where the parser and serializer decide them. Take cases from
+  reg-tests/http-messaging/{http_hardening_h1,h1_host_normalization,h1_request_target_validation,h1_chunk_extensions}.vtc and add your own.
+  Keep the corpus and the expected results as test data in the crate, so the tests run without the reference.
+"""
