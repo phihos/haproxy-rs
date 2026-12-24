@@ -482,7 +482,8 @@ impl Checks<'_> {
     /// `option external-check` needs the global keyword and a command.
     fn external_check(&mut self, proxy: &Proxy) -> usize {
         let wanted = matches!(proxy.options.check, Some(options::Check::External));
-        if !wanted || !proxy.caps.contains(Caps::BE) {
+        // A frontend has it from its defaults section.
+        if !wanted {
             return 0;
         }
         let name = String::from_utf8_lossy(&proxy.name);
