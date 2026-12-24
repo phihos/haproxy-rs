@@ -10,6 +10,8 @@ The gates already passed; do not repeat them. Look for what they cannot see. In 
    For configuration code, check every alert, warning and error text of the C functions, including argument-count checks and
    the order of checks: is there one here that says the same under the same condition? Being too lenient counts as a finding.
 3. Check the report against the diff: is everything the item asks for there?
+   After a fix round, read the diff between the two reviewed commits the same way: find the line behind every claim, and see
+   whether a fix removed something it was meant to replace. Rules about access need a test of who is refused.
 
 Send back:
 - behaviour that differs from C and belongs to this item;

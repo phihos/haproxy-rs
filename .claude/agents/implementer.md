@@ -37,6 +37,8 @@ write idiomatic Rust, do not transliterate C.
   the item's VTCs, and everything that passed before. You cannot finish until they pass. Logs: `target/vtc-logs/`.
 - Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
   line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
+- Before you report, find each thing you claim in `git diff` of what you committed. Scripted edits fail silently: let them stop
+  when the text to replace is not found.
 - Do not finish early because the item is large. If you are truly stuck, commit what is sound and start your final
   message with `BLOCKED:`, what you tried, and what is in the way.
 
