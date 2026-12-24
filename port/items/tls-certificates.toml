@@ -1,0 +1,17 @@
+title = "TLS: certificates, keys, stores and crt-lists"
+status = "ready"
+priority = 12
+depends_on = ["core-values"]
+touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/pem.rs", "crates/hap-tls/src/x509/"]
+subsystems = []
+upstream = ["src/ssl_ckch.c: ssl_sock_load_files_into_ckch(), ssl_sock_load_pem_into_ckch(), ckch_store_*(), cafile stores (no CLI)", "src/ssl_crtlist.c: crtlist_parse_line(), crtlist_parse_file(), crtlist_load_cert_dir()", "src/ssl_utils.c"]
+vtc = []
+details = """
+The crate is empty: set it up with rustls and rustls-graviola as docs/ARCHITECTURE.md says, no C code anywhere in the dependency tree. No I/O outside of what the caller hands in as a reader, and no
+sockets. Contents: PEM files with keys (PKCS#8, PKCS#1, SEC1, encrypted ones with the pass phrase command), certificate, chain, DH parameters, separate .key/.issuer/.ocsp/.sctl files and bundles
+(.rsa/.ecdsa) under ssl-load-extra-files; CA and CRL files and directories, `@system-ca`; crt-list files with their filters, negations and per-line SSL options; the names of a certificate (CN and SAN)
+and their wildcard rules; the utility functions for DN, dates, serial and fingerprints which the fetches use.
+C's error texts and their order matter: they reach the user through `-c`. Where OpenSSL's own error string is part of a message, say so in the report rather than inventing one.
+Certificates come from users and, for client certificates later, from the network: no panic on any input.
+Proof: the certificates of reg-tests/ssl/certs and generated ones (openssl command line), utility functions against the C functions (compare-with-c-internals).
+"""

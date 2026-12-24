@@ -1,0 +1,16 @@
+title = "Stick tables: storage, keys, counters and expiry"
+status = "ready"
+priority = 12
+depends_on = ["core-values", "sample-engine"]
+touches = ["crates/hap-core/src/freq.rs", "crates/hap-stick/"]
+subsystems = []
+upstream = ["src/stick_table.c: stktable_*(), stksess_*(), smp_to_stkey(), the converters table_* and fetches sc_*", "include/haproxy/freq_ctr.h", "include/haproxy/stick_table-t.h"]
+vtc = []
+strict = ["conv:table_", "conv:in_table."]
+details = """
+The tables without the runtime around them: types and lengths of keys, size and eviction (nopurge, recv-only, write-to), expiry, every data type with arrays (gpc, gpt), rates with C's frequency counters,
+reference counts, access from several threads with one lock per shard as in C. Then the converters and the sc_* and src_* fetches against a table given by the context; the data in peers messages comes later.
+A new crate hap-stick if hap-sample need not know the storage; keep hap-sample free of cycles (a trait in its Context).
+Time is passed in, so that expiry and rates can be tested exactly. Keys come from the network: memory stays within `size`.
+Proof: random operation sequences with C's functions (compare-with-c-internals, stateful code), rates included.
+"""

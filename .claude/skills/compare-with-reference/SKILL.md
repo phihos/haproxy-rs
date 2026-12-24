@@ -33,6 +33,18 @@ printf '{"sections": ["defaults", "defaults d", "frontend a from d", "backend b"
 "bind :8000", "default_backend b", "http-request deny", "id 2"], "ignore": "usable CPUs|Created .* threads"}' > /tmp/spec
 ```
 
+Lines with arguments are patterns over pools of words, `<w>`, `<w?>` (one or none), `<w*4>` (up to four). Mix right
+and wrong words, and take the keywords from the tables of the C source:
+
+```sh
+printf '{"head": "defaults\\n mode http\\n", "sections": ["backend b"], "lines": ["server s<n> 127.0.0.1:80 <opt*4>"],
+"pools": {"n": ["1", "2"], "opt": ["check", "inter <v>", "weight <v>", "frobnicate"], "v": ["1", "x", "1s", "-1"]}}' > /tmp/spec
+```
+
+A reviewer runs it on the implementer's binary: `--exe <worktree>/target/debug/haproxy`, with a seed and words of their own. It
+runs alone in a second process; do not write another script for this, and look at the counts: one cause that
+hits most cases (a section we lack, a keyword of another item) hides everything behind it.
+
 Two thousand such cases take a minute and found what hand-written ones had not (a second `id` line, a rule after
 `use_backend`, errors in `defaults` sections only). Leave out of `lines` what needs fetches we do not have.
 

@@ -1,0 +1,15 @@
+title = "TLS: cipher, group and signature algorithm lists, protocol versions"
+status = "ready"
+priority = 13
+depends_on = ["tls-certificates"]
+touches = ["crates/hap-tls/src/algorithms/", "crates/hap-config/src/global/ssl.rs", "crates/hap-config/src/proxy/server/ssl.rs"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_prepare_ctx(), ssl_sock_prepare_srv_ssl_ctx(), ssl_set_*", "src/cfgparse-ssl.c: the ssl-default-* and other global keywords", "OpenSSL 3.5: SSL_CTX_set_cipher_list(3), SSL_CTX_set1_groups_list(3), SSL_CTX_set1_sigalgs_list(3) as documented"]
+vtc = []
+strict = ["kw:global.ssl-default-bind-", "kw:global.ssl-default-server-", "kw:global.ca-base", "kw:global.crt-base", "kw:global.key-base"]
+details = """
+OpenSSL's list syntaxes decide which configurations are accepted ("unable to set SSL cipher list to '%s' ..."), so parse them fully, with every name OpenSSL 3.5 knows, and map to what rustls has. What
+rustls lacks is accepted as in C and noted for docs/DEVIATIONS.md, never refused by `-c`. config-server-options left these checks open for servers; do bind lines and the global keywords too.
+Also `ssl-min-ver`/`ssl-max-ver` with their `no-*`/`force-*` relatives, ssl-default-bind-options, and the message `ca-file: 0 CA were loaded from '<dir>'`.
+Proof: the lists `openssl ciphers -v` and the reference give for random list strings, `strict.py` for the groups.
+"""
