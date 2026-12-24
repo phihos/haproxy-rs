@@ -12,16 +12,25 @@ python3 -B $S/liblua.py run /tmp/x.lua                  # what liblua does
 cargo run -q -p hap-lua --example lua-run -- /tmp/x.lua # what we do
 python3 -B $S/liblua.py run /tmp/x.lua 16777216          # with a memory limit; lua-run takes the same argument
 python3 -B $S/liblua.py record crates/hap-lua/tests/data/*.lua   # after adding cases
-cargo build --release -p hap-lua --example lua-run && python3 -B $S/fuzz.py mutate 5000 1   # also: expr, program
+cargo build --release -p hap-lua --example lua-run && python3 -B $S/fuzz.py mutate 5000 1   # also: expr, program,
+                                                        # pattern, format, pack, table (generated, self-contained)
 ```
 
 `tests/data/<group>.lua` holds cases introduced by `--- name`; `tests/corpus.rs` runs them against the recorded `.out`.
 `LUA_CORPUS_TRACE=1` with `--nocapture` prints each case name before it runs (to find one that hangs).
 
 A new library: register it with `hap_lua::register` (see `src/stdlib/`), add it to `LIBS` in `liblua.py`, open it in
-`examples/lua-run.rs` and `tests/corpus.rs`. A library function that calls Lua returns `Action::Call` and continues in a
-closure; keep Lua values on the stack, never in the closure (the collector does not see them). `yieldable: false` gives
-C's `attempt to yield across a C-call boundary`.
+`examples/lua-run.rs` and `tests/corpus.rs`. Both take their files, clock and processes from `tests/common/host.rs`, and
+both sides run with `TZ=UTC`. A library function that calls Lua returns `Action::Call` and continues in a closure; if it
+does so in a loop (comparators, metamethods, replacement functions) write it as a `stdlib::task::Task`, so that nothing
+recurses with the length of the data. Keep Lua values on the stack, never in the closure or the task (the collector
+does not see them). `yieldable: false` gives C's `attempt to yield across a C-call boundary`.
+
+## Cases that reach the outside
+
+Recorded scripts run against the real file system, in every gate. A case removes only what it created itself (under an
+`os.tmpname()` name), never by `rm -r` and never a shared path such as `/tmp`. `fuzz.py mutate` damages scripts at
+random: it leaves out cases that use `os`, `io` (but for `io.write`), `package` or load files, and must go on doing so.
 
 ## Memory limit
 
@@ -45,4 +54,8 @@ Test with limits of some hundred KB and an instruction hook, so a failure cannot
 messages) and `lvm.c` answer most questions. Ubuntu builds with `LUA_COMPAT_5_3` (`__le` falls back to `__lt`).
 
 To shake out rooting bugs, set `threshold` to 0 in `set_threshold` (gc.rs) for one test run and skip the deep
-recursion cases; only timing of finalizers and weak entries may then differ.
+recursion cases; only timing of finalizers and weak entries may then differ. That collects between instructions only.
+For library functions also make `make_room` collect on every call and `intern_collecting` always go through it (remove
+the fast paths, for one run): a value held only in Rust then disappears at the next allocation. Use `new_string`, which
+pins, for a value that must survive another allocation; `intern_collecting` does not. Run the cases one by one with
+`lua-run` (the whole corpus in one test takes over ten minutes like that).
