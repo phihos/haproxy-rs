@@ -95,7 +95,7 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "accept_date", "bc_dst", "bc_dst_port", "bc_err", "bc_err_name", "bc_err_str",
         "bc_glitches", "bc_http_major", "bc_nb_streams", "bc_rtt", "bc_rttvar",
         "bc_settings_streams_limit", "bc_src", "bc_src_port", "bs.aborted", "bs.debug_str", "bs.id",
-        "bs.rst_code", "cur_client_timeout", "cur_connect_timeout", "cur_max_retries",
+        "bs.rst_code", "cur_client_timeout", "cur_connect_timeout",
         "cur_queue_timeout", "cur_server_timeout", "cur_tarpit_timeout", "cur_tunnel_timeout",
         "dst_conn", "dst_is_local", "fc_dst_is_local", "fc_err",
         "fc_err_name", "fc_err_str", "fc_fackets", "fc_glitches", "fc_http_major", "fc_lost",
@@ -108,11 +108,8 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "internal.htx_blk.hdrname", "internal.htx_blk.hdrval", "internal.htx_blk.size",
         "internal.htx_blk.start_line", "internal.htx_blk.type", "internal.strm.is_htx",
         "last_entity", "last_rule_file", "last_rule_line", "request_date", "src_is_local",
-        "term_events", "txn.conn_retries", "txn.id32", "txn.redispatched", "txn.sess_term_state",
+        "term_events", "txn.id32", "txn.sess_term_state",
         "waiting_entity",
-    ]),
-    ("The priority of queued streams (server-queues)", &[
-        "prio_class", "prio_offset",
     ]),
     ("The cache", &[
         "res.cache_hit", "res.cache_name",

@@ -335,9 +335,6 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("internal.strm.is_htx", NONE, None, T::Bool, U::INTRN),
     // src/listener.c
     later_fetch("dst_conn", NONE, None, T::Sint, U::FTEND),
-    // src/queue.c
-    later_fetch("prio_class", NONE, None, T::Sint, U::INTRN),
-    later_fetch("prio_offset", NONE, None, T::Sint, U::INTRN),
     // src/stconn.c
     later_fetch("bs.aborted", NONE, None, T::Sint, U::L5SRV),
     later_fetch("bs.debug_str", SINT_0, None, T::Str, U::L5SRV),
@@ -350,7 +347,6 @@ pub(super) const LATER: &[Fetch] = &[
     // src/stream.c
     later_fetch("cur_client_timeout", NONE, None, T::Sint, U::FTEND),
     later_fetch("cur_connect_timeout", NONE, None, T::Sint, U::BKEND),
-    later_fetch("cur_max_retries", NONE, None, T::Sint, U::BKEND),
     later_fetch("cur_queue_timeout", NONE, None, T::Sint, U::BKEND),
     later_fetch("cur_server_timeout", NONE, None, T::Sint, U::BKEND),
     later_fetch("cur_tarpit_timeout", NONE, None, T::Sint, U::FTEND | U::BKEND),
@@ -359,9 +355,7 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("last_rule_file", NONE, None, T::Str, U::INTRN),
     later_fetch("last_rule_line", NONE, None, T::Sint, U::INTRN),
     later_fetch("term_events", NONE, None, T::Str, U::INTRN),
-    later_fetch("txn.conn_retries", NONE, None, T::Sint, U::L4SRV),
     later_fetch("txn.id32", NONE, None, T::Sint, U::INTRN),
-    later_fetch("txn.redispatched", NONE, None, T::Bool, U::L4SRV),
     later_fetch("txn.sess_term_state", NONE, None, T::Str, U::INTRN),
     later_fetch("waiting_entity", NONE, None, T::Str, U::INTRN),
     // src/tcp_sample.c
