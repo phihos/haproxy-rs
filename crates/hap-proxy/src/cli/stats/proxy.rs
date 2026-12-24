@@ -94,7 +94,26 @@ impl Line {
         }
     }
 
-    /// The protocols' columns: none of them counts anything.
+    /// The handshakes of a frontend or listener among the columns of TLS.
+    fn handshakes(&mut self, c: &Frontend) {
+        let mut at = PROXY.len();
+        for (group, _) in EXTRA {
+            for &(name, _, _) in group {
+                let value = match name {
+                    "ssl_sess" => Some(c.ssl_sessions),
+                    "ssl_reused_sess" => Some(c.ssl_reused_sessions),
+                    "ssl_failed_handshake" => Some(c.ssl_failed_handshakes),
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    self.fields[at] = count(value);
+                }
+                at += 1;
+            }
+        }
+    }
+
+    /// The protocols' columns, which count nothing but the handshakes.
     fn protocols(&mut self, object: u8) {
         let mut at = PROXY.len();
         for (group, objects) in EXTRA {
@@ -275,6 +294,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
     let other = c.sessions.saturating_sub(c.h1_sessions);
     line.set(px::SESS_OTHER, Field::u64(COUNTER, other));
     line.protocols(FE);
+    line.handshakes(&c);
     line
 }
 
@@ -328,6 +348,7 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     };
     line.set(px::PROTO, Field::str(STATUS, protocol));
     line.protocols(LI);
+    line.handshakes(&c);
     line
 }
 

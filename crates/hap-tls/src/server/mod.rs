@@ -1,0 +1,658 @@
+//! The server side of TLS for one `bind` line: a certificate with its options
+//! chosen by the name a client asks for, and the rustls configuration of that
+//! connection.
+//! C: ssl_sock.c: ssl_sock_prepare_ctx(), ssl_initial_ctx()
+
+pub mod chain;
+mod resume;
+mod select;
+#[cfg(test)]
+mod tests;
+mod verify;
+
+use std::sync::Arc;
+
+use rustls::server::{
+    ClientHello, NoServerSessionStorage, ResolvesServerCert, ServerConfig, VerifierBuilderError,
+};
+use rustls::sign::{CertifiedKey, Signer, SigningKey};
+use rustls::{CipherSuite, DistinguishedName, SignatureAlgorithm, SignatureScheme};
+
+use crate::algorithms::{self, support};
+use crate::store::{CaFile, CertificateData, SniNames};
+
+pub use resume::{ContextId, Sessions, TicketKeys};
+pub use select::Kind;
+pub use verify::{Outcome, Verification};
+
+/// The suites of OpenSSL without `ciphersuites`.
+const DEFAULT_SUITES: &[u8] =
+    b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
+/// Its order of signature algorithms, which is also the server's preference.
+const DEFAULT_SIGNATURES: [u16; 9] = [
+    0x0403, 0x0503, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
+];
+const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
+/// The suites and groups of 128 bits, which levels 4 and 5 refuse.
+const SMALL_SUITES: [u16; 4] = [0x1301, 0xc02b, 0xc02f, 0x00a8];
+const SMALL_GROUPS: [u16; 2] = [0x001d, 0x0017];
+
+/// `verify`
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Verify {
+    #[default]
+    None,
+    Optional,
+    Required,
+}
+
+/// What a `bind` line, or one of its certificates, says about connections.
+#[derive(Clone, Copy, Default)]
+pub struct ContextSpec<'a> {
+    pub tls12: bool,
+    pub tls13: bool,
+    pub ciphers: Option<&'a [u8]>,
+    pub ciphersuites: Option<&'a [u8]>,
+    /// `curves`, or else `ecdhe`.
+    pub groups: Option<&'a [u8]>,
+    pub sigalgs: Option<&'a [u8]>,
+    pub client_sigalgs: Option<&'a [u8]>,
+    /// The protocols in the order of preference.
+    pub alpn: &'a [Vec<u8>],
+    pub verify: Verify,
+    pub ca_file: Option<&'a CaFile>,
+    pub ca_verify_file: Option<&'a CaFile>,
+    pub crl_file: Option<&'a CaFile>,
+    pub no_ca_names: bool,
+    pub prefer_client_ciphers: bool,
+    pub tickets: bool,
+}
+
+/// A certificate with the options it is served with.
+pub struct InstanceSpec<'a> {
+    pub data: &'a CertificateData,
+    pub context: ContextSpec<'a>,
+}
+
+/// What a `bind` line serves.
+pub struct LineSpec<'a> {
+    pub instances: Vec<InstanceSpec<'a>>,
+    /// Which of them answers to which name.
+    pub names: &'a SniNames<usize>,
+    /// The line's own options, which the choice of a certificate goes by.
+    pub line: ContextSpec<'a>,
+    pub strict_sni: bool,
+    /// `ca-ignore-err` and `crt-ignore-err`
+    pub ignore_ca: u128,
+    pub ignore_crt: u128,
+    /// `tune.ssl.hard-maxrecord` and `maxrecord`; 0 is no limit.
+    pub max_record: u32,
+    /// `ssl-security-level`
+    pub security_level: u8,
+    /// `ssl-skip-self-issued-ca`
+    pub skip_self_issued_ca: bool,
+    pub sessions: Arc<Sessions>,
+    /// Of `tls-ticket-keys`, or those of the process.
+    pub ticket_keys: Arc<TicketKeys>,
+}
+
+/// Why a line cannot be served; C would have served it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BuildError {
+    /// rustls cannot sign with the key of the certificate.
+    Key,
+    /// Nothing of the lists or versions is left.
+    Selection,
+    /// A CA or CRL file that rustls or we cannot read.
+    Trust,
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Key => "a key rustls cannot sign with",
+            Self::Selection => "no version, cipher or group that rustls has",
+            Self::Trust => "a CA or CRL file that cannot be used",
+        })
+    }
+}
+
+impl From<VerifierBuilderError> for BuildError {
+    fn from(_: VerifierBuilderError) -> Self {
+        Self::Trust
+    }
+}
+
+/// The signing key with the order of preference of the server, which OpenSSL
+/// applies (`SSL_OP_CIPHER_SERVER_PREFERENCE`).
+#[derive(Debug)]
+struct Preferred {
+    key: Arc<dyn SigningKey>,
+    order: Vec<SignatureScheme>,
+}
+
+impl SigningKey for Preferred {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        self.order
+            .iter()
+            .filter(|s| offered.contains(s))
+            .find_map(|&s| self.key.choose_scheme(&[s]))
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        self.key.algorithm()
+    }
+}
+
+#[derive(Debug)]
+struct Fixed(Arc<CertifiedKey>);
+
+impl ResolvesServerCert for Fixed {
+    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+/// The options of a context, ready for rustls.
+struct Context {
+    versions: Vec<&'static rustls::SupportedProtocolVersion>,
+    suites: Vec<rustls::SupportedCipherSuite>,
+    /// The groups in tuples of equally good ones, the best tuple first.
+    groups: Vec<Vec<&'static dyn rustls::crypto::SupportedKxGroup>>,
+    alpn: Vec<Vec<u8>>,
+    verify: Verify,
+    trust: Option<Arc<chain::Trust>>,
+    names: Arc<[DistinguishedName]>,
+    client_signatures: Vec<SignatureScheme>,
+    prefer_client_ciphers: bool,
+    tickets: bool,
+}
+
+struct Instance {
+    context: Context,
+    key: Arc<CertifiedKey>,
+    kind: Kind,
+    /// What its sessions belong to.
+    id: ContextId,
+}
+
+/// The TLS of one `bind` line.
+pub struct Server {
+    instances: Vec<Instance>,
+    names: SniNames<usize>,
+    strict_sni: bool,
+    /// The suites of the line, by number, as the choice of a certificate
+    /// looks at them.
+    line_suites: Vec<u16>,
+    line_tls13: bool,
+    ignore_ca: u128,
+    ignore_crt: u128,
+    max_fragment: Option<usize>,
+    sessions: Arc<Sessions>,
+    ticket_keys: Arc<TicketKeys>,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server").finish_non_exhaustive()
+    }
+}
+
+/// Why a ClientHello cannot be served, as C refuses it in its callback or
+/// OpenSSL right after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// No certificate for the name.
+    Name,
+    /// The certificate's key has no signature the client takes.
+    Signature,
+}
+
+impl Refusal {
+    /// The alert: `unrecognized_name` or `handshake_failure`.
+    pub fn alert(self) -> u8 {
+        match self {
+            Self::Name => 112,
+            Self::Signature => 40,
+        }
+    }
+}
+
+/// What a ClientHello chose.
+pub struct Chosen {
+    pub config: Arc<ServerConfig>,
+    /// The place of the certificate among those of the line.
+    pub instance: usize,
+    /// What verifying the client's certificate found.
+    pub verification: Arc<Verification>,
+}
+
+fn provider() -> rustls::crypto::CryptoProvider {
+    rustls_graviola::default_provider()
+}
+
+fn ids(list: &[u16]) -> Vec<CipherSuite> {
+    list.iter().map(|&id| CipherSuite::from(id)).collect()
+}
+
+/// The suites of TLS 1.3 and 1.2 the context selects, by number.
+fn suite_numbers(spec: &ContextSpec) -> (Vec<u16>, Vec<u16>) {
+    let tls13 = algorithms::ciphersuites(spec.ciphersuites.unwrap_or(DEFAULT_SUITES));
+    let tls12 = algorithms::ciphers(spec.ciphers.unwrap_or(b"DEFAULT"));
+    (
+        tls13.unwrap_or_default(),
+        tls12.map_or_else(Vec::new, |c| c.iter().map(|c| c.id).collect()),
+    )
+}
+
+fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
+    let provider = provider();
+    let (mut tls13, mut tls12) = suite_numbers(spec);
+    let selected = algorithms::groups(spec.groups.unwrap_or(b"DEFAULT")).unwrap_or_default();
+    if level >= 4 {
+        tls13.retain(|id| !SMALL_SUITES.contains(id));
+        tls12.retain(|id| !SMALL_SUITES.contains(id));
+    }
+    let tls13 = if spec.tls13 {
+        support::of(tls13, &support::TLS13_SUITES)
+    } else {
+        Vec::new()
+    };
+    let tls12 = if spec.tls12 {
+        support::of(tls12, &support::TLS12_SUITES)
+    } else {
+        Vec::new()
+    };
+    let versions = [
+        (&tls13, &rustls::version::TLS13),
+        (&tls12, &rustls::version::TLS12),
+    ]
+    .into_iter()
+    .filter(|(list, _)| !list.is_empty())
+    .map(|(_, version)| version)
+    .collect::<Vec<_>>();
+    let suites: Vec<_> = ids(&tls13)
+        .into_iter()
+        .chain(ids(&tls12))
+        .filter_map(|id| {
+            provider
+                .cipher_suites
+                .iter()
+                .find(|s| s.suite() == id)
+                .copied()
+        })
+        .collect();
+    let mut rest = selected.ids.as_slice();
+    let groups: Vec<Vec<_>> = selected
+        .tuples
+        .iter()
+        .map(|&length| {
+            let (tuple, left) = rest.split_at(length.min(rest.len()));
+            rest = left;
+            tuple
+                .iter()
+                .filter(|id| level < 4 || !SMALL_GROUPS.contains(id))
+                .filter_map(|&id| {
+                    provider
+                        .kx_groups
+                        .iter()
+                        .find(|g| u16::from(g.name()) == id && support::GROUPS.contains(&id))
+                        .copied()
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|tuple| !tuple.is_empty())
+        .collect();
+    if versions.is_empty() || suites.is_empty() || groups.is_empty() {
+        return Err(BuildError::Selection);
+    }
+    let schemes = |list: Option<&[u8]>| -> Vec<SignatureScheme> {
+        let selected = list.map_or_else(
+            || DEFAULT_SIGNATURES.to_vec(),
+            |l| algorithms::sigalgs(l).unwrap_or_default(),
+        );
+        support::of(selected, &support::SIGNATURES)
+            .into_iter()
+            .map(SignatureScheme::from)
+            .collect()
+    };
+    let client_signatures = schemes(spec.client_sigalgs.or(spec.sigalgs));
+    let trust = if spec.verify == Verify::None {
+        None
+    } else {
+        let mut certificates = Vec::new();
+        for file in [spec.ca_file, spec.ca_verify_file].into_iter().flatten() {
+            certificates.extend(file.certificates.iter().cloned());
+        }
+        let revocation_lists = spec
+            .crl_file
+            .map(|file| {
+                file.revocation_lists
+                    .iter()
+                    .map(|der| chain::Crl::parse(der).map_err(|_| BuildError::Trust))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        Some(Arc::new(chain::Trust {
+            certificates,
+            revocation_lists,
+            algorithms: provider.signature_verification_algorithms.all,
+            level,
+        }))
+    };
+    // The names a client is told are those of `ca-file` only.
+    let names = spec
+        .ca_file
+        .filter(|_| !spec.no_ca_names)
+        .map(|file| {
+            let mut names: Vec<&[u8]> = Vec::new();
+            for certificate in &file.certificates {
+                let name = certificate.subject.der.as_slice();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            // The list has a length of two bytes.
+            let mut size = 0;
+            names
+                .into_iter()
+                .take_while(|n| {
+                    size += n.len() + 2;
+                    size <= 0xfff0
+                })
+                .map(|n| DistinguishedName::from(n.to_vec()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(Context {
+        versions,
+        suites,
+        groups,
+        alpn: spec.alpn.to_vec(),
+        verify: spec.verify,
+        trust,
+        names: names.into(),
+        client_signatures,
+        prefer_client_ciphers: spec.prefer_client_ciphers,
+        tickets: spec.tickets,
+    })
+}
+
+/// The certificate and its chain with the key to sign with.
+fn certified(
+    data: &CertificateData,
+    spec: &ContextSpec,
+    skip_self_issued_ca: bool,
+) -> Result<CertifiedKey, BuildError> {
+    if !data.key.can_sign() {
+        return Err(BuildError::Key);
+    }
+    let key = data.key.der().ok_or(BuildError::Key)?;
+    let key = provider()
+        .key_provider
+        .load_private_key(key)
+        .map_err(|_| BuildError::Key)?;
+    let order = spec.sigalgs.map_or_else(
+        || DEFAULT_SIGNATURES.to_vec(),
+        |l| algorithms::sigalgs(l).unwrap_or_default(),
+    );
+    let order = order.into_iter().map(SignatureScheme::from).collect();
+    let chain = data.chain.iter().filter(|c| {
+        // `ssl_sock_load_cert_chain()`: the self-issued ones are left out.
+        !skip_self_issued_ca || c.issuer.der != c.subject.der
+    });
+    let certificates = std::iter::once(&data.certificate)
+        .chain(chain)
+        .map(|c| c.der.to_vec().into())
+        .collect();
+    let mut certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
+    certified.ocsp.clone_from(&data.ocsp_response);
+    Ok(certified)
+}
+
+/// What the sessions of an instance belong to: the certificate, the names,
+/// how clients are verified, against what and which errors are ignored.
+fn context_id(spec: &LineSpec, instance: &InstanceSpec) -> ContextId {
+    use graviola::hashing::{Hash, HashContext, Sha256};
+    let mut hash = Sha256::new();
+    let mut add = |part: &[u8]| {
+        hash.update(&(part.len() as u64).to_be_bytes());
+        hash.update(part);
+    };
+    add(&instance.data.certificate.der);
+    add(&[instance.context.verify as u8]);
+    for file in [
+        instance.context.ca_file,
+        instance.context.ca_verify_file,
+        instance.context.crl_file,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for certificate in &file.certificates {
+            add(&certificate.der);
+        }
+        for list in &file.revocation_lists {
+            add(list);
+        }
+    }
+    add(&spec.ignore_ca.to_be_bytes());
+    add(&spec.ignore_crt.to_be_bytes());
+    let mut id = ContextId::default();
+    id.copy_from_slice(&hash.finish().as_ref()[..8]);
+    id
+}
+
+impl Server {
+    pub fn new(spec: LineSpec) -> Result<Server, BuildError> {
+        let instances = spec
+            .instances
+            .iter()
+            .map(|instance| {
+                Ok(Instance {
+                    context: context(&instance.context, spec.security_level)?,
+                    key: Arc::new(certified(
+                        instance.data,
+                        &instance.context,
+                        spec.skip_self_issued_ca,
+                    )?),
+                    kind: Kind::of(instance.data.certificate.public_key.algorithm),
+                    id: context_id(&spec, instance),
+                })
+            })
+            .collect::<Result<Vec<_>, BuildError>>()?;
+        let (tls13, tls12) = suite_numbers(&spec.line);
+        let line_suites = if spec.line.tls13 {
+            [tls13, tls12].concat()
+        } else {
+            tls12
+        };
+        Ok(Server {
+            instances,
+            names: spec.names.clone(),
+            strict_sni: spec.strict_sni,
+            line_suites,
+            line_tls13: spec.line.tls13,
+            ignore_ca: spec.ignore_ca,
+            ignore_crt: spec.ignore_crt,
+            // The limit of rustls counts the header of the record.
+            max_fragment: (spec.max_record > 0)
+                .then(|| (spec.max_record as usize).clamp(27, 16384) + 5),
+            sessions: spec.sessions,
+            ticket_keys: spec.ticket_keys,
+        })
+    }
+
+    /// The signatures the client can use, `has_ecdsa_sig` and `has_rsa_sig`.
+    fn client(&self, hello: &ClientHello) -> select::Client {
+        let mut client = select::Client::default();
+        for &scheme in hello.signature_schemes() {
+            let [hash, signature] = u16::from(scheme).to_be_bytes();
+            match signature {
+                1 => client.rsa = true,
+                3 => client.ecdsa = true,
+                4..=6 | 9..=11 if hash == 8 => client.rsa = true,
+                _ => {}
+            }
+        }
+        // An ECDSA signature is of no use without a suite that takes it.
+        client.ecdsa &= hello.cipher_suites().iter().any(|&suite| {
+            let id = u16::from(suite);
+            self.line_suites.contains(&id)
+                && (self.line_tls13 && (0x1301..=0x1305).contains(&id)
+                    || algorithms::ciphers(b"ALL")
+                        .iter()
+                        .flatten()
+                        .any(|c| c.id == id && c.std.contains("_ECDSA_")))
+        });
+        client
+    }
+
+    /// The configuration for this ClientHello.
+    pub fn choose(
+        &self,
+        hello: &ClientHello,
+        server_name: Option<&[u8]>,
+    ) -> Result<Chosen, Refusal> {
+        let kind = |at: usize| self.instances.get(at).map_or(Kind::Other, |i| i.kind);
+        let at = select::choose(
+            &self.names,
+            &kind,
+            server_name,
+            self.client(hello),
+            self.strict_sni,
+        )
+        .ok_or(Refusal::Name)?;
+        let instance = self.instances.get(at).ok_or(Refusal::Name)?;
+        if instance
+            .key
+            .key
+            .choose_scheme(hello.signature_schemes())
+            .is_none()
+        {
+            return Err(Refusal::Signature);
+        }
+        let context = &instance.context;
+
+        let mut provider = provider();
+        provider.cipher_suites.clone_from(&context.suites);
+        // `SSL_OP_PRIORITIZE_CHACHA`: a client which puts it first gets it.
+        let chacha_first = hello
+            .cipher_suites()
+            .iter()
+            .map(|&s| u16::from(s))
+            // GREASE values are no suites.
+            .find(|s| s & 0x0f0f != 0x0a0a)
+            .is_some_and(|s| CHACHA.contains(&s));
+        if chacha_first && !context.prefer_client_ciphers {
+            provider
+                .cipher_suites
+                .sort_by_key(|s| !CHACHA.contains(&u16::from(s.suite())));
+        }
+        provider.kx_groups = group(context, hello, speaks_tls13(context));
+        let builder = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&context.versions)
+            .map_err(|_| Refusal::Name)?;
+        let verification = Arc::new(Verification::default());
+        let builder = match &context.trust {
+            None => builder.with_no_client_auth(),
+            Some(trust) => builder.with_client_cert_verifier(Arc::new(verify::Verifier {
+                trust: trust.clone(),
+                mandatory: context.verify == Verify::Required,
+                ignore_ca: self.ignore_ca,
+                ignore_crt: self.ignore_crt,
+                names: context.names.clone(),
+                schemes: context.client_signatures.clone(),
+                supported: provider_algorithms(),
+                verification: verification.clone(),
+            })),
+        };
+        let mut config = builder.with_cert_resolver(Arc::new(Fixed(instance.key.clone())));
+        config.ignore_client_order = !context.prefer_client_ciphers;
+        config.max_fragment_size = self.max_fragment;
+        // The server's order; without a common one there is none, where
+        // rustls would refuse the handshake.
+        config.alpn_protocols = hello
+            .alpn()
+            .and_then(|offered| {
+                let offered: Vec<&[u8]> = offered.collect();
+                context
+                    .alpn
+                    .iter()
+                    .find(|p| offered.contains(&p.as_slice()))
+            })
+            .into_iter()
+            .cloned()
+            .collect();
+        let allowed: resume::Allowed = {
+            let verification = verification.clone();
+            Arc::new(move || !verification.failed())
+        };
+        config.session_storage = if self.sessions.lifetime() > 0 {
+            Arc::new(resume::View {
+                sessions: self.sessions.clone(),
+                context: instance.id,
+                allowed: allowed.clone(),
+            })
+        } else {
+            Arc::new(NoServerSessionStorage {})
+        };
+        if context.tickets {
+            config.ticketer = Arc::new(resume::Tickets {
+                keys: self.ticket_keys.clone(),
+                context: instance.id,
+                lifetime: self.sessions.lifetime(),
+                allowed,
+            });
+        }
+        Ok(Chosen {
+            config: Arc::new(config),
+            instance: at,
+            verification,
+        })
+    }
+}
+
+/// The group to agree on, as OpenSSL takes it: of the first tuple the client
+/// has something of, the server's first or, with `prefer-client-ciphers`, the
+/// client's. Which of them the client has sent a key for rustls does not say,
+/// so the client may be asked for one again. rustls on its own would not keep
+/// the order.
+fn group(
+    context: &Context,
+    hello: &ClientHello,
+    tls13: bool,
+) -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
+    let offered = hello.named_groups().unwrap_or_default();
+    // A client of TLS 1.3 offers it with one of its groups; the hybrid is of
+    // no use to one of TLS 1.2.
+    let usable = |g: &&'static dyn rustls::crypto::SupportedKxGroup| {
+        offered.contains(&g.name()) && (tls13 || u16::from(g.name()) != 0x11ec)
+    };
+    let found = context.groups.iter().find_map(|tuple| {
+        if context.prefer_client_ciphers {
+            offered
+                .iter()
+                .find_map(|&c| tuple.iter().copied().find(|g| g.name() == c && usable(g)))
+        } else {
+            tuple.iter().copied().find(usable)
+        }
+    });
+    match found {
+        Some(group) => vec![group],
+        // Nothing in common, which rustls is to say.
+        None => context.groups.concat(),
+    }
+}
+
+/// Whether TLS 1.3 will be spoken, as far as the server's side tells.
+fn speaks_tls13(context: &Context) -> bool {
+    context
+        .versions
+        .iter()
+        .any(|v| v.version == rustls::ProtocolVersion::TLSv1_3)
+}
+
+fn provider_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
+    provider().signature_verification_algorithms
+}

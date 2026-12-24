@@ -3,7 +3,7 @@
 //! C: connection.c: conn_send_proxy, make_proxy_line
 
 use hap_config::proxy::server::{ProxyProtocol, Server};
-use hap_net::{ProxyV2, SslTlv, make_proxy_v1, make_proxy_v2};
+use hap_net::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 
 use crate::log;
 use crate::stream::Stream;
@@ -52,9 +52,32 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
         alpn: None,
         authority: authority.filter(|_| options.contains(ProxyProtocol::AUTHORITY)),
         unique_id: unique_id.as_deref(),
-        ssl: options
-            .contains(ProxyProtocol::SSL)
-            .then_some(SslTlv { session: None }),
+        ssl: options.contains(ProxyProtocol::SSL).then(|| SslTlv {
+            session: stream.session.tls.as_ref().map(|tls| {
+                let wanted = |option| options.contains(option);
+                SslSession {
+                    cert_in_session: tls.client_certificate,
+                    cert_in_connection: tls.certificate_on_connection,
+                    verify: tls.verification.result,
+                    version: Some(tls.version.as_bytes()),
+                    cn: tls
+                        .client_name
+                        .as_deref()
+                        .filter(|_| wanted(ProxyProtocol::SSL_CN)),
+                    key_alg: tls
+                        .key_algorithm
+                        .as_ref()
+                        .map(String::as_bytes)
+                        .filter(|_| wanted(ProxyProtocol::KEY_ALG)),
+                    sig_alg: tls
+                        .signature_algorithm
+                        .map(str::as_bytes)
+                        .filter(|_| wanted(ProxyProtocol::SIG_ALG)),
+                    cipher: Some(tls.cipher.as_bytes())
+                        .filter(|_| wanted(ProxyProtocol::SSL_CIPHER)),
+                }
+            }),
+        }),
         netns: None,
     };
     make_proxy_v2(&header, limit)

@@ -104,19 +104,32 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::CUM_REQ,
         Field::u32(COUNTER, load(&shared.logs.requests)),
     );
-    // TLS, splicing and compression are not there.
-    for at in [
-        inf::CURR_SSL_CONNS,
-        inf::PIPES_USED,
-        inf::PIPES_FREE,
-        inf::SSL_CACHE_LOOKUPS,
-    ] {
+    // Splicing and compression are not there.
+    for at in [inf::PIPES_USED, inf::PIPES_FREE] {
         set(at, Field::u32(GAUGE, 0));
     }
-    set(inf::MAX_SSL_CONNS, Field::u32(*b"MMP", 0));
-    set(inf::CUM_SSL_CONNS, Field::u32(COUNTER, 0));
-    set(inf::SSL_CACHE_LOOKUPS, Field::u32(COUNTER, 0));
-    set(inf::SSL_CACHE_MISSES, Field::u32(COUNTER, 0));
+    let tls = &shared.tls.connections;
+    set(
+        inf::MAX_SSL_CONNS,
+        Field::u32(*b"MMP", tls.limit.load(Ordering::Relaxed).into()),
+    );
+    set(
+        inf::CURR_SSL_CONNS,
+        Field::u32(GAUGE, load(&tls.current)),
+    );
+    set(
+        inf::CUM_SSL_CONNS,
+        Field::u32(COUNTER, tls.total.load(Ordering::Relaxed)),
+    );
+    let sessions = &shared.tls.sessions;
+    set(
+        inf::SSL_CACHE_LOOKUPS,
+        Field::u32(COUNTER, sessions.lookups.load(Ordering::Relaxed)),
+    );
+    set(
+        inf::SSL_CACHE_MISSES,
+        Field::u32(COUNTER, sessions.misses.load(Ordering::Relaxed)),
+    );
     set(inf::MAXPIPES, Field::u32(LIMIT, 0));
     let Rate {
         now: conns,
@@ -139,21 +152,34 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     set(inf::MAX_SESS_RATE, Field::u32(RATE, max_sessions));
     let none = FreqCounter::default();
-    set(inf::SSL_RATE, rate(RATE, &none, now, floats));
+    let Rate {
+        now: handshakes,
+        max: max_handshakes,
+    } = totals.ssl_rate;
+    let Rate {
+        now: keys,
+        max: max_keys,
+    } = totals.ssl_key_rate;
+    set(inf::SSL_RATE, rate(RATE, &handshakes, now, floats));
     set(
         inf::SSL_RATE_LIMIT,
         Field::u32(LIMIT, load(&shared.ssl_rate_limit)),
     );
-    set(inf::MAX_SSL_RATE, Field::u32(*b"MMP", 0));
+    set(inf::MAX_SSL_RATE, Field::u32(*b"MMP", max_handshakes));
     set(
         inf::SSL_FRONTEND_KEY_RATE,
-        rate(if floats { RATE } else { GAUGE }, &none, now, floats),
+        rate(if floats { RATE } else { GAUGE }, &keys, now, floats),
     );
-    set(inf::SSL_FRONTEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
-    set(
-        inf::SSL_FRONTEND_SESSION_REUSE_PCT,
-        rate(if floats { RATE } else { GAUGE }, &none, now, floats),
-    );
+    set(inf::SSL_FRONTEND_MAX_KEY_RATE, Field::u32(*b"MMP", max_keys));
+    // The share of the connections which needed no new key.
+    let (made, needed) = (handshakes.read(now), keys.read(now));
+    let reused = if needed < made {
+        100 - needed * 100 / made
+    } else {
+        0
+    };
+    let tags = if floats { RATE } else { GAUGE };
+    set(inf::SSL_FRONTEND_SESSION_REUSE_PCT, Field::u32(tags, reused));
     set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &none, now, floats));
     set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
     set(inf::COMPRESS_BPS_IN, rate(RATE, &none, now, floats));

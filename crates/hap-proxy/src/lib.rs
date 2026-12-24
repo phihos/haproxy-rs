@@ -41,6 +41,7 @@ mod server;
 mod session;
 mod stream;
 mod tcp;
+pub mod tls;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +99,8 @@ pub struct ProcessInfo {
 /// Everything start-up hands over.
 pub struct Setup {
     pub process: ProcessInfo,
+    /// TLS of the `bind` lines.
+    pub tls: tls::Tls,
     pub global: Global,
     pub proxies: Vec<Proxy>,
     /// The environment as the configuration left it.
@@ -225,7 +228,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         hard_max_connections: setup.process.hard_max_conn.max(setup.max_conn),
         conn_rate_limit: AtomicU32::new(global.max_conn_rate.max(0) as u32),
         session_rate_limit: AtomicU32::new(global.max_sess_rate.max(0) as u32),
-        ssl_rate_limit: AtomicU32::new(0),
+        ssl_rate_limit: AtomicU32::new(global.max_ssl_rate.max(0) as u32),
         compression_rate_limit: AtomicU32::new(0),
         anon_key: AtomicU32::new(0),
         listeners: Vec::new(),
@@ -245,6 +248,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         local_time: setup.local_time,
         started: Instant::now(),
         seed: setup.seed,
+        tls: std::mem::take(&mut setup.tls),
         patterns: std::mem::take(&mut setup.patterns),
         http_errors: std::mem::take(&mut setup.http_errors),
         global,

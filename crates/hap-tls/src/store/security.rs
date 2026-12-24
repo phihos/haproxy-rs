@@ -42,7 +42,7 @@ fn key_strength(certificate: &Certificate) -> Option<u32> {
 }
 
 /// Whether a level refuses the key of a certificate.
-fn weak(certificate: &Certificate, level: u8) -> bool {
+pub(crate) fn weak(certificate: &Certificate, level: u8) -> bool {
     let wanted = LEVELS[usize::from(level.min(5))];
     key_strength(certificate).is_some_and(|s| s < wanted)
 }

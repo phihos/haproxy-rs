@@ -12,6 +12,7 @@ bitflags = "2"
 hap-core = { path = "../hap-core" }
 libc = "0.2"
 nix = { version = "0.32", features = ["fs", "socket", "uio"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 socket2 = { version = "0.6", features = ["all"] }
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "net"] }

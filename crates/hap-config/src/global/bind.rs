@@ -85,6 +85,9 @@ pub(super) fn parse_socket(
         })?;
         at += 1 + option.values;
     }
+    if bind.tls.enabled {
+        context.not_served(b"stats socket ssl");
+    }
     for setting in bind.unserved() {
         context.not_served(setting.as_bytes());
     }

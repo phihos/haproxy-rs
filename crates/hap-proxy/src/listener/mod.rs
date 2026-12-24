@@ -169,6 +169,13 @@ fn count(shared: &Shared, socket: &Socket) {
         return;
     };
     totals.conn_rate.count(now);
+    let line = match socket.owner {
+        Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds.get(bind),
+        Owner::Cli { .. } => None,
+    };
+    if line.is_some_and(|line| line.tls.enabled) {
+        totals.ssl_rate.count(now);
+    }
     drop(totals);
     let frontend = u64::from(shared.states[proxy].connections.load(Ordering::Relaxed));
     let own = u64::from(socket.connections.load(Ordering::Relaxed));
@@ -185,15 +192,26 @@ fn count(shared: &Shared, socket: &Socket) {
 
 /// How long to leave connections waiting for `rate-limit` to allow one, if
 /// it does not now.
-fn throttled(shared: &Shared) -> Option<Duration> {
+fn throttled(shared: &Shared, tls: bool) -> Option<Duration> {
     let conn = shared.conn_rate_limit.load(Ordering::Relaxed);
     let session = shared.session_rate_limit.load(Ordering::Relaxed);
-    if conn == 0 && session == 0 {
+    // `maxsslrate` holds only the lines with TLS.
+    let ssl = if tls {
+        shared.ssl_rate_limit.load(Ordering::Relaxed)
+    } else {
+        0
+    };
+    if conn == 0 && session == 0 && ssl == 0 {
         return None;
     }
     let now = shared.clock.now();
     let totals = shared.totals.lock();
-    let full = [(conn, totals.conn_rate), (session, totals.session_rate)]
+    let limits = [
+        (conn, totals.conn_rate),
+        (session, totals.session_rate),
+        (ssl, totals.ssl_rate),
+    ];
+    let full = limits
         .into_iter()
         .filter(|&(limit, rate)| limit != 0 && rate.now.remain(now, limit.into()) == 0)
         .map(|(limit, _)| limit)
@@ -239,7 +257,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
             }
             State::Running => {}
         }
-        if let Owner::Frontend { proxy, .. } = socket.owner {
+        if let Owner::Frontend { proxy, bind } = socket.owner {
             match shared.states[proxy].status() {
                 Status::Open => {}
                 // The socket goes with the last thread's descriptor.
@@ -252,7 +270,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     continue;
                 }
             }
-            if let Some(wait) = throttled(&shared) {
+            if let Some(wait) = throttled(&shared, shared.proxies[proxy].binds[bind].tls.enabled) {
                 tokio::select! {
                     () = sleep(wait) => {}
                     _ = state.changed() => {}
@@ -338,6 +356,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     private: Default::default(),
                     prefer_last: false,
                     tlvs: Vec::new(),
+                    tls: None,
                 };
                 let shared = shared.clone();
                 spawn_local(async move {

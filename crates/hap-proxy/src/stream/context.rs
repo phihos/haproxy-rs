@@ -168,6 +168,18 @@ impl hap_sample::Context for Stream<'_> {
 }
 
 impl LogContext for Stream<'_> {
+    fn frontend_is_ssl(&self) -> bool {
+        crate::tls::on_line(&self.shared, self.session)
+    }
+
+    fn ssl_version(&self) -> Option<&[u8]> {
+        self.session.tls.as_ref().map(|t| t.version.as_bytes())
+    }
+
+    fn ssl_cipher(&self) -> Option<&[u8]> {
+        self.session.tls.as_ref().map(|t| t.cipher.as_bytes())
+    }
+
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
         match end {
             Endpoint::Client => log::address(self.session.source),

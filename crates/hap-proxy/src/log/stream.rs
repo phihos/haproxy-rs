@@ -299,6 +299,8 @@ pub(crate) fn handshake_error(
     shared: &Shared,
     session: &mut Session,
     code: ErrorCode,
+    // The error of OpenSSL which C prints with a failed handshake.
+    detail: Option<&str>,
     listener: Option<&[u8]>,
 ) {
     let at = session.frontend;
@@ -312,8 +314,19 @@ pub(crate) fn handshake_error(
             | ErrorCode::ProxyAbort
             | ErrorCode::CipEmpty
             | ErrorCode::CipAbort
+            | ErrorCode::SslEmpty
+            | ErrorCode::SslAbort
     );
-    if null && proxy.options.on.contains(Flags::DONTLOGNULL) || !shared.logs.has_targets(at) {
+    // Without a format of its own a proxy only says who connected
+    // (`fe->to_log`).
+    let logging = &proxy.logging;
+    let formatted = [&logging.format, &logging.error, &logging.structured]
+        .into_iter()
+        .any(|f| compiled(f).is_some());
+    if null && proxy.options.on.contains(Flags::DONTLOGNULL)
+        || !formatted
+        || !shared.logs.has_targets(at)
+    {
         return;
     }
     if compiled(&proxy.logging.error).is_some() {
@@ -337,7 +350,10 @@ pub(crate) fn handshake_error(
         None => session.listener.to_string().into_bytes(),
     };
     let head = format!("{peer} [{date}] ");
-    let tail = format!(": {}\n", code.text());
+    let tail = match detail {
+        Some(detail) => format!(": {} ({detail})\n", code.text()),
+        None => format!(": {}\n", code.text()),
+    };
     let line = [
         head.as_bytes(),
         &proxy.name,
@@ -435,6 +451,18 @@ pub(crate) fn address(of: Option<SocketAddr>) -> Option<LogAddress> {
 }
 
 impl LogContext for Failed<'_> {
+    fn frontend_is_ssl(&self) -> bool {
+        crate::tls::on_line(&self.shared, self.session)
+    }
+
+    fn ssl_version(&self) -> Option<&[u8]> {
+        self.session.tls.as_ref().map(|t| t.version.as_bytes())
+    }
+
+    fn ssl_cipher(&self) -> Option<&[u8]> {
+        self.session.tls.as_ref().map(|t| t.cipher.as_bytes())
+    }
+
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
         match end {
             Endpoint::Client => address(self.session.source),

@@ -195,6 +195,10 @@ pub struct Frontend {
     pub internal_errors: u64,
     /// By class, other ones first.
     pub responses: [u64; 6],
+    /// TLS handshakes which made a session, took one up, or failed.
+    pub ssl_sessions: u64,
+    pub ssl_reused_sessions: u64,
+    pub ssl_failed_handshakes: u64,
 }
 
 impl Frontend {

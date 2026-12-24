@@ -12,6 +12,7 @@ mod proxy_build;
 mod sockaddr;
 mod sockpair;
 mod sys;
+mod tls;
 mod transport;
 
 pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener, Pending};
@@ -30,4 +31,5 @@ pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2}
 pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};
 pub use sys::{error_text, write_line};
+pub use tls::HandshakeError;
 pub use transport::{ClientOptions, Detached, Transport};

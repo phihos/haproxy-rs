@@ -627,6 +627,57 @@ fn check_versions(line: &Line, diag: &mut Diagnostics) -> (u8, u8) {
 }
 
 impl BindLine {
+    /// Which of TLS 1.2 and 1.3 the line serves, with the certificate of a
+    /// `crt-list` line with options of its own in `entry`
+    /// (`ssl_initial_ctx()`, `ssl_sock_prepare_ctx()`).
+    pub fn tls_versions(&self, entry: Option<&BindTls>) -> (bool, bool) {
+        const TLS12: u8 = 4;
+        let versions = self.tls.versions;
+        let (mut min, max) = (versions.min, versions.max);
+        // `no-tlsv1x` count only without the other two.
+        let disabled = if min != 0 || max != 0 {
+            0
+        } else {
+            versions.disabled
+        };
+        if min == 0 {
+            min = if max == 0 || max >= TLS12 { TLS12 } else { max };
+        }
+        let allowed = |v: u8| {
+            disabled & (1 << (v - 1)) == 0 && v >= min && (max == 0 || v <= max)
+        };
+        let Some(entry) = entry else {
+            return (allowed(TLS12), allowed(TLS12 + 1));
+        };
+        // For the certificate it is the line's range, without what is
+        // disabled, unless its own line says otherwise.
+        let low = (2..=TLS12 + 1).find(|&v| allowed(v)).unwrap_or(0);
+        let high = (2..=TLS12 + 1).rev().find(|&v| allowed(v)).unwrap_or(0);
+        let low = if entry.versions.min > 0 {
+            entry.versions.min
+        } else {
+            low
+        };
+        let high = if entry.versions.max > 0 {
+            entry.versions.max
+        } else {
+            high
+        };
+        let allowed = |v: u8| v >= low && v <= high;
+        (allowed(TLS12), allowed(TLS12 + 1))
+    }
+
+    /// Whether the line has TLS and it, or one of its certificates, asks
+    /// for what `asks` looks for.
+    fn tls_asks(&self, asks: fn(&BindTls) -> bool) -> bool {
+        let entries = self.tls.instances.iter();
+        self.tls.enabled
+            && (asks(&self.tls)
+                || entries
+                    .filter_map(|i| i.entry.settings.as_deref())
+                    .any(asks))
+    }
+
     /// What of the line the runtime does not do yet, as a start names it.
     pub(crate) fn unserved(&self) -> Vec<&'static str> {
         let reverse = self
@@ -636,7 +687,21 @@ impl BindLine {
         let settings = [
             (self.quic_transport, "bind quic4@"),
             (reverse, "bind rhttp@"),
-            (self.tls.enabled, "bind ssl"),
+            (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
+            (self.tls_asks(|t| t.early_data), "bind allow-0rtt"),
+            (self.tls_asks(|t| t.ktls), "bind ktls"),
+            (
+                self.tls.enabled && self.tls.generate_certificates,
+                "bind generate-certificates",
+            ),
+            (
+                self.tls.enabled
+                    && self.tls.instances.iter().any(|i| {
+                        let data = i.entry.certificate.as_ref();
+                        data.is_some_and(|d| !d.key.can_sign())
+                    }),
+                "bind crt with a key that rustls cannot sign with",
+            ),
             (self.mux.is_some_and(|m| m.name != "h1"), "bind proto"),
             (!self.threads.is_empty(), "bind thread"),
             (

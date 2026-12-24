@@ -54,6 +54,8 @@ pub struct Session {
     pub prefer_last: bool,
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
+    /// Of a connection with TLS.
+    pub tls: Option<Box<crate::tls::TlsInfo>>,
 }
 
 /// How the wait for a request ended.

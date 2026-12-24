@@ -12,7 +12,7 @@ mod decrypt;
 pub mod key;
 mod names;
 mod options;
-mod security;
+pub(crate) mod security;
 #[cfg(test)]
 mod tests;
 

@@ -135,6 +135,9 @@ pub struct Totals {
     pub connections: u64,
     pub conn_rate: counters::Rate,
     pub session_rate: counters::Rate,
+    /// TLS connections accepted, and handshakes which needed the key.
+    pub ssl_rate: counters::Rate,
+    pub ssl_key_rate: counters::Rate,
     /// Streams now and ever, those of command line connections included.
     pub current_streams: u32,
     pub streams: u64,
@@ -202,6 +205,8 @@ pub struct Shared {
     pub local_time: fn(i64) -> LocalTime,
     pub started: Instant,
     pub seed: u64,
+    /// What the `bind` lines with TLS serve.
+    pub tls: crate::tls::Tls,
     /// The pattern files, which `add-acl` and `set-map` change.
     pub patterns: Vec<Arc<File>>,
     /// The `http-errors` sections.

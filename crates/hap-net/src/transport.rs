@@ -1,13 +1,16 @@
-//! An established stream connection. TLS will sit between [`Transport`] and the
-//! socket, so users only see bytes.
+//! An established stream connection. TLS sits between [`Transport`] and the
+//! socket ([`Transport::accept_tls`]), so users only see bytes.
 
 use std::io::{self, Read};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 
 use nix::sys::socket::{MsgFlags, recv};
+use rustls::ServerConfig;
+use rustls::server::ClientHello;
 use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
@@ -15,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use crate::connect::{KeepAlive, PortLease};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::sys;
+use crate::tls::{self, HandshakeError, Tls};
 
 /// The options a frontend sets on an accepted connection
 /// (`session_accept_fd()`).
@@ -38,6 +42,7 @@ pub struct Detached {
     inet: bool,
     linger_risk: bool,
     port: Option<PortLease>,
+    tls: Option<Box<Tls>>,
 }
 
 impl Detached {
@@ -45,6 +50,7 @@ impl Detached {
     pub fn attach(self) -> io::Result<Transport> {
         let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);
         transport.linger_risk = self.linger_risk;
+        transport.tls = self.tls;
         Ok(transport)
     }
 }
@@ -60,6 +66,7 @@ pub struct Transport {
     linger_risk: bool,
     /// The source port it was taken from, returned when dropped.
     _port: Option<PortLease>,
+    tls: Option<Box<Tls>>,
 }
 
 impl Transport {
@@ -73,6 +80,7 @@ impl Transport {
             inet,
             linger_risk: false,
             _port: None,
+            tls: None,
         })
     }
 
@@ -95,6 +103,7 @@ impl Transport {
         let port = self._port.take();
         let linger_risk = std::mem::take(&mut self.linger_risk);
         let inet = self.inet;
+        let tls = self.tls.take();
         // `Drop` has nothing left to do, and the descriptor has to outlive the
         // registration.
         let this = std::mem::ManuallyDrop::new(self);
@@ -106,6 +115,45 @@ impl Transport {
             inet,
             linger_risk,
             port,
+            tls,
+        }
+    }
+
+    /// The server side of a TLS handshake; from then on the transport reads
+    /// and writes the data inside. See [`HandshakeError`].
+    pub async fn accept_tls(
+        &mut self,
+        choose: impl FnOnce(&ClientHello<'_>) -> Result<Arc<ServerConfig>, u8>,
+    ) -> Result<(), HandshakeError> {
+        let tls = tls::accept(&self.io, choose).await?;
+        self.tls = Some(Box::new(tls));
+        Ok(())
+    }
+
+    /// The TLS connection, if there is one.
+    pub fn tls(&self) -> Option<&rustls::Connection> {
+        self.tls.as_deref().map(Tls::connection)
+    }
+
+    /// Keeps `guard` as long as the TLS connection lives.
+    pub fn set_tls_guard(&mut self, guard: Box<dyn std::any::Any + Send>) {
+        if let Some(tls) = &mut self.tls {
+            tls.set_guard(guard);
+        }
+    }
+
+    /// Whether an error on the socket is pending (`SO_ERROR`), which is then
+    /// forgotten.
+    pub fn take_error(&self) -> Option<io::Error> {
+        self.socket().take_error().ok().flatten()
+    }
+
+    /// Tells the peer of the end of the data: `close_notify`, as far as the
+    /// socket takes it at once.
+    pub fn close_notify(&mut self) {
+        let socket = self.io.get_ref();
+        if let Some(tls) = &mut self.tls {
+            tls.close_notify(socket);
         }
     }
 
@@ -197,7 +245,10 @@ impl Transport {
     }
 
     /// Waits until there is something to read, or the peer has closed.
-    pub async fn readable(&self) -> io::Result<()> {
+    pub async fn readable(&mut self) -> io::Result<()> {
+        if self.tls.as_mut().is_some_and(|tls| tls.readable_now()) {
+            return Ok(());
+        }
         self.io.readable().await?.retain_ready();
         Ok(())
     }
@@ -221,11 +272,14 @@ impl Transport {
 
     /// One `send()`. `more` announces that data follows (`MSG_MORE`).
     pub fn poll_send(
-        &self,
+        &mut self,
         cx: &mut Context<'_>,
         buf: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
+        if let Some(tls) = &mut self.tls {
+            return tls.poll_write(cx, &self.io, buf, more);
+        }
         let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
         loop {
             let mut guard = ready!(self.io.poll_write_ready(cx))?;
@@ -239,7 +293,10 @@ impl Transport {
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
     /// is nothing.
     pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.socket().read(buf)?;
+        let read = match &mut self.tls {
+            Some(tls) => tls.try_read(self.io.get_ref(), buf)?,
+            None => self.socket().read(buf)?,
+        };
         if read == 0 {
             self.linger_risk = false;
         }
@@ -247,7 +304,8 @@ impl Transport {
     }
 
     /// Half-closes the sending side.
-    pub fn shutdown_write(&self) -> io::Result<()> {
+    pub fn shutdown_write(&mut self) -> io::Result<()> {
+        self.close_notify();
         self.socket().shutdown(Shutdown::Write)
     }
 
@@ -272,6 +330,15 @@ impl AsyncRead for Transport {
         if buf.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
+        let this = &mut *self;
+        if let Some(tls) = &mut this.tls {
+            let before = buf.filled().len();
+            ready!(tls.poll_read(cx, &this.io, buf))?;
+            if buf.filled().len() == before {
+                this.linger_risk = false;
+            }
+            return Poll::Ready(Ok(()));
+        }
         let read = loop {
             let mut guard = ready!(self.io.poll_read_ready(cx))?;
             let space = buf.initialize_unfilled();
@@ -291,7 +358,7 @@ impl AsyncRead for Transport {
 
 impl AsyncWrite for Transport {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
@@ -303,7 +370,8 @@ impl AsyncWrite for Transport {
     }
 
     /// Half-closes the sending side.
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_shutdown(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.close_notify();
         match self.socket().shutdown(Shutdown::Write) {
             Err(e) if e.kind() != io::ErrorKind::NotConnected => Poll::Ready(Err(e)),
             _ => Poll::Ready(Ok(())),

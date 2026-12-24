@@ -58,6 +58,12 @@ pub struct Input {
     pub requri_len: Option<i32>,
     pub cookie_len: Option<i32>,
     pub max_zlib_mem: i64,
+    /// Some `bind` line has TLS (`ssl_used_frontend`).
+    pub tls: bool,
+    /// `maxsslconn`; 0 is not given.
+    pub max_ssl_conn: u32,
+    /// `tune.ssl.cachesize`
+    pub ssl_cache_size: u32,
 }
 
 impl Input {
@@ -96,6 +102,9 @@ impl Input {
             requri_len: global.tune.requri_len.map(std::num::NonZeroI32::get),
             cookie_len: global.tune.cookie_len.map(std::num::NonZeroI32::get),
             max_zlib_mem: global.max_zlib_mem,
+            tls: false,
+            max_ssl_conn: global.ssl.max_connections,
+            ssl_cache_size: global.ssl.cache_size,
         }
     }
 
@@ -113,6 +122,8 @@ pub struct Limits {
     /// Descriptors the process may need.
     pub maxsock: i64,
     pub fd_hard_limit: i32,
+    /// `maxsslconn`; 0 is no limit.
+    pub max_ssl_conn: u32,
 }
 
 /// `round_2dig()`
@@ -171,7 +182,54 @@ pub fn compute(
     let ideal = (remain / 2).max(MIN_MAXCONN);
 
     let mut maxconn = input.maxconn;
-    if input.memory == 0 {
+    let mut max_ssl_conn = input.max_ssl_conn;
+    let mut memory = i64::from(input.memory) * 1_048_576 - input.max_zlib_mem;
+    if input.tls {
+        // About 200 bytes per entry of the session cache.
+        memory -= i64::from(input.ssl_cache_size) * 200;
+    }
+    let memory = (memory as f64 * 0.97) as i64;
+    let per_stream = input.stream_cost() + 2 * input.bufsize;
+    if input.memory != 0 && input.tls && maxconn == 0 && max_ssl_conn == 0 {
+        for attempt in 0..3 {
+            maxconn = (memory / (per_stream + SSL_COSTS)) as i32;
+            if attempt == 1 {
+                maxconn = maxconn.min(ideal as i32);
+            }
+            maxconn = round_two_digits(maxconn as u32) as i32;
+            max_ssl_conn = maxconn.max(0) as u32;
+            if permitted(
+                fds,
+                fd_hard_limit,
+                descriptors_needed(input, maxconn.into()),
+            ) {
+                break;
+            }
+        }
+        diag.notice(format!(
+            "Automatically setting global.maxconn to {maxconn} and global.maxsslconn to \
+             {max_ssl_conn}."
+        ));
+    } else if input.memory != 0 && input.tls && max_ssl_conn == 0 {
+        let ssl_memory = memory - i64::from(maxconn) * per_stream;
+        let found = round_two_digits((ssl_memory / SSL_COSTS) as u32) as i32;
+        if ssl_memory <= 0 || found < 1 {
+            diag.alert(format!(
+                "Cannot compute the automatic maxsslconn because global.maxconn is already too \
+                 high for the global.memmax value ({} MB). The absolute maximum possible value \
+                 without SSL is {}, but {maxconn} was found and SSL is in use.",
+                input.memory,
+                (memory / per_stream) as i32
+            ));
+            return None;
+        }
+        max_ssl_conn = found.min(maxconn).max(0) as u32;
+        if verbose {
+            diag.print_err(format!(
+                "Note: setting global.maxsslconn to {max_ssl_conn}\n"
+            ));
+        }
+    } else if input.memory == 0 {
         if maxconn == 0 {
             maxconn = ideal as i32;
             diag.notice(format!(
@@ -179,20 +237,22 @@ pub fn compute(
             ));
         }
     } else if maxconn == 0 {
-        let memory = i64::from(input.memory) * 1_048_576 - input.max_zlib_mem;
-        let memory = (memory as f64 * 0.97) as i64;
-        let cost = input.stream_cost() + 2 * input.bufsize;
+        let clear = if input.tls {
+            memory - SSL_COSTS * i64::from(max_ssl_conn)
+        } else {
+            memory
+        };
         for attempt in 0..3 {
-            maxconn = (memory / cost) as i32;
+            maxconn = (clear / per_stream) as i32;
             if attempt == 1 {
                 maxconn = maxconn.min(ideal as i32);
             }
             maxconn = round_two_digits(maxconn as u32) as i32;
-            if memory <= 0 || maxconn == 0 {
+            if clear <= 0 || maxconn == 0 {
                 diag.alert(format!(
                     "Cannot compute the automatic maxconn because global.maxsslconn is already \
                      too high for the global.memmax value ({} MB). The absolute maximum possible \
-                     value is {}, but 0 was found.",
+                     value is {}, but {max_ssl_conn} was found.",
                     input.memory,
                     (memory / SSL_COSTS) as i32
                 ));
@@ -214,6 +274,7 @@ pub fn compute(
         maxconn,
         maxsock: descriptors_needed(input, maxconn.into()),
         fd_hard_limit,
+        max_ssl_conn,
     })
 }
 

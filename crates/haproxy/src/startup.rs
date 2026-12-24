@@ -3,8 +3,11 @@
 //!
 //! C: the rest of `step_init_2()` to the poll loop in `main()`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
@@ -77,15 +80,26 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
+    let tls = match hap_proxy::tls::Tls::new(&global, &proxies.list, &ticket_files(&proxies)) {
+        Ok(tls) => tls,
+        Err(message) => {
+            diag.alert(message);
+            return 1;
+        }
+    };
     // The sockets of proxies count, though the runtime will bind them.
     let listening = listeners::count(&global) + proxies.sockets();
-    let input = Input::new(
+    let mut input = Input::new(
         &global,
         process::descriptor_limits_at_boot(),
         (options.maxconn, options.memory_limit),
         threads,
         listening,
     );
+    input.tls = proxies
+        .list
+        .iter()
+        .any(|p| !p.disabled && p.binds.iter().any(|b| b.tls.enabled));
     let verbose = options.verbose || options.debug && !options.daemon;
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
@@ -272,8 +286,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         warnings: diag.warnings(),
         boot_ms: booting.elapsed().as_millis() as u64,
     };
+    tls.connections
+        .limit
+        .store(limits.max_ssl_conn, Ordering::Relaxed);
     let setup = Setup {
         process: info,
+        tls,
         global,
         patterns: proxies.sample.patterns.files().to_vec(),
         http_errors,
@@ -318,6 +336,20 @@ fn start_lua(
             None
         }
     }
+}
+
+/// The content of the `tls-ticket-keys` files.
+fn ticket_files(proxies: &Proxies) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    proxies
+        .list
+        .iter()
+        .flat_map(|p| &p.binds)
+        .filter_map(|bind| bind.tls.ticket_keys.as_ref())
+        .filter_map(|path| {
+            let content = std::fs::read(OsStr::from_bytes(path)).ok()?;
+            Some((path.clone(), content))
+        })
+        .collect()
 }
 
 /// Frontends in a mode nothing serves yet. True if there is one.

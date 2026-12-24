@@ -34,7 +34,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("NETFILTER", false),
     ("NS", false),
     ("OBSOLETE_LINKER", false),
-    ("OPENSSL", false),
+    ("OPENSSL", true),
     ("OPENSSL_AWSLC", false),
     ("OPENSSL_WOLFSSL", false),
     ("PCRE", false),
@@ -52,7 +52,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("SHM_OPEN", false),
     ("SLZ", false),
     ("SPOE", false),
-    ("SSL", false),
+    ("SSL", true),
     ("STATIC_PCRE", false),
     ("STATIC_PCRE2", false),
     ("TFO", false),
@@ -77,10 +77,10 @@ pub const RUNTIME_OPTIONS: &[(&str, bool)] = &[
     ("FAST-FORWARD", false),
 ];
 
-/// Version of the OpenSSL whose behaviour is offered once `OPENSSL` is on.
+/// Version of the OpenSSL whose behaviour is offered.
 pub const OPENSSL_VERSION_NUMBER: u32 = 0x3050_00a0;
 /// Its version text, which `ssllib_name_startswith()` looks at.
-pub const OPENSSL_VERSION_TEXT: &str = "OpenSSL 3.0.13 30 Jan 2024";
+pub const OPENSSL_VERSION_TEXT: &str = "OpenSSL 3.5.10 1 Dec 2026";
 
 pub fn has(name: &str) -> bool {
     FEATURES.iter().any(|&(n, on)| on && n == name)
@@ -103,7 +103,7 @@ mod tests {
     fn sorted_like_c() {
         assert!(FEATURES.windows(2).all(|w| w[0].0 < w[1].0));
         assert!(has("THREAD"));
-        assert!(!has("OPENSSL"));
+        assert!(has("OPENSSL") && has("SSL"));
         assert!(list().starts_with("-51DEGREES -ACCEPT4"));
     }
 }

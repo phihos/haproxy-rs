@@ -1,6 +1,6 @@
 //! A connection before it is a session: the `tcp-request connection` rules, the
-//! NetScaler and PROXY protocol headers it has to send, and the
-//! `tcp-request session` rules.
+//! NetScaler and PROXY protocol headers it has to send, its TLS handshake
+//! and the `tcp-request session` rules.
 //! C: session.c: session_accept_fd, conn_complete_session,
 //! session_expire_embryonic
 
@@ -12,7 +12,7 @@ use hap_config::proxy::http_rules::HttpRule;
 use hap_http::message::Message;
 use hap_net::{ErrorCode, Transport, recv_netscaler_cip, recv_proxy};
 use hap_sample::Direction;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
 use crate::log;
@@ -20,6 +20,7 @@ use crate::runtime::Shared;
 use crate::server::millis;
 use crate::session::Session;
 use crate::stream::Stream;
+use crate::tls;
 
 /// The rule lists of one kind: those of the `defaults` section of `proxy`,
 /// then its own.
@@ -141,6 +142,16 @@ pub async fn accept(
 ) -> Option<Transport> {
     let frontend = &shared.proxies[session.frontend];
     let line = &frontend.binds[bind];
+    // One limit for all that comes before the session.
+    let limit = millis(frontend.timeouts.client_hs).or_else(|| millis(frontend.timeouts.client));
+    let deadline = limit.map(|l| Instant::now() + l);
+    // `maxsslconn` counts from the start; at the limit C closes without a
+    // word.
+    let permit = if line.tls.enabled {
+        Some(shared.tls.connections.take()?)
+    } else {
+        None
+    };
     let mut expect = Expect {
         proxy: line.accept_proxy,
         netscaler_cip: line.netscaler_cip.is_some(),
@@ -165,14 +176,13 @@ pub async fn accept(
             destination: session.destination,
         };
     }
+    let handshakes = expect.proxy || expect.netscaler_cip || line.tls.enabled;
     if expect.proxy || expect.netscaler_cip {
-        let timeouts = &frontend.timeouts;
-        let limit = millis(timeouts.client_hs).or_else(|| millis(timeouts.client));
         let magic = line.netscaler_cip.unwrap_or_default();
         let received = headers(shared, session, &mut transport, expect, magic);
-        let done = match limit {
+        let done = match deadline {
             // The header which did not come is the one waited for first.
-            Some(limit) => timeout(limit, received)
+            Some(at) => timeout_at(at, received)
                 .await
                 .unwrap_or(Err(if expect.proxy {
                     ErrorCode::ProxyTimeout
@@ -182,17 +192,37 @@ pub async fn accept(
             None => received.await,
         };
         if let Err(code) = done {
-            log::handshake_error(shared, session, code, line.name.as_deref());
+            log::handshake_error(shared, session, code, None, line.name.as_deref());
             return None;
         }
+    }
+    if line.tls.enabled {
+        let shaken = tls::accept(shared, session, bind, &mut transport);
+        let done = match deadline {
+            Some(at) => timeout_at(at, shaken)
+                .await
+                .unwrap_or_else(|_| Err(ErrorCode::SslTimeout.into())),
+            None => shaken.await,
+        };
+        if let Err(tls::Failure { code, detail }) = done {
+            let name = line.name.as_deref();
+            log::handshake_error(shared, session, code, detail.as_deref(), name);
+            return None;
+        }
+        if let Some(permit) = permit {
+            transport.set_tls_guard(Box::new(permit));
+        }
+    }
+    if handshakes {
         session.handshake = session.accepted_at.elapsed().as_millis() as i64;
     }
     let rules = lists(frontend, |p| &p.tcp.session);
     if !apply(shared, session, rules, &mut expect, &mut drop) {
         count_refusal(shared, session, Level::Session, drop.is_some());
         // Only a connection which had a handshake to do is logged.
-        if expect.proxy || expect.netscaler_cip {
-            log::handshake_error(shared, session, ErrorCode::None, line.name.as_deref());
+        if handshakes {
+            let name = line.name.as_deref();
+            log::handshake_error(shared, session, ErrorCode::None, None, name);
         }
         if let Some(ttl) = drop {
             transport.silent_drop(ttl);

@@ -130,11 +130,15 @@ impl End {
     }
 
     fn close(&mut self) {
-        if let Some(io) = self.io.take()
+        if let Some(mut io) = self.io.take()
             && !self.no_linger
-            && !self.eos
         {
-            let _ = io.shutdown_write();
+            if self.eos {
+                // The peer has closed; C still says that the data is over.
+                io.close_notify();
+            } else {
+                let _ = io.shutdown_write();
+            }
         }
         self.closed = true;
         self.shut = true;
@@ -424,8 +428,9 @@ impl Pipe {
         }
         end.shut = true;
         end.blocked = None;
-        match &end.io {
-            Some(io) if !end.no_linger && !end.ended() => {
+        let ended = end.ended();
+        match &mut end.io {
+            Some(io) if !end.no_linger && !ended => {
                 let _ = io.shutdown_write();
             }
             _ => end.close(),
@@ -545,7 +550,7 @@ impl Pipe {
             if held || end.shut || peer.received.is_empty() {
                 return progressed;
             }
-            let Some(io) = &end.io else {
+            let Some(io) = &mut end.io else {
                 return progressed;
             };
             match io.poll_send(cx, peer.received.data(), false) {

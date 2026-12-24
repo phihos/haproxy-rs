@@ -1,0 +1,355 @@
+//! Resumption: the session cache of the process (`tune.ssl.cachesize`,
+//! `tune.ssl.lifetime`) and the tickets, with keys of our own or those of
+//! `tls-ticket-keys`.
+//!
+//! Sessions and tickets carry the number of the context they were made in, so
+//! that none is taken up under other certificates, verify settings or ignored
+//! errors (`ssl_set_session_id_context()`). rustls looks at the server name.
+//! C: ssl_sock.c: sh_ssl_sess_*(), ssl_tlsext_ticket_key_cb()
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use graviola::aead::XChaCha20Poly1305;
+use graviola::hashing::{Hash, HashContext, Sha256};
+use rustls::server::{ProducesTickets, StoresServerSessions};
+
+/// The lifetime OpenSSL gives sessions without `tune.ssl.lifetime`.
+const DEFAULT_LIFETIME: u32 = 7200;
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Which context a session belongs to.
+pub type ContextId = [u8; 8];
+
+struct Cached {
+    value: Vec<u8>,
+    expires: u64,
+    /// Tells an entry of `order` from a newer one under the same key.
+    age: u64,
+}
+
+#[derive(Default)]
+struct Entries {
+    by_key: HashMap<Vec<u8>, Cached>,
+    /// The keys in the order they came, the oldest first.
+    order: VecDeque<(u64, Vec<u8>)>,
+    age: u64,
+}
+
+/// The cache of the process, shared by its threads.
+pub struct Sessions {
+    entries: Mutex<Entries>,
+    /// `tune.ssl.cachesize`; 0 keeps nothing.
+    size: usize,
+    lifetime: u32,
+    /// `SslCacheLookups` and `SslCacheMisses`.
+    pub lookups: AtomicU64,
+    pub misses: AtomicU64,
+}
+
+impl std::fmt::Debug for Sessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sessions")
+            .field("size", &self.size)
+            .finish()
+    }
+}
+
+impl Sessions {
+    /// `lifetime` in seconds, 0 being OpenSSL's.
+    pub fn new(size: usize, lifetime: u32) -> Sessions {
+        Sessions {
+            entries: Mutex::default(),
+            size,
+            lifetime: if lifetime == 0 {
+                DEFAULT_LIFETIME
+            } else {
+                lifetime
+            },
+            lookups: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        }
+    }
+
+    pub fn lifetime(&self) -> u32 {
+        self.lifetime
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        if self.size == 0 {
+            return false;
+        }
+        let mut entries = self.lock();
+        entries.age += 1;
+        let age = entries.age;
+        // What has been taken or replaced leaves a stale place behind.
+        while entries.by_key.len() >= self.size || entries.order.len() >= 2 * self.size {
+            let Some((old, key)) = entries.order.pop_front() else {
+                break;
+            };
+            if entries.by_key.get(&key).is_some_and(|c| c.age == old) {
+                entries.by_key.remove(&key);
+            }
+        }
+        entries.order.push_back((age, key.clone()));
+        let expires = now() + u64::from(self.lifetime);
+        entries.by_key.insert(
+            key,
+            Cached {
+                value,
+                expires,
+                age,
+            },
+        );
+        true
+    }
+
+    fn get(&self, key: &[u8], remove: bool) -> Option<Vec<u8>> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        let mut entries = self.lock();
+        let found = if remove {
+            entries.by_key.remove(key)
+        } else {
+            entries.by_key.get(key).map(|c| Cached {
+                value: c.value.clone(),
+                expires: c.expires,
+                age: c.age,
+            })
+        };
+        let found = found.filter(|c| c.expires > now()).map(|c| c.value);
+        if found.is_none() {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+        }
+        found
+    }
+}
+
+/// Whether this connection's sessions may be taken up again: not after a
+/// verification error, ignored or not.
+pub type Allowed = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The cache as one context of a connection sees it.
+pub(super) struct View {
+    pub sessions: Arc<Sessions>,
+    pub context: ContextId,
+    pub allowed: Allowed,
+}
+
+impl std::fmt::Debug for View {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("View")
+    }
+}
+
+impl View {
+    fn ours(&self, value: Vec<u8>) -> Option<Vec<u8>> {
+        let (context, rest) = value.split_first_chunk::<8>()?;
+        (*context == self.context).then(|| rest.to_vec())
+    }
+}
+
+impl StoresServerSessions for View {
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        if !(self.allowed)() {
+            return false;
+        }
+        self.sessions
+            .put(key, [&self.context[..], &value].concat())
+    }
+
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.ours(self.sessions.get(key, false)?)
+    }
+
+    fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.ours(self.sessions.get(key, true)?)
+    }
+
+    fn can_cache(&self) -> bool {
+        self.sessions.size != 0
+    }
+}
+
+/// One key of the tickets.
+struct TicketKey {
+    /// What a ticket starts with, to find its key.
+    name: [u8; 16],
+    key: [u8; 32],
+}
+
+/// The keys tickets are made with.
+pub struct TicketKeys {
+    keys: Vec<TicketKey>,
+    /// The one new tickets are made with.
+    current: usize,
+}
+
+impl std::fmt::Debug for TicketKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TicketKeys")
+    }
+}
+
+impl TicketKeys {
+    /// Keys of this process. `None` without random numbers.
+    pub fn random() -> Option<TicketKeys> {
+        let mut name = [0; 16];
+        let mut key = [0; 32];
+        graviola::random::fill(&mut name).ok()?;
+        graviola::random::fill(&mut key).ok()?;
+        Some(TicketKeys {
+            keys: vec![TicketKey { name, key }],
+            current: 0,
+        })
+    }
+
+    /// The keys of a `tls-ticket-keys` file, each 48 or 80 bytes: a name of
+    /// 16 and the secrets. As in C the last three count and the last but one
+    /// makes new tickets.
+    pub fn from_file(lines: &[Vec<u8>]) -> Option<TicketKeys> {
+        let keys: Vec<TicketKey> = lines[lines.len().saturating_sub(3)..]
+            .iter()
+            .map(|line| {
+                let name = *line.first_chunk::<16>()?;
+                let mut hash = Sha256::new();
+                hash.update(b"ticket key");
+                hash.update(line);
+                let mut key = [0; 32];
+                key.copy_from_slice(hash.finish().as_ref());
+                Some(TicketKey { name, key })
+            })
+            .collect::<Option<_>>()?;
+        let current = keys.len().checked_sub(2).unwrap_or(0);
+        (!keys.is_empty()).then_some(TicketKeys { keys, current })
+    }
+
+    fn seal(&self, plain: Vec<u8>) -> Option<Vec<u8>> {
+        let chosen = self.keys.get(self.current)?;
+        let mut nonce = [0; 24];
+        graviola::random::fill(&mut nonce).ok()?;
+        let mut data = plain;
+        let mut tag = [0; 16];
+        XChaCha20Poly1305::new(chosen.key).encrypt(&nonce, &chosen.name, &mut data, &mut tag);
+        Some([&chosen.name[..], &nonce, &data, &tag].concat())
+    }
+
+    fn open(&self, ticket: &[u8]) -> Option<Vec<u8>> {
+        let (name, rest) = ticket.split_first_chunk::<16>()?;
+        let (nonce, rest) = rest.split_first_chunk::<24>()?;
+        let (data, tag) = rest.split_last_chunk::<16>()?;
+        let found = self.keys.iter().find(|k| k.name == *name)?;
+        let mut data = data.to_vec();
+        XChaCha20Poly1305::new(found.key)
+            .decrypt(nonce, name, &mut data, tag)
+            .ok()?;
+        Some(data)
+    }
+}
+
+/// The tickets of one context of a connection.
+pub(super) struct Tickets {
+    pub keys: Arc<TicketKeys>,
+    pub context: ContextId,
+    pub lifetime: u32,
+    pub allowed: Allowed,
+}
+
+impl std::fmt::Debug for Tickets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tickets")
+    }
+}
+
+impl ProducesTickets for Tickets {
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn lifetime(&self) -> u32 {
+        self.lifetime
+    }
+
+    fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        if !(self.allowed)() {
+            return None;
+        }
+        let expires = now() + u64::from(self.lifetime);
+        let sealed = [&expires.to_be_bytes()[..], &self.context, plain].concat();
+        self.keys.seal(sealed)
+    }
+
+    fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
+        let plain = self.keys.open(ticket)?;
+        let (expires, rest) = plain.split_first_chunk::<8>()?;
+        let (context, session) = rest.split_first_chunk::<8>()?;
+        (u64::from_be_bytes(*expires) > now() && *context == self.context)
+            .then(|| session.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(sessions: &Arc<Sessions>, context: u8) -> View {
+        View {
+            sessions: sessions.clone(),
+            context: [context; 8],
+            allowed: Arc::new(|| true),
+        }
+    }
+
+    #[test]
+    fn the_cache_is_bounded_and_keeps_contexts_apart() {
+        let sessions = Arc::new(Sessions::new(3, 0));
+        let first = view(&sessions, 1);
+        for i in 0..10_u8 {
+            assert!(first.put(vec![i], vec![i, i]));
+        }
+        assert_eq!(first.get(&[9]), Some(vec![9, 9]));
+        assert_eq!(first.get(&[0]), None);
+        assert_eq!(view(&sessions, 2).get(&[9]), None);
+        assert_eq!(first.take(&[9]), Some(vec![9, 9]));
+        assert_eq!(first.get(&[9]), None);
+        for _ in 0..100 {
+            first.put(vec![1], vec![1]);
+        }
+        assert!(sessions.lock().order.len() <= 6);
+        assert!(!view(&Arc::new(Sessions::new(0, 0)), 1).put(vec![1], vec![1]));
+    }
+
+    #[test]
+    fn tickets_open_in_their_context_with_their_key() {
+        let lines: Vec<Vec<u8>> = (1..=4_u8).map(|i| vec![i; 48]).collect();
+        let keys = Arc::new(TicketKeys::from_file(&lines).expect("keys"));
+        assert_eq!(keys.keys[keys.current].name, [3; 16]);
+        let tickets = |context: u8, keys: &Arc<TicketKeys>| Tickets {
+            keys: keys.clone(),
+            context: [context; 8],
+            lifetime: 60,
+            allowed: Arc::new(|| true),
+        };
+        let ticket = tickets(1, &keys).encrypt(b"session").expect("ticket");
+        assert_eq!(
+            tickets(1, &keys).decrypt(&ticket),
+            Some(b"session".to_vec())
+        );
+        assert_eq!(tickets(2, &keys).decrypt(&ticket), None);
+        let other = Arc::new(TicketKeys::random().expect("keys"));
+        assert_eq!(tickets(1, &other).decrypt(&ticket), None);
+        for length in 0..ticket.len() {
+            assert_eq!(tickets(1, &keys).decrypt(&ticket[..length]), None);
+        }
+    }
+}
