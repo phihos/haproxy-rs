@@ -323,6 +323,20 @@ impl Pool {
         }
     }
 
+    /// The connections there are, in use or waiting (`curr_total_conns`).
+    pub fn connections(&self) -> u32 {
+        let lists = self.lists.lock();
+        lists.used + lists.idle + lists.safe + lists.private
+    }
+
+    /// Closes one which waits to be shared, if there is one
+    /// (`kill_random_idle_conn`).
+    pub fn evict(&self) -> bool {
+        let mut lists = self.lists.lock();
+        let threads = lists.threads.len();
+        (0..threads).any(|thread| lists.oldest(thread).is_some())
+    }
+
     /// Closes all that wait (`srv_cleanup_connections`).
     pub fn clear(&self) {
         let mut lists = self.lists.lock();

@@ -369,8 +369,11 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             server,
         };
         let private = backend.persistence.reuse == Reuse::Never;
+        let allowed = state.servers[server].may_connect(line);
         let lease = Lease::new(shared, place, key, private);
-        let opened = {
+        let opened = if !allowed {
+            Err(server::Failure::Refused)
+        } else {
             let Stream { record, pipe, .. } = &mut *stream;
             let open = server::open(
                 backend,
@@ -558,7 +561,15 @@ pub(crate) async fn run(
     stream.count_stream(true);
     log::accepted(&stream);
     let mut held = None;
-    let next = serve(&mut stream, &shared, &mut held).await;
+    let kill = stream.kill.clone();
+    let ran = tokio::select! {
+        next = serve(&mut stream, &shared, &mut held) => Ok(next),
+        cause = kill.told() => Err(cause),
+    };
+    let next = ran.unwrap_or_else(|cause| {
+        stream.shut_down(cause);
+        Next::End
+    });
     if !matches!(next, Next::ToHttp) {
         if let Some(pipe) = &mut stream.pipe {
             pipe.abort();

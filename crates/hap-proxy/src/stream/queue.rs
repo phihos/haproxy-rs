@@ -18,6 +18,7 @@ use super::Stream;
 use crate::balance;
 use crate::runtime::{ProxyState, Shared};
 use crate::server::queue::{Grant, Key, Queues};
+use crate::server::shutdown::Kill;
 use crate::server::state::Operational;
 use crate::server::{Failure, millis};
 
@@ -26,11 +27,40 @@ pub(crate) struct Slot {
     shared: Arc<Shared>,
     backend: usize,
     server: usize,
+    /// Set while a change of state may end the stream for holding it.
+    holder: Option<Arc<Kill>>,
+}
+
+impl Slot {
+    /// The slot of `server`, which has been counted already.
+    fn new(shared: &Arc<Shared>, backend: usize, server: usize, kill: &Arc<Kill>) -> Slot {
+        let proxy = &shared.proxies[backend];
+        let settings = &proxy.servers[server].settings;
+        let ended = settings.shutdown_on_marked_down
+            || settings.backup
+                && proxy
+                    .servers
+                    .iter()
+                    .any(|s| s.settings.shutdown_backups_on_marked_up);
+        let holder = ended.then(|| {
+            shared.states[backend].servers[server].holders.add(kill);
+            kill.clone()
+        });
+        Slot {
+            shared: shared.clone(),
+            backend,
+            server,
+            holder,
+        }
+    }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         let state = &self.shared.states[self.backend];
+        if let Some(kill) = &self.holder {
+            state.servers[self.server].holders.remove(kill);
+        }
         let mut queues = state.queues.lock();
         state.balancer.give_back(self.server);
         dequeue(state, &mut queues, self.server);
@@ -65,6 +95,7 @@ pub(crate) struct Ticket {
     server: Option<usize>,
     key: Key,
     granted: oneshot::Receiver<Grant>,
+    kill: Arc<Kill>,
     /// It is out of the queue and what it was given has been taken over.
     done: bool,
 }
@@ -110,11 +141,7 @@ impl Ticket {
     }
 
     fn slot(&self, server: usize) -> Slot {
-        Slot {
-            shared: self.shared.clone(),
-            backend: self.backend,
-            server,
-        }
+        Slot::new(&self.shared, self.backend, server, &self.kill)
     }
 
     /// Waits for a slot at most `limit`, unless `abort` completes first.
@@ -355,7 +382,9 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     }
     stream.server = chosen;
     let load = balancer.load();
+    let kill = stream.kill.clone();
     let ticket = |server: Option<usize>, key, granted| Ticket {
+        kill: kill.clone(),
         shared: shared.clone(),
         backend,
         server,
@@ -389,11 +418,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         || load.queued(server) == 0 && load.served(server) < load.dynamic_max(server)
     {
         balancer.take(server);
-        stream.slot = Some(Slot {
-            shared: shared.clone(),
-            backend,
-            server,
-        });
+        stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
         return Assign::Ready(server);
     }
     let max_queue = load.max_queue(server);
@@ -456,10 +481,28 @@ impl Stream<'_> {
     }
 
     /// The stream is done with its server: the server counts its connection
-    /// no more, and its slot goes to whoever waits (`SC_ST_DIS`).
+    /// no more, and its slot goes to whoever waits (`SC_ST_DIS`). Under
+    /// `strict-maxconn` it keeps the slot until it is gone itself, by when
+    /// its connection is closed or idle.
     pub(crate) fn release_server(&mut self) {
         self.count_disconnection();
-        self.slot = None;
+        let strict = self.server.is_some_and(|server| {
+            self.shared.proxies[self.backend].servers[server]
+                .settings
+                .strict_max_conn
+        });
+        if !strict {
+            self.slot = None;
+        }
+    }
+
+    /// The server of the stream has been marked down, or one which takes over
+    /// marked up: the stream ends where it is (`stream_shutdown`).
+    pub(crate) fn shut_down(&mut self, cause: u8) {
+        self.end(&[cause, b'C']);
+        if self.status == 0 && self.pipe.is_none() {
+            self.status = 500;
+        }
     }
 
     /// `timeout queue`, which defaults to `timeout connect`.

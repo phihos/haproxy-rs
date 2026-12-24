@@ -129,6 +129,8 @@ pub struct Stream<'a> {
     pub(crate) max_retries: Option<u32>,
     /// `disable-l7-retry`
     pub(crate) no_l7_retry: bool,
+    /// Told when a change of a server's state ends the stream.
+    pub(crate) kill: Arc<crate::server::shutdown::Kill>,
     /// The slot it has of its server.
     slot: Option<queue::Slot>,
     /// What has been passed on, to the server and to the client.
@@ -216,6 +218,7 @@ impl<'a> Stream<'a> {
             lua: Default::default(),
             max_retries: None,
             no_l7_retry: false,
+            kill: Arc::default(),
             slot: None,
             sent: counters::Bytes::default(),
             connected: false,
@@ -305,7 +308,15 @@ impl<'a> Stream<'a> {
             self.count_stream(true);
             log::accepted(&self);
         }
-        let outcome = phases::run(&mut self, client).await;
+        let kill = self.kill.clone();
+        let ran = tokio::select! {
+            outcome = phases::run(&mut self, client) => Ok(outcome),
+            cause = kill.told() => Err(cause),
+        };
+        let outcome = ran.unwrap_or_else(|cause| {
+            self.shut_down(cause);
+            Outcome::Close
+        });
         self.count_end();
         self.release_backend();
         if !self.unlogged {

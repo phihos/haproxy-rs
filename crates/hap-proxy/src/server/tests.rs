@@ -298,3 +298,40 @@ fn a_stream_waits_for_the_queue_timeout_only() {
     assert_eq!(status(later), "200");
     setup.end();
 }
+
+#[test]
+fn a_server_marked_down_ends_the_streams_which_hold_it() {
+    let server = held_server();
+    let port = free_port();
+    let socket = std::env::temp_dir().join(format!("hap-kill-{}-{port}", std::process::id()));
+    let config = format!(
+        "global\n    stats socket {} level admin\ndefaults\n    mode http\n    \
+         timeout client 20s\n    timeout server 20s\n    timeout connect 5s\nlisten l\n    \
+         bind 127.0.0.1:{port}\n    server s 127.0.0.1:{} maxconn 1 on-marked-down \
+         shutdown-sessions\n",
+        socket.display(),
+        server.port
+    );
+    let setup = Setup {
+        proxy: Proxying::with(&config, 4, 1000),
+        port,
+        socket,
+        server,
+    };
+    let first = setup.send(0);
+    assert_eq!(setup.server.next(), 0);
+    let second = setup.queue(1, 1);
+    command(&setup.socket, "set server l/s health down\n");
+    command(&setup.socket, "set server l/s state maint\n");
+    // Closed without an answer, and the one which waited is refused.
+    assert_eq!(status(first), "");
+    assert_eq!(status(second), "503");
+    setup.until("s", "scur", "0");
+    command(&setup.socket, "set server l/s state ready\n");
+    let later = setup.send(2);
+    assert_eq!(setup.server.next(), 2);
+    setup.server.answer();
+    setup.server.answer();
+    assert_eq!(status(later), "200");
+    setup.end();
+}

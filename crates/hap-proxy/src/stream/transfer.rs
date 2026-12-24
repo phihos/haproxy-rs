@@ -343,6 +343,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.count_connection(true);
         return Connected::To(Box::new(transport), Box::new(lease), true);
     }
+    if !state.servers[server].may_connect(&backend.servers[server]) {
+        return connect_failed(stream, client, server::Failure::Refused).await;
+    }
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let mut lease = Lease::new(&shared, place, key, private);

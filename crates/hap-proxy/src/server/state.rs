@@ -10,7 +10,7 @@ use hap_config::proxy::{Caps, Proxy, Server};
 use hap_core::addr::Address;
 use parking_lot::Mutex;
 
-use super::idle;
+use super::{idle, shutdown};
 use crate::runtime::ProxyState;
 use crate::runtime::counters::{self, epoch_seconds};
 use crate::stream::queue;
@@ -54,6 +54,8 @@ pub struct ServerState {
     pub current: AtomicU32,
     /// The connections that wait for another request.
     pub idle: idle::Pool,
+    /// The streams which `on-marked-down` or `on-marked-up` may end.
+    pub holders: shutdown::Holders,
 }
 
 impl ServerState {
@@ -87,7 +89,18 @@ impl ServerState {
             }),
             current: AtomicU32::new(0),
             idle: idle::Pool::default(),
+            holders: shutdown::Holders::default(),
         }
+    }
+
+    /// Whether a new connection may be made: under `strict-maxconn` there are
+    /// never more than `maxconn` of them, for which an idle one is closed.
+    pub fn may_connect(&self, server: &Server) -> bool {
+        let max = self.settings().max_conn;
+        !server.settings.strict_max_conn
+            || max == 0
+            || self.idle.connections() < max
+            || self.idle.evict()
     }
 
     pub fn settings(&self) -> Settings {
@@ -203,6 +216,38 @@ fn kind(proxy: &Proxy) -> &'static str {
     }
 }
 
+/// `on-marked-down shutdown-sessions` for a server which goes down, and
+/// `on-marked-up shutdown-backup-sessions` for one which comes up and takes
+/// new streams.
+fn end_sessions(
+    proxy: &Proxy,
+    state: &ProxyState,
+    at: usize,
+    before: &Settings,
+    after: &Settings,
+) -> bool {
+    let server = &proxy.servers[at].settings;
+    let stopped = |settings: &Settings| settings.operational == Operational::Stopped;
+    let goes = !before.maint && after.maint || !stopped(before) && stopped(after);
+    let ended = goes && server.shutdown_on_marked_down;
+    if ended {
+        state.servers[at].holders.end_all(b'D');
+    }
+    if stopped(before)
+        && after.operational == Operational::Running
+        && server.shutdown_backups_on_marked_up
+        && !server.backup
+        && after.weight != 0
+    {
+        for (backup, run) in proxy.servers.iter().zip(&state.servers) {
+            if backup.settings.backup {
+                run.holders.end_all(b'U');
+            }
+        }
+    }
+    ended
+}
+
 /// Moves the streams which wait as the change asks, and returns how many it
 /// took out of a queue. C: srv_update_status: pendconn_redistribute,
 /// process_srv_queue, srv_dequeue_to_backups
@@ -221,6 +266,9 @@ fn requeue(
         || !before.drain && after.drain && !after.maint;
     let load = state.balancer.load();
     let mut queues = state.queues.lock();
+    // Under the lock, so that a stream which ends gives its slot to none of
+    // those which are about to be moved.
+    let ended = end_sessions(proxy, state, at, before, after);
     let requeued = if goes {
         let options = proxy.options.on & (Flags::REDISPATCH | Flags::PERSIST);
         let redispatch = options == Flags::REDISPATCH;
@@ -234,7 +282,8 @@ fn requeue(
         if state.balancer.usable() == 0 {
             requeued += queues.flush(load, None, None);
         }
-        requeued
+        // `srv_shutdown_streams` has moved them already.
+        if ended { 0 } else { requeued }
     } else if !after.maint
         && (before.operational != after.operational
             || before.drain != after.drain
