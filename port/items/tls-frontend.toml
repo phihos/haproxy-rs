@@ -1,5 +1,5 @@
 title = "TLS towards clients"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["tls-ciphers", "config-bind-options"]
 touches = ["crates/hap-tls/src/server/", "crates/hap-net/src/tls.rs", "crates/hap-proxy/src/tls/"]
