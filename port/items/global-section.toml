@@ -11,5 +11,7 @@ The keywords of cfgparse-global.c into a typed `Global`, through the keyword tab
 ordering rules, no/default prefixes, and the experimental and deprecated gates. Include `stats socket` and `stats timeout` with a typed bind
 line for addresses, level, mode, user, group, expose-fd: VTest injects two such lines in every test. Keywords about C internals (pools, NUMA,
 pollers) are parsed and validated, and marked in the type as having no effect. Keywords whose feature is not built yet stay unknown.
+`default-path` too, which parse_cfg() and the loader must then honour (cfg_apply_default_path()). Keywords go into global::KEYWORDS in C's registration
+order, which decides ties between suggestions. Scopes `[name]` are only validated so far; the filter items need the current scope from the parser.
 Proof: a port/configs case per keyword group, good and bad values, proposed in the report; identical to the reference with -c.
 """

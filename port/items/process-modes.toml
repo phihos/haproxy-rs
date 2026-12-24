@@ -1,0 +1,19 @@
+title = "Limits, threads count, daemon mode and privileges"
+status = "ready"
+priority = 6
+depends_on = ["global-section"]
+touches = ["crates/haproxy/"]
+subsystems = []
+upstream = ["src/limits.c", "src/haproxy.c: main() after the configuration was read", "src/linuxcap.c", "src/cpu_topo.c: default thread and group count"]
+vtc = []
+details = """
+Gaps left by startup-and-lexer, in the binary:
+- compute_ideal_maxconn(), set_global_maxconn(): the notice `Automatically setting global.maxconn to N.` before `No enabled listener found`; -n, -N, -m,
+  strict-limits, raising RLIMIT_NOFILE.
+- Threads and groups from the CPU topology and cpu-policy. The `-dD` line `Created N threads split into M groups` now assumes 16 per group.
+- -D (launcher waits for readiness), -p, chroot, uid/gid, capabilities, -sf/-st signals to old pids. Fork before any thread or runtime.
+- -vv lists epoll as poller although no event loop exists yet and EPOLL is off in the feature table. List a poller only when it works, from that
+  same table; the runtime item turns it on.
+-W, -Ws, -S and -x belong to the master-worker item, not here.
+Proof: compare-with-reference over command lines, and strace-free checks of pid file, exit codes and signals against the reference.
+"""

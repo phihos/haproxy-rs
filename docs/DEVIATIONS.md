@@ -8,3 +8,6 @@ Only differences that Rust-only dependencies force. The coordinator adds them, w
 - OpenSSL error strings in logs and samples cannot be reproduced in full.
 - PCRE2 recursion and backtracking verbs are not supported in regular expressions.
 - 51Degrees, DeviceAtlas and WURFL are proprietary C libraries and are left out.
+- `-vv` names the Rust compiler and has no C build options; only the epoll poller exists, through tokio.
+- `-dM` is checked and accepted but changes nothing: there are no memory pools to debug.
+- Start-up output to a closed pipe is dropped, where C is killed by SIGPIPE: Rust programs start with SIGPIPE ignored.
