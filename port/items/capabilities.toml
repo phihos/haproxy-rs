@@ -1,0 +1,13 @@
+title = "Capabilities and privilege checks"
+status = "ready"
+priority = 22
+depends_on = ["process-modes", "runtime-http1"]
+touches = ["crates/haproxy/src/privileges.rs", "crates/hap-config/src/global/process.rs"]
+subsystems = ["process-lifecycle"]
+upstream = ["src/linuxcap.c", "src/haproxy.c: LSTCHK_NETADM, LSTCHK_SYSADM and prealloc-fd"]
+vtc = []
+details = """
+`setcap` with its names and errors, capabilities kept across setuid, the checks that `transparent`, `source ... usesrc`, `interface`, `namespace` and the like make for
+privileges, with their alerts, and prealloc-fd. The feature LINUX_CAP goes on with it.
+Proof: starts as root and as another user, compared with the reference, and /proc/self/status of both processes.
+"""

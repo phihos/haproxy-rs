@@ -29,6 +29,9 @@ The first requests go through. Before the start, open each test above and check 
 - hap_sample::Context is what expressions ask: implement it on the stream, with real local time, the configuration's environment and host name.
 - hap-net has bind_receiver(), Receiver::listen(), Listener, connect() and Transport. The runtime prefixes bind errors with `Binding [file:line] for frontend x: protocol
   tcpv4: `, computes listener_backlog(), passes maxsock as max_fd, retries while the errors are retryable, and creates one InheritedFds.
+- It plugs in at `RUNTIME` in crates/haproxy/src/main.rs (type startup::Serve), which gets the bound sockets. Only then does a start end the old processes (-sf, -st),
+  detach and report readiness; those paths exist but have never run, so test them. In each thread forbid new privileges (insecure-setuid-wanted) and forks
+  (insecure-fork-wanted), and bind it to its CPUs. `-V` and `-d` print the poller and filter lists.
 - SIGINT and SIGTERM kill the process by signal, SIGUSR1 stops softly. `stats socket` listeners must be accepted; the CLI is the next item.
   EPOLL becomes + in the feature table.
 Split hap-proxy into modules by concern from the beginning; most later items work in it in parallel.
