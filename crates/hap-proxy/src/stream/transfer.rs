@@ -645,6 +645,7 @@ async fn receive_response<'r>(
             }
             head_done = true;
             stream.status = status;
+            stream.record.server_status = Some(status);
             back.server_response(status, parser.flags(), shared.stopping());
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();

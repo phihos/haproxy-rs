@@ -3,6 +3,8 @@ G = b"GET /a?q=1 HTTP/1.1\r\nHost: a\r\n\r\n"
 ERR = [REQ, b"HTTP/1.1 500 Bad\r\nContent-Length: 0\r\n\r\n"]
 CASES = [
  {"name": "get", "send": G},
+ {"name": "fetches", "config": '    log-format "%[capture.req.uri] %[txn.status] %[status] %[capture.req.method]"\n', "send": G},
+ {"name": "fetches-deny", "config": '    log-format "%[capture.req.uri] %[txn.status]"\n    http-request deny\n', "send": G},
  {"name": "keepalive", "serve": [REQ, OK, REQ, OK], "send": [G, 0.3, G]},
  {"name": "pipelined", "serve": [REQ, OK, REQ, OK], "send": G + G},
  {"name": "http10", "send": b"GET / HTTP/1.0\r\n\r\n"},

@@ -32,6 +32,8 @@ pub(crate) struct Record {
     /// `%B`: of the response, from the server.
     pub bytes_out: u64,
     pub retries: u32,
+    /// The status the server sent.
+    pub server_status: Option<u16>,
     /// `%rt`
     pub number: u32,
     /// The log of the end is still to be written (`logwait`).
@@ -59,6 +61,7 @@ impl Record {
             bytes_in: 0,
             bytes_out: 0,
             retries: 0,
+            server_status: None,
             number: number.fetch_add(1, Ordering::Relaxed),
             pending: true,
             origin: "unspec",

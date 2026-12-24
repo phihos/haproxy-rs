@@ -62,6 +62,14 @@ impl hap_sample::Context for Stream<'_> {
         self.first
     }
 
+    fn txn_status(&self) -> Option<u16> {
+        (self.status != 0).then_some(self.status)
+    }
+
+    fn server_status(&self) -> Option<u16> {
+        self.record.server_status
+    }
+
     fn client(&self) -> Addresses {
         Addresses {
             source: self.session.source,
