@@ -1,6 +1,7 @@
 //! What expressions and log-formats ask the stream.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use hap_core::time::Tm;
 use hap_http::message::Message;
@@ -10,6 +11,7 @@ use hap_sample::{Addresses, Direction, LocalTime, Names};
 
 use super::Stream;
 use crate::http_rules::Target;
+use crate::runtime::{Shared, is_untrusted};
 
 impl hap_sample::Context for Stream<'_> {
     fn bufsize(&self) -> usize {
@@ -138,8 +140,18 @@ impl Target for Stream<'_> {
         }
     }
 
-    fn format_size(&self) -> usize {
-        self.shared.global.tune.bufsize as usize
+    fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    fn rejects_ctl(&self) -> bool {
+        let mut options = self.shared.client_parser;
+        if self.session.source.is_some_and(|a| is_untrusted(a.ip())) {
+            options.hardening = hap_http::h1::Hardening::UNTRUSTED;
+        }
+        options
+            .hardening
+            .has(hap_http::h1::Hardening::REJ_CTL_IN_HDR)
     }
 }
 

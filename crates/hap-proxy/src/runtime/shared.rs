@@ -13,6 +13,7 @@ use hap_http::error_file::Limits;
 use hap_http::h1::Options;
 use hap_http::message::BUFFER_HEADER_SIZE;
 use hap_sample::LocalTime;
+use hap_sample::pattern::File;
 use hap_sample::vars::{VarLimits, Vars};
 use parking_lot::Mutex;
 use tokio::sync::{Notify, watch};
@@ -73,6 +74,10 @@ pub struct Shared {
     pub local_time: fn(i64) -> LocalTime,
     pub started: Instant,
     pub seed: u64,
+    /// The pattern files, which `add-acl` and `set-map` change.
+    pub patterns: Vec<Arc<File>>,
+    /// Held while a rule looks an entry up and changes it.
+    pub pattern_updates: Mutex<()>,
 }
 
 impl Shared {
@@ -90,6 +95,22 @@ impl Shared {
     pub fn payload_limit(&self) -> usize {
         self.message_capacity()
             .saturating_sub(self.global.tune.max_rewrite.max(0) as usize)
+    }
+
+    /// The file a rule names (`pat_ref_lookup`).
+    pub fn pattern_file(&self, name: &[u8]) -> Option<&Arc<File>> {
+        let path = match name {
+            [b'f', b'i', b'l', b'e', b'@', path @ ..] | [b'o', b'p', b't', b'@', path @ ..]
+                if !path.is_empty() =>
+            {
+                path
+            }
+            _ => name,
+        };
+        if path.is_empty() {
+            return None;
+        }
+        self.patterns.iter().find(|file| file.name == path)
     }
 
     /// `maxconn` of a frontend, which defaults to the global one.

@@ -657,6 +657,17 @@ impl File {
             .collect()
     }
 
+    /// The ids of the entries whose key is `key` as written, in order.
+    pub fn ids_of(&self, key: &[u8]) -> Vec<u64> {
+        let contents = self.lock();
+        contents
+            .lines
+            .iter()
+            .filter(|(_, line)| line.key == key)
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
     /// The index of this kind, built if there is none yet.
     pub fn index(&self, kind: IndexKind, parser: Parser<'_>) -> Result<Arc<Index>, IndexError> {
         let mut contents = self.lock();

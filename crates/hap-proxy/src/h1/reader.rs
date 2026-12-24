@@ -32,6 +32,11 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
     }
 
+    /// The source of the bytes, dropping what is not parsed yet.
+    pub fn into_inner(self) -> R {
+        self.io
+    }
+
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {

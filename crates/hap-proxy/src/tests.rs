@@ -123,6 +123,7 @@ impl Proxying {
             local_time: utc,
             on_thread_start: Arc::new(|_| {}),
             on_threads_started: Box::new(|| {}),
+            patterns: Vec::new(),
             seed: 1,
         };
         let threads: Vec<ThreadInfo> = (0..threads)
@@ -164,27 +165,27 @@ fn server(response: &'static [u8]) -> (u16, Channel<Vec<u8>>) {
             };
             let send = send.clone();
             thread::spawn(move || {
-                let mut request = Vec::new();
                 let mut buffer = [0; 4096];
-                // Until the head and, if it is chunked, the last chunk are in.
                 loop {
-                    let Ok(n @ 1..) = connection.read(&mut buffer) else {
-                        return;
-                    };
-                    request.extend_from_slice(&buffer[..n]);
-                    let text = String::from_utf8_lossy(&request).into_owned();
-                    let chunked = text.contains("chunked");
-                    if text.contains("\r\n\r\n") && (!chunked || text.ends_with("0\r\n\r\n")) {
-                        break;
+                    let mut request = Vec::new();
+                    // Until the head and, if it is chunked, the last chunk are in.
+                    loop {
+                        let Ok(n @ 1..) = connection.read(&mut buffer) else {
+                            return;
+                        };
+                        request.extend_from_slice(&buffer[..n]);
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let chunked = text.contains("chunked");
+                        if text.contains("\r\n\r\n") && (!chunked || text.ends_with("0\r\n\r\n")) {
+                            break;
+                        }
                     }
-                }
-                let _ = send.send(request);
-                let _ = connection.write_all(response);
-                if response.starts_with(b"HTTP") {
-                    // wait for the proxy to close
-                    let _ = connection.read(&mut buffer);
-                } else {
-                    thread::sleep(Duration::from_secs(1));
+                    let _ = send.send(request);
+                    let _ = connection.write_all(response);
+                    if !response.starts_with(b"HTTP") {
+                        thread::sleep(Duration::from_secs(1));
+                        return;
+                    }
                 }
             });
         }

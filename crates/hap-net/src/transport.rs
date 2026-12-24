@@ -123,6 +123,41 @@ impl Transport {
         self.linger_risk
     }
 
+    /// Whether the peer has neither closed nor sent anything that is unread.
+    pub fn is_quiet(&self) -> bool {
+        let mut byte = [std::mem::MaybeUninit::uninit()];
+        matches!(
+            self.socket().peek(&mut byte),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock
+        )
+    }
+
+    /// `silent-drop`: closes without the peer learning of it. With a `ttl` of
+    /// 0 the socket is put into repair mode, which needs privileges; else, or
+    /// failing that, the reset it sends lives for `ttl` hops.
+    pub fn silent_drop(mut self, ttl: u8) {
+        let fd = self.as_raw_fd();
+        if !self.inet {
+            return;
+        }
+        if ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok() {
+            self.linger_risk = false;
+            return;
+        }
+        let socket = SockRef::from(self.socket());
+        let hops = u32::from(ttl.max(1));
+        match socket.local_addr().ok().and_then(|a| a.as_socket()) {
+            Some(address) if address.is_ipv4() => {
+                let _ = socket.set_ttl_v4(hops);
+            }
+            Some(_) => {
+                let _ = socket.set_unicast_hops_v6(hops);
+            }
+            None => {}
+        }
+        self.linger_risk = true;
+    }
+
     /// Waits until there is something to read, or the peer has closed.
     pub async fn readable(&self) -> io::Result<()> {
         self.io.readable().await?.retain_ready();

@@ -34,6 +34,9 @@ use client::Client;
 pub enum Outcome {
     KeepAlive,
     Close,
+    /// Closed without telling the client (`silent-drop`), with the TTL of
+    /// `rst-ttl`.
+    Drop(u8),
 }
 
 /// The state of one transaction.
@@ -50,6 +53,8 @@ pub struct Stream<'a> {
     pub vars: Vars,
     /// `req` and then `res` variables.
     pub message_vars: Vars,
+    /// Whether `message_vars` holds `res` variables.
+    response_scope: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
     /// The request line for logs.
@@ -81,6 +86,7 @@ impl<'a> Stream<'a> {
             server: None,
             vars: Vars::default(),
             message_vars: Vars::default(),
+            response_scope: false,
             first,
             uri,
             status: 0,
@@ -92,6 +98,14 @@ impl<'a> Stream<'a> {
     pub fn end(&mut self, termination: &[u8; 2]) {
         if self.termination == *b"--" {
             self.termination = *termination;
+        }
+    }
+
+    /// The `req` variables are gone once the response is processed.
+    pub fn enter_response_scope(&mut self) {
+        if !self.response_scope {
+            self.response_scope = true;
+            self.message_vars = Vars::default();
         }
     }
 

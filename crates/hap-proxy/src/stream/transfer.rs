@@ -6,28 +6,29 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hap_config::proxy::Mode;
 use hap_config::proxy::http_rules::Reply;
 use hap_http::h1::Parser;
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
-use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
+use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
-use crate::h1::{Exchange, ReadError, Reader, Writer, announced, write_all};
-use crate::http_rules::{self, Verdict};
+use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
 use crate::server::{self, millis};
+use crate::session::IdleServer;
 use crate::{errors, runtime::Shared};
 
 /// A response made by the proxy.
 #[derive(Debug)]
 pub(super) enum Local<'a> {
     Reply(&'a Reply),
+    /// One a rule has built.
+    Made(Box<Message>),
     Error(u16),
 }
 
@@ -39,7 +40,7 @@ enum ResponseError<'a> {
     Invalid,
     ClientGone,
     /// A rule replaces the response.
-    Rule(Local<'a>, [u8; 2]),
+    Rule(Intercept<'a>),
 }
 
 impl From<SendError> for ResponseError<'_> {
@@ -77,11 +78,15 @@ struct Progress {
     changed: Notify,
 }
 
-fn build_message(stream: &mut Stream<'_>, local: &Local<'_>) -> (u16, Option<Message>) {
+fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
     let shared = stream.shared.clone();
     let limits = shared.limits;
     match local {
-        Local::Error(status) => (*status, errors::default_message(*status, limits)),
+        Local::Error(status) => (status, errors::default_message(status, limits)),
+        Local::Made(message) => {
+            let status = message.status_line().map_or(500, |line| line.status);
+            (status, Some(*message))
+        }
         Local::Reply(reply) => {
             stream.status = reply.status;
             match errors::reply(reply, stream, shared.message_capacity(), limits) {
@@ -92,6 +97,25 @@ fn build_message(stream: &mut Stream<'_>, local: &Local<'_>) -> (u16, Option<Mes
     }
 }
 
+/// A response of the proxy's own after `http-after-response`: if the rules fail
+/// on it they run on a `500`, and if they fail again that goes out as it is
+/// (`http_reply_and_close`).
+fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message> {
+    let (mut status, mut message) = build_message(stream, local);
+    let mut rules = true;
+    loop {
+        stream.status = status;
+        stream.response = message?;
+        if !rules || phases::after_response(stream) {
+            let empty = Message::new(stream.shared.message_capacity());
+            return Some(std::mem::replace(&mut stream.response, empty));
+        }
+        rules = status != 500;
+        status = 500;
+        message = errors::default_message(500, stream.shared.limits);
+    }
+}
+
 /// Sends a response of the proxy's own and ends the request
 /// (`http_reply_and_close`).
 pub(super) async fn answer<C: Client>(
@@ -99,9 +123,7 @@ pub(super) async fn answer<C: Client>(
     client: &mut C,
     local: Local<'_>,
 ) -> Outcome {
-    let (status, message) = build_message(stream, &local);
-    stream.status = status;
-    let Some(mut message) = message else {
+    let Some(mut message) = finished_message(stream, local) else {
         return Outcome::Close;
     };
     let shared = stream.shared.clone();
@@ -159,7 +181,21 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     };
     stream.server = Some(server);
     let _served = state.balancer.serve(server);
+    if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
+        return phases::answer(stream, client, redirect).await;
+    }
 
+    // The session's own connection to this server serves again, unless the
+    // server has closed it meanwhile.
+    let kept = stream
+        .session
+        .idle_server
+        .take()
+        .filter(|idle| (idle.backend, idle.server) == (stream.backend, server))
+        .filter(|idle| idle.transport.is_quiet());
+    if let Some(idle) = kept {
+        return forward(stream, client, idle.transport, true).await;
+    }
     let options = connect_options(stream);
     let opened = {
         let (mut request, _) = client.split();
@@ -188,7 +224,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, Local::Error(503)).await;
         }
     };
-    forward(stream, client, transport).await
+    forward(stream, client, transport, false).await
 }
 
 /// The parts of the server side that the directions share out.
@@ -203,6 +239,7 @@ async fn forward<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     transport: Transport,
+    reused: bool,
 ) -> Outcome {
     let shared = stream.shared.clone();
     let method = stream
@@ -296,7 +333,23 @@ async fn forward<C: Client>(
     drop((client_request, client_response));
     match (response_result, request_result) {
         (Some(Ok(())), upload) => {
-            let _ = back.writer.shutdown().await;
+            // Kept if both messages are through and the server does not close.
+            let reusable = !matches!(upload, Some(Err(_)))
+                && progress.request_done.get()
+                && back.exchange.want == Want::KeepAlive
+                && back.parser.is_done()
+                && back.reader.buffer.is_empty()
+                && sent_method != Method::Connect
+                && !shared.stopping();
+            if reusable {
+                stream.session.idle_server = stream.server.map(|server| IdleServer {
+                    backend: stream.backend,
+                    server,
+                    transport: back.reader.into_inner().unsplit(back.writer),
+                });
+            } else {
+                let _ = back.writer.shutdown().await;
+            }
             // What the server will not take, or the client is late with, is
             // still read off the connection.
             let unread = matches!(
@@ -320,6 +373,12 @@ async fn forward<C: Client>(
             } else {
                 Outcome::Close
             }
+        }
+        // The server closed a kept connection as the request went out: the
+        // client learns of it by losing its own (C: SF_SRV_REUSED).
+        (Some(Err(ResponseError::ServerClosed)), _) if reused && !progress.head_sent.get() => {
+            stream.end(b"SH");
+            Outcome::Close
         }
         (Some(Err(error)), _) => response_failed(stream, client, &progress, error).await,
         (None, Some(Err(UploadError::Client(error)))) => {
@@ -355,9 +414,12 @@ async fn response_failed<C: Client>(
         ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
         ResponseError::Invalid => (b'P', Some(Local::Error(502))),
         ResponseError::ClientGone => (b'C', None),
-        ResponseError::Rule(local, termination) => {
-            stream.end(&termination);
-            (termination[0], Some(local))
+        ResponseError::Rule(intercept) => {
+            // Nothing can be said once the response is under way.
+            if started {
+                return Outcome::Close;
+            }
+            return phases::answer(stream, client, intercept).await;
         }
     };
     stream.end(&[cause, phase]);
@@ -393,9 +455,7 @@ async fn request_failed<C: Client>(
         return Outcome::Close;
     }
     client.close_after();
-    stream.status = status;
-    let (_, message) = build_message(stream, &Local::Error(status));
-    if let Some(mut message) = message {
+    if let Some(mut message) = finished_message(stream, Local::Error(status)) {
         let timeout = millis(
             stream.shared.proxies[stream.session.frontend]
                 .timeouts
@@ -508,6 +568,7 @@ async fn receive_response<'r>(
     let client_timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let mut closed = false;
     let mut head_done = false;
+    let mut rules = ResponseRules::default();
     loop {
         let parsed = parser
             .parse(
@@ -517,7 +578,11 @@ async fn receive_response<'r>(
             )
             .map_err(|_| ResponseError::Invalid)?;
         reader.buffer.drain(..parsed.consumed);
-        if closed && parsed.consumed == 0 && !parser.end_of_input(&mut stream.response) {
+        if closed
+            && parsed.consumed == 0
+            && rules.waiting.is_none()
+            && !parser.end_of_input(&mut stream.response)
+        {
             return Err(ResponseError::ServerClosed);
         }
         while !head_done {
@@ -548,9 +613,30 @@ async fn receive_response<'r>(
             head_done = true;
             stream.status = status;
             back.server_response(status, parser.flags(), shared.stopping());
-            response_rules(shared, stream)?;
+            stream.enter_response_scope();
         }
-        if head_done {
+        // The response rules may wait for more of the body.
+        while head_done && !rules.done {
+            if let Some(wait) = &rules.waiting {
+                if !closed && !wait.over(stream) {
+                    break;
+                }
+                rules.waiting = None;
+            }
+            phases::response_rules(shared, stream, &mut rules)
+                .await
+                .map_err(ResponseError::Rule)?;
+            if rules.done {
+                if !phases::after_response(stream) {
+                    let failed = Intercept::Error(500, *b"PH");
+                    return Err(ResponseError::Rule(failed));
+                }
+                if let Some(line) = stream.response.status_line() {
+                    stream.status = line.status;
+                }
+            }
+        }
+        if head_done && rules.done {
             let more = announced(parser);
             progress.head_sent.set(true);
             client
@@ -573,13 +659,21 @@ async fn receive_response<'r>(
         // The server's time runs once it has the whole request.
         let timeout = server_timeout.filter(|_| progress.request_done.get());
         let waiting = !progress.request_done.get();
+        let deadline = rules.waiting.and_then(|wait| wait.deadline);
         let read = tokio::select! {
-            read = reader.fill_before(timeout, None) => Some(read),
+            read = reader.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
         };
         match read {
             None | Some(Ok(_)) => {}
-            Some(Err(ReadError::TimedOut)) => return Err(ResponseError::ServerTimeout),
+            Some(Err(ReadError::TimedOut)) => match rules.waiting {
+                Some(wait) if wait.no_fail => rules.waiting = None,
+                Some(_) => {
+                    let late = Intercept::Error(504, *b"sH");
+                    return Err(ResponseError::Rule(late));
+                }
+                None => return Err(ResponseError::ServerTimeout),
+            },
             Some(Err(ReadError::Failed)) => return Err(ResponseError::ServerClosed),
             Some(Err(ReadError::Closed)) => {
                 if !head_done {
@@ -593,49 +687,4 @@ async fn receive_response<'r>(
             }
         }
     }
-}
-
-/// `http-response` rules: the backend's, then the frontend's.
-fn response_rules<'r>(
-    shared: &'r Shared,
-    stream: &mut Stream<'_>,
-) -> Result<(), ResponseError<'r>> {
-    let backend = &shared.proxies[stream.backend];
-    let frontend = &shared.proxies[stream.session.frontend];
-    let mut proxies = vec![backend];
-    if stream.backend != stream.session.frontend {
-        proxies.push(frontend);
-    }
-    for proxy in proxies {
-        if proxy.mode != Mode::Http {
-            continue;
-        }
-        // A defaults section both share runs once, with the backend.
-        let shared_defaults = !std::ptr::eq(proxy, backend)
-            && match (&proxy.rules_from, &backend.rules_from) {
-                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-                _ => false,
-            };
-        let defaults = proxy.rules_from.as_deref().filter(|_| !shared_defaults);
-        for rules in defaults
-            .map(|d| &d.http_response)
-            .into_iter()
-            .chain([&proxy.http_response])
-        {
-            match http_rules::run(rules, Direction::Response, stream) {
-                Verdict::Continue => {}
-                Verdict::Stop => break,
-                Verdict::Deny(reply) => {
-                    return Err(ResponseError::Rule(Local::Reply(reply), *b"PH"));
-                }
-                Verdict::Return(reply) => {
-                    return Err(ResponseError::Rule(Local::Reply(reply), *b"LH"));
-                }
-                Verdict::Failed => {
-                    return Err(ResponseError::Rule(Local::Error(500), *b"IH"));
-                }
-            }
-        }
-    }
-    Ok(())
 }

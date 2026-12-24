@@ -28,6 +28,16 @@ pub struct Session {
     pub accepted: (i64, u32),
     /// `sess` variables.
     pub vars: Vars,
+    /// The server connection the last response left open.
+    pub idle_server: Option<IdleServer>,
+}
+
+/// A server connection kept for the next request of the session. Sharing idle
+/// connections between sessions (`http-reuse`) is not done.
+pub struct IdleServer {
+    pub backend: usize,
+    pub server: usize,
+    pub transport: Transport,
 }
 
 /// How the wait for a request ended.
@@ -155,8 +165,13 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
                 .client_request(line.method, front.parser.flags(), shared.stopping());
         }
         let stream = Stream::new(shared.clone(), &mut session, message, first);
-        if stream.run(&mut front).await == Outcome::Close {
-            break;
+        match stream.run(&mut front).await {
+            Outcome::KeepAlive => {}
+            Outcome::Close => break,
+            Outcome::Drop(ttl) => {
+                front.into_transport().silent_drop(ttl);
+                return;
+            }
         }
         first = false;
         session.accepted = now();

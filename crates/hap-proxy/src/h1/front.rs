@@ -50,6 +50,11 @@ impl Front {
         self.output = Writer::new(true);
     }
 
+    /// The connection, for what only the transport can do.
+    pub fn into_transport(self) -> Transport {
+        self.reader.into_inner().unsplit(self.writer)
+    }
+
     /// The soft stop has begun: connections are not kept.
     pub fn set_stopping(&mut self, stopping: bool) {
         self.stopping = stopping;

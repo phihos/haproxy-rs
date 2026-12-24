@@ -53,6 +53,7 @@ use hap_http::error_file::Limits;
 use hap_http::h1::{Hardening, Options, Violations};
 use hap_net::Receiver;
 use hap_sample::LocalTime;
+use hap_sample::pattern::File as PatternFile;
 use hap_sample::vars::{VarLimits, Vars};
 use parking_lot::Mutex;
 use tokio::sync::{Notify, watch};
@@ -97,6 +98,8 @@ pub struct Setup {
     pub on_threads_started: Box<dyn FnOnce()>,
     /// Something unpredictable.
     pub seed: u64,
+    /// The pattern files the configuration has loaded.
+    pub patterns: Vec<Arc<PatternFile>>,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -164,6 +167,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         local_time: setup.local_time,
         started: Instant::now(),
         seed: setup.seed,
+        patterns: std::mem::take(&mut setup.patterns),
+        pattern_updates: Mutex::new(()),
         global,
     }
 }

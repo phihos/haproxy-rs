@@ -1,118 +1,425 @@
-//! Running `http-request` and `http-response` rules over a message.
-//! C: http_ana.c: http_req_get_intercept_rule, http_act.c, vars.c
+//! Running `http-request`, `http-response` and `http-after-response` rules over
+//! a message.
+//! C: http_ana.c: http_req_get_intercept_rule, http_res_get_intercept_rule,
+//! http_act.c, vars.c
+//!
+//! [`run`] is synchronous. A rule that has to wait (`pause`, `wait-for-body`,
+//! `early-hint`) makes it return [`Verdict::Wait`]; the caller waits, watching
+//! the client, and calls it again with the same [`Position`], which goes on with
+//! the rule that follows.
 
-use hap_config::proxy::http_rules::{Action, HttpRule, NameMatch, Reply, VarValue};
-use hap_http::message::{Message, NameMatch as HeaderMatch};
-use hap_sample::Direction;
+mod maps;
+mod normalize;
+mod redirect;
+mod rewrite;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::proxy::http_rules::{
+    Action, Delay, HttpRule, LinePart, NameMatch, Reply, VarValue,
+};
+use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_sample::logformat::LogContext;
-use hap_sample::{Data, Sample, opt};
+use hap_sample::{Data, Direction, Sample, SmpType, opt};
+
+pub use redirect::{redirect, server_redirect};
+
+use crate::errors;
+use crate::runtime::Shared;
 
 /// What the rules decided (`HTTP_RULE_RES_*`).
 #[derive(Debug)]
 pub enum Verdict<'a> {
-    /// Go on with the rules that follow.
+    /// The end of the rules was reached.
     Continue,
-    /// `allow`: no more rules of this kind.
+    /// `allow`: no more rules of this proxy.
     Stop,
     /// `deny`: refused with this response.
     Deny(&'a Reply),
+    /// `tarpit`: refused with this response, later.
+    Tarpit(&'a Reply),
     /// `return`: answered with this response.
     Return(&'a Reply),
-    /// A rule could not be applied.
+    /// Answered with a response the rule made: `redirect` and `auth`.
+    Respond(Box<Message>),
+    /// `reject`: closed without a response.
+    Reject,
+    /// `silent-drop`, with the TTL of `rst-ttl`; 0 sends nothing at all.
+    SilentDrop(u8),
+    /// The request cannot be processed (400).
+    Invalid,
+    /// A rewrite failed in strict mode (500).
+    RewriteFailed,
+    /// Something else failed (500).
     Failed,
+    /// The rules go on once the caller has waited.
+    Wait(Wait),
+}
+
+/// What a rule waits for.
+#[derive(Debug)]
+pub enum Wait {
+    Pause(Duration),
+    /// `wait-for-body`
+    Body {
+        /// Milliseconds; 0 is until a timeout of the connection.
+        time: u32,
+        /// 0 is the whole body.
+        at_least: u32,
+        no_fail: bool,
+    },
+    /// An interim response to send to the client.
+    Interim(Box<Message>),
+}
+
+/// Which rules are run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Request,
+    Response,
+    AfterResponse,
+}
+
+impl Phase {
+    pub fn direction(self) -> Direction {
+        match self {
+            Phase::Request => Direction::Request,
+            Phase::Response | Phase::AfterResponse => Direction::Response,
+        }
+    }
+
+    fn options(self) -> u32 {
+        match self.direction() {
+            Direction::Request => opt::DIR_REQ | opt::FINAL,
+            Direction::Response => opt::DIR_RES | opt::FINAL,
+        }
+    }
+}
+
+/// Where in the rules of one proxy the next run begins.
+#[derive(Debug, Default)]
+pub struct Position {
+    set: usize,
+    rule: usize,
+    /// `strict-mode off`, which lasts to the end of its set.
+    lax: bool,
+    /// The `103` response that `early-hint` rules are filling.
+    hint: Option<Box<Message>>,
 }
 
 /// What rules work on: the stream, which also answers their expressions.
 pub trait Target: LogContext {
     fn message_mut(&mut self, direction: Direction) -> &mut Message;
-    /// `tune.bufsize`, the room a formatted value may take.
-    fn format_size(&self) -> usize;
+    fn shared(&self) -> &Arc<Shared>;
+    /// Whether control characters are refused in header values
+    /// (`reject-ctl-in-header-trailer`).
+    fn rejects_ctl(&self) -> bool;
 }
 
-/// Runs `rules` in order. Every rule's condition sees what earlier ones did.
+/// Why a rule could not be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Error {
+    /// Counted as a failed rewrite; fatal in strict mode only.
+    Rewrite,
+    Invalid,
+    Internal,
+}
+
+/// Runs the rules of one proxy, `sets` being those of its `defaults` section and
+/// its own. Every rule's condition sees what earlier ones did. `proxy` is the
+/// name of the proxy.
 pub fn run<'a>(
-    rules: &'a [HttpRule],
-    direction: Direction,
+    sets: &[&'a [HttpRule]],
+    proxy: &[u8],
+    phase: Phase,
     target: &mut dyn Target,
+    at: &mut Position,
 ) -> Verdict<'a> {
-    let dir = match direction {
-        Direction::Request => opt::DIR_REQ,
-        Direction::Response => opt::DIR_RES,
-    };
-    for rule in rules {
-        if let Some(condition) = &rule.condition
-            && condition.holds(dir | opt::FINAL, as_context(target)) != Some(true)
-        {
-            continue;
+    while let Some(rules) = sets.get(at.set).copied() {
+        while let Some(rule) = rules.get(at.rule) {
+            at.rule += 1;
+            if let Some(condition) = &rule.condition
+                && condition.holds(phase.options(), as_context(target)) != Some(true)
+            {
+                continue;
+            }
+            let next = rules.get(at.rule);
+            match apply(&rule.action, proxy, phase, target, at, next) {
+                Ok(Some(verdict)) => return verdict,
+                Ok(None) => {}
+                Err(Error::Rewrite) if at.lax => {}
+                Err(Error::Rewrite) => return Verdict::RewriteFailed,
+                Err(Error::Invalid) => return Verdict::Invalid,
+                Err(Error::Internal) => return Verdict::Failed,
+            }
         }
-        let size = target.format_size();
-        match &rule.action {
-            Action::Allow => return Verdict::Stop,
-            Action::Deny(reply) => return Verdict::Deny(reply),
-            Action::Return(reply) => return Verdict::Return(reply),
-            Action::SetHeader { name, value } | Action::AddHeader { name, value } => {
-                let value = value.render(as_log(target), size);
-                let message = target.message_mut(direction);
-                if matches!(rule.action, Action::SetHeader { .. }) {
-                    remove_headers(message, HeaderMatch::Exact(name));
-                }
-                if message.add_header(name, &value, true).is_err() {
-                    return Verdict::Failed;
-                }
-            }
-            Action::DelHeader { name, matching } => {
-                let message = target.message_mut(direction);
-                match matching {
-                    NameMatch::Exact => remove_headers(message, HeaderMatch::Exact(name)),
-                    NameMatch::Prefix => remove_headers(message, HeaderMatch::Prefix(name)),
-                    NameMatch::Suffix => remove_headers(message, HeaderMatch::Suffix(name)),
-                    NameMatch::Substring => remove_headers(message, HeaderMatch::Substring(name)),
-                    NameMatch::Regex(regex) => {
-                        let matches = |name: &[u8]| regex.is_match(name);
-                        remove_headers(message, HeaderMatch::Matching(&matches));
-                    }
-                }
-            }
-            Action::SetMethod(value) => {
-                let value = value.render(as_log(target), size);
-                if target
-                    .message_mut(direction)
-                    .replace_request_method(&value)
-                    .is_err()
-                {
-                    return Verdict::Failed;
-                }
-            }
-            Action::SetVar {
-                var,
-                conditions,
-                value,
-            } => {
-                let data = match value {
-                    VarValue::Format(format) => {
-                        Some(Data::Str(format.render(as_log(target), size)))
-                    }
-                    VarValue::Expression(expr) => {
-                        let mut sample = Sample::new(dir | opt::FINAL);
-                        expr.process(&mut sample, as_context(target))
-                            .then_some(sample.data)
-                    }
-                };
-                if let Some(data) = data {
-                    as_context(target).with_vars(&mut |scopes, limits| {
-                        scopes.set(var, Some(&data), *conditions, limits);
-                    });
-                }
-            }
-            Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
-                scopes.unset(var, limits);
-            }),
-            // The configuration refuses to start with any other action
-            // (`is_served`); one that slips through fails the request.
-            _ => return Verdict::Failed,
-        }
+        *at = Position {
+            set: at.set + 1,
+            ..Position::default()
+        };
     }
     Verdict::Continue
+}
+
+/// Applies one rule whose condition holds; `next` is the one written after it.
+fn apply<'a>(
+    action: &'a Action,
+    proxy: &[u8],
+    phase: Phase,
+    target: &mut dyn Target,
+    at: &mut Position,
+    next: Option<&HttpRule>,
+) -> Result<Option<Verdict<'a>>, Error> {
+    let direction = phase.direction();
+    let size = target.shared().global.tune.bufsize as usize;
+    match action {
+        Action::Allow => return Ok(Some(Verdict::Stop)),
+        Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),
+        Action::Tarpit(reply) => return Ok(Some(Verdict::Tarpit(reply))),
+        Action::Return(reply) => return Ok(Some(Verdict::Return(reply))),
+        Action::Reject => return Ok(Some(Verdict::Reject)),
+        Action::SilentDrop { rst_ttl } => return Ok(Some(Verdict::SilentDrop(*rst_ttl))),
+        Action::Redirect(rule) => {
+            let response = redirect(rule, target).map_err(|()| Error::Internal)?;
+            return Ok(response.map(|m| Verdict::Respond(Box::new(m))));
+        }
+        Action::Auth { realm } => {
+            let response = challenge(realm.as_deref().unwrap_or(proxy), target)?;
+            return Ok(Some(Verdict::Respond(Box::new(response))));
+        }
+        Action::SetHeader { name, value } | Action::AddHeader { name, value } => {
+            let value = value.render(as_log(target), size);
+            let message = target.message_mut(direction);
+            if matches!(action, Action::SetHeader { .. }) {
+                remove_headers(message, HeaderMatch::Exact(name));
+            }
+            message
+                .add_header(name, &value, true)
+                .map_err(|_| Error::Rewrite)?;
+        }
+        Action::DelHeader { name, matching } => {
+            let message = target.message_mut(direction);
+            match matching {
+                NameMatch::Exact => remove_headers(message, HeaderMatch::Exact(name)),
+                NameMatch::Prefix => remove_headers(message, HeaderMatch::Prefix(name)),
+                NameMatch::Suffix => remove_headers(message, HeaderMatch::Suffix(name)),
+                NameMatch::Substring => remove_headers(message, HeaderMatch::Substring(name)),
+                NameMatch::Regex(regex) => {
+                    let matches = |name: &[u8]| regex.is_match(name);
+                    remove_headers(message, HeaderMatch::Matching(&matches));
+                }
+            }
+        }
+        Action::ReplaceHeader {
+            name,
+            regex,
+            value,
+            each_value,
+        } => {
+            let replacement = value.render(as_log(target), size);
+            rewrite::check_backrefs(value, &replacement)?;
+            let rejects = target.rejects_ctl();
+            let message = target.message_mut(direction);
+            rewrite::headers(
+                message,
+                name,
+                regex,
+                &replacement,
+                !each_value,
+                size,
+                rejects,
+            )?;
+        }
+        Action::ReplaceLine { part, regex, value } => {
+            // The format comes first: a converter in it may use the captures.
+            let replacement = value.render(as_log(target), size);
+            rewrite::check_backrefs(value, &replacement)?;
+            let rejects = target.rejects_ctl();
+            let message = target.message_mut(Direction::Request);
+            rewrite::line(message, *part, regex, &replacement, size, rejects)?;
+        }
+        Action::SetLine { part, value } => {
+            let mut new = Vec::new();
+            if *part == LinePart::Query {
+                new.push(b'?');
+            }
+            let room = size - new.len();
+            new.extend(value.render(as_log(target), room));
+            rewrite::set_part(target.message_mut(Direction::Request), *part, &new)?;
+        }
+        Action::SetMethod(value) => {
+            let value = value.render(as_log(target), size);
+            target
+                .message_mut(direction)
+                .replace_request_method(&value)
+                .map_err(|_| Error::Rewrite)?;
+        }
+        Action::SetStatus { status, reason } => {
+            let reason = match reason {
+                Some(reason) => reason.as_slice(),
+                None => hap_http::status::reason(*status).as_bytes(),
+            };
+            target
+                .message_mut(Direction::Response)
+                .replace_response_status(status.to_string().as_bytes(), Some(reason))
+                .map_err(|_| Error::Rewrite)?;
+        }
+        Action::NormalizeUri(normalizer) => {
+            normalize::apply(target.message_mut(Direction::Request), *normalizer, size)?;
+        }
+        Action::StrictMode(on) => at.lax = !on,
+        Action::SetHeadersBin {
+            headers,
+            prefix,
+            replace,
+        } => {
+            if let Some(data) = binary(headers, phase, target) {
+                let message = target.message_mut(direction);
+                rewrite::add_binary(message, &data, prefix.as_deref(), *replace)?;
+            }
+        }
+        Action::DelHeadersBin { names, matching } => {
+            if let Some(data) = binary(names, phase, target) {
+                rewrite::remove_binary(target.message_mut(direction), &data, matching)?;
+            }
+        }
+        Action::EarlyHint { name, value } => {
+            return early_hint(name, value, target, at, next, size);
+        }
+        Action::Pause(delay) => {
+            let time = match delay {
+                Delay::Millis(time) => i64::from(*time),
+                Delay::Expression(expr) => expr
+                    .fetch_as(phase.options(), SmpType::Sint, as_context(target))
+                    .map_or(0, |sample| match sample.data {
+                        Data::Sint(time) => time,
+                        _ => 0,
+                    }),
+            };
+            if time > 0 {
+                let time = Duration::from_millis(time.min(i64::from(i32::MAX)) as u64);
+                return Ok(Some(Verdict::Wait(Wait::Pause(time))));
+            }
+        }
+        Action::WaitForBody {
+            time,
+            at_least,
+            no_fail,
+            large_buffer: false,
+        } => {
+            return Ok(Some(Verdict::Wait(Wait::Body {
+                time: *time,
+                at_least: *at_least,
+                no_fail: *no_fail,
+            })));
+        }
+        Action::UpdateMap {
+            op,
+            file,
+            key,
+            value,
+        } => maps::update(*op, file, key, value.as_deref(), target),
+        Action::SetVar {
+            var,
+            conditions,
+            value,
+        } => {
+            let data = match value {
+                VarValue::Format(format) => Some(Data::Str(format.render(as_log(target), size))),
+                VarValue::Expression(expr) => {
+                    let mut sample = Sample::new(phase.options());
+                    expr.process(&mut sample, as_context(target))
+                        .then_some(sample.data)
+                }
+            };
+            if let Some(data) = data {
+                as_context(target).with_vars(&mut |scopes, limits| {
+                    scopes.set(var, Some(&data), *conditions, limits);
+                });
+            }
+        }
+        Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
+            scopes.unset(var, limits);
+        }),
+        // The configuration refuses to start with any other action
+        // (`is_served`); one that slips through fails the request.
+        _ => return Err(Error::Internal),
+    }
+    Ok(None)
+}
+
+fn binary(expr: &hap_sample::expr::Expr, phase: Phase, target: &mut dyn Target) -> Option<Vec<u8>> {
+    let sample = expr.fetch_as(phase.options(), SmpType::Bin, as_context(target))?;
+    match sample.data {
+        Data::Bin(data) | Data::Str(data) => Some(data),
+        _ => None,
+    }
+}
+
+/// `early-hint`: headers of a `103` response, which goes out once no
+/// unconditional `early-hint` follows.
+fn early_hint<'a>(
+    name: &[u8],
+    value: &hap_sample::logformat::LogFormat,
+    target: &mut dyn Target,
+    at: &mut Position,
+    next: Option<&HttpRule>,
+    size: usize,
+) -> Result<Option<Verdict<'a>>, Error> {
+    let version_11 = target
+        .message_mut(Direction::Request)
+        .request_line()
+        .is_some_and(|line| line.flags.has(LineFlags::VER_11));
+    if !version_11 {
+        return Ok(None);
+    }
+    // Collect this rule and the unconditional ones that follow it.
+    let value = value.render(as_log(target), size);
+    let mut hint = match at.hint.take() {
+        Some(hint) => hint,
+        None => interim(103, b"Early Hints", target.shared().message_capacity())?,
+    };
+    hint.add_header(name, &value, false)
+        .map_err(|_| Error::Internal)?;
+    let more = next.is_some_and(|rule| {
+        rule.condition.is_none() && matches!(rule.action, Action::EarlyHint { .. })
+    });
+    if more {
+        at.hint = Some(hint);
+        return Ok(None);
+    }
+    hint.push(Block::EndOfHeaders)
+        .map_err(|_| Error::Internal)?;
+    Ok(Some(Verdict::Wait(Wait::Interim(hint))))
+}
+
+/// The start of an interim response.
+fn interim(status: u16, reason: &[u8], capacity: usize) -> Result<Box<Message>, Error> {
+    let mut message = Box::new(Message::new(capacity));
+    let flags = LineFlags::IS_RESP | LineFlags::VER_11 | LineFlags::XFER_LEN | LineFlags::BODYLESS;
+    message
+        .push(Block::Response(StatusLine {
+            flags: LineFlags(flags),
+            status,
+            version: b"HTTP/1.1".to_vec(),
+            code: status.to_string().into_bytes(),
+            reason: reason.to_vec(),
+        }))
+        .map_err(|_| Error::Internal)?;
+    Ok(message)
+}
+
+/// The `401` of `auth` (`http_action_auth`).
+fn challenge(realm: &[u8], target: &mut dyn Target) -> Result<Message, Error> {
+    let mut message =
+        errors::default_message(401, target.shared().limits).ok_or(Error::Internal)?;
+    remove_headers(&mut message, HeaderMatch::Exact(b"www-authenticate"));
+    let value = [b"Basic realm=\"", realm, b"\""].concat();
+    message
+        .add_header(b"www-authenticate", &value, false)
+        .map_err(|_| Error::Internal)?;
+    Ok(message)
 }
 
 fn as_context(target: &mut dyn Target) -> &mut dyn hap_sample::Context {

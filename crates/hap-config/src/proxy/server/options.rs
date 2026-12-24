@@ -149,7 +149,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("pool-purge-delay", 1, pool_purge_delay),
     keyword("proto", 1, proto),
     keyword("proxy-v2-options", 1, network::proxy_v2_options).served(),
-    keyword("redir", 1, redirect),
+    keyword("redir", 1, redirect).served(),
     keyword("resolve-net", 1, network::resolve_net).served(),
     keyword("resolve-opts", 1, network::resolve_opts).served(),
     keyword("resolve-prefer", 1, network::resolve_prefer).served(),

@@ -247,6 +247,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let after = restrict.clone();
     let setup = Setup {
         global,
+        patterns: proxies.sample.patterns.files().to_vec(),
         proxies: proxies.list,
         env,
         hostname,

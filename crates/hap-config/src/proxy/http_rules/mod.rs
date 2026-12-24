@@ -582,7 +582,6 @@ fn redirect_line(line: &mut Line) -> Outcome {
     {
         warn_conflicts(line.context, condition, set.places(line.proxy.caps));
     }
-    line.context.not_served(b"redirect");
     Ok(())
 }
 
@@ -602,21 +601,40 @@ fn unknown(set: RuleSet, word: &[u8]) -> Vec<u8> {
     [head.as_bytes(), word, tail.as_bytes()].concat()
 }
 
-/// Whether the runtime does what the action says.
-fn is_served(set: RuleSet, action: &Action) -> bool {
+/// Whether the runtime does what the action says. Every rule set may use what
+/// it accepts of these.
+fn is_served(action: &Action) -> bool {
     let reply = |reply: &Reply| !matches!(reply.body, Body::ErrorFile(_) | Body::ErrorFiles(_));
-    set != RuleSet::AfterResponse
-        && match action {
-            Action::Deny(r) | Action::Return(r) => reply(r),
-            Action::Allow
-            | Action::SetHeader { .. }
-            | Action::AddHeader { .. }
-            | Action::DelHeader { .. }
-            | Action::SetMethod(_)
-            | Action::SetVar { .. }
-            | Action::UnsetVar(_) => true,
-            _ => false,
-        }
+    match action {
+        Action::Deny(r) | Action::Return(r) | Action::Tarpit(r) => reply(r),
+        Action::Allow
+        | Action::SetHeader { .. }
+        | Action::AddHeader { .. }
+        | Action::DelHeader { .. }
+        | Action::SetMethod(_)
+        | Action::SetVar { .. }
+        | Action::UnsetVar(_)
+        | Action::ReplaceHeader { .. }
+        | Action::ReplaceLine { .. }
+        | Action::SetLine { .. }
+        | Action::SetStatus { .. }
+        | Action::Redirect(_)
+        | Action::Auth { .. }
+        | Action::Reject
+        | Action::SilentDrop { .. }
+        | Action::NormalizeUri(_)
+        | Action::StrictMode(_)
+        | Action::SetHeadersBin { .. }
+        | Action::DelHeadersBin { .. }
+        | Action::EarlyHint { .. }
+        | Action::Pause(_)
+        | Action::UpdateMap { .. }
+        | Action::WaitForBody {
+            large_buffer: false,
+            ..
+        } => true,
+        _ => false,
+    }
 }
 
 /// `parse_http_req_cond()` and its siblings.
@@ -737,7 +755,7 @@ fn parse(
         );
         return Err(Failure::Reported);
     }
-    if !is_served(set, &action_parsed) {
+    if !is_served(&action_parsed) {
         context.not_served([keyword, " ", name].concat().as_bytes());
     }
     Ok(HttpRule {

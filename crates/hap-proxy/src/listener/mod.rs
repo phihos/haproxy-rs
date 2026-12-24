@@ -231,6 +231,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                         .or(destination),
                     accepted: (0, 0),
                     vars: Vars::default(),
+                    idle_server: None,
                 };
                 let shared = shared.clone();
                 spawn_local(async move {

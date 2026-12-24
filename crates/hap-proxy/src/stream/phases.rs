@@ -1,27 +1,61 @@
-//! The request analysers, in order, then the server connection.
+//! The analysers in order: the request up to the server connection, and what
+//! the response rules say.
 //! C: http_ana.c: http_wait_for_request, http_process_req_common,
-//! stream.c: process_switching_rules
+//! http_process_tarpit, http_wait_for_msg_body, http_process_res_common,
+//! http_eval_after_res_rules; stream.c: process_switching_rules
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use hap_config::proxy::http_rules::Reply;
+use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
+use hap_config::proxy::server::Server;
 use hap_config::proxy::{Caps, Mode, Proxy, Target};
-use hap_http::message::{LineFlags, NameMatch};
+use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
-use hap_sample::Direction;
 use hap_sample::{Context, opt};
+use tokio::time::{Instant, sleep, sleep_until};
 
-use super::client::Client;
+use super::client::{Client, Request, RequestError, Response};
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
-use crate::http_rules::{self, Verdict};
+use crate::http_rules::{self, Phase, Position, Verdict, Wait};
+use crate::runtime::Shared;
+use crate::server::millis;
 
-/// How request processing ends before there is a server.
-enum Intercept<'a> {
+/// How processing ends other than by forwarding. The two bytes are the
+/// termination state.
+#[derive(Debug)]
+pub(super) enum Intercept<'a> {
     /// The response of a `return` or `deny` rule.
     Reply(&'a Reply, [u8; 2]),
+    /// A response a rule has made.
+    Made(Box<Message>, [u8; 2]),
     /// A default error message.
     Error(u16, [u8; 2]),
+    /// The response of a `tarpit` rule.
+    Tarpit(&'a Reply),
+    /// Nothing is sent.
+    Abort([u8; 2]),
+    /// `silent-drop`
+    Drop(u8),
+}
+
+/// What a verdict that ends the rules of `phase` means.
+fn intercept(verdict: Verdict<'_>, phase: Phase) -> Option<Intercept<'_>> {
+    let state = if phase == Phase::Request { b'R' } else { b'H' };
+    Some(match verdict {
+        Verdict::Continue | Verdict::Stop | Verdict::Wait(_) => return None,
+        Verdict::Deny(reply) => Intercept::Reply(reply, [b'P', state]),
+        Verdict::Tarpit(reply) => Intercept::Tarpit(reply),
+        Verdict::Return(reply) => Intercept::Reply(reply, [b'L', state]),
+        Verdict::Respond(message) => Intercept::Made(message, [b'L', state]),
+        Verdict::Reject => Intercept::Abort([b'P', state]),
+        Verdict::SilentDrop(ttl) => Intercept::Drop(ttl),
+        Verdict::Invalid => Intercept::Error(400, [b'P', state]),
+        Verdict::RewriteFailed => Intercept::Error(500, [b'P', state]),
+        Verdict::Failed => Intercept::Error(500, [b'I', state]),
+    })
 }
 
 pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
@@ -34,7 +68,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return answer(stream, client, intercept).await;
     }
     // wait for the body: `option http-buffer-request`
-    if let Err(intercept) = http_process(stream, frontend) {
+    if let Err(intercept) = http_process(stream, client, frontend).await {
         return answer(stream, client, intercept).await;
     }
     switching(stream, frontend);
@@ -44,29 +78,54 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         .fetch_add(1, Ordering::Relaxed);
     // filters start (BE), tcp-request content (BE): filters, tcp-rules
     if stream.backend != stream.session.frontend
-        && let Err(intercept) = http_process(stream, backend)
+        && let Err(intercept) = http_process(stream, client, backend).await
     {
         return answer(stream, client, intercept).await;
     }
-    // tarpit, `use-server`, inner processing (cookies, forwardfor), RDP
-    // cookie, stickiness, filter headers: their items
+    // `use-server`, inner processing (cookies, forwardfor), RDP cookie,
+    // stickiness, filter headers: their items
     transfer::run(stream, client).await
 }
 
-async fn answer<C: Client>(
+pub(super) async fn answer<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     intercept: Intercept<'_>,
 ) -> Outcome {
-    match intercept {
-        Intercept::Reply(reply, termination) => {
-            stream.end(&termination);
-            transfer::answer(stream, client, Local::Reply(reply)).await
+    let (local, termination) = match intercept {
+        Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
+        Intercept::Made(message, termination) => (Local::Made(message), termination),
+        Intercept::Error(status, termination) => (Local::Error(status), termination),
+        Intercept::Tarpit(reply) => {
+            stream.end(b"PT");
+            if !tarpit(stream, client).await {
+                return Outcome::Close;
+            }
+            (Local::Reply(reply), *b"PT")
         }
-        Intercept::Error(status, termination) => {
+        Intercept::Abort(termination) => {
             stream.end(&termination);
-            transfer::answer(stream, client, Local::Error(status)).await
+            return Outcome::Close;
         }
+        Intercept::Drop(ttl) => {
+            stream.end(b"PR");
+            return Outcome::Drop(ttl);
+        }
+    };
+    stream.end(&termination);
+    transfer::answer(stream, client, local).await
+}
+
+/// Holds a request for `timeout tarpit`. False if the client has left.
+async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
+    let timeouts = &stream.shared.proxies[stream.backend].timeouts;
+    let Some(delay) = millis(timeouts.tarpit).or_else(|| millis(timeouts.connect)) else {
+        return true;
+    };
+    let (mut request, _) = client.split();
+    tokio::select! {
+        () = sleep(delay) => true,
+        () = request.gone() => false,
     }
 }
 
@@ -98,29 +157,333 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     Ok(())
 }
 
-/// The `http-request` rules of `proxy`, those of its defaults first
+/// What a server with `redir` answers instead of being connected to, which only
+/// `GET` and `HEAD` allow.
+pub(super) fn server_redirect<'a>(stream: &Stream<'_>, server: &Server) -> Option<Intercept<'a>> {
+    let prefix = server.settings.redirect.as_deref()?;
+    let method = stream.request.request_line()?.method;
+    if !matches!(method, Method::Get | Method::Head) {
+        return None;
+    }
+    let size = stream.shared.global.tune.bufsize as usize;
+    let capacity = stream.shared.message_capacity();
+    let message = http_rules::server_redirect(prefix, &stream.request, size, capacity)?;
+    Some(Intercept::Made(Box::new(message), *b"LC"))
+}
+
+/// The rule sets of `proxy`: that of its `defaults` section, unless `shared`
+/// with one that has run already, and its own.
+fn sets<'a>(
+    proxy: &'a Proxy,
+    ran: Option<&Proxy>,
+    of: fn(&'a Proxy) -> &'a Vec<HttpRule>,
+) -> [&'a [HttpRule]; 2] {
+    let shared = ran.is_some_and(|other| match (&proxy.rules_from, &other.rules_from) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    });
+    let defaults = proxy.rules_from.as_deref().filter(|_| !shared);
+    [
+        defaults.map_or(&[], |d| of(d).as_slice()),
+        of(proxy).as_slice(),
+    ]
+}
+
+/// The `http-request` rules of `proxy` and its `redirect` rules
 /// (`http_process_req_common`).
-fn http_process<'a>(stream: &mut Stream<'_>, proxy: &'a Proxy) -> Result<(), Intercept<'a>> {
+async fn http_process<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    proxy: &'a Proxy,
+) -> Result<(), Intercept<'a>> {
     if proxy.mode != Mode::Http {
         return Ok(());
     }
-    let defaults = proxy.rules_from.as_deref();
-    for rules in defaults
-        .map(|d| &d.http_request)
-        .into_iter()
-        .chain([&proxy.http_request])
-    {
-        match http_rules::run(rules, Direction::Request, stream) {
-            Verdict::Continue => {}
-            Verdict::Stop => break,
-            Verdict::Deny(reply) => return Err(Intercept::Reply(reply, *b"PR")),
-            Verdict::Return(reply) => return Err(Intercept::Reply(reply, *b"LR")),
-            Verdict::Failed => return Err(Intercept::Error(500, *b"PR")),
+    let sets = sets(proxy, None, |p| &p.http_request);
+    let mut at = Position::default();
+    loop {
+        match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
+            Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
+            verdict => match intercept(verdict, Phase::Request) {
+                Some(end) => return Err(end),
+                None => break,
+            },
         }
     }
-    // `option http-restrict-req-hdr-names`, `Early-Data`, statistics and
-    // `redirect` come here.
+    // `option http-restrict-req-hdr-names`, `Early-Data` and statistics come
+    // here.
+    for rule in &proxy.redirects {
+        if let Some(condition) = &rule.condition
+            && condition.holds(opt::DIR_REQ | opt::FINAL, stream as &mut dyn Context) != Some(true)
+        {
+            continue;
+        }
+        let Action::Redirect(redirect) = &rule.action else {
+            continue;
+        };
+        match http_rules::redirect(redirect, stream) {
+            Ok(Some(message)) => return Err(Intercept::Made(Box::new(message), *b"LR")),
+            Ok(None) => {}
+            Err(()) => return Err(Intercept::Error(500, *b"IR")),
+        }
+    }
     Ok(())
+}
+
+/// Whether `wait-for-body` has seen enough of `message`.
+fn body_arrived(message: &Message, at_least: u32, max_rewrite: usize) -> bool {
+    if message.eom() {
+        return true;
+    }
+    let mut data = 0;
+    for block in message.blocks() {
+        match block {
+            Block::Trailer(_) | Block::EndOfTrailers => return true,
+            Block::Data(bytes) => data += bytes.len(),
+            _ => {}
+        }
+    }
+    // The buffer has no more room than rules need.
+    at_least != 0 && data >= at_least as usize || message.free_data() <= max_rewrite
+}
+
+fn max_rewrite(shared: &Shared) -> usize {
+    shared.global.tune.max_rewrite.max(0) as usize
+}
+
+/// Whether the message has no payload to wait for.
+fn bodyless(message: &Message, method_is_connect: bool) -> bool {
+    method_is_connect
+        || message
+            .request_line()
+            .map(|line| line.flags)
+            .or_else(|| message.status_line().map(|line| line.flags))
+            .is_some_and(|flags| flags.has(LineFlags::BODYLESS))
+}
+
+/// Waits as a request rule asks. A client that leaves ends the stream, as it
+/// does under `abortonclose`.
+async fn hold_request<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    wait: Wait,
+) -> Result<(), Intercept<'a>> {
+    let shared = stream.shared.clone();
+    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let gone = Intercept::Abort(*b"CR");
+    match wait {
+        Wait::Pause(delay) => {
+            let (mut request, _) = client.split();
+            tokio::select! {
+                () = sleep(delay) => Ok(()),
+                () = request.gone() => Err(gone),
+            }
+        }
+        Wait::Interim(mut message) => {
+            let (_, mut response) = client.split();
+            if response.takes_interim() && response.send(&mut message, 0, timeout).await.is_err() {
+                return Err(gone);
+            }
+            Ok(())
+        }
+        Wait::Body {
+            time,
+            at_least,
+            no_fail,
+        } => {
+            let connect = stream
+                .request
+                .request_line()
+                .is_some_and(|line| line.method == Method::Connect);
+            if bodyless(&stream.request, connect) {
+                return Ok(());
+            }
+            expect_continue(stream, client, timeout).await?;
+            let deadline = millis(time).map(|t| Instant::now() + t);
+            let (mut request, _) = client.split();
+            while !body_arrived(&stream.request, at_least, max_rewrite(&shared))
+                && !request.complete()
+            {
+                let expired = async {
+                    match deadline {
+                        Some(deadline) => sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                let received = tokio::select! {
+                    received = request.receive(&mut stream.request, timeout) => received,
+                    () = expired => Err(RequestError::TimedOut),
+                };
+                match received {
+                    Ok(()) => {}
+                    Err(RequestError::TimedOut) if no_fail => break,
+                    Err(RequestError::TimedOut) => return Err(Intercept::Error(408, *b"cR")),
+                    Err(RequestError::Closed) => return Err(gone),
+                    Err(RequestError::Invalid(status)) => {
+                        return Err(Intercept::Error(status, *b"PR"));
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Answers `Expect: 100-continue`, which the server then does not see
+/// (`http_handle_expect_hdr`).
+async fn expect_continue<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    timeout: Option<Duration>,
+) -> Result<(), Intercept<'a>> {
+    let applies = stream.request.request_line().is_some_and(|line| {
+        line.flags.has(LineFlags::VER_11)
+            && (line.flags.has(LineFlags::CLEN) || line.flags.has(LineFlags::CHNK))
+    });
+    if !applies {
+        return Ok(());
+    }
+    let Some(mut pos) = stream.request.find_header(b"expect", None, false) else {
+        return Ok(());
+    };
+    if !stream
+        .request
+        .header_value(&pos)
+        .eq_ignore_ascii_case(b"100-continue")
+    {
+        return Ok(());
+    }
+    let (_, mut response) = client.split();
+    let mut message =
+        continue_message(stream.shared.message_capacity()).ok_or(Intercept::Error(500, *b"IR"))?;
+    if response.send(&mut message, 0, timeout).await.is_err() {
+        return Err(Intercept::Abort(*b"CR"));
+    }
+    stream.request.remove_header_value(&mut pos);
+    Ok(())
+}
+
+fn continue_message(capacity: usize) -> Option<Message> {
+    use hap_http::message::StatusLine;
+    let mut message = Message::new(capacity);
+    let flags = LineFlags::IS_RESP | LineFlags::VER_11 | LineFlags::XFER_LEN | LineFlags::BODYLESS;
+    message
+        .push(Block::Response(StatusLine {
+            flags: LineFlags(flags),
+            status: 100,
+            version: b"HTTP/1.1".to_vec(),
+            code: b"100".to_vec(),
+            reason: b"Continue".to_vec(),
+        }))
+        .ok()?;
+    message.push(Block::EndOfHeaders).ok()?;
+    Some(message)
+}
+
+/// Where the `http-response` rules of a stream stand: the backend's, then the
+/// frontend's.
+#[derive(Default)]
+pub(super) struct ResponseRules {
+    proxy: usize,
+    at: Position,
+    /// A `wait-for-body` the caller has to see through.
+    pub waiting: Option<BodyWait>,
+    pub done: bool,
+}
+
+/// A wait for the response body.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BodyWait {
+    pub deadline: Option<Instant>,
+    pub no_fail: bool,
+    at_least: u32,
+}
+
+impl BodyWait {
+    /// Whether the rules can go on.
+    pub fn over(&self, stream: &Stream<'_>) -> bool {
+        body_arrived(&stream.response, self.at_least, max_rewrite(&stream.shared))
+    }
+}
+
+/// The two proxies whose rules see a response, each with the one before it.
+fn response_proxies<'a>(
+    shared: &'a Shared,
+    stream: &Stream<'_>,
+) -> [Option<(&'a Proxy, Option<&'a Proxy>)>; 2] {
+    let backend = &shared.proxies[stream.backend];
+    let frontend = &shared.proxies[stream.session.frontend];
+    [
+        Some((backend, None)),
+        (stream.backend != stream.session.frontend).then_some((frontend, Some(backend))),
+    ]
+}
+
+/// Runs the `http-response` rules until they are done or one has to wait.
+pub(super) async fn response_rules<'r>(
+    shared: &'r Shared,
+    stream: &mut Stream<'_>,
+    rules: &mut ResponseRules,
+) -> Result<(), Intercept<'r>> {
+    let proxies = response_proxies(shared, stream);
+    while let Some(entry) = proxies.get(rules.proxy) {
+        let Some((proxy, ran)) = *entry else {
+            break;
+        };
+        if proxy.mode == Mode::Http {
+            let sets = sets(proxy, ran, |p| &p.http_response);
+            match http_rules::run(&sets, &proxy.name, Phase::Response, stream, &mut rules.at) {
+                Verdict::Wait(Wait::Pause(delay)) => {
+                    sleep(delay).await;
+                    continue;
+                }
+                Verdict::Wait(Wait::Body {
+                    time,
+                    at_least,
+                    no_fail,
+                }) => {
+                    let request = stream.request.request_line();
+                    let connect = request.is_some_and(|line| line.method == Method::Connect);
+                    if !bodyless(&stream.response, connect) {
+                        rules.waiting = Some(BodyWait {
+                            deadline: millis(time).map(|t| Instant::now() + t),
+                            no_fail,
+                            at_least,
+                        });
+                        return Ok(());
+                    }
+                    continue;
+                }
+                // No response rule sends an interim response.
+                Verdict::Wait(Wait::Interim(_)) => continue,
+                verdict => {
+                    if let Some(end) = intercept(verdict, Phase::Response) {
+                        return Err(end);
+                    }
+                }
+            }
+        }
+        rules.proxy += 1;
+        rules.at = Position::default();
+    }
+    rules.done = true;
+    Ok(())
+}
+
+/// The `http-after-response` rules, over `stream.response`. False if they
+/// failed (`http_eval_after_res_rules`).
+pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
+    stream.enter_response_scope();
+    let shared = stream.shared.clone();
+    for (proxy, ran) in response_proxies(&shared, stream).into_iter().flatten() {
+        let sets = sets(proxy, ran, |p| &p.http_after_response);
+        let mut at = Position::default();
+        match http_rules::run(&sets, &proxy.name, Phase::AfterResponse, stream, &mut at) {
+            Verdict::Continue | Verdict::Stop => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Picks the backend: the first `use_backend` rule that applies, else
