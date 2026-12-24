@@ -98,6 +98,17 @@ cargo build && python3 -B .claude/skills/compare-with-reference/scripts/item_gro
 
 `strict.py` takes one prefix only; further ones are dropped without a word.
 
+What a `bind` or `server` option work ran into, and others will:
+
+- A message C builds with a `\n` at its end looks like any other on a proxy line. `stats socket` quotes the whole text
+  (`'stats socket' : '...'`), so give the same option there to see it: the closing quote lands on the next line.
+- This sandbox has no IPv6 `SO_REUSEPORT`: `shards` on `[::1]` or `quic6@` warns here as `noreuseport` would.
+- `strict.py`'s case directory collects files that runs of the reference left behind (`0`, `1`, `-1`, `bogus`), so
+  `crt bogus` finds a file there. Reproduce such a case in an empty directory before believing it.
+- C unions are behaviour: `thread 65 thread 2/all` is wrong because both forms share their words. Fuzz repeated options.
+- Put the lines of one spec into proxies that mostly parse, and a second spec with every bad word: one refusal hides all
+  checks after reading.
+
 ## Why strictness cases differ
 
 ```sh

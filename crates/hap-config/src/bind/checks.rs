@@ -249,6 +249,8 @@ pub(crate) fn finalize(
                 found.stop = true;
                 return found;
             }
+            // The sockets stay as they are, and get their GUIDs.
+            listeners = bind.listen.iter().map(|l| u64::from(l.count())).sum();
         }
         Ok(resolved) => {
             let threads: u32 = resolved.iter().map(|m| m.count_ones()).sum();
