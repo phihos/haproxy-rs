@@ -297,6 +297,17 @@ pub struct Certificate {
     /// The bits of `keyUsage`, the first one the lowest.
     pub key_usage: Option<u16>,
     pub ca: bool,
+    /// What a `TRUSTED CERTIFICATE` says it may be used for.
+    pub trust_settings: Option<TrustSettings>,
+}
+
+/// The uses of `X509_CERT_AUX`, as the contents of their OIDs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrustSettings {
+    /// `addtrust`; `None` when no list is there.
+    pub trusted: Option<Vec<Vec<u8>>>,
+    /// `addreject`
+    pub rejected: Vec<Vec<u8>>,
 }
 
 impl std::fmt::Debug for Certificate {
@@ -367,6 +378,7 @@ impl Certificate {
             authority_key_id: None,
             key_usage: None,
             ca: false,
+            trust_settings: None,
         };
         for (oid, value) in extensions {
             // OpenSSL only decodes an extension when it is asked for, and
@@ -379,18 +391,26 @@ impl Certificate {
     /// `d2i_X509_AUX()`: what follows the certificate, if anything, is its
     /// trust settings, `X509_CERT_AUX`.
     pub fn parse_with_trust(der: &[u8]) -> Result<Self, DerError> {
-        let certificate = Self::parse(der)?;
+        let mut certificate = Self::parse(der)?;
         let rest = &der[certificate.der.len()..];
         if !rest.is_empty() {
             let mut settings = Der::new(rest).enter(der::SEQUENCE)?;
+            let mut found = TrustSettings::default();
             for tag in [der::SEQUENCE, context(0)] {
                 if let Some(uses) = settings.optional(tag)? {
                     let mut uses = Der::new(uses.content);
+                    let mut list = Vec::new();
                     while !uses.is_empty() {
-                        uses.expect(der::OID)?;
+                        list.push(uses.expect(der::OID)?.content.to_vec());
+                    }
+                    if tag == der::SEQUENCE {
+                        found.trusted = Some(list);
+                    } else {
+                        found.rejected = list;
                     }
                 }
             }
+            certificate.trust_settings = Some(found);
             settings.optional(der::UTF8_STRING)?;
             settings.optional(der::OCTET_STRING)?;
             if let Some(others) = settings.last(context(1))? {

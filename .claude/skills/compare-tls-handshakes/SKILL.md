@@ -10,6 +10,12 @@ python3 -B .claude/skills/compare-tls-handshakes/scripts/handshakes.py          
 python3 -B .claude/skills/compare-tls-handshakes/scripts/handshakes.py sni alpn   # by name parts: sni, alpn, neg, cert, resume
 python3 -B .claude/skills/compare-tls-handshakes/scripts/handshakes.py -v cert-crl
 python3 -B .claude/skills/compare-tls-handshakes/scripts/stress.py target/debug/haproxy 500 1   # load; binary, clients, seed
+
+# Which client certificates are accepted, and with which alert the others are refused (needs `cryptography`)
+c=.claude/skills/compare-tls-handshakes/scripts/certificates.py
+python3 -I $c ../upstream/ref/haproxy target/debug/haproxy                                  # the fixed cases
+python3 -I $c ../upstream/ref/haproxy target/debug/haproxy --only-random --random 1 400     # random chains and lists
+python3 -I $c ../upstream/ref/haproxy $PWD/target/debug/haproxy --save $PWD/crates/hap-tls/src/server/testdata/certificates
 ```
 
 `pki.sh DIR` makes the certificates (CA, intermediate, expired, revoked, CRLs, a crt-list); frontends and cases are
@@ -29,6 +35,9 @@ of signature algorithms in a CertificateRequest.
 - rustls chooses a key exchange group by its own ranking and prioritises nothing like OpenSSL: `server::group()` hands it
   the one group OpenSSL would take. Suite order, ChaCha priority, sigalg order and ALPN are set per connection too.
 - Verification errors have numbers and depths that `crt-ignore-err` and `ca-ignore-err` go by; `server/chain.rs` reports
-  them in OpenSSL's order. Its unit tests use files made by `pki.sh`.
+  them in OpenSSL's order. The specification is OpenSSL's source next to the reference (`../upstream/openssl-*-src`,
+  `crypto/x509/x509_vfy.c`, `v3_purp.c`, `v3_ncons.c`, `x_crl.c`), not memory: what reads as a detail there
+  (which of two lists counts, `keyUsage` without `basicConstraints`, a critical extension on a list) decides who gets in.
+  A new branch is a case in `certificates.py`, then `--save`, which records the reference's answers for the unit test.
 - `ss` is not installed here; `/proc/<pid>/net/tcp` with the inodes of `/proc/<pid>/fd` shows what a proxy still holds.
   Idle server connections stay for a while: stress with `pool-max-conn 0` when counting descriptors.

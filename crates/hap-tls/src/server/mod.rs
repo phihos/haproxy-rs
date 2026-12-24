@@ -4,6 +4,11 @@
 //! C: ssl_sock.c: ssl_sock_prepare_ctx(), ssl_initial_ctx()
 
 pub mod chain;
+mod constraints;
+mod crl;
+mod info;
+mod name;
+mod names;
 mod resume;
 mod select;
 #[cfg(test)]
@@ -243,6 +248,43 @@ fn suite_numbers(spec: &ContextSpec) -> (Vec<u16>, Vec<u16>) {
     )
 }
 
+/// What the peer's certificate is verified against. C puts all of the three
+/// files into one store (`ssl_set_cert_crl_file()`), and has revocation
+/// checked when there is a `crl-file`.
+fn trust(
+    spec: &ContextSpec,
+    level: u8,
+    purpose: chain::Purpose,
+    algorithms: &'static [&'static dyn rustls::pki_types::SignatureVerificationAlgorithm],
+) -> Result<chain::Trust, BuildError> {
+    let files = [spec.ca_file, spec.ca_verify_file, spec.crl_file];
+    let certificates = files
+        .into_iter()
+        .flatten()
+        .flat_map(|file| &file.certificates)
+        .map(|c| info::Info::new(c.clone()).map_err(|_| BuildError::Trust))
+        .collect::<Result<Vec<_>, _>>()?;
+    let revocation_lists = spec
+        .crl_file
+        .is_some()
+        .then(|| {
+            files
+                .into_iter()
+                .flatten()
+                .flat_map(|file| &file.revocation_lists)
+                .map(|der| crl::Crl::parse(der).map_err(|_| BuildError::Trust))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    Ok(chain::Trust {
+        certificates,
+        revocation_lists,
+        algorithms,
+        level,
+        purpose,
+    })
+}
+
 fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     let provider = provider();
     let (mut tls13, mut tls12) = suite_numbers(spec);
@@ -318,25 +360,12 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     let trust = if spec.verify == Verify::None {
         None
     } else {
-        let mut certificates = Vec::new();
-        for file in [spec.ca_file, spec.ca_verify_file].into_iter().flatten() {
-            certificates.extend(file.certificates.iter().cloned());
-        }
-        let revocation_lists = spec
-            .crl_file
-            .map(|file| {
-                file.revocation_lists
-                    .iter()
-                    .map(|der| chain::Crl::parse(der).map_err(|_| BuildError::Trust))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        Some(Arc::new(chain::Trust {
-            certificates,
-            revocation_lists,
-            algorithms: provider.signature_verification_algorithms.all,
+        Some(Arc::new(trust(
+            spec,
             level,
-        }))
+            chain::Purpose::Client,
+            provider.signature_verification_algorithms.all,
+        )?))
     };
     // The names a client is told are those of `ca-file` only.
     let names = spec

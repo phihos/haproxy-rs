@@ -2,6 +2,7 @@
 //! what it found is kept for the logs and for the fetches.
 //! C: ssl_sock.c: ssl_sock_bind_verifycbk()
 
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustls::client::danger::HandshakeSignatureValid;
@@ -9,7 +10,7 @@ use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{
-    CertificateError, DigitallySignedStruct, DistinguishedName, Error, PeerMisbehaved,
+    CertificateError, DigitallySignedStruct, DistinguishedName, Error, OtherError, PeerMisbehaved,
     SignatureScheme,
 };
 
@@ -53,24 +54,50 @@ impl Verification {
 
 /// The alert OpenSSL sends for a verification error (`ssl_x509err2alert()`),
 /// as rustls names it.
-fn alert(code: u32) -> CertificateError {
+pub(super) fn alert(code: u32) -> CertificateError {
+    use chain::*;
     match code {
-        // `bad_certificate`, which rustls has for this.
-        chain::CERT_NOT_YET_VALID | chain::CRL_NOT_YET_VALID => CertificateError::BadEncoding,
-        chain::CERT_HAS_EXPIRED | chain::CRL_HAS_EXPIRED => CertificateError::Expired,
-        chain::CERT_REVOKED => CertificateError::Revoked,
-        chain::UNABLE_TO_GET_CRL => CertificateError::UnknownRevocationStatus,
-        chain::CERT_SIGNATURE_FAILURE | chain::CRL_SIGNATURE_FAILURE => {
-            CertificateError::BadSignature
-        }
-        chain::INVALID_PURPOSE => CertificateError::InvalidPurpose,
-        chain::UNHANDLED_CRITICAL_EXTENSION => CertificateError::UnhandledCriticalExtension,
-        chain::EE_KEY_TOO_SMALL | chain::CA_KEY_TOO_SMALL | chain::CA_MD_TOO_WEAK => {
-            CertificateError::BadEncoding
-        }
-        _ => CertificateError::UnknownIssuer,
+        CA_KEY_TOO_SMALL
+        | EC_KEY_EXPLICIT_PARAMS
+        | CA_MD_TOO_WEAK
+        | CERT_NOT_YET_VALID
+        | CERT_REJECTED
+        | CRL_NOT_YET_VALID
+        | EE_KEY_TOO_SMALL
+        | ERROR_IN_CERT_NOT_AFTER_FIELD
+        | ERROR_IN_CERT_NOT_BEFORE_FIELD
+        | ERROR_IN_CRL_LAST_UPDATE_FIELD
+        | ERROR_IN_CRL_NEXT_UPDATE_FIELD
+        | UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY => CertificateError::BadEncoding,
+        CERT_CHAIN_TOO_LONG
+        | DEPTH_ZERO_SELF_SIGNED_CERT
+        | INVALID_CA
+        | PATH_LENGTH_EXCEEDED
+        | SELF_SIGNED_CERT_IN_CHAIN
+        | UNABLE_TO_GET_CRL
+        | UNABLE_TO_GET_ISSUER_CERT
+        | UNABLE_TO_GET_ISSUER_CERT_LOCALLY
+        | UNABLE_TO_VERIFY_LEAF_SIGNATURE => CertificateError::UnknownIssuer,
+        CERT_HAS_EXPIRED | CRL_HAS_EXPIRED => CertificateError::Expired,
+        CERT_REVOKED => CertificateError::Revoked,
+        CERT_SIGNATURE_FAILURE | CRL_SIGNATURE_FAILURE => CertificateError::BadSignature,
+        INVALID_PURPOSE => CertificateError::InvalidPurpose,
+        // `certificate_unknown`, which is what all others get.
+        _ => CertificateError::Other(OtherError(Arc::new(Refused(code)))),
     }
 }
+
+/// The number of an error without an alert of its own.
+#[derive(Debug)]
+struct Refused(u32);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "certificate verification error {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 #[derive(Debug)]
 pub(super) struct Verifier {
@@ -138,11 +165,14 @@ impl ClientCertVerifier for Verifier {
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, Error> {
-        let leaf = Self::parse(end_entity)?;
-        let sent: Vec<Certificate> = intermediates
+        let unreadable = || Error::InvalidCertificate(CertificateError::BadEncoding);
+        let leaf = chain::info(end_entity).ok_or_else(unreadable)?;
+        // C cannot decode the message with one which is unreadable.
+        let sent = intermediates
             .iter()
-            .filter_map(|der| Certificate::parse(der).ok())
-            .collect();
+            .take(chain::MAX_SENT)
+            .map(|der| chain::info(der).ok_or_else(unreadable))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut outcome = self.verification.lock();
         outcome.presented = true;
         let mut refused = 0;
