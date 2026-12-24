@@ -1,0 +1,106 @@
+--- arithmetic events
+add:table,number	add:number,table	sub:table,number	sub:number,table	mul:table,number	mod:table,number	pow:table,number	div:table,number	idiv:table,number
+band:table,number	bor:number,table	bxor:table,number	shl:table,number	shr:number,table	unm tabletable	bnot
+add:table,table	sub:table,number	add:string,table	add:table,string	add:boolean,table
+--- argument order
+falsetrue	truefalse	100	100	3	3.5	int first	table first	table	number
+--- comparisons
+eq
+eq
+eq
+true	false	true	false	true
+lt	1	2
+lt	2	1
+true	false
+le
+le
+false	false
+--- le falls back to lt
+lt	2	1
+lt	1	2
+lt	1	2
+true	false	false
+--- order with numbers
+table	number
+number	table
+number	table
+table	number
+true	true	true	true
+table	number
+number	table
+number	table
+table	number
+false	false	false	false
+--- concat events
+(T,x)	(x,T)	a(b,T)	(T,ab)	a(T,b)	1(T,2)
+--- len index
+42	0
+--- index chain
+1	2	nil	nil
+error 2: case:5: attempt to concatenate a boolean value (local 'k')
+--- newindex
+nil	1	2
+new	y	6
+5	7
+--- call
+false	1	2
+false	3	nil
+false	table	1
+1
+2
+--- tostring name
+syntax: case:4: function arguments expected near 'and'
+--- metatable protection
+locked
+false	cannot change a protected metatable
+true	nil	nil
+--- pairs and ipairs
+1	one
+1	1
+2	4
+3	9
+1	1
+2	2
+1	10
+2	20
+3	30
+--- rawequal
+false	true	true	true
+--- eq result converted
+true	true	false
+--- metamethod names
+false	case:1: attempt to index a nil value (local 'x')
+false	case:4: in add
+false	case:1: attempt to index a nil value (local 'x')
+--- gc order
+gc	3
+gc	2
+gc	1
+after
+--- gc needs field at setmetatable
+called
+--- gc error ignored
+0
+alive
+--- gc resurrection
+obj
+nil
+--- weak values
+nil	true	string	nil	nil
+--- weak keys
+5	1
+--- ephemerons
+1
+--- weak and finalizer
+in gc	key kept	nil
+true	nil
+nil
+--- collectgarbage options
+0	0	false	0	true
+number	true
+--- close values
+table	nil
+close f
+g
+close h
+1	2	3

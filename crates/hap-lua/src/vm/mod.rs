@@ -1,0 +1,534 @@
+//! The virtual machine and the public face of a Lua state.
+
+pub(crate) mod call;
+pub(crate) mod debug;
+mod exec;
+pub(crate) mod ops;
+pub(crate) mod thread;
+
+use std::sync::Arc;
+
+use crate::compiler;
+use crate::error::{ErrorKind, LuaError};
+use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
+use crate::table::Table;
+use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
+pub use call::{Action, CallStatus, Continuation, ProtectedBy};
+pub(crate) use thread::Thread;
+
+/// A function implemented by the host. It finds its arguments with [`Lua::arg`] and says what to do next.
+pub type HostFn = Arc<dyn Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync>;
+
+/// What the instruction hook decides.
+pub enum Hook {
+    Continue,
+    /// Stop and return [`Resume::Preempted`] to the host. Ignored where the thread cannot yield.
+    Yield,
+    /// Raise this message as an error.
+    Abort(Vec<u8>),
+}
+
+type HookFn = Box<dyn FnMut(bool) -> Hook + Send>;
+type PrintFn = Box<dyn FnMut(&[u8]) + Send>;
+
+/// The outcome of [`Lua::resume`].
+#[derive(Debug, PartialEq)]
+pub enum Resume {
+    /// The function returned these values.
+    Done(Vec<Value>),
+    /// The coroutine yielded these values; resume it to go on.
+    Yielded(Vec<Value>),
+    /// The instruction hook asked to stop; resume to go on.
+    Preempted,
+    /// The coroutine died; its frames remain for [`Lua::traceback`].
+    Error(LuaError),
+}
+
+/// A value the host keeps alive, from [`Lua::create_ref`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ref(usize);
+
+macro_rules! metamethods {
+    ($($variant:ident => $name:literal),*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub(crate) enum Event { $($variant),* }
+
+        const EVENT_NAMES: &[&str] = &[$($name),*];
+    };
+}
+
+metamethods!(
+    Index => "__index", NewIndex => "__newindex", Gc => "__gc", Mode => "__mode", Len => "__len", Eq => "__eq",
+    Add => "__add", Sub => "__sub", Mul => "__mul", Mod => "__mod", Pow => "__pow", Div => "__div",
+    IDiv => "__idiv", BAnd => "__band", BOr => "__bor", BXor => "__bxor", Shl => "__shl", Shr => "__shr",
+    Unm => "__unm", BNot => "__bnot", Lt => "__lt", Le => "__le", Concat => "__concat", Call => "__call",
+    Close => "__close", ToString => "__tostring", Name => "__name", Metatable => "__metatable", Pairs => "__pairs"
+);
+
+impl Event {
+    /// The name without the underscores.
+    pub fn name(self) -> &'static str {
+        &EVENT_NAMES[self as usize][2..]
+    }
+}
+
+/// A Lua state: heap, globals and coroutines.
+pub struct Lua {
+    pub(crate) heap: Heap,
+    /// The running thread, taken out of the heap.
+    pub(crate) thread: Thread,
+    pub(crate) thread_ref: ThreadRef,
+    /// The thread `resume` was called on.
+    pub(crate) root: ThreadRef,
+    main: ThreadRef,
+    pub(crate) globals: TableRef,
+    /// The loaded libraries by name, as `package.loaded`.
+    pub(crate) loaded: TableRef,
+    pub(crate) refs: Vec<Value>,
+    free_refs: Vec<usize>,
+    pub(crate) type_metatables: [Option<TableRef>; Type::COUNT],
+    pub(crate) event_names: Vec<Value>,
+    pub(crate) memory_message: Value,
+    hook: Option<(u64, HookFn)>,
+    pub(crate) countdown: u64,
+    pub(crate) print: PrintFn,
+    /// `collectgarbage("stop")`.
+    pub(crate) gc_stopped: bool,
+    /// Finalizers being run by `collectgarbage`.
+    pub(crate) finalizing: usize,
+}
+
+impl Default for Lua {
+    fn default() -> Lua {
+        Lua::new()
+    }
+}
+
+impl Lua {
+    /// A state with the base and coroutine libraries.
+    pub fn new() -> Lua {
+        let mut lua = Lua::empty();
+        crate::stdlib::open_base(&mut lua);
+        crate::stdlib::open_coroutine(&mut lua);
+        lua
+    }
+
+    /// A state with an empty global table.
+    pub fn empty() -> Lua {
+        let mut heap = Heap {
+            threshold: 256 * 1024,
+            ..Heap::default()
+        };
+        // Without a limit set, the first allocations cannot fail.
+        let main = ThreadRef(heap.threads.insert(Thread::default()));
+        let globals = TableRef(heap.tables.insert(Table::default()));
+        let loaded = TableRef(heap.tables.insert(Table::default()));
+        let event_names = EVENT_NAMES
+            .iter()
+            .map(|n| Value::Str(heap.intern(n.as_bytes()).unwrap_or(crate::value::StrRef(0))))
+            .collect();
+        let memory_message = Value::Str(
+            heap.intern(b"not enough memory")
+                .unwrap_or(crate::value::StrRef(0)),
+        );
+        Lua {
+            heap,
+            thread: Thread {
+                main: true,
+                ..Thread::default()
+            },
+            thread_ref: main,
+            root: main,
+            main,
+            globals,
+            loaded,
+            refs: Vec::new(),
+            free_refs: Vec::new(),
+            type_metatables: [None; Type::COUNT],
+            event_names,
+            memory_message,
+            hook: None,
+            countdown: u64::MAX,
+            print: Box::new(|_| {}),
+            gc_stopped: false,
+            finalizing: 0,
+        }
+    }
+
+    /// Where `print` writes; each call gets one line with its newline.
+    pub fn set_print(&mut self, print: impl FnMut(&[u8]) + Send + 'static) {
+        self.print = Box::new(print);
+    }
+
+    /// Calls `hook` after every `count` instructions; its argument says whether the thread can yield.
+    pub fn set_hook(&mut self, count: u64, hook: impl FnMut(bool) -> Hook + Send + 'static) {
+        let count = count.max(1);
+        self.hook = Some((count, Box::new(hook)));
+        self.countdown = count;
+    }
+
+    pub fn clear_hook(&mut self) {
+        self.hook = None;
+        self.countdown = u64::MAX;
+    }
+
+    pub(crate) fn run_hook(&mut self, yieldable: bool) -> Hook {
+        match &mut self.hook {
+            Some((count, hook)) => {
+                self.countdown = *count;
+                hook(yieldable)
+            }
+            None => {
+                self.countdown = u64::MAX;
+                Hook::Continue
+            }
+        }
+    }
+
+    /// Limits the bytes in use (`tune.lua.maxmem`); 0 removes the limit.
+    pub fn set_memory_limit(&mut self, bytes: usize) {
+        self.heap.limit = bytes;
+        self.set_threshold();
+    }
+
+    /// Bytes in use, as counted for the limit.
+    pub fn memory_used(&self) -> usize {
+        self.heap.total
+    }
+
+    pub(crate) fn memory_error(&self) -> LuaError {
+        LuaError {
+            value: self.memory_message,
+            kind: ErrorKind::Memory,
+        }
+    }
+
+    pub fn globals(&self) -> TableRef {
+        self.globals
+    }
+
+    // ---- values ----
+
+    pub fn new_string(&mut self, bytes: impl AsRef<[u8]>) -> Result<Value, LuaError> {
+        self.heap
+            .intern(bytes.as_ref())
+            .map(Value::Str)
+            .map_err(|OutOfMemory| self.memory_error())
+    }
+
+    /// The bytes of a string value.
+    pub fn bytes(&self, value: Value) -> Option<&[u8]> {
+        match value {
+            Value::Str(s) => Some(self.heap.str(s)),
+            _ => None,
+        }
+    }
+
+    pub fn create_table(&mut self, array: usize, hash: usize) -> Result<TableRef, LuaError> {
+        self.heap
+            .new_table(Table::with_capacity(array, hash))
+            .map_err(|OutOfMemory| self.memory_error())
+    }
+
+    pub fn raw_get(&self, table: TableRef, key: Value) -> Value {
+        self.heap.raw_get(table, key)
+    }
+
+    pub fn raw_set(&mut self, table: TableRef, key: Value, value: Value) -> Result<(), LuaError> {
+        self.heap
+            .raw_set(table, key, value)
+            .map_err(|e| self.key_error(e))?;
+        if self.heap.limit != 0 && self.heap.total > self.heap.limit {
+            return Err(self.memory_error());
+        }
+        Ok(())
+    }
+
+    /// `#t` without metamethods.
+    pub fn raw_len(&self, table: TableRef) -> i64 {
+        self.heap.table(table).map_or(0, Table::length)
+    }
+
+    /// The entry after `key` in `pairs` order.
+    pub fn next_entry(
+        &mut self,
+        table: TableRef,
+        key: Value,
+    ) -> Result<Option<(Value, Value)>, LuaError> {
+        match self.heap.table(table).map_or(Ok(None), |t| t.next(key)) {
+            Ok(entry) => Ok(entry),
+            Err(()) => Err(self.error("invalid key to 'next'")),
+        }
+    }
+
+    pub fn get_field(&mut self, table: TableRef, name: &str) -> Result<Value, LuaError> {
+        let key = self.new_string(name)?;
+        Ok(self.raw_get(table, key))
+    }
+
+    pub fn set_field(&mut self, table: TableRef, name: &str, value: Value) -> Result<(), LuaError> {
+        let key = self.new_string(name)?;
+        self.raw_set(table, key, value)
+    }
+
+    pub fn set_global(&mut self, name: &str, value: Value) -> Result<(), LuaError> {
+        self.set_field(self.globals, name, value)
+    }
+
+    pub fn global(&mut self, name: &str) -> Result<Value, LuaError> {
+        self.get_field(self.globals, name)
+    }
+
+    pub fn metatable(&self, value: Value) -> Option<TableRef> {
+        match value {
+            Value::Table(_) | Value::UserData(_) => self.heap.metatable_of(value),
+            _ => self.type_metatables[value.type_of() as usize],
+        }
+    }
+
+    /// Sets the metatable of a table or userdata, or that of all values of another type.
+    pub fn set_metatable(&mut self, value: Value, metatable: Option<TableRef>) {
+        match value {
+            Value::Table(t) => {
+                if let Some(table) = self.heap.tables.get_mut(t.index()) {
+                    table.metatable = metatable;
+                }
+            }
+            Value::UserData(u) => {
+                if let Some(ud) = self.heap.userdata.get_mut(u.index()) {
+                    ud.metatable = metatable;
+                }
+            }
+            _ => self.type_metatables[value.type_of() as usize] = metatable,
+        }
+        // An object is finalized if `__gc` is present when the metatable is set.
+        if matches!(value, Value::Table(_) | Value::UserData(_))
+            && !self.metamethod(value, Event::Gc).is_nil()
+            && !self.heap.set_finalizable(value, true)
+        {
+            self.heap.finalizable.push(value);
+        }
+    }
+
+    pub(crate) fn metamethod(&self, value: Value, event: Event) -> Value {
+        match self.metatable(value) {
+            Some(mt) => self.heap.raw_get(mt, self.event_names[event as usize]),
+            None => Value::Nil,
+        }
+    }
+
+    /// The type name errors use: `__name` when the metatable has one.
+    pub(crate) fn type_name(&self, value: Value) -> String {
+        if matches!(value, Value::Table(_) | Value::UserData(_))
+            && let Value::Str(s) = self.metamethod(value, Event::Name)
+        {
+            return String::from_utf8_lossy(self.heap.str(s)).into_owned();
+        }
+        value.type_name().to_string()
+    }
+
+    /// Creates a userdata holding `data`; `size` is what it counts for in the memory limit.
+    pub fn create_userdata<T: std::any::Any + Send>(
+        &mut self,
+        data: T,
+        size: usize,
+    ) -> Result<Value, LuaError> {
+        self.heap
+            .new_userdata(crate::heap::UserData {
+                data: Box::new(data),
+                metatable: None,
+                user_values: Vec::new(),
+                size,
+                finalizable: false,
+            })
+            .map(Value::UserData)
+            .map_err(|OutOfMemory| self.memory_error())
+    }
+
+    pub fn userdata<T: std::any::Any>(&self, value: Value) -> Option<&T> {
+        let Value::UserData(u) = value else {
+            return None;
+        };
+        self.heap.userdata.get(u.index())?.data.downcast_ref()
+    }
+
+    pub fn userdata_mut<T: std::any::Any>(&mut self, value: Value) -> Option<&mut T> {
+        let Value::UserData(u) = value else {
+            return None;
+        };
+        self.heap.userdata.get_mut(u.index())?.data.downcast_mut()
+    }
+
+    /// The values a userdata keeps alive.
+    pub fn user_values(&mut self, value: Value) -> Option<&mut Vec<Value>> {
+        let Value::UserData(u) = value else {
+            return None;
+        };
+        self.heap
+            .userdata
+            .get_mut(u.index())
+            .map(|u| &mut u.user_values)
+    }
+
+    /// A host function with upvalues, read by [`Lua::upvalue`].
+    pub fn create_function(
+        &mut self,
+        upvalues: Vec<Value>,
+        f: impl Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync + 'static,
+    ) -> Result<Value, LuaError> {
+        self.heap
+            .new_function(Function::Host {
+                f: Arc::new(f),
+                upvalues,
+            })
+            .map(Value::Function)
+            .map_err(|OutOfMemory| self.memory_error())
+    }
+
+    /// Keeps a value alive until [`Lua::release`].
+    pub fn create_ref(&mut self, value: Value) -> Ref {
+        if let Some(i) = self.free_refs.pop() {
+            self.refs[i] = value;
+            Ref(i)
+        } else {
+            self.refs.push(value);
+            Ref(self.refs.len() - 1)
+        }
+    }
+
+    pub fn deref_ref(&self, reference: &Ref) -> Value {
+        self.refs.get(reference.0).copied().unwrap_or_default()
+    }
+
+    pub fn release(&mut self, reference: Ref) {
+        if let Some(slot) = self.refs.get_mut(reference.0) {
+            *slot = Value::Nil;
+            self.free_refs.push(reference.0);
+        }
+    }
+
+    // ---- code ----
+
+    /// Compiles a chunk into a function. `name` is as for `lua_load`: `@file`, `=label` or the source itself.
+    /// Binary chunks are not accepted.
+    pub fn load(&mut self, source: &[u8], name: &[u8]) -> Result<Value, LuaError> {
+        let globals = Value::Table(self.globals);
+        self.load_with_env(source, name, globals)
+    }
+
+    pub(crate) fn load_with_env(
+        &mut self,
+        source: &[u8],
+        name: &[u8],
+        env: Value,
+    ) -> Result<Value, LuaError> {
+        match self.try_load(source, name, env) {
+            Err(e) if e.kind == ErrorKind::Memory => {
+                self.collect_keeping(env);
+                self.try_load(source, name, env)
+            }
+            done => done,
+        }
+    }
+
+    /// A collection that also keeps a value only the caller holds.
+    fn collect_keeping(&mut self, value: Value) {
+        let anchor = self.create_ref(value);
+        self.collect_garbage();
+        self.release(anchor);
+    }
+
+    fn try_load(&mut self, source: &[u8], name: &[u8], env: Value) -> Result<Value, LuaError> {
+        let proto = match compiler::compile(&mut self.heap, source, name, self.thread.c_depth + 1) {
+            Ok(proto) => proto,
+            Err(e) if e.memory => return Err(self.memory_error()),
+            Err(e) => {
+                return Err(LuaError {
+                    value: self.new_string(e.message)?,
+                    kind: ErrorKind::Syntax,
+                });
+            }
+        };
+        let proto = Arc::new(proto);
+        let upvalues = (0..proto.upvalues.len())
+            .map(|i| {
+                let value = if i == 0 { env } else { Value::Nil };
+                self.heap.new_upvalue(Upvalue::Closed(value))
+            })
+            .collect::<Result<Box<[_]>, _>>()
+            .map_err(|OutOfMemory| self.memory_error())?;
+        self.heap
+            .new_function(Function::Lua { proto, upvalues })
+            .map(Value::Function)
+            .map_err(|OutOfMemory| self.memory_error())
+    }
+
+    // ---- threads ----
+
+    /// A coroutine that will run `function`.
+    pub fn create_thread(&mut self, function: Value) -> Result<ThreadRef, LuaError> {
+        let mut thread = Thread::default();
+        thread.stack.push(function);
+        thread.top = 1;
+        if self.heap.charge(thread.size_bytes()).is_err() {
+            self.collect_keeping(function);
+            self.heap
+                .charge(thread.size_bytes())
+                .map_err(|OutOfMemory| self.memory_error())?;
+        }
+        Ok(ThreadRef(self.heap.threads.insert(thread)))
+    }
+
+    /// The running coroutine.
+    pub fn current_thread(&self) -> ThreadRef {
+        self.thread_ref
+    }
+
+    /// Starts or continues a coroutine. The thread is kept alive by the host: hold it with [`Lua::create_ref`]
+    /// while it is suspended. Returned values are valid until the next call into the state.
+    pub fn resume(&mut self, thread: ThreadRef, args: &[Value]) -> Resume {
+        debug_assert_eq!(self.thread_ref, self.main, "resume is not reentrant");
+        self.run_thread(thread, args)
+    }
+
+    /// Calls a function to completion; it cannot yield.
+    pub fn call(&mut self, function: Value, args: &[Value]) -> Result<Vec<Value>, LuaError> {
+        let thread = self.create_thread(function)?;
+        if let Some(t) = self.heap.threads.get_mut(thread.index()) {
+            t.main = true;
+        }
+        let anchor = self.create_ref(Value::Thread(thread));
+        let mut outcome = self.run_thread(thread, args);
+        while outcome == Resume::Preempted {
+            outcome = self.run_thread(thread, &[]);
+        }
+        self.release(anchor);
+        match outcome {
+            Resume::Done(values) | Resume::Yielded(values) => Ok(values),
+            Resume::Error(e) => Err(e),
+            Resume::Preempted => Ok(Vec::new()),
+        }
+    }
+
+    /// Runs the pending finalizers of all objects, as closing a state does.
+    pub fn close(mut self) {
+        let pending: Vec<Value> = self.heap.finalizable.drain(..).rev().collect();
+        for object in pending {
+            let finalizer = self.metamethod(object, Event::Gc);
+            if finalizer.is_function() {
+                // Errors in finalizers are only warnings.
+                let _ = self.call(finalizer, &[object]);
+            }
+        }
+    }
+
+    /// Whether a finalizer is running.
+    pub(crate) fn in_finalizer(&self) -> bool {
+        self.finalizing > 0 || self.thread.finalizers > 0
+    }
+
+    /// The function of a frame, for introspection.
+    pub(crate) fn function(&self, f: FuncRef) -> Option<&Function> {
+        self.heap.functions.get(f.index())
+    }
+}

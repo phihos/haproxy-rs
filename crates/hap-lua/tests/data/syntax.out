@@ -1,0 +1,217 @@
+--- syntax 0
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 1
+syntax: case:1: unexpected symbol near '='
+--- syntax 2
+syntax: case:1: <name> expected near '1'
+--- syntax 3
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 4
+syntax: case:1: 'end' expected near <eof>
+--- syntax 5
+syntax: case:3: 'end' expected (to close 'if' at line 1) near <eof>
+--- syntax 6
+syntax: case:3: 'end' expected (to close 'while' at line 1) near 'until'
+--- syntax 7
+syntax: case:1: ',' expected near 'do'
+--- syntax 8
+syntax: case:1: unexpected symbol near 'do'
+--- syntax 9
+syntax: case:1: <name> expected near '1'
+--- syntax 10
+syntax: case:1: '=' or 'in' expected near 'x'
+--- syntax 11
+syntax: case:1: <name> expected near <eof>
+--- syntax 12
+syntax: case:1: <name> or '...' expected near <eof>
+--- syntax 13
+syntax: case:1: <name> or '...' expected near '1'
+--- syntax 14
+syntax: case:1: <name> or '...' expected near ')'
+--- syntax 15
+syntax: case:1: ')' expected near ','
+--- syntax 16
+syntax: case:1: '(' expected near '.'
+--- syntax 17
+syntax: case:1: syntax error near <eof>
+--- syntax 18
+syntax: case:1: syntax error near <eof>
+--- syntax 19
+syntax: case:1: syntax error near '='
+--- syntax 20
+syntax: case:1: syntax error near '='
+--- syntax 21
+syntax: case:1: syntax error near '='
+--- syntax 22
+syntax: case:1: <eof> expected near '2'
+--- syntax 23
+syntax: case:2: <eof> expected near '='
+--- syntax 24
+--- syntax 25
+syntax: case:1: unfinished string near <eof>
+--- syntax 26
+syntax: case:1: unfinished string near ''abc'
+--- syntax 27
+syntax: case:1: invalid escape sequence near '"\q'
+--- syntax 28
+syntax: case:1: decimal escape too large near '"\300"'
+--- syntax 29
+syntax: case:1: UTF-8 value too large near '"\u{110000000'
+--- syntax 30
+syntax: case:1: hexadecimal digit expected near '"\x4G'
+--- syntax 31
+syntax: case:1: missing '{' near '"\u4'
+--- syntax 32
+syntax: case:1: missing '}' near '"\u{41"'
+--- syntax 33
+syntax: case:1: unfinished long string (starting at line 1) near <eof>
+--- syntax 34
+syntax: case:1: unfinished long string (starting at line 1) near <eof>
+--- syntax 35
+syntax: case:1: unfinished long comment (starting at line 1) near <eof>
+--- syntax 36
+syntax: case:1: invalid long string delimiter near '[='
+--- syntax 37
+syntax: case:1: malformed number near '3x'
+--- syntax 38
+syntax: case:1: malformed number near '0x'
+--- syntax 39
+syntax: case:1: malformed number near '1..2'
+--- syntax 40
+syntax: case:1: malformed number near '1e+'
+--- syntax 41
+syntax: case:1: malformed number near '3.14.15'
+--- syntax 42
+syntax: case:1: unexpected symbol near '@'
+--- syntax 43
+syntax: case:1: unexpected symbol near '$'
+--- syntax 44
+syntax: case:1: unexpected symbol near '<\1>'
+--- syntax 45
+syntax: case:1: unexpected symbol near '<\128>'
+--- syntax 46
+syntax: case:1: syntax error near <eof>
+--- syntax 47
+syntax: case:1: ')' expected near <eof>
+--- syntax 48
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 49
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 50
+syntax: case:1: '=' expected near '2'
+--- syntax 51
+syntax: case:1: ']' expected near <eof>
+--- syntax 52
+syntax: case:1: <name> expected near <eof>
+--- syntax 53
+syntax: case:1: function arguments expected near <eof>
+--- syntax 54
+syntax: case:1: <name> expected near '1'
+--- syntax 55
+syntax: case:1: <name> expected near <eof>
+--- syntax 56
+syntax: case:1: no visible label 'nowhere' for <goto> at line 1
+--- syntax 57
+syntax: case:1: break outside loop at line 1
+--- syntax 58
+syntax: case:1: break outside loop at line 1
+--- syntax 59
+syntax: case:1: label 'a' already defined on line 1
+--- syntax 60
+syntax: case:1: <goto l> at line 1 jumps into the scope of local 'x'
+--- syntax 61
+syntax: case:1: <goto l> at line 1 jumps into the scope of local 'x'
+--- syntax 62
+syntax: case:1: unknown attribute 'foo'
+--- syntax 63
+syntax: case:1: attempt to assign to const variable 'x'
+--- syntax 64
+syntax: case:1: attempt to assign to const variable 'x'
+--- syntax 65
+syntax: case:1: multiple to-be-closed variables in local list
+--- syntax 66
+syntax: case:1: attempt to assign to const variable 't'
+--- syntax 67
+syntax: case:1: attempt to assign to const variable 'x'
+--- syntax 68
+syntax: case:1: '>' expected near '='
+--- syntax 69
+syntax: case:1: attempt to assign to const variable 'y'
+--- syntax 70
+syntax: case:1: cannot use '...' outside a vararg function near '...'
+--- syntax 71
+syntax: case:1: <eof> expected near 'end'
+--- syntax 72
+syntax: case:1: <eof> expected near 'end'
+--- syntax 73
+syntax: case:1: <eof> expected near 'else'
+--- syntax 74
+syntax: case:1: <eof> expected near 'until'
+--- syntax 75
+syntax: case:1: unexpected symbol near 'return'
+--- syntax 76
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 77
+syntax: case:1: syntax error near <eof>
+--- syntax 78
+syntax: case:1: syntax error near <eof>
+--- syntax 79
+syntax: case:1: unexpected symbol near 'then'
+--- syntax 80
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 81
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 82
+syntax: case:1: unexpected symbol near 'and'
+--- syntax 83
+syntax: case:1: <name> expected near 'and'
+--- syntax 84
+syntax: case:1: unexpected symbol near '+'
+--- syntax 85
+syntax: case:1: 'then' expected near 'b'
+--- syntax 86
+syntax: case:1: 'end' expected near 'else'
+--- syntax 87
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 88
+syntax: case:1: <eof> expected near 'end'
+--- syntax 89
+syntax: case:1: 'do' expected near 'print'
+--- syntax 90
+syntax: case:1: 'do' expected near 'print'
+--- syntax 91
+syntax: case:4: unexpected symbol near '='
+--- syntax 92
+syntax: case:3: unexpected symbol near '='
+--- syntax 93
+syntax: case:3: syntax error near '='
+--- syntax 94
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 95
+syntax: case:1: '}' expected near 'b'
+--- syntax 96
+syntax: case:1: ')' expected near ''b''
+--- syntax 97
+syntax: case:1: unexpected symbol near '5'
+--- syntax 98
+syntax: case:1: unexpected symbol near '"b"'
+--- syntax 99
+--- syntax 100
+syntax: case:1: unexpected symbol near '?'
+--- syntax 101
+syntax: case:1: unexpected symbol near '!'
+--- syntax 102
+syntax: case:1: syntax error near '+'
+--- syntax 103
+syntax: case:1: unexpected symbol near '!'
+--- syntax 104
+syntax: C stack overflow
+--- syntax 105
+syntax: C stack overflow
+--- syntax 106
+syntax: case:1: unexpected symbol near <eof>
+--- syntax 107
+syntax: C stack overflow
+--- syntax 108
+syntax: case:1: too many local variables (limit is 200) in main function near <eof>
+--- syntax 109

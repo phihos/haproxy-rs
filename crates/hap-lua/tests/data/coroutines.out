@@ -1,0 +1,126 @@
+--- resume yield
+true	14	6
+suspended
+true	10
+true	3
+dead
+false	cannot resume dead coroutine
+--- wrap generator
+1
+2
+3
+--- wrap dead
+1
+false	cannot resume dead coroutine
+error 2: case:4: cannot resume dead coroutine
+--- wrap error
+false	case:1: attempt to index a nil value (local 'x')
+false	cannot resume dead coroutine
+2
+false	raw
+false	42
+--- wrap error position
+false	case:5: case:2: inside
+--- resume error
+false	case:1: oops
+dead
+false	cannot resume dead coroutine
+false	1
+--- status from inside
+running
+false	cannot resume non-suspended coroutine
+normal
+false	cannot resume non-suspended coroutine
+true	false
+true	true
+dead
+true	false
+--- yield across pcall
+true	1
+true	false	case:4: after resume
+true	3
+true	back
+--- yield across metamethods
+yielded	add	nil
+yielded	index foo	nil
+yielded	lt	nil
+yielded	le	nil
+yielded	eq	nil
+yielded	eq	nil
+R1	R2	true	true	true	false
+yielded	newindex bar	nil
+yielded	len	nil
+yielded	concat	nil
+yielded	concat	nil
+yielded	call	5
+yielded	unm	nil
+1	R8	xR9	R10	R11	R12
+yielded	lt	nil
+gt
+--- yield across iterator
+1
+got	10
+10
+got	20
+20
+--- yield across close
+closing
+closed
+done
+--- yield across tail call and varargs
+1	2	3
+r	4	5
+--- yield from nested functions
+bottom
+100
+--- yield outside
+yielded 1
+--- yield across c boundary
+false	attempt to yield across a C-call boundary
+--- yield across load
+true	nil	attempt to yield across a C-call boundary
+--- yield across message handler
+true	false	error in error handling
+--- yield across gc
+false
+true	after
+--- close coroutines
+true	1
+x closed
+true
+dead
+false	cannot resume dead coroutine
+true
+true
+--- close errored
+false	case:3: dead
+closing with	case:3: dead
+false	case:3: dead
+true
+--- close with error in close
+y
+false	case:2: in close
+dead
+--- close running
+false	case:1: cannot close a running coroutine
+false	case:5: case:5: cannot close a normal coroutine
+--- wrap closes on error
+closed
+false	case:3: e
+--- many coroutines
+30300
+--- upvalues across coroutines
+1
+77	77
+77
+5
+--- resume many values
+true	1	nil	nil
+true	nil	nil
+--- resume through resume
+true	from b
+true	from a
+true	b done
+true	a done
+--- error in deeply nested coroutine
+false	case:4: case:4: case:4: case:2: bottom

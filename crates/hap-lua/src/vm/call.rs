@@ -1,0 +1,798 @@
+//! Calls, returns, errors and coroutine switches. Nothing here recurses with the depth of the Lua program.
+
+use super::thread::{
+    Frame, FrameKind, HostFrame, LuaFrame, MAX_C_DEPTH, MAX_STACK, Meta, Protect, Then, Thread,
+    ThreadState,
+};
+use super::{Event, Lua, Resume};
+use crate::error::{ErrorKind, LuaError};
+use crate::heap::{Function, Upvalue};
+use crate::value::{FuncRef, ThreadRef, Value};
+
+/// `__call` handlers that are not functions themselves, one behind the other.
+const MAX_CALL_CHAIN: usize = 10_000;
+
+/// Why a continuation runs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum CallStatus {
+    /// The call or resume finished; its `n` results are on top of the stack.
+    Ok(usize),
+    /// The protected call or resume failed; the error value is on top of the stack.
+    Error(ErrorKind),
+    /// The coroutine was resumed after yielding, with `n` values on top of the stack.
+    Resumed(usize),
+}
+
+/// What a host function does after a call, resume or yield. It must keep Lua values on the stack, not in the closure:
+/// the collector does not look there.
+pub type Continuation =
+    Box<dyn FnOnce(&mut Lua, CallStatus) -> Result<Action, LuaError> + Send + 'static>;
+
+/// How a call made by a host function treats errors.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ProtectedBy {
+    /// Errors pass through.
+    Nothing,
+    /// `pcall`: the continuation gets the error.
+    Catch,
+    /// `xpcall`: the handler, at this index of the host function's stack, transforms the error first.
+    Handler(usize),
+}
+
+/// The result of a host function.
+pub enum Action {
+    /// The top `n` values of the stack are the results.
+    Return(usize),
+    /// Call the function below the `args` values on top of the stack, then continue.
+    Call {
+        args: usize,
+        results: Option<usize>,
+        protect: ProtectedBy,
+        yieldable: bool,
+        then: Continuation,
+    },
+    /// Suspend the coroutine, passing the top `values` values to the resumer. Without a continuation the arguments of
+    /// the next resume are the results of the function.
+    Yield {
+        values: usize,
+        then: Option<Continuation>,
+    },
+    /// Resume `thread` with the `args` values on top of the stack.
+    Resume {
+        thread: ThreadRef,
+        args: usize,
+        then: Continuation,
+    },
+    /// Close the pending to-be-closed variables of a suspended or dead coroutine (`coroutine.close`).
+    Close {
+        thread: ThreadRef,
+        then: Continuation,
+    },
+}
+
+/// What the run loop does next.
+pub(crate) enum Step {
+    /// The top frame is a Lua function: execute it.
+    Run,
+    /// The top frame is a host function that returned this.
+    Act(Action),
+    Exit(Resume),
+}
+
+pub(crate) type Stepped = Result<Step, LuaError>;
+
+impl Lua {
+    /// The status of a coroutine that is not running.
+    pub(crate) fn state_of(&self, thread: ThreadRef) -> Option<&Thread> {
+        self.heap.threads.get(thread.index())
+    }
+
+    /// Makes `thread` the running one, putting the current one back into the heap.
+    pub(crate) fn switch_to(&mut self, thread: ThreadRef) {
+        let Some(slot) = self.heap.threads.get_mut(thread.index()) else {
+            return;
+        };
+        let next = std::mem::take(slot);
+        let previous = std::mem::replace(&mut self.thread, next);
+        if let Some(slot) = self.heap.threads.get_mut(self.thread_ref.index()) {
+            *slot = previous;
+        }
+        self.thread_ref = thread;
+    }
+
+    pub(super) fn run_thread(&mut self, thread: ThreadRef, args: &[Value]) -> Resume {
+        let home = self.thread_ref;
+        if thread == home {
+            return self.refuse("cannot resume non-suspended coroutine");
+        }
+        let state = self.state_of(thread).map(|t| t.state);
+        match state {
+            Some(ThreadState::Start | ThreadState::Suspended | ThreadState::Preempted) => {}
+            _ => return self.refuse("cannot resume dead coroutine"),
+        }
+        self.switch_to(thread);
+        self.root = thread;
+        self.thread.c_depth = 1 + self.c_calls();
+        let step = self.enter_thread(args.len(), |lua| {
+            for &a in args {
+                lua.push(a);
+            }
+        });
+        let outcome = self.run(step);
+        self.switch_to(home);
+        self.root = home;
+        outcome
+    }
+
+    /// How many frames of the running thread count towards the C stack.
+    fn c_calls(&self) -> usize {
+        self.thread.frames.iter().filter(|f| f.c_call).count()
+    }
+
+    fn refuse(&mut self, message: &str) -> Resume {
+        match self.new_string(message) {
+            Ok(value) => Resume::Error(LuaError::runtime(value)),
+            Err(e) => Resume::Error(e),
+        }
+    }
+
+    /// Starts or continues the running thread with `n` arguments that `push_args` puts on the stack.
+    fn enter_thread(&mut self, n: usize, push_args: impl FnOnce(&mut Lua)) -> Stepped {
+        let state = self.thread.state;
+        self.thread.state = ThreadState::Active;
+        match state {
+            ThreadState::Start => {
+                push_args(self);
+                self.call_at(
+                    self.thread.top - n - 1,
+                    Then::Results { wanted: None },
+                    false,
+                )
+            }
+            ThreadState::Preempted => Ok(Step::Run),
+            _ => {
+                // The host function that yielded is on top.
+                push_args(self);
+                let continuation = match self.thread.frames.last_mut().map(|f| &mut f.kind) {
+                    Some(FrameKind::Host(f)) => f.continuation.take(),
+                    _ => None,
+                };
+                match continuation {
+                    Some(k) => k(self, CallStatus::Resumed(n)).map(Step::Act),
+                    None => Ok(Step::Act(Action::Return(n))),
+                }
+            }
+        }
+    }
+
+    fn run(&mut self, mut step: Stepped) -> Resume {
+        loop {
+            step = match step {
+                Ok(Step::Run) => self.execute(),
+                Ok(Step::Act(action)) => self.act(action),
+                Ok(Step::Exit(outcome)) => return outcome,
+                Err(error) => self.throw(error),
+            };
+        }
+    }
+
+    fn ensure_stack(&mut self, size: usize) -> Result<(), LuaError> {
+        let len = self.thread.stack.len();
+        if size <= len {
+            return Ok(());
+        }
+        if size > MAX_STACK {
+            return Err(self.error("stack overflow"));
+        }
+        let new_len = size.max(len * 2).clamp(32, MAX_STACK);
+        self.heap
+            .charge((new_len - len) * 16)
+            .map_err(|_| self.memory_error())?;
+        self.thread.stack.resize(new_len, Value::Nil);
+        Ok(())
+    }
+
+    /// Pushes a value on the stack of the running function.
+    pub fn push(&mut self, value: Value) {
+        let top = self.thread.top;
+        if top >= self.thread.stack.len() {
+            // Host functions push a bounded number of values; the limit is checked at calls.
+            self.thread.stack.resize((top * 2).max(32), Value::Nil);
+        }
+        self.thread.stack[top] = value;
+        self.thread.top = top + 1;
+    }
+
+    /// The C stack check made when C calls into Lua.
+    fn check_c_depth(&mut self) -> Result<(), LuaError> {
+        if self.thread.c_depth + 1 == MAX_C_DEPTH {
+            return Err(self.error("C stack overflow"));
+        }
+        if self.thread.c_depth + 1 >= MAX_C_DEPTH / 10 * 11 {
+            let value = self.new_string("error in error handling")?;
+            return Err(LuaError {
+                value,
+                kind: ErrorKind::Handler,
+            });
+        }
+        Ok(())
+    }
+
+    /// Calls the function in slot `func`; its arguments reach up to the top. Results go to `func` unless `then` says
+    /// otherwise.
+    pub(crate) fn call_at(&mut self, func: usize, then: Then, c_call: bool) -> Stepped {
+        self.call_frame(func, func, then, c_call, false, false)
+    }
+
+    pub(crate) fn call_frame(
+        &mut self,
+        func: usize,
+        ret: usize,
+        then: Then,
+        c_call: bool,
+        no_yield: bool,
+        tail: bool,
+    ) -> Stepped {
+        let mut callee = self.thread.stack[func];
+        let mut chain = 0;
+        let function = loop {
+            if let Value::Function(f) = callee {
+                break f;
+            }
+            // `__call` gets the object as its first argument.
+            let handler = self.metamethod(callee, Event::Call);
+            if handler.is_nil() {
+                return Err(self.call_error(callee));
+            }
+            chain += 1;
+            if chain > MAX_CALL_CHAIN {
+                return Err(self.error("stack overflow"));
+            }
+            self.ensure_stack(self.thread.top + 1)?;
+            let top = self.thread.top;
+            self.thread.stack.copy_within(func..top, func + 1);
+            self.thread.stack[func] = handler;
+            self.thread.top += 1;
+            callee = handler;
+        };
+        if c_call {
+            self.check_c_depth()?;
+        }
+        match self.function(function) {
+            Some(Function::Lua { proto, .. }) => {
+                let proto = proto.clone();
+                let nargs = self.thread.top - func - 1;
+                let params = proto.params as usize;
+                let size = proto.max_stack as usize;
+                let mut base = func + 1;
+                let mut varargs = 0;
+                self.ensure_stack(self.thread.top + size + params + 2)?;
+                if proto.vararg && nargs > params {
+                    // The function and its parameters move above the extra arguments.
+                    varargs = nargs - params;
+                    let moved = self.thread.top;
+                    self.thread
+                        .stack
+                        .copy_within(func..func + 1 + params, moved);
+                    self.thread.stack[func + 1..func + 1 + params].fill(Value::Nil);
+                    // Order: extras, function, parameters.
+                    self.thread.stack[func..moved + 1 + params].rotate_left(1 + params);
+                    base = func + varargs + 1;
+                    self.thread.stack[base - 1] = Value::Function(function);
+                }
+                let filled = base + nargs.min(params);
+                let top = base + size;
+                self.thread.stack[filled..top].fill(Value::Nil);
+                self.thread.top = top;
+                self.thread.push_frame(Frame {
+                    kind: FrameKind::Lua(LuaFrame {
+                        proto,
+                        closure: function,
+                        pc: 0,
+                        base,
+                        top,
+                        varargs,
+                    }),
+                    ret,
+                    then,
+                    tail,
+                    c_call,
+                    no_yield,
+                });
+                Ok(Step::Run)
+            }
+            Some(Function::Host { f, .. }) => {
+                let f = f.clone();
+                self.ensure_stack(self.thread.top + 20)?;
+                self.thread.push_frame(Frame {
+                    kind: FrameKind::Host(HostFrame {
+                        function,
+                        base: func + 1,
+                        continuation: None,
+                        protect: None,
+                    }),
+                    ret,
+                    then,
+                    tail,
+                    c_call,
+                    no_yield,
+                });
+                f(self).map(Step::Act)
+            }
+            None => Err(self.error("attempt to call a collected function")),
+        }
+    }
+
+    /// Makes sure slots below `size` exist.
+    pub(crate) fn reserve_stack(&mut self, size: usize) -> Result<(), LuaError> {
+        self.ensure_stack(size)
+    }
+
+    /// `return f(...)`: a Lua function takes over the frame of its caller.
+    pub(crate) fn tail_call(&mut self, func: usize) -> Stepped {
+        let is_lua = matches!(
+            self.thread.stack[func],
+            Value::Function(f) if matches!(self.function(f), Some(Function::Lua { .. }))
+        );
+        if !is_lua {
+            // The `Return` that follows passes the results on.
+            return self.call_at(func, Then::Results { wanted: None }, false);
+        }
+        let base = match self.thread.frames.last().map(|f| &f.kind) {
+            Some(FrameKind::Lua(f)) => f.base,
+            _ => 0,
+        };
+        self.close_upvalues(base);
+        let Some(frame) = self.thread.pop_frame() else {
+            return Ok(Step::Run);
+        };
+        let n = self.thread.top - func;
+        self.thread.stack.copy_within(func..func + n, frame.ret);
+        self.thread.top = frame.ret + n;
+        self.call_frame(
+            frame.ret,
+            frame.ret,
+            frame.then,
+            frame.c_call,
+            frame.no_yield,
+            true,
+        )
+    }
+
+    fn top_host_frame(&mut self) -> Option<&mut HostFrame> {
+        match self.thread.frames.last_mut().map(|f| &mut f.kind) {
+            Some(FrameKind::Host(f)) => Some(f),
+            _ => None,
+        }
+    }
+
+    fn act(&mut self, action: Action) -> Stepped {
+        match action {
+            Action::Return(n) => self.finish(n),
+            Action::Call {
+                args,
+                results,
+                protect,
+                yieldable,
+                then,
+            } => {
+                let func = self.thread.top.saturating_sub(args + 1);
+                if let Some(frame) = self.top_host_frame() {
+                    frame.continuation = Some(then);
+                    let base = frame.base;
+                    frame.protect = match protect {
+                        ProtectedBy::Nothing => None,
+                        ProtectedBy::Catch => Some(Protect {
+                            handler: None,
+                            level: func,
+                            unwinding: None,
+                        }),
+                        ProtectedBy::Handler(i) => Some(Protect {
+                            handler: Some(base + i),
+                            level: func,
+                            unwinding: None,
+                        }),
+                    };
+                }
+                self.call_frame(
+                    func,
+                    func,
+                    Then::Results { wanted: results },
+                    true,
+                    !yieldable,
+                    false,
+                )
+            }
+            Action::Yield { values, then } => self.do_yield(values, then),
+            Action::Resume { thread, args, then } => self.do_resume(thread, args, then),
+            Action::Close { thread, then } => self.do_close(thread, then),
+        }
+    }
+
+    fn do_yield(&mut self, values: usize, then: Option<super::Continuation>) -> Stepped {
+        if !self.thread.yieldable() {
+            let message = if self.thread.main && self.thread.resumer.is_none() {
+                "attempt to yield from outside a coroutine"
+            } else {
+                "attempt to yield across a C-call boundary"
+            };
+            return Err(self.error(message));
+        }
+        if let Some(frame) = self.top_host_frame() {
+            frame.continuation = then;
+        }
+        let from = self.thread.top.saturating_sub(values);
+        let yielded = self.thread.stack[from..self.thread.top].to_vec();
+        self.thread.top = from;
+        self.thread.state = ThreadState::Suspended;
+        if self.thread_ref == self.root {
+            return Ok(Step::Exit(Resume::Yielded(yielded)));
+        }
+        self.back_to_resumer(&yielded, None)
+    }
+
+    /// Switches to the coroutine that resumed the running one and continues its resume.
+    fn back_to_resumer(&mut self, values: &[Value], error: Option<ErrorKind>) -> Stepped {
+        let Some(resumer) = self.thread.resumer.take() else {
+            return Ok(Step::Exit(Resume::Done(values.to_vec())));
+        };
+        self.switch_to(resumer);
+        self.thread.state = ThreadState::Active;
+        self.ensure_stack(self.thread.top + values.len() + 4)?;
+        for &v in values {
+            self.push(v);
+        }
+        let status = error.map_or(CallStatus::Ok(values.len()), CallStatus::Error);
+        let continuation = self.top_host_frame().and_then(|f| f.continuation.take());
+        match continuation {
+            Some(k) => k(self, status).map(Step::Act),
+            None => Ok(Step::Act(Action::Return(values.len()))),
+        }
+    }
+
+    fn do_resume(&mut self, thread: ThreadRef, args: usize, then: super::Continuation) -> Stepped {
+        let from = self.thread.top.saturating_sub(args);
+        let refusal = if thread == self.thread_ref {
+            Some("cannot resume non-suspended coroutine")
+        } else {
+            match self.state_of(thread).map(|t| t.state) {
+                Some(ThreadState::Start | ThreadState::Suspended | ThreadState::Preempted) => None,
+                Some(ThreadState::Active) => Some("cannot resume non-suspended coroutine"),
+                _ => Some("cannot resume dead coroutine"),
+            }
+        };
+        let depth = self.thread.c_depth + 1;
+        let refusal = refusal.or_else(|| (depth >= MAX_C_DEPTH).then_some("C stack overflow"));
+        if let Some(message) = refusal {
+            self.thread.top = from;
+            let message = self.new_string(message)?;
+            self.push(message);
+            return then(self, CallStatus::Error(ErrorKind::Runtime)).map(Step::Act);
+        }
+        let values = self.thread.stack[from..self.thread.top].to_vec();
+        self.thread.top = from;
+        if let Some(frame) = self.top_host_frame() {
+            frame.continuation = Some(then);
+        }
+        let resumer = self.thread_ref;
+        self.switch_to(thread);
+        self.thread.resumer = Some(resumer);
+        self.thread.c_depth = depth + self.c_calls();
+        self.ensure_stack(self.thread.top + values.len() + 4)?;
+        self.enter_thread(values.len(), |lua| {
+            for &v in &values {
+                lua.push(v);
+            }
+        })
+    }
+
+    fn do_close(&mut self, thread: ThreadRef, then: super::Continuation) -> Stepped {
+        if let Some(frame) = self.top_host_frame() {
+            frame.continuation = Some(then);
+        }
+        let resumer = self.thread_ref;
+        let depth = self.thread.c_depth + 1;
+        self.switch_to(thread);
+        self.thread.resumer = Some(resumer);
+        let error = match self.thread.state {
+            ThreadState::Error(value, kind) => Some(LuaError { value, kind }),
+            _ => None,
+        };
+        while self.thread.pop_frame().is_some() {}
+        self.thread.c_depth = depth;
+        self.thread.state = ThreadState::Active;
+        // A frame of no function that collects what `__close` raises.
+        self.thread.push_frame(Frame {
+            kind: FrameKind::Host(HostFrame {
+                function: FuncRef(u32::MAX),
+                base: 0,
+                continuation: None,
+                protect: Some(Protect {
+                    handler: None,
+                    level: 0,
+                    unwinding: None,
+                }),
+            }),
+            ret: 0,
+            then: Then::Results { wanted: None },
+            tail: false,
+            c_call: false,
+            no_yield: true,
+        });
+        self.close_level(0, 0, error)
+    }
+
+    /// Closes what is above `level` for the protected frame `catcher`, then hands it the error.
+    fn close_level(&mut self, catcher: usize, level: usize, error: Option<LuaError>) -> Stepped {
+        while self.thread.frames.len() > catcher + 1 {
+            self.thread.pop_frame();
+        }
+        self.close_upvalues(level);
+        let value = error.map_or(Value::Nil, |e| e.value);
+        if let Some(&slot) = self.thread.to_close.last()
+            && slot >= level
+        {
+            self.thread.to_close.pop();
+            let protect = self.top_host_frame().and_then(|f| f.protect.as_mut());
+            if let Some(p) = protect {
+                p.unwinding = error;
+            }
+            // The call goes above everything still to be closed.
+            let top = slot + 1;
+            self.thread.top = top;
+            let object = self.thread.stack[slot];
+            let handler = self.metamethod(object, Event::Close);
+            self.ensure_stack(top + 8)?;
+            self.push(handler);
+            self.push(object);
+            self.push(value);
+            return self.call_frame(top, top, Then::Unwind { catcher }, true, false, false);
+        }
+        let closing = self
+            .thread
+            .frames
+            .get(catcher)
+            .is_some_and(|f| matches!(&f.kind, FrameKind::Host(h) if h.function.0 == u32::MAX));
+        if closing {
+            // `coroutine.close` is done: the coroutine is dead.
+            self.thread.pop_frame();
+            self.thread.top = 0;
+            self.thread.state = ThreadState::Dead;
+            return match error {
+                Some(e) => self.back_to_resumer(&[e.value], Some(e.kind)),
+                None => self.back_to_resumer(&[], None),
+            };
+        }
+        self.thread.top = level;
+        self.ensure_stack(level + 8)?;
+        self.push(value);
+        let kind = error.map_or(ErrorKind::Runtime, |e| e.kind);
+        let continuation = self.top_host_frame().and_then(|f| {
+            f.protect = None;
+            f.continuation.take()
+        });
+        match continuation {
+            Some(k) => k(self, CallStatus::Error(kind)).map(Step::Act),
+            None => Ok(Step::Act(Action::Return(1))),
+        }
+    }
+
+    /// Finds who catches an error and gets there.
+    pub(crate) fn throw(&mut self, mut error: LuaError) -> Stepped {
+        let catcher = self.thread.frames.iter().rposition(|f| {
+            matches!(&f.kind, FrameKind::Host(h) if h.protect.is_some())
+                || matches!(f.then, Then::Finalizer { .. })
+        });
+        let Some(catcher) = catcher else {
+            return self.die(error);
+        };
+        if let then @ Then::Finalizer { .. } = self.thread.frames[catcher].then {
+            // An error in a finalizer is only a warning.
+            while self.thread.frames.len() > catcher + 1 {
+                self.thread.pop_frame();
+            }
+            if let Some(frame) = self.thread.pop_frame() {
+                self.close_upvalues(frame.ret);
+            }
+            return self.deliver(then, 0, 0);
+        }
+        let (handler, level) = match &self.thread.frames[catcher].kind {
+            FrameKind::Host(HostFrame {
+                protect: Some(p), ..
+            }) => (p.handler, p.level),
+            _ => (None, 0),
+        };
+        if let Some(handler) = handler
+            && error.kind == ErrorKind::Runtime
+        {
+            // The message handler runs where the error happened.
+            let function = self.thread.stack[handler];
+            let top = self.thread.live_top();
+            self.ensure_stack(top + 8)?;
+            self.thread.top = top;
+            self.push(function);
+            self.push(error.value);
+            // Each round of a handler that fails goes one C level deeper, past the usual limit.
+            let depth = self.thread.c_depth + 1;
+            if function.is_function() && depth < MAX_C_DEPTH / 10 * 11 {
+                if depth == MAX_C_DEPTH {
+                    self.thread.stack[top + 1] = self.new_string("C stack overflow")?;
+                }
+                let then = Then::Handler { catcher };
+                let step = self.call_frame(top, top, then, false, true, false);
+                self.count_c_call();
+                return step;
+            }
+            error = LuaError {
+                value: self.new_string("error in error handling")?,
+                kind: ErrorKind::Handler,
+            };
+        }
+        self.close_level(catcher, level, Some(error))
+    }
+
+    /// Makes the top frame count towards the C stack, after its call was not checked against the limit.
+    fn count_c_call(&mut self) {
+        if let Some(frame) = self.thread.frames.last_mut()
+            && !frame.c_call
+        {
+            frame.c_call = true;
+            self.thread.c_depth += 1;
+        }
+    }
+
+    /// An error nothing in the coroutine catches.
+    fn die(&mut self, error: LuaError) -> Stepped {
+        self.thread.state = ThreadState::Error(error.value, error.kind);
+        if self.thread_ref == self.root {
+            return Ok(Step::Exit(Resume::Error(error)));
+        }
+        self.back_to_resumer(&[error.value], Some(error.kind))
+    }
+
+    pub(crate) fn close_upvalues(&mut self, level: usize) {
+        while let Some(&(slot, up)) = self.thread.open.last() {
+            if slot < level {
+                break;
+            }
+            self.thread.open.pop();
+            if let Some(cell) = self.heap.upvalues.get_mut(up.index()) {
+                *cell = Upvalue::Closed(self.thread.stack[slot]);
+            }
+        }
+    }
+
+    /// The top frame returns the `n` values on top of the stack.
+    pub(crate) fn finish(&mut self, n: usize) -> Stepped {
+        let n = n.min(self.thread.top);
+        let Some(frame) = self.thread.pop_frame() else {
+            return Ok(Step::Run);
+        };
+        let from = self.thread.top.saturating_sub(n);
+        self.thread.stack.copy_within(from..from + n, frame.ret);
+        self.deliver(frame.then, frame.ret, n)
+    }
+
+    /// `n` results are at `ret`; `then` says what happens to them.
+    fn deliver(&mut self, then: Then, ret: usize, n: usize) -> Stepped {
+        match then {
+            Then::Results { wanted } => {
+                let count = wanted.unwrap_or(n);
+                if count > n {
+                    self.ensure_stack(ret + count)?;
+                    self.thread.stack[ret + n..ret + count].fill(Value::Nil);
+                }
+                self.thread.top = ret + count;
+                match self.thread.frames.last_mut().map(|f| &mut f.kind) {
+                    Some(FrameKind::Lua(f)) => {
+                        if wanted.is_some() {
+                            self.thread.top = f.top;
+                        }
+                        Ok(Step::Run)
+                    }
+                    Some(FrameKind::Host(f)) => match f.continuation.take() {
+                        Some(k) => {
+                            f.protect = None;
+                            k(self, CallStatus::Ok(count)).map(Step::Act)
+                        }
+                        None => Ok(Step::Act(Action::Return(count))),
+                    },
+                    None => self.thread_done(ret, count),
+                }
+            }
+            Then::Meta { meta, top } => {
+                let result = if n == 0 {
+                    Value::Nil
+                } else {
+                    self.thread.stack[ret]
+                };
+                self.thread.top = top;
+                self.finish_meta(meta, result)
+            }
+            Then::Close { top } => {
+                // The instruction that closes runs again.
+                if let Some(FrameKind::Lua(f)) = self.thread.frames.last_mut().map(|f| &mut f.kind)
+                {
+                    f.pc -= 1;
+                }
+                self.thread.top = top;
+                Ok(Step::Run)
+            }
+            Then::Finalizer { top } => {
+                self.thread.top = top;
+                match self.thread.frames.last_mut().map(|f| &mut f.kind) {
+                    Some(FrameKind::Host(f)) => match f.continuation.take() {
+                        Some(k) => k(self, CallStatus::Ok(0)).map(Step::Act),
+                        None => Ok(Step::Act(Action::Return(0))),
+                    },
+                    _ => Ok(Step::Run),
+                }
+            }
+            Then::Handler { catcher } => {
+                let value = if n == 0 {
+                    Value::Nil
+                } else {
+                    self.thread.stack[ret]
+                };
+                let level = match &self.thread.frames[catcher].kind {
+                    FrameKind::Host(HostFrame {
+                        protect: Some(p), ..
+                    }) => p.level,
+                    _ => 0,
+                };
+                self.close_level(catcher, level, Some(LuaError::runtime(value)))
+            }
+            Then::Unwind { catcher } => {
+                let (level, error) = match &mut self.thread.frames[catcher].kind {
+                    FrameKind::Host(HostFrame {
+                        protect: Some(p), ..
+                    }) => (p.level, p.unwinding.take()),
+                    _ => (0, None),
+                };
+                self.close_level(catcher, level, error)
+            }
+        }
+    }
+
+    /// The function a coroutine started with has returned.
+    fn thread_done(&mut self, ret: usize, n: usize) -> Stepped {
+        let values = self.thread.stack[ret..ret + n].to_vec();
+        self.thread.state = ThreadState::Dead;
+        if self.thread_ref == self.root {
+            return Ok(Step::Exit(Resume::Done(values)));
+        }
+        self.back_to_resumer(&values, None)
+    }
+
+    /// Calls a metamethod from an instruction of the running Lua frame.
+    pub(crate) fn call_meta(&mut self, function: Value, args: &[Value], meta: Meta) -> Stepped {
+        let saved = self.thread.top;
+        let at = self.thread.live_top();
+        self.ensure_stack(at + args.len() + 2)?;
+        self.thread.top = at;
+        self.push(function);
+        for &a in args {
+            self.push(a);
+        }
+        self.call_frame(at, at, Then::Meta { meta, top: saved }, true, false, false)
+    }
+
+    /// Runs one pending finalizer on top of the running frame.
+    pub(crate) fn call_finalizer(&mut self, then_step: impl FnOnce() -> Step) -> Stepped {
+        while let Some(object) = self.heap.to_finalize.pop_front() {
+            let function = self.metamethod(object, Event::Gc);
+            if !function.is_function() {
+                continue;
+            }
+            let saved = self.thread.top;
+            let at = self.thread.live_top();
+            self.ensure_stack(at + 4)?;
+            self.thread.top = at;
+            self.push(function);
+            self.push(object);
+            let then = Then::Finalizer { top: saved };
+            return self.call_frame(at, at, then, true, true, false);
+        }
+        Ok(then_step())
+    }
+}

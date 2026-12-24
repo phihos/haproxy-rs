@@ -1,0 +1,483 @@
+--- error 0
+error 2: case:1: attempt to call a nil value (local 'x')
+--- error 1
+error 2: case:1: attempt to index a nil value (local 'x')
+--- error 2
+error 2: case:1: attempt to index a nil value (local 'x')
+--- error 3
+error 2: case:1: attempt to index a nil value (global 'x')
+--- error 4
+error 2: case:1: attempt to index a nil value (global 'x')
+--- error 5
+error 2: case:1: attempt to index a nil value (field 'a')
+--- error 6
+error 2: case:1: attempt to index a nil value (field 'a')
+--- error 7
+error 2: case:1: attempt to index a nil value (field 'integer index')
+--- error 8
+error 2: case:1: attempt to index a nil value (field 'b')
+--- error 9
+error 2: case:1: attempt to call a nil value (field 'foo')
+--- error 10
+error 2: case:1: attempt to call a nil value (method 'bar')
+--- error 11
+error 2: case:1: attempt to call a nil value (global 'foo')
+--- error 12
+error 2: case:1: attempt to index a nil value (global 'string')
+--- error 13
+error 2: case:1: attempt to index a nil value (field '?')
+--- error 14
+error 2: case:1: attempt to index a nil value (field 'integer index')
+--- error 15
+error 2: case:1: attempt to index a nil value (field '?')
+--- error 16
+error 2: case:1: attempt to index a nil value (field '?')
+--- error 17
+error 2: case:1: attempt to index a nil value (field '?')
+--- error 18
+error 2: case:1: attempt to index a nil value (field '?')
+--- error 19
+error 2: case:1: attempt to index a nil value (upvalue 'up')
+--- error 20
+error 2: case:1: attempt to call a nil value (upvalue 'up')
+--- error 21
+error 2: case:1: attempt to index a nil value (upvalue 'up')
+--- error 22
+error 2: case:1: attempt to index a nil value (field 'a')
+--- error 23
+error 2: case:1: attempt to call a number value (local 'x')
+--- error 24
+error 2: case:1: attempt to call a string value (local 'x')
+--- error 25
+error 2: case:1: attempt to index a boolean value (local 'x')
+--- error 26
+error 2: case:1: attempt to index a number value (local 'x')
+--- error 27
+error 2: case:1: attempt to index a nil value (global 'nothing')
+--- error 28
+error 2: case:1: attempt to call a nil value (global 'undefined')
+--- error 29
+error 2: case:1: attempt to call a nil value (global 'foo')
+--- error 30
+error 2: case:1: attempt to index a nil value (local '_ENV')
+--- error 31
+error 2: case:1: attempt to index a nil value (field 'x')
+--- error 32
+error 2: case:1: attempt to call a nil value (field 'x')
+--- error 33
+error 2: case:1: attempt to call a nil value
+--- error 34
+error 2: case:1: attempt to index a string value (local 's')
+--- error 35
+error 2: case:1: attempt to perform arithmetic on a table value
+--- error 36
+error 2: case:1: attempt to perform arithmetic on a table value (local 'a')
+--- error 37
+error 2: case:1: attempt to perform arithmetic on a table value (local 'a')
+--- error 38
+error 2: case:1: attempt to perform arithmetic on a nil value (local 'a')
+--- error 39
+error 2: case:1: attempt to perform arithmetic on a nil value (local 'b')
+--- error 40
+error 2: case:1: attempt to perform arithmetic on a nil value
+--- error 41
+error 2: case:1: attempt to perform arithmetic on a boolean value
+--- error 42
+error 2: case:1: attempt to perform arithmetic on a nil value (field 'x')
+--- error 43
+error 2: case:1: attempt to perform arithmetic on a nil value (global 'x')
+--- error 44
+error 2: case:1: attempt to perform arithmetic on a string value (local 'x')
+--- error 45
+error 2: case:1: attempt to perform arithmetic on a string value (constant 'a')
+--- error 46
+error 2: case:1: attempt to perform arithmetic on a string value (constant '10')
+--- error 47
+error 2: case:1: attempt to perform arithmetic on a table value
+--- error 48
+error 2: case:1: attempt to perform arithmetic on a nil value (local 'a')
+--- error 49
+error 2: case:1: attempt to perform bitwise operation on a nil value (local 'a')
+--- error 50
+error 2: case:1: number has no integer representation
+--- error 51
+error 2: case:1: number (local 'a') has no integer representation
+--- error 52
+error 2: case:1: number (local 'a') has no integer representation
+--- error 53
+error 2: case:1: number has no integer representation
+--- error 54
+error 2: case:1: attempt to perform bitwise operation on a string value (local 'a')
+--- error 55
+error 2: case:1: attempt to perform bitwise operation on a table value (local 'a')
+--- error 56
+error 2: case:1: number (field 'a') has no integer representation
+--- error 57
+error 2: case:1: attempt to divide by zero
+--- error 58
+error 2: case:1: attempt to perform 'n%0'
+--- error 59
+error 2: case:1: attempt to compare number with string
+--- error 60
+error 2: case:1: attempt to compare string with number
+--- error 61
+error 2: case:1: attempt to compare string with number
+--- error 62
+error 2: case:1: attempt to compare number with string
+--- error 63
+error 2: case:1: attempt to compare two table values
+--- error 64
+error 2: case:1: attempt to compare table with number
+--- error 65
+error 2: case:1: attempt to compare two nil values
+--- error 66
+error 2: case:1: attempt to compare two boolean values
+--- error 67
+error 2: case:1: attempt to compare nil with number
+--- error 68
+error 2: case:1: attempt to compare number with nil
+--- error 69
+error 2: case:1: attempt to compare number with nil
+--- error 70
+error 2: case:1: attempt to compare two function values
+--- error 71
+error 2: case:1: attempt to concatenate a nil value
+--- error 72
+error 2: case:1: attempt to concatenate a nil value (local 'a')
+--- error 73
+error 2: case:1: attempt to concatenate a nil value (local 'a')
+--- error 74
+error 2: case:1: attempt to concatenate a table value
+--- error 75
+error 2: case:1: attempt to concatenate a nil value (field 'x')
+--- error 76
+error 2: case:1: attempt to concatenate a table value
+--- error 77
+error 2: case:1: attempt to concatenate a nil value (local 'a')
+--- error 78
+error 2: case:1: attempt to concatenate a nil value (global 'x')
+--- error 79
+error 2: case:1: attempt to concatenate a table value (local 't')
+--- error 80
+error 2: case:1: attempt to concatenate a boolean value
+--- error 81
+error 2: case:1: attempt to get length of a nil value
+--- error 82
+error 2: case:1: attempt to get length of a number value (local 'a')
+--- error 83
+error 2: case:1: attempt to get length of a nil value (field 'x')
+--- error 84
+error 2: case:1: attempt to get length of a nil value (global 'x')
+--- error 85
+error 2: case:1: attempt to get length of a function value (global 'print')
+--- error 86
+error 2: case:1: table index is nil
+--- error 87
+error 2: case:1: table index is NaN
+--- error 88
+error 2: case:1: table index is nil
+--- error 89
+error 2: table index is nil
+--- error 90
+error 2: table index is NaN
+--- error 91
+error 2: case:1: table index is nil
+--- error 92
+error 2: invalid key to 'next'
+--- error 93
+error 2: case:1: 'for' step is zero
+--- error 94
+error 2: case:1: bad 'for' initial value (number expected, got string)
+--- error 95
+error 2: case:1: bad 'for' limit (number expected, got string)
+--- error 96
+error 2: case:1: bad 'for' step (number expected, got table)
+--- error 97
+error 2: case:1: bad 'for' initial value (number expected, got nil)
+--- error 98
+error 2: case:1: 'for' step is zero
+--- error 99
+error 2: case:1: bad 'for' limit (number expected, got nil)
+--- error 100
+error 2: case:1: attempt to call a number value (for iterator 'for iterator')
+--- error 101
+error 2: case:1: attempt to call a nil value (for iterator 'for iterator')
+--- error 102
+error 2: case:1: attempt to call a nil value (field 'x')
+--- error 103
+error 2: case:1: bad argument #1 to 'ipairs' (value expected)
+--- error 104
+error 2: case:1: bad argument #1 to 'pairs' (value expected)
+--- error 105
+error 2: case:1: bad argument #1 to 'for iterator' (table expected, got number)
+--- error 106
+error 2: case:1: msg
+--- error 107
+error 2: msg
+--- error 108
+error 2: case:1: msg
+--- error 109
+error 2: case:2: msg
+--- error 110
+error 2: case:1: m
+--- error 111
+error 2: (error object is a nil value)
+--- error 112
+error 2: (error object is a nil value)
+--- error 113
+error 2: (error object is a table value)
+--- error 114
+error 2: 42
+--- error 115
+error 2: 1.5
+--- error 116
+error 2: (error object is a boolean value)
+--- error 117
+error 2: case:2: deep
+--- error 118
+error 2: case:1: assertion failed!
+--- error 119
+error 2: case:1: custom
+--- error 120
+error 2: (error object is a table value)
+--- error 121
+error 2: case:1: m
+--- error 122
+error 2: case:1: bad argument #1 to 'assert' (value expected)
+--- error 123
+1	2	3
+--- error 124
+error 2: case:1: x
+--- error 125
+error 2: case:1: bad argument #1 to 'select' (index out of range)
+--- error 126
+error 2: case:1: bad argument #1 to 'select' (index out of range)
+--- error 127
+error 2: case:1: bad argument #1 to 'select' (number expected, got string)
+--- error 128
+error 2: case:1: bad argument #1 to 'select' (number expected, got no value)
+--- error 129
+error 2: case:1: bad argument #1 to 'type' (value expected)
+--- error 130
+error 2: case:1: bad argument #1 to 'tostring' (value expected)
+--- error 131
+error 2: case:1: bad argument #1 to 'tonumber' (value expected)
+--- error 132
+error 2: case:1: bad argument #1 to 'tonumber' (string expected, got table)
+--- error 133
+error 2: case:1: bad argument #2 to 'tonumber' (base out of range)
+--- error 134
+error 2: case:1: bad argument #1 to 'tonumber' (string expected, got number)
+--- error 135
+error 2: case:1: bad argument #2 to 'tonumber' (number expected, got string)
+--- error 136
+error 2: case:1: bad argument #2 to 'tonumber' (number has no integer representation)
+--- error 137
+error 2: case:1: bad argument #1 to 'setmetatable' (table expected, got number)
+--- error 138
+error 2: case:1: bad argument #2 to 'setmetatable' (nil or table expected, got number)
+--- error 139
+error 2: case:1: bad argument #2 to 'setmetatable' (nil or table expected, got no value)
+--- error 140
+error 2: case:1: cannot change a protected metatable
+--- error 141
+error 2: case:1: bad argument #1 to 'ipairs' (value expected)
+--- error 142
+error 2: case:1: bad argument #1 to 'pairs' (value expected)
+--- error 143
+error 2: case:1: bad argument #1 to 'rawlen' (table or string expected, got number)
+--- error 144
+error 2: case:1: bad argument #1 to 'rawget' (table expected, got number)
+--- error 145
+error 2: case:1: bad argument #2 to 'rawget' (value expected)
+--- error 146
+error 2: case:1: bad argument #3 to 'rawset' (value expected)
+--- error 147
+error 2: case:1: bad argument #2 to 'rawequal' (value expected)
+--- error 148
+error 2: case:1: bad argument #1 to 'next' (table expected, got no value)
+--- error 149
+error 2: case:1: bad argument #1 to 'next' (table expected, got number)
+--- error 150
+error 2: case:1: bad argument #1 to 'pcall' (value expected)
+--- error 151
+error 2: case:1: bad argument #2 to 'xpcall' (function expected, got no value)
+--- error 152
+--- error 153
+error 2: case:1: bad argument #1 to 'load' (function expected, got table)
+--- error 154
+error 2: case:1: bad argument #1 to 'load' (function expected, got no value)
+--- error 155
+error 2: case:1: bad argument #2 to 'load' (string expected, got table)
+--- error 156
+--- error 157
+error 2: case:1: bad argument #1 to 'collectgarbage' (invalid option 'nope')
+--- error 158
+error 2: case:1: bad argument #1 to 'collectgarbage' (string expected, got table)
+--- error 159
+error 2: case:1: bad argument #1 to 'getmetatable' (value expected)
+--- error 160
+error 2: case:1: bad argument #1 to 'warn' (string expected, got no value)
+--- error 161
+error 2: case:1: bad argument #2 to 'warn' (string expected, got table)
+--- error 162
+error 2: case:1: bad argument #1 to 's' (table expected, got number)
+--- error 163
+error 2: case:1: bad argument #1 to 'f' (table expected, got number)
+--- error 164
+error 2: case:1: bad argument #1 to 'f' (nil or table expected, got number)
+--- error 165
+--- error 166
+error 2: case:1: calling 's' on bad self (number expected, got table)
+--- error 167
+error 2: case:1: bad argument #1 to 'resume' (thread expected, got number)
+--- error 168
+error 2: case:1: bad argument #1 to 'create' (function expected, got number)
+--- error 169
+error 2: case:1: bad argument #1 to 'wrap' (function expected, got no value)
+--- error 170
+error 2: case:1: bad argument #1 to 'status' (thread expected, got no value)
+--- error 171
+error 2: case:1: bad argument #1 to 'close' (thread expected, got number)
+--- error 172
+error 2: case:1: cannot close a running coroutine
+--- error 173
+error 2: case:1: bad argument #1 to 'isyieldable' (thread expected, got number)
+--- error 174
+error 2: case:1: bad argument #1 to 'r' (thread expected, got no value)
+--- error 175
+error 2: case:1: '__tostring' must return a string
+--- error 176
+12	1.5
+--- error 177
+error 2: case:1: attempt to perform arithmetic on a MYTYPE value (local 't')
+--- error 178
+error 2: case:1: attempt to call a MYTYPE value (local 't')
+--- error 179
+error 2: case:1: attempt to concatenate a MYTYPE value (local 't')
+--- error 180
+error 2: case:1: bad argument #2 to 'setmetatable' (nil or table expected, got number)
+--- error 181
+error 2: case:1: attempt to concatenate a table value
+--- error 182
+error 2: case:1: bad argument #1 to 'select' (number expected, got MYTYPE)
+--- error 183
+error 2: case:1: variable 'a' got a non-closable value
+--- error 184
+error 2: case:1: variable 'a' got a non-closable value
+--- error 185
+error 2: case:1: attempt to call a number value (metamethod 'close')
+--- error 186
+error 2: case:1: attempt to call a boolean value (metamethod 'close')
+--- error 187
+error 2: case:1: attempt to index a number value
+--- error 188
+error 2: case:1: attempt to index a number value
+--- error 189
+error 2: case:1: '__index' chain too long; possible loop
+--- error 190
+error 2: case:1: '__newindex' chain too long; possible loop
+--- error 191
+error 2: case:1: attempt to call a number value (metamethod 'add')
+--- error 192
+error 2: case:1: attempt to call a number value (local 'a')
+--- error 193
+error 2: case:1: attempt to call a number value (metamethod 'eq')
+--- error 194
+error 2: case:1: attempt to call a number value (metamethod 'lt')
+--- error 195
+error 2: case:1: attempt to call a number value (metamethod 'concat')
+--- error 196
+error 2: case:1: attempt to call a table value (metamethod 'len')
+--- error 197
+error 2: case:1: attempt to call a string value (metamethod 'unm')
+--- error 198
+error 2: case:1: no field abc
+--- error 199
+error 2: case:1: attempt to perform arithmetic on a nil value
+--- error 200
+error 2: case:1: attempt to call a nil value (local 'x')
+--- error 201
+error 2: case:1: C stack overflow
+--- error 202
+error 2: case:1: C stack overflow
+--- error 203
+true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	true	false	C stack overflow
+--- error 204
+error 2: case:1: stack overflow
+--- error 205
+error 2: case:1: stack overflow
+--- error 206
+error 2: case:1: stack overflow
+--- error 207
+error 2: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: case:1: C stack overflow
+--- error 208
+error 2: C stack overflow
+--- error 209
+error 2: C stack overflow
+--- error 210
+error 2: case:1: attempt to index a nil value (global 'y')
+--- error 211
+error 2: case:1: attempt to index a nil value (field 'c')
+--- error 212
+error 2: case:1: attempt to index a nil value (field 'c d')
+--- error 213
+error 2: case:1: attempt to index a nil value (field 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk')
+--- error 214
+error 2: case:1: attempt to call a nil value (field 'integer index')
+--- error 215
+error 2: case:1: attempt to call a nil value (field '?')
+--- error 216
+error 2: case:1: attempt to call a nil value (field 'f')
+--- error 217
+error 2: case:1: attempt to index a nil value (field 'x')
+--- error 218
+error 2: case:1: attempt to index a nil value (field 'n')
+--- error 219
+error 2: case:1: attempt to index a nil value (local 'a')
+--- error 220
+error 2: case:1: attempt to index a nil value (local 'x')
+--- error 221
+error 2: case:1: attempt to call a nil value (local 'a')
+--- error 222
+error 2: case:1: attempt to index a nil value
+--- error 223
+error 2: case:1: attempt to call a nil value
+--- error 224
+error 2: case:1: attempt to index a nil value (field 'y')
+--- error 225
+error 2: case:1: attempt to index a string value (constant 'abc')
+--- error 226
+error 2: case:1: attempt to index a nil value (global 'math')
+--- error 227
+error 2: case:1: attempt to index a nil value
+--- error 228
+error 2: case:1: attempt to index a string value (constant 'abc')
+--- error 229
+error 2: case:1: attempt to perform arithmetic on a nil value (local 'd')
+--- error 230
+error 2: case:1: attempt to index a nil value (local 'n')
+--- error 231
+error 2: case:3: attempt to perform arithmetic on a nil value
+--- error 232
+error 2: case:4: attempt to index a nil value (local 'x')
+--- error 233
+error 2: case:3: attempt to concatenate a table value
+--- error 234
+error 2: case:2: attempt to call a nil value (local 'x')
+--- error 235
+error 2: case:3: attempt to index a nil value (field 'y')
+--- error 236
+error 2: case:1: attempt to call a nil value (global 'foo')
+--- error 237
+error 2: case:3: attempt to compare number with string
+--- error 238
+error 2: case:2: attempt to index a nil value (local 'a')
+--- error 239
+error 2: case:2: bad argument #1 to 'for iterator' (table expected, got nil)
+--- error 240
+error 2: case:4: bad 'for' limit (number expected, got nil)
+--- error 241
+error 2: case:2: attempt to index a function value (global 'f')
+--- error 242
+error 2: case:1: attempt to index a nil value (field 'a')

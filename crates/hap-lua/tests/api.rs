@@ -1,0 +1,286 @@
+//! What a host sees: functions that yield, the instruction hook, the memory limit, tracebacks.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::{Arc, Mutex};
+
+use hap_lua::{
+    Action, CallStatus, ErrorKind, FrameType, Hook, Lua, LuaError, Resume, ThreadRef, Value,
+};
+
+fn thread_of(lua: &mut Lua, source: &str) -> ThreadRef {
+    let function = lua.load(source.as_bytes(), b"=host").unwrap();
+    let thread = lua.create_thread(function).unwrap();
+    lua.create_ref(Value::Thread(thread));
+    thread
+}
+
+fn text(lua: &Lua, value: Value) -> String {
+    String::from_utf8_lossy(lua.bytes(value).unwrap_or_default()).into_owned()
+}
+
+fn run(lua: &mut Lua, source: &str) -> Result<Vec<Value>, String> {
+    let function = lua.load(source.as_bytes(), b"=host").unwrap();
+    lua.call(function, &[])
+        .map_err(|e: LuaError| text(lua, e.value))
+}
+
+fn global_function(
+    lua: &mut Lua,
+    name: &str,
+    f: impl Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync + 'static,
+) {
+    let function = lua.create_function(Vec::new(), f).unwrap();
+    lua.set_global(name, function).unwrap();
+}
+
+/// A host function that waits for two wakeups, keeping its count on the Lua stack.
+fn wait(lua: &mut Lua) -> Result<Action, LuaError> {
+    lua.push(Value::Int(1));
+    Ok(Action::Yield {
+        values: 1,
+        then: Some(Box::new(|lua, status| {
+            assert_eq!(status, CallStatus::Resumed(1));
+            let first = lua.pop();
+            lua.push(Value::Int(2));
+            Ok(Action::Yield {
+                values: 1,
+                then: Some(Box::new(move |lua, _| {
+                    let second = lua.pop();
+                    let Value::Int(n) = first else { unreachable!() };
+                    let Value::Int(m) = second else {
+                        unreachable!()
+                    };
+                    lua.push(Value::Int(n * 10 + m));
+                    Ok(Action::Return(1))
+                })),
+            })
+        })),
+    })
+}
+
+#[test]
+fn a_state_can_move_between_threads() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Lua>();
+}
+
+#[test]
+fn host_functions_yield_from_anywhere() {
+    let mut lua = Lua::new();
+    global_function(&mut lua, "wait", wait);
+    let thread = thread_of(
+        &mut lua,
+        "local t = setmetatable({}, {__index = function() return wait() end})
+         for x in function() return wait() end do
+           local ok, v = pcall(function() return t.field end)
+           return x, ok, v
+         end",
+    );
+    let mut yields = Vec::new();
+    let mut outcome = lua.resume(thread, &[]);
+    let mut answer = 0;
+    while let Resume::Yielded(values) = &outcome {
+        yields.push(values[0]);
+        answer += 1;
+        outcome = lua.resume(thread, &[Value::Int(answer)]);
+    }
+    assert_eq!(yields, [1, 2, 1, 2].map(Value::Int));
+    assert_eq!(
+        outcome,
+        Resume::Done(vec![Value::Int(12), Value::Bool(true), Value::Int(34)])
+    );
+}
+
+#[test]
+fn a_call_from_the_host_cannot_yield() {
+    let mut lua = Lua::new();
+    global_function(&mut lua, "wait", wait);
+    assert_eq!(
+        run(&mut lua, "wait()"),
+        Err("attempt to yield from outside a coroutine".to_string())
+    );
+}
+
+#[test]
+fn the_hook_preempts_and_aborts() {
+    let mut lua = Lua::new();
+    let ticks = Arc::new(Mutex::new(0));
+    let counter = ticks.clone();
+    lua.set_hook(100, move |yieldable| {
+        assert!(yieldable);
+        *counter.lock().unwrap() += 1;
+        Hook::Yield
+    });
+    let thread = thread_of(
+        &mut lua,
+        "local n = 0 for i = 1, 1000 do n = n + i end return n",
+    );
+    let mut outcome = lua.resume(thread, &[]);
+    while outcome == Resume::Preempted {
+        outcome = lua.resume(thread, &[]);
+    }
+    assert_eq!(outcome, Resume::Done(vec![Value::Int(500500)]));
+    assert!(*ticks.lock().unwrap() > 5);
+
+    // Inside another coroutine the thread cannot yield to the host.
+    let cannot = Arc::new(Mutex::new(false));
+    let seen = cannot.clone();
+    lua.set_hook(10, move |yieldable| {
+        if yieldable {
+            Hook::Continue
+        } else {
+            *seen.lock().unwrap() = true;
+            Hook::Yield
+        }
+    });
+    let thread = thread_of(
+        &mut lua,
+        "return coroutine.wrap(function() for i = 1, 100 do end return 1 end)()",
+    );
+    assert_eq!(lua.resume(thread, &[]), Resume::Done(vec![Value::Int(1)]));
+    assert!(*cannot.lock().unwrap());
+
+    lua.set_hook(1000, |_| Hook::Abort(b"execution timeout".to_vec()));
+    let thread = thread_of(&mut lua, "while true do end");
+    let Resume::Error(e) = lua.resume(thread, &[]) else {
+        panic!("not aborted");
+    };
+    assert_eq!(text(&lua, e.value), "execution timeout");
+    assert_eq!(e.kind, ErrorKind::Runtime);
+}
+
+#[test]
+fn the_memory_limit_is_an_error_scripts_can_catch() {
+    let mut lua = Lua::new();
+    lua.set_memory_limit(2 * 1024 * 1024);
+    for source in [
+        "local t = {} while true do t[#t + 1] = {} end",
+        "local s = 'x' while true do s = s .. s end",
+        "local t = {} for i = 1, 1e8 do t[i] = i end",
+        "local t = {} for i = 1, 1e8 do t['k' .. i] = i end",
+        "local t = {} while true do local n = #t t[n + 1] = function() return n end end",
+        "local t = {} while true do t[#t + 1] = coroutine.create(print) end",
+    ] {
+        assert_eq!(
+            run(&mut lua, source),
+            Err("not enough memory".to_string()),
+            "{source}"
+        );
+    }
+    // Garbage does not count against the limit.
+    let kept = "for i = 1, 200000 do local t = {i, tostring(i), function() return i end} end
+                local s = '' for i = 1, 3000 do s = s .. 'x' end return #s";
+    assert_eq!(run(&mut lua, kept), Ok(vec![Value::Int(3000)]));
+    let caught = "local ok, e = pcall(function() local s = 'x' while true do s = s .. s end end)
+                  return ok, e";
+    let values = run(&mut lua, caught).unwrap();
+    assert_eq!(values[0], Value::Bool(false));
+    assert_eq!(text(&lua, values[1]), "not enough memory");
+}
+
+#[test]
+fn deep_recursion_is_an_error() {
+    let mut lua = Lua::new();
+    let message = run(&mut lua, "local function f() return 1 + f() end return f()").unwrap_err();
+    assert_eq!(message, "host:1: stack overflow");
+    assert_eq!(
+        run(
+            &mut lua,
+            "local t = setmetatable({}, {}) getmetatable(t).__call = t t()"
+        ),
+        Err("host:1: stack overflow".to_string())
+    );
+}
+
+#[test]
+fn a_dead_coroutine_keeps_its_frames() {
+    let mut lua = Lua::new();
+    let thread = thread_of(
+        &mut lua,
+        "local t = {}\nfunction t.inner() error('x') end\nfunction outer() t.inner() end\nouter()",
+    );
+    assert!(matches!(lua.resume(thread, &[]), Resume::Error(_)));
+    let frames = lua.traceback(thread);
+    let shown: Vec<_> = frames
+        .iter()
+        .map(|f| {
+            let name = f.name.as_ref().map(|(kind, n)| format!("{kind} {n}"));
+            (f.what, f.current_line, name.unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (FrameType::Host, None, "global error".to_string()),
+            (FrameType::Lua, Some(2), "field inner".to_string()),
+            (FrameType::Lua, Some(3), "global outer".to_string()),
+            (FrameType::Main, Some(4), String::new()),
+        ]
+    );
+}
+
+#[test]
+fn references_and_userdata_keep_values_alive() {
+    let mut lua = Lua::new();
+    let data = lua.create_userdata(41u32, 4).unwrap();
+    let reference = lua.create_ref(data);
+    let table = lua.create_table(0, 0).unwrap();
+    lua.user_values(data).unwrap().push(Value::Table(table));
+    lua.set_field(table, "n", Value::Int(1)).unwrap();
+    run(&mut lua, "collectgarbage() collectgarbage()").unwrap();
+    assert_eq!(lua.userdata::<u32>(lua.deref_ref(&reference)), Some(&41));
+    assert_eq!(lua.get_field(table, "n"), Ok(Value::Int(1)));
+    lua.release(reference);
+    run(&mut lua, "collectgarbage()").unwrap();
+    assert_eq!(lua.userdata::<u32>(data), None);
+}
+
+#[test]
+fn closing_runs_finalizers() {
+    let mut lua = Lua::new();
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let sink = out.clone();
+    lua.set_print(move |s| sink.lock().unwrap().extend_from_slice(s));
+    run(
+        &mut lua,
+        "a = setmetatable({}, {__gc = function() print('a') end})
+         b = setmetatable({}, {__gc = function() print('b') end})",
+    )
+    .unwrap();
+    lua.close();
+    assert_eq!(*out.lock().unwrap(), b"b\na\n");
+}
+
+#[test]
+fn every_script_of_the_reference_compiles() {
+    let Some(root) = reference() else {
+        eprintln!("skipped: no reference tree");
+        return;
+    };
+    let mut lua = Lua::new();
+    let mut found = 0;
+    let mut dirs = vec![root.join("reg-tests"), root.join("examples/lua")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "lua") {
+                let source = std::fs::read(&path).unwrap();
+                if let Err(e) = lua.load(&source, b"=script") {
+                    panic!("{path:?}: {}", text(&lua, e.value));
+                }
+                found += 1;
+            }
+        }
+    }
+    assert!(found > 20, "{found}");
+}
+
+/// `../upstream/ref` next to the main checkout.
+fn reference() -> Option<std::path::PathBuf> {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|d| d.join("upstream/ref"))
+        .find(|p| p.join("reg-tests").is_dir())
+}

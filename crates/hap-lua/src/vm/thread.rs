@@ -1,0 +1,175 @@
+//! A coroutine: its stack and its call frames. Frames are data, never the host stack, so that a coroutine can be
+//! suspended anywhere.
+
+use std::sync::Arc;
+
+use super::Continuation;
+use crate::bytecode::Proto;
+use crate::error::{ErrorKind, LuaError};
+use crate::value::{FuncRef, ThreadRef, UpvalRef, Value};
+
+/// Slots a thread may use (`LUAI_MAXSTACK`).
+pub(crate) const MAX_STACK: usize = 1_000_000;
+/// Nesting of calls that C makes through its own stack (`LUAI_MAXCCALLS`).
+pub(crate) const MAX_C_DEPTH: usize = 200;
+
+/// What to do with the first result of a metamethod called by an instruction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Meta {
+    /// Store into this stack slot.
+    Store(usize),
+    /// Finish a comparison: skip the following jump unless the result, negated or not, equals `k`.
+    Compare { k: bool, negate: bool },
+    /// Continue a concatenation of `n` values from slot `a`.
+    Concat { a: usize, n: usize },
+    /// `__newindex`: nothing to keep.
+    Discard,
+}
+
+/// Where control goes when a frame returns.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Then {
+    /// An ordinary call: results go to the function's slot, adjusted to the number wanted.
+    Results { wanted: Option<usize> },
+    /// A metamethod called by the instruction the caller was executing; `top` is restored.
+    Meta { meta: Meta, top: usize },
+    /// `__close` called by `Close` or `Return`, which run again afterwards.
+    Close { top: usize },
+    /// A `__gc` finalizer.
+    Finalizer { top: usize },
+    /// The message handler of the `xpcall` in frame `catcher`.
+    Handler { catcher: usize },
+    /// A `__close` called while unwinding to frame `catcher`.
+    Unwind { catcher: usize },
+}
+
+pub(crate) struct LuaFrame {
+    pub proto: Arc<Proto>,
+    pub closure: FuncRef,
+    pub pc: usize,
+    /// Registers are `base .. top`.
+    pub base: usize,
+    pub top: usize,
+    /// Extra arguments of a vararg function, just below `base - 1`.
+    pub varargs: usize,
+}
+
+pub(crate) struct Protect {
+    /// Slot of the message handler.
+    pub handler: Option<usize>,
+    /// Slot of the protected function; everything from here is unwound.
+    pub level: usize,
+    /// The error being propagated while `__close` methods run.
+    pub unwinding: Option<LuaError>,
+}
+
+pub(crate) struct HostFrame {
+    pub function: FuncRef,
+    pub base: usize,
+    pub continuation: Option<Continuation>,
+    pub protect: Option<Protect>,
+}
+
+pub(crate) enum FrameKind {
+    Lua(LuaFrame),
+    Host(HostFrame),
+}
+
+pub(crate) struct Frame {
+    pub kind: FrameKind,
+    /// Slot the results go to.
+    pub ret: usize,
+    pub then: Then,
+    /// A tail call replaced the caller.
+    pub tail: bool,
+    /// Counts towards the C stack depth.
+    pub c_call: bool,
+    /// A coroutine cannot yield across this frame.
+    pub no_yield: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ThreadState {
+    /// Not started: the function is on the stack.
+    Start,
+    Suspended,
+    /// Stopped by the instruction hook, to be continued.
+    Preempted,
+    /// Running, or waiting for a coroutine it resumed.
+    Active,
+    Dead,
+    /// Died by an error; the frames remain for tracebacks.
+    Error(Value, ErrorKind),
+}
+
+pub(crate) struct Thread {
+    pub stack: Vec<Value>,
+    /// One past the last value in use.
+    pub top: usize,
+    pub frames: Vec<Frame>,
+    /// Open upvalues with their slots, in ascending order.
+    pub open: Vec<(usize, UpvalRef)>,
+    /// Slots holding to-be-closed values, in ascending order.
+    pub to_close: Vec<usize>,
+    pub state: ThreadState,
+    /// Frames that forbid yielding.
+    pub no_yield: usize,
+    /// C stack depth: that of the resumer plus frames with `c_call`.
+    pub c_depth: usize,
+    pub resumer: Option<ThreadRef>,
+    /// Running `__gc` frames; no collection starts inside one.
+    pub finalizers: usize,
+    /// The thread cannot yield at all (the main thread, and calls made by the host).
+    pub main: bool,
+}
+
+impl Default for Thread {
+    fn default() -> Thread {
+        Thread {
+            stack: Vec::new(),
+            top: 0,
+            frames: Vec::new(),
+            open: Vec::new(),
+            to_close: Vec::new(),
+            state: ThreadState::Start,
+            no_yield: 0,
+            c_depth: 0,
+            resumer: None,
+            finalizers: 0,
+            main: false,
+        }
+    }
+}
+
+impl Thread {
+    pub fn yieldable(&self) -> bool {
+        !self.main && self.no_yield == 0
+    }
+
+    pub fn push_frame(&mut self, frame: Frame) {
+        self.no_yield += usize::from(frame.no_yield);
+        self.c_depth += usize::from(frame.c_call);
+        self.finalizers += usize::from(matches!(frame.then, Then::Finalizer { .. }));
+        self.frames.push(frame);
+    }
+
+    pub fn pop_frame(&mut self) -> Option<Frame> {
+        let frame = self.frames.pop()?;
+        self.no_yield -= usize::from(frame.no_yield);
+        self.c_depth -= usize::from(frame.c_call);
+        self.finalizers -= usize::from(matches!(frame.then, Then::Finalizer { .. }));
+        Some(frame)
+    }
+
+    /// One past the last slot that can still be read.
+    pub fn live_top(&self) -> usize {
+        match self.frames.last().map(|f| &f.kind) {
+            Some(FrameKind::Lua(f)) => self.top.max(f.top),
+            _ => self.top,
+        }
+    }
+
+    pub fn size_bytes(&self) -> usize {
+        200 + self.stack.len() * 16 + self.frames.len() * 64
+    }
+}
