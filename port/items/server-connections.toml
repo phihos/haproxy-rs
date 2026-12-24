@@ -1,5 +1,5 @@
 title = "Queues, retries, redispatch and reuse of server connections"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["runtime-http1", "logging-core"]
 touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/session/"]
