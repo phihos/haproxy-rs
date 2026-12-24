@@ -8,6 +8,8 @@ description: Send raw bytes, split and broken ones included, through the referen
 cargo build
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
     .claude/skills/compare-http-exchanges/scripts/cases_h1.py          # all cases
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_rules.py       # rule actions, maps aside
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
 python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 60 1   # server order
 python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
@@ -19,10 +21,22 @@ Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py`
 Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` describes it): rules go in `config`, which is
 appended to a `listen` section, and may open further sections. About 50 cases take a minute.
 
+Keep a case's `wait` below `timeout client` (2s): at it, whether the client is seen closed is chance.
+
+One VTC by itself, without the gates (`-t` is the timeout; the log says which expectation failed):
+
+```sh
+cd <C reference dir, see port.py where> &&
+HAPROXY_PROGRAM=<worktree>/target/debug/haproxy <vtest, same> -t 10 reg-tests/http-rules/NAME.vtc
+```
+
+A test that sends two requests to one `rxreq; txresp; rxreq` server needs the server connection to be kept.
+
 ## Differences that are not yours
 
 - The reference reuses a server connection for the next request of a session, so it sees both requests on one
   connection, and a server that answers only once leaves the second request unanswered: `serve: [REQ, OK, REQ, OK]`.
+- `http-response set-status 100`: the reference sends the head, ours nothing (the H1 writer).
 - Pids, temporary file names and the binary's path in start-up messages.
 - `10.255.255.1` is answered by this sandbox's egress proxy; do not use it for connect timeouts.
 

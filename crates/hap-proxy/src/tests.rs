@@ -311,6 +311,45 @@ fn rules_and_backends() {
 }
 
 #[test]
+fn rules_that_wait_and_answer() {
+    let (port, seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let fe = free_port();
+    let proxy = Proxying::start(&format!(
+        "{DEFAULTS}listen li\n    bind 127.0.0.1:{fe}\n    \
+         http-request redirect location /there if {{ path /here }}\n    \
+         http-request pause 50ms\n    \
+         http-request wait-for-body time 2s\n    \
+         http-request set-header x-len %[req.body_len]\n    \
+         http-after-response set-header x-st %[status]\n    \
+         server s 127.0.0.1:{port}\n"
+    ));
+    let mut client = connect(fe);
+    let got = exchange(
+        &mut client,
+        "GET /here HTTP/1.1\r\nHost: x\r\n\r\n",
+        "\r\n\r\n",
+    );
+    assert_eq!(
+        got,
+        "HTTP/1.1 302 Found\r\ncontent-length: 0\r\nlocation: /there\r\n\
+         cache-control: no-cache\r\nx-st: 302\r\n\r\n"
+    );
+    client
+        .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab")
+        .expect("send");
+    assert!(silent(&mut client), "answered before the body was in");
+    let got = exchange(&mut client, "cd", "ok");
+    assert_eq!(
+        got,
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nx-st: 200\r\n\r\nok"
+    );
+    let request = seen.recv_timeout(Duration::from_secs(5)).expect("request");
+    let request = String::from_utf8_lossy(&request);
+    assert!(request.contains("x-len: 4\r\n"), "{request}");
+    drop(proxy);
+}
+
+#[test]
 fn errors_and_timeouts() {
     let (silent, _seen) = server(b"");
     let (dead, _held) = dead_port();
