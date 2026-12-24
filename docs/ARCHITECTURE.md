@@ -9,7 +9,8 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    CLI and stats output, defaults, limits, timeouts. Where Rust-only dependencies leave no alternative,
    the difference goes into `docs/DEVIATIONS.md`.
 2. **Rust-only dependencies.** No crate that compiles or links C, directly or transitively. `libc`, `nix`
-   and `socket2` are bindings to the system's libc and are fine. Checked against `Cargo.lock`.
+   and `socket2` are bindings to the system's libc and are fine. Checked against the crates that
+   can be built on any platform (`cargo tree --target all`); names that are only in `Cargo.lock` are never built.
 3. **Unknown is an error.** An unimplemented keyword is rejected exactly as C HAProxy rejects an unknown one.
    `-vv` and `feature()` list a feature only once it works.
    **The parser is exactly as strict as C's.** The same configuration gives the same warnings and errors: same texts, order,

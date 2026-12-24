@@ -5,6 +5,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import subprocess
 import threading
 import tomllib
@@ -85,11 +86,16 @@ def is_protected(rel: str) -> bool:
 
 def policy(tree: Path) -> list[str]:
     errors = []
-    lock = tree / "Cargo.lock"
-    if lock.exists():
-        names = {p["name"] for p in tomllib.loads(lock.read_text()).get("package", [])}
+    if (tree / "Cargo.toml").exists():
+        # What can be built, with every feature of ours and on every platform. Cargo.lock also names optional
+        # dependencies of dependencies that nobody turns on, such as ring for rustls.
+        graph = sh(["cargo", "tree", "--workspace", "--all-features", "--target", "all", "--edges", "normal,build,dev",
+                    "--prefix", "none", "--format", "crate {p}"], tree, check=False)
+        names = set(re.findall(r"^crate (\S+) v", graph.stdout, re.M))
+        if graph.returncode or not names:
+            errors.append("cargo tree failed, so the dependencies cannot be checked:\n" + graph.stdout[-1500:])
         if bad := sorted(names & set(CFG["forbidden_crates"])):
-            errors.append(f"Cargo.lock pulls in crates that build or link C code: {', '.join(bad)}")
+            errors.append(f"dependencies that build or link C code: {', '.join(bad)} (see `cargo tree --target all -i <crate>`)")
     if c_files := git("ls-files", "*.c", "*.h", "*.cc", "*.cpp", "*.S", cwd=tree):
         errors.append(f"non-Rust sources: {c_files}")
     return errors

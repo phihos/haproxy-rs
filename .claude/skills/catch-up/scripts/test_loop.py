@@ -151,6 +151,36 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(code, 0, "a failed push does not stop the work")
         self.assertIn("push failed", out)
 
+    def test_c_dependencies(self):
+        """What can be built counts, however it is pulled in; a name that is only in Cargo.lock does not."""
+        def crate(name, more=""):
+            home = self.tmp / "ext" / name
+            (home / "src").mkdir(parents=True, exist_ok=True)
+            (home / "src/lib.rs").write_text("")
+            (home / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n{more}\n[workspace]\n')
+            return f'{{ path = "{home}"'
+        ring = crate("ring", "[features]\nstd = []") + " }"
+        tls = crate("tls", f'[features]\ndefault = ["std"]\nstd = ["ring?/std"]\nring = ["dep:ring"]\n[dependencies]\nring = {{ path = "{self.tmp}/ext/ring", optional = true }}')
+        manifest = self.repo / "crates/hap-core/Cargo.toml"
+        plain = manifest.read_text()
+        check = ("import sys; sys.path.insert(0, '.claude/skills/catch-up/scripts'); import common; "
+                 "print(common.policy(common.MAIN))")
+
+        def verdict(more):
+            manifest.write_text(plain + more)
+            return run([sys.executable, "-B", "-c", check], self.repo)[1].strip()
+        self.assertEqual(verdict(f"[dependencies]\ntls = {tls} }}\n"), "[]", "optional and never turned on")
+        self.assertIn('name = "ring"', (self.repo / "Cargo.lock").read_text())
+        for how in (f"[dependencies]\nring = {ring}\n",
+                    f'[dependencies]\ntls = {tls}, features = ["ring"] }}\n',
+                    f"[build-dependencies]\nring = {ring}\n",
+                    f"[dev-dependencies]\nring = {ring}\n",
+                    f"[target.'cfg(windows)'.dependencies]\nring = {ring}\n",
+                    f'[features]\nx = ["tls/ring"]\n[dependencies]\ntls = {tls} }}\n',
+                    f'[dependencies]\nother = {ring[:-2]}, package = "ring" }}\n'):
+            self.assertIn("build or link C code: ring", verdict(how), how)
+        self.assertIn("cannot be checked", verdict("[dependencies]\nmissing = { path = \"/nowhere\" }\n"))
+
     def test_bug_fixes(self):
         up = ROOT.parent / "upstream/haproxy"
         log = self.git("log", "--no-merges", "-400", "--format=%H %s", "--", "src", cwd=up).splitlines()
