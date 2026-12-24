@@ -1,7 +1,7 @@
 title = "Statistics page and its authentication"
 status = "ready"
 priority = 14
-depends_on = ["runtime-http1"]
+depends_on = ["cli-core"]
 touches = ["crates/hap-proxy/src/stats/", "crates/hap-config/src/proxy/stats.rs"]
 subsystems = []
 upstream = ["src/uri_auth.c", "src/stats-html.c", "src/stats-proxy.c", "src/stats.c", "src/cfgparse-listen.c: the `stats` keywords", "src/http_ana.c: http_handle_stats(), http_stats_check_uri()"]

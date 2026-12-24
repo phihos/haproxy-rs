@@ -1,30 +1,31 @@
-title = "Runtime: listeners, streams and HTTP/1 proxying"
+title = "Runtime: the first HTTP/1 request through the proxy"
 status = "ready"
-priority = 7
+priority = 6
 depends_on = ["proxy-sections", "net-sockets", "process-modes", "global-core-tuning", "logformat-output"]
 touches = ["crates/hap-proxy/", "crates/haproxy/"]
 subsystems = []
-upstream = ["src/listener.c", "src/session.c", "src/stream.c", "src/stconn.c", "src/mux_h1.c", "src/http_ana.c", "src/http_act.c", "src/backend.c: connect_server(), round robin", "src/lb_fwrr.c", "src/haproxy.c: run_poll_loop() and stopping"]
+upstream = ["src/listener.c", "src/session.c", "src/stream.c: process_stream()", "src/stconn.c", "src/mux_h1.c", "src/http_ana.c", "src/http_act.c: the actions of proxy-sections", "src/backend.c: connect_server()", "src/lb_fwrr.c", "src/lb_ss.c and random in src/backend.c", "src/haproxy.c: run_poll_loop() and stopping"]
 vtc = [
   "reg-tests/http-messaging/h1_chunked_resp_to_http10.vtc",
   "reg-tests/http-messaging/h1_set_method_head_resp.vtc",
-  "reg-tests/http-messaging/h1_connect_target_validation.vtc",
   "reg-tests/http-messaging/h1_error_after_content_length.vtc",
   "reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc",
   "reg-tests/http-messaging/h1_absolute_uri_no_host.vtc",
-  "reg-tests/http-messaging/h1_connect_no_host_no_body.vtc",
   "reg-tests/balance/balance-rr.vtc",
 ]
 details = """
-The first requests go through. Before the start, open each test above and check it against what the dependencies implement.
-- One tokio current-thread runtime per HAProxy thread (ARCHITECTURE.md, Runtime), listeners with maxaccept and maxconn backpressure, inherited fd@.
-- A stream as an async task with explicit phases in C's analyser order (docs/analysis/architecture.md 3.1-3.4): filters, tcp rules, sticking, queue
-  and TLS get their place in the order now, their content later. Termination codes and timers recorded where they are decided.
-- H1 on both sides: keep-alive, http-server-close, httpclose, HTTP/1.0, 100-continue, upgrade and CONNECT tunnels, HEAD and bodyless
-  responses, the default error replies, 408 and 504, connection headers as mux_h1.c writes them. TCP mode.
-- Bounded buffers: read stops when the peer does not take the data. No allocation that grows with a body.
-- Rules return, deny, set-header, add-header, del-header, set-var, set-method. Smooth weighted round robin with C's exact sequence.
-- Retries and redispatch on connect failure; idle server connections can follow in an item of their own, http-reuse is then not advertised.
+Small on purpose: five other items wait to work beside each other in the modules this one creates. Hand it in as soon as the tests above pass and the frame is
+sound. Before the start, open each test and check it against what exists; drop one from the list, with the reason in the report, if it needs a later part.
+Frame
+- Modules of hap-proxy, each with its own directory and a clear interface, so that later items own one each: runtime (threads, stopping), listener, session, stream (the
+  phases), h1 (both sides), tcp, http_rules, balance, server (connections), errors (replies), log, cli, stats, check, stick_table. Create only those with content now; describe the
+  others in the crate documentation with the place they plug in.
+- One tokio current-thread runtime per HAProxy thread (ARCHITECTURE.md, Runtime), bound sockets, inherited fd@, maxaccept and maxconn backpressure.
+- A stream as an async task with explicit phases in C's analyser order (docs/analysis/architecture.md 3.1-3.4). Phases of later items are named, empty and in place.
+- Bounded buffers: reading stops when the peer does not take the data. No allocation that grows with a body.
+Behaviour
+- HTTP/1 on both sides with content-length, chunked and close-delimited bodies, HTTP/1.0, client keep-alive; default error replies; client, connect and server timeouts with
+  408, 503 and 504; the rules of proxy-sections; use_backend and default_backend; smooth weighted round robin with C's exact sequence, and random.
 - At start and with -c the reference loads the default error messages, so `tune.bufsize 1` or `tune.http.maxhdr 1` fail there; ours accepts them so far.
 - hap_sample::Context is what expressions ask: implement it on the stream, with real local time, the configuration's environment and host name.
 - hap-net has bind_receiver(), Receiver::listen(), Listener, connect() and Transport. The runtime prefixes bind errors with `Binding [file:line] for frontend x: protocol
@@ -33,11 +34,11 @@ The first requests go through. Before the start, open each test above and check 
   detach and report readiness; those paths exist but have never run, so test them. In each thread forbid new privileges (insecure-setuid-wanted) and forks
   (insecure-fork-wanted), and bind it to its CPUs. `-V` and `-d` print the poller and filter lists.
 - Log-format rendering is LogFormat::check() then render(); the stream implements LogContext. Forced options: options::HTTP for HTTP rules, 0 for set-var-fmt. Port
-  http_fmt_req_line() with it. Once streams run, record %bi, %bp, %si, %sp, the timers and the termination states against the reference (record.py --lines).
+  http_fmt_req_line() with it.
 - With no `balance` line the algorithm is random (hap_config::proxy::Balance), so the runtime needs it besides roundrobin; C draws two servers.
 - The typed proxies are `parser.proxies.list`; rules of a named defaults section are in `rules_from` and run first.
 - SIGINT and SIGTERM kill the process by signal, SIGUSR1 stops softly. `stats socket` listeners must be accepted; the CLI is the next item.
   EPOLL becomes + in the feature table.
-Split hap-proxy into modules by concern from the beginning; most later items work in it in parallel.
-Proof: the tests above, and raw byte comparison with the reference through both proxies for malformed, split and aborted exchanges.
+- Stats sockets are accepted and answer that the CLI does not exist yet. EPOLL becomes + in the feature table.
+Proof: the tests above, and raw byte comparison with the reference through both proxies for a few dozen exchanges, split and malformed ones included.
 """

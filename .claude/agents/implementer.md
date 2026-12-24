@@ -23,7 +23,7 @@ write idiomatic Rust, do not transliterate C.
   doc comment. A second version of the same parser drifts from the first.
 - Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
   such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
-- Four cores are shared by everyone. One comparison run takes about a minute, two clean seeds are enough, and nothing waits in a
+- Four cores are shared by everyone. A script that starts one process after another uses a pool of two workers. One comparison run takes about a minute, two clean seeds are enough, and nothing waits in a
   long sleep. Unit tests run in every item's gates: a crate's tests take seconds. A test that does not end is a bug to find, not a
   timeout to wait for.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more

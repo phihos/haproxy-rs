@@ -1,0 +1,13 @@
+title = "TCP mode and tcp rules"
+status = "ready"
+priority = 9
+depends_on = ["runtime-http1", "config-http-rules"]
+touches = ["crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/tcp_rules.c", "src/tcp_act.c", "src/mux_pt.c", "src/stream.c"]
+vtc = []
+details = """
+mode tcp with half-close, timeouts and tunnels, tcp-request connection, session and content rules with inspect-delay, tcp-response, payload fetches on live data, the upgrade to HTTP, PROXY protocol on both sides.
+Proof: reg-tests/tcp-rules and reg-tests/connection/proxy_protocol_*.vtc that need nothing else.
+Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+"""

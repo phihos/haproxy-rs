@@ -1,0 +1,14 @@
+title = "Queues, retries, redispatch and reuse of server connections"
+status = "ready"
+priority = 9
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/"]
+subsystems = []
+upstream = ["src/backend.c", "src/queue.c", "src/server.c: idle connections", "src/lb_chash.c, src/lb_fas.c, src/lb_map.c, src/lb_fwlc.c"]
+vtc = []
+details = """
+maxconn and the queues with priorities, retries, redispatch, retry-on, turn-around, http-reuse with the idle pools and pool limits, and all balance algorithms with hash-type: identical server for identical
+requests. Split the algorithms off as an item of their own if this grows beyond 3000 lines.
+Proof: reg-tests/connection/http_reuse_*.vtc and reg-tests/balance, and 1000 requests per algorithm through both proxies.
+Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+"""

@@ -1,0 +1,14 @@
+title = "HTTP/1 connection handling in full"
+status = "ready"
+priority = 8
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/mux_h1.c", "src/http_ana.c: http_wait_for_request(), http_wait_for_response(), http_end_*()"]
+vtc = ["reg-tests/http-messaging/h1_connect_target_validation.vtc", "reg-tests/http-messaging/h1_connect_no_host_no_body.vtc", "reg-tests/http-messaging/h1_to_h1.vtc"]
+details = """
+http-server-close, httpclose, http-pretend-keepalive, server keep-alive as far as reuse is not needed, 100-continue, upgrade and CONNECT tunnels with timeout tunnel, HEAD and bodyless
+responses, half-close and nolinger, http-ignore-probes, timeouts http-request and http-keep-alive, h1-case-adjust, accepted violations and hardening, the text of connection headers.
+Proof: the reg-tests of http-messaging that need nothing else, and byte comparison through both proxies.
+Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+"""

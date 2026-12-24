@@ -1,0 +1,15 @@
+title = "The runtime API: sockets, commands, levels"
+status = "ready"
+priority = 8
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-proxy/src/cli/"]
+subsystems = []
+upstream = ["src/cli.c", "src/stats.c and src/stats-proxy.c: show stat, show info", "src/stats-file.c is not part of this"]
+vtc = ["reg-tests/webstats/missing-stats-fields.vtc", "reg-tests/cli/cmdline_full_buffer.vtc"]
+details = """
+Command lines as C reads them (several per line, payload with <<, prompt modes, half-closed clients), levels and expert modes, help and errors for unknown commands, registry of commands
+as const tables. First commands: help, prompt, quit, show info, show stat in all formats, show env, show errors, clear counters, set and get of what exists, disable and enable
+frontend and server. The counters of proxies and servers behind show stat, which every other item then feeds.
+Proof: the tests above and those of reg-tests/stats and reg-tests/cli that need nothing else, output compared with the reference.
+Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+"""
