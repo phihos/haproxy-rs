@@ -24,6 +24,14 @@ groups, commands on the stats socket between the requests, held streams. All but
 side) must be identical. `leastconn` only takes a step where C has no draw to make: among servers of equal load C
 picks one of three queues by chance.
 
+## Compression and other filters that change bytes
+
+`exchange.py cases_compression.py` compares the compressed bytes. They are the same only where both proxies flush at
+the same places, so a case sends small pieces with pauses; for big bodies compare the decoded content, which
+`compload.py BINARY SECONDS SEED [listen lines...]` does under load on four threads (once per proxy; a later `global`
+and its keywords may be given as the last lines). The reference's `show info` rates move with when it is asked, its
+`show stat` counters do not. A script that ends with `os._exit` (to leave server threads behind) must flush stdout.
+
 ## Server connections
 
 ```sh
