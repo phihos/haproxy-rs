@@ -1,5 +1,5 @@
 title = "HTTP compression filter"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["slz-deflate", "config-bwlim", "http-rules"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-config/src/filters/compression.rs"]

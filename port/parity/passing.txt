@@ -2,6 +2,11 @@ reg-tests/balance/balance-rr.vtc
 reg-tests/balance/balance-uri.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
 reg-tests/cli/levels.vtc
+reg-tests/compression/basic.vtc
+reg-tests/compression/etags_conversion.vtc
+reg-tests/compression/filter-before-options.vtc
+reg-tests/compression/min_size.vtc
+reg-tests/compression/vary.vtc
 reg-tests/connection/expect_proxy.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
 reg-tests/connection/http_reuse_never.vtc
