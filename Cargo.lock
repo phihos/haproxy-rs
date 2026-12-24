@@ -332,6 +332,7 @@ dependencies = [
  "cbc",
  "des",
  "graviola",
+ "hap-core",
  "md-5",
  "pkcs5",
  "rustls-pki-types",

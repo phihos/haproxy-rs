@@ -78,7 +78,7 @@ fn store(t: &mut Target, what: &str, kind: CaKind) -> Result<Vec<u8>, Problem> {
             .unwrap_or(certificates::CA_DIR),
     };
     let mut reports = Vec::new();
-    let store = &mut t.context.global.tls;
+    let store = &mut t.context.global.tls.store;
     let loaded = store.load_ca_file(&files, &value, kind, &mut reports);
     for report in reports {
         let message = certificates::message(&report.message);

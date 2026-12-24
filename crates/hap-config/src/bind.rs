@@ -2,6 +2,7 @@
 //! C: cfgparse.c: str2listener(); listener.c, cfgparse-tcp.c,
 //! cfgparse-unix.c, cli.c: bind keywords
 
+mod certificates;
 mod checks;
 mod options;
 mod ssl;
@@ -13,12 +14,15 @@ use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, parse_address};
 use hap_core::fingerprint::best_match;
 
 use hap_http::h1::Hardening;
+use hap_tls::store::Report;
 
+use crate::certificates::{self as loaded, Certificates};
 use crate::global::{ParserEnv, Shards, System};
 use crate::parse::Context;
 use crate::proxy::server::Mux;
 use crate::sections::hardening::Profiles;
 
+pub use certificates::Instance;
 pub(crate) use checks::{Frontend, finalize, finish_line, prepare};
 pub use ssl::{BindQuic, BindTls, ClientVerify, QuicSocket};
 pub use threads::{ThreadGroup, ThreadSet};
@@ -153,6 +157,8 @@ pub(crate) enum Error {
     /// Reported, and the next option follows (`ERR_ABORT` without
     /// `ERR_FATAL`).
     Alert(Vec<u8>),
+    /// Worth a warning; the options go on.
+    Warning(Vec<u8>),
     /// C says nothing more than which option it was.
     Unexplained,
 }
@@ -161,12 +167,6 @@ impl From<Vec<u8>> for Error {
     fn from(message: Vec<u8>) -> Error {
         Error::Fatal(message)
     }
-}
-
-/// A message of its own that an option prints, before what it returns.
-enum Note {
-    Alert(Vec<u8>),
-    Warning(Vec<u8>),
 }
 
 /// What an option may look at besides its line.
@@ -180,12 +180,25 @@ pub(crate) struct Options<'a> {
     pub experimental_used: bool,
     pub h2_frontend: bool,
     pub quic_interop: bool,
-    notes: Vec<Note>,
+    /// Where `@system-ca` points.
+    ca_dir: &'a [u8],
+    /// Taken out of the settings while the option loads into it.
+    certificates: Certificates,
+    /// Messages of its own that an option prints, before what it returns.
+    notes: Vec<Report>,
 }
 
 impl<'a> Options<'a> {
-    pub(crate) fn new(context: &'a Context, others: &'a [BindLine]) -> Options<'a> {
+    /// `certificates` are those of `context`, which [`Effects::apply`] puts
+    /// back.
+    pub(crate) fn new(
+        context: &'a Context,
+        others: &'a [BindLine],
+        certificates: Certificates,
+    ) -> Options<'a> {
         Options {
+            ca_dir: context.env.get(b"SSL_CERT_DIR").unwrap_or(loaded::CA_DIR),
+            certificates,
             system: context.system,
             others,
             hardening: &context.sections.hardening,
@@ -198,12 +211,20 @@ impl<'a> Options<'a> {
     }
 
     pub(crate) fn alert(&mut self, parts: &[&[u8]]) {
-        self.notes.push(Note::Alert(parts.concat()));
+        self.notes.push(Report {
+            alert: true,
+            message: parts.concat(),
+        });
+    }
+
+    fn say(&mut self, reports: Vec<Report>) {
+        self.notes.extend(reports);
     }
 
     pub(crate) fn effects(self) -> Effects {
         Effects {
             experimental: self.experimental_used,
+            certificates: self.certificates,
             notes: self.notes,
         }
     }
@@ -212,16 +233,20 @@ impl<'a> Options<'a> {
 /// What an option did besides changing its line.
 pub(crate) struct Effects {
     experimental: bool,
-    notes: Vec<Note>,
+    certificates: Certificates,
+    notes: Vec<Report>,
 }
 
 impl Effects {
     pub(crate) fn apply(self, context: &mut Context) {
         context.global.experimental_used |= self.experimental;
+        context.global.tls = self.certificates;
         for note in self.notes {
-            match note {
-                Note::Alert(message) => context.diag.alert(message),
-                Note::Warning(message) => context.diag.warning(message),
+            let message = loaded::message(&note.message);
+            if note.alert {
+                context.diag.alert(message);
+            } else {
+                context.diag.warning(message);
             }
         }
     }
@@ -248,20 +273,20 @@ const FOR_REVERSE: &[&str] = &[
 const KEYWORDS: &[Keyword] = &[
     Keyword("allow-0rtt", 0, ssl::switch),
     Keyword("alpn", 1, ssl::alpn),
-    Keyword("ca-file", 1, ssl::store),
-    Keyword("ca-verify-file", 1, ssl::store),
+    Keyword("ca-file", 1, certificates::store),
+    Keyword("ca-verify-file", 1, certificates::store),
     Keyword("ca-ignore-err", 1, ssl::ignore_errors),
     Keyword("ca-sign-file", 1, ssl::ca_sign_file),
     Keyword("ca-sign-pass", 1, ssl::text),
     Keyword("ciphers", 1, ssl::text),
     Keyword("ciphersuites", 1, ssl::text),
     Keyword("client-sigalgs", 1, ssl::text),
-    Keyword("crl-file", 1, ssl::store),
-    Keyword("crt", 1, ssl::crt),
+    Keyword("crl-file", 1, certificates::store),
+    Keyword("crt", 1, certificates::crt),
     Keyword("crt-ignore-err", 1, ssl::ignore_errors),
-    Keyword("crt-list", 1, ssl::crt_list),
+    Keyword("crt-list", 1, certificates::crt_list),
     Keyword("curves", 1, ssl::text),
-    Keyword("default-crt", 1, ssl::crt),
+    Keyword("default-crt", 1, certificates::crt),
     Keyword("ecdhe", 1, ssl::text),
     Keyword("force-sslv3", 0, ssl::version_option),
     Keyword("force-tlsv10", 0, ssl::version_option),

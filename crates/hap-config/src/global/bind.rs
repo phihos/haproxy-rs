@@ -69,11 +69,12 @@ pub(super) fn parse_socket(
             }
             message
         })?;
-        let mut options = Options::new(context, &context.global.stats.sockets);
+        let certificates = std::mem::take(&mut context.global.tls);
+        let mut options = Options::new(context, &context.global.stats.sockets, certificates);
         let applied = option.apply(&mut options, &mut bind, word, statement.arg(at + 1));
         options.effects().apply(context);
         applied.map_err(|error| match error {
-            Error::Fatal(error) | Error::Alert(error) => {
+            Error::Fatal(error) | Error::Alert(error) | Error::Warning(error) => {
                 cat(&[b"'stats socket' : '", &error, b"'"])
             }
             Error::Unexplained => cat(&[

@@ -6,80 +6,127 @@ use std::sync::Arc;
 
 use super::certificate::CertificateData;
 use super::{Environment, Report, Store, text};
+use crate::x509;
 
 /// The file keywords, in the order C loads and compares them.
-const FILES: [&str; 4] = ["key", "ocsp", "issuer", "sctl"];
+pub(super) const FILES: [&str; 4] = ["key", "ocsp", "issuer", "sctl"];
 
 /// What a line says about its certificate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CertificateOptions {
-    /// `crt`, which replaces the path of the line.
+    /// `crt`: the file of a `crt-store` line. A `crt-list` line has its path
+    /// in front, which wins over this.
     pub certificate: Option<Vec<u8>>,
     /// `key`, `ocsp`, `issuer` and `sctl`.
     pub files: [Option<Vec<u8>>; 4],
+    /// `ocsp-update`
+    pub ocsp_update: Option<bool>,
     /// `jwt on`
     pub jwt: bool,
+    /// `acme`: the section that renews the certificate.
+    pub acme: Option<Vec<u8>>,
+    /// `domains` and `ips`, as written.
+    pub domains: Option<Vec<u8>>,
+    pub ips: Option<Vec<u8>>,
+    /// `generate-dummy on`
+    pub generate_dummy: bool,
+    pub key_type: Option<Vec<u8>>,
+    pub key_bits: i64,
+    pub curves: Option<Vec<u8>>,
     /// Some keyword was given: the certificate must be described the same way
     /// wherever it is named.
     pub used: bool,
+    /// Described by a `crt-store`, so that naming it without keywords is fine.
+    pub from_store: bool,
 }
 
 /// Why a word was not taken.
-pub(super) enum Refused {
+#[derive(Debug)]
+pub enum Refused {
     Unknown,
+    /// The message, without the place.
     Value(Vec<u8>),
 }
 
 impl CertificateOptions {
-    /// Takes a keyword with its value; the result is a warning. `acme`,
-    /// `generate-dummy` and `ocsp-update` are not implemented, so they are
-    /// unknown.
-    pub(super) fn keyword(
+    /// Takes a keyword with its value; the result is a warning.
+    pub fn keyword(
         &mut self,
         word: &[u8],
         value: Option<&[u8]>,
     ) -> Result<Option<Vec<u8>>, Refused> {
         let value = value.unwrap_or_default();
-        let slot = match word {
-            b"crt" => &mut self.certificate,
-            b"jwt" => {
-                self.jwt = match value {
-                    b"on" => true,
-                    b"off" => false,
-                    _ => {
-                        return Err(Refused::Value(text(&[
-                            b"cannot parse 'jwt' value '",
-                            value,
-                            b"', 'on' or 'off' is expected.\n",
-                        ])));
-                    }
-                };
-                self.used = true;
-                return Ok(None);
-            }
-            _ => match FILES.iter().position(|f| f.as_bytes() == word) {
-                Some(at) => &mut self.files[at],
-                None => return Err(Refused::Unknown),
-            },
+        let expected = |what: &str| {
+            Refused::Value(text(&[
+                b"cannot parse '",
+                word,
+                b"' value '",
+                value,
+                b"', ",
+                what.as_bytes(),
+                b".\n",
+            ]))
         };
-        let warning = slot
-            .is_some()
-            .then(|| text(&[b"'", word, b"' already specified, overwriting."]));
-        *slot = Some(value.to_vec());
+        let switch = || match value {
+            b"on" => Ok(true),
+            b"off" => Ok(false),
+            _ => Err(expected("'on' or 'off' is expected")),
+        };
+        let slot = match word {
+            b"crt" => Some(&mut self.certificate),
+            b"acme" => Some(&mut self.acme),
+            b"domains" => Some(&mut self.domains),
+            b"ips" => Some(&mut self.ips),
+            b"keytype" => Some(&mut self.key_type),
+            b"curves" => Some(&mut self.curves),
+            _ => FILES
+                .iter()
+                .position(|f| f.as_bytes() == word)
+                .map(|at| &mut self.files[at]),
+        };
+        let mut warning = None;
+        if let Some(slot) = slot {
+            warning = slot
+                .is_some()
+                .then(|| text(&[b"'", word, b"' already specified, overwriting."]));
+            *slot = Some(value.to_vec());
+        } else {
+            match word {
+                b"jwt" => self.jwt = switch()?,
+                b"ocsp-update" => self.ocsp_update = Some(switch()?),
+                b"generate-dummy" => self.generate_dummy = switch()?,
+                b"bits" => {
+                    let (number, end) = hap_core::number::strtol(value, 10);
+                    if end != value.len() {
+                        return Err(expected("an integer is expected"));
+                    }
+                    self.key_bits = number;
+                }
+                // A name for `crt-store` lines, which means nothing elsewhere.
+                b"alias" => {}
+                _ => return Err(Refused::Unknown),
+            }
+        }
         self.used = true;
         Ok(warning)
     }
-}
 
-/// How a certificate in the store was described.
-pub(super) type Stored = CertificateOptions;
+    /// The keywords that are understood but that nothing acts on yet.
+    pub(super) fn unserved(&self) -> Vec<&'static str> {
+        [
+            (self.ocsp_update == Some(true), "ocsp-update"),
+            (self.acme.is_some(), "acme"),
+            (self.generate_dummy, "generate-dummy"),
+        ]
+        .into_iter()
+        .filter_map(|(set, word)| set.then_some(word))
+        .collect()
+    }
 
-impl CertificateOptions {
     fn differences(&self, new: &CertificateOptions) -> Vec<u8> {
         let shown = |v: &Option<Vec<u8>>| v.clone().unwrap_or_else(|| b"(null)".to_vec());
         let mut out = Vec::new();
-        for (at, name) in FILES.iter().enumerate() {
-            let (old, new) = (&self.files[at], &new.files[at]);
+        let mut compare = |name: &str, old: &Option<Vec<u8>>, new: &Option<Vec<u8>>| {
             if old != new {
                 out.extend(text(&[
                     b"- different parameter '",
@@ -91,14 +138,51 @@ impl CertificateOptions {
                     b"'\n",
                 ]));
             }
+        };
+        for (at, name) in FILES.iter().enumerate() {
+            compare(name, &self.files[at], &new.files[at]);
         }
+        // `ocsp-update.mode` is off.
+        if self.ocsp_update.unwrap_or(false) != new.ocsp_update.unwrap_or(false) {
+            let mode = |m: Option<bool>| match m {
+                None => "'default' (ocsp-update.mode off)",
+                Some(true) => "'on'",
+                Some(false) => "'off'",
+            };
+            let line = format!(
+                "- different parameter 'ocsp-update' : previously {} vs {}\n",
+                mode(self.ocsp_update),
+                mode(new.ocsp_update)
+            );
+            out.extend(line.into_bytes());
+        }
+        let mut compare = |name: &str, old: &Option<Vec<u8>>, new: &Option<Vec<u8>>| {
+            if old != new {
+                out.extend(text(&[
+                    b"- different parameter '",
+                    name.as_bytes(),
+                    b"' : previously '",
+                    &shown(old),
+                    b"' vs '",
+                    &shown(new),
+                    b"'\n",
+                ]));
+            }
+        };
+        compare("acme", &self.acme, &new.acme);
+        compare("keytype", &self.key_type, &new.key_type);
+        compare("curves", &self.curves, &new.curves);
         out
     }
 
     /// `ckch_conf_cmp()`: `self` is how the certificate was first described.
     pub(super) fn differs_from(&self, new: &CertificateOptions) -> Option<Vec<u8>> {
         let mut out = Vec::new();
-        if self.used && !new.used {
+        if self.from_store {
+            if !new.used {
+                return None;
+            }
+        } else if self.used && !new.used {
             out.extend_from_slice(
                 b"Can't use the certificate previously defined with keywords without these keywords:\n",
             );
@@ -112,33 +196,97 @@ impl CertificateOptions {
         out.extend(self.differences(new));
         (!out.is_empty()).then_some(out)
     }
+}
 
-    pub(super) fn differs_from_plain(&self) -> Option<Vec<u8>> {
-        self.differs_from(&CertificateOptions::default())
+/// How a certificate in the store was described.
+pub(super) type Stored = CertificateOptions;
+
+/// What `crt` itself checks of the keywords that make up a certificate.
+fn check_generation(options: &CertificateOptions) -> Result<(), Vec<u8>> {
+    if !options.generate_dummy {
+        if options.key_type.is_some() || options.key_bits != 0 || options.curves.is_some() {
+            return Err(
+                b"keyword 'keytype', 'bits' and 'curves' require 'generate-dummy' set to 'on'\n"
+                    .to_vec(),
+            );
+        }
+        return Ok(());
     }
+    let elliptic = match options.key_type.as_deref() {
+        None | Some(b"RSA") => false,
+        Some(b"ECDSA") => true,
+        Some(_) => return Err(b"keyword 'keytype' requires either 'RSA' or 'ECDSA'.".to_vec()),
+    };
+    let curves = options.curves.as_deref().unwrap_or(b"P-384");
+    if elliptic && x509::curve_group(curves).is_none() {
+        return Err(text(&[b"unsupported curves '", curves, b"'."]));
+    }
+    Ok(())
 }
 
 impl Store {
-    /// Loads a certificate as a line describes it,
+    /// Loads a certificate as a `crt-list` line describes it,
     /// `ckch_store_new_load_files_conf()`, and keeps it under `path`. Without
-    /// a file keyword the extra files are looked for; with one, only what is
-    /// named is read.
+    /// a file keyword the extra files are looked for, and C goes on when that
+    /// fails: `None`, with the complaint added to `said`. With one, only what
+    /// is named is read.
     pub(super) fn load_with_options(
         &mut self,
         env: &dyn Environment,
         path: &[u8],
         options: &CertificateOptions,
+        said: &mut Vec<u8>,
         reports: &mut Vec<Report>,
-    ) -> Result<Arc<CertificateData>, Vec<u8>> {
+    ) -> Result<Option<Arc<CertificateData>>, Vec<u8>> {
         let data = if options.files.iter().all(Option::is_none) {
-            Arc::new(self.load_files(env, path, reports)?)
+            match self.load_files(env, path, reports) {
+                Ok(data) => Some(Arc::new(data)),
+                Err(why) => {
+                    said.extend(why);
+                    None
+                }
+            }
         } else {
-            Arc::new(self.load_named(env, path, options, reports)?)
+            match self.load_named(env, path, options, reports) {
+                Ok((data, more)) => {
+                    said.extend(more);
+                    data.map(Arc::new)
+                }
+                Err(why) => return Err([&said[..], &why].concat()),
+            }
         };
         self.certificates.insert(path.to_vec(), data.clone());
-        if options.used {
-            self.stored.insert(path.to_vec(), options.clone());
-        }
+        self.stored.insert(path.to_vec(), options.clone());
         Ok(data)
+    }
+
+    /// A `load` line of a `crt-store`, `crtstore_parse_load()`: what it
+    /// names is kept under `name`, which the caller makes of the alias, the
+    /// store's name and `crt-base`. `false` when the name is taken.
+    pub fn crt_store_load(
+        &mut self,
+        env: &dyn Environment,
+        name: &[u8],
+        options: &CertificateOptions,
+        reports: &mut Vec<Report>,
+    ) -> Result<bool, Vec<u8>> {
+        let file = options.certificate.clone().unwrap_or_default();
+        let checked = check_generation(options).map_err(|mut why| {
+            why.extend(text(&[b" '", &file, b"' cannot be read or parsed."]));
+            why
+        });
+        checked?;
+        let (data, _) = self.load_named(env, &file, options, reports)?;
+        if self.certificates.contains_key(name) {
+            return Ok(false);
+        }
+        self.certificates.insert(name.to_vec(), data.map(Arc::new));
+        let stored = CertificateOptions {
+            used: true,
+            from_store: true,
+            ..options.clone()
+        };
+        self.stored.insert(name.to_vec(), stored);
+        Ok(true)
     }
 }

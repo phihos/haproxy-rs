@@ -49,7 +49,7 @@ fn weak(certificate: &Certificate, level: u8) -> bool {
 
 /// What `SSL_CTX_use_certificate()` and `SSL_CTX_set1_chain()` refuse:
 /// `ssl_sock_load_cert_chain()`.
-pub(super) fn check_server(data: &CertificateData, path: &[u8], level: u8) -> Result<(), Vec<u8>> {
+pub fn check(data: &CertificateData, path: &[u8], level: u8) -> Result<(), Vec<u8>> {
     let failed = |what: &str, why: &str| {
         text(&[
             b"unable to load ",

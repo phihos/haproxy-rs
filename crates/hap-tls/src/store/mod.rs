@@ -22,9 +22,10 @@ use std::sync::Arc;
 
 pub use cafile::{CaFile, CaKind};
 pub use certificate::{CertificateData, ExtraFiles};
-pub use crtlist::{BindOptions, Entry, Failed, Keyword};
+pub use crtlist::{BindOptions, Entry, Failed, Keyword, Named};
 pub use names::{SniEntry, SniNames, certificate_names};
-pub use options::CertificateOptions;
+pub use options::{CertificateOptions, Refused};
+pub use security::check as check_certificate;
 
 /// What the store needs from its caller.
 pub trait Environment {
@@ -101,7 +102,9 @@ impl Report {
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub options: Options,
-    certificates: BTreeMap<Vec<u8>, Arc<CertificateData>>,
+    /// `None` for one that a `crt-list` line named and that could not be
+    /// loaded: C keeps it, empty.
+    certificates: BTreeMap<Vec<u8>, Option<Arc<CertificateData>>>,
     /// How those described by keywords were described.
     stored: BTreeMap<Vec<u8>, options::Stored>,
     ca_files: BTreeMap<Vec<u8>, Arc<CaFile>>,
@@ -124,7 +127,7 @@ impl Store {
     }
 
     pub fn certificate(&self, path: &[u8]) -> Option<&Arc<CertificateData>> {
-        self.certificates.get(path)
+        self.certificates.get(path)?.as_ref()
     }
 
     pub fn ca_file(&self, path: &[u8]) -> Option<&Arc<CaFile>> {
@@ -145,7 +148,14 @@ impl Store {
         reports: &mut Vec<Report>,
     ) -> Result<Arc<CertificateData>, Vec<u8>> {
         let data = match self.certificates.get(path) {
-            Some(data) => data.clone(),
+            Some(Some(data)) => data.clone(),
+            Some(None) => {
+                return Err(text(&[
+                    b"unable to load SSL private key into SSL Context '",
+                    path,
+                    b"'.\n",
+                ]));
+            }
             None => {
                 let missing = match env.is_dir(path) {
                     Ok(false) => None,
@@ -166,7 +176,7 @@ impl Store {
                 self.load_certificate(env, path, reports)?
             }
         };
-        security::check_server(&data, path, self.options.security_level)?;
+        check_certificate(&data, path, self.options.security_level)?;
         Ok(data)
     }
 
@@ -179,7 +189,30 @@ impl Store {
         reports: &mut Vec<Report>,
     ) -> Result<Arc<CertificateData>, Vec<u8>> {
         let data = Arc::new(self.load_files(env, path, reports)?);
-        self.certificates.insert(path.to_vec(), data.clone());
+        self.certificates.insert(path.to_vec(), Some(data.clone()));
+        // Which files it came from, as messages about it name them.
+        let mut base = path.to_vec();
+        if self.options.extra_files_noext && base.ends_with(b".crt") {
+            base.truncate(base.len() - 4);
+        }
+        let extra = self.options.extra_files;
+        let with =
+            |wanted: bool, extension: &str| wanted.then(|| text(&[&base, extension.as_bytes()]));
+        let own_key = env.is_dir(&text(&[&base, b".key"])).is_ok() && data.key_elsewhere;
+        let stored = CertificateOptions {
+            files: [
+                Some(if own_key {
+                    text(&[&base, b".key"])
+                } else {
+                    path.to_vec()
+                }),
+                with(extra.ocsp, ".ocsp"),
+                with(extra.issuer && data.ocsp_response.is_some(), ".issuer"),
+                with(extra.sctl, ".sctl"),
+            ],
+            ..CertificateOptions::default()
+        };
+        self.stored.insert(path.to_vec(), stored);
         Ok(data)
     }
 }

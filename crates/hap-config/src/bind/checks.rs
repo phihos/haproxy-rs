@@ -7,12 +7,12 @@ use hap_core::addr::{Address, Protocol, SockType};
 use hap_core::text::invalid_name_char;
 
 use super::threads::{self, ThreadGroup};
-use super::{BindLine, BindShards, ClientVerify};
+use super::{BindLine, BindShards};
 use crate::diag::Diagnostics;
 use crate::global::{Global, System};
 use crate::parse::Context;
 use crate::proxy::Mode;
-use crate::proxy::server::{MUXES, Mux, MuxMode, TLS_VERSIONS};
+use crate::proxy::server::{MUXES, Mux, MuxMode, TLS_VERSIONS, TlsVersions};
 use crate::text::cat;
 use crate::tls;
 
@@ -384,14 +384,15 @@ pub(crate) fn prepare(
     system: &dyn System,
     diag: &mut Diagnostics,
 ) -> bool {
+    let line = Line { front, bind };
     if !bind.tls.enabled {
+        // C only prepares the lines whose transport is TLS, so its warning
+        // about certificates without `ssl` is never seen.
         return false;
     }
-    let line = Line { front, bind };
     let tls = &bind.tls;
-    let certificates = tls.certificate_count();
     let none = "no SSL certificate specified for bind";
-    if certificates == 0 {
+    if tls.sni.is_empty() {
         if tls.strict_sni && !tls.generate_certificates {
             diag.warning(line.message(none, ", ssl connections will fail (use 'crt')."));
         } else {
@@ -399,22 +400,43 @@ pub(crate) fn prepare(
             return true;
         }
     }
-    if tls.strict_sni && tls.default_certificate {
+    if tls.strict_sni && tls.explicit_default() {
         diag.warning(line.message(
             "both 'default-crt' and 'strict-sni' keywords are used in bind",
             ", certificates won't be used as fallback (use 'crt' instead).",
         ));
     }
+    if tls.generate_certificates && !tls.has_default() {
+        let place = format!(
+            "' and 'generate-certificates' option at [{}:{}] (use 'crt').",
+            String::from_utf8_lossy(&bind.file),
+            bind.line
+        );
+        diag.alert(cat(&[
+            b"Proxy '",
+            front.name,
+            b"': no SSL certificate specified for bind '",
+            &bind.argument,
+            place.as_bytes(),
+        ]));
+        return true;
+    }
     let mut failed = check_versions(&line, diag);
 
-    let ca = tls.ca_file.is_some() || tls.ca_verify_file.is_some();
-    if tls.verify != ClientVerify::None && !ca {
-        // Once for the context to start with, and once for each certificate's.
-        let mut message = line
-            .message("verify is enabled but no CA file specified for bind", ".\n")
-            .repeat(1 + certificates);
-        message.pop();
-        diag.alert(message);
+    // One message for all that the contexts lack, the one the line starts
+    // with and then each certificate's.
+    let mut lacking = Vec::new();
+    for entry in tls.contexts() {
+        if entry.is_some_and(|e| no_version_left(&tls.versions, &e.versions)) {
+            lacking.extend(line.message("all SSL/TLS versions are disabled for bind", ".\n"));
+        }
+        if tls.verification_lacks_ca(entry) {
+            let what = "verify is enabled but no CA file specified for bind";
+            lacking.extend(line.message(what, ".\n"));
+        }
+    }
+    if lacking.pop().is_some() {
+        diag.alert(lacking);
         failed = true;
     }
 
@@ -453,6 +475,15 @@ pub(crate) fn prepare(
         }
     }
     failed
+}
+
+/// Whether the limits of a `crt-list` line and of its `bind` line leave no
+/// version, in `ssl_sock_prepare_ctx()`, which does not look at `no-tlsv1x`.
+fn no_version_left(bind: &TlsVersions, entry: &TlsVersions) -> bool {
+    let min = if entry.min > 0 { entry.min } else { bind.min };
+    let max = if entry.max > 0 { entry.max } else { bind.max };
+    // TLSv1.0 is the second; SSLv3 is not there.
+    !(2..=TLS_VERSIONS.len() as u8).any(|v| (min == 0 || v >= min) && (max == 0 || v <= max))
 }
 
 /// The versions part of `ssl_initial_ctx()`. True if none is left.
@@ -539,6 +570,8 @@ impl BindLine {
         settings
             .iter()
             .filter_map(|&(set, name)| set.then_some(name))
+            // Keywords of `crt-list` lines.
+            .chain(self.tls.unserved.iter().copied())
             .collect()
     }
 }

@@ -12,6 +12,7 @@ aes = "0.9"
 cbc = { version = "0.2", features = ["alloc"] }
 des = "0.9"
 graviola = "0.4"
+hap-core = { path = "../hap-core" }
 md-5 = "0.11"
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"

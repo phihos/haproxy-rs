@@ -3,8 +3,9 @@
 
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
+use hap_tls::store::Report;
 
-use super::{AccessLevel, BindLine, BindShards, Error, Note, Options, SeverityOutput, required};
+use super::{AccessLevel, BindLine, BindShards, Error, Options, SeverityOutput, required};
 use crate::global::MAX_THREADS;
 use crate::proxy::server::MUXES;
 
@@ -240,11 +241,10 @@ pub(super) fn tcp_ut(
 ) -> Result<(), Error> {
     let value = required(word, value, "TCP User Timeout value")?;
     let parsed = parse_time(value, TimeUnit::Millis);
-    options.notes.extend(
-        parsed
-            .warning
-            .map(|w| Note::Warning(w.strip_suffix(b"\n").unwrap_or(&w).to_vec())),
-    );
+    options.notes.extend(parsed.warning.map(|message| Report {
+        alert: false,
+        message,
+    }));
     bind.tcp_user_timeout = parsed.value.map_err(|error| {
         let limit = match error {
             TimeError::Overflow => "' (maximum value is 2147483647 ms or ~24.8 days)".to_string(),
@@ -400,11 +400,10 @@ pub(super) fn idle_ping(
         return Err([b"'", word, b"' expects an argument."].concat().into());
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    options.notes.extend(
-        parsed
-            .warning
-            .map(|w| Note::Warning(w.strip_suffix(b"\n").unwrap_or(&w).to_vec())),
-    );
+    options.notes.extend(parsed.warning.map(|message| Report {
+        alert: false,
+        message,
+    }));
     bind.idle_ping = parsed.value.map_err(|error| {
         let (kind, limit): (&[u8], &str) = match error {
             TimeError::Overflow => (b"overflow", "maximum value is 2147483647 ms (~24.8 days)"),

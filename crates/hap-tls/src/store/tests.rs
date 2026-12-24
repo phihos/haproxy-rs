@@ -421,6 +421,8 @@ impl BindOptions for Bind {
 
     fn keyword(
         &mut self,
+        _: &mut Store,
+        _: &mut Vec<Report>,
         args: &[&[u8]],
         at: usize,
         settings: &mut Self::Settings,
@@ -470,6 +472,7 @@ type List = Vec<Entry<Vec<Vec<u8>>>>;
 fn crt_list(list: &[u8]) -> Result<List, String> {
     Store::default()
         .crt_list(&list_files(list), b"list", None, &mut Bind, &mut Vec::new())
+        .map(|(entries, _)| entries)
         .map_err(|e| String::from_utf8_lossy(&e).into_owned())
 }
 
@@ -537,12 +540,9 @@ fn crt_list_errors() {
         ),
         (
             b"bundle [jwt on]\n",
-            "Can't load 'bundle'. Using crt-store keyword is not compatible with multi certificates bundle.\n",
+            "Can't load 'bundle'. Using crt-store keyword is not compatible with multi certificates bundle.\nCan't load 'bundle'. Using crt-store keyword is not compatible with multi certificates bundle.\n",
         ),
-        (
-            b"b [key none]\n",
-            "unable to load private key from file 'none' (error:1E08010C:DECODER routines::unsupported).\n 'none' cannot be read or parsed.",
-        ),
+        (b"b [key none]\n", " 'none' cannot be read or parsed."),
     ] {
         let found = crt_list(list).err();
         assert_eq!(found.as_deref(), Some(said), "{}", list.escape_ascii());
@@ -556,7 +556,7 @@ fn crt_base_and_named_files() {
     let mut reports = Vec::new();
     // The key of another certificate is accepted here, as OpenSSL takes it.
     let found = store.crt_list(&files, b"list", None, &mut Bind, &mut reports);
-    assert_eq!(found.map(|f| f.len()).ok(), Some(1));
+    assert_eq!(found.map(|f| f.0.len()).ok(), Some(1));
     let base = store.crt_list(
         &list_files(b"a\n"),
         b"list",
@@ -565,10 +565,10 @@ fn crt_base_and_named_files() {
         &mut reports,
     );
     assert_eq!(
-        base.map(|f| f[0].path.clone()).ok(),
+        base.map(|f| f.0[0].path.clone()).ok(),
         Some(b"base/a".to_vec())
     );
-    let again = store.bind_certificates::<()>(&files, b"a", &mut reports);
+    let again = store.bind_certificates::<()>(&files, b"a", &mut reports, &mut |_, _| Ok(()));
     let said = String::from_utf8_lossy(&again.expect_err("a clash")).into_owned();
     assert!(
         said.starts_with("Can't load 'a', is already defined with incompatible parameters:\n ")
@@ -579,17 +579,32 @@ fn crt_base_and_named_files() {
 fn directories_and_bundles() {
     let files = list_files(b"");
     let load = |path: &str| {
-        let mut store = Store::default();
-        let found = store.bind_certificates::<()>(&files, path.as_bytes(), &mut Vec::new());
-        found.map(|f| f.iter().map(|e| e.path.clone()).collect::<Vec<_>>())
+        let mut found = Vec::new();
+        let named = Store::default().bind_certificates::<()>(
+            &files,
+            path.as_bytes(),
+            &mut Vec::new(),
+            &mut |entry, _| {
+                found.push(entry.path);
+                Ok(())
+            },
+        );
+        named.map(|named| (named, found))
     };
-    assert_eq!(
-        load("dir//").ok(),
-        Some(vec![b"dir/one".to_vec(), b"dir/two".to_vec()])
-    );
+    assert_eq!(load("dir").ok(), Some((Named::Directory, Vec::new())));
+    let listed = Store::default().directory::<()>(&files, b"dir", &mut Vec::new());
+    let paths: Vec<_> = listed
+        .expect("a directory")
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(paths, [b"dir/one".to_vec(), b"dir/two".to_vec()]);
     assert_eq!(
         load("bundle").ok(),
-        Some(vec![b"bundle.ecdsa".to_vec(), b"bundle.rsa".to_vec()])
+        Some((
+            Named::Certificates,
+            vec![b"bundle.ecdsa".to_vec(), b"bundle.rsa".to_vec()]
+        ))
     );
     assert_eq!(
         load("nothing").err().as_deref(),

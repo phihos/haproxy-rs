@@ -319,7 +319,7 @@ pub struct Global {
     pub experimental_used: bool,
     /// The certificates and CA files of the configuration, which belong to
     /// the settings they were loaded under.
-    pub tls: hap_tls::store::Store,
+    pub tls: crate::certificates::Certificates,
     /// `tune.stick-counters`
     pub stick_counters: u32,
     /// The system takes `SO_REUSEPORT` on no IPv6 socket, as without IPv6.

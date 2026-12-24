@@ -70,6 +70,18 @@ impl<T: Clone + PartialEq> SniNames<T> {
         self.wildcard.get(suffix).map_or(&[], Vec::as_slice)
     }
 
+    /// The targets under their first name, those of whole names before those
+    /// of wildcards, each in the order of the names: what C walks to prepare
+    /// the contexts.
+    pub fn contexts(&self) -> impl Iterator<Item = &T> {
+        self.exact
+            .values()
+            .chain(self.wildcard.values())
+            .flatten()
+            .filter(|e| e.order == 0)
+            .map(|e| &e.target)
+    }
+
     /// Enters a certificate under its `crt-list` filters or, without any,
     /// under its own names; a default certificate is also entered as `*`.
     /// The warnings are C's, without the file and line of the `bind` line.

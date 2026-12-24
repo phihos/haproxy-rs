@@ -6,12 +6,12 @@
 //! C: ssl_crtlist.c, ssl_sock.c: ssl_sock_load_cert(),
 //! ssl_sock_load_cert_list_file()
 
-use std::io::Read;
 use std::sync::Arc;
 
 use super::certificate::CertificateData;
-use super::options::{self, CertificateOptions, Stored};
-use super::{Environment, Report, Store, security, text};
+use super::options::{self, CertificateOptions};
+use super::security::check as check_certificate;
+use super::{Environment, Report, Store, text};
 
 /// `CRT_LINESIZE`
 const LINE_SIZE: usize = 65536;
@@ -19,8 +19,6 @@ const LINE_SIZE: usize = 65536;
 const MAX_ARGS: usize = 2048;
 /// The extensions of a bundle, in the order they are tried.
 const BUNDLE: [&[u8]; 3] = [b".dsa", b".ecdsa", b".rsa"];
-/// The largest `crt-list` file.
-const LIST_LIMIT: u64 = 16 << 20;
 
 /// What a keyword of the brackets did.
 pub struct Keyword {
@@ -34,9 +32,12 @@ pub struct Keyword {
 /// The `bind` keywords that a `crt-list` line may have, `ssl_crtlist_kws`.
 pub trait BindOptions {
     type Settings: Default;
-    /// Applies the keyword at `args[at]`, or `None` when it is not one.
+    /// Applies the keyword at `args[at]`, or `None` when it is not one. CA
+    /// files it names go into `store`, what it has to say into `reports`.
     fn keyword(
         &mut self,
+        store: &mut Store,
+        reports: &mut Vec<Report>,
         args: &[&[u8]],
         at: usize,
         settings: &mut Self::Settings,
@@ -44,18 +45,52 @@ pub trait BindOptions {
 }
 
 /// One certificate of a list.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Entry<S> {
     /// The line of the `crt-list`, 0 for a directory or a single file. C
     /// counts on for the further certificates of a bundle.
     pub line: u32,
     /// The path the certificate is known by.
     pub path: Vec<u8>,
-    pub certificate: Arc<CertificateData>,
+    /// `None` for one that could not be loaded.
+    pub certificate: Option<Arc<CertificateData>>,
     /// The options of the line, if it has any.
     pub settings: Option<Arc<S>>,
     /// The SNI filters.
     pub filters: Vec<Vec<u8>>,
+    /// The keywords of the line that nothing acts on yet.
+    pub unserved: Vec<&'static str>,
+}
+
+/// What makes a TLS context of a certificate as soon as it is loaded.
+pub type Instantiate<'a, S> = dyn FnMut(Entry<S>, &mut Vec<Report>) -> Result<(), Failed> + 'a;
+
+/// The entries of a `crt-list`, and what was said along the way: a warning,
+/// unless an entry without certificate turns it into the start of an error.
+pub type List<S> = (Vec<Entry<S>>, Vec<u8>);
+
+impl<S> Entry<S> {
+    /// What making a TLS context of the entry says.
+    pub fn check(&self, security_level: u8) -> Result<&CertificateData, Failed> {
+        let Some(data) = &self.certificate else {
+            return Err(text(&[
+                b"unable to load SSL private key into SSL Context '",
+                &self.path,
+                b"': passed a null parameter.\n",
+            ]));
+        };
+        check_certificate(data, &self.path, security_level)?;
+        Ok(data)
+    }
+}
+
+/// What a path given to `crt` turned out to be.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Named {
+    /// A file or a bundle, which has been loaded.
+    Certificates,
+    /// To be had with [`Store::directory`].
+    Directory,
 }
 
 /// A line taken apart.
@@ -64,8 +99,6 @@ struct Line<'a, S> {
     settings: Option<S>,
     options: CertificateOptions,
     filters: Vec<Vec<u8>>,
-    /// Said without stopping.
-    warning: Option<Vec<u8>>,
 }
 
 fn is_space(c: u8) -> bool {
@@ -105,18 +138,30 @@ fn words(line: &[u8]) -> Result<(Vec<&[u8]>, usize, usize), &'static str> {
 }
 
 /// `crtlist_parse_line()`. `None` for an empty line; the error has the whole
-/// message.
+/// message. C keeps only the last of its complaints: a warning goes to
+/// `said`, and after a keyword has failed the rest of the line is still read.
 fn parse_line<'a, B: BindOptions>(
+    store: &mut Store,
+    reports: &mut Vec<Report>,
     line: &'a [u8],
     file: &[u8],
     number: u32,
     bind: &mut B,
+    said: &mut Vec<u8>,
 ) -> Result<Option<Line<'a, B::Settings>>, Vec<u8>> {
-    let place = |message: &[u8]| {
+    let place = |separator: &str, message: &[u8]| {
         let number = number.to_string();
-        text(&[b"parsing [", file, b":", number.as_bytes(), b"]: ", message])
+        text(&[
+            b"parsing [",
+            file,
+            b":",
+            number.as_bytes(),
+            b"]",
+            separator.as_bytes(),
+            message,
+        ])
     };
-    let (mut args, open, close) = words(line).map_err(|e| place(e.as_bytes()))?;
+    let (mut args, open, close) = words(line).map_err(|e| place(": ", e.as_bytes()))?;
     let Some(&certificate) = args.first() else {
         return Ok(None);
     };
@@ -128,38 +173,49 @@ fn parse_line<'a, B: BindOptions>(
         settings: None,
         options: CertificateOptions::default(),
         filters: Vec::new(),
-        warning: None,
     };
     if open > 1 {
-        out.warning = Some(place(
+        *said = place(
+            ": ",
             b"malformated line, filters can't be between filename and options!",
-        ));
+        );
     }
     let mut at = if open > 0 { open } else { 1 };
+    let mut failed = None;
     while at < close {
         let mut settings = out.settings.take().unwrap_or_default();
-        if let Some(keyword) = bind.keyword(&args, at, &mut settings) {
-            out.settings = Some(settings);
+        let known = bind.keyword(store, reports, &args, at, &mut settings);
+        out.settings = (known.is_some() || at > open).then_some(settings);
+        if let Some(keyword) = known {
             if keyword.fatal {
-                return Err(keyword.message.unwrap_or_default());
+                failed = keyword.message;
+            } else if let Some(message) = keyword.message {
+                *said = message;
             }
-            out.warning = keyword.message.or(out.warning);
             if at + 1 + keyword.skip > close {
-                return Err(place(&text(&[b"ssl args out of '[]' for ", args[at]])));
+                let message = text(&[b"ssl args out of '[]' for ", args[at]]);
+                return Err(place(": ", &message));
             }
             at += 1 + keyword.skip;
             continue;
         }
-        out.settings = (at > open).then_some(settings);
-        match out.options.keyword(args[at], args.get(at + 1).copied()) {
-            Ok(Some(warning)) => out.warning = Some(warning),
-            Ok(None) => {}
-            Err(options::Refused::Unknown) => {
-                return Err(place(&text(&[b"unknown ssl keyword ", args[at]])));
+        let taken = out.options.keyword(args[at], args.get(at + 1).copied());
+        // After a keyword has failed, C stops at the first word that is not
+        // one of `bind`, with that failure unless the word says more.
+        match (taken, failed.take()) {
+            (Err(options::Refused::Value(message)), _) => return Err(place(" : ", &message)),
+            (Ok(Some(warning)), Some(_)) => return Err(warning),
+            (_, Some(failed)) => return Err(failed),
+            (Ok(Some(warning)), None) => *said = warning,
+            (Ok(None), None) => {}
+            (Err(options::Refused::Unknown), None) => {
+                return Err(place(": ", &text(&[b"unknown ssl keyword ", args[at]])));
             }
-            Err(options::Refused::Value(message)) => return Err(place(&message)),
         }
         at += 2;
+    }
+    if let Some(message) = failed {
+        return Err(message);
     }
     out.filters = args
         .get(at..count)
@@ -202,30 +258,33 @@ impl Store {
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
-    ) -> Result<Arc<CertificateData>, Failed> {
+    ) -> Result<Option<Arc<CertificateData>>, Failed> {
         match self.certificates.get(path) {
             Some(data) => Ok(data.clone()),
-            None => self.load_certificate(env, path, reports),
+            None => self.load_certificate(env, path, reports).map(Some),
         }
     }
 
-    /// The certificates of `bind ... crt <path>`, a file, a bundle or a
-    /// directory: `ssl_sock_load_cert()`.
+    /// The certificates of `bind ... crt <path>`, a file or a bundle, each
+    /// handed to `each` as soon as it is loaded: `ssl_sock_load_cert()`.
     pub fn bind_certificates<S>(
         &mut self,
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
-    ) -> Result<Vec<Entry<S>>, Failed> {
+        each: &mut Instantiate<S>,
+    ) -> Result<Named, Failed> {
         let entry = |path: &[u8], certificate| Entry {
             line: 0,
             path: path.to_vec(),
             certificate,
             settings: None,
             filters: Vec::new(),
+            unserved: Vec::new(),
         };
-        let found = if let Some(data) = self.certificates.get(path) {
-            if let Some(how) = self.stored.get(path).and_then(Stored::differs_from_plain) {
+        if let Some(data) = self.certificates.get(path).cloned() {
+            let plain = CertificateOptions::default();
+            if let Some(how) = self.stored.get(path).and_then(|s| s.differs_from(&plain)) {
                 return Err(text(&[
                     b"Can't load '",
                     path,
@@ -233,45 +292,53 @@ impl Store {
                     &how,
                 ]));
             }
-            vec![entry(path, data.clone())]
-        } else {
-            match env.is_dir(path) {
-                Ok(true) => return self.directory(env, path, reports),
-                Ok(false) => vec![entry(path, self.load_certificate(env, path, reports)?)],
-                Err(missing) => {
-                    let mut found = Vec::new();
-                    if self.options.extra_files.bundle {
-                        for extension in BUNDLE {
-                            let one = text(&[path, extension]);
-                            if self.certificates.contains_key(&one) || env.is_dir(&one).is_ok() {
-                                found.push(entry(&one, self.cached_or_loaded(env, &one, reports)?));
-                            }
-                        }
-                    }
-                    if found.is_empty() {
-                        return Err(cannot_stat(env, path, &missing));
-                    }
-                    found
+            each(entry(path, data), reports)?;
+            return Ok(Named::Certificates);
+        }
+        let missing = match env.is_dir(path) {
+            Ok(true) => return Ok(Named::Directory),
+            Ok(false) => {
+                let data = self.load_certificate(env, path, reports)?;
+                each(entry(path, Some(data)), reports)?;
+                return Ok(Named::Certificates);
+            }
+            Err(missing) => missing,
+        };
+        // Each of a bundle is tried, whatever became of the others.
+        let mut found = false;
+        let mut failed = Vec::new();
+        if self.options.extra_files.bundle {
+            for extension in BUNDLE {
+                let one = text(&[path, extension]);
+                if !self.certificates.contains_key(&one) && env.is_dir(&one).is_err() {
+                    continue;
+                }
+                found = true;
+                let done = self
+                    .cached_or_loaded(env, &one, reports)
+                    .and_then(|data| each(entry(&one, data), reports));
+                if let Err(why) = done {
+                    failed.extend(why);
                 }
             }
-        };
-        for one in &found {
-            security::check_server(&one.certificate, &one.path, self.options.security_level)?;
         }
-        Ok(found)
+        if !found {
+            Err(cannot_stat(env, path, &missing))
+        } else if failed.is_empty() {
+            Ok(Named::Certificates)
+        } else {
+            Err(failed)
+        }
     }
 
-    /// `crtlist_load_cert_dir()`
-    fn directory<S>(
+    /// The certificates of a directory, `crtlist_load_cert_dir()`. Trailing
+    /// slashes are no part of `path`.
+    pub fn directory<S>(
         &mut self,
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
     ) -> Result<Vec<Entry<S>>, Failed> {
-        let mut path = path;
-        while let Some(shorter) = path.strip_suffix(b"/") {
-            path = shorter;
-        }
         let mut names = env.read_dir(path).map_err(|e| {
             text(&[
                 b"unable to scan directory '",
@@ -314,20 +381,19 @@ impl Store {
                 certificate,
                 settings: None,
                 filters: Vec::new(),
+                unserved: Vec::new(),
             });
         }
-        if !failed.is_empty() {
-            return Err(failed);
+        if failed.is_empty() {
+            Ok(found)
+        } else {
+            Err(failed)
         }
-        for one in &found {
-            security::check_server(&one.certificate, &one.path, self.options.security_level)?;
-        }
-        Ok(found)
     }
 
-    /// The entries of a `crt-list` file, `crtlist_parse_file()` and the checks
-    /// of `ssl_sock_load_cert_list_file()`. A path that is a directory is
-    /// loaded as one. `crt_base` completes relative certificate paths.
+    /// The entries of a `crt-list` file, `crtlist_parse_file()`. `crt_base`
+    /// completes relative certificate paths. The second result is the warning
+    /// there is at the end, if any.
     pub fn crt_list<B: BindOptions>(
         &mut self,
         env: &dyn Environment,
@@ -335,20 +401,21 @@ impl Store {
         crt_base: Option<&[u8]>,
         bind: &mut B,
         reports: &mut Vec<Report>,
-    ) -> Result<Vec<Entry<B::Settings>>, Failed> {
-        let mut content = Vec::new();
-        if let Err(e) = env
+    ) -> Result<List<B::Settings>, Failed> {
+        // What cannot be read, such as a directory, is an empty list.
+        let content = env
             .open(file)
-            .and_then(|f| f.take(LIST_LIMIT).read_to_end(&mut content))
-        {
-            return Err(text(&[
-                b"cannot open file '",
-                file,
-                b"' : ",
-                env.error_text(&e).as_bytes(),
-            ]));
-        }
+            .and_then(crate::pem::read_file)
+            .map_err(|e| {
+                text(&[
+                    b"cannot open file '",
+                    file,
+                    b"' : ",
+                    env.error_text(&e).as_bytes(),
+                ])
+            })?;
         let mut found = Vec::new();
+        let mut said = Vec::new();
         let mut unterminated: Option<(u32, usize)> = None;
         let mut number = 0;
         let stray = |(number, column): (u32, usize), what: &str| {
@@ -385,13 +452,13 @@ impl Store {
             if !terminated {
                 unterminated = Some((number, line.len()));
             }
-            let Some(parsed) = parse_line(line, file, number, bind)? else {
+            let parsed = parse_line(self, reports, line, file, number, bind, &mut said)?;
+            let Some(parsed) = parsed else {
                 continue;
             };
-            if let Some(warning) = &parsed.warning {
-                reports.push(Report::warning(warning.clone()));
-            }
-            self.list_line(env, file, number, parsed, crt_base, &mut found, reports)?;
+            self.list_line(
+                env, file, number, parsed, crt_base, &mut said, &mut found, reports,
+            )?;
         }
         if let Some(at) = unterminated {
             return Err(stray(
@@ -399,21 +466,7 @@ impl Store {
                 "Missing LF on last line, file might have been truncated at position ",
             ));
         }
-        for one in &found {
-            security::check_server(&one.certificate, &one.path, self.options.security_level)
-                .map_err(|why| {
-                    let line = one.line.to_string();
-                    text(&[
-                        b"error processing line ",
-                        line.as_bytes(),
-                        b" in file '",
-                        file,
-                        b"' : ",
-                        &why,
-                    ])
-                })?;
-        }
-        Ok(found)
+        Ok((found, said))
     }
 
     /// `crtlist_load_crt()`: the certificate or bundle of one line.
@@ -425,6 +478,7 @@ impl Store {
         number: u32,
         line: Line<S>,
         crt_base: Option<&[u8]>,
+        said: &mut Vec<u8>,
         found: &mut Vec<Entry<S>>,
         reports: &mut Vec<Report>,
     ) -> Result<(), Failed> {
@@ -438,12 +492,14 @@ impl Store {
         };
         let settings = line.settings.map(Arc::new);
         let filters = line.filters;
+        let unserved = line.options.unserved();
         let entry = |line: u32, path: &[u8], certificate| Entry {
             line,
             path: path.to_vec(),
             certificate,
             settings: settings.clone(),
             filters: filters.clone(),
+            unserved: unserved.clone(),
         };
         if let Some(data) = self.certificates.get(&path) {
             let before = self.stored.get(&path).cloned().unwrap_or_default();
@@ -457,6 +513,7 @@ impl Store {
                     b"' line ",
                     number.as_bytes(),
                     b", is already defined with incompatible parameters:\n ",
+                    said,
                     &how,
                 ]));
             }
@@ -465,13 +522,14 @@ impl Store {
         }
         let missing = match env.is_dir(&path) {
             Ok(_) => {
-                let data = self.load_with_options(env, &path, &line.options, reports)?;
+                let data = self.load_with_options(env, &path, &line.options, said, reports)?;
                 found.push(entry(number, &path, data));
                 return Ok(());
             }
             Err(e) => e,
         };
         let mut any = false;
+        let mut refused = false;
         if self.options.extra_files.bundle {
             let mut number = number;
             for extension in BUNDLE {
@@ -481,21 +539,28 @@ impl Store {
                     continue;
                 }
                 if !known && line.options.used {
-                    return Err(text(&[
+                    said.extend(text(&[
                         b"Can't load '",
                         &path,
                         b"'. Using crt-store keyword is not compatible with multi certificates bundle.\n",
                     ]));
+                    refused = true;
                 }
                 number += if any { 2 } else { 1 };
-                let data = self.cached_or_loaded(env, &one, reports)?;
+                let data = self
+                    .cached_or_loaded(env, &one, reports)
+                    .map_err(|why| [&said[..], &why].concat())?;
                 let line = if any { number } else { number - 1 };
                 found.push(entry(line, &one, data));
                 any = true;
             }
         }
         if !any {
-            return Err(cannot_stat(env, &path, &missing));
+            said.extend(cannot_stat(env, &path, &missing));
+            refused = true;
+        }
+        if refused {
+            return Err(said.clone());
         }
         Ok(())
     }

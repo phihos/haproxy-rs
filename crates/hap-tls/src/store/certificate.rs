@@ -44,6 +44,8 @@ impl ExtraFiles {
 pub struct CertificateData {
     pub certificate: Certificate,
     pub key: PrivateKey,
+    /// The key was not in the file of the certificate.
+    pub(super) key_elsewhere: bool,
     /// The intermediate certificates, as they are to be sent.
     pub chain: Vec<Certificate>,
     /// The `DH PARAMETERS` of the file, DER.
@@ -284,8 +286,8 @@ impl Store {
         path: &[u8],
         reports: &mut Vec<Report>,
     ) -> Result<PrivateKey, Vec<u8>> {
-        // A file that cannot be opened reads as an empty one.
-        let content = self.read(env, path).unwrap_or_default();
+        // C says nothing of a file that it cannot open.
+        let content = self.read(env, path).map_err(|_| Vec::new())?;
         self.read_key(env, path, &content, reports).map_err(|e| {
             text(&[
                 b"unable to load private key from file '",
@@ -320,6 +322,7 @@ impl Store {
         let extra = self.options.extra_files;
         let with = |extension: &str| text(&[&base, extension.as_bytes()]);
 
+        let key_elsewhere = pem.key.is_none();
         let key = match pem.key {
             Some(key) => key,
             None => {
@@ -371,6 +374,7 @@ impl Store {
         let mut data = CertificateData {
             certificate,
             key,
+            key_elsewhere,
             chain: pem.chain,
             dh_parameters: pem.dh_parameters,
             sctl: None,
@@ -404,7 +408,9 @@ impl Store {
 
         let file = with(".issuer");
         if data.ocsp_response.is_some() && extra.issuer && env.is_dir(&file).is_ok() {
-            let content = self.read(env, &file).unwrap_or_default();
+            let Ok(content) = self.read(env, &file) else {
+                return Err(fail(&mut said, &[]));
+            };
             let Ok(issuer) = first_certificate(&content) else {
                 return Err(fail(
                     &mut said,
@@ -425,11 +431,10 @@ impl Store {
     pub(super) fn load_named(
         &mut self,
         env: &dyn Environment,
-        path: &[u8],
+        file: &[u8],
         options: &CertificateOptions,
         reports: &mut Vec<Report>,
-    ) -> Result<CertificateData, Vec<u8>> {
-        let file = options.certificate.as_deref().unwrap_or(path);
+    ) -> Result<(Option<CertificateData>, Vec<u8>), Vec<u8>> {
         let unreadable = |mut said: Vec<u8>, file: &[u8]| {
             said.extend(text(&[b" '", file, b"' cannot be read or parsed."]));
             said
@@ -451,7 +456,9 @@ impl Store {
         }
         let mut ocsp_issuer = None;
         if let Some(file) = issuer {
-            let content = self.read(env, file).unwrap_or_default();
+            let content = self
+                .read(env, file)
+                .map_err(|_| unreadable(said.clone(), file))?;
             let found = first_certificate(&content).map_err(|_| {
                 let why = text(&[&said, b"'", file, b"' cannot be read or parsed'.\n"]);
                 unreadable(why, file)
@@ -463,28 +470,22 @@ impl Store {
             let found = self.read_limited(env, file).ok().filter(|s| valid_sctl(s));
             list = Some(found.ok_or_else(|| unreadable(said.clone(), file))?);
         }
-        // What OpenSSL says when the context is given no certificate or key.
-        let missing = |what: &str| {
-            text(&[
-                &said,
-                b"unable to load SSL ",
-                what.as_bytes(),
-                b" into SSL Context '",
-                path,
-                b"': passed a null parameter.\n",
-            ])
+        // Without one of the two there is nothing to make a context of, which
+        // is said when that is tried.
+        let (Some(key), Some(certificate)) = (pem.key, pem.certificate) else {
+            return Ok((None, said));
         };
-        let key = pem.key.ok_or_else(|| missing("private key"))?;
-        let certificate = pem.certificate.ok_or_else(|| missing("certificate"))?;
-        Ok(CertificateData {
+        let data = CertificateData {
             certificate,
             key,
+            key_elsewhere: false,
             chain: pem.chain,
             dh_parameters: pem.dh_parameters,
             sctl: list,
             ocsp_response,
             ocsp_issuer,
-        })
+        };
+        Ok((Some(data), said))
     }
 
     /// Reads at most a buffer's worth, as C does for the DER files.

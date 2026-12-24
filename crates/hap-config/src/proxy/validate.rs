@@ -142,7 +142,7 @@ pub(crate) fn check(
     let mut fatal = status.contains(ErrorCode::FATAL);
     let mut experimental = false;
     let mut certificates = std::mem::take(&mut global.tls);
-    certificates.options.buffer_size = global.tune.bufsize as usize;
+    certificates.store.options.buffer_size = global.tune.bufsize as usize;
     for at in 0..=proxies.list.len() {
         if at == cli_at && check_cli_binds(global, &mut proxies.guids, fatal, diag) > 0 {
             global.tls = certificates;
@@ -157,7 +157,7 @@ pub(crate) fn check(
             fatal: &mut fatal,
             global,
             system,
-            certificates: &mut certificates,
+            certificates: &mut certificates.store,
             diag,
             state: &mut proxies.sample,
             http_errors: &sections.http_errors,

@@ -1,16 +1,14 @@
 //! What `bind` and `server` lines, and the global TLS defaults of C, read the
-//! same way: protocol lists, versions, certificate stores, QUIC congestion
-//! control.
-//! C: cfgparse-ssl.c, cfgparse-quic.c, ssl_sock.c, ssl_ckch.c
+//! same way: protocol lists, versions, QUIC congestion control.
+//! C: cfgparse-ssl.c, cfgparse-quic.c, ssl_sock.c
 
 use std::ffi::OsStr;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::global::System;
 use crate::proxy::server::{Congestion, TLS_VERSIONS, TlsVersions};
-use crate::text::os_error;
 
 /// The wire form of a list of protocols (`ssl_sock_parse_alpn()`), or the name
 /// that is too long.
@@ -107,42 +105,8 @@ pub(crate) fn version_range(disabled: u8) -> Range {
     range
 }
 
-/// `ssl_store_load_locations_file()`: whether a CA or CRL file, or a
-/// directory of them, can be had; else why not.
-pub(crate) fn check_store(system: &dyn System, name: &[u8]) -> Result<(), String> {
-    if name == b"@system-ca" {
-        return Ok(());
-    }
-    match read(system, name) {
-        Ok(content) if pem_object(&content) => Ok(()),
-        Ok(_) => Err("no certificate or crl found".to_string()),
-        Err(e) if e.kind() == ErrorKind::IsADirectory => Ok(()),
-        Err(e) => Err(os_error(&e)),
-    }
-}
-
-/// Whether there is anything a certificate store would take.
-fn pem_object(content: &[u8]) -> bool {
-    content
-        .split(|&c| c == b'\n')
-        .any(|line| line.starts_with(b"-----BEGIN ") && line.ends_with(b"-----"))
-}
-
 pub(crate) fn read(system: &dyn System, name: &[u8]) -> io::Result<Vec<u8>> {
     system.read_file(Path::new(OsStr::from_bytes(name)))
-}
-
-/// `ssl_sock_load_srv_cert()`, `ssl_sock_load_cert()`: why a certificate
-/// cannot be had at all. Loading it belongs to the TLS implementation.
-pub(crate) fn missing_certificate(system: &dyn System, name: &[u8]) -> Option<String> {
-    match read(system, name) {
-        Err(e) if e.kind() != ErrorKind::IsADirectory => Some(format!(
-            "unable to stat SSL certificate from file '{}' : {}.",
-            String::from_utf8_lossy(name),
-            os_error(&e)
-        )),
-        _ => None,
-    }
 }
 
 /// Why `quic-cc-algo` refused its value. The messages have no final period.

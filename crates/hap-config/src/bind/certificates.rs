@@ -1,0 +1,363 @@
+//! The options of `bind` lines that load something: `crt`, `default-crt`,
+//! `crt-list` and the CA and CRL files. Certificates are loaded as the line is
+//! read, and entered under their names one after the other.
+//! C: cfgparse-ssl.c: bind_parse_crt(), bind_parse_crt_list(),
+//! ssl_sock.c: ssl_sock_load_cert(), ssl_sock_load_cert_list_file(),
+//! ssl_sock_load_ckchs()
+
+use std::sync::Arc;
+
+use hap_tls::store::{BindOptions, CaKind, Entry, Keyword, Named, Report, Store};
+
+use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
+use crate::certificates::Files;
+
+type Outcome = Result<(), Error>;
+
+/// One certificate of a line, with what C makes a TLS context of.
+#[derive(Debug, Clone)]
+pub struct Instance {
+    pub entry: Arc<Entry<BindTls>>,
+    /// Given with `default-crt`.
+    pub explicit_default: bool,
+}
+
+/// How a certificate comes to be the one for names nothing else has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Default {
+    No,
+    /// The first of a line.
+    Implicit,
+    /// `default-crt`
+    Explicit,
+}
+
+impl Default {
+    /// `default-crt` or not, when nothing has been entered yet or something.
+    fn of(bind: &BindLine, explicit: bool) -> Default {
+        if explicit {
+            Default::Explicit
+        } else if bind.tls.sni.is_empty() {
+            Default::Implicit
+        } else {
+            Default::No
+        }
+    }
+}
+
+/// `ssl_sock_load_ckchs()`: checks a certificate and enters its names.
+fn instantiate(
+    bind: &mut BindLine,
+    entry: Entry<BindTls>,
+    default: Default,
+    level: u8,
+    reports: &mut Vec<Report>,
+) -> Result<(), Vec<u8>> {
+    let data = entry.check(level)?;
+    let at = bind.tls.instances.len();
+    let warnings = bind.tls.sni.add(
+        &at,
+        &data.certificate,
+        &entry.filters,
+        default != Default::No,
+        &entry.path,
+    );
+    bind.tls.unserved.extend(&entry.unserved);
+    if !warnings.is_empty() {
+        let line = bind.line.to_string();
+        for warning in warnings {
+            let message = [
+                b"parsing [",
+                &bind.file[..],
+                b":",
+                line.as_bytes(),
+                b"]: ",
+                &warning,
+            ]
+            .concat();
+            reports.push(Report {
+                alert: false,
+                message,
+            });
+        }
+    }
+    bind.tls.instances.push(Instance {
+        entry: Arc::new(entry),
+        explicit_default: default == Default::Explicit,
+    });
+    Ok(())
+}
+
+/// The instances of a `crt-list` or a directory, one after the other. `said`
+/// is what reading the list left, which leads any error.
+fn instantiate_list(
+    bind: &mut BindLine,
+    name: &[u8],
+    entries: &[Entry<BindTls>],
+    said: &[u8],
+    level: u8,
+    reports: &mut Vec<Report>,
+) -> Result<(), Vec<u8>> {
+    for entry in entries {
+        let default = Default::of(bind, false);
+        instantiate(bind, entry.clone(), default, level, reports).map_err(|why| {
+            let line = entry.line.to_string();
+            [
+                b"error processing line ",
+                line.as_bytes(),
+                b" in file '",
+                name,
+                b"' : ",
+                said,
+                &why,
+            ]
+            .concat()
+        })?;
+    }
+    Ok(())
+}
+
+/// The name a list is kept under: without its trailing slashes.
+fn list_name(mut path: &[u8]) -> &[u8] {
+    while let Some(shorter) = path.strip_suffix(b"/") {
+        path = shorter;
+    }
+    path
+}
+
+/// `ssl_sock_load_cert_list_file()` for a directory.
+fn directory(
+    options: &mut Options,
+    bind: &mut BindLine,
+    path: &[u8],
+    reports: &mut Vec<Report>,
+) -> Result<(), Vec<u8>> {
+    let name = list_name(path);
+    let files = options.files();
+    let certificates = &mut options.certificates;
+    let entries = match certificates.lists.get(name) {
+        Some(entries) => entries.clone(),
+        None => {
+            let entries = Arc::new(certificates.store.directory(&files, name, reports)?);
+            certificates.lists.insert(name.to_vec(), entries.clone());
+            entries
+        }
+    };
+    let level = certificates.store.options.security_level;
+    instantiate_list(bind, name, &entries, b"", level, reports)
+}
+
+/// `crt` and `default-crt`
+pub(super) fn crt(
+    options: &mut Options,
+    bind: &mut BindLine,
+    word: &[u8],
+    value: &[u8],
+) -> Outcome {
+    let value = required(word, value, "certificate location")?;
+    let default = Default::of(bind, word.starts_with(b"d"));
+    let files = options.files();
+    let store = &mut options.certificates.store;
+    let level = store.options.security_level;
+    let mut reports = Vec::new();
+    let named = store.bind_certificates(&files, value, &mut reports, &mut |entry, reports| {
+        instantiate(bind, entry, default, level, reports)
+    });
+    let loaded = match named {
+        Ok(Named::Certificates) => Ok(()),
+        Ok(Named::Directory) => directory(options, bind, value, &mut reports),
+        Err(why) => Err(why),
+    };
+    options.say(reports);
+    loaded.map_err(Error::Fatal)
+}
+
+/// The keywords between the brackets of a `crt-list` line, which are those of
+/// `bind` lines. C: `ssl_crtlist_kws`
+struct Brackets<'a, 'o> {
+    options: &'a mut Options<'o>,
+    file: Vec<u8>,
+    line: u32,
+}
+
+type Parser = fn(&mut Options, &mut BindLine, &[u8], &[u8]) -> Outcome;
+
+fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
+    Some(match word {
+        b"allow-0rtt" | b"no-alpn" | b"no-ca-names" => (0, ssl::switch),
+        b"alpn" => (1, ssl::alpn),
+        b"ca-file" | b"ca-verify-file" | b"crl-file" => (1, store),
+        b"ciphers" | b"ciphersuites" | b"client-sigalgs" | b"curves" | b"ecdhe" | b"sigalgs" => {
+            (1, ssl::text)
+        }
+        b"ktls" => (1, ssl::ktls),
+        b"npn" => (1, ssl::npn),
+        b"ssl-min-ver" | b"ssl-max-ver" => (1, ssl::version_limit),
+        b"verify" => (1, ssl::verify),
+        _ => return None,
+    })
+}
+
+impl BindOptions for Brackets<'_, '_> {
+    type Settings = BindTls;
+
+    fn keyword(
+        &mut self,
+        store: &mut Store,
+        reports: &mut Vec<Report>,
+        args: &[&[u8]],
+        at: usize,
+        settings: &mut BindTls,
+    ) -> Option<Keyword> {
+        let word = args[at];
+        let (skip, parse) = bracket_keyword(word)?;
+        let value = args.get(at + 1).copied().unwrap_or_default();
+        let mut line = BindLine {
+            file: self.file.clone(),
+            line: self.line,
+            tls: std::mem::take(settings),
+            ..BindLine::default()
+        };
+        std::mem::swap(store, &mut self.options.certificates.store);
+        let outcome = parse(self.options, &mut line, word, value);
+        std::mem::swap(store, &mut self.options.certificates.store);
+        *settings = line.tls;
+        reports.append(&mut self.options.notes);
+        let (message, fatal) = match outcome {
+            Ok(()) => (None, false),
+            Err(Error::Fatal(message) | Error::Alert(message)) => (Some(message), true),
+            Err(Error::Warning(message)) => (Some(message), false),
+            Err(Error::Unexplained) => (None, true),
+        };
+        Some(Keyword {
+            skip,
+            message,
+            fatal,
+        })
+    }
+}
+
+/// `crt-list`
+pub(super) fn crt_list(
+    options: &mut Options,
+    bind: &mut BindLine,
+    word: &[u8],
+    value: &[u8],
+) -> Outcome {
+    let value = required(word, value, "certificate location")?;
+    let name = list_name(value);
+    let about = |why: &[u8]| [b"'", word, b"' : ", why].concat();
+    let files = options.files();
+    let mut reports = Vec::new();
+    let mut said = Vec::new();
+    let entries = match options.certificates.lists.get(name) {
+        Some(entries) => Ok(entries.clone()),
+        None => {
+            // What was said before this option stays before it.
+            reports.append(&mut options.notes);
+            let mut store = std::mem::take(&mut options.certificates.store);
+            let mut brackets = Brackets {
+                options,
+                file: bind.file.clone(),
+                line: bind.line,
+            };
+            let read = store.crt_list(&files, name, None, &mut brackets, &mut reports);
+            options.certificates.store = store;
+            read.map(|(entries, warned)| {
+                said = warned;
+                let entries = Arc::new(entries);
+                let lists = &mut options.certificates.lists;
+                lists.insert(name.to_vec(), entries.clone());
+                entries
+            })
+        }
+    };
+    let level = options.certificates.store.options.security_level;
+    let loaded = entries
+        .and_then(|entries| instantiate_list(bind, name, &entries, &said, level, &mut reports));
+    options.say(reports);
+    loaded.map_err(|why| Error::Fatal(about(&why)))?;
+    if said.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Warning(about(&said)))
+    }
+}
+
+/// `ca-file`, `ca-verify-file` and `crl-file`
+pub(super) fn store(
+    options: &mut Options,
+    bind: &mut BindLine,
+    word: &[u8],
+    value: &[u8],
+) -> Outcome {
+    let (slot, what, kind) = match word.split(|&c| c == b'(').next().unwrap_or_default() {
+        b"ca-file" => (&mut bind.tls.ca_file, "CAfile path", CaKind::Certificates),
+        b"ca-verify-file" => (
+            &mut bind.tls.ca_verify_file,
+            "CAfile path",
+            CaKind::Certificates,
+        ),
+        _ => (
+            &mut bind.tls.crl_file,
+            "CRLfile path",
+            CaKind::RevocationLists,
+        ),
+    };
+    let value = required(word, value, what)?;
+    *slot = Some(value.to_vec());
+    let files = options.files();
+    let mut reports = Vec::new();
+    let store = &mut options.certificates.store;
+    let loaded = store.load_ca_file(&files, value, kind, &mut reports);
+    options.say(reports);
+    if !loaded {
+        return Err(Error::Fatal(
+            [b"'", word, b"' : unable to load ", value].concat(),
+        ));
+    }
+    Ok(())
+}
+
+impl<'a> Options<'a> {
+    fn files(&self) -> Files<'a> {
+        Files {
+            system: self.system,
+            ca_dir: self.ca_dir,
+        }
+    }
+}
+
+impl BindTls {
+    /// Whether the names nothing else has go to a `default-crt`.
+    pub(super) fn explicit_default(&self) -> bool {
+        self.sni
+            .wildcard(b"")
+            .iter()
+            .any(|e| !e.negated && self.instances[e.target].explicit_default)
+    }
+
+    /// Whether some certificate is there for names nothing else has.
+    pub(super) fn has_default(&self) -> bool {
+        self.sni.wildcard(b"").iter().any(|e| !e.negated)
+    }
+
+    /// The versions and the verification of each TLS context C prepares: the
+    /// one of the line, then one for each certificate by its first name.
+    pub(super) fn contexts(&self) -> impl Iterator<Item = Option<&BindTls>> {
+        let entries = self
+            .sni
+            .contexts()
+            .map(|&at| self.instances[at].entry.settings.as_deref());
+        std::iter::once(None).chain(entries)
+    }
+
+    /// The verification of a context with these `crt-list` options.
+    pub(super) fn verification_lacks_ca(&self, entry: Option<&BindTls>) -> bool {
+        let verify = entry
+            .filter(|e| e.verify_given)
+            .map_or(self.verify, |e| e.verify);
+        let ca = |tls: &BindTls| tls.ca_file.is_some() || tls.ca_verify_file.is_some();
+        verify != ClientVerify::None && !ca(self) && !entry.is_some_and(ca)
+    }
+}

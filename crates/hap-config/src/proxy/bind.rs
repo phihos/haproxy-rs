@@ -8,6 +8,23 @@ use crate::bind::{BindLine, Error, Options, find_option, finish_line, parse_list
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[("bind", bind)];
 
+/// `indent_msg()`: a message of several lines starts on a new one, each line
+/// indented; a single one only loses its newline.
+fn indented(message: &[u8]) -> Vec<u8> {
+    let body = message.strip_suffix(b"\n").unwrap_or(message);
+    if !body.contains(&b'\n') {
+        return body.to_vec();
+    }
+    let start = message.iter().take_while(|&&c| c == b'\n').count();
+    let lines = message[start..]
+        .strip_suffix(b"\n")
+        .unwrap_or(&message[start..]);
+    lines
+        .split(|&c| c == b'\n')
+        .flat_map(|line| [b"\n  ", line].concat())
+        .collect()
+}
+
 /// `bind <address> [option ...]`
 pub(super) fn bind(line: &mut Line) -> Outcome {
     if line.proxy.caps.contains(Caps::DEF) {
@@ -59,7 +76,8 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
                 failed = true;
             }
             Ok(option) => {
-                let mut options = Options::new(line.context, &line.proxy.binds);
+                let certificates = std::mem::take(&mut line.context.global.tls);
+                let mut options = Options::new(line.context, &line.proxy.binds, certificates);
                 let value = statement.arg(at + 1);
                 let applied = option.apply(&mut options, &mut bind, word, value);
                 options.effects().apply(line.context);
@@ -70,14 +88,19 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
                         Some(error)
                     }
                     Err(Error::Alert(error)) => Some(error),
+                    Err(Error::Warning(warning)) => {
+                        line.context
+                            .warning(&[b" : ", &about, b" : ", &indented(&warning)]);
+                        None
+                    }
                     Err(Error::Unexplained) => {
                         failed = true;
                         Some([b"error encountered while processing '", word, b"'."].concat())
                     }
                 };
                 if let Some(error) = error {
-                    let error = error.strip_suffix(b"\n").unwrap_or(&error);
-                    line.context.alert(&[b" : ", &about, b" : ", error]);
+                    line.context
+                        .alert(&[b" : ", &about, b" : ", &indented(&error)]);
                 }
                 at += 1 + option.values;
             }

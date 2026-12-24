@@ -1,9 +1,9 @@
-//! The TLS and QUIC options of `bind` lines. Certificates, lists and keys are
-//! only checked for being there: loading them belongs to the TLS
-//! implementation.
+//! The TLS and QUIC options of `bind` lines that load nothing.
 //! C: cfgparse-ssl.c: bind_kws, cfgparse-quic.c: bind_kws
 
-use super::{BindLine, Error, Options, required};
+use hap_tls::store::SniNames;
+
+use super::{BindLine, Error, Instance, Options, required};
 use crate::proxy::server::{Congestion, TlsVersions};
 use crate::tls::{self, CcError};
 
@@ -45,13 +45,14 @@ pub struct BindTls {
     pub ecdhe: Option<Vec<u8>>,
     pub sigalgs: Option<Vec<u8>>,
     pub client_sigalgs: Option<Vec<u8>>,
-    /// `crt` and `default-crt`, in order.
-    pub certificates: Vec<Vec<u8>>,
-    pub crt_lists: Vec<Vec<u8>>,
-    /// Certificates the lines of the `crt-list` files name.
-    pub listed_certificates: usize,
-    /// A `default-crt` was given.
-    pub default_certificate: bool,
+    /// The certificates, in the order they were loaded.
+    pub instances: Vec<Instance>,
+    /// Which of them answers to which name.
+    pub sni: SniNames<usize>,
+    /// Keywords of `crt-list` lines that nothing acts on yet.
+    pub unserved: Vec<&'static str>,
+    /// `verify` was given, which matters for a `crt-list` line.
+    pub verify_given: bool,
     pub ticket_keys: Option<Vec<u8>>,
     /// The verification errors of the client's certificate to go on after,
     /// one bit for each.
@@ -64,13 +65,6 @@ pub struct BindTls {
     pub prefer_client_ciphers: bool,
     pub no_tickets: bool,
     pub generate_certificates: bool,
-}
-
-impl BindTls {
-    /// How many certificates the line names.
-    pub(super) fn certificate_count(&self) -> usize {
-        self.certificates.len() + self.listed_certificates
-    }
 }
 
 /// What the QUIC options say.
@@ -149,6 +143,7 @@ pub(super) fn version_limit(
 }
 
 pub(super) fn verify(_: &mut Options, bind: &mut BindLine, word: &[u8], value: &[u8]) -> Outcome {
+    bind.tls.verify_given = true;
     bind.tls.verify = match required(word, value, "verify method")? {
         b"none" => ClientVerify::None,
         b"optional" => ClientVerify::Optional,
@@ -163,28 +158,6 @@ pub(super) fn verify(_: &mut Options, bind: &mut BindLine, word: &[u8], value: &
             ]);
         }
     };
-    Ok(())
-}
-
-/// `ca-file`, `ca-verify-file` and `crl-file`: files that must be there.
-pub(super) fn store(
-    options: &mut Options,
-    bind: &mut BindLine,
-    word: &[u8],
-    value: &[u8],
-) -> Outcome {
-    let (slot, what) = match word.split(|&c| c == b'(').next().unwrap_or_default() {
-        b"ca-file" => (&mut bind.tls.ca_file, "CAfile path"),
-        b"ca-verify-file" => (&mut bind.tls.ca_verify_file, "CAfile path"),
-        _ => (&mut bind.tls.crl_file, "CRLfile path"),
-    };
-    let value = required(word, value, what)?;
-    *slot = Some(value.to_vec());
-    if let Err(reason) = tls::check_store(options.system, value) {
-        let reason = format!("' ({reason}).");
-        options.alert(&[b"Couldn't open the ca-file '", value, reason.as_bytes()]);
-        return message(&[b"'", word, b"' : unable to load ", value]);
-    }
     Ok(())
 }
 
@@ -211,61 +184,6 @@ pub(super) fn text(_: &mut Options, bind: &mut BindLine, word: &[u8], value: &[u
         _ => (&mut tls.client_sigalgs, "signature algorithm list"),
     };
     *slot = kept(word, value, what)?;
-    Ok(())
-}
-
-/// `crt` and `default-crt`
-pub(super) fn crt(
-    options: &mut Options,
-    bind: &mut BindLine,
-    word: &[u8],
-    value: &[u8],
-) -> Outcome {
-    let value = required(word, value, "certificate location")?;
-    if let Some(reason) = tls::missing_certificate(options.system, value) {
-        // C: the message ends in a newline.
-        return message(&[reason.as_bytes(), b"\n"]);
-    }
-    bind.tls.certificates.push(value.to_vec());
-    bind.tls.default_certificate |= word.starts_with(b"d");
-    Ok(())
-}
-
-pub(super) fn crt_list(
-    options: &mut Options,
-    bind: &mut BindLine,
-    word: &[u8],
-    value: &[u8],
-) -> Outcome {
-    let value = required(word, value, "certificate location")?;
-    let fail = |reason: &[u8]| message(&[b"'", word, b"' : ", reason]);
-    let content = match tls::read(options.system, value) {
-        Ok(content) => content,
-        // A directory reads as an empty list.
-        Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => Vec::new(),
-        Err(e) => {
-            let reason = format!("' : {}", crate::text::os_error(&e));
-            return fail(&[b"cannot open file '", value, reason.as_bytes()].concat());
-        }
-    };
-    for line in content.split(|&c| c == b'\n') {
-        // C strings end at a NUL byte.
-        let line = line
-            .split(|&c| c == b'#' || c == 0)
-            .next()
-            .unwrap_or_default();
-        let Some(name) = line
-            .split(u8::is_ascii_whitespace)
-            .find(|w| !w.is_empty() && !w.starts_with(b"["))
-        else {
-            continue;
-        };
-        if let Some(reason) = tls::missing_certificate(options.system, name) {
-            return fail(&[reason.as_bytes(), b"\n"].concat());
-        }
-        bind.tls.listed_certificates += 1;
-    }
-    bind.tls.crt_lists.push(value.to_vec());
     Ok(())
 }
 

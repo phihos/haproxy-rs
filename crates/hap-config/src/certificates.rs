@@ -1,16 +1,30 @@
-//! What the certificate store of `hap-tls` needs from here: files through
-//! [`System`], and variables of the configuration.
+//! The certificates of a configuration, and what the store of `hap-tls` needs
+//! from here: files through [`System`], and variables of the configuration.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::Arc;
 
+use hap_tls::store::{Entry, Store};
+
+use crate::bind::BindTls;
 use crate::global::System;
 use crate::text::os_error;
 
 /// OpenSSL's default certificate directory.
 pub(crate) const CA_DIR: &[u8] = b"/usr/lib/ssl/certs";
+
+/// Everything that has been loaded.
+#[derive(Clone, Debug, Default)]
+pub struct Certificates {
+    pub store: Store,
+    /// The `crt-list` files and certificate directories, which C reads once
+    /// however many lines name them.
+    pub(crate) lists: BTreeMap<Vec<u8>, Arc<Vec<Entry<BindTls>>>>,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Files<'a> {
