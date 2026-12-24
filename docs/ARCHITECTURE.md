@@ -53,8 +53,8 @@ Dependencies point downwards only.
 | `haproxy` (bin) | command line, startup order, process model, exit codes | yes |
 | `hap-proxy` | runtime: listeners, streams, rules, load balancing, servers, checks, queues, stick tables, stats, CLI, logs, peers, resolvers, cache, compression, SPOE | yes |
 | `hap-lua` | Lua 5.4 interpreter and the HAProxy Lua API | no |
-| `hap-tls` | certificate stores, rustls configuration, TLS sample data | no |
 | `hap-net` | sockets, `fd@`/`sockpair@`/abstract addresses, PROXY protocol, the `Transport` type | yes |
+| `hap-tls` | certificate stores (used by `hap-config`, which loads them while parsing as C does), rustls configuration, TLS sample data | no |
 | `hap-config` | tokenizer, `.if` conditions, environment, sections to typed configuration, diagnostics | files |
 | `hap-sample` | sample types, fetch and converter registry, expressions, ACLs, patterns and maps, variables, log-format | no |
 | `hap-http` | message model, H1 parser and serializer, HPACK, H2, QPACK, H3, FCGI framing | no |

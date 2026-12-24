@@ -9,6 +9,8 @@ vtc = ["reg-tests/ssl/ssl_simple_crt-list.vtc", "reg-tests/ssl/ssl_alpn.vtc"]
 details = """
 `bind ... ssl`: choosing the certificate by SNI with filters, wildcards and negations, strict-sni, default certificates and algorithm preferences as C chooses them, ALPN, client certificates with their verify modes,
 crt-ignore-err and ca-ignore-err, session tickets and the session cache as far as rustls allows, timeouts during the handshake, close_notify, and the connection error texts of C.
+OPEN QUESTION FOR THE OWNER, before the start: rustls 0.23 puts `ring` and `cc` into Cargo.lock through an optional feature of rustls-webpki that nobody turns on. `cargo tree --target all` shows neither, but the
+gate reads Cargo.lock and refuses. Either the gate looks at the dependency tree, or rustls waits for 0.24, or rustls-webpki is patched without the feature.
 rustls only: what it cannot do is noted for docs/DEVIATIONS.md. From here on the features OPENSSL and SSL are reported, which lets 85 reference tests run: do that last, and list what they then show.
 Everything here reads from the network before any authentication: bounded buffers, no panic. Before the start: read which tests of reg-tests/ssl need nothing else and adapt `vtc`.
 """
