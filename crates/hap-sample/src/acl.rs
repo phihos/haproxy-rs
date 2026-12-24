@@ -134,13 +134,11 @@ impl AclExpr {
         if self.groups {
             use crate::args::Args;
             let list = self.expr.args.str_at(0).unwrap_or_default();
+            // C compares the names exactly, also after `-i`
             return ctx
                 .user_groups(list, data.bytes())
-                .into_iter()
-                .any(|group| {
-                    let group = crate::sample::Data::Str(group);
-                    self.indexes.iter().any(|i| i.find(&group).is_some())
-                });
+                .iter()
+                .any(|group| self.indexes.iter().any(|i| i.has_pattern(group)));
         }
         self.indexes.iter().any(|i| i.find(&data).is_some())
     }
@@ -878,6 +876,68 @@ fn test_acl(acl: &Acl, opt_bits: u32, ctx: &mut dyn Context) -> Test {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hap_http::message::{Block, Field, LineFlags, Message, RequestLine};
+    use hap_http::method::Method;
+
+    /// A request with credentials that are always right, from a user of one
+    /// group.
+    struct Member {
+        request: Message,
+        group: &'static str,
+    }
+
+    impl Context for Member {
+        fn message(&self, _: crate::Direction) -> Option<&Message> {
+            Some(&self.request)
+        }
+
+        fn check_user(&mut self, _: &[u8], _: &[u8], _: &[u8]) -> bool {
+            true
+        }
+
+        fn user_groups(&self, _: &[u8], _: &[u8]) -> Vec<Vec<u8>> {
+            vec![self.group.into()]
+        }
+    }
+
+    fn member(group: &'static str) -> Member {
+        let mut request = Message::new(16000);
+        let line = RequestLine {
+            flags: LineFlags::default(),
+            method: Method::Get,
+            name: b"GET".to_vec(),
+            uri: b"/".to_vec(),
+            version: b"HTTP/1.1".to_vec(),
+        };
+        request.push(Block::Request(line)).expect("room");
+        let credentials = Field {
+            name: b"authorization".to_vec(),
+            // user:pass
+            value: b"Basic dXNlcjpwYXNz".to_vec(),
+        };
+        request.push(Block::Header(credentials)).expect("room");
+        request.push(Block::EndOfHeaders).expect("room");
+        Member { request, group }
+    }
+
+    #[test]
+    fn group_names_are_compared_exactly() {
+        let resolve = &|_: &[u8]| None;
+        let read = &|_: &[u8]| Ok(b"Operators\n".to_vec());
+        let mut env = ParseEnv::new(resolve, &read);
+        let inline: [&[u8]; 4] = [b"inline", b"http_auth_group(l)", b"-i", b"Admins"];
+        let file: [&[u8]; 5] = [b"file", b"http_auth_group(l)", b"-i", b"-f", b"groups"];
+        for (words, equal, other_case) in [
+            (&inline[..], "Admins", "admins"),
+            (&file[..], "Operators", "operators"),
+        ] {
+            let acl = AclSet::parse(words, &mut env).expect("acl");
+            for (group, expected) in [(equal, Test::Pass), (other_case, Test::Fail)] {
+                let result = test_acl(&acl, opt::FINAL, &mut member(group));
+                assert_eq!(result, expected, "{group}");
+            }
+        }
+    }
 
     #[test]
     fn group_lists() {
