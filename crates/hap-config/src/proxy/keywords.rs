@@ -4,7 +4,7 @@ use hap_core::fingerprint::best_match;
 
 use super::{
     Proxy, Timeouts, balance, bind, errors, http_rules, logging, misc, options, persistence,
-    server, settings, switching,
+    server, settings, switching, tcp_rules,
 };
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
@@ -110,6 +110,7 @@ const FAMILIES: &[Table] = &[
     server::KEYWORDS,
     settings::KEYWORDS,
     switching::KEYWORDS,
+    tcp_rules::KEYWORDS,
 ];
 
 fn handler(name: &[u8]) -> Option<Handler> {

@@ -15,6 +15,7 @@ mod section;
 pub mod server;
 mod settings;
 mod switching;
+pub mod tcp_rules;
 mod validate;
 
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
 pub use server::{Server, ServerSettings};
+pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
 
 use crate::parse::{Context, Section};
@@ -195,6 +197,8 @@ pub struct Proxy {
     pub http_after_response: Vec<HttpRule>,
     /// The `redirect` lines, which run after the request rules.
     pub redirects: Vec<HttpRule>,
+    /// `tcp-request`, `tcp-response` and `quic-initial`
+    pub tcp: TcpRules,
     /// How many capture slots requests and responses have.
     pub request_captures: u32,
     pub response_captures: u32,
@@ -241,6 +245,7 @@ impl Proxy {
             http_response: Vec::new(),
             http_after_response: Vec::new(),
             redirects: Vec::new(),
+            tcp: TcpRules::default(),
             request_captures: 0,
             response_captures: 0,
             options: options::Options::default(),
@@ -265,6 +270,8 @@ impl Proxy {
         self.logging.inherit(&from.logging, self.caps);
         self.errors.inherit(&from.errors);
         self.persistence.inherit(&from.persistence, self.caps);
+        self.tcp.request_inspect_delay = from.tcp.request_inspect_delay;
+        self.tcp.response_inspect_delay = from.tcp.response_inspect_delay;
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
@@ -295,6 +302,10 @@ impl Proxy {
         !self.http_request.is_empty()
             || !self.http_response.is_empty()
             || !self.http_after_response.is_empty()
+            || !self.tcp.connection.is_empty()
+            || !self.tcp.session.is_empty()
+            || !self.tcp.content.is_empty()
+            || !self.tcp.response.is_empty()
     }
 }
 

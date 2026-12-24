@@ -93,11 +93,21 @@ pub(crate) fn check(
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let declared = Declared::new(&proxies.list, &sections.userlists);
-    // C drops a defaults section without a name unless a proxy refers to it.
+    // C has freed a defaults section nothing refers to if it has no name, or
+    // none that still leads to it.
     let kept = proxies.defaults.iter();
-    for defaults in kept.filter(|d| d.referenced || !d.proxy.name.is_empty()) {
+    for defaults in kept.filter(|d| d.referenced || (!d.hidden && !d.proxy.name.is_empty())) {
         let http_errors = &sections.http_errors;
-        let errors = check_rules(global, http_errors, diag, &defaults.proxy);
+        // Sharing its rules leaves it the capabilities of who shares them.
+        let caps = defaults.shared_with | Caps::DEF;
+        let errors = check_rules(
+            global,
+            http_errors,
+            diag,
+            &proxies.list,
+            &defaults.proxy,
+            caps,
+        );
         let errors =
             errors + check_arguments(&defaults.proxy, &declared, &sections.userlists, diag);
         if errors > 0 {
@@ -288,10 +298,31 @@ impl Checks<'_> {
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
 
-        errors += check_rules(self.global, self.http_errors, self.diag, &list[at]);
-        let (global, system) = (self.global, self.system);
-        errors += logging::compile(global, system, self.state, self.diag, &mut list[at]);
+        errors += check_rules(
+            self.global,
+            self.http_errors,
+            self.diag,
+            list,
+            &list[at],
+            list[at].caps,
+        );
         let proxy = &mut list[at];
+        let switches = |r: &HttpRule| matches!(r.action, Action::SwitchToHttp { .. });
+        proxy.http_upgrade |= proxy.tcp.content.iter().any(switches);
+        if proxy.default_backend.is_none()
+            && proxy.switching_rules.is_empty()
+            && !proxy.servers.is_empty()
+            && proxy.http_upgrade
+            && proxy.mode == Mode::Tcp
+        {
+            self.diag.warning(format!(
+                "Proxy '{name}' : 'switch-mode http' configured for a {} {kind} with no backend. \
+                 Incoming connections upgraded to HTTP cannot be routed to TCP servers",
+                proxy.mode.name()
+            ));
+        }
+        let (global, system) = (self.global, self.system);
+        errors += logging::compile(global, system, self.state, self.diag, proxy);
         errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
 
         let t = &proxy.timeouts;
@@ -527,22 +558,54 @@ fn check_rules(
     global: &Global,
     http_errors: &[ErrorsSection<Arc<HttpReply>>],
     diag: &mut Diagnostics,
+    list: &[Proxy],
     proxy: &Proxy,
+    caps: Caps,
 ) -> usize {
     let mut errors = 0;
-    let rules = proxy
-        .http_request
+    let tcp = &proxy.tcp;
+    let rules = tcp
+        .connection
         .iter()
+        .chain(&tcp.session)
+        .chain(&tcp.content)
+        .chain(&tcp.response)
+        .chain(&proxy.http_request)
         .chain(&proxy.http_response)
-        .chain(&proxy.http_after_response);
+        .chain(&proxy.http_after_response)
+        .chain(&tcp.quic_initial);
     for rule in rules {
-        if let Err(error) = checks::check(global, http_errors, diag, proxy, rule) {
+        if let Err(error) = checks::check(global, http_errors, diag, list, proxy, caps, rule) {
             checks::report(diag, proxy, &error);
             errors += 1;
+        }
+        if tcp.content.iter().any(|r| std::ptr::eq(r, rule)) {
+            early_capture(diag, proxy, caps, rule);
         }
         l6_ignored(diag, proxy, rule.condition.as_ref());
     }
     errors
+}
+
+/// `check_capture()`: a `tcp-request content capture` of data that may not be
+/// there yet.
+fn early_capture(diag: &mut Diagnostics, proxy: &Proxy, caps: Caps, rule: &HttpRule) {
+    let Action::Capture { expr, .. } = &rule.action else {
+        return;
+    };
+    if caps.contains(Caps::FE)
+        && proxy.tcp.request_inspect_delay == 0
+        && expr.fetch.places() & val::FE_SES_ACC == 0
+    {
+        diag.warning(format!(
+            "{} '{}' : a 'tcp-request capture' rule explicitly depending on request contents \
+             without any 'tcp-request inspect-delay' setting. This means that this rule will \
+             randomly find its contents. This can be fixed by setting the tcp-request \
+             inspect-delay.",
+            caps.type_name(),
+            String::from_utf8_lossy(&proxy.name)
+        ));
+    }
 }
 
 /// `warnif_tcp_http_cond()`
@@ -632,6 +695,7 @@ fn check_each(
         let mut response = std::mem::take(&mut proxy.http_response);
         let mut after = std::mem::take(&mut proxy.http_after_response);
         let mut servers = std::mem::take(&mut proxy.servers);
+        let mut tcp = std::mem::take(&mut proxy.tcp);
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
@@ -647,7 +711,14 @@ fn check_each(
             line: 0,
         };
         let warnings = surroundings.run(state, diag, proxy, ArgContext::Log, |env| {
-            for rule in request.iter_mut().chain(&mut response).chain(&mut after) {
+            let tcp = tcp
+                .connection
+                .iter_mut()
+                .chain(&mut tcp.session)
+                .chain(&mut tcp.content)
+                .chain(&mut tcp.response);
+            let http = request.iter_mut().chain(&mut response).chain(&mut after);
+            for rule in tcp.chain(http) {
                 for format in formats(rule) {
                     format.check(described, env);
                 }
@@ -666,6 +737,7 @@ fn check_each(
         proxy.http_response = response;
         proxy.http_after_response = after;
         proxy.servers = servers;
+        proxy.tcp = tcp;
     }
     status
 }

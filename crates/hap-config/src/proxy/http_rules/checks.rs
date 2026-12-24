@@ -3,22 +3,39 @@
 
 use std::sync::Arc;
 
+use hap_core::number::atol;
 use hap_http::error_file::{ErrorsSection, resolve_errorfiles};
 
 use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use crate::diag::Diagnostics;
 use crate::global::Global;
-use crate::proxy::{Caps, Proxy};
+use crate::proxy::{Caps, Mode, Proxy};
 
-/// The message about a rule that cannot work in `proxy`.
+/// The message about a rule that cannot work in `proxy`, which can do `caps`.
+/// `sections` are the `http-errors` sections and `list` all frontends and
+/// backends.
 pub(crate) fn check(
     global: &Global,
     sections: &[ErrorsSection<Arc<Reply>>],
     diag: &mut Diagnostics,
+    list: &[Proxy],
     proxy: &Proxy,
+    caps: Caps,
     rule: &HttpRule,
 ) -> Result<(), Vec<u8>> {
     match &rule.action {
+        Action::AttachSrv { server, name } => attach_server(list, proxy, server, name.is_some())?,
+        Action::SwitchToHttp { proto: Some(proto) } => {
+            // The frontend side must have it for HTTP over a byte stream.
+            if !matches!(proto.as_slice(), b"h1" | b"h2" | b"qmux") {
+                return Err([
+                    b"MUX protocol '",
+                    &proto[..],
+                    b"' is not compatible with the selected mode",
+                ]
+                .concat());
+            }
+        }
         Action::Deny(reply) | Action::Return(reply) | Action::Tarpit(reply) => {
             // C: http_htx.c: http_check_http_reply()
             if let Body::ErrorFiles(name) = &reply.body {
@@ -39,7 +56,7 @@ pub(crate) fn check(
             } else {
                 (proxy.request_captures, "http-request")
             };
-            if proxy.caps.contains(Caps::FE) && *id >= declared {
+            if caps.contains(Caps::FE) && *id >= declared {
                 let message =
                     format!("unable to find capture id '{id}' referenced by {set} capture rule");
                 return Err(message.into_bytes());
@@ -87,6 +104,53 @@ pub(crate) fn check(
         _ => {}
     }
     Ok(())
+}
+
+/// `tcp_check_attach_srv()`
+fn attach_server(list: &[Proxy], proxy: &Proxy, path: &[u8], named: bool) -> Result<(), Vec<u8>> {
+    if proxy.mode != Mode::Http {
+        return Err(b"attach-srv rule requires HTTP proxy mode".to_vec());
+    }
+    let mut parts = path.splitn(2, |&c| c == b'/');
+    let backend = parts.next().unwrap_or_default();
+    let server = parts.next().unwrap_or_default();
+    if server.is_empty() {
+        return Err([b"attach-srv rule: invalid server name '", path, b"'"].concat());
+    }
+    let missing = |what: &str| {
+        let head = format!("attach-srv rule: no such {what} '");
+        [head.as_bytes(), backend, b"/", server, b"'"].concat()
+    };
+    let by_number = |name: &[u8]| name.strip_prefix(b"#").map(atol);
+    let found = list.iter().find(|p| {
+        p.caps.contains(Caps::BE)
+            && by_number(backend).map_or(p.name == backend, |n| i64::from(p.uuid) == n)
+    });
+    let Some(found) = found else {
+        return Err(missing("backend"));
+    };
+    let known = found
+        .servers
+        .iter()
+        .find(|s| by_number(server).map_or(s.name == server, |n| i64::from(s.id) == n));
+    let Some(known) = known else {
+        return Err(missing("server"));
+    };
+    let wrong = match (named, known.pool_conn_name.is_some()) {
+        (true, false) => [
+            "attach-srv rule has a name argument while server '",
+            "' does not use pool-conn-name; either reconfigure the server or remove the name \
+             argument from this attach-srv rule",
+        ],
+        (false, true) => [
+            "attach-srv rule has no name argument while server '",
+            "' uses pool-conn-name; either add a name argument to the attach-srv rule or \
+             reconfigure the server",
+        ],
+        _ => return Ok(()),
+    };
+    let [head, tail] = wrong.map(str::as_bytes);
+    Err([head, backend, b"/", server, tail].concat())
 }
 
 /// Alerts about the rules of `proxy` which cannot work and returns how many.

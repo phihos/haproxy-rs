@@ -12,6 +12,7 @@ use super::{Action, RuleSet, headers, misc, redirect, reply, state};
 use crate::parse::Context;
 use crate::proxy::Proxy;
 use crate::proxy::sample::with_env;
+use crate::proxy::tcp_rules::stream;
 
 /// The words of a rule from the action on, and where its parser stands.
 pub(crate) struct Args<'p, 'c, 'w> {
@@ -45,6 +46,7 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "add-header" | "early-hint" | "set-header" => headers::set_header,
         "add-headers-bin" | "set-headers-bin" => headers::set_headers_bin,
         "allow" => |_| Ok(Action::Allow),
+        "attach-srv" => stream::attach_server,
         "auth" => misc::auth,
         "capture" => state::capture,
         "del-header" => headers::del_header,
@@ -62,15 +64,22 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "set-bc-mark" | "set-fc-mark" | "set-mark" => misc::set_mark,
         "set-bc-tos" | "set-fc-tos" | "set-tos" => misc::set_tos,
         "set-dst" | "set-dst-port" | "set-src" | "set-src-port" => misc::set_address,
+        "set-log-level" => stream::set_log_level,
         "set-method" | "set-path" | "set-pathq" | "set-query" | "set-uri" => headers::set_line,
+        "set-nice" => stream::set_nice,
+        "set-priority-class" | "set-priority-offset" => stream::set_priority,
+        "set-retries" => stream::set_retries,
         "set-status" => misc::set_status,
         "set-timeout" => misc::set_timeout,
         "set-var" | "set-var-fmt" | "unset-var" => state::variable,
         "set-vars-from-map" => state::variables_from_map,
         "silent-drop" => misc::silent_drop,
         "strict-mode" => misc::strict_mode,
+        "switch-mode" => stream::switch_mode,
         "tarpit" => reply::tarpit,
+        "use-service" => stream::use_service,
         "wait-for-body" => misc::wait_for_body,
+        "wait-for-handshake" => |_| Ok(Action::WaitForHandshake),
         _ => return None,
     };
     Some(ActionKeyword {
@@ -94,6 +103,11 @@ impl<'w> Args<'_, '_, 'w> {
     /// The word which named the action.
     pub fn action(&self) -> &'w [u8] {
         self.word(0)
+    }
+
+    /// The first word of the line.
+    pub fn first_word(&self) -> &'w [u8] {
+        self.set.first_word(self.action())
     }
 
     /// Whether the rule ends here: nothing but a condition follows.

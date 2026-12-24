@@ -1,10 +1,10 @@
 //! `http-request`, `http-response`, `http-after-response` and `redirect`.
 //! C: http_rules.c, http_act.c, cfgparse-listen.c: proxy_parse_http_rules()
 
-mod actions;
+pub(crate) mod actions;
 pub(crate) mod checks;
 mod headers;
-mod misc;
+pub(crate) mod misc;
 pub(crate) mod names;
 mod redirect;
 pub(crate) mod reply;
@@ -25,6 +25,8 @@ pub use reply::{Body, Reply};
 use actions::Args;
 use names::Names;
 
+use super::tcp_rules::names as tcp_names;
+
 use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::switching::{condition, warn_conflicts};
 use super::{Caps, Proxy};
@@ -39,7 +41,7 @@ pub(super) const KEYWORDS: Table = &[
     ("redirect", redirect_line),
 ];
 
-/// One rule.
+/// One rule, of the HTTP rule sets or of the TCP and QUIC ones.
 #[derive(Debug, Clone)]
 pub struct HttpRule {
     pub action: Action,
@@ -174,6 +176,36 @@ pub enum Action {
         map: Vec<u8>,
         value_type: MapValueType,
     },
+    /// `close`: ends the connection to the server.
+    Close,
+    ExpectProxy,
+    ExpectNetscalerCip,
+    SetRetries(IntValue),
+    /// `None` is `silent`.
+    SetLogLevel(Option<u8>),
+    SetNice(i32),
+    SwitchToHttp {
+        /// The multiplexer named by `proto`.
+        proto: Option<Vec<u8>>,
+    },
+    UseService(Service),
+    SetPriorityClass(Box<Expr>),
+    SetPriorityOffset(Box<Expr>),
+    WaitForHandshake,
+    AttachSrv {
+        /// `backend/server`
+        server: Vec<u8>,
+        name: Option<Box<Expr>>,
+    },
+    /// `dgram-drop` of `quic-initial`.
+    DropDatagram,
+    SendRetry,
+}
+
+/// What `use-service` hands the request to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    PrometheusExporter,
 }
 
 impl Action {
@@ -291,6 +323,11 @@ pub(crate) enum RuleSet {
     Request,
     Response,
     AfterResponse,
+    TcpConnection,
+    TcpSession,
+    TcpContent,
+    TcpResponse,
+    QuicInitial,
 }
 
 impl RuleSet {
@@ -299,28 +336,56 @@ impl RuleSet {
             RuleSet::Request => "http-request",
             RuleSet::Response => "http-response",
             RuleSet::AfterResponse => "http-after-response",
+            RuleSet::TcpConnection => "tcp-request connection",
+            RuleSet::TcpSession => "tcp-request session",
+            RuleSet::TcpContent => "tcp-request content",
+            RuleSet::TcpResponse => "tcp-response content",
+            RuleSet::QuicInitial => "quic-initial",
         }
     }
 
-    fn actions(self) -> Names {
+    /// The first word of the rule's line, which some parsers of the reference
+    /// name in messages: in an HTTP rule that is the action.
+    pub(crate) fn first_word(self, action: &[u8]) -> &[u8] {
+        match self {
+            RuleSet::Request | RuleSet::Response | RuleSet::AfterResponse => action,
+            RuleSet::TcpConnection | RuleSet::TcpSession | RuleSet::TcpContent => b"tcp-request",
+            RuleSet::TcpResponse => b"tcp-response",
+            RuleSet::QuicInitial => b"quic-initial",
+        }
+    }
+
+    pub(crate) fn actions(self) -> Names {
         match self {
             RuleSet::Request => names::REQUEST,
             RuleSet::Response => names::RESPONSE,
             RuleSet::AfterResponse => names::AFTER_RESPONSE,
+            RuleSet::TcpConnection => tcp_names::CONNECTION,
+            RuleSet::TcpSession => tcp_names::SESSION,
+            RuleSet::TcpContent => tcp_names::CONTENT,
+            RuleSet::TcpResponse => tcp_names::RESPONSE,
+            RuleSet::QuicInitial => tcp_names::QUIC_INITIAL,
         }
     }
 
     /// Whether the rules see responses.
     fn is_response(self) -> bool {
-        self != RuleSet::Request
+        matches!(
+            self,
+            RuleSet::Response | RuleSet::AfterResponse | RuleSet::TcpResponse
+        )
     }
 
     /// The points of processing where rules of a proxy with `caps` run.
     pub(crate) fn places(self, caps: Caps) -> u32 {
-        let (fe, be) = if self.is_response() {
-            (val::FE_HRS_HDR, val::BE_HRS_HDR)
-        } else {
-            (val::FE_HRQ_HDR, val::BE_HRQ_HDR)
+        let (fe, be) = match self {
+            RuleSet::Request => (val::FE_HRQ_HDR, val::BE_HRQ_HDR),
+            RuleSet::Response | RuleSet::AfterResponse => (val::FE_HRS_HDR, val::BE_HRS_HDR),
+            // Only frontends have these three.
+            RuleSet::TcpConnection | RuleSet::QuicInitial => return val::FE_CON_ACC,
+            RuleSet::TcpSession => return val::FE_SES_ACC,
+            RuleSet::TcpContent => (val::FE_REQ_CNT, val::BE_REQ_CNT),
+            RuleSet::TcpResponse => (val::FE_RES_CNT, val::BE_RES_CNT),
         };
         let mut places = 0;
         if caps.contains(Caps::FE) {
@@ -334,18 +399,27 @@ impl RuleSet {
 
     /// What the arguments of expressions are parsed as.
     pub(crate) fn arguments(self) -> ArgContext {
-        if self.is_response() {
-            ArgContext::Hrs
-        } else {
-            ArgContext::Hrq
+        match self {
+            RuleSet::Request => ArgContext::Hrq,
+            RuleSet::Response | RuleSet::AfterResponse => ArgContext::Hrs,
+            RuleSet::TcpConnection => ArgContext::Tco,
+            RuleSet::TcpSession => ArgContext::Tse,
+            RuleSet::TcpContent => ArgContext::Trq,
+            RuleSet::TcpResponse => ArgContext::Trs,
+            RuleSet::QuicInitial => ArgContext::Acl,
         }
     }
 
-    fn rules(self, proxy: &mut Proxy) -> &mut Vec<HttpRule> {
+    pub(crate) fn rules(self, proxy: &mut Proxy) -> &mut Vec<HttpRule> {
         match self {
             RuleSet::Request => &mut proxy.http_request,
             RuleSet::Response => &mut proxy.http_response,
             RuleSet::AfterResponse => &mut proxy.http_after_response,
+            RuleSet::TcpConnection => &mut proxy.tcp.connection,
+            RuleSet::TcpSession => &mut proxy.tcp.session,
+            RuleSet::TcpContent => &mut proxy.tcp.content,
+            RuleSet::TcpResponse => &mut proxy.tcp.response,
+            RuleSet::QuicInitial => &mut proxy.tcp.quic_initial,
         }
     }
 }

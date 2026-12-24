@@ -317,6 +317,20 @@ fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<()
              TCP/HTTP rules (defaults section at {declared})"
         ));
     }
+    let on_connections = !from.tcp.connection.is_empty() || !from.tcp.session.is_empty();
+    if !proxy.caps.contains(Caps::FE) && on_connections {
+        return Err(format!(
+            "a backend section cannot inherit from a defaults section defining \
+             'tcp-request connection' or 'tcp-request session' rules (defaults section at \
+             {declared})"
+        ));
+    }
+    if !proxy.caps.contains(Caps::BE) && !from.tcp.response.is_empty() {
+        return Err(format!(
+            "a frontend section cannot inherit from a defaults section defining \
+             'tcp-response content' rules (defaults section at {declared})"
+        ));
+    }
     entry.shared_with = proxy.caps;
     entry.referenced = true;
     proxy.rules_from = Some(entry.proxy.clone());

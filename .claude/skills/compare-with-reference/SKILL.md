@@ -74,6 +74,22 @@ changes what every later proxy does. Put two proxies with servers behind the fai
 
 Do not put keywords with side effects in `keywords` (paths that are written, `force-cfg-parser-pause` with long times).
 
+## Checks that run after parsing
+
+Random lines rarely get that far: one bad line ends the run before the checks after parsing. Write a generator of
+mostly valid configurations (a seed as argument, the configuration on stdout; pick from a list of good lines per
+section kind, with cross references that sometimes dangle) and run
+
+```sh
+cargo build
+python3 -B .claude/skills/compare-with-reference/scripts/fuzz_generated.py /tmp/gen.py 0 1500
+```
+
+It ends with the messages the reference gave and how often: a check that is missing there was not reached.
+
+With `lines`, a fetch or converter we lack makes a case differ and, through inheritance, several more. Take such
+names out of the generator instead of reading those cases.
+
 ## Why strictness cases differ
 
 ```sh

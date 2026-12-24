@@ -276,7 +276,7 @@ pub(super) fn do_log(a: &mut Args) -> Parsed {
 
 /// Where the expressions of the actions on connections are looked for, in
 /// every rule set.
-fn request_headers(a: &Args) -> u32 {
+pub(crate) fn request_headers(a: &Args) -> u32 {
     let mut places = 0;
     if a.proxy.caps.contains(Caps::FE) {
         places |= val::FE_HRQ_HDR;
