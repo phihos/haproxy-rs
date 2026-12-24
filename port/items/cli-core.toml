@@ -1,5 +1,5 @@
 title = "The runtime API: sockets, commands, levels"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/cli/"]
