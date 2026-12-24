@@ -17,7 +17,7 @@ e(os.difftime, 1) e(os.difftime) e(os.getenv) e(os.remove) e(os.rename, "a") e(o
 print(os.getenv("HOME") ~= nil, os.getenv("NOT_SET_ANYWHERE"), os.setlocale(nil, "numeric"), os.setlocale("C"), os.setlocale("POSIX"), os.setlocale("xx_XX.nothing"))
 print(os.execute()) print(os.execute("true")) print(os.execute("exit 3")) print(os.execute("kill -9 $$"))
 print(os.remove("/nonexistent/x")) print(os.rename("/nonexistent/x", "/nonexistent/y"))
-local name = os.tmpname() print(name:match("^/tmp/lua_") ~= nil, os.remove(name), pcall(os.remove, name))
+local name = os.tmpname() print(name:match("^/tmp/lua_") ~= nil, os.remove(name), select("#", pcall(os.remove, name)))
 local dir = os.tmpname() os.remove(dir) os.execute("mkdir " .. dir) io.open(dir .. "/f", "w"):close()
 local ok, message, errno = os.remove(dir) print(ok, (message:gsub(dir:gsub("%p", "%%%0"), "DIR")), errno)
 print(os.remove(dir .. "/f"), os.remove(dir))
