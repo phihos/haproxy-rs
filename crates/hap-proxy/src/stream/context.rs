@@ -81,6 +81,10 @@ impl hap_sample::Context for Stream<'_> {
         }
     }
 
+    fn as_log(&mut self) -> Option<&mut dyn LogContext> {
+        Some(self)
+    }
+
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
