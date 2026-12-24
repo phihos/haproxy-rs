@@ -6,10 +6,11 @@
 use std::cell::Cell;
 use std::time::Duration;
 
+use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
-use hap_http::h1::{Hardening, Parser};
+use hap_http::h1::{Hardening, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
@@ -85,6 +86,8 @@ struct Progress {
     response_done: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
+    /// The request as sent to the server asks for an upgrade.
+    upgrade_asked: bool,
     /// The client has sent more than its request.
     client_sent: Cell<bool>,
     /// The bytes of the request read after its head.
@@ -419,7 +422,10 @@ async fn forward<C: Client>(
         exchange,
     };
 
-    let progress = Progress::default();
+    let progress = Progress {
+        upgrade_asked: request_writer.upgrades(),
+        ..Progress::default()
+    };
     let frontend = &shared.proxies[stream.session.frontend];
     let client_timeout = millis(frontend.timeouts.client);
     let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
@@ -630,7 +636,7 @@ async fn request_failed<C: Client>(
     // The server is connected: what is missing is its response or the rest.
     let phase = if started { b'D' } else { b'H' };
     let (cause, status) = match error {
-        RequestError::Closed => (b'C', 400),
+        RequestError::Closed | RequestError::Reset => (b'C', 400),
         // C answers an upload that stalls as it does one that is cut off.
         RequestError::TimedOut => (b'c', 400),
         RequestError::Invalid(status) => (b'P', status),
@@ -640,7 +646,8 @@ async fn request_failed<C: Client>(
         return Outcome::Close;
     }
     // A client gone after its whole request is not answered.
-    let gone = error == RequestError::Closed && progress.request_done.get();
+    let gone =
+        matches!(error, RequestError::Closed | RequestError::Reset) && progress.request_done.get();
     stream.status = status;
     if gone {
         return Outcome::Close;
@@ -770,6 +777,15 @@ fn ties_connection(status: u16, response: &Message) -> bool {
     false
 }
 
+/// Whether `1xx` from or for HTTP/1.0 passes (`http-1.0-status-1xx`).
+fn interim_accepted(backend: &Proxy, shared: &Shared) -> bool {
+    backend.options.on.contains(Flags::ACCEPT_UNSAFE_RESPONSE)
+        && shared
+            .global
+            .accept_response_violations
+            .allows(Violations::HTTP10_STATUS_1XX)
+}
+
 async fn receive_response<'r>(
     shared: &'r Shared,
     stream: &mut Stream<'_>,
@@ -829,11 +845,14 @@ async fn receive_response<'r>(
                 break;
             };
             let (status, flags) = (line.status, line.flags);
+            // Statuses below 200 need HTTP/1.1 on both sides.
+            if status < 200
+                && !(flags.has(LineFlags::VER_11) && client.takes_interim())
+                && !interim_accepted(backend, shared)
+            {
+                return Err(ResponseError::Invalid);
+            }
             if status < 200 && (status == 100 || status >= 102) {
-                // Interim responses need HTTP/1.1 on both sides.
-                if !flags.has(LineFlags::VER_11) || !client.takes_interim() {
-                    return Err(ResponseError::Invalid);
-                }
                 let mut interim = Message::new(shared.message_capacity());
                 while let Some(block) = stream.response.pop_front() {
                     let end = block == Block::EndOfHeaders;
@@ -847,7 +866,7 @@ async fn receive_response<'r>(
                 progress.client_took.set(Some(Instant::now()));
                 continue;
             }
-            if status == 101 && !flags.has(LineFlags::CONN_UPG) {
+            if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
                 return Err(ResponseError::Invalid);
             }
             head_done = true;

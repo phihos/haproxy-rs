@@ -189,6 +189,11 @@ impl Writer {
         self.flags &= !(MsgFlags::XFER_LEN | MsgFlags::CLEN | MsgFlags::CHNK);
     }
 
+    /// Whether the message asks for another protocol, or accepts one.
+    pub fn upgrades(&self) -> bool {
+        has(self.flags, MsgFlags::CONN_UPG)
+    }
+
     fn response(&self) -> bool {
         has(self.flags, MsgFlags::RESP)
     }

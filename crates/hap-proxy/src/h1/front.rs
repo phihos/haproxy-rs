@@ -138,7 +138,8 @@ impl Request for H1Request<'_> {
             match self.reader.fill_before(inactivity, None).await {
                 Ok(_) => {}
                 Err(ReadError::TimedOut) => return Err(RequestError::TimedOut),
-                Err(_) => return Err(RequestError::Closed),
+                Err(ReadError::Closed) => return Err(RequestError::Closed),
+                Err(ReadError::Failed) => return Err(RequestError::Reset),
             }
         }
     }

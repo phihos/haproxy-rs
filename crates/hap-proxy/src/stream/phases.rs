@@ -620,7 +620,7 @@ async fn hold_request<'a, C: Client>(
                     Err(RequestError::TimedOut) => return Err(Intercept::Error(408, *b"cR")),
                     // The analysis goes on; what would be sent is lost
                     // and no server is connected to.
-                    Err(RequestError::Closed) => {
+                    Err(RequestError::Closed | RequestError::Reset) => {
                         stream.client_left = true;
                         break;
                     }

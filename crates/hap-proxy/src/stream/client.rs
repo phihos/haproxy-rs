@@ -12,6 +12,8 @@ use hap_http::message::Message;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestError {
     Closed,
+    /// The connection broke rather than ended.
+    Reset,
     TimedOut,
     /// Refused with this status.
     Invalid(u16),
