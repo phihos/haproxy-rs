@@ -167,7 +167,14 @@ pub(super) fn id(
     let Some(number) = u32::try_from(number as i32).ok().filter(|&n| n > 0) else {
         return Err([b"'", word, b"' : custom id has to be > 0"].concat().into());
     };
-    if let Some(other) = options.others.iter().find(|b| b.id == Some(number)) {
+    // C finds the socket itself too, when the line has said this id already.
+    let taken = |b: &&BindLine| b.id == Some(number);
+    if let Some(other) = options
+        .others
+        .iter()
+        .find(taken)
+        .or(Some(&*bind).filter(taken))
+    {
         let head = format!("' : custom id {number} already used at ");
         let at = format!(":{} ('bind ", other.line);
         return Err([
