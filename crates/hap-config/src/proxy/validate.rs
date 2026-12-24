@@ -11,6 +11,7 @@ use hap_sample::place::{use_, val};
 
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
+use super::server;
 use super::{Caps, Mode, Proxies, Proxy, SampleState, Target};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
@@ -118,9 +119,13 @@ pub(crate) fn check(
         status |= ErrorCode::WARN;
     }
     sections.mailers.remove_unused(diag);
+    status |= server::check_resolvers(&proxies.list, diag);
+    if status.contains(ErrorCode::ABORT) {
+        return status | ErrorCode::FATAL;
+    }
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
-        check_formats(&mut proxies.list, global, system, &mut proxies.sample, diag);
+        status |= check_each(proxies, global, system, diag);
     }
     status
 }
@@ -273,6 +278,13 @@ impl Checks<'_> {
             proxy.timeouts.queue = proxy.timeouts.connect;
         }
         proxy.number_servers();
+        let (bad, stop) = server::check_servers(list, at, self.global, self.system, self.diag);
+        errors += bad;
+        if stop {
+            return errors.max(1);
+        }
+        let proxy = &list[at];
+        let kind = proxy.type_name();
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
             for (rules, keyword) in [
@@ -516,14 +528,19 @@ fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
 
 /// What C checks of the log-format strings once the proxies are complete
 /// (`postcheck_logformat_proxy()`): it says in diagnostic mode which need HTTP.
-fn check_formats(
-    proxies: &mut [Proxy],
+fn check_each(
+    proxies: &mut Proxies,
     global: &Global,
     system: &dyn System,
-    state: &mut SampleState,
     diag: &mut Diagnostics,
-) {
-    for proxy in proxies.iter_mut().filter(|p| !p.disabled) {
+) -> ErrorCode {
+    let state = &mut proxies.sample;
+    for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
+        let Some(sockets) = server::post_check(proxy, diag) else {
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
+        };
+        proxies.check_sockets += sockets;
         let mut request = std::mem::take(&mut proxy.http_request);
         let mut response = std::mem::take(&mut proxy.http_response);
         let mut after = std::mem::take(&mut proxy.http_after_response);
@@ -554,4 +571,5 @@ fn check_formats(
         proxy.http_response = response;
         proxy.http_after_response = after;
     }
+    ErrorCode::empty()
 }

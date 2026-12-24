@@ -1,0 +1,496 @@
+//! What can only be said about servers once everything has been read.
+//! C: proxy.c: proxy_finalize(), server.c: srv_apply_track(), srv_postinit(),
+//! check.c: init_srv_check(), ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx()
+
+use std::net::IpAddr;
+
+use hap_core::addr::{Address, ParsedAddr, SockType};
+
+use super::Server;
+use super::settings::{MuxMode, ProxyProtocol, TLS_VERSIONS, UseSource, Verify};
+use super::ssl::missing_certificate;
+use super::target::{Prefix, lossy};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::global::{Global, ServerVerify, System};
+use crate::proxy::{Caps, Mode, Proxy};
+
+/// What goes in front of the messages about a server.
+fn label(proxy: &Proxy, server: &Server) -> Prefix {
+    let place = format!(":{}] : 'server ", server.line);
+    Prefix::new(
+        [
+            b"[",
+            &server.file[..],
+            place.as_bytes(),
+            &proxy.name,
+            b"/",
+            &server.name,
+            b"' : ",
+        ]
+        .concat(),
+    )
+}
+
+/// The checks of the servers of `list[at]`. Returns the number of errors, and
+/// whether one of them ends all checking.
+pub(in crate::proxy) fn check_servers(
+    list: &mut [Proxy],
+    at: usize,
+    global: &Global,
+    system: &dyn System,
+    diag: &mut Diagnostics,
+) -> (usize, bool) {
+    let mut errors = 0;
+    for index in 0..list[at].servers.len() {
+        let proxy = &mut list[at];
+        let settings = &mut proxy.servers[index].settings;
+        if settings.min_conn > settings.max_conn {
+            settings.max_conn = settings.min_conn;
+        } else if settings.max_conn != 0 && settings.min_conn == 0 {
+            settings.min_conn = settings.max_conn;
+        }
+        let server = &proxy.servers[index];
+        let mut prefix = label(proxy, server);
+
+        if let Some(section) = &server.settings.check.healthcheck {
+            // There are no `healthcheck` sections yet.
+            let place = format!(":{}]: healthcheck section '", server.line);
+            let message = [
+                b"parsing [",
+                &server.file[..],
+                place.as_bytes(),
+                section,
+                b"' not found for server '",
+                &server.name,
+                b"'.",
+            ]
+            .concat();
+            prefix.alert(diag, &message);
+            return (errors + 1, true);
+        }
+
+        let ssl = &server.settings.ssl;
+        if ssl.enabled == 1
+            || server.settings.check.use_ssl == 1
+            || (ssl.inherited && ssl.enabled != 1)
+        {
+            errors += check_tls(proxy, server, global, system, &mut prefix, diag);
+        }
+
+        if server.settings.fast_open {
+            prefix.warning(
+                diag,
+                b"server has tfo activated, the backend should be configured with at least \
+                  'conn-failure', 'empty-response' and 'response-timeout' or we wouldn't be able \
+                  to retry the connection on failure.",
+            );
+        }
+
+        if server.settings.track.is_some() {
+            match track(list, at, index) {
+                Ok(target) => list[at].servers[index].tracked = Some(target),
+                Err(message) => {
+                    prefix.alert(diag, &message);
+                    errors += 1;
+                }
+            }
+        }
+    }
+
+    let proxy = &mut list[at];
+    let http = proxy.mode == Mode::Http;
+    let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
+    for server in &mut proxy.servers {
+        if !http && server.settings.redirect.is_some() {
+            diag.alert(format!(
+                "{about}server cannot have cookie or redirect prefix in non-HTTP mode."
+            ));
+            errors += 1;
+        }
+        if !http && server.settings.cookie.is_some() {
+            diag.warning(format!(
+                "{about}ignoring cookie for server '{}' as HTTP mode is disabled.",
+                lossy(&server.name)
+            ));
+        }
+        if !http
+            && let Some(UseSource::Header { name, occurrence }) = &mut server.settings.source.usesrc
+            && *occurrence != 0
+        {
+            *occurrence = 0;
+            diag.warning(format!(
+                "{about}server {} cannot use header {} as source IP in non-HTTP mode.",
+                lossy(&server.name),
+                lossy(name)
+            ));
+        }
+        if !http && server.address.address == Address::Rhttp {
+            diag.alert(format!(
+                "{about}server {} uses reverse HTTP addressing which can only be used with HTTP \
+                 mode.",
+                lossy(&server.name)
+            ));
+            return (errors + 1, true);
+        }
+    }
+
+    let kind = match proxy.mode {
+        Mode::Http => MuxMode::Http,
+        Mode::Spop => MuxMode::Spop,
+        _ => MuxMode::Tcp,
+    };
+    for server in &proxy.servers {
+        let Some(mux) = server.settings.mux else {
+            continue;
+        };
+        if mux.mode != kind || mux.framed {
+            let tail = format!("' at [{}:{}].", lossy(&server.file), server.line);
+            diag.alert(format!(
+                "{about}MUX protocol '{}' is not usable for server '{}{tail}",
+                mux.name,
+                lossy(&server.name)
+            ));
+            errors += 1;
+        }
+    }
+    (errors, false)
+}
+
+/// The TLS versions the server is left with.
+fn check_versions(
+    proxy: &Proxy,
+    server: &Server,
+    prefix: &mut Prefix,
+    diag: &mut Diagnostics,
+) -> usize {
+    let versions = server.settings.ssl.versions;
+    let mut disabled = versions.disabled;
+    if disabled != 0 && (versions.min != 0 || versions.max != 0) {
+        prefix.warning(
+            diag,
+            b"no-sslv3/no-tlsv1x are ignored for this server. Use only 'ssl-min-ver' and \
+              'ssl-max-ver' to fix.",
+        );
+        disabled = 0;
+    }
+    if versions.min != 0 {
+        disabled |= (1u8 << (versions.min - 1)) - 1;
+    }
+    if versions.max != 0 {
+        disabled |= !((1u8 << versions.max) - 1);
+    }
+    let (mut any, mut hole) = (false, None);
+    for (at, name) in TLS_VERSIONS.iter().enumerate() {
+        if disabled & (1 << at) != 0 {
+            if any {
+                hole = Some(name);
+            }
+            continue;
+        }
+        any = true;
+        if let Some(hole) = hole.take() {
+            let message = format!(
+                "{} '{}': SSL/TLS versions range not contiguous for server '{}'. Hole find for \
+                 {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
+                proxy.type_name(),
+                lossy(&proxy.name),
+                lossy(&server.name)
+            );
+            prefix.warning(diag, message.as_bytes());
+        }
+    }
+    if any {
+        return 0;
+    }
+    let message = format!(
+        "{} '{}': all SSL/TLS versions are disabled for server '{}'.",
+        proxy.type_name(),
+        lossy(&proxy.name),
+        lossy(&server.name)
+    );
+    prefix.alert(diag, message.as_bytes());
+    1
+}
+
+/// What preparing the TLS context complains about.
+fn check_tls(
+    proxy: &Proxy,
+    server: &Server,
+    global: &Global,
+    system: &dyn System,
+    prefix: &mut Prefix,
+    diag: &mut Diagnostics,
+) -> usize {
+    let ssl = &server.settings.ssl;
+    let mut errors = 0;
+    if let Some(certificate) = &ssl.client_crt
+        && let Some(message) = missing_certificate(system, certificate)
+    {
+        prefix.alert(diag, message.as_bytes());
+        errors += 1;
+    }
+    errors += check_versions(proxy, server, prefix, diag);
+    let required = global.ssl_server_verify == ServerVerify::Required;
+    let verify = match ssl.verify {
+        Verify::Required => true,
+        Verify::None => false,
+        Verify::Unset => required,
+    };
+    if verify && ssl.ca_file.is_none() {
+        let message: &[u8] = if required {
+            b"verify is enabled by default but no CA file specified. If you're running on a LAN \
+              where you're certain to trust the server's certificate, please set an explicit \
+              'verify none' statement on the 'server' line, or use 'ssl-server-verify none' in the \
+              global section to disable server-side verifications by default."
+        } else {
+            b"verify is enabled but no CA file specified."
+        };
+        prefix.alert(diag, message);
+        errors += 1;
+    }
+    if ssl.post_handshake_auth && ssl.client_crt.is_none() {
+        let message = [
+            b"Proxy '",
+            &proxy.name[..],
+            b"': 'pha' option requires a 'crt' parameter.",
+        ]
+        .concat();
+        prefix.alert(diag, &message);
+        errors += 1;
+    }
+    errors
+}
+
+/// `srv_apply_track()`: the server `list[at].servers[index]` follows.
+fn track(list: &[Proxy], at: usize, index: usize) -> Result<(usize, usize), Vec<u8>> {
+    let proxy = &list[at];
+    let text = proxy.servers[index]
+        .settings
+        .track
+        .clone()
+        .unwrap_or_default();
+    let (backend, name) = match text.iter().rposition(|&c| c == b'/') {
+        Some(slash) => (Some(&text[..slash]), &text[slash + 1..]),
+        None => (None, &text[..]),
+    };
+    let target = match backend {
+        Some(backend) => list
+            .iter()
+            .position(|p| p.name == backend && p.caps.contains(Caps::BE))
+            .ok_or_else(|| {
+                [
+                    b"unable to find required proxy '",
+                    backend,
+                    b"' for tracking.",
+                ]
+                .concat()
+            })?,
+        None => at,
+    };
+    let other = &list[target];
+    let Some(found) = other.servers.iter().position(|s| s.name == name) else {
+        return Err([
+            b"unable to find required server '",
+            name,
+            b"' for tracking.",
+        ]
+        .concat());
+    };
+    let followed = &other.servers[found];
+    let shown = [&other.name[..], b"/", &followed.name].concat();
+    let settings = &followed.settings;
+    if !settings.check.enabled
+        && !settings.agent.enabled
+        && followed.tracked.is_none()
+        && settings.track.is_none()
+    {
+        return Err([
+            b"unable to use ",
+            &shown[..],
+            b" for tracking as it does not have any check nor agent enabled.",
+        ]
+        .concat());
+    }
+    let mut looped = followed.tracked;
+    while let Some((p, s)) = looped {
+        if (p, s) == (at, index) {
+            break;
+        }
+        looped = list[p].servers[s].tracked;
+    }
+    if (target, found) == (at, index) || looped.is_some() {
+        let back = match looped {
+            Some((p, s)) if (target, found) != (at, index) => &list[p].servers[s].name,
+            _ => &followed.name,
+        };
+        return Err([
+            b"unable to track ",
+            &shown[..],
+            b" as it belongs to a tracking chain looping back to ",
+            &other.name,
+            b"/",
+            back,
+            b".",
+        ]
+        .concat());
+    }
+    Ok((target, found))
+}
+
+/// `get_host_port()` of an address that may be absent.
+fn port_of(address: Option<&ParsedAddr>) -> i32 {
+    address
+        .filter(|a| a.address.ip().is_some())
+        .map_or(0, |a| a.port)
+}
+
+/// `is_addr()`: something that can be connected to without a port.
+fn is_address(address: Option<&ParsedAddr>) -> bool {
+    address.is_some_and(|a| match a.address {
+        Address::Unresolved(_) => false,
+        _ => a.address.ip().is_none_or(|ip| !ip.is_unspecified()),
+    })
+}
+
+/// `is_inet_addr()`
+fn is_inet(ip: Option<IpAddr>) -> bool {
+    ip.is_some_and(|ip| !ip.is_unspecified())
+}
+
+/// Whether a health check of the server knows where to go.
+fn has_check_port(server: &Server) -> bool {
+    let settings = &server.settings;
+    let check = settings.check.address.as_ref();
+    let port = if settings.check.port > 0 {
+        settings.check.port
+    } else if port_of(check) > 0 {
+        port_of(check)
+    } else if server.map_ports {
+        0
+    } else {
+        server.address.port
+    };
+    let check_is_inet = is_inet(check.and_then(|a| a.address.ip()));
+    port != 0 || (!check_is_inet && (is_address(check) || !is_inet(server.address.address.ip())))
+}
+
+/// What `srv_postinit()` says about the proxy's mode. True on an error.
+fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> bool {
+    let place = format!(":{}] : ", server.line);
+    let mut prefix = Prefix::new([b"[", &server.file[..], place.as_bytes()].concat());
+    let address = &server.address;
+    if proxy.mode == Mode::Log {
+        if !matches!(
+            address.address,
+            Address::Unresolved(_) | Address::V4(_) | Address::V6(_)
+        ) {
+            prefix.alert(
+                diag,
+                b"log server address family not supported for log backend server.",
+            );
+            return true;
+        }
+        if address.transport != address.sock_type {
+            prefix.alert(
+                diag,
+                b"log server address type not supported for log backend server.",
+            );
+            return true;
+        }
+    } else if address.transport != SockType::Stream {
+        let message = format!(
+            "unsupported transport for server address in '{}' backend.",
+            proxy.mode.name()
+        );
+        prefix.alert(diag, message.as_bytes());
+        return true;
+    }
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http) && !server.settings.proxy_protocol.is_empty() {
+        server.settings.proxy_protocol = ProxyProtocol::empty();
+        prefix.warning(
+            diag,
+            b"'send-proxy*' server option is unsupported there, ignoring it",
+        );
+    }
+    false
+}
+
+/// The checks that follow all others, for one proxy that is not disabled.
+/// Returns the sockets its checks need, or `None` if the start ends here.
+pub(in crate::proxy) fn post_check(proxy: &mut Proxy, diag: &mut Diagnostics) -> Option<usize> {
+    let mut servers = std::mem::take(&mut proxy.servers);
+    let result = post_check_servers(proxy, &mut servers, diag);
+    proxy.servers = servers;
+    result
+}
+
+fn post_check_servers(
+    proxy: &Proxy,
+    servers: &mut [Server],
+    diag: &mut Diagnostics,
+) -> Option<usize> {
+    for server in servers.iter_mut() {
+        if check_mode(proxy, server, diag) {
+            return None;
+        }
+    }
+    if !proxy.caps.contains(Caps::BE) {
+        return Some(0);
+    }
+    let about = format!(
+        "config: {} '{}': server '",
+        proxy.type_name(),
+        lossy(&proxy.name)
+    );
+    let mut sockets = 0;
+    for server in servers.iter().filter(|s| s.settings.check.enabled) {
+        // Without `option httpchk` and the like, checks are TCP ones.
+        let mux = server.settings.check.mux;
+        if mux.is_some_and(|m| m.mode != MuxMode::Tcp) {
+            diag.alert(format!(
+                "{about}{}' uses an incompatible MUX protocol for the selected check type",
+                lossy(&server.name)
+            ));
+            return None;
+        }
+        if !has_check_port(server) {
+            diag.alert(format!(
+                "{about}{}' has neither service port nor check port.",
+                lossy(&server.name)
+            ));
+            return None;
+        }
+        sockets += 1;
+    }
+    sockets += servers.iter().filter(|s| s.settings.agent.enabled).count();
+    Some(sockets)
+}
+
+/// The `resolvers` sections that servers name, which come last
+/// (`resolvers.c`). The one called `default` always exists.
+pub(in crate::proxy) fn check_resolvers(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
+    let mut status = ErrorCode::empty();
+    for proxy in list {
+        for server in &proxy.servers {
+            let Some(name) = &server.settings.resolvers else {
+                continue;
+            };
+            if name != b"default" {
+                let message = [
+                    proxy.type_name().as_bytes(),
+                    b" '",
+                    &proxy.name,
+                    b"', server '",
+                    &server.name,
+                    b"': unable to find required resolvers '",
+                    name,
+                    b"'",
+                ]
+                .concat();
+                diag.alert(message);
+                status |= ErrorCode::ALERT | ErrorCode::ABORT;
+            }
+        }
+    }
+    status
+}

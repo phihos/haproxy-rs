@@ -177,6 +177,8 @@ pub struct Proxy {
     pub servers: Vec<Server>,
     /// `default-server`
     pub server_defaults: ServerSettings,
+    /// `default-server name`
+    named_defaults: Vec<server::NamedDefaults>,
 
     pub default_backend: Option<Target>,
     pub switching_rules: Vec<SwitchingRule>,
@@ -218,6 +220,7 @@ impl Proxy {
             binds: Vec::new(),
             servers: Vec::new(),
             server_defaults: ServerSettings::default(),
+            named_defaults: Vec::new(),
             default_backend: None,
             switching_rules: Vec::new(),
             acls: AclSet::default(),
@@ -238,7 +241,7 @@ impl Proxy {
         self.disabled = from.disabled;
         self.explicit_mode = from.explicit_mode;
         self.mode = from.mode;
-        self.server_defaults = from.server_defaults;
+        self.server_defaults = from.server_defaults.inherit();
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
@@ -311,6 +314,10 @@ pub struct Proxies {
     pub sample: SampleState,
     /// The error messages `errorfile` arguments loaded.
     pub messages: ErrorMessages,
+    /// The `guid`s taken and by what.
+    guids: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Sockets of health and agent checks, which the descriptor limit counts.
+    check_sockets: usize,
 }
 
 impl Proxies {
@@ -354,7 +361,14 @@ impl Proxies {
             .iter()
             .flat_map(|p| &p.binds)
             .map(BindLine::sockets)
-            .sum()
+            .sum::<usize>()
+            + self.check_sockets
+    }
+
+    /// The last `defaults` section of the name.
+    fn find_defaults(&self, name: &[u8]) -> Option<&Proxy> {
+        let found = self.defaults.iter().rev().find(|d| d.proxy.name == name);
+        found.map(|d| d.proxy.as_ref())
     }
 
     /// Whether anything would be listening.

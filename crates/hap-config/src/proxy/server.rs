@@ -1,43 +1,44 @@
-//! `server` and `default-server` lines.
+//! `server`, `default-server` and `server-template` lines.
 //! C: server.c: parse_server(), srv_init_addr()
 
+mod check;
+mod network;
 mod options;
+mod settings;
+mod ssl;
+mod target;
+#[cfg(test)]
+mod tests;
+mod validate;
 
 use std::net::IpAddr;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::fingerprint::best_match;
-use hap_core::text::invalid_name_char;
+use hap_core::number::atol;
+use hap_core::text::{invalid_name_char, invalid_prefix_char};
+use hap_sample::expr::{ArgContext, Expr};
+use hap_sample::logformat;
+use hap_sample::place::{source_names, val};
 
 use super::keywords::{Failure, Line, Outcome, Table};
+use super::sample::with_env;
 use super::{Caps, Proxies, Proxy};
 use crate::diag::Diagnostics;
 use crate::global::{ParserEnv, System};
-use options::{EXTRA, OPTIONS, Target};
+use options::{EXTRA, OPTIONS};
+pub use settings::*;
+use target::{Prefix, Problem, Target};
+pub(super) use validate::{check_resolvers, check_servers, post_check};
 
 /// The keywords of this module.
-pub(super) const KEYWORDS: Table = &[("default-server", default_server), ("server", server)];
+pub(super) const KEYWORDS: Table = &[
+    ("default-server", default_server),
+    ("server", server),
+    ("server-template", server_template),
+];
 
-/// What the options of `server` and `default-server` lines set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ServerSettings {
-    pub weight: u16,
-    pub backup: bool,
-    /// Starts in maintenance.
-    pub disabled: bool,
-}
-
-impl Default for ServerSettings {
-    fn default() -> Self {
-        Self {
-            weight: 1,
-            backup: false,
-            disabled: false,
-        }
-    }
-}
-
-/// A `server` line.
+/// A `server` line, or one server of a `server-template` line.
 #[derive(Debug, Clone)]
 pub struct Server {
     pub name: Vec<u8>,
@@ -52,186 +53,476 @@ pub struct Server {
     pub settings: ServerSettings,
     /// What the host name of the address resolved to.
     pub resolved: Option<IpAddr>,
-    /// Its host name did not resolve, which `-dr` lets pass.
+    /// Its host name did not resolve, which `-dr` or `init-addr` lets pass.
     pub unresolved: bool,
+    /// `sni`
+    pub sni: Option<Expr>,
+    /// `pool-conn-name`, or `sni` in its place.
+    pub pool_conn_name: Option<Expr>,
+    /// The proxy and server that `track` names.
+    pub tracked: Option<(usize, usize)>,
 }
 
-/// What goes in front of the next message about the line: the file and line,
-/// and the server once it exists. It is used up by the first message.
-struct Prefix(Option<Vec<u8>>);
+/// A named `default-server`.
+#[derive(Debug, Clone)]
+pub(super) struct NamedDefaults {
+    pub name: Vec<u8>,
+    pub line: u32,
+    pub settings: ServerSettings,
+}
 
-impl Prefix {
-    fn alert(&mut self, diag: &mut Diagnostics, message: &[u8]) {
-        let mut all = self.0.take().unwrap_or_default();
-        all.extend_from_slice(message);
-        diag.alert(all);
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Server,
+    Default,
+    Template,
 }
 
 /// `server <name> <address>[:<port>] [option ...]`
 pub(super) fn server(line: &mut Line) -> Outcome {
-    parse(line, false)
+    parse(line, Kind::Server)
 }
 
-/// `default-server [option ...]`
+/// `default-server [name <name>] [option ...]`
 pub(super) fn default_server(line: &mut Line) -> Outcome {
-    parse(line, true)
+    parse(line, Kind::Default)
 }
 
-fn parse(line: &mut Line, is_default: bool) -> Outcome {
+/// `server-template <prefix> <count | low-high> <address>[:<port>] [option ...]`
+pub(super) fn server_template(line: &mut Line) -> Outcome {
+    parse(line, Kind::Template)
+}
+
+/// Says what is wrong with the line and ends it.
+fn reject(line: &mut Line, prefix: &mut Prefix, message: &[u8]) -> Failure {
+    prefix.alert(line.context.diag, message);
+    Failure::Reported
+}
+
+/// The line being made into a server or into defaults.
+struct Parsed {
+    /// `newsrv->id`
+    name: Option<Vec<u8>>,
+    settings: ServerSettings,
+    address: Option<ParsedAddr>,
+    map_ports: bool,
+    id: u32,
+    /// The range of a template.
+    range: (i64, i64),
+}
+
+fn parse(line: &mut Line, kind: Kind) -> Outcome {
     let statement = line.statement;
     let keyword = statement.arg(0);
     let file = String::from_utf8_lossy(line.context.file).into_owned();
     let at = format!("[{file}:{}] : ", line.context.line);
-    let mut prefix = Prefix(Some(at.clone().into_bytes()));
+    let mut prefix = Prefix::new(at.clone().into_bytes());
 
-    if !is_default && line.proxy.caps.contains(Caps::DEF) {
+    if kind != Kind::Default && line.proxy.caps.contains(Caps::DEF) {
         let message = [b"'", keyword, b"' not allowed in 'defaults' section."].concat();
-        prefix.alert(line.context.diag, &message);
-        return Err(Failure::Reported);
+        return Err(reject(line, &mut prefix, &message));
     }
     if !line.proxy.caps.contains(Caps::BE) {
-        let kind = line.proxy.type_name().as_bytes();
         let message = [
             b"parsing ",
             format!("[{file}:{}]", line.context.line).as_bytes(),
             b" : '",
             keyword,
             b"' not allowed because ",
-            kind,
+            line.proxy.type_name().as_bytes(),
             b" '",
             &line.proxy.name,
             b"' has no backend capability.",
         ]
         .concat();
-        prefix.alert(line.context.diag, &message);
-        return Err(Failure::Reported);
+        return Err(reject(line, &mut prefix, &message));
     }
 
-    let mut server = None;
-    let mut settings = line.proxy.server_defaults;
+    let mut parsed = Parsed {
+        name: None,
+        settings: line.proxy.server_defaults.inherit(),
+        address: None,
+        map_ports: false,
+        id: 0,
+        range: (0, 0),
+    };
+    // Where a named `default-server` keeps its settings.
+    let mut named = None;
     let mut next = 1;
-    if !is_default {
-        let (name, address) = (statement.arg(1), statement.arg(2));
-        if address.is_empty() {
+    if kind != Kind::Default {
+        next = address_part(line, kind, &mut prefix, &at, &mut parsed)?;
+    } else if statement.arg(1) == b"name" {
+        let name = statement.arg(2);
+        if name.is_empty() {
+            let message = b"default-server name: missing value.";
+            return Err(reject(line, &mut prefix, message));
+        }
+        next = 3;
+        named = Some(match find_named(line.proxy, name) {
+            Some(at) => at,
+            None => {
+                if let Some(other) = line.proxy.servers.iter().find(|s| s.name == name) {
+                    let message = [
+                        b"default-server name '",
+                        name,
+                        format!("' conflicts with server defined at line {}.", other.line)
+                            .as_bytes(),
+                    ]
+                    .concat();
+                    // Reported, the line is dropped and nothing fails:
+                    // the keyword only passes fatal errors on.
+                    prefix.alert(line.context.diag, &message);
+                    return Ok(());
+                }
+                line.proxy.named_defaults.push(NamedDefaults {
+                    name: name.to_vec(),
+                    line: line.context.line,
+                    settings: ServerSettings::default(),
+                });
+                line.proxy.named_defaults.len() - 1
+            }
+        });
+        parsed.name = Some(name.to_vec());
+    }
+    if let Some(at) = named {
+        parsed.settings = line.proxy.named_defaults[at].settings.clone();
+    } else if kind == Kind::Default {
+        parsed.settings = line.proxy.server_defaults.clone();
+    }
+    next = from(line, kind, &mut prefix, named, next, &mut parsed)?;
+
+    let outcome = apply_options(line, kind, &mut prefix, next, &mut parsed);
+    match kind {
+        Kind::Default => {
+            // Defaults keep what was applied, whatever came after it.
+            match named {
+                Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
+                None => line.proxy.server_defaults = parsed.settings,
+            }
+            outcome
+        }
+        _ => {
+            outcome?;
+            add_servers(line, kind, &mut prefix, parsed)
+        }
+    }
+}
+
+fn find_named(proxy: &Proxy, name: &[u8]) -> Option<usize> {
+    proxy.named_defaults.iter().position(|d| d.name == name)
+}
+
+/// The line of the server or named `default-server` called `name`
+/// (`server_find_by_name2()`).
+fn defined_at(proxy: &Proxy, name: &[u8]) -> Option<u32> {
+    let server = proxy.servers.iter().find(|s| s.name == name);
+    server
+        .map(|s| s.line)
+        .or_else(|| find_named(proxy, name).map(|at| proxy.named_defaults[at].line))
+}
+
+fn already_defined(name: &[u8], line: u32) -> Vec<u8> {
+    let tail = format!("' was already defined at line {line}, please use a distinct name.");
+    [b"another server named '", name, tail.as_bytes()].concat()
+}
+
+/// The name, the range of a template and the address. Returns where the
+/// options start.
+fn address_part(
+    line: &mut Line,
+    kind: Kind,
+    prefix: &mut Prefix,
+    at: &str,
+    parsed: &mut Parsed,
+) -> Result<usize, Failure> {
+    let statement = line.statement;
+    let keyword = statement.arg(0);
+    let template = kind == Kind::Template;
+    let name = statement.arg(1);
+    if statement.arg(if template { 3 } else { 2 }).is_empty() {
+        let expects: &[u8] = if template {
+            b"' expects <prefix> <nb | range> <addr>[:<port>] as arguments."
+        } else {
+            b"' expects <name> and <addr>[:<port>] as arguments."
+        };
+        let message = [b"'", keyword, expects].concat();
+        return Err(reject(line, prefix, &message));
+    }
+    let bad = if template {
+        invalid_prefix_char(name)
+    } else {
+        invalid_name_char(name)
+    };
+    if let Some(bad) = bad {
+        let what: &[u8] = if template { b" prefix '" } else { b" name '" };
+        let message = [
+            b"character '",
+            name.get(bad..=bad).unwrap_or_default(),
+            b"' is not permitted in ",
+            keyword,
+            what,
+            name,
+            b"'.",
+        ]
+        .concat();
+        return Err(reject(line, prefix, &message));
+    }
+    let label = [
+        at.as_bytes(),
+        b"'",
+        keyword,
+        b" ",
+        &line.proxy.name,
+        b"/",
+        name,
+        b"' : ",
+    ]
+    .concat();
+    let mut address_at = 2;
+    if template {
+        let range = statement.arg(2);
+        let Some(range) = template_range(range) else {
+            let message = [b"Wrong ", keyword, b" number or range arg '", range, b"'."].concat();
+            return Err(reject(line, prefix, &message));
+        };
+        parsed.range = range;
+        address_at = 3;
+    }
+    *prefix = Prefix::new(label);
+    if !template {
+        parsed.name = Some(name.to_vec());
+        if let Some(other) = defined_at(line.proxy, name) {
+            let message = already_defined(name, other);
+            return Err(reject(line, prefix, &message));
+        }
+    }
+
+    let address = statement.arg(address_at);
+    let result = {
+        let context = &*line.context;
+        let request = AddrRequest {
+            opts: AddrOpts::PORT_OK
+                | AddrOpts::PORT_OFS
+                | AddrOpts::STREAM
+                | AddrOpts::DGRAM
+                | AddrOpts::XPRT,
+            want_fqdn: true,
+            experimental: context.global.experimental_allowed,
+            ..AddrRequest::default()
+        };
+        let env = ParserEnv {
+            env: context.env,
+            system: context.system,
+            gai: context.global.getaddrinfo,
+        };
+        parse_address(address, &request, &env)
+    };
+    let address = match result {
+        Ok(address) => address,
+        Err(message) => return Err(reject(line, prefix, &message)),
+    };
+    // Datagrams carrying a stream are QUIC.
+    if address.sock_type == SockType::Dgram && address.transport == SockType::Stream {
+        let why: &[u8] = if line.context.global.experimental_allowed {
+            b"' : servers over QUIC are not implemented yet"
+        } else {
+            b"', must be allowed via a global 'expose-experimental-directives'"
+        };
+        let shown = parsed.name.as_deref().unwrap_or(b"(null)");
+        let message = [b"QUIC is experimental for server '", shown, why].concat();
+        return Err(reject(line, prefix, &message));
+    }
+    line.context.global.experimental_used |= address.used_experimental;
+    parsed.map_ports =
+        (address.port_low == 0 || address.port_high == 0) && address.address != Address::Rhttp;
+    if address.address == Address::Rhttp {
+        parsed.settings.check.reuse_pool = true;
+    }
+    if let Some(host) = &address.fqdn
+        && !host.starts_with(b"_")
+        && !is_domain_name(host)
+    {
+        if !line.context.global.unresolvable_server_warns {
+            let shown = parsed.name.as_deref().unwrap_or(b"(null)");
             let message = [
-                b"'",
-                keyword,
-                b"' expects <name> and <addr>[:<port>] as arguments.",
+                b"Can't create DNS resolution for server '",
+                shown,
+                b"' ('",
+                host,
+                b"'). If you have no control over the server's syntax and wish to start \
+                  regardless of this error, please consider setting 'unresolvable-server-fqdn' \
+                  to 'warn'.",
             ]
             .concat();
-            prefix.alert(line.context.diag, &message);
-            return Err(Failure::Reported);
+            return Err(reject(line, prefix, &message));
         }
-        if let Some(bad) = invalid_name_char(name) {
+        let message = [
+            keyword,
+            b" ",
+            &line.proxy.name,
+            b"/",
+            statement.arg(if template { 2 } else { 1 }),
+            b": invalid FQDN <",
+            host,
+            b">, skipping.",
+        ]
+        .concat();
+        prefix.warning(line.context.diag, &message);
+    } else {
+        parsed.address = Some(address);
+    }
+    Ok(address_at + 1)
+}
+
+/// `resolv_str_to_dn_label()`: labels of up to 63 characters, none empty.
+fn is_domain_name(host: &[u8]) -> bool {
+    let host = host.strip_suffix(b".").unwrap_or(host);
+    host.split(|&c| c == b'.')
+        .all(|label| !label.is_empty() && label.len() <= 63)
+}
+
+/// `<count>` or `<low>-<high>` (`_srv_parse_tmpl_range()`).
+fn template_range(text: &[u8]) -> Option<(i64, i64)> {
+    let number = |t: &[u8]| i64::from(atol(t) as i32);
+    let (low, high) = match text.iter().position(|&c| c == b'-') {
+        Some(dash) => (number(&text[..dash]), number(&text[dash + 1..])),
+        None => (1, number(text)),
+    };
+    (low >= 0 && high >= low).then_some((low, high))
+}
+
+/// The optional `from` in front of the options: which settings the line
+/// starts with (`_srv_parse_from()`). `parsed.settings` holds what it starts
+/// with without one.
+fn from(
+    line: &mut Line,
+    kind: Kind,
+    prefix: &mut Prefix,
+    named: Option<usize>,
+    at: usize,
+    parsed: &mut Parsed,
+) -> Result<usize, Failure> {
+    let statement = line.statement;
+    if statement.arg(at) != b"from" {
+        return Ok(at);
+    }
+    let value = statement.arg(at + 1);
+    // Whether the source is the unnamed `default-server` of this proxy.
+    let mut own_defaults = false;
+    let (mut settings, map_ports) = if value.is_empty() {
+        return Err(reject(line, prefix, b"from: missing value."));
+    } else if value == b"none" {
+        (ServerSettings::default(), false)
+    } else if let Some(backend) = value.strip_prefix(b"be:") {
+        let found = if backend.is_empty() || is_current(line.proxy, backend) {
+            own_defaults = true;
+            Some(&line.proxy.server_defaults)
+        } else {
+            line.context.proxies.server_defaults_of(backend)
+        };
+        let Some(found) = found else {
             let message = [
-                b"character '",
-                name.get(bad..=bad).unwrap_or_default(),
-                b"' is not permitted in ",
-                keyword,
-                b" name '",
-                name,
+                b"from: unknown backend or defaults instance '",
+                backend,
                 b"'.",
             ]
             .concat();
-            prefix.alert(line.context.diag, &message);
-            return Err(Failure::Reported);
-        }
-        let label = [
-            at.as_bytes(),
-            b"'server ",
-            &line.proxy.name,
-            b"/",
-            name,
-            b"' : ",
-        ]
-        .concat();
-        prefix = Prefix(Some(label));
-        if let Some(other) = line.proxy.servers.iter().find(|s| s.name == name) {
-            let found = format!(
-                "' was already defined at line {}, please use a distinct name.",
-                other.line
-            );
-            let message = [b"another server named '", name, found.as_bytes()].concat();
-            prefix.alert(line.context.diag, &message);
-            return Err(Failure::Reported);
-        }
-        let parsed = {
-            let context = &*line.context;
-            let request = AddrRequest {
-                opts: AddrOpts::PORT_OK
-                    | AddrOpts::PORT_OFS
-                    | AddrOpts::STREAM
-                    | AddrOpts::DGRAM
-                    | AddrOpts::XPRT,
-                want_fqdn: true,
-                experimental: context.global.experimental_allowed,
-                ..AddrRequest::default()
-            };
-            let env = ParserEnv {
-                env: context.env,
-                system: context.system,
-                gai: context.global.getaddrinfo,
-            };
-            parse_address(address, &request, &env)
+            return Err(reject(line, prefix, &message));
         };
-        let parsed = match parsed {
-            Ok(parsed) => parsed,
-            Err(message) => {
-                prefix.alert(line.context.diag, &message);
-                return Err(Failure::Reported);
+        (found.inherit(), false)
+    } else if let Some(server) = value.strip_prefix(b"srv:") {
+        match find_server(line, server) {
+            Ok(found) => found,
+            Err(why) => {
+                let message = [b"from: ", &why[..], b"."].concat();
+                return Err(reject(line, prefix, &message));
             }
-        };
-        // Datagrams carrying a stream are QUIC.
-        if parsed.sock_type == SockType::Dgram && parsed.transport == SockType::Stream {
-            let why: &[u8] = if line.context.global.experimental_allowed {
-                b"' : servers over QUIC are not implemented yet"
-            } else {
-                b"', must be allowed via a global 'expose-experimental-directives'"
-            };
-            let message = [b"QUIC is experimental for server '", name, why].concat();
-            prefix.alert(line.context.diag, &message);
-            return Err(Failure::Reported);
         }
-        line.context.global.experimental_used |= parsed.used_experimental;
-        server = Some(Server {
-            name: name.to_vec(),
-            id: 0,
-            file: line.context.file.to_vec(),
-            line: line.context.line,
-            map_ports: parsed.port_low == 0 || parsed.port_high == 0,
-            address: parsed,
-            settings,
-            resolved: None,
-            unresolved: false,
-        });
-        next = 3;
+    } else {
+        let message = [b"invalid '", value, b"' value for 'from' keyword."].concat();
+        return Err(reject(line, prefix, &message));
+    };
+    if statement.arg(at + 2) == b"from" {
+        let message = b"'from' keyword can only be specified once.";
+        return Err(reject(line, prefix, message));
     }
+    // An unnamed `default-server` taking from itself changes nothing.
+    if !(own_defaults && kind == Kind::Default && named.is_none()) {
+        settings.ssl.inherited |= own_defaults && settings.ssl.enabled == 1;
+        parsed.map_ports |= map_ports;
+        parsed.settings = settings;
+    }
+    Ok(at + 2)
+}
 
-    let mut id = 0;
-    let name = server.as_ref().map_or(&b""[..], |s| s.name.as_slice());
+/// Whether `name` is the backend being read.
+fn is_current(proxy: &Proxy, name: &[u8]) -> bool {
+    proxy.name == name && proxy.caps.contains(Caps::BE) && !proxy.caps.contains(Caps::DEF)
+}
+
+/// `[<backend>/]<server>` (`lookup_srv_be_arg()`).
+fn find_server(line: &Line, text: &[u8]) -> Result<(ServerSettings, bool), Vec<u8>> {
+    let (backend, name) = match text.iter().position(|&c| c == b'/') {
+        Some(slash) => (Some(&text[..slash]), &text[slash + 1..]),
+        None => (None, text),
+    };
+    let proxy: &Proxy = match backend {
+        Some(backend) if !is_current(line.proxy, backend) => {
+            let found = line.context.proxies.named(backend);
+            found.ok_or_else(|| [b"unknown backend or defaults '", backend, b"'"].concat())?
+        }
+        _ => line.proxy,
+    };
+    if name.is_empty() {
+        return Err(b"require <backend>/<server>".to_vec());
+    }
+    if let Some(server) = proxy.servers.iter().find(|s| s.name == name) {
+        return Ok((server.settings.inherit(), server.map_ports));
+    }
+    if let Some(at) = find_named(proxy, name) {
+        return Ok((proxy.named_defaults[at].settings.inherit(), false));
+    }
+    Err([
+        b"unknown server '",
+        name,
+        b"' in backend '",
+        &proxy.name,
+        b"'",
+    ]
+    .concat())
+}
+
+/// Everything after the address: the options of all kinds of line.
+fn apply_options(
+    line: &mut Line,
+    kind: Kind,
+    prefix: &mut Prefix,
+    mut next: usize,
+    parsed: &mut Parsed,
+) -> Outcome {
+    let statement = line.statement;
+    let is_default = kind == Kind::Default;
+    let inet = parsed
+        .address
+        .as_ref()
+        .is_some_and(|a| a.address.ip().is_some());
     while !statement.arg(next).is_empty() {
         let word = statement.arg(next);
-        let found = OPTIONS.iter().find(|k| k.name.as_bytes() == word);
-        let Some((keyword, apply)) = found.and_then(|k| Some((k, k.apply?))) else {
+        let Some(keyword) = options::find(word) else {
             let known = OPTIONS
                 .iter()
                 .map(|k| k.name)
                 .chain(EXTRA.iter().copied())
-                .map(str::as_bytes)
-                .filter(|&k| k != word);
+                .map(str::as_bytes);
             let mut message = [b"unknown keyword '", word, b"'"].concat();
             match best_match(word, known) {
-                Some(best) => {
-                    message.extend([b"; did you mean '", best, b"' maybe ?"].concat());
-                }
+                Some(best) => message.extend([b"; did you mean '", best, b"' maybe ?"].concat()),
                 None => message.push(b'.'),
             }
             if is_default {
                 message.extend_from_slice(b" Hint: no address was expected for this server.");
             }
-            prefix.alert(line.context.diag, &message);
-            return Err(Failure::Reported);
+            return Err(reject(line, prefix, &message));
         };
         if is_default && !keyword.default_server {
             // Reported, and the line goes on as if nothing had happened.
@@ -241,37 +532,165 @@ fn parse(line: &mut Line, is_default: bool) -> Outcome {
                 b"' option is not accepted in default-server sections",
             ];
             prefix.alert(line.context.diag, &message.concat());
-        } else {
-            let mut target = Target {
-                name,
-                settings: &mut settings,
-                id: &mut id,
-                others: &line.proxy.servers,
+            next += 1 + keyword.values;
+            continue;
+        }
+        if !keyword.served {
+            let kind: &[u8] = if is_default {
+                b"default-server "
+            } else {
+                b"server "
             };
-            if let Err(mut message) = apply(&mut target, statement.arg(next + 1)) {
+            let shown = [kind, keyword.name.as_bytes()].concat();
+            line.context.not_served(&shown);
+        }
+        let mut target = Target {
+            context: &mut *line.context,
+            proxy: &mut *line.proxy,
+            statement,
+            at: next,
+            used: 0,
+            settings: &mut parsed.settings,
+            name: parsed.name.as_deref(),
+            id: &mut parsed.id,
+            inet,
+            prefix: &mut *prefix,
+        };
+        let result = (keyword.apply)(&mut target);
+        let used = target.used.max(keyword.values);
+        match result {
+            Ok(()) => {}
+            Err(Problem::Warning(mut message)) => {
+                message.push(b'.');
+                prefix.warning(line.context.diag, &message);
+            }
+            Err(Problem::Alert(mut message)) => {
                 message.push(b'.');
                 prefix.alert(line.context.diag, &message);
-                return Err(Failure::Reported);
+            }
+            Err(Problem::Fatal(mut message)) => {
+                message.push(b'.');
+                return Err(reject(line, prefix, &message));
+            }
+            Err(Problem::Unexplained(token)) => {
+                let message = [b"error encountered while processing '", &token[..], b"'."].concat();
+                return Err(reject(line, prefix, &message));
             }
         }
-        next += 1 + keyword.values;
+        next += 1 + used;
     }
+    Ok(())
+}
 
-    match server {
-        Some(mut server) => {
-            server.settings = settings;
-            server.id = id;
-            if settings.weight == 0 && line.context.diag.diag {
-                let mut message = prefix.0.take().unwrap_or_default();
-                message.extend_from_slice(
-                    b"configured with weight of 0 will never be selected by load balancing \
-                      algorithms",
-                );
-                line.context.diag.diag_warning(message);
-            }
-            line.proxy.servers.push(server);
+/// Parses `text` as an expression that is evaluated for each connection to the
+/// server (`parse_srv_expr()`).
+fn server_expression(line: &mut Line, text: &[u8]) -> Result<Expr, String> {
+    let parsed = with_env(line.context, line.proxy, ArgContext::Srv, |env| {
+        Expr::parse(&[text], &mut 0, env)
+    })?;
+    if parsed.fetch.places() & val::BE_SRV_CON == 0 {
+        return Err(format!(
+            "fetch method '{}' extracts information from '{}', none of which is available here.",
+            String::from_utf8_lossy(text),
+            source_names(parsed.fetch.use_bits)
+        ));
+    }
+    Ok(parsed)
+}
+
+/// The expressions of `sni` and `pool-conn-name` (`server_parse_exprs()`).
+fn expressions(
+    line: &mut Line,
+    settings: &ServerSettings,
+) -> Result<(Option<Expr>, Option<Expr>), String> {
+    let sni_text = settings.ssl.sni.as_deref();
+    let pool = settings.pool_conn_name.as_deref();
+    let pool = pool.or(sni_text.filter(|_| settings.ssl.enabled == 1));
+    let sni = sni_text.map(|t| server_expression(line, t)).transpose()?;
+    let pool = pool.map(|t| server_expression(line, t)).transpose()?;
+    Ok((sni, pool))
+}
+
+/// `_srv_parse_finalize()` and `_srv_parse_tmpl_init()`
+fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Parsed) -> Outcome {
+    let settings = &parsed.settings;
+    let tracking = settings.track.is_some();
+    if settings.check.enabled && tracking {
+        let message = b"unable to enable checks and tracking at the same time!";
+        return Err(reject(line, prefix, message));
+    }
+    if settings.init_state != InitState::None && tracking {
+        let message = b"unable to set init-state and tracking at the same time!";
+        return Err(reject(line, prefix, message));
+    }
+    if settings.agent.enabled && settings.agent.port == 0 {
+        let shown = parsed.name.as_deref().unwrap_or(b"(null)");
+        let message = [
+            b"server ",
+            shown,
+            b" does not have agent port. Agent check has been disabled.",
+        ]
+        .concat();
+        return Err(reject(line, prefix, &message));
+    }
+    let (sni, pool_conn_name) = match expressions(line, &parsed.settings) {
+        Ok(parsed) => parsed,
+        Err(why) => {
+            let message =
+                format!("error detected while parsing sni or pool-conn-name expressions : {why}.");
+            return Err(reject(line, prefix, message.as_bytes()));
         }
-        None => line.proxy.server_defaults = settings,
+    };
+    let mut tlvs = std::mem::take(&mut parsed.settings.tlvs);
+    for tlv in &mut tlvs {
+        let compiled = with_env(line.context, line.proxy, ArgContext::Srv, |env| {
+            logformat::compile(&tlv.format, env, 0, val::BE_SRV_CON)
+        });
+        match compiled {
+            Ok(format) => tlv.compiled = Some(std::sync::Arc::new(format)),
+            Err(why) => return Err(reject(line, prefix, why.as_bytes())),
+        }
+    }
+    parsed.settings.tlvs = tlvs;
+
+    let statement = line.statement;
+    let names: Box<dyn Iterator<Item = Vec<u8>>> = match kind {
+        Kind::Template => {
+            let base = statement.arg(1).to_vec();
+            let (low, high) = parsed.range;
+            Box::new((low..=high).map(move |n| [base.clone(), n.to_string().into_bytes()].concat()))
+        }
+        _ => Box::new(parsed.name.clone().into_iter()),
+    };
+    let Some(address) = parsed.address.take() else {
+        return Ok(());
+    };
+    let weight = parsed.settings.weight;
+    for (number, name) in names.enumerate() {
+        if let Some(other) = defined_at(line.proxy, &name) {
+            let message = already_defined(&name, other);
+            return Err(reject(line, prefix, &message));
+        }
+        line.proxy.servers.push(Server {
+            name,
+            id: if number == 0 { parsed.id } else { 0 },
+            file: line.context.file.to_vec(),
+            line: line.context.line,
+            map_ports: parsed.map_ports,
+            address: address.clone(),
+            settings: parsed.settings.clone(),
+            resolved: None,
+            unresolved: false,
+            sni: sni.clone(),
+            pool_conn_name: pool_conn_name.clone(),
+            tracked: None,
+        });
+    }
+    if weight == 0 && line.context.diag.diag {
+        let message = prefix.take(
+            b"configured with weight of 0 will never be selected by load balancing algorithms",
+        );
+        line.context.diag.diag_warning(message);
     }
     Ok(())
 }
@@ -295,6 +714,18 @@ impl Proxy {
 }
 
 impl Proxies {
+    /// `proxy_be_by_name()`, then a `defaults` section of the name.
+    fn named(&self, name: &[u8]) -> Option<&Proxy> {
+        match self.find(name, Caps::BE) {
+            Some(at) => Some(&self.list[at]),
+            None => self.find_defaults(name),
+        }
+    }
+
+    fn server_defaults_of(&self, name: &[u8]) -> Option<&ServerSettings> {
+        self.named(name).map(|p| &p.server_defaults)
+    }
+
     /// Looks up the host names of the server addresses, which comes after the
     /// configuration has been checked. False ends the start.
     pub fn resolve_servers(
@@ -308,45 +739,96 @@ impl Proxies {
         let proxies = self.list.iter_mut();
         for proxy in proxies.filter(|p| p.caps.contains(Caps::BE) && !p.disabled) {
             for server in &mut proxy.servers {
-                let Some(name) = &server.address.fqdn else {
-                    continue;
-                };
-                let family = match server.address.address {
-                    Address::Unresolved(family) => family,
-                    _ => None,
-                };
-                server.resolved = system.resolve(name, family, gai);
-                if server.resolved.is_none() {
-                    let why: &[u8] = if dontfail {
-                        b"', disabling server."
-                    } else {
-                        b"'."
-                    };
-                    let message = [
-                        b"[",
-                        &server.file[..],
-                        format!(":{}] : 'server ", server.line).as_bytes(),
-                        &proxy.name,
-                        b"/",
-                        &server.name,
-                        b"' : could not resolve address '",
-                        name,
-                        why,
-                    ]
-                    .concat();
-                    if dontfail {
-                        server.unresolved = true;
-                        diag.notice(message);
-                    } else {
-                        diag.alert(message);
-                        resolved_all = false;
-                    }
-                }
+                resolved_all &= server.init_address(&proxy.name, system, gai, dontfail, diag);
             }
         }
         if !resolved_all {
             diag.alert("Failed to initialize server(s) addr.");
         }
         resolved_all
+    }
+}
+
+impl Server {
+    /// Goes through the `init-addr` methods (`srv_iterate_initaddr()`).
+    fn init_address(
+        &mut self,
+        proxy: &[u8],
+        system: &dyn System,
+        gai: bool,
+        dontfail: bool,
+        diag: &mut Diagnostics,
+    ) -> bool {
+        let Some(name) = self.address.fqdn.clone() else {
+            return true;
+        };
+        // An SRV name is only ever resolved by a `resolvers` section.
+        if name.starts_with(b"_") {
+            return true;
+        }
+        let family = match self.address.address {
+            Address::Unresolved(family) => family,
+            _ => None,
+        };
+        let mut methods = self.settings.init_addr.clone();
+        if methods.is_empty() {
+            methods = vec![InitAddr::Last, InitAddr::Libc];
+            if self.settings.resolvers.is_some() {
+                methods.push(InitAddr::None);
+            }
+        }
+        if dontfail {
+            methods.push(InitAddr::None);
+        }
+        let place = format!(":{}] : 'server ", self.line);
+        let about = [
+            b"[",
+            &self.file[..],
+            place.as_bytes(),
+            proxy,
+            b"/",
+            &self.name,
+            b"' : ",
+        ]
+        .concat();
+        let say = |what: &[u8], end: &[u8]| [&about[..], what, &name, end].concat();
+        let mut failed = false;
+        for method in methods {
+            match method {
+                // No state file is loaded, so there is no last address.
+                InitAddr::Last => {}
+                InitAddr::Libc => {
+                    self.resolved = system.resolve(&name, family, gai);
+                    if self.resolved.is_some() {
+                        return true;
+                    }
+                    failed = true;
+                }
+                InitAddr::None => {
+                    self.unresolved = true;
+                    if failed {
+                        diag.notice(say(b"could not resolve address '", b"', disabling server."));
+                    }
+                    return true;
+                }
+                InitAddr::Ip => {
+                    self.resolved = self.settings.init_addr_ip;
+                    if failed {
+                        diag.notice(say(
+                            b"could not resolve address '",
+                            b"', falling back to configured address.",
+                        ));
+                    }
+                    return true;
+                }
+            }
+        }
+        let what: &[u8] = if failed {
+            b"could not resolve address '"
+        } else {
+            b"no method found to resolve address '"
+        };
+        diag.alert(say(what, b"'."));
+        false
     }
 }

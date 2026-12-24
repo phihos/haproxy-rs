@@ -1,0 +1,178 @@
+//! Lines of this module as whole configurations; messages and values as the
+//! reference has them.
+
+use super::target::lossy;
+use super::*;
+use crate::cond::{Facts, Switches};
+use crate::diag::ErrorCode;
+use crate::env::Environment;
+use crate::global::FakeSystem;
+use crate::parse::Parser;
+
+const HEAD: &str = "defaults\n mode http\n timeout client 1s\n timeout server 1s\n \
+                    timeout connect 1s\n";
+
+/// Reads and checks `HEAD` and `lines`; messages come without labels.
+fn load(lines: &str) -> (Parser, Vec<String>) {
+    let (mut diag, _, err) = Diagnostics::captured();
+    let facts = Facts::of_this_build(Switches::default());
+    let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));
+    let mut env = Environment::default();
+    let config = format!("{HEAD}{lines}");
+    let status = parser
+        .parse(b"t.cfg", config.as_bytes(), &mut env, &mut diag, false)
+        .unwrap_or(ErrorCode::ABORT);
+    if !status.intersects(ErrorCode::ABORT | ErrorCode::FATAL) {
+        parser.check_validity(&mut diag);
+    }
+    let messages = err
+        .text()
+        .split("\n[")
+        .filter(|m| !m.contains("haproxy version"))
+        .filter_map(|m| m.split_once(") : "))
+        .map(|(_, m)| m.trim_end().to_string())
+        .collect();
+    (parser, messages)
+}
+
+fn servers(lines: &str) -> Vec<Server> {
+    let (mut parser, messages) = load(lines);
+    assert_eq!(messages, [""; 0]);
+    parser.proxies.list.remove(0).servers
+}
+
+fn messages(lines: &str) -> Vec<String> {
+    load(lines).1
+}
+
+#[test]
+fn options_and_their_inheritance() {
+    let servers = servers(
+        "listen l\n bind :1\n default-server inter 3s rise 4 maxconn 10 weight 7\n \
+         server a 127.0.0.1:80 check fall 5 minconn 20\n server b 127.0.0.1 send-proxy-v2 \
+         cookie b\n",
+    );
+    let [a, b] = servers.as_slice() else {
+        panic!("two servers");
+    };
+    let check = &a.settings.check;
+    assert_eq!(
+        (check.enabled, check.inter, check.rise, check.fall),
+        (true, 3000, 4, 5)
+    );
+    // `minconn` above `maxconn` raises it.
+    assert_eq!((a.settings.max_conn, a.settings.min_conn), (20, 20));
+    assert_eq!((b.settings.weight, b.settings.min_conn), (7, 10));
+    assert_eq!(b.settings.proxy_protocol, ProxyProtocol::V2);
+    assert!(b.map_ports);
+}
+
+#[test]
+fn templates_and_from() {
+    let servers = servers(
+        "backend b\n default-server name d weight 3\n server-template s 2-3 127.0.0.1:80 \
+         from be: backup id 9\n server x 127.0.0.1:81 from srv:s3\n server y 127.0.0.1:82 \
+         from srv:d\n",
+    );
+    let shown: Vec<_> = servers
+        .iter()
+        .map(|s| {
+            (
+                lossy(&s.name).into_owned(),
+                s.id,
+                s.settings.backup,
+                s.settings.weight,
+            )
+        })
+        .collect();
+    let expected = [
+        ("s2", 9, true, 1),
+        ("s3", 2, true, 1),
+        ("x", 3, true, 1),
+        ("y", 4, false, 3),
+    ]
+    .map(|(n, i, b, w)| (n.to_string(), i, b, w));
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn messages_of_lines() {
+    assert_eq!(
+        messages(
+            "backend b\n server-template s 3 127.0.0.1 weight 500\n server-template s 0 \
+             127.0.0.1\n server a 127.0.0.1 cookie\n server b 127.0.0.1 inter 100d\n \
+             server c 127.0.0.1 slowstart\n server d 127.0.0.1 from be:zz\n"
+        ),
+        [
+            "config : [t.cfg:7] : 'server-template b/s' : weight of server (null) is not \
+             within 0 and 256 (500)..",
+            "config : [t.cfg:8] : Wrong server-template number or range arg '0'.",
+            "config : [t.cfg:9] : 'server b/a' : 'cookie' expects <value> as argument..",
+            "config : [t.cfg:10] : 'server b/b' : timer overflow in argument <100d> to <inter> \
+             of server b, maximum value is 2147483647 ms (~24.8 days)..",
+            "config : [t.cfg:11] : 'server b/c' : unexpected character '.",
+            "config : [t.cfg:12] : 'server b/d' : from: unknown backend or defaults instance \
+             'zz'.",
+        ]
+        .map(|m| m.replace("config : ", ""))
+    );
+}
+
+#[test]
+fn messages_of_the_checks() {
+    assert_eq!(
+        messages(
+            "listen l\n mode tcp\n bind :1\n server a 127.0.0.1:80 track a\n \
+             server b 127.0.0.1:80 ssl ssl-min-ver TLSv1.3 ssl-max-ver TLSv1.0 verify none\n \
+             server c 127.0.0.1:80 redir /x resolvers nope proto h2\n"
+        ),
+        [
+            "[t.cfg:9] : 'server l/a' : unable to track l/a as it belongs to a tracking chain \
+             looping back to l/a.",
+            "[t.cfg:10] : 'server l/b' : proxy 'l': all SSL/TLS versions are disabled for \
+             server 'b'.",
+            "proxy 'l' : server cannot have cookie or redirect prefix in non-HTTP mode.",
+            "proxy 'l' : MUX protocol 'h2' is not usable for server 'c' at [t.cfg:11].",
+        ]
+    );
+    assert_eq!(
+        messages("backend b\n server a 127.0.0.1 check\n"),
+        [
+            "config: backend 'b': server 'a' has neither service port nor check port.",
+            "Fatal errors found in configuration.",
+        ]
+    );
+}
+
+#[test]
+fn settings_nobody_serves() {
+    let (parser, messages) =
+        load("backend b\n default-server check\n server a 127.0.0.1:80 weight 2 ssl verify none\n");
+    assert_eq!(messages, [""; 0]);
+    let names: Vec<_> = parser
+        .unserved
+        .settings()
+        .iter()
+        .map(|s| lossy(&s.keyword).into_owned())
+        .collect();
+    assert_eq!(names, ["default-server check", "server ssl"]);
+}
+
+#[test]
+fn init_addr_methods() {
+    let (mut parser, _) = load(
+        "backend b\n server a nowhere.invalid:1 init-addr libc,10.0.0.1\n \
+         server b nowhere.invalid:1 init-addr none\n server c nowhere.invalid:1 init-addr last\n",
+    );
+    let (mut diag, _, err) = Diagnostics::captured();
+    assert!(!parser.resolve_servers(&mut diag));
+    let text = err.text();
+    for expected in [
+        "'server b/a' : could not resolve address 'nowhere.invalid', falling back to configured",
+        "'server b/c' : no method found to resolve address 'nowhere.invalid'.",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    let servers = &parser.proxies.list[0].servers;
+    assert!(servers[0].resolved.is_some() && servers[1].unresolved);
+}
