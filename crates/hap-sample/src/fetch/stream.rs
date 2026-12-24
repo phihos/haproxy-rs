@@ -368,7 +368,12 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("accept_date", STR_0, Some(check_date_unit), T::Sint, U::L4CLI),
     later_fetch("bc_dst", NONE, None, T::Addr, U::L4SRV),
     later_fetch("bc_dst_port", NONE, None, T::Sint, U::L4SRV),
-    later_fetch("bc_reused", NONE, None, T::Bool, U::L4SRV),
+    fetch("bc_reused", NONE, None, T::Bool, U::L4SRV, |_, smp, ctx| {
+        ctx.as_log().is_some_and(|log| {
+            smp.set_bool(log.counts().reused);
+            true
+        })
+    }),
     later_fetch("bc_rtt", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
     later_fetch("bc_rttvar", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
     later_fetch("bc_src", NONE, None, T::Addr, U::L4SRV),

@@ -93,7 +93,7 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ]),
     ("Connection and stream data (samples-connection)", &[
         "accept_date", "bc_dst", "bc_dst_port", "bc_err", "bc_err_name", "bc_err_str",
-        "bc_glitches", "bc_http_major", "bc_nb_streams", "bc_reused", "bc_rtt", "bc_rttvar",
+        "bc_glitches", "bc_http_major", "bc_nb_streams", "bc_rtt", "bc_rttvar",
         "bc_settings_streams_limit", "bc_src", "bc_src_port", "bs.aborted", "bs.debug_str", "bs.id",
         "bs.rst_code", "cur_client_timeout", "cur_connect_timeout", "cur_max_retries",
         "cur_queue_timeout", "cur_server_timeout", "cur_tarpit_timeout", "cur_tunnel_timeout",
