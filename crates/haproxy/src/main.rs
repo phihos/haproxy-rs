@@ -122,6 +122,7 @@ fn start(
         systemd: options.systemd,
         local_peer_on_command_line: options.local_peer.is_some(),
         max_per_proxy: options.maxpconn.try_into().unwrap_or(0),
+        resolve_dontfail: options.resolve_dontfail,
     };
     global.local_peer = options
         .local_peer

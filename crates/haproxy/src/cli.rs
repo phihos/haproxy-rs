@@ -27,6 +27,8 @@ pub struct Options {
     pub verbose: bool,
     /// `-d`
     pub debug: bool,
+    /// `-dr`: server addresses that do not resolve are no error.
+    pub resolve_dontfail: bool,
     /// `-db`
     pub foreground: bool,
     /// `-D`
@@ -151,7 +153,7 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'F') => options.switches.disabled.push("FAST-FORWARD"),
             (b'd', b'V') => options.switches.ssl_verify_none = true,
             // Settings for mechanisms that do not exist here yet.
-            (b'd', b'Z' | b'r' | b'T') => {}
+            (b'd', b'Z' | b'T') => {}
             (b'd', b'd') => options.dumpable = true,
             (b'd', b'I') => options.insecure_fork = true,
             (b'V', _) => options.verbose = true,
@@ -189,6 +191,7 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'H') => return Err(unimplemented(diag, "-dH")),
             (b'd', b't') => return Err(unimplemented(diag, "-dt")),
             (b'd', b'K') => options.dump_keywords = Some(value.to_vec()),
+            (b'd', b'r') => options.resolve_dontfail = true,
             (b'd', _) => options.debug = true,
             (b'c', b'c') => {
                 options.check_condition = Some(args.next().map(|a| a.as_bytes().to_vec()));

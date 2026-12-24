@@ -197,8 +197,9 @@ impl Parser {
     /// Looks up the host names of server addresses. False ends the start.
     pub fn resolve_servers(&mut self, diag: &mut Diagnostics) -> bool {
         let gai = self.global.getaddrinfo;
+        let dontfail = self.global.startup.resolve_dontfail;
         self.proxies
-            .resolve_servers(self.system.as_ref(), gai, diag)
+            .resolve_servers(self.system.as_ref(), gai, dontfail, diag)
     }
 
     /// Forgets the section order before the configuration is read again.

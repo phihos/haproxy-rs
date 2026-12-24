@@ -25,6 +25,20 @@ printf '{"head": "global\\n", "keywords": ["maxconn", "stats socket"], "values":
 python3 -B .claude/skills/compare-with-reference/scripts/fuzz_config.py /tmp/spec --count 3000 --seed 1
 ```
 
+Proxy sections work in `head`. For section headers, inheritance, references between proxies and the checks
+after reading, give whole lines instead of keywords and values:
+
+```sh
+printf '{"sections": ["defaults", "defaults d", "frontend a from d", "backend b", "listen a"], "lines": ["mode http",
+"bind :8000", "default_backend b", "http-request deny", "id 2"], "ignore": "usable CPUs|Created .* threads"}' > /tmp/spec
+```
+
+Two thousand such cases take a minute and found what hand-written ones had not (a second `id` line, a rule after
+`use_backend`, errors in `defaults` sections only). Leave out of `lines` what needs fetches we do not have.
+
+Configuration cases for `port/configs` are protected: implementers cannot commit them, so turn what the fuzzer found into
+unit tests and name the cases in the report.
+
 `ignore` in the spec is a regex of output lines that may differ (thread counts depend on parts not built yet:
 `usable CPUs detected|Created .* threads`). Sections we do not have yet make every case differ: do not use them in `head`.
 3000 cases take about 4 minutes; keep a run under the 10 minute limit of a command.

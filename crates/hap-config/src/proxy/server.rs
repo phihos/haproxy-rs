@@ -50,6 +50,8 @@ pub struct Server {
     pub settings: ServerSettings,
     /// What the host name of the address resolved to.
     pub resolved: Option<IpAddr>,
+    /// Its host name did not resolve, which `-dr` lets pass.
+    pub unresolved: bool,
 }
 
 type Apply = fn(&mut Target, &[u8]) -> Result<(), Vec<u8>>;
@@ -432,6 +434,7 @@ fn parse(line: &mut Line, is_default: bool) -> Outcome {
             address: parsed,
             settings,
             resolved: None,
+            unresolved: false,
         });
         next = 3;
     }
@@ -529,6 +532,7 @@ impl Proxies {
         &mut self,
         system: &dyn System,
         gai: bool,
+        dontfail: bool,
         diag: &mut Diagnostics,
     ) -> bool {
         let mut resolved_all = true;
@@ -544,6 +548,11 @@ impl Proxies {
                 };
                 server.resolved = system.resolve(name, family, gai);
                 if server.resolved.is_none() {
+                    let why: &[u8] = if dontfail {
+                        b"', disabling server."
+                    } else {
+                        b"'."
+                    };
                     let message = [
                         b"[",
                         &server.file[..],
@@ -553,11 +562,16 @@ impl Proxies {
                         &server.name,
                         b"' : could not resolve address '",
                         name,
-                        b"'.",
+                        why,
                     ]
                     .concat();
-                    diag.alert(message);
-                    resolved_all = false;
+                    if dontfail {
+                        server.unresolved = true;
+                        diag.notice(message);
+                    } else {
+                        diag.alert(message);
+                        resolved_all = false;
+                    }
                 }
             }
         }

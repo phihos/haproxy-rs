@@ -5,6 +5,8 @@ Usage: fuzz_config.py SPEC [--count N] [--seed N]
 
 SPEC is a Python literal: {"head": "global\n", "keywords": [...], "values": [...],
 "tail": "", "skip": "regex of configurations not to run", "ignore": "regex of output lines that may differ"}.
+With "sections" (header lines such as "frontend a" or "backend b from d") and "lines" (whole lines), a case is
+a random sequence of sections instead, which is what finds errors in inheritance, references and the order of checks.
 Prints the smallest
 differing configuration for each (last keyword, exit codes) pair.
 """
@@ -39,7 +41,16 @@ def main():
     values = spec.get("values", []) + VALUES
     rng = random.Random(args.seed)
 
+    def sections():
+        lines = []
+        for _ in range(rng.randint(1, 6)):
+            lines.append(rng.choice(spec["sections"]))
+            lines += ["  " + rng.choice(spec["lines"]) for _ in range(rng.choice([0, 1, 1, 2, 3, 5]))]
+        return spec.get("head", "") + "\n".join(lines) + "\n" + spec.get("tail", "")
+
     def config():
+        if "sections" in spec:
+            return sections()
         lines = []
         for _ in range(rng.choice([1, 1, 2, 3])):
             keyword = rng.choice(spec["keywords"])
@@ -79,6 +90,9 @@ def main():
             if a != b:
                 lines = [line.split() for line in text.splitlines() if line.strip()]
                 key = (lines[-1][0], a[0], b[0])
+                if "sections" in spec:  # group by what differs, not by the last line
+                    differ = set(a[1:][-1].splitlines()) ^ set(b[1:][-1].splitlines())
+                    key = (re.sub(rb"\d+|'[^']*'", b"", b"".join(sorted(differ))[:80]), a[0], b[0])
                 if key not in seen or len(text) < len(seen[key][0]):
                     seen[key] = (text, extra, a, b)
     print(len(seen), "kinds of difference")

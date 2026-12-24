@@ -27,6 +27,8 @@ pub struct Startup {
     pub local_peer_on_command_line: bool,
     /// `-N`: the `maxconn` a proxy starts with.
     pub max_per_proxy: u32,
+    /// `-dr`
+    pub resolve_dontfail: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
