@@ -67,6 +67,17 @@ impl Buffer {
         self.start == self.end
     }
 
+    /// Replaces `remove` bytes at `at` of what is held by `insert`.
+    fn splice(&mut self, at: usize, remove: usize, insert: &[u8]) {
+        let from = self.start + at.min(self.len());
+        let to = (from + remove).min(self.end);
+        let tail = self.bytes[to..self.end].to_vec();
+        self.bytes.truncate(from);
+        self.bytes.extend_from_slice(insert);
+        self.bytes.extend_from_slice(&tail);
+        self.end = self.bytes.len();
+    }
+
     /// The free room, at most `limit` minus what is held.
     fn room(&mut self, limit: usize) -> &mut [u8] {
         let room = limit.saturating_sub(self.len());
@@ -103,6 +114,9 @@ impl Buffer {
 struct End {
     io: Option<Transport>,
     received: Buffer,
+    /// How much of `received` a script has sent on already (`co_data`): it goes out although rules still
+    /// look, and they see only what comes after it.
+    forwarded: usize,
     /// All that has been read from it, and written to it.
     total: u64,
     written: u64,
@@ -127,6 +141,11 @@ struct End {
 impl End {
     fn ended(&self) -> bool {
         self.eos || self.aborted
+    }
+
+    fn discard(&mut self) {
+        self.received.clear();
+        self.forwarded = 0;
     }
 
     fn close(&mut self) {
@@ -231,7 +250,42 @@ impl Pipe {
 
     /// What `side` has sent and is not forwarded yet.
     pub fn received(&self, side: Side) -> &[u8] {
-        self.end(side).received.data()
+        let end = self.end(side);
+        &end.received.data()[end.forwarded..]
+    }
+
+    /// The bytes of `side` a script has sent on which are still here.
+    pub fn output(&self, side: Side) -> usize {
+        self.end(side).forwarded
+    }
+
+    /// What `side`'s buffer can still take (`c_room`).
+    pub fn room(&self, side: Side) -> usize {
+        self.bufsize.saturating_sub(self.end(side).received.len())
+    }
+
+    /// Whether `side`'s bytes can still be passed on: the other connection takes some.
+    pub fn takes_from(&self, side: Side) -> bool {
+        !self.end(side.other()).shut
+    }
+
+    /// Changes what `side` has sent and is not forwarded: `remove` bytes at `at` become `insert`.
+    pub fn rewrite(&mut self, side: Side, at: usize, remove: usize, insert: &[u8]) {
+        let end = self.end_mut(side);
+        end.received.splice(end.forwarded + at, remove, insert);
+    }
+
+    /// Adds `data` to what goes out as if `side` had sent it and it had been forwarded.
+    pub fn send(&mut self, side: Side, data: &[u8]) {
+        let end = self.end_mut(side);
+        end.received.splice(end.forwarded, 0, data);
+        end.forwarded += data.len();
+    }
+
+    /// Sends on the next `count` bytes of `side`, whatever rules still have to look.
+    pub fn forward(&mut self, side: Side, count: usize) {
+        let end = self.end_mut(side);
+        end.forwarded = (end.forwarded + count).min(end.received.len());
     }
 
     /// How many bytes `side` has sent.
@@ -331,19 +385,25 @@ impl Pipe {
     /// Closes the server's connection at once (`tcp-response content close`);
     /// what it has sent is lost.
     pub fn close_server(&mut self) {
-        self.server.received.clear();
+        self.server.discard();
         self.server.no_linger = true;
         self.server.aborted |= !self.server.eos;
         self.server.close();
         self.settle();
     }
 
+    /// Writes what there is for the client as far as it takes it at once, before a script ends the stream.
+    pub fn flush_to_client(&mut self) {
+        let mut cx = Context::from_waker(Waker::noop());
+        self.poll_forward(Side::Client, &mut cx);
+    }
+
     /// Drops everything, closing both connections as a refused stream does.
     pub fn abort(&mut self) {
         self.client.close();
         self.server.close();
-        self.client.received.clear();
-        self.server.received.clear();
+        self.client.discard();
+        self.server.discard();
     }
 
     fn idle_timeout(&self, side: Side) -> Option<Duration> {
@@ -388,7 +448,7 @@ impl Pipe {
         end.aborted = true;
         end.no_linger = true;
         end.close();
-        other.received.clear();
+        other.discard();
         if side == Side::Client {
             other.no_linger = true;
         }
@@ -465,7 +525,7 @@ impl Pipe {
                     self.stop_reading(other);
                 }
                 if self.end(side).closed {
-                    self.end_mut(other).received.clear();
+                    self.end_mut(other).discard();
                 }
             }
             if before == self.state() {
@@ -547,13 +607,18 @@ impl Pipe {
         let mut progressed = false;
         loop {
             let (end, peer) = self.ends(side);
-            if held || end.shut || peer.received.is_empty() {
+            let ready = if held {
+                peer.forwarded
+            } else {
+                peer.received.len()
+            };
+            if end.shut || ready == 0 {
                 return progressed;
             }
             let Some(io) = &mut end.io else {
                 return progressed;
             };
-            match io.poll_send(cx, peer.received.data(), false) {
+            match io.poll_send(cx, &peer.received.data()[..ready], false) {
                 Poll::Pending => {
                     end.blocked.get_or_insert_with(Instant::now);
                     return progressed;
@@ -561,7 +626,8 @@ impl Pipe {
                 Poll::Ready(Ok(n)) if n > 0 => {
                     end.written += n as u64;
                     peer.received.consume(n);
-                    end.blocked = (!peer.received.is_empty()).then(Instant::now);
+                    peer.forwarded = peer.forwarded.saturating_sub(n);
+                    end.blocked = (n < ready).then(Instant::now);
                     if !end.timeouts.independent {
                         end.last_read = Some(Instant::now());
                     }
@@ -647,6 +713,20 @@ impl Pipe {
 #[cfg(test)]
 mod tests {
     use super::Buffer;
+
+    #[test]
+    fn a_buffer_is_edited_in_place() {
+        let mut buffer = Buffer::default();
+        buffer.room(8)[..6].copy_from_slice(b"abcdef");
+        buffer.filled(6);
+        buffer.consume(1);
+        buffer.splice(1, 2, b"XYZ");
+        assert_eq!(buffer.data(), b"bXYZef");
+        buffer.splice(6, 0, b"!");
+        buffer.splice(0, 100, b"");
+        assert!(buffer.is_empty());
+        assert_eq!(buffer.room(3).len(), 3);
+    }
 
     #[test]
     fn a_buffer_moves_what_is_left_to_make_room() {

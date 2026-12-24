@@ -157,6 +157,8 @@ pub trait Target: LogContext {
     fn thread_index(&self) -> usize;
     /// The index of the backend of the stream, or of its frontend before one is chosen.
     fn backend_index(&self) -> usize;
+    /// The connections of a TCP stream.
+    fn tcp_pipe(&mut self) -> Option<&mut crate::tcp::pipe::Pipe>;
     /// Whether the stream handles HTTP messages.
     fn is_http(&self) -> bool;
     /// Whether the request came as HTTP/1.1.

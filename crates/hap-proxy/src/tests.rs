@@ -190,8 +190,13 @@ impl Proxying {
             sockets.push((Owner::Cli { bind }, receiver));
         }
         let lua = parser.lua.take().map_or_else(Vec::new, |states| {
-            let mut host =
-                hap_config::global::Loader::new(&mut diag, &TestSystem, &parser.global, &[]);
+            let mut patterns = Default::default();
+            let mut host = hap_config::global::Loader::new(
+                &mut diag,
+                &TestSystem,
+                &parser.global,
+                &mut patterns,
+            );
             states.post_init(threads, &mut host).expect("Lua post-init")
         });
         let mut setup = Setup {

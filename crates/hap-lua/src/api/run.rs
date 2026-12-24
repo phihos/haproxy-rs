@@ -34,6 +34,8 @@ pub enum Wake {
     After(u64),
     /// When something happens to the stream.
     Event,
+    /// When something happens to the stream, taking bytes included.
+    Sent,
 }
 
 /// What [`State::resume`] came to.
@@ -118,6 +120,10 @@ pub(crate) struct Running {
     pub private: Option<Ref>,
     /// `done()` was called: the error that follows is the way out.
     pub exit: bool,
+    /// Whether the rules let the function wait.
+    pub may_yield: bool,
+    /// It waits for bytes to be written, not only for what its side of the stream sends.
+    pub on_write: bool,
     /// `core.yield()`
     pub immediate: bool,
     /// The milliseconds `core.sleep`, `core.wait` and `act.wake_time` asked for.
@@ -305,6 +311,7 @@ impl State {
             session_ms: self.settings.session_ms.into(),
         };
         lock(&self.data).running = Some(Running {
+            may_yield,
             private: context.private.take(),
             ..Running::default()
         });
@@ -313,13 +320,14 @@ impl State {
                 .set_hook(count, hook(self.platform.clone(), timers));
             if let Some(running) = &mut lock(&self.data).running {
                 running.immediate = false;
+                running.on_write = false;
                 running.wake = None;
             }
             let resumed = self.lua.resume_hosted(coroutine.thread, &args, host);
             args.clear();
-            let (exit, immediate, wake) = match &lock(&self.data).running {
-                Some(running) => (running.exit, running.immediate, running.wake),
-                None => (false, false, None),
+            let (exit, immediate, on_write, wake) = match &lock(&self.data).running {
+                Some(r) => (r.exit, r.immediate, r.on_write, r.wake),
+                None => (false, false, false, None),
             };
             match resumed {
                 Resume::Done(values) => break (End::Returned(values.last().copied()), wake),
@@ -337,6 +345,7 @@ impl State {
                     let again = match wake {
                         _ if forced || immediate => Wake::Now,
                         Some(ms) => Wake::After(ms),
+                        None if on_write => Wake::Sent,
                         None => Wake::Event,
                     };
                     break (End::Again(again), wake);

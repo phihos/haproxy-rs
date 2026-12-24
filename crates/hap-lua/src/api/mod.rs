@@ -6,10 +6,12 @@
 //! everything a script asks of the proxy goes through the [`Host`] of the call, which is the loader while the
 //! configuration is read and the stream while a function runs for one.
 
+mod channel;
 mod concat;
 mod core;
 mod http;
 mod load;
+mod map;
 mod run;
 mod samples;
 mod states;
@@ -21,6 +23,7 @@ mod tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use hap_sample::pattern::{Map, Match};
 use hap_sample::regex::Regex;
 use hap_sample::{Context, Keywords, Objects};
 
@@ -167,6 +170,40 @@ pub enum Edit {
     Status(u32, Option<Vec<u8>>),
 }
 
+/// What a script can see of one direction of a stream.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChannelState {
+    /// The stream handles messages, so that only the figures can be asked for.
+    pub http: bool,
+    /// Bytes which have come and have not been sent on (`ci_data`).
+    pub input: usize,
+    /// Bytes sent on which are still here (`co_data`).
+    pub output: usize,
+    /// What the buffer can still take (`c_room`).
+    pub room: usize,
+    /// The size of the buffer.
+    pub size: usize,
+    /// More may be received into the buffer.
+    pub may_recv: bool,
+    pub input_closed: bool,
+    pub output_closed: bool,
+}
+
+/// A change a script makes to the bytes of a TCP stream.
+#[derive(Debug)]
+pub enum ChannelEdit {
+    /// `remove` bytes of the input at `at` become `insert`.
+    Splice {
+        at: usize,
+        remove: usize,
+        insert: Vec<u8>,
+    },
+    /// Sends this as if it had come from the other side and had been sent on.
+    Send(Vec<u8>),
+    /// Sends on this much of the input.
+    Forward(usize),
+}
+
 /// The stream a function runs for. As [`Objects`] it knows what the arguments of a fetch may name.
 pub trait Txn: Objects {
     /// Whether the stream speaks HTTP.
@@ -179,6 +216,14 @@ pub trait Txn: Objects {
     fn proxy(&self) -> OwnProxy {
         OwnProxy::default()
     }
+    fn channel(&mut self, _response: bool) -> ChannelState {
+        ChannelState::default()
+    }
+    /// The bytes of the input of a TCP stream.
+    fn channel_input(&mut self, _response: bool) -> Vec<u8> {
+        Vec::new()
+    }
+    fn channel_edit(&mut self, _response: bool, _edit: ChannelEdit) {}
     /// The header lines of the request or the response, in order.
     fn headers(&mut self, _response: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
         Vec::new()
@@ -222,6 +267,11 @@ pub trait Host {
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         None
+    }
+    /// `Map.new`: the file, loaded once, and its index for `method`. Files are only read while the
+    /// configuration is.
+    fn load_map(&mut self, _file: &[u8], _method: Match) -> Result<Arc<Map>, String> {
+        Err("map: cannot load map at runtime".to_string())
     }
 }
 
@@ -338,6 +388,7 @@ impl State {
             shared.bool_as_integer = settings.bool_as_integer;
         }
         core::open(&mut lua, &data, id)?;
+        map::open(&mut lua, &data)?;
         let classes = txn::open(&mut lua, &data, keywords)?;
         lock(&data).classes = Some(classes);
         Ok(State {

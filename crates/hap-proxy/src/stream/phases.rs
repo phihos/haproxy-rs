@@ -503,7 +503,7 @@ async fn lua_wait<'a, C: Client>(
             });
         }
         Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
-        Wake::Event => None,
+        Wake::Event | Wake::Sent => None,
     };
     let timer = async {
         match until {

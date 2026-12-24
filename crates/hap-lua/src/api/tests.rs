@@ -70,6 +70,8 @@ struct Stream {
     vars: HashMap<Vec<u8>, Scalar>,
     done: Option<Option<Reply>>,
     edits: Vec<String>,
+    /// The input of the request channel.
+    input: Vec<u8>,
     context: Nothing,
 }
 
@@ -122,6 +124,23 @@ impl Txn for Stream {
     fn done(&mut self, reply: Option<Reply>) -> bool {
         self.done = Some(reply);
         true
+    }
+    fn channel(&mut self, _: bool) -> ChannelState {
+        ChannelState {
+            input: self.input.len(),
+            room: 16 - self.input.len().min(16),
+            size: 16,
+            may_recv: true,
+            ..ChannelState::default()
+        }
+    }
+    fn channel_input(&mut self, _: bool) -> Vec<u8> {
+        self.input.clone()
+    }
+    fn channel_edit(&mut self, _: bool, edit: ChannelEdit) {
+        if let ChannelEdit::Splice { at, remove, insert } = edit {
+            self.input.splice(at..at + remove, insert);
+        }
     }
     fn sample(&mut self) -> Option<&mut dyn Context> {
         Some(&mut self.context)
@@ -474,4 +493,48 @@ fn registered_keywords_run_without_waiting() {
         Some(Ok(text("stringvw")))
     );
     assert_eq!(call(conv, "none", None, &[]), None);
+}
+
+#[test]
+fn channels_show_and_change_the_input_and_wait_for_more() {
+    let script = action(
+        "local r = txn.req
+         r:append('ab\\ncd')
+         core.Info(r:data() .. '|' .. r:line() .. '|' .. r:data(-2) .. '|' .. r:data(0, 0))
+         core.Info(r:set('X', 0, 1) .. ' ' .. r:remove(1, 1) .. ' ' .. r:insert('YY', 1) .. ' ' .. r:data())
+         core.Info(tostring(r:append(string.rep('z', 20))))
+         local ok, e = pcall(r.data, r, 0, -2) core.Info(e)
+         core.Info(r:data(0, 10))",
+    );
+    let (loaded, mut stream, _) = load(&script, Settings::default());
+    let mut states = loaded
+        .expect("loaded")
+        .post_init(1, &mut stream)
+        .expect("post init");
+    let call = Call {
+        args: Vec::new(),
+        http: false,
+    };
+    let mut context = StreamContext::default();
+    let mut coroutine = states[0]
+        .start(RuleKind::HttpRequest, b"a", call)
+        .expect("registered")
+        .expect("started");
+    let outcome = states[0].resume(&mut coroutine, &mut context, &mut stream, true);
+    // Ten bytes are not there yet.
+    assert_eq!(outcome, Outcome::Again(Wake::Event));
+    stream.input.extend_from_slice(b"0123456");
+    let outcome = states[0].resume(&mut coroutine, &mut context, &mut stream, true);
+    assert_eq!(outcome, done(act::CONTINUE));
+    let said: Vec<&str> = stream.logs.iter().map(|l| &l["false 6 ".len()..]).collect();
+    assert_eq!(
+        said,
+        [
+            "ab.cd|ab.|cd|",
+            "1 1 2 XYY.cd",
+            "-1",
+            "length out of range.",
+            "XYY.cd0123"
+        ]
+    );
 }

@@ -1,12 +1,15 @@
 //! `tune.lua.*`: the limits and switches of the Lua interpreter.
 
+use std::ffi::OsStr;
 use std::net::Ipv4Addr;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use hap_core::number::strtol;
 use hap_core::units::TimeError;
 use hap_lua::api::{Host, LoadError, PatternError, PatternOp, Settings, States};
-use hap_sample::pattern::{File, Parser};
+use hap_sample::SmpType;
+use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore};
 
 use super::internals::switch;
 use super::tune::time;
@@ -141,8 +144,8 @@ pub struct Loader<'a> {
     has_loggers: bool,
     debug: bool,
     buffer_size: usize,
-    /// The pattern files loaded so far.
-    patterns: &'a [Arc<File>],
+    /// The pattern files loaded so far, which `Map.new` adds to.
+    patterns: &'a mut PatternStore,
 }
 
 impl<'a> Loader<'a> {
@@ -150,7 +153,7 @@ impl<'a> Loader<'a> {
         diag: &'a mut Diagnostics,
         system: &'a dyn System,
         global: &'a Global,
-        patterns: &'a [Arc<File>],
+        patterns: &'a mut PatternStore,
     ) -> Loader<'a> {
         Loader {
             patterns,
@@ -172,7 +175,38 @@ impl Host for Loader<'_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<(), PatternError> {
-        change_pattern(self.patterns, op, file, key, value, self.buffer_size)
+        change_pattern(
+            self.patterns.files(),
+            op,
+            file,
+            key,
+            value,
+            self.buffer_size,
+        )
+    }
+
+    fn load_map(&mut self, name: &[u8], method: Match) -> Result<Arc<Map>, String> {
+        let system = self.system;
+        let read = |path: &[u8]| system.read_file(OsStr::from_bytes(path).as_ref());
+        let file = self.patterns.load(name, true, &read)?;
+        let resolve = |_: &[u8]| -> Option<Ipv4Addr> { None };
+        let parser = Parser {
+            bufsize: self.buffer_size,
+            resolve: &resolve,
+        };
+        let kind = IndexKind {
+            method,
+            flags: MatchFlags {
+                ignore_case: false,
+                no_dns: true,
+            },
+            values: Some(SmpType::Str),
+        };
+        let index = file.index(kind, parser).map_err(|e| {
+            let name = String::from_utf8_lossy(name);
+            format!("{} at line {} of file '{name}'", e.message, e.line)
+        })?;
+        Ok(Arc::new(Map { file, index }))
     }
 
     fn log(&mut self, _: bool, level: u8, message: &[u8]) {
@@ -289,7 +323,7 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         context.diag,
         context.system,
         context.global,
-        context.proxies.sample.patterns.files(),
+        &mut context.proxies.sample.patterns,
     );
     let loaded = if per_thread {
         states.load_per_thread(words, &mut loader)

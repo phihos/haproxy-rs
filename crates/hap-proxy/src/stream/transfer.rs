@@ -1106,7 +1106,7 @@ async fn receive_response<'r>(
                     continue;
                 }
                 Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
-                Wake::Event => None,
+                Wake::Event | Wake::Sent => None,
             };
             // The server's time starts over once it has the whole request.
             if !std::mem::replace(&mut request_sent, progress.request_done.get()) {

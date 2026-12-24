@@ -4,13 +4,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
-use hap_http::message::{Block, LineFlags, Message, NameMatch, StatusLine};
-use hap_lua::api::{Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar, Txn};
+use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
+use hap_lua::api::{
+    ChannelEdit, ChannelState, Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar,
+    Txn,
+};
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
 
 use super::{send_error, send_line};
 use crate::http_rules::{Target, remove_headers, rewrite};
+use crate::tcp::pipe::Side;
+
+fn side(response: bool) -> Side {
+    if response { Side::Server } else { Side::Client }
+}
 
 fn direction(response: bool) -> Direction {
     if response {
@@ -137,6 +145,58 @@ impl Txn for StreamHost<'_> {
             name: proxy.name.clone(),
             frontend: proxy.caps.contains(Caps::FE),
             backend: proxy.caps.contains(Caps::BE),
+        }
+    }
+
+    fn channel(&mut self, response: bool) -> ChannelState {
+        let size = self.target.shared().global.tune.bufsize as usize;
+        let http = self.target.is_http();
+        match self.target.tcp_pipe() {
+            Some(pipe) => {
+                let side = side(response);
+                let input = pipe.received(side).len();
+                let output = pipe.output(side);
+                ChannelState {
+                    http,
+                    input,
+                    output,
+                    room: pipe.room(side),
+                    size,
+                    may_recv: input + output < pipe.limit(side),
+                    input_closed: pipe.ended(side),
+                    output_closed: !pipe.takes_from(side),
+                }
+            }
+            None => {
+                // `htx->data`, without what the blocks themselves take.
+                let message = self.target.message_mut(direction(response));
+                let used: usize = message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum();
+                ChannelState {
+                    http: true,
+                    input: used,
+                    room: size.saturating_sub(used),
+                    size,
+                    may_recv: used < size,
+                    ..ChannelState::default()
+                }
+            }
+        }
+    }
+
+    fn channel_input(&mut self, response: bool) -> Vec<u8> {
+        let pipe = self.target.tcp_pipe();
+        pipe.map_or_else(Vec::new, |pipe| pipe.received(side(response)).to_vec())
+    }
+
+    fn channel_edit(&mut self, response: bool, edit: ChannelEdit) {
+        let Some(pipe) = self.target.tcp_pipe() else {
+            return;
+        };
+        let side = side(response);
+        match edit {
+            ChannelEdit::Splice { at, remove, insert } => pipe.rewrite(side, at, remove, &insert),
+            ChannelEdit::Send(data) => pipe.send(side, &data),
+            ChannelEdit::Forward(count) => pipe.forward(side, count),
         }
     }
 

@@ -59,7 +59,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         program,
         options,
         global,
-        proxies,
+        mut proxies,
         http_errors,
         env,
         unserved,
@@ -137,7 +137,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         diag.print_err("Using epoll() as the polling mechanism.\n");
     }
     // `hlua_post_init()`
-    let patterns = proxies.sample.patterns.files();
+    let patterns = &mut proxies.sample.patterns;
     let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
         return 1;
     };
@@ -321,7 +321,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
 fn start_lua(
     states: Option<hap_lua::api::States>,
     global: &Global,
-    patterns: &[std::sync::Arc<hap_sample::pattern::File>],
+    patterns: &mut hap_sample::pattern::PatternStore,
     env: &Environment,
     threads: usize,
     diag: &mut Diagnostics,

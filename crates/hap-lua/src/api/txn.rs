@@ -3,7 +3,7 @@
 use hap_sample::Keywords;
 
 use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
-use super::{Reply, Scalar, Shared, c_bytes, http, lock, run::act, samples};
+use super::{Reply, Scalar, Shared, c_bytes, channel, http, lock, run::act, samples};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua, Ref};
@@ -13,10 +13,9 @@ pub(crate) struct Classes {
     txn: Ref,
     reply: Ref,
     pub(super) http: Ref,
+    pub(super) channel: Ref,
     fetches: Ref,
     converters: Ref,
-    /// The members which are not there yet, by name.
-    missing: Vec<(&'static str, Ref)>,
 }
 
 /// The tables of [`Classes`], while a txn is built.
@@ -25,7 +24,7 @@ pub(crate) struct Values {
     http: TableRef,
     fetches: TableRef,
     converters: TableRef,
-    missing: Vec<(&'static str, TableRef)>,
+    channel: TableRef,
 }
 
 impl Classes {
@@ -39,13 +38,10 @@ impl Classes {
             http: table(&self.http),
             fetches: table(&self.fetches),
             converters: table(&self.converters),
-            missing: self.missing.iter().map(|(n, r)| (*n, table(r))).collect(),
+            channel: table(&self.channel),
         }
     }
 }
-
-/// Members of TXN which are other items' work; using one says so.
-const MISSING: [&str; 2] = ["req", "res"];
 
 /// What a txn object, and `txn.http`, say of their stream.
 #[derive(Clone, Copy, Debug)]
@@ -77,8 +73,9 @@ pub(crate) fn new(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Val
         let value = samples::object(lua, classes.converters, as_string, stream.response)?;
         lua.set_field(object, name, value)?;
     }
-    for &(name, table) in &classes.missing {
-        lua.set_field(object, name, Value::Table(table))?;
+    for (name, response) in [("req", false), ("res", true)] {
+        let value = holder(lua, classes.channel, Stream { response, ..stream })?;
+        lua.set_field(object, name, Value::Table(value))?;
     }
     if stream.http {
         let http = holder(lua, classes.http, stream)?;
@@ -554,18 +551,6 @@ fn class(lua: &mut Lua, data: &Shared, methods: &[(&str, Method)]) -> Result<Tab
     Ok(class)
 }
 
-/// A table which says that what it stands for is not there.
-fn missing(lua: &mut Lua, name: &'static str) -> Result<TableRef, LuaError> {
-    let table = lua.create_table(0, 0)?;
-    let class = lua.create_table(0, 1)?;
-    let index = lua.create_function(Vec::new(), move |lua| {
-        Err(lua.error_from_host(not_served(&format!("txn.{name}"))))
-    })?;
-    lua.set_field(class, "__index", index)?;
-    lua.set_metatable(Value::Table(table), Some(class));
-    Ok(table)
-}
-
 pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<Classes, LuaError> {
     let methods: [(&str, Method); 20] = [
         ("set_priv", set_priv),
@@ -604,17 +589,14 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
     let (fetches, converters) = samples::classes(lua, data, keywords)?;
     let fetches = lua.create_ref(Value::Table(fetches))?;
     let converters = lua.create_ref(Value::Table(converters))?;
-    let mut members = Vec::new();
-    for name in MISSING {
-        let table = missing(lua, name)?;
-        members.push((name, lua.create_ref(Value::Table(table))?));
-    }
+    let channel = class(lua, data, &channel::METHODS)?;
+    let channel = lua.create_ref(Value::Table(channel))?;
     Ok(Classes {
         txn,
         reply,
         http,
         fetches,
         converters,
-        missing: members,
+        channel,
     })
 }

@@ -20,7 +20,7 @@ use crate::http_rules::Target;
 use crate::log::Counted;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
-use crate::tcp::pipe::Side;
+use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
 
 impl hap_sample::Context for Stream<'_> {
@@ -353,6 +353,10 @@ impl Target for Stream<'_> {
 
     fn backend_index(&self) -> usize {
         self.backend
+    }
+
+    fn tcp_pipe(&mut self) -> Option<&mut Pipe> {
+        self.pipe.as_deref_mut()
     }
 
     fn is_http(&self) -> bool {

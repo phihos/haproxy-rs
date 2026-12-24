@@ -110,6 +110,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                 return Next::Go;
             }
             Verdict::Scripted => {
+                client.flush_to_client();
                 client.abort();
                 stream.close_without_status();
                 end(stream, b'L', b'R');
@@ -148,9 +149,8 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                         client.sync_receive(Side::Client);
                     }
                     until => {
-                        let function = at.wake.is_some();
                         let until = deadline.into_iter().chain(until.flatten()).min();
-                        wait_on(client, Side::Client, until, function).await;
+                        wait_on(client, Side::Client, until, at.wake).await;
                     }
                 }
             }
@@ -160,12 +160,28 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
 
 /// Lets bytes move until something happens. A Lua function is woken by its own side, `from`: by what that
 /// sends and its end, not by the other side taking or sending bytes.
-async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: bool) {
-    let state = |pipe: &Pipe| (pipe.total(from), pipe.ended(from), pipe.closed(from));
+async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: Option<Wake>) {
+    let other = match from {
+        Side::Client => Side::Server,
+        Side::Server => Side::Client,
+    };
+    // A function which waits for room to send wakes on what the other side takes.
+    let taken = |pipe: &Pipe| match function {
+        Some(Wake::Sent) => pipe.written(other) + pipe.written(from),
+        _ => 0,
+    };
+    let state = |pipe: &Pipe| {
+        (
+            pipe.total(from),
+            pipe.ended(from),
+            pipe.closed(from),
+            taken(pipe),
+        )
+    };
     let before = state(pipe);
     loop {
         let due = pipe.step(until).await;
-        if !function || due || state(pipe) != before || pipe.closed(Side::Client) {
+        if function.is_none() || due || state(pipe) != before || pipe.closed(Side::Client) {
             return;
         }
     }
@@ -177,7 +193,7 @@ fn woken_at(at: &Position) -> Option<Option<Instant>> {
     match at.wake? {
         Wake::Now => Some(None),
         Wake::After(millis) => Some(Some(Instant::now() + Duration::from_millis(millis))),
-        Wake::Event => None,
+        Wake::Event | Wake::Sent => None,
     }
 }
 
@@ -233,6 +249,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                 return Next::Go;
             }
             Verdict::Scripted => {
+                server.flush_to_client();
                 server.abort();
                 stream.close_without_status();
                 end(stream, b'L', b'D');
@@ -269,9 +286,8 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                         server.sync_receive(Side::Server);
                     }
                     until => {
-                        let function = at.wake.is_some();
                         let until = deadline.into_iter().chain(until.flatten()).min();
-                        wait_on(server, Side::Server, until, function).await;
+                        wait_on(server, Side::Server, until, at.wake).await;
                     }
                 }
             }
