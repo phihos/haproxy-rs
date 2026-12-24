@@ -5,8 +5,9 @@ depends_on = ["runtime-http1", "config-tcp-rules"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs"]
 subsystems = []
 upstream = ["src/tcp_rules.c", "src/tcp_act.c", "src/mux_pt.c", "src/stream.c"]
-vtc = []
+vtc = ["reg-tests/tcp-rules/default_rules.vtc", "reg-tests/http-rules/capture_len_listen_as_backend.vtc", "reg-tests/connection/expect_proxy.vtc", "reg-tests/connection/proxy_protocol_send_generic_bin.vtc"]
 details = """
-mode tcp with half-close, timeouts and tunnels, tcp-request connection, session and content rules with inspect-delay, tcp-response, payload fetches on live data, the upgrade to HTTP, PROXY protocol on both sides.
+mode tcp with half-close, timeouts and tunnels, tcp-request connection, session and content rules with inspect-delay, tcp-response, payload fetches on live data, the upgrade to HTTP, PROXY protocol on both sides (hap_net has both versions).
+With it the settings which make a start refuse today: mode tcp frontends, accept-proxy, accept-netscaler-cip, timeout client-fin and server-fin. Tracking and stick tables stay unserved.
 Proof: reg-tests/tcp-rules and reg-tests/connection/proxy_protocol_*.vtc that need nothing else.
 """
