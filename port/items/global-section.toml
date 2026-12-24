@@ -1,5 +1,5 @@
 title = "global section keywords"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["core-values"]
 touches = ["crates/hap-config/src/global/", "crates/hap-config/src/lib.rs"]
