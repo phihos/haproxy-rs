@@ -104,7 +104,7 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::CUM_REQ,
         Field::u32(COUNTER, load(&shared.logs.requests)),
     );
-    // Splicing and compression are not there.
+    // Splicing is not there.
     for at in [inf::PIPES_USED, inf::PIPES_FREE] {
         set(at, Field::u32(GAUGE, 0));
     }
@@ -185,8 +185,16 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &none, now, floats));
     set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
-    set(inf::COMPRESS_BPS_IN, rate(RATE, &none, now, floats));
-    set(inf::COMPRESS_BPS_OUT, rate(RATE, &none, now, floats));
+    let compressed_in = *shared.compression.input.lock();
+    let compressed_out = *shared.compression.output.lock();
+    set(
+        inf::COMPRESS_BPS_IN,
+        rate(RATE, &compressed_in, now, floats),
+    );
+    set(
+        inf::COMPRESS_BPS_OUT,
+        rate(RATE, &compressed_out, now, floats),
+    );
     set(
         inf::COMPRESS_BPS_RATE_LIM,
         Field::u32(LIMIT, load(&shared.compression_rate_limit)),

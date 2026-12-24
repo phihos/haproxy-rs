@@ -50,7 +50,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("QUIC_OPENSSL_COMPAT", false),
     ("RT", false),
     ("SHM_OPEN", false),
-    ("SLZ", false),
+    ("SLZ", true),
     ("SPOE", false),
     ("SSL", true),
     ("STATIC_PCRE", false),

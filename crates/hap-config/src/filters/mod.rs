@@ -10,6 +10,7 @@
 //! [`Filters::all`], [`Filters::request`] and [`Filters::response`].
 
 pub mod bwlim;
+pub mod compression;
 mod directives;
 mod instances;
 pub mod trace;
@@ -131,7 +132,23 @@ impl FilterClass {
     pub(crate) fn is_implemented(self) -> bool {
         matches!(
             self,
-            FilterClass::Trace | FilterClass::BwlimIn | FilterClass::BwlimOut
+            FilterClass::Trace
+                | FilterClass::CompRequest
+                | FilterClass::CompResponse
+                | FilterClass::BwlimIn
+                | FilterClass::BwlimOut
+        )
+    }
+
+    /// Whether a proxy may have several instances (`FLT_CLS_FL_MULTI`).
+    pub(crate) fn has_several(self) -> bool {
+        !matches!(
+            self,
+            FilterClass::DecompRequest
+                | FilterClass::DecompResponse
+                | FilterClass::CompRequest
+                | FilterClass::CompResponse
+                | FilterClass::Fcgi
         )
     }
 }
@@ -141,6 +158,12 @@ impl FilterClass {
 pub enum FilterConfig {
     Trace(trace::TraceFilter),
     Bwlim(Box<bwlim::BwlimFilter>),
+    /// Compression of requests; what it does is in [`Proxy::compression`].
+    ///
+    /// [`Proxy::compression`]: crate::proxy::Proxy::compression
+    CompRequest,
+    /// Compression of responses.
+    CompResponse,
 }
 
 /// A configured filter.
@@ -175,7 +198,27 @@ impl Filters {
     /// Whether a `filter-*` line was read, here or in the defaults
     /// (`flt_has_explicit_config()`).
     pub(crate) fn has_directives(&self) -> bool {
-        !self.toggles.is_empty() || !self.sequences.is_empty() || !self.instances.is_empty()
+        !self.toggles.is_empty()
+            || !self.sequences.is_empty()
+            || self.instances.iter().any(|i| !i.implicit)
+    }
+
+    /// Declares a filter another directive implies, which any declaration of
+    /// its class wins over (`flt_add_implicit_instance()`).
+    fn add_implicit(&mut self, class: FilterClass, file: &[u8], line: u32) {
+        if self.instances.iter().any(|i| i.class == class) {
+            return;
+        }
+        self.instances.push(Instance {
+            class,
+            id: Vec::new(),
+            enabled: true,
+            inherited: false,
+            implicit: true,
+            args: Vec::new(),
+            file: file.to_vec(),
+            line,
+        });
     }
 
     /// Takes over what the `defaults` section declares (`flt_copy_instances()`).

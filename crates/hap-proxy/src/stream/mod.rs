@@ -37,6 +37,7 @@ use hap_sample::vars::Vars;
 pub(crate) use captures::Captured;
 
 use crate::errors::Sources;
+use crate::filters;
 use crate::log::{self, Record};
 use crate::runtime::Shared;
 use crate::runtime::counters;
@@ -129,6 +130,8 @@ pub struct Stream<'a> {
     connected: bool,
     /// The server's response ties its connection to this session.
     server_private: bool,
+    /// The filters of the two proxies, if they have any.
+    pub(crate) filters: Option<filters::Filters>,
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
     pub(crate) unlogged: bool,
@@ -207,6 +210,7 @@ impl<'a> Stream<'a> {
             sent: counters::Bytes::default(),
             connected: false,
             server_private: false,
+            filters: None,
             unlogged: false,
         }
     }

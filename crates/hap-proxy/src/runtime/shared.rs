@@ -24,6 +24,7 @@ use tokio::sync::{Notify, watch};
 use super::State;
 use super::counters::{self, Clock};
 use crate::balance::Balancer;
+use crate::filters::Rates;
 use crate::log::Logs;
 use crate::server::state::ServerState;
 use crate::{Owner, ProcessInfo};
@@ -179,6 +180,7 @@ pub struct Shared {
     pub ssl_rate_limit: AtomicU32,
     /// `set rate-limit http-compression global`, in bytes a second.
     pub compression_rate_limit: AtomicU32,
+    pub compression: Rates,
     /// `set anon global-key`
     pub anon_key: AtomicU32,
     pub listeners: Vec<ListenerState>,

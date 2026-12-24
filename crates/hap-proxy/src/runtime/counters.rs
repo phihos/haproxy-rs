@@ -173,6 +173,11 @@ impl std::ops::AddAssign for Bytes {
 /// Of a frontend or a listener (`struct fe_counters`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Frontend {
+    /// Response bytes compressed, what came of them, and those left alone.
+    pub compressed_in: u64,
+    pub compressed_out: u64,
+    pub bypassed: u64,
+    pub compressed_responses: u64,
     pub connections: u64,
     pub sessions: u64,
     /// Sessions speaking HTTP/1.
@@ -218,6 +223,11 @@ impl Frontend {
 /// Of a backend or a server (`struct be_counters`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Backend {
+    /// Response bytes compressed, what came of them, and those left alone.
+    pub compressed_in: u64,
+    pub compressed_out: u64,
+    pub bypassed: u64,
+    pub compressed_responses: u64,
     pub sessions: u64,
     /// Chosen by load balancing.
     pub balanced: u64,

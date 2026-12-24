@@ -24,6 +24,7 @@ use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
 use crate::balance;
+use crate::filters::{Facts, Failed, Filters};
 use crate::h1::{
     Exchange, ReadError, Reader, Want, Writer, announced, response_options, server_modes, write_all,
 };
@@ -388,12 +389,26 @@ async fn forward<C: Client>(
         &shared.global,
     );
     let mut head = Vec::new();
-    let more = client.split().0.announced();
-    stream.sent.req_out += log::payload(&stream.request);
+    let filters = stream.filters.clone();
+    let request_11 = stream
+        .request
+        .request_line()
+        .is_some_and(|line| line.flags.has(LineFlags::VER_11));
+    let Ok(mut filtered) = filter_body(&filters, Direction::Request, &mut stream.request) else {
+        stream.end(b"IC");
+        return answer(stream, client, Local::Error(500)).await;
+    };
+    // A chunk a filter has made is not the one the client announced.
+    let more = match filtered {
+        Some(_) => 0,
+        None => client.split().0.announced(),
+    };
+    let message = filtered.as_mut().unwrap_or(&mut stream.request);
+    stream.sent.req_out += log::payload(message);
     if request_writer
         .write(
             &mut exchange,
-            &mut stream.request,
+            message,
             more,
             shared.closing(stream.backend),
             &mut head,
@@ -443,8 +458,15 @@ async fn forward<C: Client>(
         client_response.no_delay();
     }
     let (request_result, response_result) = {
+        let facts = Facts {
+            method,
+            request_11,
+            status: 0,
+            body_size: 0,
+            compressing: false,
+        };
         let request = send_request(
-            (&shared, stream.backend),
+            (&shared, stream.backend, &filters),
             &mut client_request,
             (&mut back.writer, &mut request_writer, back.exchange.clone()),
             head,
@@ -458,7 +480,7 @@ async fn forward<C: Client>(
             &mut back.parser,
             &mut back.exchange,
             &mut client_response,
-            &progress,
+            (&progress, facts),
         );
         tokio::pin!(request, response);
         let mut request_result = None;
@@ -696,7 +718,7 @@ async fn request_failed<C: Client>(
 
 /// Forwards the request, then watches the client until the response is over.
 async fn send_request(
-    (shared, backend): (&Shared, usize),
+    (shared, backend, filters): (&Shared, usize, &Option<Filters>),
     client: &mut impl Request,
     (server, writer, mut exchange): (&mut WriteHalf<Transport>, &mut Writer, Exchange),
     head: Vec<u8>,
@@ -715,11 +737,16 @@ async fn send_request(
         progress.received.set(progress.received.get() + got);
         progress.client_hardening.set(Some(client.hardening()));
         out.clear();
-        let more = client.announced();
+        let mut filtered = filter_body(filters, Direction::Request, &mut message)
+            .map_err(|_| RequestError::Invalid(500))?;
+        let more = match filtered {
+            Some(_) => 0,
+            None => client.announced(),
+        };
         writer
             .write(
                 &mut exchange,
-                &mut message,
+                filtered.as_mut().unwrap_or(&mut message),
                 more,
                 shared.closing(backend),
                 &mut out,
@@ -785,6 +812,19 @@ async fn receive(
     }
 }
 
+/// Takes what `message` holds through the filters which see bodies, if the
+/// stream has such.
+fn filter_body(
+    filters: &Option<Filters>,
+    direction: Direction,
+    message: &mut Message,
+) -> Result<Option<Message>, Failed> {
+    match filters {
+        Some(filters) => filters.borrow_mut().payload(direction, message),
+        None => Ok(None),
+    }
+}
+
 /// Whether the response asks for an authentication which belongs to the
 /// connection, `NTLM` or `Negotiate`. C: http_ana.c: http_process_res_common
 fn ties_connection(status: u16, response: &Message) -> bool {
@@ -821,8 +861,9 @@ async fn receive_response<'r>(
     parser: &mut Parser,
     back: &mut Exchange,
     client: &mut impl Response,
-    progress: &Progress,
+    (progress, mut facts): (&Progress, Facts),
 ) -> Result<(), ResponseError<'r>> {
+    let filters = stream.filters.clone();
     let backend = &shared.proxies[stream.backend];
     let server_timeout = millis(backend.timeouts.server);
     let client_timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
@@ -912,6 +953,13 @@ async fn receive_response<'r>(
                 Direction::Response,
                 &stream.response,
             );
+            facts.status = status;
+            if let Some(filters) = &filters {
+                facts.body_size = parser.body_len();
+                filters
+                    .borrow_mut()
+                    .response_received(&stream.response, facts);
+            }
         }
         let finished = closed || head_done && stream.response.free_data() <= max_rewrite;
         match content.look(stream, finished) {
@@ -1007,20 +1055,33 @@ async fn receive_response<'r>(
                     stream.status = line.status;
                 }
                 log::response_read(stream);
+                if let Some(filters) = &filters {
+                    facts.body_size = parser.body_len();
+                    filters
+                        .borrow_mut()
+                        .headers(Direction::Response, &mut stream.response, facts);
+                }
             }
         }
         if head_done && content.done() && rules.done {
-            let more = announced(parser);
+            let mut filtered = filter_body(&filters, Direction::Response, &mut stream.response)
+                .map_err(|_| ResponseError::Invalid)?;
+            let more = match filtered {
+                Some(_) => 0,
+                None => announced(parser),
+            };
+            let message = filtered.as_mut().unwrap_or(&mut stream.response);
             progress.head_sent.set(true);
             if progress.client_sent.get() {
                 client.early_data();
             }
-            stream.sent.res_out += log::payload(&stream.response);
-            client
-                .send(&mut stream.response, more, client_timeout)
-                .await?;
+            stream.sent.res_out += log::payload(message);
+            client.send(message, more, client_timeout).await?;
             progress.client_took.set(Some(Instant::now()));
             if client.complete() {
+                if let Some(filters) = &filters {
+                    filters.borrow_mut().completed(Direction::Response);
+                }
                 return Ok(());
             }
         }

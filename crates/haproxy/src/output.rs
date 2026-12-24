@@ -43,12 +43,15 @@ pub fn build_text() -> String {
          Detected feature list :\n\n\
          Default settings :\n  \
          bufsize = {BUFSIZE}, maxrewrite = {MAXREWRITE}, maxpollevents = {MAXPOLLEVENTS}\n\n\
-         Built with Rust compiler version {compiler}\n\n\
+         Built with Rust compiler version {compiler}\n\
+         Built with libslz for stateless compression.\n\
+         Compression algorithms supported : identity(\"identity\"), deflate(\"deflate\"), \
+         raw-deflate(\"deflate\"), gzip(\"gzip\")\n\n\
          {pollers}\n\
          Available multiplexer protocols :\n\
          (protocols marked as <default> cannot be specified using 'proto' keyword)\n\n\
          Available services : none\n\n\
-         Available filter classes :\n\t<none>\n\n",
+         Available filter classes :\n\thttp-comp-req, http-comp-res\n\n",
         target(),
         pollers = poller_text(features::has),
     )

@@ -236,6 +236,8 @@ pub struct Proxy {
     pub monitor: misc::Monitor,
     pub server_state: misc::ServerState,
     pub filters: filters::Filters,
+    /// What the `compression` lines say.
+    pub compression: Option<filters::compression::Compression>,
     /// `be-unpublished`
     pub unpublished: bool,
     /// The last line of the section that was read, where C places arguments
@@ -296,6 +298,7 @@ impl Proxy {
             monitor: misc::Monitor::default(),
             server_state: misc::ServerState::default(),
             filters: filters::Filters::default(),
+            compression: None,
             unpublished: false,
             last_line: 0,
             rules_from: None,

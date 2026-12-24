@@ -119,7 +119,14 @@ pub(crate) fn check(
         file: b"",
         line: 0,
     };
-    if !filters::finalize(&mut proxies.list, &surroundings, &mut proxies.sample, diag) {
+    let downgraded = global.filter_api_downgraded;
+    if !filters::finalize(
+        &mut proxies.list,
+        &surroundings,
+        &mut proxies.sample,
+        diag,
+        downgraded,
+    ) {
         return ErrorCode::ALERT_FATAL;
     }
     let declared = Declared::new(&proxies.list, &sections.userlists);

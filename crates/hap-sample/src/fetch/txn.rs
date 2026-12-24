@@ -42,6 +42,8 @@ pub(super) const TABLE: &[Fetch] = &[
     capture("capture.res.hdr", use_::HRSHP, response_capture),
     // C declares it as reading the request
     plain("capture.res.ver", T::Str, use_::HRQHP, response_version),
+    plain("res.comp", T::Bool, use_::HRSHP, response_compressed),
+    plain("res.comp_algo", T::Str, use_::HRSHP, response_algorithm),
     plain("server_status", T::Sint, use_::HRSHP, server_status),
     plain("txn.status", T::Sint, use_::HRSHP, txn_status),
     // C gives it the number of a source instead of its bit
@@ -87,6 +89,19 @@ fn server_status(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     };
     smp.flags = flag::VOL_1ST;
     smp.set_sint(status.into());
+    true
+}
+
+fn response_compressed(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    smp.set_bool(ctx.response_compression().is_some());
+    true
+}
+
+fn response_algorithm(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    let Some(name) = ctx.response_compression() else {
+        return false;
+    };
+    smp.set_str(name.as_bytes().to_vec());
     true
 }
 

@@ -267,6 +267,22 @@ pub(super) fn http_length(context: &mut Context, statement: &Statement) -> Keywo
     Ok(())
 }
 
+pub(super) fn comp_res_ring(context: &mut Context, statement: &Statement) -> KeywordResult {
+    too_many(statement, 1)?;
+    context.global.tune.comp_res_ring = match statement.arg(1) {
+        b"on" => true,
+        b"off" => false,
+        _ => {
+            return Err(alert(&[
+                b"'",
+                statement.arg(0),
+                b"' expects 'on' or 'off'.",
+            ]));
+        }
+    };
+    Ok(())
+}
+
 pub(super) fn comp_max_level(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
     let level = atol(statement.arg(1)) as i32;

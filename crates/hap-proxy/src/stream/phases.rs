@@ -21,6 +21,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::client::{Client, Request, RequestError, Response};
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
+use crate::filters::{self, Facts};
 use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Verdict, Wait};
 use crate::log;
@@ -165,8 +166,30 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         }
     }
     // tarpit, `use-server`, inner processing (cookies, forwardfor), RDP
-    // cookie, stickiness, filter headers: their items
+    // cookie, stickiness: their items
+    filter_request(stream);
     transfer::run(stream, client).await
+}
+
+/// The request is complete: the filters of both proxies see its head.
+fn filter_request(stream: &mut Stream<'_>) {
+    stream.filters = filters::attach(&stream.shared, stream.session.frontend, stream.backend);
+    let Some(filters) = &stream.filters else {
+        return;
+    };
+    let mut chain = filters.borrow_mut();
+    chain.request_selected(&mut stream.request);
+    let Some(line) = stream.request.request_line() else {
+        return;
+    };
+    let facts = Facts {
+        method: line.method,
+        request_11: line.flags.has(LineFlags::VER_11),
+        status: 0,
+        body_size: stream.body_sizes[0],
+        compressing: false,
+    };
+    chain.headers(Direction::Request, &mut stream.request, facts);
 }
 
 pub(super) async fn answer<C: Client>(

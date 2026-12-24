@@ -22,6 +22,7 @@ pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, is_untru
 
 pub use signals::{Signals, block_signals};
 
+use crate::filters;
 use crate::listener::{self, Socket};
 
 /// What the process is doing.
@@ -111,11 +112,15 @@ pub(crate) fn start(
 }
 
 fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Receiver)>) {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-    {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_io().enable_time();
+    // `maxcompcpuusage` is the only limit that asks how busy a thread is.
+    if shared.global.comp_min_idle > 0 {
+        builder
+            .on_thread_park(filters::load::sleeping)
+            .on_thread_unpark(filters::load::woken);
+    }
+    let runtime = match builder.build() {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("Cannot create a runtime for a thread: {error}");

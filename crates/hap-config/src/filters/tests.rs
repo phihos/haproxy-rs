@@ -1,3 +1,4 @@
+use super::compression::{Algorithm, Compression};
 use super::{FilterClass, FilterConfig, Side, bwlim};
 use crate::proxy::tests::{accepted, messages};
 
@@ -52,6 +53,7 @@ fn names(filters: &super::Filters, order: &[usize]) -> Vec<(String, bool)> {
             let name = match &filter.config {
                 FilterConfig::Bwlim(limit) => &limit.name,
                 FilterConfig::Trace(trace) => trace.name.as_ref().unwrap(),
+                other => panic!("{other:?}"),
             };
             (String::from_utf8_lossy(name).into_owned(), filter.enabled)
         })
@@ -166,4 +168,63 @@ fn rules_name_a_limit_of_their_proxy() {
          'HTTP response headers', none of which is available here."
     );
     assert_eq!(said.len(), 2, "{said:?}");
+}
+
+fn compression_of(config: &str) -> (Compression, Vec<&'static str>) {
+    let proxies = accepted(config);
+    let proxy = &proxies.list[0];
+    let of = |&at: &usize| match proxy.filters.all[at].config {
+        FilterConfig::CompRequest => "req",
+        FilterConfig::CompResponse => "res",
+        FilterConfig::Trace(_) => "trace",
+        FilterConfig::Bwlim(_) => "bwlim",
+    };
+    let mut order: Vec<_> = proxy.filters.request.iter().map(of).collect();
+    order.push("/");
+    order.extend(proxy.filters.response.iter().map(of));
+    (proxy.compression.clone().unwrap(), order)
+}
+
+#[test]
+fn compression_lines_add_up() {
+    let config = format!(
+        "{HEAD} compression algo gzip\n compression type text/\n\
+         frontend f\n bind :1\n compression algo deflate identity\n \
+         compression algo-req gzip\n compression minsize-res 2k\n"
+    );
+    let (comp, order) = compression_of(&config);
+    // The last algorithm written is tried first, before the inherited ones.
+    let (identity, deflate, gzip) = (Algorithm::Identity, Algorithm::Deflate, Algorithm::Gzip);
+    assert_eq!(comp.algorithms, [identity, deflate, gzip]);
+    assert_eq!(comp.request_algorithm, Some(gzip));
+    assert_eq!((comp.types.len(), comp.min_size), (1, 2048));
+    assert!(comp.requests && comp.responses && !comp.forced);
+    assert_eq!(order, ["res", "req", "/", "res"]);
+}
+
+#[test]
+fn compression_filters_of_filter_lines() {
+    let trace = "filter trace name t\n";
+    let config = format!(
+        "{HEAD}frontend f\n bind :1\n {trace} compression algo gzip\n \
+         compression algo-req gzip\n"
+    );
+    // The implicit ones are after all others, the response's first on requests.
+    let (_, order) = compression_of(&config);
+    assert_eq!(order, ["trace", "res", "req", "/", "trace", "req", "res"]);
+    let config = format!("{HEAD}frontend f\n bind :1\n filter compression\n {trace}");
+    let (comp, order) = compression_of(&config);
+    assert!(!comp.responses);
+    assert_eq!(order, ["res", "req", "trace", "/", "res", "req", "trace"]);
+}
+
+#[test]
+fn a_direction_takes_its_filter_back() {
+    let config = format!(
+        "{HEAD}compression algo gzip\nfrontend f\n bind :1\n compression direction request\n"
+    );
+    let (comp, order) = compression_of(&config);
+    assert!(comp.requests && !comp.responses && comp.forced);
+    // Both filters are declared; the response one will not attach.
+    assert_eq!(order, ["res", "req", "/", "res"]);
 }

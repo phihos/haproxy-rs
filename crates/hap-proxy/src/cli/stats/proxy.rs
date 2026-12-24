@@ -181,6 +181,10 @@ fn front_counter(at: usize, c: &Frontend, now: u64, http: bool) -> Option<Field>
         px::WREW => count(c.failed_rewrites),
         px::EINT => count(c.internal_errors),
         px::H1SESS => count(c.h1_sessions),
+        px::COMP_IN => count(c.compressed_in),
+        px::COMP_OUT => count(c.compressed_out),
+        px::COMP_BYP => count(c.bypassed),
+        px::COMP_RSP => count(c.compressed_responses),
         px::REQ_OTHER => count(c.requests[0]),
         px::H1REQ => count(c.requests[1]),
         px::H2REQ => count(c.requests[2]),
@@ -234,7 +238,11 @@ fn back_counter(at: usize, c: &Backend, now: u64, http: bool) -> Option<Field> {
         px::CONNECT => count(c.connects),
         px::REUSE => count(c.reuses),
         px::EINT => count(c.internal_errors),
-        // Checks and compression are not there.
+        px::COMP_IN => count(c.compressed_in),
+        px::COMP_OUT => count(c.compressed_out),
+        px::COMP_BYP => count(c.bypassed),
+        px::COMP_RSP => count(c.compressed_responses),
+        // Checks are not there.
         px::CHKFAIL | px::HANAFAIL => None,
         _ => count(0),
     }

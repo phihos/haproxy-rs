@@ -367,6 +367,7 @@ fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<
         entry.shared_with = proxy.caps;
     }
     proxy.filters.inherit(&from.filters);
+    proxy.compression.clone_from(&from.compression);
     Ok(())
 }
 

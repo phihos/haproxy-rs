@@ -5,6 +5,7 @@ use hap_core::text::invalid_prefix_char;
 use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
+use super::compression::{self, Declared};
 use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, trace};
 use crate::proxy::Caps;
 use crate::proxy::keywords::{Failure, Line, Outcome, Table, alert};
@@ -12,6 +13,7 @@ use crate::proxy::sample::with_env;
 
 /// The keywords of this module.
 pub(crate) const KEYWORDS: Table = &[
+    ("compression", compression::keyword),
     ("filter", filter),
     ("filter-config", config),
     ("filter-disable", toggle),
@@ -95,6 +97,30 @@ fn filter(line: &mut Line) -> Outcome {
     // What follows a parenthesis is not looked at.
     let keyword = name.split(|&c| c == b'(').next().unwrap_or_default();
     let failed = |error: Vec<u8>| alert(&[b"'filter' : ", &error]);
+    let declared = match keyword {
+        b"compression" => Some(Declared::Both),
+        b"comp-req" => Some(Declared::Request),
+        b"comp-res" => Some(Declared::Response),
+        _ => None,
+    };
+    if let Some(which) = declared {
+        compression::filter_line(line.proxy, which).map_err(failed)?;
+        // What follows the name is not for them to take.
+        if let Some(&extra) = words.get(1) {
+            return Err(leftover(name, extra));
+        }
+        let (file, number) = (line.context.file.to_vec(), line.context.line);
+        let configs: &[FilterConfig] = match which {
+            // The response's filter is registered first.
+            Declared::Both => &[FilterConfig::CompResponse, FilterConfig::CompRequest],
+            Declared::Request => &[FilterConfig::CompRequest],
+            Declared::Response => &[FilterConfig::CompResponse],
+        };
+        for config in configs {
+            line.proxy.filters.push(config.clone(), &file, number);
+        }
+        return Ok(());
+    }
     let (config, used) = match keyword {
         b"trace" => {
             // `trace(x)` is found but takes nothing, and so is unknown.
@@ -160,7 +186,7 @@ fn leftover(name: &[u8], extra: &[u8]) -> Failure {
 fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
     match &filter.config {
         FilterConfig::Bwlim(bwlim) => Some(bwlim.name.clone()),
-        FilterConfig::Trace(_) => None,
+        FilterConfig::Trace(_) | FilterConfig::CompRequest | FilterConfig::CompResponse => None,
     }
 }
 
@@ -206,28 +232,30 @@ fn config(line: &mut Line) -> Outcome {
     }
     let enabled = line.arg(at) == b"enabled";
     at += usize::from(enabled);
-    // Several instances of every class implemented are allowed.
-    let Some(id) = id else {
+    if id.is_none() && class.has_several() {
         let tail =
             b"missing filter instance id, several instances are allowed for this filter class.";
         return Err(located(line, &[&both, tail]));
-    };
+    }
+    let given = id;
+    let id = given.clone().unwrap_or_default();
     let args: Vec<Vec<u8>> = line.statement.args_from(at).map(<[u8]>::to_vec).collect();
     let filters = &mut line.proxy.filters;
+    // Without an id the first of the class is meant.
     let existing = filters
         .instances
         .iter()
-        .position(|i| i.class == class && i.id == id);
+        .position(|i| i.class == class && given.as_ref().is_none_or(|g| *g == i.id));
     if let Some(existing) = existing {
         let old = &filters.instances[existing];
-        if !old.inherited {
+        if !old.inherited && !old.implicit {
             let declared = format!(":{}.", old.line);
             let parts = [
                 &b"'"[..],
                 keyword,
                 b" ",
                 class_name,
-                b" id ",
+                if given.is_some() { &b" id "[..] } else { &[] },
                 &id,
                 if enabled { &b" enabled"[..] } else { &[] },
                 b"' : duplicate filter instance, already declared at ",
@@ -243,12 +271,15 @@ fn config(line: &mut Line) -> Outcome {
         id,
         enabled,
         inherited: false,
+        implicit: false,
         args,
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    let what = [b"filter-config ", class_name].concat();
-    line.context.not_served(&what);
+    if !matches!(class, FilterClass::CompRequest | FilterClass::CompResponse) {
+        let what = [b"filter-config ", class_name].concat();
+        line.context.not_served(&what);
+    }
     Ok(())
 }
 

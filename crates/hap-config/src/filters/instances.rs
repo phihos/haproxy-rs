@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
-use super::{Filter, FilterClass, FilterConfig, Side, trace};
+use super::{Filter, FilterClass, FilterConfig, Side, compression, trace};
 use crate::diag::Diagnostics;
 use crate::proxy::Proxy;
 use crate::proxy::sample::{SampleState, Surroundings};
@@ -20,6 +20,8 @@ pub(crate) struct Instance {
     pub enabled: bool,
     /// From the `defaults` section, so that a later line may replace it.
     pub inherited: bool,
+    /// Implied by another directive, which a `filter-config` line replaces.
+    pub implicit: bool,
     pub args: Vec<Vec<u8>>,
     pub file: Vec<u8>,
     pub line: u32,
@@ -79,9 +81,20 @@ pub(crate) fn finalize(
     surroundings: &Surroundings,
     state: &mut SampleState,
     diag: &mut Diagnostics,
+    downgraded: bool,
 ) -> bool {
     for proxy in proxies {
-        if proxy.disabled || !proxy.filters.has_directives() {
+        if proxy.disabled {
+            continue;
+        }
+        // `filter-api downgrade-to-legacy` is for proxies which say nothing.
+        let directives = proxy.filters.has_directives();
+        if proxy.filters.legacy || downgraded && !directives {
+            proxy.filters.instances.clear();
+            compression::add_to_filter_lines(proxy);
+            continue;
+        }
+        if !directives && proxy.filters.instances.is_empty() {
             continue;
         }
         let Some(configs) = configure(proxy, surroundings, state, diag) else {
@@ -122,6 +135,25 @@ fn configure(
     let mut configs: Vec<Option<FilterConfig>> = instances.iter().map(|_| None).collect();
     let mut ok = true;
     for &class in FilterClass::order(Side::Global) {
+        let of_class = || instances.iter().filter(move |i| i.class == class);
+        if !class.has_several() && of_class().count() > 1 {
+            ok = false;
+            for instance in of_class() {
+                let what = format!(
+                    "several instances of filter class '{}', but only one is allowed (see ",
+                    class.name()
+                );
+                let place = format!(":{}).", instance.line);
+                let parts = [
+                    &head(proxy),
+                    what.as_bytes(),
+                    &instance.file,
+                    place.as_bytes(),
+                ];
+                diag.alert(parts.concat());
+            }
+            continue;
+        }
         for (at, instance) in instances.iter().enumerate() {
             if instance.class != class {
                 continue;
@@ -164,8 +196,12 @@ fn configure_one(
         [head.as_bytes(), word, b"'"].concat()
     };
     let (direction, other) = match class {
+        FilterClass::CompRequest | FilterClass::CompResponse => {
+            return compression::instance(proxy, class, instance.implicit, &instance.args);
+        }
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
+        // Only `trace` is left of those `is_implemented()` lets through.
         _ => {
             // The id is the name of a `trace` filter.
             let words: Vec<&[u8]> = [b"name", instance.id.as_slice()]

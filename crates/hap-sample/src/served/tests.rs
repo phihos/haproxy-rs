@@ -58,10 +58,10 @@ const ANSWERED: &[(&str, &str)] = &[
          capture.res.ver",
     ),
     (
-        "what the stream keeps for its log: captures, request line, statuses, unique id, timers, \
+        "what the stream keeps for its log: captures, request line, statuses, compression, unique id, timers, \
          queue lengths (nothing queues while server maxconn is refused)",
         "capture.req.hdr capture.req.method capture.req.uri capture.req.ver capture.res.hdr \
-         server_status txn.status unique-id txn.timer.total txn.timer.user bc.timer.connect \
+         res.comp res.comp_algo server_status txn.status unique-id txn.timer.total txn.timer.user bc.timer.connect \
          bc_be_queue bc_srv_queue fc.timer.handshake fc.timer.total req.timer.idle req.timer.tq \
          req.timer.hdr req.timer.queue res.timer.data res.timer.hdr",
     ),

@@ -338,6 +338,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("tune.chksize", values::unsupported),
     keyword("tune.cli.max-payload-size", tune::cli_max_payload_size),
     keyword("tune.comp.maxlevel", tune::comp_max_level),
+    keyword("tune.comp.res.ring", tune::comp_res_ring),
     keyword("tune.debug-file-directory", tune::debug_file_directory),
     keyword("tune.defaults.purge", tune::defaults_purge),
     keyword("tune.disable-elf-symbols", tune::disable_elf_symbols),

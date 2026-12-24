@@ -226,6 +226,9 @@ pub struct Tune {
     pub requri_len: Option<NonZeroI32>,
     pub max_http_headers: u16,
     pub comp_max_level: u8,
+    /// `tune.comp.res.ring`: event streams may have a history to compress
+    /// against.
+    pub comp_res_ring: bool,
     pub pattern_cache_size: u32,
     /// The longest payload of a command; unset is 128 kB.
     pub cli_max_payload_size: Option<u32>,
@@ -280,6 +283,7 @@ impl Default for Tune {
             requri_len: None,
             max_http_headers: 101,
             comp_max_level: 1,
+            comp_res_ring: true,
             pattern_cache_size: 10000,
             cli_max_payload_size: None,
             streams_elasticity: 0,

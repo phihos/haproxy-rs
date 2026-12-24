@@ -223,6 +223,12 @@ pub trait Context {
         None
     }
 
+    /// The algorithm the response is being compressed with, if it is
+    /// (`HTTP_MSGF_COMPRESSING`).
+    fn response_compression(&self) -> Option<&'static str> {
+        None
+    }
+
     /// `txn->server_status`: the status the server sent.
     fn server_status(&self) -> Option<u16> {
         None

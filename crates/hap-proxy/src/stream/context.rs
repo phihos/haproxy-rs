@@ -98,6 +98,10 @@ impl hap_sample::Context for Stream<'_> {
         (self.status != 0).then_some(self.status)
     }
 
+    fn response_compression(&self) -> Option<&'static str> {
+        self.filters.as_ref()?.borrow().response_compression()
+    }
+
     fn server_status(&self) -> Option<u16> {
         self.record.server_status
     }

@@ -245,3 +245,21 @@ impl Message {
         self.replace_hosts(&host)
     }
 }
+
+impl Message {
+    /// Sets and clears flags of the start line at the head of the message, for
+    /// a filter which changes how the body is framed.
+    pub fn change_line_flags(&mut self, set: u32, clear: u32) {
+        match self.store.get_mut(0) {
+            Some(Block::Request(l)) => {
+                l.flags.clear(clear);
+                l.flags.set(set);
+            }
+            Some(Block::Response(l)) => {
+                l.flags.clear(clear);
+                l.flags.set(set);
+            }
+            _ => {}
+        }
+    }
+}
