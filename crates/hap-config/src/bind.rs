@@ -84,6 +84,13 @@ pub struct BindLine {
     pub tcp_user_timeout: u32,
 }
 
+impl BindLine {
+    /// How many sockets the line stands for.
+    pub fn sockets(&self) -> usize {
+        self.listen.iter().map(Listen::count).sum::<u32>() as usize
+    }
+}
+
 /// What an option may look at besides its line.
 pub(crate) struct Options<'a> {
     pub system: &'a dyn System,
@@ -361,7 +368,7 @@ fn netscaler_cip(
 }
 
 fn id(options: &Options, bind: &mut BindLine, word: &[u8], value: &[u8]) -> Result<(), Vec<u8>> {
-    if bind.listen.iter().map(Listen::count).sum::<u32>() != 1 {
+    if bind.sockets() != 1 {
         return Err([b"'", word, b"' can only be used with a single socket"].concat());
     }
     if value.is_empty() {

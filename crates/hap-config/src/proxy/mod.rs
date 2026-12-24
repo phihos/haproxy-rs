@@ -329,6 +329,16 @@ impl Proxies {
         self.list.iter().position(|p| p.name == name && fits(p))
     }
 
+    /// The sockets of all `bind` lines, which the automatic `maxconn` and the
+    /// descriptor limit account for, those of disabled proxies included.
+    pub fn sockets(&self) -> usize {
+        self.list
+            .iter()
+            .flat_map(|p| &p.binds)
+            .map(BindLine::sockets)
+            .sum()
+    }
+
     /// Whether anything would be listening.
     pub fn has_listener(&self) -> bool {
         self.list

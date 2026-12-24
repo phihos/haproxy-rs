@@ -292,6 +292,7 @@ fn finish(
         program: &program(invoked),
         options,
         global,
+        proxies: &parser.proxies,
         threads: threads.count,
         readiness,
     };

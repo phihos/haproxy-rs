@@ -5,6 +5,7 @@
 
 use hap_config::diag::Diagnostics;
 use hap_config::global::Global;
+use hap_config::proxy::Proxies;
 use hap_config::text::os_error;
 use nix::unistd::Uid;
 
@@ -29,6 +30,7 @@ pub struct Start<'a> {
     pub program: &'a str,
     pub options: &'a Options,
     pub global: &'a Global,
+    pub proxies: &'a Proxies,
     pub threads: usize,
     /// In daemon mode.
     pub readiness: Option<Readiness>,
@@ -41,6 +43,7 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         program,
         options,
         global,
+        proxies,
         threads,
         readiness,
     } = start;
@@ -50,7 +53,8 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    let listening = listeners::count(global);
+    // The sockets of proxies count, though the runtime will bind them.
+    let listening = listeners::count(global) + proxies.sockets();
     let input = Input::new(
         global,
         process::descriptor_limits_at_boot(),
@@ -175,7 +179,12 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         ));
     }
     let Some(serve) = serve else {
-        diag.alert("serving a stats socket is not implemented yet");
+        let what = if proxies.has_listener() {
+            "proxies"
+        } else {
+            "a stats socket"
+        };
+        diag.alert(format!("serving {what} is not implemented yet"));
         return 1;
     };
 
