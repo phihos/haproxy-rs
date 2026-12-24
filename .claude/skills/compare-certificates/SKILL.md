@@ -23,7 +23,19 @@ python3 -I .claude/skills/compare-certificates/scripts/fuzz_pem.py "$PWD" <refer
 
 Each case is a mutated PEM file given to `server ... ssl crt` or `ca-file` and checked with `-c` by both binaries, a few
 hundred a second. It prints the kinds of differences with case numbers; `--keep N` leaves case N in `/tmp/fuzz-pem/N`.
-About 1% differ, deep inside damaged DER, where only a full ASN.1 decoder would agree.
+About 0.2% differ, deep inside damaged DER. OpenSSL reports the first thing its templates meet, and the last field of a
+SEQUENCE is not treated as optional.
+
+## bind lines and crt-lists
+
+```sh
+python3 -I .claude/skills/compare-certificates/scripts/fuzz_bind.py "$PWD" <reference dir> 0 1500
+```
+
+Random `bind` lines (`crt`, `default-crt`, `crt-list`, CA files, bundles, directories) and random `crt-list` files. It takes
+about two minutes because the reference loops on some lines (below) and each costs the 2 s timeout: run larger counts in the
+background. C collects the complaints of one list in a single string that grows while loading goes on, so compare whole
+messages, not first lines.
 
 ## Traps
 
@@ -32,5 +44,5 @@ About 1% differ, deep inside damaged DER, where only a full ASN.1 decoder would 
 - Some failures queue no error: the message then says `(null)`, or `PEM lib` for a CA file, and loading may go on.
 - The output of `ssl-passphrase-cmd` is the pass phrase as it is, newline included: scripts need `printf`, not `echo`.
 - The reference never returns from `-c` for `crt /dev/zero`, nor for a second key that the cached pass phrase does not
-  open. Always run it under `timeout`.
+  open, nor for an unknown `crt-list` word after a warning. Always run it under `timeout`.
 - Run `run.sh`-style loops with `${PIPESTATUS[0]}`: a filter after haproxy hides the exit code.

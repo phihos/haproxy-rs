@@ -1,0 +1,2 @@
+crates/hap-tls/src/store/testdata/junk-key.pem [jwt on]
+crates/hap-tls/src/store/testdata/nokey.pem

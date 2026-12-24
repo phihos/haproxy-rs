@@ -1,0 +1,2 @@
+crates/hap-tls/src/store/testdata/leaf.crt [alpn h2] !*.b.test !a.test
+crates/hap-tls/src/store/testdata/weak.pem [bogus]
