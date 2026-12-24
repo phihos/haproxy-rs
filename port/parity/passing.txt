@@ -28,8 +28,10 @@ reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
 reg-tests/converter/word.vtc
 reg-tests/http-capture/multiple_headers.vtc
+reg-tests/http-errorfiles/errorfiles.vtc
 reg-tests/http-errorfiles/errorloc.vtc
 reg-tests/http-errorfiles/http-error.vtc
+reg-tests/http-errorfiles/http_deny_errors.vtc
 reg-tests/http-errorfiles/http_errors.vtc
 reg-tests/http-errorfiles/http_return.vtc
 reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc
@@ -43,7 +45,9 @@ reg-tests/http-messaging/h1_host_normalization.vtc
 reg-tests/http-messaging/h1_request_target_validation.vtc
 reg-tests/http-messaging/h1_set_method_head_resp.vtc
 reg-tests/http-messaging/h1_to_h1.vtc
+reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
+reg-tests/http-messaging/http_no_delay.vtc
 reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
