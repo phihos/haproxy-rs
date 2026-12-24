@@ -2,15 +2,16 @@ title = "TLS towards clients"
 status = "active"
 priority = 3
 depends_on = ["tls-ciphers", "config-bind-options"]
-touches = ["crates/hap-tls/src/server/", "crates/hap-net/src/tls.rs", "crates/hap-proxy/src/session/"]
+touches = ["crates/hap-tls/src/server/", "crates/hap-net/src/tls.rs", "crates/hap-proxy/src/tls/"]
 subsystems = []
 upstream = ["src/ssl_sock.c: ssl_sock_switchctx_cbk(), ssl_sock_handshake(), ssl_sock_to_buf(), ssl_sock_from_buf(), ssl_sock_shutw(), bind_conf handling", "src/ssl_clienthello.c"]
-vtc = ["reg-tests/ssl/ssl_simple_crt-list.vtc", "reg-tests/ssl/ssl_alpn.vtc"]
+vtc = ["reg-tests/ssl/wrong_ctx_storage.vtc"]
 details = """
 `bind ... ssl`: choosing the certificate by SNI with filters, wildcards and negations, strict-sni, default certificates and algorithm preferences as C chooses them, ALPN, client certificates with their verify modes,
 crt-ignore-err and ca-ignore-err, session tickets and the session cache as far as rustls allows, timeouts during the handshake, close_notify, and the connection error texts of C.
 rustls 0.23 without default features and rustls-graviola; never the features `ring` or `aws-lc-rs`, not for tests either. rustls only: what it cannot do is noted for docs/DEVIATIONS.md. From here on the features OPENSSL and SSL are reported, which lets 85 reference tests run: do that last, and list what they then show.
-Everything here reads from the network before any authentication: bounded buffers, no panic. Before the start: read which tests of reg-tests/ssl need nothing else and adapt `vtc`.
+Everything here reads from the network before any authentication: bounded buffers, no panic. Nearly all tests of reg-tests/ssl have haproxy as their TLS client too, so they come with
+tls-backend; compare here with openssl s_client, curl and Python's ssl against both proxies.
 From tls-ciphers: lines keep the list strings; algorithms::{ciphers, ciphersuites, groups, sigalgs} parse them and algorithms::support says what rustls-graviola has. Global.ssl (SslGlobal) holds settings which are
 not marked unserved, because every TLS line refuses the start today: honour or refuse each when `bind ssl` starts (cache size and lifetime, maxrecord, keylog, key update limit, certificate compression,
 ssl-mode-async, skip_self_issued_ca), and confirm or correct the list in docs/DEVIATIONS.md. maxsslconn must feed crates/haproxy/src/limits.rs.
