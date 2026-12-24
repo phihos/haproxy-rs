@@ -65,7 +65,14 @@ pub(super) fn find(shared: &Shared, name: &[u8], caps: Caps) -> Option<usize> {
 
 /// Says something about `proxy` on the standard error and to its logs
 /// (`ha_warning`, `ha_alert`, `send_log`).
-pub(super) fn announce(shared: &Shared, proxy: &Proxy, alert: bool, level: u8, message: &str) {
+pub(super) fn announce(
+    shared: &Shared,
+    proxy: &Proxy,
+    alert: bool,
+    level: u8,
+    message: &str,
+    logged: Option<&str>,
+) {
     let pid = std::process::id();
     if alert {
         eprintln!("[ALERT]    ({pid}) : {message}");
@@ -73,7 +80,7 @@ pub(super) fn announce(shared: &Shared, proxy: &Proxy, alert: bool, level: u8, m
         eprintln!("[WARNING]  ({pid}) : {message}");
         shared.warnings.fetch_add(1, Ordering::Relaxed);
     }
-    log::proxy_event(shared, proxy, level, message);
+    log::proxy_event(shared, proxy, level, logged.unwrap_or(message));
 }
 
 /// Wakes the listeners, which look again at what they may do.
@@ -158,7 +165,7 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
         kind(proxy),
         String::from_utf8_lossy(&proxy.name)
     );
-    announce(shared, proxy, false, log::WARNING, &message);
+    announce(shared, proxy, false, log::WARNING, &message, None);
     Ok(Reply::Silent)
 }
 
@@ -199,7 +206,7 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
                 format!("Bind on socket {} busy", listener.number)
             };
             let message = format!("{what} while trying to enable {} {name}.", kind(proxy));
-            announce(shared, proxy, false, log::WARNING, &message);
+            announce(shared, proxy, false, log::WARNING, &message, None);
             return Err(error(
                 "Failed to resume frontend, check logs for precise cause (port conflict?).\n",
             ));
@@ -208,7 +215,7 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     shared.states[at].set_status(Status::Open);
     wake(shared);
     let message = format!("Resumed {} {name}.", kind(proxy));
-    announce(shared, proxy, false, log::WARNING, &message);
+    announce(shared, proxy, false, log::WARNING, &message, None);
     Ok(Reply::Silent)
 }
 
@@ -234,7 +241,7 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
         state.front.lock().connections,
         state.back.lock().sessions,
     );
-    announce(shared, proxy, false, log::WARNING, &message);
+    announce(shared, proxy, false, log::WARNING, &message, None);
     Ok(Reply::Silent)
 }
 

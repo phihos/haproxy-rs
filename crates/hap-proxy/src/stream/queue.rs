@@ -358,7 +358,8 @@ impl Stream<'_> {
         match why {
             Refusal::NoServer => self.count_no_server(),
             Refusal::QueueFull | Refusal::TimedOut => self.both(|c| c.failed_connections += 1),
-            Refusal::Gone => self.back(|c| c.client_aborts += 1),
+            // The server too, if it was its queue.
+            Refusal::Gone => self.both(|c| c.client_aborts += 1),
         }
     }
 

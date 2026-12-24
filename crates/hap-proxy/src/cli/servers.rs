@@ -103,7 +103,15 @@ fn change(client: &Client, target: Target, changes: &[Change]) {
     let _one_at_a_time = state.administration.lock();
     for &change in changes {
         for event in state::apply(proxy, state, target.server, change) {
-            announce(shared, proxy, event.alert, event.level, &event.message);
+            let logged = event.logged.as_deref();
+            announce(
+                shared,
+                proxy,
+                event.alert,
+                event.level,
+                &event.message,
+                logged,
+            );
         }
     }
 }

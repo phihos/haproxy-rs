@@ -185,6 +185,8 @@ pub struct Event {
     /// The level of the line for the `log` lines.
     pub level: u8,
     pub message: String,
+    /// What the `log` lines say where it is not `message`.
+    pub logged: Option<String>,
 }
 
 const EMERG: u8 = 0;
@@ -332,6 +334,7 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
             alert: false,
             level,
             message: format!("{message}."),
+            logged: None,
         });
     };
     let was_stopping = before.operational == Operational::Stopping || before.drain;
@@ -410,6 +413,11 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
                 kind(proxy),
                 String::from_utf8_lossy(&proxy.name)
             ),
+            logged: Some(format!(
+                "{} {} has no server available!",
+                kind(proxy),
+                String::from_utf8_lossy(&proxy.name)
+            )),
         });
     } else if count(had) == 0 && count(now) != 0 {
         let now_seconds = epoch_seconds();
