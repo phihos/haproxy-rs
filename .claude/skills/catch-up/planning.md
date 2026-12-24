@@ -20,8 +20,9 @@ What to build, and the contracts that are easy to get wrong: messages, defaults,
 Work from evidence: `port status`, `port/parity/test-blockers.json` (what the failing tests lack, by how many need it; look at `alone` first), `port/parity/failing.json` (first diagnostic of each failure),
 `port/parity/missing-keywords.json`, reports of merged items, `docs/analysis/`. Look at the code that exists. Follow the phases in
 `docs/ARCHITECTURE.md`, and prefer what unlocks most tests.
-`test_blockers.py` of compare-with-reference counts what the configurations of failing tests stop at; run it after every few
-merges and set the priorities by it.
+`port/parity/test-blockers.json` ranks what keeps tests from passing, with how many lack nothing else; set the priorities
+by it. Tests skipped for a missing feature show further gaps once it exists. Of four slots, one stays on the longest chain
+left (TLS, then QUIC), at least two on what the proxy does, at most two on configuration alone.
 
 - Keep the critical path short: what others wait for goes first and is handed in as soon as it is sound, the rest becomes an item. An
   item of a late phase only fills a slot that nothing on the way to the next phase can use.

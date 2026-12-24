@@ -1,0 +1,12 @@
+title = "TLS to servers"
+status = "ready"
+priority = 6
+depends_on = ["tls-frontend", "server-connections"]
+touches = ["crates/hap-tls/src/client/", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_srv_verifycbk(), ssl_sock_srv_hostcheck()"]
+vtc = ["reg-tests/ssl/verifyhost_san.vtc"]
+details = """
+`server ... ssl`: verify none and required, verifyhost and SNI (sni, sni-auto) with C's host name rules, client certificates, ALPN and the choice of the protocol, session reuse, 0-RTT as far as rustls allows.
+Before the start: read which tests of reg-tests/ssl need nothing else and adapt `vtc`.
+"""

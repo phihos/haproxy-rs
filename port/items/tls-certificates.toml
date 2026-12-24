@@ -1,6 +1,6 @@
 title = "TLS: certificates, keys, stores and crt-lists"
 status = "ready"
-priority = 12
+priority = 3
 depends_on = ["core-values"]
 touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/pem.rs", "crates/hap-tls/src/x509/"]
 subsystems = []

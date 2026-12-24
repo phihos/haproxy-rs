@@ -1,7 +1,7 @@
 title = "TCP mode and tcp rules"
 status = "ready"
-priority = 9
-depends_on = ["runtime-http1", "config-http-rules"]
+priority = 5
+depends_on = ["runtime-http1", "config-tcp-rules"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs"]
 subsystems = []
 upstream = ["src/tcp_rules.c", "src/tcp_act.c", "src/mux_pt.c", "src/stream.c"]

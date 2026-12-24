@@ -1,0 +1,13 @@
+title = "SLZ: the deflate encoder with identical output"
+status = "ready"
+priority = 8
+depends_on = []
+touches = ["crates/hap-core/src/slz/"]
+subsystems = []
+upstream = ["src/slz.c", "include/import/slz.h", "include/import/slz-tables.h"]
+vtc = []
+details = """
+The stateless compressor behind `compression algo`: raw deflate, gzip and zlib framing, flush and finish, CRC-32 and Adler-32, with exactly the bytes C gives, since tests and caches see them. Streaming over arbitrary splits
+of the input as C's rfc195x_encode() and its callers do. No filter here. Proof: the C functions over random, repetitive and real text input with random splits, block sizes and levels (compare-with-c-internals), and
+decompression of every result with an independent decoder.
+"""

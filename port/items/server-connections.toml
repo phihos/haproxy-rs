@@ -1,6 +1,6 @@
 title = "Queues, retries, redispatch and reuse of server connections"
 status = "ready"
-priority = 9
+priority = 7
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/"]
 subsystems = []
