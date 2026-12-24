@@ -1,5 +1,5 @@
 title = "Configuration: the remaining proxy keywords: balance, persistence, connections, source, monitor"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["config-options-errors"]
 touches = ["crates/hap-config/src/proxy/balance.rs", "crates/hap-config/src/proxy/persistence.rs", "crates/hap-config/src/proxy/misc.rs", "crates/hap-config/src/proxy/connections.rs", "crates/hap-config/src/proxy/errors.rs"]
