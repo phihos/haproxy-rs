@@ -374,10 +374,12 @@ impl AsyncWrite for Transport {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let more = self
-            .more
-            .as_ref()
-            .is_some_and(|m| m.load(Ordering::Relaxed));
+        // Over TLS the reference holds nothing back.
+        let more = self.tls.is_none()
+            && self
+                .more
+                .as_ref()
+                .is_some_and(|m| m.load(Ordering::Relaxed));
         self.poll_send(cx, buf, more)
     }
 
