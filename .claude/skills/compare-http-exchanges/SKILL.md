@@ -12,10 +12,17 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
     .claude/skills/compare-http-exchanges/scripts/cases_rules.py       # rule actions, maps aside
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
 python3 -B .claude/skills/compare-http-exchanges/scripts/random_rules.py 1   # waits, sizes, rewrites
-python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 60 1   # server order
+python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 30 1   # which server, every algorithm
 python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 ```
+
+## Load balancing
+
+`balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread
+groups, commands on the stats socket between the requests, held streams. All but `random` (shares, read them side by
+side) must be identical. `leastconn` only takes a step where C has no draw to make: among servers of equal load C
+picks one of three queues by chance.
 
 ## Server connections
 

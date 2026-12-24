@@ -88,6 +88,15 @@ One case is a line of operations applied to one object, both sides printing afte
 - `http-hardening` rules are in the thread-local `http_hdng_chk.rules`; violations in `global.acc_h*_vio` plus
   `err_pos = -1`.
 
+## State of the running reference (gdb)
+
+When a sequence differs and reading the C does not say why, watch the reference decide: the binary has debug info.
+Start it as `gdb -batch -x script.gdb --args haproxy -db -f cfg`, stop it with `SIGTERM`. A script of
+`break fwrr_get_next_server` + `commands` / `silent` / `printf ...` / `continue` / `end` prints the trees' state
+before each choice. Static functions need `break lb_fwrr.c:190` (file:line), a breakpoint by name stays pending.
+This showed that round robin's weight change goes another way than it reads: it asks `srv->lb_tree`, a field that
+algorithm never sets. Check which field a C function tests before porting its branches.
+
 ## System libraries the reference links (libcrypt)
 
 No harness is needed: call them with `ctypes` (`ctypes.CDLL("libcrypt.so.1")`). For a private Rust function, append a
