@@ -771,6 +771,18 @@ mod tests {
     }
 
     #[test]
+    fn global_lines_are_copied_once() {
+        let proxies = accepted(
+            "global\n log 127.0.0.1 local0\n log stderr local1\n\
+             defaults\n mode http\n timeout client 1s\n log global\n\
+             frontend f\n bind :1\n log global\n log 10.0.0.1 local2\n",
+        );
+        let loggers = &proxies.list[0].logging.loggers;
+        let copied: Vec<_> = loggers.iter().map(|l| (l.global, l.facility)).collect();
+        assert_eq!(copied, [(Some(0), 16), (Some(1), 17), (None, 18)]);
+    }
+
+    #[test]
     fn formats_that_need_http_fall_back() {
         let text = messages("listen l\n bind :1\n timeout client 1s\n option httplog clf\n");
         assert_eq!(

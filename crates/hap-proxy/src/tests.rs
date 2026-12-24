@@ -455,3 +455,38 @@ fn a_frontend_limit_holds_across_its_sockets() {
 fn the_process_limit_is_reached_and_released() {
     one_at_a_time(1, "");
 }
+
+#[test]
+fn streams_and_failed_sessions_are_logged() {
+    let (port, _seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let syslog = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    syslog
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let log = syslog.local_addr().expect("address").port();
+    let fe = free_port();
+    let _proxy = Proxying::start(&format!(
+        "{DEFAULTS}listen li\n    bind 127.0.0.1:{fe}\n    server s 127.0.0.1:{port}\n    \
+         log 127.0.0.1:{log} format raw local0\n    \
+         log-format \"%ST %B %U %ts %b/%s %ac/%fc/%bc/%sc/%rc %{{+Q}}r\"\n"
+    ));
+    let line = || {
+        let mut buffer = [0; 1024];
+        let read = syslog.recv(&mut buffer).expect("a line");
+        String::from_utf8_lossy(&buffer[..read]).into_owned()
+    };
+    let mut client = connect(fe);
+    client
+        .write_all(b"GET /a HTTP/1.1\r\nHost: a\r\n\r\n")
+        .expect("send");
+    read_to(&mut client, "ok");
+    assert_eq!(line(), "200 51 39 -- li/s 1/1/0/0/0 \"GET /a HTTP/1.1\"\n");
+
+    let mut client = connect(fe);
+    client.write_all(b"G( / HTTP/1.1\r\n\r\n").expect("send");
+    read_to(&mut client, "");
+    // the first connection may still be counted
+    let refused = line();
+    assert!(refused.starts_with("400 0 0 PR li/<NOSRV> "), "{refused}");
+    assert!(refused.ends_with("/0/0/0 \"<BADREQ>\"\n"), "{refused}");
+}

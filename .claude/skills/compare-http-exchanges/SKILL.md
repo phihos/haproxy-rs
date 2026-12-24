@@ -19,6 +19,22 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # max
 
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
+## Log lines
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_log.py      # differences only
+python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py -v CASES.py name-part   # every line
+```
+
+It collects UDP syslog, stdout and stderr, and masks dates, ports, pids and durations (-1 and 0 stay). Use
+`-v` once to read the reference's times. A custom `log-format` shows any field; `%ST` or a byte or timer field
+also moves the moment of the log (see `hap-proxy/src/log/needs.rs`). The expected differences: the reference
+reuses the server connection, so a slow scripted server delays only its first request there.
+
+Traps: `no option httplog` is an error, leave it out of `defaults` instead; a UNIX log socket is unreachable
+(`ENOENT`) for both proxies, which chroot at start; an abstract name from Python is `abnsz@`, not `abns@`.
+
 Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` describes it): rules go in `config`, which is
 appended to a `listen` section, and may open further sections. About 50 cases take a minute.
 
