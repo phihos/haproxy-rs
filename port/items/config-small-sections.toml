@@ -6,8 +6,9 @@ touches = ["crates/hap-config/src/sections/hardening.rs", "crates/hap-config/src
 subsystems = []
 upstream = ["src/http.c: cfg_parse_http_hardening(), cfg_post_parse_http_hardening()", "src/cfgparse.c: cfg_parse_users(), cfg_parse_mailers(), cfg_parse_netns()", "src/auth.c: userlist_postinit()", "src/trace.c: cfg_parse_traces(), trace_parse_statement()"]
 vtc = []
-strict = ["kw:http-hardening.", "mut:http-hardening.", "kw:userlist.", "mut:userlist.", "mut:mailers.", "kw:traces."]
+strict = ["kw:userlist.", "mut:userlist.", "kw:traces."]
 details = """
+The groups of http-hardening and mailers need keywords of other items (http-reuse, http-hardening on bind lines, tune.lua.*) and are required of config-bind-options and config-mux-tuning.
 One module per section under crates/hap-config/src/sections/, each with its data as public types for the runtime. http-hardening fills hap_http::h1::Hardening and has named profiles that
 proxies refer to; hap_http already applies it. Passwords use hap_core's crypt functions if there are any, search before writing one. traces: the sources, levels and sinks that exist in C must
 be accepted by name, the tracing itself is not served.

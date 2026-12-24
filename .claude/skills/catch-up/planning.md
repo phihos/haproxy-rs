@@ -33,6 +33,8 @@ Work from evidence: `port status`, `port/parity/failing.json` (first diagnostic 
   then `details` says which unit tests or comparisons with the reference prove it.
 - `strict`: every item that parses configuration names the groups it completes, as prefixes of case names. The groups are in
   `port/parity/strictness-gaps.json` with the number of cases that still differ. Together the items must cover all of them.
+  A `mut:` group mixes a section with keywords from anywhere: `strict_causes.py` shows which words its cases stop at, so give it to
+  the last item that adds one of them. If an item cannot complete a group, move the group to one that can, never just drop it.
 - `port/parity/uncompared-messages.json` lists messages of the C code that no comparison provokes yet. An item that implements
   the function named there also adds the cases, as new files in `port/configs/`. Only what `-c` can never print goes into
   `port/unreachable-messages.toml`, with the reason; read the C code before you claim that.
