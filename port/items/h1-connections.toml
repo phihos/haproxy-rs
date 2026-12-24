@@ -1,5 +1,5 @@
 title = "HTTP/1 connection handling in full"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer.rs"]
