@@ -16,6 +16,7 @@ use super::sample::{Surroundings, print};
 use super::server;
 use super::{
     Caps, HttpReply, Mode, Proxies, Proxy, SampleState, Target, errors, logging, misc, options,
+    persistence,
 };
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
@@ -270,6 +271,7 @@ impl Checks<'_> {
     /// Returns the number of errors.
     fn finalize(&mut self, list: &mut [Proxy], at: usize) -> usize {
         let mut errors = 0;
+        persistence::ignored_without_http(self.diag, &list[at]);
         logging::fall_back_to_tcp(self.diag, &mut list[at]);
         let proxy = &list[at];
         let kind = proxy.type_name();

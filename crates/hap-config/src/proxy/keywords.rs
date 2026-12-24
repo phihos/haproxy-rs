@@ -3,8 +3,8 @@
 use hap_core::fingerprint::best_match;
 
 use super::{
-    Proxy, Timeouts, bind, errors, http_rules, logging, misc, options, persistence, server,
-    settings, switching,
+    Proxy, Timeouts, balance, bind, errors, http_rules, logging, misc, options, persistence,
+    server, settings, switching,
 };
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
@@ -99,6 +99,7 @@ pub(super) type Table = &'static [(&'static str, Handler)];
 
 /// The tables of the keyword families: a new family adds its own.
 const FAMILIES: &[Table] = &[
+    balance::KEYWORDS,
     bind::KEYWORDS,
     errors::KEYWORDS,
     http_rules::KEYWORDS,

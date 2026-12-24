@@ -1,6 +1,7 @@
 //! Proxies: the `defaults`, `frontend`, `backend` and `listen` sections, as
 //! typed configuration.
 
+pub mod balance;
 mod bind;
 pub mod errors;
 pub mod http_rules;
@@ -201,6 +202,7 @@ pub struct Proxy {
     pub errors: errors::Errors,
     pub logging: logging::LogSettings,
     pub persistence: persistence::Persistence,
+    pub hashing: balance::Hashing,
     pub captures: misc::Captures,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
@@ -245,6 +247,7 @@ impl Proxy {
             errors: errors::Errors::default(),
             logging: logging::LogSettings::default(),
             persistence: persistence::Persistence::default(),
+            hashing: balance::Hashing::default(),
             captures: misc::Captures::default(),
             rules_from: None,
             bad_regexes: Vec::new(),
@@ -261,7 +264,7 @@ impl Proxy {
         self.options.inherit(&from.options, self.caps);
         self.logging.inherit(&from.logging, self.caps);
         self.errors.inherit(&from.errors);
-        self.persistence = from.persistence;
+        self.persistence.inherit(&from.persistence, self.caps);
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
@@ -275,6 +278,7 @@ impl Proxy {
         }
         if self.caps.contains(Caps::BE) {
             self.balance = from.balance;
+            self.hashing = from.hashing;
             self.retries = from.retries;
             (t.connect, t.server, t.server_fin) = (d.connect, d.server, d.server_fin);
             (t.check, t.queue, t.tunnel) = (d.check, d.queue, d.tunnel);
