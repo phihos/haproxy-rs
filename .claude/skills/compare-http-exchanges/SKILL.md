@@ -60,6 +60,23 @@ that part (`sed '/^syslog/,/^} -start/d; /^\s*log\b/d'`) and run `HAPROXY_PROGRA
 
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
+## Connection ends
+
+`ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the
+server's connection ended with a FIN or a reset. Cases have the form of `exchange.py`'s. Run it for anything that closes
+or keeps a connection; `log` lines with `%ts` tell the rest. What the reference does, where guessing goes wrong:
+
+- A server connection not kept although the response said where it ends is reset, not closed (`httpclose`,
+  `http-server-close`, the server's `Connection: close`), as is one whose exchange failed.
+- A response whose announced body is not all there is written with `MSG_MORE`: the client sees the first part 200ms late.
+  `http-no-delay` and event streams switch that off; requests to the server are not held back.
+- A client which half-closes during an upload is logged `400 CD--` and gets nothing; during `wait-for-body` the rules go
+  on and only the connection attempt is given up.
+- In a tunnel `client-fin` and `server-fin` do nothing until a side has closed: after the client's close, data from the
+  server starts `server-fin` (else `server`) as the longest silence allowed. `timeout tunnel` rules otherwise.
+- The `req.bytes_in` family gives 0 while the stream runs, rules included: C adds the counters up at its end.
+- An empty error file (`errorfile 408 /dev/null`) closes the client connection at once, keep-alive or not.
+
 ## Log lines
 
 ```sh

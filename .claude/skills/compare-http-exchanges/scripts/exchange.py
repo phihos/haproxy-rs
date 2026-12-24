@@ -6,7 +6,7 @@ client and the server see.
 
 CASES.py defines CASES (a list of dicts) and may define CONFIG. A case:
   name    shown on a difference
-  send    bytes, or a list of bytes, floats (pause in seconds) and SHUT
+  send    bytes, or a list of bytes, floats (pause in seconds), SHUT and "RESET"
   serve   what the server does on each connection, a list of: REQ (read one
           request), bytes (send), float (pause), CLOSE; default [REQ, OK]
   config  lines appended to CONFIG (sections, or rules for the last one)
@@ -145,6 +145,10 @@ def run(binary, case, base):
         for step in send if isinstance(send, list) else [send]:
             if step == SHUT:
                 client.shutdown(socket.SHUT_WR)
+            elif step == "RESET":
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+                client.close()
+                break
             elif isinstance(step, float):
                 time.sleep(step)
             else:
@@ -152,9 +156,10 @@ def run(binary, case, base):
                     client.sendall(step)
                 except OSError:
                     break
-        client.settimeout(case.get("wait", 0.5))
+        if client.fileno() >= 0:
+            client.settimeout(case.get("wait", 0.5))
         try:
-            while True:
+            while client.fileno() >= 0:
                 data = client.recv(65536)
                 if not data:
                     closed = True
