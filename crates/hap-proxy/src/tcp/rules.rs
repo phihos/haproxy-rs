@@ -14,7 +14,7 @@ use hap_sample::expr::Expr;
 use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 
 use crate::http_rules::Target;
-use crate::http_rules::set_priority;
+use crate::http_rules::{set_priority, set_retries};
 use crate::lua::{Refusal, Step, Wake, run_action};
 use crate::stream::Stream;
 
@@ -199,6 +199,7 @@ pub fn run(
                 Action::SetAddress { part, value } => {
                     set_address_from(stream, *part, value, options | opt::FINAL);
                 }
+                Action::SetRetries(value) => set_retries(stream, value, options | opt::FINAL),
                 Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
                     let class = matches!(rule.action, Action::SetPriorityClass(_));
                     set_priority(stream, class, value, options | opt::FINAL);

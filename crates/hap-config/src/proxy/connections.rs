@@ -322,10 +322,6 @@ fn retry_on(line: &mut Line) -> Outcome {
         at += 1;
     }
     line.proxy.connections.retry_on = on;
-    // Failed connections are what is retried.
-    if on != RetryOn::CONN_FAILED {
-        line.context.not_served(keyword);
-    }
     Ok(())
 }
 

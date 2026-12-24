@@ -294,15 +294,6 @@ impl Stream<'_> {
         let [cause, state] = self.termination;
         let started = state != b'R';
         let shared_caps_backend = self.shared.proxies[self.backend].caps.contains(Caps::BE);
-        let retries = u64::from(self.record.retries);
-        if retries != 0 {
-            // Each attempt is a connection and a session of the server.
-            self.both(|c| {
-                c.retries += retries;
-                c.connects += retries;
-            });
-            self.server_counters(|c| c.sessions += retries);
-        }
         // What ends in a queue is counted where it happens.
         if state == b'Q' {
             return;
@@ -328,7 +319,10 @@ impl Stream<'_> {
             }
             b'C' | b'c' => self.front(|c| c.failed_requests += 1),
             b'S' | b's' if state == b'D' => self.both(|c| c.server_aborts += 1),
-            b'S' | b's' if state == b'C' && self.server.is_some() => {
+            // One which failed to connect has been counted.
+            b'S' | b's'
+                if state == b'C' && self.server.is_some() && self.record.failure.is_none() =>
+            {
                 self.both(|c| c.failed_connections += 1);
             }
             b'S' | b's' | b'P' if state == b'H' && self.status >= 500 => {

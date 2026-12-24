@@ -113,6 +113,8 @@ def script(seed, steps):
         extra.append(f"fullconn {rng.choice([1, 3, 6])}")
     if rng.random() < 0.2:
         extra.append("option allbackups")
+    if rng.random() < 0.3:
+        extra.append("option redispatch")
     priorities = rng.random() < 0.4
     if priorities:
         extra.append("http-request set-priority-class req.hdr(x-class),add(0) if { req.hdr(x-class) -m found }")

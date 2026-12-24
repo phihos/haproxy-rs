@@ -455,14 +455,15 @@ impl Balancer {
         }
     }
 
-    /// The server for the next stream of a thread of `group`, `None` if
-    /// there is none to choose or all of them are full.
+    /// [`Balancer::pick_avoiding`] with nothing to avoid.
+    #[cfg(test)]
     pub fn pick(&self, group: usize, request: &mut dyn Request) -> Option<usize> {
         self.pick_avoiding(group, request, None)
     }
 
-    /// [`Balancer::pick`], which takes `avoid` only if no other server is at
-    /// hand.
+    /// The server for the next stream of a thread of `group`, `None` if
+    /// there is none to choose or all of them are full. `avoid` is taken only
+    /// if no other is at hand.
     pub fn pick_avoiding(
         &self,
         group: usize,
@@ -732,6 +733,11 @@ impl Balancer {
 
     pub fn load(&self) -> &Load {
         &self.load
+    }
+
+    /// The active servers which may be chosen (`srv_act`).
+    pub fn active_servers(&self) -> u32 {
+        self.members.read().active
     }
 
     /// How many servers the backend can choose from (`be_usable_srv`).

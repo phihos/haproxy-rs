@@ -14,9 +14,8 @@ use hap_http::message::Message;
 use hap_net::Transport;
 use hap_sample::Direction;
 use hap_sample::vars::Vars;
-use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 
 use super::handshake::{content_lists, lists};
 use super::header;
@@ -31,7 +30,7 @@ use crate::runtime::Shared;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::{self, millis};
 use crate::session::Session;
-use crate::stream::queue::{self, Assign, Refusal, Step};
+use crate::stream::queue::{self, Assign, Refusal, Retry, Step};
 use crate::stream::{Captured, Stream, connect_options, switching};
 
 /// What goes on as HTTP (`stream_set_http_mode`): the connection, what it has
@@ -340,79 +339,104 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
 
 /// Picks a server and connects to it, while the client is watched.
 async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Held>) -> Next {
-    let Some(server) = server_for(stream).await else {
+    let Some(mut server) = server_for(stream).await else {
         return Next::End;
     };
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     stream.record.queue = stream.elapsed();
-    let line = &backend.servers[server];
-    let Some(header) = header::build(line, stream) else {
-        end(stream, b'S', b'C');
-        return Next::End;
-    };
-    let options = connect_options(stream);
-    let settings = state.servers[server].settings();
-    stream.count_connection(false);
-    let destination = stream.client.destination;
-    // A connection of a TCP stream is never taken again, but it counts among
-    // the server's.
-    let (address, port) = server::destination(&settings, destination);
-    let key = Key {
-        address,
-        port,
-        name: None,
-        proxy: header,
-    };
-    let place = Place {
-        backend: stream.backend,
-        server,
-    };
-    let private = backend.persistence.reuse == Reuse::Never;
-    let lease = Lease::new(shared, place, key, private);
-    // Told once the client will send nothing and there is nothing to send:
-    // then no attempt is repeated.
-    let abandoned = Notify::new();
-    let opened = {
-        let Stream { record, pipe, .. } = &mut *stream;
-        let open = server::open(
-            backend,
-            &settings,
-            destination,
-            &options,
-            record,
-            abandoned.notified(),
-        );
-        tokio::pin!(open);
-        let Some(client) = pipe.as_deref_mut() else {
+    let (mut transport, lease) = loop {
+        let line = &backend.servers[server];
+        let Some(header) = header::build(line, stream) else {
+            end(stream, b'S', b'C');
             return Next::End;
         };
-        loop {
-            // A client which failed is noticed at any time.
-            if client.closed(Side::Client) {
-                break Err(server::Failure::Aborted);
-            }
-            if client.ended(Side::Client) && client.received(Side::Client).is_empty() {
-                abandoned.notify_one();
-            }
-            tokio::select! {
-                biased;
-                opened = &mut open => break opened,
-                _ = client.step(None) => {}
-            }
-        }
-    };
-    let mut transport = match opened {
-        Ok(transport) => transport,
-        Err(failure) => {
-            let (cause, phase) = match failure {
-                server::Failure::Timeout => (b's', b'C'),
-                server::Failure::Refused => (b'S', b'C'),
-                server::Failure::Aborted => (b'C', b'C'),
+        let options = connect_options(stream);
+        let settings = state.servers[server].settings();
+        stream.count_connection(false);
+        let destination = stream.client.destination;
+        // A connection of a TCP stream is never taken again, but it counts
+        // among the server's.
+        let (address, port) = server::destination(&settings, destination);
+        let key = Key {
+            address,
+            port,
+            name: None,
+            proxy: header,
+        };
+        let place = Place {
+            backend: stream.backend,
+            server,
+        };
+        let private = backend.persistence.reuse == Reuse::Never;
+        let lease = Lease::new(shared, place, key, private);
+        let opened = {
+            let Stream { record, pipe, .. } = &mut *stream;
+            let open = server::open(
+                backend,
+                &settings,
+                destination,
+                &options,
+                record,
+                std::future::pending(),
+            );
+            tokio::pin!(open);
+            let Some(client) = pipe.as_deref_mut() else {
+                return Next::End;
             };
-            end(stream, cause, phase);
-            return Next::End;
-        }
+            loop {
+                // A client which failed is noticed at any time.
+                if client.closed(Side::Client) {
+                    break Err(server::Failure::Aborted);
+                }
+                tokio::select! {
+                    biased;
+                    opened = &mut open => break opened,
+                    _ = client.step(None) => {}
+                }
+            }
+        };
+        let failure = match opened {
+            Ok(transport) => break (transport, lease),
+            Err(failure) => failure,
+        };
+        // The failed attempt counts among the server's no longer.
+        drop(lease);
+        let failure = if failure == server::Failure::Aborted {
+            failure
+        } else {
+            match stream.connect_failed(failure) {
+                Retry::GiveUp(first) => first,
+                Retry::Again { delay, choose } => {
+                    let delay = delay.unwrap_or_default();
+                    // Told once the client will send nothing and there is
+                    // nothing to send: then no attempt is repeated.
+                    let gone = client_gone(pipe(stream));
+                    let abandoned = tokio::select! {
+                        biased;
+                        () = sleep(delay) => false,
+                        () = gone, if !delay.is_zero() => true,
+                    };
+                    if !abandoned {
+                        if choose {
+                            match server_for(stream).await {
+                                Some(chosen) => server = chosen,
+                                None => return Next::End,
+                            }
+                        }
+                        continue;
+                    }
+                    server::Failure::Aborted
+                }
+            }
+        };
+        let (cause, phase) = match failure {
+            server::Failure::Timeout => (b's', b'C'),
+            server::Failure::Refused => (b'S', b'C'),
+            server::Failure::Aborted => (b'C', b'C'),
+        };
+        end(stream, cause, phase);
+        return Next::End;
     };
     let header = &lease.key.proxy;
     if !header.is_empty() {

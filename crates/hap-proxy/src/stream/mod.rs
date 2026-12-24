@@ -125,6 +125,10 @@ pub struct Stream<'a> {
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
     lua: [StreamContext; 2],
+    /// What `set-retries` has set, in place of the backend's `retries`.
+    pub(crate) max_retries: Option<u32>,
+    /// `disable-l7-retry`
+    pub(crate) no_l7_retry: bool,
     /// The slot it has of its server.
     slot: Option<queue::Slot>,
     /// What has been passed on, to the server and to the client.
@@ -210,6 +214,8 @@ impl<'a> Stream<'a> {
             abandoned: [false; 2],
             script_reply: None,
             lua: Default::default(),
+            max_retries: None,
+            no_l7_retry: false,
             slot: None,
             sent: counters::Bytes::default(),
             connected: false,
@@ -256,6 +262,10 @@ impl<'a> Stream<'a> {
         state.streams.fetch_add(1, Ordering::Relaxed);
         state.current.fetch_add(1, Ordering::Relaxed);
         self.assigned = true;
+        // Another backend than the frontend brings its own `retries`.
+        if self.backend != self.session.frontend {
+            self.max_retries = None;
+        }
         self.count_backend();
     }
 

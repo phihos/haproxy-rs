@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{
-    Action, CaptureSlot, Delay, HttpRule, LinePart, NameMatch, Reply, VarValue,
+    Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, VarValue,
 };
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_lua::api::RuleKind;
@@ -146,6 +146,10 @@ pub trait Target: LogContext {
     fn message_mut(&mut self, direction: Direction) -> &mut Message;
     /// The addresses `src` and `dst` see, which rules may change.
     fn client_mut(&mut self) -> &mut hap_sample::Addresses;
+    /// `set-retries`
+    fn set_retries(&mut self, retries: i64);
+    /// `disable-l7-retry`
+    fn disable_l7_retry(&mut self);
     /// The class, or else the offset, by which the stream is queued.
     fn set_priority(&mut self, class: bool, value: i64);
     /// The proxy's error message of `status` (`http_error_message`).
@@ -434,6 +438,8 @@ fn apply<'a>(
         Action::SetAddress { part, value } => {
             tcp::rules::set_address_from(target, *part, value, phase.options());
         }
+        Action::DisableL7Retry => target.disable_l7_retry(),
+        Action::SetRetries(value) => set_retries(target, value, phase.options()),
         Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
             let class = matches!(action, Action::SetPriorityClass(_));
             set_priority(target, class, value, phase.options());
@@ -443,6 +449,23 @@ fn apply<'a>(
         _ => return Err(Error::Internal),
     }
     Ok(None)
+}
+
+/// `set-retries`: a number, or an expression which gives one of 0 to 100.
+pub(crate) fn set_retries(target: &mut dyn Target, value: &IntValue, options: u32) {
+    let retries = match value {
+        IntValue::Constant(retries) => Some(i64::from(*retries)),
+        IntValue::Expression(expr) => {
+            let sample = expr.fetch_as(options, SmpType::Sint, as_context(target));
+            match sample.map(|sample| sample.data) {
+                Some(Data::Sint(retries @ 0..=100)) => Some(retries),
+                _ => None,
+            }
+        }
+    };
+    if let Some(retries) = retries {
+        target.set_retries(retries);
+    }
 }
 
 /// `set-priority-class` and `set-priority-offset`: an expression which gives

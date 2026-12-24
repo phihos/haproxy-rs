@@ -123,6 +123,26 @@ pub(super) const TABLE: &[Fetch] = &[
         use_::L4SRV,
         timer!(|t| since(t.connect, t.queue)),
     ),
+    plain("cur_max_retries", use_::BKEND, |_, smp, ctx| {
+        number(smp, ctx.retries().map(|(most, _)| most))
+    }),
+    plain("txn.conn_retries", use_::L4SRV, |_, smp, ctx| {
+        number(smp, ctx.retries().map(|(_, made)| made))
+    }),
+    fetch(
+        "txn.redispatched",
+        NONE,
+        None,
+        T::Bool,
+        use_::L4SRV,
+        |_, smp, ctx| {
+            let Some(redispatched) = ctx.redispatched() else {
+                return false;
+            };
+            smp.set_bool(redispatched);
+            true
+        },
+    ),
     plain("prio_class", use_::INTRN, |_, smp, ctx| {
         number(smp, ctx.priority().map(|(class, _)| class))
     }),

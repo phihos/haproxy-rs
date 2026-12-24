@@ -246,6 +246,17 @@ pub trait Context {
         None
     }
 
+    /// The most attempts to connect the stream may make after the first, and
+    /// those it has made.
+    fn retries(&self) -> Option<(i64, i64)> {
+        None
+    }
+
+    /// Whether it has gone to another server than it was given.
+    fn redispatched(&self) -> Option<bool> {
+        None
+    }
+
     /// The stream's priority class and offset in queues, `None` without a
     /// stream.
     fn priority(&self) -> Option<(i64, i64)> {

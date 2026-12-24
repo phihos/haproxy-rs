@@ -8,14 +8,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
+use hap_config::proxy::connections::RetryOn;
+use hap_config::proxy::options::Flags;
 use hap_http::method::Method;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 
 use super::Stream;
+use crate::balance;
 use crate::runtime::{ProxyState, Shared};
-use crate::server::millis;
 use crate::server::queue::{Grant, Key, Queues};
+use crate::server::state::Operational;
+use crate::server::{Failure, millis};
 
 /// A server's slot (`s->srv_conn`), given back on drop to whoever waits.
 pub(crate) struct Slot {
@@ -212,6 +216,93 @@ impl Refusal {
     }
 }
 
+/// What a failed attempt to connect leads to.
+pub(crate) enum Retry {
+    /// No more attempts: the first failure ends the stream.
+    GiveUp(Failure),
+    /// Another attempt after `delay`, to a server chosen anew if `choose`.
+    Again {
+        delay: Option<Duration>,
+        choose: bool,
+    },
+}
+
+impl Stream<'_> {
+    /// How many more attempts than one the stream may make (`max_retries`).
+    pub(crate) fn max_retries(&self) -> u32 {
+        let retries = self.shared.proxies[self.backend].retries;
+        self.max_retries
+            .unwrap_or_else(|| u32::try_from(retries).unwrap_or(0))
+    }
+
+    /// Whether the next attempt is to choose a server anew under `option
+    /// redispatch` (`stream_choose_redispatch`).
+    fn redispatches(&self) -> bool {
+        let backend = &self.shared.proxies[self.backend];
+        let state = &self.shared.states[self.backend];
+        let Some(server) = self.server else {
+            return false;
+        };
+        if !backend.options.on.contains(Flags::REDISPATCH) {
+            return false;
+        }
+        let after = i64::from(backend.options.redispatch_after);
+        let retries = i64::from(self.record.retries);
+        let every = match after {
+            1.. => after,
+            0 => 0,
+            _ => i64::from(self.max_retries()) + 1 + after,
+        };
+        state.servers[server].settings().operational != Operational::Running
+            || retries.checked_rem(every) == Some(0)
+            || state.balancer.active_servers() > 1 && !balance::hashes(&backend.balance)
+    }
+
+    /// Counts the next attempt, on the same server unless it is to be chosen
+    /// anew, in which case the slot goes and the choice counts it.
+    fn next_attempt(&mut self) -> bool {
+        self.record.retries += 1;
+        let choose = self.redispatches();
+        if choose {
+            self.slot = None;
+        } else {
+            self.both(|c| c.retries += 1);
+        }
+        choose
+    }
+
+    /// An attempt to connect has failed (`back_handle_st_cer`). `reused` tells
+    /// of a connection which had served before.
+    pub(crate) fn connect_failed(&mut self, failure: Failure) -> Retry {
+        self.count_disconnection();
+        let first = *self.record.failure.get_or_insert(failure);
+        let backend = &self.shared.proxies[self.backend];
+        let retries = backend.connections.retry_on.contains(RetryOn::CONN_FAILED);
+        let connect = backend.timeouts.connect;
+        if self.record.retries >= self.max_retries() || !retries {
+            self.both(|c| c.failed_connections += 1);
+            self.slot = None;
+            return Retry::GiveUp(first);
+        }
+        let choose = self.next_attempt();
+        // A server which refused is not asked again at once (`SC_ST_TAR`).
+        let alone = self.shared.states[self.backend].balancer.active_servers() <= 1;
+        let delay = (failure == Failure::Refused && (!choose || alone)).then(|| {
+            let second = Duration::from_secs(1);
+            millis(connect).map_or(second, |limit| limit.min(second))
+        });
+        Retry::Again { delay, choose }
+    }
+
+    /// The request is to be sent again for what the server has answered, or
+    /// not answered (`do_l7_retry`). True if to a server chosen anew.
+    pub(crate) fn l7_retry(&mut self) -> bool {
+        self.count_disconnection();
+        self.both(|c| c.retries += 1);
+        self.next_attempt()
+    }
+}
+
 /// A server for the stream, waited for in a queue if need be. `abort` tells
 /// that the client has given up (`abortonclose`).
 pub(crate) async fn obtain(
@@ -257,7 +348,8 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     let group = stream.session.thread.group;
     let mut queues = state.queues.lock();
     let previous = stream.server;
-    let chosen = preferred.or_else(|| balancer.pick(group, stream));
+    // One it has had is avoided if there is another.
+    let chosen = preferred.or_else(|| balancer.pick_avoiding(group, stream, previous));
     if let Some(previous) = previous {
         stream.count_rechoice(previous, chosen);
     }
@@ -288,7 +380,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         }
         return Assign::Wait(waiting);
     };
-    stream.count_chosen(preferred.is_none());
+    stream.count_chosen(preferred.is_none() && previous != Some(server));
     // A server which only redirects takes no slot.
     if redirects(stream, proxy, server) {
         return Assign::Ready(server);

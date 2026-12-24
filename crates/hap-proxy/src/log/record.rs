@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_sample::logformat::LogAddress;
 
+use crate::server::Failure;
 use crate::session::Session;
 
 /// The bytes of the blocks of a message (`htx->data`).
@@ -47,6 +48,9 @@ pub(crate) struct Record {
     /// `%B`: of the response, from the server.
     pub bytes_out: u64,
     pub retries: u32,
+    /// Why the first attempt to connect failed, which the end of the stream
+    /// tells of (`conn_err_type`).
+    pub failure: Option<Failure>,
     /// The stream has gone to another server than it was given.
     pub redispatched: bool,
     /// `%sq` and `%bq`: how many left the queues while it waited in them.
@@ -88,6 +92,7 @@ impl Record {
             bytes_in: 0,
             bytes_out: 0,
             retries: 0,
+            failure: None,
             redispatched: false,
             server_queue: 0,
             backend_queue: 0,

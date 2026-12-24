@@ -547,7 +547,6 @@ fn redispatch(line: &mut Line, state: Line2) -> Outcome {
                     options.on.remove(Flags::REDISPATCH);
                 }
             }
-            served_not(line, "redispatch");
         }
         Modifier::No => line.proxy.options.redispatch_after = 0,
         Modifier::Default => {}

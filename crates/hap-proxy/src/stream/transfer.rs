@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
+use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
@@ -19,11 +20,11 @@ use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
-use super::queue::{self, Refusal};
+use super::queue::{self, Refusal, Retry};
 use super::{Outcome, Stream, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters};
@@ -56,7 +57,11 @@ enum ResponseError<'a> {
     Invalid,
     /// The response cannot be written as it is.
     Unwritable,
+    /// The server closed inside the head, which is a bad one.
+    Truncated,
     ClientGone,
+    /// Its status is one of `retry-on`.
+    Status,
     /// A rule replaces the response.
     Rule(Intercept<'a>),
 }
@@ -95,6 +100,9 @@ struct Progress {
     upgrade_asked: bool,
     /// The client has sent more than its request.
     client_sent: Cell<bool>,
+    /// An interim response has gone to the client, after which the request
+    /// is not sent again.
+    interim_sent: Cell<bool>,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
     /// What [`Request::hardening`] says, trailers included.
@@ -108,6 +116,8 @@ struct Progress {
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
     changed: Notify,
+    /// What `retry-on` may still send the request again for.
+    retry_on: Option<RetryOn>,
 }
 
 fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
@@ -221,39 +231,84 @@ pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
 }
 
 pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    let shared = stream.shared.clone();
-    let backend = &shared.proxies[stream.backend];
-    let state = &shared.states[stream.backend];
-    let thread = stream.session.thread;
     if stream.client_left {
         stream.status = 400;
         stream.end(b"CR");
         return Outcome::Close;
     }
     let preferred = preferred_server(stream);
+    let mut server = match obtain_server(stream, client, preferred).await {
+        Ok(server) => server,
+        Err(outcome) => return outcome,
+    };
+    stream.record.queue = stream.elapsed();
+    // What a layer 7 retry sends again.
+    let mut replay = None;
+    loop {
+        let choose = match connected(stream, client, server).await {
+            Connected::To(transport, lease, reused) => {
+                match forward(stream, client, *transport, *lease, reused, &mut replay).await {
+                    Some(outcome) => return outcome,
+                    None => stream.l7_retry(),
+                }
+            }
+            Connected::Again(choose) => choose,
+            Connected::Ended(outcome) => return outcome,
+        };
+        if choose {
+            server = match obtain_server(stream, client, None).await {
+                Ok(server) => server,
+                Err(outcome) => return outcome,
+            };
+        }
+    }
+}
+
+/// A server for the stream, or how the stream ends without one.
+async fn obtain_server<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    preferred: Option<usize>,
+) -> Result<usize, Outcome> {
     let obtained = {
         let (mut request, _) = client.split();
         queue::obtain(stream, preferred, request.gone(None)).await
     };
-    let server = match obtained {
-        Ok(server) => server,
-        Err(why) => {
-            stream.refused(why);
-            if why == Refusal::Gone {
-                return Outcome::Close;
-            }
-            return answer(stream, client, Local::Error(503)).await;
-        }
+    let why = match obtained {
+        Ok(server) => return Ok(server),
+        Err(why) => why,
     };
-    stream.record.queue = stream.elapsed();
+    stream.refused(why);
+    Err(if why == Refusal::Gone {
+        Outcome::Close
+    } else {
+        answer(stream, client, Local::Error(503)).await
+    })
+}
+
+/// What an attempt to reach a server comes to.
+enum Connected {
+    /// The connection, and whether it has served before.
+    To(Box<Transport>, Box<Lease>, bool),
+    /// Another attempt, to a server chosen anew if so.
+    Again(bool),
+    Ended(Outcome),
+}
+
+/// A connection to `server`, one kept from before or a new one.
+async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: usize) -> Connected {
+    let shared = stream.shared.clone();
+    let backend = &shared.proxies[stream.backend];
+    let state = &shared.states[stream.backend];
+    let thread = stream.session.thread;
     let settings = state.servers[server].settings();
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
-        return phases::answer(stream, client, redirect).await;
+        return Connected::Ended(phases::answer(stream, client, redirect).await);
     }
 
     let Some(header) = header::build(&backend.servers[server], stream) else {
         stream.end(b"SC");
-        return answer(stream, client, Local::Error(503)).await;
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
     let (address, port) = server::destination(&settings, stream.client.destination);
     let name = backend.servers[server]
@@ -286,7 +341,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         stream.record.connect = stream.elapsed();
         stream.record.reused = true;
         stream.count_connection(true);
-        return forward(stream, client, transport, lease, true).await;
+        return Connected::To(Box::new(transport), Box::new(lease), true);
     }
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
@@ -311,17 +366,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             stream.record.connect = stream.elapsed();
             transport
         }
-        Err(server::Failure::Aborted) => {
-            stream.end(b"CC");
-            return Outcome::Close;
-        }
         Err(failure) => {
-            stream.end(if failure == server::Failure::Timeout {
-                b"sC"
-            } else {
-                b"SC"
-            });
-            return answer(stream, client, Local::Error(503)).await;
+            drop(lease);
+            return connect_failed(stream, client, failure).await;
         }
     };
     if !lease.key.proxy.is_empty() {
@@ -331,11 +378,47 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             .is_err()
         {
             stream.end(b"SC");
-            return answer(stream, client, Local::Error(503)).await;
+            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         }
     }
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
-    forward(stream, client, transport, lease, false).await
+    Connected::To(Box::new(transport), Box::new(lease), false)
+}
+
+/// Retries, after a moment if the server has refused, or gives up.
+async fn connect_failed<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    failure: server::Failure,
+) -> Connected {
+    let failure = if failure == server::Failure::Aborted {
+        failure
+    } else {
+        match stream.connect_failed(failure) {
+            Retry::GiveUp(first) => first,
+            Retry::Again { delay, choose } => {
+                let Some(delay) = delay else {
+                    return Connected::Again(choose);
+                };
+                let (mut request, _) = client.split();
+                tokio::select! {
+                    () = sleep(delay) => return Connected::Again(choose),
+                    () = request.gone(None) => server::Failure::Aborted,
+                }
+            }
+        }
+    };
+    let termination = match failure {
+        server::Failure::Timeout => b"sC",
+        server::Failure::Refused => b"SC",
+        server::Failure::Aborted => b"CC",
+    };
+    stream.end(termination);
+    Connected::Ended(if failure == server::Failure::Aborted {
+        Outcome::Close
+    } else {
+        answer(stream, client, Local::Error(503)).await
+    })
 }
 
 /// The server the session has a connection of its own to, which it goes back
@@ -369,18 +452,28 @@ struct Back {
     exchange: Exchange,
 }
 
+/// The request as it went out, kept to be sent again (`l7_buffer`).
+struct Replay {
+    /// The request which the choice of another server looks at.
+    request: Message,
+    head: Vec<u8>,
+    method: Method,
+    generated_key: Option<[u8; 24]>,
+    upgrade_asked: bool,
+    exchange: Exchange,
+}
+
+/// Sends the request and passes the response on. `None` if the request is to
+/// be sent again, which `replay` then has.
 async fn forward<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     transport: Transport,
     mut lease: Lease,
     reused: bool,
-) -> Outcome {
+    replay: &mut Option<Replay>,
+) -> Option<Outcome> {
     let shared = stream.shared.clone();
-    let method = stream
-        .request
-        .request_line()
-        .map_or(Method::Other, |line| line.method);
     let (read, writer) = tokio::io::split(transport);
     let mut request_writer = Writer::new(false);
     let backend = &shared.proxies[stream.backend];
@@ -407,40 +500,74 @@ async fn forward<C: Client>(
         .request
         .request_line()
         .is_some_and(|line| line.flags.has(LineFlags::VER_11));
-    let Ok(mut filtered) = filter_body(&filters, Direction::Request, &mut stream.request) else {
-        stream.end(b"IC");
-        return answer(stream, client, Local::Error(500)).await;
-    };
-    // A chunk a filter has made is not the one the client announced.
-    let more = match filtered {
-        Some(_) => 0,
-        None => client.split().0.announced(),
-    };
-    let message = filtered.as_mut().unwrap_or(&mut stream.request);
-    stream.sent.req_out += log::payload(message);
-    if request_writer
-        .write(
-            &mut exchange,
-            message,
-            more,
-            shared.closing(stream.backend),
-            &mut head,
-        )
-        .is_err()
-    {
-        stream.end(b"IC");
-        return answer(stream, client, Local::Error(500)).await;
-    }
-    // The server's answer is checked against a key made up here.
-    let generated_key = request_writer.generated_key;
-    // The method may have been changed by a rule.
-    let sent_method = if head.starts_with(b"HEAD ") {
-        Method::Head
-    } else if head.starts_with(b"CONNECT ") {
-        Method::Connect
+    let method = stream
+        .request
+        .request_line()
+        .map_or(Method::Other, |line| line.method);
+    let sent_method;
+    let generated_key;
+    let upgrade_asked;
+    if let Some(kept) = replay {
+        head.clone_from(&kept.head);
+        exchange = kept.exchange.clone();
+        sent_method = kept.method;
+        generated_key = kept.generated_key;
+        upgrade_asked = kept.upgrade_asked;
     } else {
-        method
-    };
+        // Writing it empties the message.
+        let retry_on = shared.proxies[stream.backend].connections.retry_on;
+        let request = (!(retry_on - RetryOn::CONN_FAILED).is_empty()
+            && !stream.no_l7_retry
+            && client.split().0.complete())
+        .then(|| stream.request.clone());
+        let Ok(mut filtered) = filter_body(&filters, Direction::Request, &mut stream.request)
+        else {
+            stream.end(b"IC");
+            return Some(answer(stream, client, Local::Error(500)).await);
+        };
+        // A chunk a filter has made is not the one the client announced.
+        let more = match filtered {
+            Some(_) => 0,
+            None => client.split().0.announced(),
+        };
+        let message = filtered.as_mut().unwrap_or(&mut stream.request);
+        stream.sent.req_out += log::payload(message);
+        if request_writer
+            .write(
+                &mut exchange,
+                message,
+                more,
+                shared.closing(stream.backend),
+                &mut head,
+            )
+            .is_err()
+        {
+            stream.end(b"IC");
+            return Some(answer(stream, client, Local::Error(500)).await);
+        }
+        // The server's answer is checked against a key made up here.
+        generated_key = request_writer.generated_key;
+        upgrade_asked = request_writer.upgrades();
+        // The method may have been changed by a rule.
+        sent_method = if head.starts_with(b"HEAD ") {
+            Method::Head
+        } else if head.starts_with(b"CONNECT ") {
+            Method::Connect
+        } else {
+            method
+        };
+        // Only a request which is here as a whole can be sent again.
+        if let Some(request) = request {
+            *replay = Some(Replay {
+                request,
+                head: head.clone(),
+                method: sent_method,
+                generated_key,
+                upgrade_asked,
+                exchange: exchange.clone(),
+            });
+        }
+    }
     let mut back = Back {
         reader: Reader::new(read, shared.global.tune.bufsize as usize),
         writer,
@@ -459,8 +586,13 @@ async fn forward<C: Client>(
         exchange,
     };
 
+    let retry_on = replay
+        .is_some()
+        .then(|| shared.proxies[stream.backend].connections.retry_on);
+    let attempts_left = stream.record.retries < stream.max_retries();
     let progress = Progress {
-        upgrade_asked: request_writer.upgrades(),
+        upgrade_asked,
+        retry_on,
         ..Progress::default()
     };
     let frontend = &shared.proxies[stream.session.frontend];
@@ -539,10 +671,57 @@ async fn forward<C: Client>(
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
         let server = (back.reader, back.parser, back.writer);
-        return tunnel::run(stream, client_request, client_response, server).await;
+        return Some(tunnel::run(stream, client_request, client_response, server).await);
     }
     drop((client_request, client_response));
-    match (response_result, request_result) {
+    // A connection which closes short of a whole response is a failure of its
+    // own, on top of what is made of the response (`SC_FL_ERROR`).
+    if matches!(
+        response_result,
+        Some(Err(ResponseError::ServerClosed | ResponseError::Truncated))
+    ) {
+        stream.both(|c| c.failed_responses += 1);
+    }
+    if let Some(Err(error)) = &response_result
+        && !progress.head_sent.get()
+        && !progress.interim_sent.get()
+        && attempts_left
+        && retry_on.is_some_and(|on| retries(on, error))
+    {
+        // A connection whose response is through serves again.
+        if matches!(error, ResponseError::Status)
+            && back.parser.is_done()
+            && back.reader.buffer.is_empty()
+            && back.exchange.want == Want::KeepAlive
+            && progress.request_done.get()
+        {
+            let transport = back.reader.into_inner().unsplit(back.writer);
+            let most = shared.proxies[stream.session.frontend]
+                .connections
+                .session_server_connections;
+            reuse::release(
+                &shared,
+                &mut stream.session.private,
+                stream.session.thread,
+                most,
+                transport,
+                lease,
+            );
+        } else {
+            close_server(back.reader, back.writer, true).await;
+        }
+        if let Some(kept) = replay {
+            stream.request.clone_from(&kept.request);
+        }
+        // The failed response is forgotten.
+        stream.status = 0;
+        stream.record.server_status = None;
+        stream.record.data = -1;
+        stream.record.bytes_out = 0;
+        stream.response = Message::new(shared.message_capacity());
+        return None;
+    }
+    Some(match (response_result, request_result) {
         // `act.ABORT` alone: nothing ends the transaction but the client.
         (Some(Ok(())), _) if stream.abandoned != [false; 2] => {
             if stream.abandoned[1] {
@@ -648,6 +827,17 @@ async fn forward<C: Client>(
             }
         }
         (None, _) => Outcome::Close,
+    })
+}
+
+/// Whether `retry-on` has the request sent again for this.
+fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
+    match error {
+        ResponseError::ServerClosed => on.contains(RetryOn::DISCONNECTED),
+        ResponseError::ServerTimeout => on.contains(RetryOn::TIMEOUT),
+        ResponseError::Invalid | ResponseError::Truncated => on.contains(RetryOn::JUNK_RESPONSE),
+        ResponseError::Status => true,
+        ResponseError::Unwritable | ResponseError::ClientGone | ResponseError::Rule(_) => false,
     }
 }
 
@@ -665,6 +855,26 @@ async fn close_server(
     }
 }
 
+/// The statuses `retry-on` names (`l7_status_match`).
+fn retried_status(on: RetryOn, status: u16) -> bool {
+    let flag = match status {
+        401 => RetryOn::STATUS_401,
+        403 => RetryOn::STATUS_403,
+        404 => RetryOn::STATUS_404,
+        408 => RetryOn::STATUS_408,
+        421 => RetryOn::STATUS_421,
+        425 => RetryOn::STATUS_425,
+        429 => RetryOn::STATUS_429,
+        500 => RetryOn::STATUS_500,
+        501 => RetryOn::STATUS_501,
+        502 => RetryOn::STATUS_502,
+        503 => RetryOn::STATUS_503,
+        504 => RetryOn::STATUS_504,
+        _ => return false,
+    };
+    on.contains(flag)
+}
+
 /// Ends a stream whose response could not be had or finished.
 async fn response_failed<C: Client>(
     stream: &mut Stream<'_>,
@@ -674,12 +884,26 @@ async fn response_failed<C: Client>(
 ) -> Outcome {
     let started = progress.head_sent.get();
     let phase = if started { b'D' } else { b'H' };
+    // With `empty-response` C leaves it to the end of the stream, which has
+    // no status to send after an interim response.
+    if !started
+        && matches!(error, ResponseError::ServerClosed)
+        && progress.interim_sent.get()
+        && progress
+            .retry_on
+            .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
+    {
+        stream.end(b"SD");
+        return Outcome::Close;
+    }
     let (cause, local) = match error {
         ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
         ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
-        ResponseError::Invalid => (b'P', Some(Local::Error(502))),
+        ResponseError::Invalid | ResponseError::Truncated => (b'P', Some(Local::Error(502))),
         ResponseError::Unwritable => (b'I', Some(Local::Error(500))),
         ResponseError::ClientGone => (b'C', None),
+        // Not retried after all.
+        ResponseError::Status => return Outcome::Close,
         ResponseError::Rule(intercept) => {
             // Nothing can be said once the response is under way.
             if started {
@@ -949,12 +1173,21 @@ async fn receive_response<'r>(
                     }
                 }
                 stream.sent.res_out += log::payload(&interim);
+                progress.interim_sent.set(true);
                 client.send(&mut interim, 0, client_timeout).await?;
                 progress.client_took.set(Some(Instant::now()));
                 continue;
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
                 return Err(ResponseError::Invalid);
+            }
+            if !progress.interim_sent.get()
+                && progress
+                    .retry_on
+                    .is_some_and(|on| retried_status(on, status))
+                && stream.record.retries < stream.max_retries()
+            {
+                return Err(ResponseError::Status);
             }
             head_done = true;
             stream.status = status;
@@ -1206,7 +1439,7 @@ async fn receive_response<'r>(
                 if !head_done {
                     // A head cut short is a bad one.
                     if !reader.buffer.is_empty() {
-                        return Err(ResponseError::Invalid);
+                        return Err(ResponseError::Truncated);
                     }
                     return Err(ResponseError::ServerClosed);
                 }

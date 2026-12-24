@@ -121,6 +121,14 @@ impl hap_sample::Context for Stream<'_> {
         self.record.server_status
     }
 
+    fn retries(&self) -> Option<(i64, i64)> {
+        Some((self.max_retries().into(), self.record.retries.into()))
+    }
+
+    fn redispatched(&self) -> Option<bool> {
+        Some(self.record.redispatched)
+    }
+
     fn priority(&self) -> Option<(i64, i64)> {
         let (class, offset) = self.record.priority;
         Some((class.into(), offset.into()))
@@ -339,6 +347,14 @@ impl Target for Stream<'_> {
 
     fn client_mut(&mut self) -> &mut Addresses {
         &mut self.client
+    }
+
+    fn set_retries(&mut self, retries: i64) {
+        self.max_retries = u32::try_from(retries).ok();
+    }
+
+    fn disable_l7_retry(&mut self) {
+        self.no_l7_retry = true;
     }
 
     fn set_priority(&mut self, class: bool, value: i64) {

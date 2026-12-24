@@ -1,4 +1,4 @@
-//! Connections to servers: the address, the connect timeout and the retries,
+//! Connections to servers: the address and the connect timeout,
 //! and in [`idle`] and [`reuse`] those kept for later requests.
 //! C: backend.c: connect_server, back_handle_st_cer
 
@@ -18,7 +18,7 @@ use hap_config::proxy::Proxy;
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, Transport, connect};
 use hap_sample::logformat::LogAddress;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use crate::log::Record;
 
@@ -55,9 +55,9 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
     (address, port)
 }
 
-/// Connects to `server`, trying `retries` times more. A refused attempt is
-/// repeated after a second, or the connect timeout if that is shorter, unless
-/// `abort` completes first.
+/// One attempt to connect to `server` within `timeout connect`, given up if
+/// `abort` completes first. Retrying is the caller's, which may choose another
+/// server for it.
 pub async fn open(
     backend: &Proxy,
     server: &Settings,
@@ -66,51 +66,38 @@ pub async fn open(
     record: &mut Record,
     abort: impl Future<Output = ()>,
 ) -> Result<Transport, Failure> {
-    tokio::pin!(abort);
     let (address, port) = destination(server, client_destination);
     record.server_address = Some(match address {
         Address::V4(ip) => LogAddress::Ip((ip, port).into()),
         Address::V6(ip) => LogAddress::Ip((ip, port).into()),
         _ => LogAddress::Unix,
     });
-    let limit = millis(backend.timeouts.connect);
-    let mut retries = backend.retries.max(0);
-    loop {
-        let attempt = async {
-            match connect(&address, port, options) {
-                Ok(connecting) => {
-                    if let Ok(local) = connecting.local_address() {
-                        record.source_address =
-                            Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
-                    }
-                    connecting.established().await
+    let attempt = async {
+        match connect(&address, port, options) {
+            Ok(connecting) => {
+                if let Ok(local) = connecting.local_address() {
+                    record.source_address =
+                        Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
                 }
-                Err(error) => Err(error),
+                connecting.established().await
             }
-        };
-        let failure = match limit {
+            Err(error) => Err(error),
+        }
+    };
+    let limited = async {
+        match millis(backend.timeouts.connect) {
             Some(limit) => match timeout(limit, attempt).await {
-                Ok(Ok(transport)) => return Ok(transport),
-                Ok(Err(_)) => Failure::Refused,
-                Err(_) => Failure::Timeout,
+                Ok(Ok(transport)) => Ok(transport),
+                Ok(Err(_)) => Err(Failure::Refused),
+                Err(_) => Err(Failure::Timeout),
             },
-            None => match attempt.await {
-                Ok(transport) => return Ok(transport),
-                Err(_) => Failure::Refused,
-            },
-        };
-        if retries == 0 {
-            return Err(failure);
+            None => attempt.await.map_err(|_| Failure::Refused),
         }
-        retries -= 1;
-        record.retries += 1;
-        if failure == Failure::Refused {
-            let second = Duration::from_secs(1);
-            tokio::select! {
-                () = sleep(limit.map_or(second, |l| l.min(second))) => {}
-                () = &mut abort => return Err(Failure::Aborted),
-            }
-        }
+    };
+    tokio::select! {
+        biased;
+        opened = limited => opened,
+        () = abort => Err(Failure::Aborted),
     }
 }
 
