@@ -48,6 +48,21 @@ def commit(message: str) -> None:
     git("add", "-A", *paths, cwd=MAIN)
     if git("diff", "--cached", "--name-only", cwd=MAIN):
         git("commit", "-q", "-m", message, cwd=MAIN)
+        push()
+
+
+def push(*refs: str) -> None:
+    """Publish main and release tags. Offline work goes on; the next push catches up."""
+    if "origin" not in git("remote", cwd=MAIN).split():
+        return
+    for wait in (0, 2, 5, 10):
+        time.sleep(wait)
+        done = sh(["git", "push", "-q", "origin", *(refs or ("main",))], MAIN, check=False, env={"GIT_TERMINAL_PROMPT": "0"})
+        if done.returncode == 0:
+            return
+        if "[rejected]" in done.stdout:  # someone else pushed; never overwrite that
+            break
+    print(f"WARNING: push failed, continuing without it. Tell the user:\n{done.stdout[-600:]}")
 
 
 def resolve(target: str) -> str:
@@ -372,6 +387,7 @@ def release(args) -> None:
     if left := remaining(pinned):
         sys.exit("not matched yet:\n" + "\n".join(left))
     git("tag", "-a", tag, "-m", f"Matches HAProxy {tag}", cwd=MAIN)
+    push("main", tag)
     print(f"tagged {tag}")
 
 

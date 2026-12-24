@@ -14,7 +14,7 @@ Open Claude Code in this directory, in auto mode so it can work unattended, and 
     /catch-up latest --hours 6     # with a limit; there is none by default
 
 It triages new upstream commits, plans work items, lets implementers build them in parallel worktrees, reviews, merges,
-and does not stop until everything is matched. `/stop-catch-up` ends it earlier; `/catch-up` picks up where it stopped.
+and does not stop until everything is matched. `main` is pushed to `origin` after every step. `/stop-catch-up` ends it earlier; `/catch-up` picks up where it stopped.
 
 | Part | Role |
 |---|---|

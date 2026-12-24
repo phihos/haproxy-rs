@@ -115,6 +115,8 @@ class LoopTest(unittest.TestCase):
 
     def test_gate_and_merge(self):
         lesson = "Nothing new, the item was routine."
+        run(["git", "init", "-q", "--bare", "-b", "main", str(self.tmp / "remote")], self.tmp)
+        self.git("remote", "add", "origin", str(self.tmp / "remote"))
         self.port("start", "a")
         tree = self.worktree("a")
         stop = lambda msg="done": self.hook("implementer_gate", cwd=str(tree), agent_type="implementer", last_assistant_message=msg)
@@ -143,6 +145,11 @@ class LoopTest(unittest.TestCase):
         self.assertIn('status = "done"', (self.repo / "port/items/a.toml").read_text())
         self.assertFalse(tree.exists())
         self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", "main", cwd=self.tmp / "remote"), "published")
+        self.git("remote", "set-url", "origin", str(self.tmp / "gone"))
+        code, out = self.port("supersede", "c", "b")
+        self.assertEqual(code, 0, "a failed push does not stop the work")
+        self.assertIn("push failed", out)
 
 
 if __name__ == "__main__":
