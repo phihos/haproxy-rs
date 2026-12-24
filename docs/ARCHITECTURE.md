@@ -109,7 +109,7 @@ Adding a crate that is not listed needs a reason in the item's report.
 interpreter, designed so a script can be suspended (HAProxy's API yields everywhere).
 
 **TLS library identity**: configurations and tests branch on `ssllib_name_startswith()`, `openssl_version_atleast()` and
-`feature(OPENSSL)`. They get the answers of the C reference (OpenSSL 3.0), because the feature set is meant to be the same.
+`feature(OPENSSL)`. They get the answers of the C reference (OpenSSL 3.5), because the feature set is meant to be the same.
 `-vv` names rustls as the library. This is a deviation, listed as such.
 
 **QUIC**: our own transport on `rustls::quic`, like C does. `quinn` hides the parameters and counters HAProxy exposes.

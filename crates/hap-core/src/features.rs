@@ -78,7 +78,7 @@ pub const RUNTIME_OPTIONS: &[(&str, bool)] = &[
 ];
 
 /// Version of the OpenSSL whose behaviour is offered once `OPENSSL` is on.
-pub const OPENSSL_VERSION_NUMBER: u32 = 0x3000_00d0;
+pub const OPENSSL_VERSION_NUMBER: u32 = 0x3050_00a0;
 /// Its version text, which `ssllib_name_startswith()` looks at.
 pub const OPENSSL_VERSION_TEXT: &str = "OpenSSL 3.0.13 30 Jan 2024";
 

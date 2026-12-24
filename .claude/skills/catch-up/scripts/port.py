@@ -114,6 +114,19 @@ def due_again() -> list[str]:
 
 # --- reference ---------------------------------------------------------------
 
+def build_openssl(prefix: Path) -> None:
+    """A private static build. Distributions still ship OpenSSL without the QUIC API HAProxy uses."""
+    if (prefix / "lib/libssl.a").exists():
+        return
+    source = prefix.with_name(prefix.name + "-src")
+    if not source.exists():
+        git("clone", "-q", "--depth", "1", "-b", CFG["openssl"], "https://github.com/openssl/openssl.git", str(source), cwd=prefix.parent)
+    sh(["./Configure", "no-shared", "no-tests", "no-docs", "no-apps", f"--prefix={prefix}", "--openssldir=/usr/lib/ssl",
+        "--libdir=lib"], source)
+    sh(["make", "-j4", "build_sw"], source)
+    sh(["make", "install_dev"], source)
+
+
 def build_reference(sha: str) -> None:
     if not REFERENCE.exists():
         git("clone", "-q", str(UPSTREAM), str(REFERENCE), cwd=REFERENCE.parent)
@@ -122,8 +135,13 @@ def build_reference(sha: str) -> None:
     git("checkout", "-q", "--detach", sha, cwd=REFERENCE)
     known = (REFERENCE / "Makefile").read_text()  # older versions lack some options
     options = [o for o in CFG["make"] if o.split("=")[0] in known]
-    if not any("QUIC_OPENSSL_COMPAT" in o for o in options):
-        options = [o for o in options if "QUIC" not in o]  # needs a TLS library with a native QUIC API
+    ssl = UPSTREAM.parent / CFG["openssl"]
+    if "define HAVE_OPENSSL_QUIC\n" in (REFERENCE / "include/haproxy/openssl-compat.h").read_text():
+        build_openssl(ssl)
+        options = [o for o in options if "QUIC_OPENSSL_COMPAT" not in o]
+        options += [f"SSL_INC={ssl}/include", f"SSL_LIB={ssl}/lib"]
+    elif not any("QUIC_OPENSSL_COMPAT" in o for o in options):
+        options = [o for o in options if "QUIC" not in o]  # this version only knows forks of OpenSSL for QUIC
     sh(["make", "-j4", *options], REFERENCE)
     # The version is observable (-v, version_atleast(), stats), so it is mirrored too.
     version = re.search(r"version (\S+) (\d{4}/\d\d/\d\d)", sh([str(REFERENCE / "haproxy"), "-v"], REFERENCE).stdout)

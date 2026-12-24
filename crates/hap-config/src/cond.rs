@@ -621,19 +621,20 @@ mod tests {
         let run = |text: &str| evaluate(text.as_bytes(), &env, &facts);
         // What the reference built with OpenSSL answers, odd as it looks.
         for (version, atleast) in [
-            ("3.0.0", true),
-            ("3.0.0-beta1", true),
-            ("3.0.0a", true),
-            ("2.9.9", true),
+            ("3.5.0", true),
+            ("3.5.0-beta1", true),
+            ("3.5.0a", true),
+            ("3.4.9", true),
             ("1.1.1w", true),
-            ("3.0.1", false),
-            ("3.0.13", false),
-            ("3.1.0", false),
+            ("3.0.13", true),
+            ("3.5.1", false),
+            ("3.5.10", false),
+            ("3.6.0", false),
         ] {
             let text = format!("openssl_version_atleast({version})");
             assert_eq!(run(&text), Ok(atleast), "{version}");
         }
-        assert_eq!(run("openssl_version_before(3.5.0)"), Ok(true));
+        assert_eq!(run("openssl_version_before(3.6.0)"), Ok(true));
         assert!(run("openssl_version_atleast(3.0)").is_err());
         assert_eq!(run("ssllib_name_startswith(OpenSSL)"), Ok(true));
         assert_eq!(run("ssllib_name_startswith(AWS-LC)"), Ok(false));
