@@ -1,6 +1,7 @@
 //! `tcp-request`, `tcp-response` and `quic-initial`.
 //! C: tcp_rules.c, cfgparse-quic.c: quic_parse_quic_initial()
 
+pub(crate) mod counters;
 pub(crate) mod names;
 pub(crate) mod stream;
 
@@ -46,9 +47,6 @@ pub struct TcpRules {
     pub request_inspect_delay: u32,
     pub response_inspect_delay: u32,
 }
-
-/// How many `track-sc` counters a connection has (`tune.stick-counters`).
-const STICK_COUNTERS: u32 = 3;
 
 /// The words which are no registered actions, for suggestions.
 const REQUEST_EXTRA: &[&str] = &[
@@ -391,11 +389,16 @@ fn parse(
                 (Action::ExpectNetscalerCip, "expect-netscaler-cip")
             }
         }
+        _ if !response && action.starts_with(b"track-sc") => {
+            let tracked = counters::track_tcp(context, proxy, set, &head, words, &mut at)?;
+            (tracked, "track-sc")
+        }
         _ => {
             let table = set.actions();
             let found = action_names::lookup(table, action);
             let Some((name, keyword)) = found.and_then(|n| Some((n, actions::keyword(n)?))) else {
-                return Err(unknown(proxy, set, table, &head, action));
+                let counters = context.global.stick_counters;
+                return Err(unknown(proxy, set, table, &head, action, counters));
             };
             let mut args = Args {
                 context: &mut *context,
@@ -473,7 +476,14 @@ fn condition_of(
 }
 
 /// The message about a word that is no action.
-fn unknown(proxy: &Proxy, set: RuleSet, table: Names, head: &[u8], word: &[u8]) -> Failure {
+fn unknown(
+    proxy: &Proxy,
+    set: RuleSet,
+    table: Names,
+    head: &[u8],
+    word: &[u8],
+    counters: u32,
+) -> Failure {
     let response = set == RuleSet::TcpResponse;
     let (own, extra) = if response {
         ("'accept', 'close', 'reject', ".to_string(), RESPONSE_EXTRA)
@@ -481,7 +491,7 @@ fn unknown(proxy: &Proxy, set: RuleSet, table: Names, head: &[u8], word: &[u8]) 
         let own = format!(
             "'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', \
              'track-sc0' ... 'track-sc{}', ",
-            STICK_COUNTERS - 1
+            i64::from(counters) - 1
         );
         (own, REQUEST_EXTRA)
     };

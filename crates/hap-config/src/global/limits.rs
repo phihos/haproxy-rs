@@ -160,3 +160,20 @@ pub(super) fn max_spread_checks(context: &mut Context, statement: &Statement) ->
     context.global.max_spread_checks_ms = delay;
     Ok(())
 }
+
+/// `tune.stick-counters <number>`
+pub(super) fn stick_counters(context: &mut Context, statement: &Statement) -> KeywordResult {
+    let (keyword, value) = (statement.arg(0), statement.arg(1));
+    let (counters, used) = strtol(value, 10);
+    if used != value.len() {
+        return Err(alert(&[keyword, b": '", value, b"' is an invalid number"]));
+    }
+    let counters = counters as i32;
+    if !(0..=100).contains(&counters) {
+        let tail =
+            format!(": the number of stick-counters must be between 1 and 100 (was {counters})");
+        return Err(alert(&[keyword, tail.as_bytes()]));
+    }
+    context.global.stick_counters = counters as u32;
+    Ok(())
+}

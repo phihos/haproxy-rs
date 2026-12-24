@@ -197,9 +197,40 @@ pub enum Action {
         server: Vec<u8>,
         name: Option<Box<Expr>>,
     },
+    /// `track-sc<n>`
+    TrackSc {
+        counter: u32,
+        key: Box<Expr>,
+        /// The table, if not that of the proxy.
+        table: Option<Vec<u8>>,
+    },
+    /// `sc-inc-gpc`, `sc-inc-gpc0` and `sc-inc-gpc1`
+    ScIncGpc {
+        counter: u32,
+        gpc: Gpc,
+    },
+    ScAddGpc {
+        counter: u32,
+        index: u32,
+        value: IntValue,
+    },
+    ScSetGpt {
+        counter: u32,
+        /// `None` is `gpt0`.
+        index: Option<u32>,
+        value: IntValue,
+    },
     /// `dgram-drop` of `quic-initial`.
     DropDatagram,
     SendRetry,
+}
+
+/// Which general purpose counter of an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gpc {
+    Element(u32),
+    Gpc0,
+    Gpc1,
 }
 
 /// What `use-service` hands the request to.
@@ -452,11 +483,15 @@ fn placed_after(context: &mut Context, words: &[&[u8]], earlier: &str) {
 
 /// `warnif_misplaced_redirect()`. `words` name the line's keyword.
 pub(crate) fn misplaced_redirect(context: &mut Context, proxy: &Proxy, words: &[&[u8]]) -> bool {
-    let misplaced = !proxy.switching_rules.is_empty();
-    if misplaced {
-        placed_after(context, words, "use_backend");
-    }
-    misplaced
+    let earlier = if !proxy.switching_rules.is_empty() {
+        "use_backend"
+    } else if !proxy.server_rules.is_empty() {
+        "use-server"
+    } else {
+        return false;
+    };
+    placed_after(context, words, earlier);
+    true
 }
 
 /// `warnif_misplaced_http_req()`

@@ -313,6 +313,8 @@ pub struct Global {
     pub deprecated_allowed: bool,
     /// Something experimental was used.
     pub experimental_used: bool,
+    /// `tune.stick-counters`
+    pub stick_counters: u32,
 
     pub daemon: bool,
     pub quiet: bool,
@@ -410,6 +412,7 @@ impl Default for Global {
             experimental_allowed: false,
             deprecated_allowed: false,
             experimental_used: false,
+            stick_counters: 3,
             daemon: false,
             quiet: false,
             zero_warning: false,

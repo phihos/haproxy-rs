@@ -1,4 +1,4 @@
-//! `acl`, `default_backend` and `use_backend`.
+//! `acl`, `default_backend`, `use_backend` and `use-server`.
 
 use hap_core::text::invalid_name_char;
 use hap_sample::acl::{AclSet, Condition};
@@ -7,7 +7,7 @@ use hap_sample::place::{place_name, val};
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::sample::with_env;
-use super::{Caps, Proxy, SwitchingRule, Target};
+use super::{Caps, Proxy, ServerRule, ServerTarget, SwitchingRule, Target};
 use crate::parse::Context;
 
 /// The keywords of this module.
@@ -15,6 +15,7 @@ pub(super) const KEYWORDS: Table = &[
     ("acl", acl),
     ("default_backend", default_backend),
     ("use_backend", use_backend),
+    ("use-server", use_server),
 ];
 
 /// `acl <name> <fetch> ...`
@@ -107,6 +108,46 @@ pub(super) fn warn_conflicts(context: &mut Context, condition: &Condition, place
         return;
     };
     context.warning(&[b" : '", message.as_bytes(), b"'."]);
+}
+
+/// `use-server <server> {if|unless} <condition>`
+pub(super) fn use_server(line: &mut Line) -> Outcome {
+    if line.proxy.caps.contains(Caps::DEF) {
+        return Err(alert(&[
+            b"'",
+            line.arg(0),
+            b"' not allowed in 'defaults' section.",
+        ]));
+    }
+    line.warn_without(Caps::BE, "");
+    let (name, word) = (line.statement.arg(1), line.statement.arg(2));
+    if name.is_empty() {
+        return Err(alert(&[b"'", line.arg(0), b"' expects a server name."]));
+    }
+    if !matches!(word, b"if" | b"unless") {
+        return Err(alert(&[
+            b"'",
+            line.arg(0),
+            b"' requires either 'if' or 'unless' followed by a condition.",
+        ]));
+    }
+    let words: Vec<&[u8]> = line.statement.args_from(2).collect();
+    let parsed = condition(line.context, line.proxy, &words).map_err(|error| {
+        alert(&[
+            b"error detected while parsing switching rule : ",
+            error.as_bytes(),
+            b".",
+        ])
+    })?;
+    warn_conflicts(line.context, &parsed, val::BE_SET_SRV);
+    line.proxy.server_rules.push(ServerRule {
+        target: ServerTarget::Name(name.to_vec()),
+        condition: parsed,
+        file: line.context.file.to_vec(),
+        line: line.context.line,
+    });
+    line.context.not_served(b"use-server");
+    Ok(())
 }
 
 /// `default_backend <name>`

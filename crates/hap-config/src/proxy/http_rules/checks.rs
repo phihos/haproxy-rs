@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use hap_core::number::atol;
 use hap_http::error_file::{ErrorsSection, resolve_errorfiles};
+use hap_sample::Expr;
 
 use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use crate::diag::Diagnostics;
 use crate::global::Global;
+use crate::proxy::stick::find_table;
 use crate::proxy::{Caps, Mode, Proxy};
 
 /// The message about a rule that cannot work in `proxy`, which can do `caps`.
@@ -25,6 +27,11 @@ pub(crate) fn check(
 ) -> Result<(), Vec<u8>> {
     match &rule.action {
         Action::AttachSrv { server, name } => attach_server(list, proxy, server, name.is_some())?,
+        Action::TrackSc {
+            counter,
+            key,
+            table,
+        } => track(list, proxy, *counter, key, table.as_deref())?,
         Action::SwitchToHttp { proto: Some(proto) } => {
             // The frontend side must have it for HTTP over a byte stream.
             if !matches!(proto.as_slice(), b"h1" | b"h2" | b"qmux") {
@@ -102,6 +109,26 @@ pub(crate) fn check(
             .concat());
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// `check_trk_action()`
+fn track(
+    list: &[Proxy],
+    proxy: &Proxy,
+    counter: u32,
+    key: &Expr,
+    table: Option<&[u8]>,
+) -> Result<(), Vec<u8>> {
+    let name = table.unwrap_or(&proxy.name);
+    let Some(target) = find_table(list, proxy, table) else {
+        let tail = format!("' referenced by track-sc{counter}");
+        return Err([b"unable to find table '", name, tail.as_bytes()].concat());
+    };
+    if !target.key_type.accepts(key) {
+        let tail = format!("' uses a type incompatible with the 'track-sc{counter}' rule");
+        return Err([b"stick-table '", name, tail.as_bytes()].concat());
     }
     Ok(())
 }

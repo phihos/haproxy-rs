@@ -14,9 +14,10 @@ use hap_sample::place::{use_, val};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
+use super::stick::{DataType, StickTable, find_table};
 use super::{
-    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, Target, errors, logging, misc, options,
-    persistence,
+    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, errors, logging,
+    misc, options, persistence,
 };
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
@@ -31,12 +32,16 @@ struct Declared {
     /// Backend and server.
     servers: HashSet<(Vec<u8>, Vec<u8>)>,
     userlists: HashSet<Vec<u8>>,
+    tables: HashSet<Vec<u8>>,
 }
 
 impl Declared {
     fn new(proxies: &[Proxy], userlists: &Userlists) -> Declared {
         let mut all = Declared::default();
         for proxy in proxies {
+            if let Some(table) = &proxy.table {
+                all.tables.insert(table.name.clone());
+            }
             if proxy.caps.contains(Caps::FE) {
                 all.frontends.insert(proxy.name.clone());
             }
@@ -60,6 +65,10 @@ impl Objects for Declared {
 
     fn has_backend(&self, name: &[u8]) -> bool {
         self.backends.contains(name)
+    }
+
+    fn has_table(&self, name: &[u8]) -> bool {
+        self.tables.contains(name)
     }
 
     fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
@@ -145,6 +154,7 @@ pub(crate) fn check(
         status |= ErrorCode::ALERT_FATAL;
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
+    status |= init_tables(&proxies.list, diag);
     let client = global.httpclient.check_resolvers(diag);
     if client.contains(ErrorCode::FATAL) {
         return status | client;
@@ -171,6 +181,84 @@ pub(crate) fn post_check(proxies: &Proxies, global: &Global, diag: &mut Diagnost
     for warning in proxies.messages.rewrite_warnings(max_rewrite) {
         diag.warning(warning);
     }
+}
+
+/// `stktable_init()`: the tables written to must exist and fit.
+fn init_tables(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
+    let mut status = ErrorCode::empty();
+    // The tables whose `write-to` led nowhere, and those not yet looked at
+    // still name theirs.
+    let mut broken: HashSet<&[u8]> = HashSet::new();
+    for proxy in list.iter().filter(|p| !p.disabled) {
+        let Some(table) = &proxy.table else {
+            continue;
+        };
+        let Some(wanted) = &table.write_to else {
+            continue;
+        };
+        let Err(why) = write_target(list, table, wanted, &broken) else {
+            continue;
+        };
+        broken.insert(&table.name);
+        let head = [
+            b"Proxy '",
+            &proxy.name[..],
+            b"': failed to initialize stick-table: ",
+        ];
+        diag.alert([&head.concat()[..], &why, b"."].concat());
+        status |= ErrorCode::ALERT_FATAL;
+    }
+    status
+}
+
+fn write_target(
+    list: &[Proxy],
+    table: &StickTable,
+    wanted: &[u8],
+    broken: &HashSet<&[u8]>,
+) -> Result<(), Vec<u8>> {
+    let target = list
+        .iter()
+        .filter_map(|p| p.table.as_ref())
+        .find(|t| t.name == wanted);
+    let Some(target) = target else {
+        return Err([b"write-to: table '", wanted, b"' doesn't exist"].concat());
+    };
+    // A table writing to itself has its own name out of the way by now.
+    if target.name != table.name
+        && target.write_to.is_some()
+        && !broken.contains(target.name.as_slice())
+    {
+        return Err([
+            b"write-to: table '",
+            &target.name[..],
+            b"' is already used as a source table",
+        ]
+        .concat());
+    }
+    let mixed = |what: &str, theirs: String, ours: String| {
+        [
+            format!("write-to: cannot mix {what} ('").as_bytes(),
+            &target.name,
+            b"' has '",
+            theirs.as_bytes(),
+            b" and '",
+            &table.name,
+            b"' has '",
+            ours.as_bytes(),
+            b")",
+        ]
+        .concat()
+    };
+    if target.key_type != table.key_type {
+        let shown = |t: &StickTable| format!("{}' type", t.key_type.name());
+        return Err(mixed("table types", shown(target), shown(table)));
+    }
+    if target.key_size != table.key_size {
+        let shown = |t: &StickTable| format!("{}' key_size", t.key_size);
+        return Err(mixed("key sizes", shown(target), shown(table)));
+    }
+    Ok(())
 }
 
 /// Proxies without `id` get the lowest free numbers from 2 on.
@@ -297,6 +385,8 @@ impl Checks<'_> {
         errors += self.external_check(&list[at]);
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
+        errors += self.server_rules(&mut list[at]);
+        errors += self.stick_rules(list, at);
 
         errors += check_rules(
             self.global,
@@ -320,6 +410,17 @@ impl Checks<'_> {
                  Incoming connections upgraded to HTTP cannot be routed to TCP servers",
                 proxy.mode.name()
             ));
+        }
+        // No `peers` section is read yet.
+        if let Some(peers) = proxy.table.as_mut().and_then(|t| t.peers.take()) {
+            let head = [
+                b"Proxy '",
+                &proxy.name[..],
+                b"': unable to find sync peers '",
+            ]
+            .concat();
+            self.diag.alert([&head[..], &peers, b"'."].concat());
+            errors += 1;
         }
         let (global, system) = (self.global, self.system);
         errors += logging::compile(global, system, self.state, self.diag, proxy);
@@ -481,6 +582,114 @@ impl Checks<'_> {
         0
     }
 
+    /// `use-server`: the servers by name, unless a request decides.
+    fn server_rules(&mut self, proxy: &mut Proxy) -> usize {
+        let mut errors = 0;
+        for i in 0..proxy.server_rules.len() {
+            let rule = &proxy.server_rules[i];
+            let ServerTarget::Name(wanted) = &rule.target else {
+                continue;
+            };
+            let (wanted, file, line) = (wanted.clone(), rule.file.clone(), rule.line);
+            let compiled = match self.format(proxy, ArgContext::Usrv, &wanted, &file, line) {
+                Ok(compiled) => compiled,
+                Err(error) => {
+                    let head = format!(
+                        "Parsing [{}:{line}]; use-server rule failed to parse log-format '",
+                        String::from_utf8_lossy(&file)
+                    );
+                    let tail = format!("' : {error}.");
+                    self.diag
+                        .alert([head.as_bytes(), &wanted, tail.as_bytes()].concat());
+                    errors += 1;
+                    continue;
+                }
+            };
+            if !matches!(compiled.nodes.as_slice(), [] | [Node::Text(_)]) {
+                proxy.server_rules[i].target = ServerTarget::Dynamic(Box::new(compiled));
+                continue;
+            }
+            let found = proxy.servers.iter().position(|s| s.name == wanted);
+            l6_ignored(self.diag, proxy, Some(&proxy.server_rules[i].condition));
+            match found {
+                Some(server) => proxy.server_rules[i].target = ServerTarget::Server(server),
+                None => {
+                    let head = format!(
+                        "{} '{}' : unable to find server '",
+                        proxy.type_name(),
+                        String::from_utf8_lossy(&proxy.name)
+                    );
+                    let tail = b"' referenced in a 'use-server' rule.";
+                    self.diag.alert([head.as_bytes(), &wanted, tail].concat());
+                    errors += 1;
+                }
+            }
+        }
+        errors
+    }
+
+    /// `resolve_stick_rule()` for every `stick` line.
+    fn stick_rules(&mut self, list: &mut [Proxy], at: usize) -> usize {
+        let mut errors = 0;
+        let requests = list[at].stick_rules.len();
+        let answers = list[at].store_response_rules.len();
+        for i in 0..requests + answers {
+            let proxy = &list[at];
+            let rule = match proxy.stick_rules.get(i) {
+                Some(rule) => rule,
+                None => &proxy.store_response_rules[i - requests],
+            };
+            let name = rule.table.as_deref().unwrap_or(&proxy.name);
+            let problem: Option<&[u8]> = match find_table(list, proxy, rule.table.as_deref()) {
+                None => Some(b"unable to find stick-table '"),
+                Some(table) if !table.key_type.accepts(&rule.key) => {
+                    Some(b"type of fetch not usable with type of stick-table '")
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                let message = [b"Proxy '", &proxy.name[..], b"': ", problem, name, b"'."];
+                self.diag.alert(message.concat());
+                errors += 1;
+            } else {
+                // Entries then also remember the server.
+                let name = name.to_vec();
+                let tables = list.iter_mut().filter_map(|p| p.table.as_mut());
+                if let Some(table) = tables.into_iter().find(|t| t.name == name) {
+                    table.also_store(DataType::ServerId);
+                    table.also_store(DataType::ServerKey);
+                }
+            }
+            let proxy = &list[at];
+            if let Some(rule) = proxy.stick_rules.get(i) {
+                l6_ignored(self.diag, proxy, rule.condition.as_ref());
+            }
+        }
+        errors
+    }
+
+    /// Compiles the name in a `use_backend` or `use-server` rule, which may be
+    /// a log-format string.
+    fn format(
+        &mut self,
+        proxy: &mut Proxy,
+        arguments: ArgContext,
+        text: &[u8],
+        file: &[u8],
+        line: u32,
+    ) -> Result<LogFormat, String> {
+        let surroundings = Surroundings {
+            system: self.system,
+            gai: self.global.getaddrinfo,
+            bufsize: self.global.tune.bufsize as usize,
+            file,
+            line,
+        };
+        surroundings.run(self.state, self.diag, proxy, arguments, |env| {
+            logformat::compile(text, env, 0, val::FE_HRQ_HDR)
+        })
+    }
+
     fn switching_rules(&mut self, list: &mut [Proxy], at: usize) -> usize {
         let mut errors = 0;
         for i in 0..list[at].switching_rules.len() {
@@ -489,20 +698,7 @@ impl Checks<'_> {
                 continue;
             };
             let (wanted, file, line) = (wanted.clone(), rule.file.clone(), rule.line);
-            let surroundings = Surroundings {
-                system: self.system,
-                gai: self.global.getaddrinfo,
-                bufsize: self.global.tune.bufsize as usize,
-                file: &file,
-                line,
-            };
-            let compiled = surroundings.run(
-                self.state,
-                self.diag,
-                &mut list[at],
-                ArgContext::Ubk,
-                |env| logformat::compile(&wanted, env, 0, val::FE_HRQ_HDR),
-            );
+            let compiled = self.format(&mut list[at], ArgContext::Ubk, &wanted, &file, line);
             let target = match compiled {
                 Err(error) => {
                     let head = format!(
@@ -578,6 +774,8 @@ fn check_rules(
         if let Err(error) = checks::check(global, http_errors, diag, list, proxy, caps, rule) {
             checks::report(diag, proxy, &error);
             errors += 1;
+        } else if tcp.content.iter().any(|r| std::ptr::eq(r, rule)) {
+            early_track(diag, proxy, caps, rule);
         }
         if tcp.content.iter().any(|r| std::ptr::eq(r, rule)) {
             early_capture(diag, proxy, caps, rule);
@@ -585,6 +783,36 @@ fn check_rules(
         l6_ignored(diag, proxy, rule.condition.as_ref());
     }
     errors
+}
+
+/// The warnings of `check_trk_action()` about a `tcp-request content`
+/// `track-sc`.
+fn early_track(diag: &mut Diagnostics, proxy: &Proxy, caps: Caps, rule: &HttpRule) {
+    let Action::TrackSc { key, .. } = &rule.action else {
+        return;
+    };
+    if !caps.contains(Caps::FE) {
+        return;
+    }
+    let (kind, name) = (caps.type_name(), String::from_utf8_lossy(&proxy.name));
+    if proxy.tcp.request_inspect_delay == 0 && key.fetch.places() & val::FE_SES_ACC == 0 {
+        diag.warning(format!(
+            "{kind} '{name}' : a 'tcp-request content track-sc*' rule explicitly depending on \
+             request contents without any 'tcp-request inspect-delay' setting. This means that \
+             this rule will randomly find its contents. This can be fixed by setting the \
+             tcp-request inspect-delay."
+        ));
+    }
+    // Errors of the HTTP parser end a connection before content rules run.
+    let request = use_::L6REQ | use_::HRQHV | use_::HRQHP | use_::HRQBO;
+    let condition = rule.condition.as_ref().map_or(0, |c| c.use_bits);
+    if proxy.mode == Mode::Http && (key.fetch.use_bits | condition) & request == 0 {
+        diag.warning(format!(
+            "{kind} '{name}' : a 'tcp-request content track-sc*' rule not depending on request \
+             contents for an HTTP frontend should be executed at the session level, using a \
+             'tcp-request session' rule (mandatory to track invalid HTTP requests)."
+        ));
+    }
 }
 
 /// `check_capture()`: a `tcp-request content capture` of data that may not be
@@ -696,6 +924,7 @@ fn check_each(
         let mut after = std::mem::take(&mut proxy.http_after_response);
         let mut servers = std::mem::take(&mut proxy.servers);
         let mut tcp = std::mem::take(&mut proxy.tcp);
+        let mut server_rules = std::mem::take(&mut proxy.server_rules);
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
@@ -723,6 +952,11 @@ fn check_each(
                     format.check(described, env);
                 }
             }
+            for rule in &mut server_rules {
+                if let ServerTarget::Dynamic(format) = &mut rule.target {
+                    format.check(described, env);
+                }
+            }
             for server in &mut servers {
                 for tlv in &mut server.settings.tlvs {
                     if let Some(format) = &mut tlv.compiled {
@@ -738,6 +972,7 @@ fn check_each(
         proxy.http_after_response = after;
         proxy.servers = servers;
         proxy.tcp = tcp;
+        proxy.server_rules = server_rules;
     }
     status
 }

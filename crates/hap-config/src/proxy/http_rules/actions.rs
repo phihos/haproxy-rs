@@ -12,7 +12,7 @@ use super::{Action, RuleSet, headers, misc, redirect, reply, state};
 use crate::parse::Context;
 use crate::proxy::Proxy;
 use crate::proxy::sample::with_env;
-use crate::proxy::tcp_rules::stream;
+use crate::proxy::tcp_rules::{counters, stream};
 
 /// The words of a rule from the action on, and where its parser stands.
 pub(crate) struct Args<'p, 'c, 'w> {
@@ -61,6 +61,9 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "replace-header" | "replace-value" => headers::replace_header,
         "replace-path" | "replace-pathq" | "replace-uri" => headers::replace_line,
         "return" => reply::respond,
+        "sc-add-gpc" => counters::add_gpc,
+        "sc-inc-gpc" | "sc-inc-gpc0" | "sc-inc-gpc1" => counters::inc_gpc,
+        "sc-set-gpt" | "sc-set-gpt0" => counters::set_gpt,
         "set-bc-mark" | "set-fc-mark" | "set-mark" => misc::set_mark,
         "set-bc-tos" | "set-fc-tos" | "set-tos" => misc::set_tos,
         "set-dst" | "set-dst-port" | "set-src" | "set-src-port" => misc::set_address,
@@ -77,6 +80,7 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "strict-mode" => misc::strict_mode,
         "switch-mode" => stream::switch_mode,
         "tarpit" => reply::tarpit,
+        "track-sc" => counters::track,
         "use-service" => stream::use_service,
         "wait-for-body" => misc::wait_for_body,
         "wait-for-handshake" => |_| Ok(Action::WaitForHandshake),

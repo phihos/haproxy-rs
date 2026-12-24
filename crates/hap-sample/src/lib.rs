@@ -29,4 +29,4 @@ pub mod vars;
 pub use context::{Addresses, Buffer, Condition, Context, Direction, LocalTime, Measure, Names};
 pub use expr::{Expr, ParseEnv};
 pub use late::{BadRegex, LateArg, Objects, Proxy};
-pub use sample::{Data, Meth, Sample, SmpType, flag, opt};
+pub use sample::{Cast, Data, Meth, Sample, SmpType, flag, opt};

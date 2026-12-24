@@ -141,6 +141,8 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
   checks after reading never run; a named one is checked even when nothing uses it.
 - `-c` also runs a good part of start-up: a `global stats socket` makes it exit 0 (the listener counts), some keywords
   load files then, `tune.bufsize 1` fails on the default error files, `cpu-map` warns about unmapped threads.
+- `-c` of the reference dies with a signal (status -11) on a disabled backend that has `use-server` rules: a
+  generator of whole configurations finds it; there is nothing to match.
 - After a fatal error, "already specified" may come from a value C left uninitialised (`parse_size_err()`).
 
 For parsers, also generate a few thousand random cases from the syntax's special characters and compare those: a script of

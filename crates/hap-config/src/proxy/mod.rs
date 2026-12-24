@@ -14,6 +14,7 @@ mod sample;
 mod section;
 pub mod server;
 mod settings;
+pub mod stick;
 mod switching;
 pub mod tcp_rules;
 mod validate;
@@ -35,6 +36,7 @@ pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
 pub use server::{Server, ServerSettings};
+pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
 
@@ -158,6 +160,26 @@ pub struct SwitchingRule {
     pub line: u32,
 }
 
+/// The server a `use-server` rule names.
+#[derive(Debug, Clone)]
+pub enum ServerTarget {
+    /// As written, until everything has been read.
+    Name(Vec<u8>),
+    /// Position in the proxy's servers.
+    Server(usize),
+    /// The name is made for each request.
+    Dynamic(Box<LogFormat>),
+}
+
+/// A `use-server` rule.
+#[derive(Debug, Clone)]
+pub struct ServerRule {
+    pub target: ServerTarget,
+    pub condition: Condition,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
+
 /// One section.
 #[derive(Debug)]
 pub struct Proxy {
@@ -199,6 +221,11 @@ pub struct Proxy {
     pub redirects: Vec<HttpRule>,
     /// `tcp-request`, `tcp-response` and `quic-initial`
     pub tcp: TcpRules,
+    pub server_rules: Vec<ServerRule>,
+    pub table: Option<StickTable>,
+    /// `stick on`, `stick match` and `stick store-request`
+    pub stick_rules: Vec<StickRule>,
+    pub store_response_rules: Vec<StickRule>,
     /// How many capture slots requests and responses have.
     pub request_captures: u32,
     pub response_captures: u32,
@@ -246,6 +273,10 @@ impl Proxy {
             http_after_response: Vec::new(),
             redirects: Vec::new(),
             tcp: TcpRules::default(),
+            server_rules: Vec::new(),
+            table: None,
+            stick_rules: Vec::new(),
+            store_response_rules: Vec::new(),
             request_captures: 0,
             response_captures: 0,
             options: options::Options::default(),
