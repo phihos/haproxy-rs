@@ -1,4 +1,4 @@
-//! The base library (`lbaselib.c`). `dofile` and `loadfile` need files and are left to the `io` library.
+//! The base library (`lbaselib.c`). `dofile` and `loadfile` are in the `load` module.
 
 use super::{LibFn, register};
 use crate::error::LuaError;
@@ -520,7 +520,9 @@ fn collectgarbage(lua: &mut Lua) -> Outcome {
 }
 
 pub(crate) fn open_base(lua: &mut Lua) {
-    let functions: [(&str, LibFn); 19] = [
+    let functions: [(&str, LibFn); 21] = [
+        ("dofile", super::load::dofile),
+        ("loadfile", super::load::loadfile),
         ("assert", assert),
         ("collectgarbage", collectgarbage),
         ("error", error),

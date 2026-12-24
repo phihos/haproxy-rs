@@ -1,0 +1,33 @@
+--- functions
+48c3a4e282acf09f9880fdbfbfbfbfbfeda080	19
+	A	5b002d7fc22dfd5d5b802dbf5d2a	14
+4	3	1	nil	0	2	nil	nil	nil	1
+97
+97	228	8364	122
+228
+
+false	invalid UTF-8 code
+1:97 2:228 4:8364 7:122 
+1:55296 
+false	case:6: invalid UTF-8 code
+97false	case:6: invalid UTF-8 code
+false	case:6: invalid UTF-8 code
+nil 1 2 4 7 1 1 2 4 7 8 nil 
+2	4	nil	4	1
+[a][ä][€][z]
+--- errors
+false	bad argument #1 to 'utf8.char' (value out of range)
+false	bad argument #1 to 'utf8.char' (value out of range)
+false	bad argument #1 to 'utf8.char' (number expected, got string)
+false	bad argument #2 to 'utf8.len' (initial position out of bounds)
+false	bad argument #3 to 'utf8.len' (final position out of bounds)
+false	bad argument #1 to 'utf8.len' (string expected, got no value)
+false	bad argument #2 to 'utf8.codepoint' (out of bounds)
+false	bad argument #3 to 'utf8.codepoint' (out of bounds)
+false	invalid UTF-8 code
+false	bad argument #3 to 'utf8.offset' (position out of bounds)
+false	initial position is a continuation byte
+false	bad argument #2 to 'utf8.offset' (number expected, got no value)
+false	bad argument #1 to 'utf8.codes' (invalid UTF-8 code)
+false	bad argument #1 to 'utf8.codes' (string expected, got no value)
+false	bad argument #2 to 'utf8.len' (initial position out of bounds)

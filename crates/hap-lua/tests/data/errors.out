@@ -23,7 +23,6 @@ error 2: case:1: attempt to call a nil value (method 'bar')
 --- error 11
 error 2: case:1: attempt to call a nil value (global 'foo')
 --- error 12
-error 2: case:1: attempt to index a nil value (global 'string')
 --- error 13
 error 2: case:1: attempt to index a nil value (field '?')
 --- error 14
@@ -67,7 +66,6 @@ error 2: case:1: attempt to call a nil value (field 'x')
 --- error 33
 error 2: case:1: attempt to call a nil value
 --- error 34
-error 2: case:1: attempt to index a string value (local 's')
 --- error 35
 error 2: case:1: attempt to perform arithmetic on a table value
 --- error 36
@@ -87,11 +85,10 @@ error 2: case:1: attempt to perform arithmetic on a nil value (field 'x')
 --- error 43
 error 2: case:1: attempt to perform arithmetic on a nil value (global 'x')
 --- error 44
-error 2: case:1: attempt to perform arithmetic on a string value (local 'x')
+error 2: case:1: attempt to add a 'string' with a 'number'
 --- error 45
-error 2: case:1: attempt to perform arithmetic on a string value (constant 'a')
+error 2: case:1: attempt to add a 'string' with a 'number'
 --- error 46
-error 2: case:1: attempt to perform arithmetic on a string value (constant '10')
 --- error 47
 error 2: case:1: attempt to perform arithmetic on a table value
 --- error 48
@@ -446,13 +443,12 @@ error 2: case:1: attempt to call a nil value
 --- error 224
 error 2: case:1: attempt to index a nil value (field 'y')
 --- error 225
-error 2: case:1: attempt to index a string value (constant 'abc')
+error 2: case:1: attempt to index a nil value (field 'y')
 --- error 226
-error 2: case:1: attempt to index a nil value (global 'math')
 --- error 227
 error 2: case:1: attempt to index a nil value
 --- error 228
-error 2: case:1: attempt to index a string value (constant 'abc')
+error 2: case:1: attempt to index a nil value (field 'x')
 --- error 229
 error 2: case:1: attempt to perform arithmetic on a nil value (local 'd')
 --- error 230

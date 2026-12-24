@@ -1,5 +1,5 @@
-//! Lua 5.4, as liblua behaves: the language, the base and coroutine libraries, and the API a host needs. It does no
-//! I/O of its own.
+//! Lua 5.4, as liblua behaves: the language, the standard libraries, and the API a host needs. It does no I/O of its
+//! own.
 //!
 //! # Design
 //!
@@ -13,7 +13,8 @@
 //! the size in use has doubled, so finalizers run at other moments than in C and `collectgarbage("count")` gives
 //! other numbers. A [`Lua`] is `Send`.
 //!
-//! *Libraries* are added with [`register`]; `string`, `table`, `math` and the rest are not here yet.
+//! *Libraries* are opened one by one with [`Lua::open`]; more are added with [`register`]. `os`, `io` and `package`
+//! reach the outside through the host's [`System`].
 
 mod api;
 mod bytecode;
@@ -23,13 +24,15 @@ mod gc;
 mod heap;
 mod number;
 mod stdlib;
+mod system;
 mod table;
 mod value;
 mod vm;
 
 pub use error::{ErrorKind, LuaError};
 pub use number::{float_to_string, format_g, str_to_number};
-pub use stdlib::{LibFn, register};
+pub use stdlib::{LibFn, Library, register};
+pub use system::{Buffering, File, Status, SysError, System, Tm, utc_seconds, utc_time};
 pub use value::{FuncRef, StrRef, TableRef, ThreadRef, Type, UserDataRef, Value};
 pub use vm::debug::{FrameInfo, FrameType};
 pub use vm::{Action, CallStatus, Continuation, Hook, HostFn, Lua, ProtectedBy, Ref, Resume};

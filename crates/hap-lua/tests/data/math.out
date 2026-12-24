@@ -1,0 +1,32 @@
+--- functions
+3	3.5	-9223372036854775808	3.0	3	-4	4	5	1e+100	0	3	9.2233720368548e+18
+1	-1	1	0	1.5	-1.5	-nan	false	bad argument #2 to 'math.fmod' (zero)
+3	0.5
+-3	-0.5
+5	0.0
+inf	0.0
+-inf	0.0
+1.4142135623731	0.8414709848079	0.54030230586814	1.5574077246549	0.5235987755983	1.0471975511966	0.78539816339745	2.3561944901923	7.3890560989307	2.302585092994	3.0	3.0	3.0	180.0	1.5707963267949
+3.1415926535898	inf	9223372036854775807	-9223372036854775808	-inf	integer	float	nil	false	bad argument #1 to 'math.type' (value expected)
+3	nil	8	nil	nil	true	false
+5	1	1.5	a	2	2.0	false	bad argument #1 to 'math.max' (value expected)
+false	attempt to compare number with string
+false	attempt to compare two table values
+1.5430806348152	1.1752011936438	0.76159415595576	1024.0	0.75	0.5	48.0	4.9406564584125e-324	inf	inf	3.0	0.78539816339745
+--- errors
+false	bad argument #1 to 'math.floor' (number expected, got string)
+false	bad argument #1 to 'math.sin' (number expected, got no value)
+false	bad argument #1 to 'math.ult' (number has no integer representation)
+false	bad argument #1 to 'math.random' (interval is empty)
+false	wrong number of arguments
+false	bad argument #1 to 'math.random' (interval is empty)
+false	bad argument #1 to 'math.randomseed' (number has no integer representation)
+false	bad argument #1 to 'math.abs' (number expected, got nil)
+--- random
+42	0
+0.93081217803957 0.45178389935924 0.54688311243421 0.79358935263827 0.61731763595847 0.0096006865506838 0.96389739813422 0.71097689661551 
+25 3 24 24 1 65 63 97 10 45 38 9 68 27 70 56 45 93 17 74 
+5 6 6 1 4 3 3 4 
+1858619148670138211	-1960910098401554693	-10	5	166963155146
+7	9
+0.25138976101885	-5837484342485337481

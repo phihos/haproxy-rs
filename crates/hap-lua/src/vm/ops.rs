@@ -393,6 +393,47 @@ impl Lua {
         Err(self.order_error(a, b))
     }
 
+    /// `a < b` as `lua_lessthan` computes it: the result, or `None` after pushing `__lt` and its two arguments.
+    pub(crate) fn compare_less(&mut self, a: Value, b: Value) -> Result<Option<bool>, LuaError> {
+        if let Some(result) = number_order(a, b, false) {
+            return Ok(Some(result));
+        }
+        if let (Value::Str(x), Value::Str(y)) = (a, b) {
+            return Ok(Some(self.heap.str(x) < self.heap.str(y)));
+        }
+        let handler = self.binary_metamethod(a, b, Event::Lt);
+        if handler.is_nil() {
+            return Err(self.order_error(a, b));
+        }
+        self.push(handler)?;
+        self.push(a)?;
+        self.push(b)?;
+        Ok(None)
+    }
+
+    /// `a == b` as `lua_compare` computes it: the result, or `None` after pushing `__eq` and its two arguments.
+    pub(crate) fn compare_equal(&mut self, a: Value, b: Value) -> Result<Option<bool>, LuaError> {
+        if self.raw_equal(a, b) {
+            return Ok(Some(true));
+        }
+        let same_kind = matches!(
+            (a, b),
+            (Value::Table(_), Value::Table(_)) | (Value::UserData(_), Value::UserData(_))
+        );
+        let handler = if same_kind {
+            self.binary_metamethod(a, b, Event::Eq)
+        } else {
+            Value::Nil
+        };
+        if handler.is_nil() {
+            return Ok(Some(false));
+        }
+        self.push(handler)?;
+        self.push(a)?;
+        self.push(b)?;
+        Ok(None)
+    }
+
     pub(crate) fn length_into(&mut self, v: Value, source: Source, dst: usize) -> Stepped {
         let handler = self.metamethod(v, Event::Len);
         if handler.is_nil() {

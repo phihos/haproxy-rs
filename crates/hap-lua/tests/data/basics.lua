@@ -3,7 +3,7 @@ print(1+2, 3-5, 4*2.5, 7/2, 7//2, 7%3, -7//2, -7%3, 7%-3, 2^10, -(3), 7.5//2, -7
 --- integer float
 print(1, 1.0, -0.0, 100//1.0, 3/1, 2^63, -2^63, 9223372036854775807, -9223372036854775808, 0x7fffffffffffffff+1)
 --- float format
-print(0.1, 1/3, 1e100, 1e14, 1e13, 1e-5, 123456.789, 1/0, -1/0, 0/0, -(0/0), math)
+print(0.1, 1/3, 1e100, 1e14, 1e13, 1e-5, 123456.789, 1/0, -1/0, 0/0, -(0/0), unset)
 --- numerals
 print(0xff, 0XA.8p1, 3e2, .5, 3., 0x10000000000000000, 18446744073709551615, 9223372036854775808)
 --- bitwise
@@ -193,7 +193,7 @@ print(2*3+4, 10/4, 1//0.0, -(-3), ~0, 2^31, "x" .. 1+1)
 --- integer division by constant zero
 print(pcall(function() return 1//0 end))
 print(pcall(function() return 1%0 end))
-print(1/0, 1.0//0, 1 % 0.0, math)
+print(1/0, 1.0//0, 1 % 0.0, unset)
 --- upvalue of upvalue
 local a = 1
 local function f() local function g() local function h() a = a + 1; return a end return h end return g end

@@ -69,7 +69,7 @@ for i = 1, 30, 3 do t[i] = nil end
 for i = 100, 110 do t[i] = i end
 local s = "" for k, v in pairs(t) do s = s .. k .. " " end print(s, #t)
 --- float keys
-local t = {} t[1.0] = "a" t[2^53] = "b" print(t[1], next(t), t[2^53], math)
+local t = {} t[1.0] = "a" t[2^53] = "b" print(t[1], next(t), t[2^53], unset)
 --- load
 print(load("return 1 + 1")())
 print(load("syntax error here"))
@@ -122,7 +122,7 @@ for k in pairs(t) do print(k) end
 --- integer overflow wraps
 print(9223372036854775807 + 1, -9223372036854775808 - 1, 9223372036854775807 * 2, -(-9223372036854775808), -9223372036854775808 // -1, -9223372036854775808 % -1)
 --- float int compare
-print(2^53 == 9007199254740993, 9007199254740993 == 2^53, 9007199254740993 > 2^53, 1 == 1.0000000001, 3 < 3.5, 4 > 3.5, math)
+print(2^53 == 9007199254740993, 9007199254740993 == 2^53, 9007199254740993 > 2^53, 1 == 1.0000000001, 3 < 3.5, 4 > 3.5, unset)
 --- mod and idiv signs
 for _, a in ipairs{7, -7, 7.0, -7.0} do
   for _, b in ipairs{3, -3, 3.0, -3.0} do

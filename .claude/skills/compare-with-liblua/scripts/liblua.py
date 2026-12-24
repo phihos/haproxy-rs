@@ -14,7 +14,10 @@ import os
 import subprocess
 import sys
 
-LIBS = [("_G", "luaopen_base"), ("coroutine", "luaopen_coroutine")]
+# The order of luaL_openlibs().
+LIBS = [("_G", "luaopen_base"), ("package", "luaopen_package"), ("coroutine", "luaopen_coroutine"),
+        ("table", "luaopen_table"), ("io", "luaopen_io"), ("os", "luaopen_os"), ("string", "luaopen_string"),
+        ("math", "luaopen_math"), ("utf8", "luaopen_utf8"), ("debug", "luaopen_debug")]
 LIMIT = 60
 
 
@@ -104,7 +107,7 @@ def cases(path):
 
 def output(source, limit=0):
     done = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "one", str(limit)], input=source,
-                          capture_output=True, timeout=LIMIT)
+                          capture_output=True, timeout=LIMIT, env={**os.environ, "TZ": "UTC"})
     out = done.stdout
     if done.returncode != 0:
         out += b"exit %d\n" % done.returncode

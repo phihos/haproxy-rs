@@ -3,6 +3,8 @@
 //!
 //! Argument indices count from 1, as messages show them.
 
+use std::sync::Arc;
+
 use crate::error::LuaError;
 use crate::heap::Function;
 use crate::number::{float_to_string, str_to_number};
@@ -198,6 +200,52 @@ impl Lua {
         }
     }
 
+    /// Like [`Lua::check_string`], sharing the bytes instead of copying them.
+    pub(crate) fn check_bytes(&mut self, index: usize) -> Result<Arc<[u8]>, LuaError> {
+        match self.arg(index) {
+            Value::Str(s) => Ok(self.heap.shared_str(s)),
+            v @ (Value::Int(_) | Value::Float(_)) => {
+                let text = self.number_text(v);
+                let string = self.intern_collecting(text.as_bytes())?;
+                self.set_arg(index, string);
+                Ok(Arc::from(text.as_bytes()))
+            }
+            _ => Err(self.arg_type_error(index, "string")),
+        }
+    }
+
+    pub(crate) fn opt_bytes(
+        &mut self,
+        index: usize,
+        default: &[u8],
+    ) -> Result<Arc<[u8]>, LuaError> {
+        if self.arg(index).is_nil() {
+            Ok(Arc::from(default))
+        } else {
+            self.check_bytes(index)
+        }
+    }
+
+    /// Counts work a library function did against the instruction count, so that the hook, and with it the time
+    /// limits, comes sooner after heavy calls. It never interrupts the function, just as C's count hook cannot.
+    pub(crate) fn work(&mut self, units: u64) {
+        self.countdown = self.countdown.saturating_sub(units);
+    }
+
+    pub(crate) fn work_bytes(&mut self, bytes: usize) {
+        self.work(bytes as u64 / 128);
+    }
+
+    /// Slots of the running thread in use, as `lua_checkstack` counts them.
+    pub(crate) fn stack_used(&self) -> usize {
+        self.thread.top
+    }
+
+    /// Makes room for `n` more values on the stack.
+    pub(crate) fn reserve_values(&mut self, n: usize) -> Result<(), LuaError> {
+        self.reserve_stack(self.thread.top + n)
+    }
+
     pub(crate) fn number_text(&self, v: Value) -> String {
         match v {
             Value::Int(i) => i.to_string(),
@@ -213,28 +261,166 @@ impl Lua {
 
     /// The text `tostring` gives a value without a `__tostring` metamethod.
     pub(crate) fn plain_text(&self, v: Value) -> Vec<u8> {
-        let address = match v {
+        match v {
             Value::Nil => return b"nil".to_vec(),
             Value::Bool(b) => return b.to_string().into_bytes(),
             Value::Int(_) | Value::Float(_) => return self.number_text(v).into_bytes(),
             Value::Str(s) => return self.heap.str(s).to_vec(),
-            Value::Table(t) => u64::from(t.0),
-            Value::Function(f) => (1 << 28) + u64::from(f.0),
-            Value::UserData(u) => (2 << 28) + u64::from(u.0),
-            Value::Thread(t) => (3 << 28) + u64::from(t.0),
-            Value::LightUserData(p) => p as u64,
-        };
+            _ => {}
+        }
         let kind = match self.metamethod(v, Event::Name) {
             Value::Str(s) => self.heap.str(s).to_vec(),
             _ => v.type_name().as_bytes().to_vec(),
         };
-        // Look like the addresses `%p` prints, and keep different objects apart.
-        let address = match v {
-            Value::LightUserData(0) => "(null)".to_string(),
-            Value::LightUserData(p) => format!("{p:#x}"),
-            _ => format!("{:#014x}", 0x5600_0000_0000 + address * 64),
+        [&kind[..], b": ", &self.address_text(v)].concat()
+    }
+
+    /// Something that looks like the address `%p` prints for an object, and keeps different objects apart.
+    pub(crate) fn address_text(&self, v: Value) -> Vec<u8> {
+        let index = match v {
+            Value::LightUserData(0) => return b"(null)".to_vec(),
+            Value::LightUserData(p) => return format!("{p:#x}").into_bytes(),
+            Value::Str(s) => u64::from(s.0),
+            Value::Table(t) => (1 << 28) + u64::from(t.0),
+            Value::Function(f) => (2 << 28) + u64::from(f.0),
+            Value::UserData(u) => (3 << 28) + u64::from(u.0),
+            Value::Thread(t) => (4 << 28) + u64::from(t.0),
+            _ => 0,
         };
-        [&kind[..], b": ", address.as_bytes()].concat()
+        format!("{:#014x}", 0x5600_0000_0000 + index * 64).into_bytes()
+    }
+
+    // ---- operations for library tasks ----
+
+    /// Pushes `object[key]` and returns true, or pushes a metamethod and its two arguments, whose call will leave
+    /// the value there, and returns false.
+    pub(crate) fn fetch(&mut self, mut object: Value, key: Value) -> Result<bool, LuaError> {
+        for _ in 0..2000 {
+            let handler = if let Value::Table(t) = object {
+                let value = self.raw_get(t, key);
+                let handler = if value.is_nil() {
+                    self.metamethod(object, Event::Index)
+                } else {
+                    Value::Nil
+                };
+                if handler.is_nil() {
+                    self.push(value)?;
+                    return Ok(true);
+                }
+                handler
+            } else {
+                let handler = self.metamethod(object, Event::Index);
+                if handler.is_nil() {
+                    let source = crate::vm::ops::Source::None;
+                    return Err(self.type_error(object, source, "index"));
+                }
+                handler
+            };
+            if handler.is_function() {
+                self.push(handler)?;
+                self.push(object)?;
+                self.push(key)?;
+                return Ok(false);
+            }
+            object = handler;
+        }
+        Err(self.error("'__index' chain too long; possible loop"))
+    }
+
+    /// `object[key] = value`; true when done, false when a metamethod and its three arguments have been pushed.
+    pub(crate) fn store(
+        &mut self,
+        mut object: Value,
+        key: Value,
+        value: Value,
+    ) -> Result<bool, LuaError> {
+        for _ in 0..2000 {
+            let handler = if let Value::Table(t) = object {
+                let handler = if self.heap.metatable_of(object).is_some()
+                    && self.heap.raw_get(t, key).is_nil()
+                {
+                    self.metamethod(object, Event::NewIndex)
+                } else {
+                    Value::Nil
+                };
+                if handler.is_nil() {
+                    self.raw_set(t, key, value)?;
+                    return Ok(true);
+                }
+                handler
+            } else {
+                let handler = self.metamethod(object, Event::NewIndex);
+                if handler.is_nil() {
+                    let source = crate::vm::ops::Source::None;
+                    return Err(self.type_error(object, source, "index"));
+                }
+                handler
+            };
+            if handler.is_function() {
+                self.push(handler)?;
+                self.push(object)?;
+                self.push(key)?;
+                self.push(value)?;
+                return Ok(false);
+            }
+            object = handler;
+        }
+        Err(self.error("'__newindex' chain too long; possible loop"))
+    }
+
+    /// The string `tostring` gives a value, or `None` after pushing `__tostring` and its argument.
+    pub(crate) fn string_without_call(&mut self, value: Value) -> Result<Option<Value>, LuaError> {
+        let handler = self.metamethod(value, Event::ToString);
+        if handler.is_nil() {
+            return match value {
+                Value::Str(_) => Ok(Some(value)),
+                _ => {
+                    let text = self.plain_text(value);
+                    Ok(Some(self.intern_collecting(&text)?))
+                }
+            };
+        }
+        self.push(handler)?;
+        self.push(value)?;
+        Ok(None)
+    }
+
+    pub(crate) fn tostring_result(&mut self, result: Value) -> Result<Value, LuaError> {
+        match result {
+            Value::Str(_) => Ok(result),
+            Value::Int(_) | Value::Float(_) => {
+                let text = self.number_text(result);
+                self.intern_collecting(text.as_bytes())
+            }
+            _ => Err(self.error_from_host("'__tostring' must return a string")),
+        }
+    }
+
+    /// `#object`, or `None` after pushing `__len` and its two arguments.
+    pub(crate) fn length_without_call(&mut self, object: Value) -> Result<Option<i64>, LuaError> {
+        let handler = self.metamethod(object, Event::Len);
+        if handler.is_nil() {
+            return match object {
+                Value::Table(t) => Ok(Some(self.raw_len(t))),
+                Value::Str(s) => Ok(Some(self.heap.str(s).len() as i64)),
+                _ => {
+                    let source = crate::vm::ops::Source::None;
+                    Err(self.type_error(object, source, "get length of"))
+                }
+            };
+        }
+        self.push(handler)?;
+        self.push(object)?;
+        self.push(object)?;
+        Ok(None)
+    }
+
+    pub(crate) fn length_result(&mut self, result: Value) -> Result<i64, LuaError> {
+        match self.to_number(result) {
+            Some(Value::Int(i)) => Ok(i),
+            Some(Value::Float(f)) if crate::number::float_to_int(f).is_some() => Ok(f as i64),
+            _ => Err(self.error_from_host("object length is not an integer")),
+        }
     }
 
     /// Converts `value` to a string as `tostring` does, calling `__tostring` if there is one, and continues with it.

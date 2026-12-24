@@ -184,6 +184,14 @@ impl Heap {
         self.strings.get(s.index()).map_or(&[], |b| b)
     }
 
+    /// The bytes of a string, kept alive independently of the heap.
+    pub fn shared_str(&self, s: StrRef) -> Arc<[u8]> {
+        self.strings
+            .get(s.index())
+            .cloned()
+            .unwrap_or_else(|| Arc::from(&b""[..]))
+    }
+
     pub fn table(&self, t: TableRef) -> Option<&Table> {
         self.tables.get(t.index())
     }

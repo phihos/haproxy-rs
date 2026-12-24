@@ -1,6 +1,9 @@
 //! Runs one script as `.claude/skills/compare-with-liblua/scripts/liblua.py run` runs it with liblua:
 //! `lua-run FILE [LIMIT]`, the limit in bytes being `tune.lua.maxmem`.
 
+#[path = "../tests/common/host.rs"]
+mod host;
+
 use std::io::Write as _;
 
 use hap_lua::{ErrorKind, Hook, Lua, LuaError, Resume, Value};
@@ -34,6 +37,12 @@ fn main() {
     };
     let mut lua = Lua::new();
     lua.set_print(say);
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    lua.set_system(host::Host { out });
+    if let Err(e) = lua.open_all() {
+        say(&message(&lua, e));
+        return;
+    }
     let limit = std::env::args().nth(2).and_then(|l| l.parse().ok());
     lua.set_memory_limit(limit.unwrap_or(256 << 20));
     // Stop scripts that loop.

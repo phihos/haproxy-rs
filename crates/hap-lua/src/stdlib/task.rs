@@ -1,0 +1,149 @@
+//! Library functions that may have to run Lua code (metamethods, comparators, replacement functions).
+//!
+//! In C they call back into Lua from the middle of a loop. Here the loop is a [`Task`]: a state machine that asks for
+//! one operation at a time. The driver performs it, directly when no Lua code is involved, and otherwise returns an
+//! [`Action::Call`] and goes on when the call is done. So there is no recursion however long the loop is.
+//!
+//! Values a task keeps between steps must be on the stack of the function, where the collector sees them.
+
+use crate::error::LuaError;
+use crate::value::Value;
+use crate::vm::{Action, CallStatus, Lua, ProtectedBy};
+
+type Outcome = Result<Action, LuaError>;
+
+/// What a task needs next.
+#[derive(Clone, Copy)]
+pub(crate) enum Request {
+    /// `object[key]` with metamethods.
+    Get(Value, Value),
+    /// `object[key] = value` with metamethods.
+    Set(Value, Value, Value),
+    /// `a < b` with metamethods.
+    Less(Value, Value),
+    /// Call the function below the `args` values on top of the stack, for one result.
+    Call { args: usize },
+    /// The same, leaving `results` values on the stack.
+    CallFor { args: usize, results: usize },
+    /// The string `tostring` gives a value, `__tostring` included.
+    ToString(Value),
+    /// `a == b` with the `__eq` metamethod.
+    Equal(Value, Value),
+    /// Return the top `n` values.
+    Done(usize),
+}
+
+pub(crate) trait Task: Send + Sized + 'static {
+    /// `answer` is the result of the previous request (nil at first and after `Set`). It is not rooted: a task that
+    /// keeps it must store it on the stack before it allocates.
+    fn step(&mut self, lua: &mut Lua, answer: Value) -> Result<Request, LuaError>;
+}
+
+/// What is left to do with a result that a metamethod produced.
+#[derive(Clone, Copy)]
+enum Finish {
+    Value,
+    Truth,
+    Nothing,
+    Text,
+}
+
+pub(crate) fn run(lua: &mut Lua, task: impl Task) -> Outcome {
+    drive(lua, task, Value::Nil)
+}
+
+fn drive<T: Task>(lua: &mut Lua, mut task: T, mut answer: Value) -> Outcome {
+    loop {
+        lua.work(1);
+        let request = task.step(lua, answer)?;
+        // The values of a request are on no stack until the operation has pushed them.
+        match request {
+            Request::Get(a, b) | Request::Less(a, b) | Request::Equal(a, b) => {
+                lua.pinned.extend_from_slice(&[a, b])
+            }
+            Request::Set(a, b, c) => lua.pinned.extend_from_slice(&[a, b, c]),
+            Request::ToString(a) => lua.pinned.push(a),
+            _ => {}
+        }
+        let (args, results, finish) = match request {
+            Request::Done(n) => return Ok(Action::Return(n)),
+            Request::Get(object, key) => {
+                if lua.fetch(object, key)? {
+                    answer = lua.pop();
+                    continue;
+                }
+                (2, 1, Finish::Value)
+            }
+            Request::Set(object, key, value) => {
+                if lua.store(object, key, value)? {
+                    answer = Value::Nil;
+                    continue;
+                }
+                (3, 0, Finish::Nothing)
+            }
+            Request::Less(a, b) => {
+                if let Some(result) = lua.compare_less(a, b)? {
+                    answer = Value::Bool(result);
+                    continue;
+                }
+                (2, 1, Finish::Truth)
+            }
+            Request::Call { args } => (args, 1, Finish::Value),
+            Request::CallFor { args, results } => (args, results, Finish::Nothing),
+            Request::ToString(value) => {
+                if let Some(text) = lua.string_without_call(value)? {
+                    answer = text;
+                    continue;
+                }
+                (1, 1, Finish::Text)
+            }
+            Request::Equal(a, b) => match lua.compare_equal(a, b)? {
+                Some(result) => {
+                    answer = Value::Bool(result);
+                    continue;
+                }
+                None => (2, 1, Finish::Truth),
+            },
+        };
+        return Ok(Action::Call {
+            args,
+            results: Some(results),
+            protect: ProtectedBy::Nothing,
+            yieldable: false,
+            then: Box::new(move |lua, _: CallStatus| {
+                let answer = match finish {
+                    Finish::Nothing => Value::Nil,
+                    Finish::Value => lua.pop(),
+                    Finish::Truth => Value::Bool(lua.pop().truthy()),
+                    Finish::Text => {
+                        let result = lua.pop();
+                        lua.tostring_result(result)?
+                    }
+                };
+                drive(lua, task, answer)
+            }),
+        });
+    }
+}
+
+/// `luaL_len`: goes on with the length of `object`, after calling `__len` if there is one.
+pub(crate) fn with_length(
+    lua: &mut Lua,
+    object: Value,
+    then: impl FnOnce(&mut Lua, i64) -> Outcome + Send + 'static,
+) -> Outcome {
+    if let Some(length) = lua.length_without_call(object)? {
+        return then(lua, length);
+    }
+    Ok(Action::Call {
+        args: 2,
+        results: Some(1),
+        protect: ProtectedBy::Nothing,
+        yieldable: false,
+        then: Box::new(move |lua, _: CallStatus| {
+            let result = lua.pop();
+            let length = lua.length_result(result)?;
+            then(lua, length)
+        }),
+    })
+}

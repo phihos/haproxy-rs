@@ -1,0 +1,166 @@
+--- basic functions
+5	3	ell	llo	hello		
+cba	abc	ABC	ababab	ab,ab,ab			x
+97	99	97	98	99
+
+	Hi	3	1.5
+--- argument errors
+false	bad argument #1 to 'string.rep' (string expected, got no value)
+false	bad argument #2 to 'string.rep' (number expected, got no value)
+false	bad argument #2 to 'string.rep' (number has no integer representation)
+false	bad argument #2 to 'string.rep' (number expected, got string)
+false	bad argument #1 to 'string.char' (value out of range)
+false	bad argument #1 to 'string.char' (value out of range)
+false	bad argument #2 to 'string.sub' (number expected, got no value)
+false	bad argument #1 to 'string.len' (string expected, got no value)
+false	bad argument #1 to 'string.len' (string expected, got table)
+false	resulting string too large
+false	resulting string too large
+true	
+false	bad argument #2 to 'string.rep' (number expected, got no value)
+false	case:3: bad argument #1 to 'rep' (number expected, got no value)
+false	case:3: bad argument #1 to 'rep' (number expected, got string)
+false	case:3: calling 'rep' on bad self (string expected, got table)
+true	1
+false	case:4: unable to dump given function
+--- metamethods
+11	6.0	3	1	-2	4.0	0.5	16	4
+false	case:2: attempt to add a 'string' with a 'number'
+false	case:3: attempt to add a 'number' with a 'string'
+false	case:4: attempt to mul a 'string' with a 'table'
+false	attempt to divide by zero
+false	attempt to perform 'n%0'
+false	case:7: attempt to unm a 'string' with a 'string'
+false	case:8: attempt to concatenate a table value
+false	case:9: attempt to perform bitwise operation on a string value (constant '1')
+false	case:10: attempt to compare string with number
+custom	custom	custom
+true	nil
+true	nil
+false	case:13: attempt to index a string value (local 's')
+nil
+--- find
+5	7
+8	8
+3	4
+1	0
+nil
+6	5
+1	2	h	e
+2	2
+nil
+2	3
+4	5
+2	2
+nil
+1	1
+3	3
+1	3
+1	3
+--- match and classes
+%a+	Hello
+%c		
+%d+	42
+%g+	Hello,
+%l+	ello
+%p+	,
+%s+	 
+%u+	H
+%w+	Hello
+%x+	e
+%A+	, 
+%D+	Hello, World_
+%S+	Hello,
+%W+	, 
+[^%a%d]+	, 
+[%]]	]
+[]]	]
+[^]]+	Hello, World_42! ()<a<b>c> aabbab 1221 
+[a-]+	a
+[-a]+	a
+[%-]	-
+[z-a]	nil
+.-b	Hello, World_42! ()<a<b
+a-b	b
+a?b	b
+(a)(b)(c)	a	b	c
+((%w+)@(%w+))	user@host	user	host
+()a()	21	22
+%b()	()
+%b<>	<a<b>c>
+%f[%w]%w+	Hello
+%f[%z]	
+(.)%1	l
+(%d)(%d)%2%1	1	2
+x*	
+%.	nil
+[%w_]+	Hello
+--- pattern errors
+%	false	malformed pattern (ends with '%')
+[	false	malformed pattern (missing ']')
+[a	false	malformed pattern (missing ']')
+[^	false	malformed pattern (missing ']')
+(	false	unfinished capture
+)	true	nil
+(()	false	unfinished capture
+%b	false	malformed pattern (missing arguments to '%b')
+%ba	false	malformed pattern (missing arguments to '%b')
+%f	false	missing '[' after '%f' in pattern
+%fa	false	missing '[' after '%f' in pattern
+%1	false	invalid capture index %1
+%0	false	invalid capture index %0
+(%1)	false	invalid capture index %1
+a%	false	malformed pattern (ends with '%')
+[%	false	malformed pattern (missing ']')
+((((((((((((((((((((((((((((((((( 	false	too many captures
+false	unfinished capture
+false	too many captures
+true	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1
+true	1	200
+false	pattern too complex
+false	pattern too complex
+--- gmatch
+a:1;b:2;
+[one][two][three]
+<><><><>
+<><><><>
+b
+b
+
+^a^a
+a	b	nil
+3-4 4-5 
+--- gsub
+hell0 w0rld	2
+-h-e-l-l-o-	6
+<hello> <world>	2
+world hello	1
+a%c	1
+1b3	3
+AbC	3
+aabbc	2
+abc	0
+abc	0
+xbc	1
+1a2b3c4	4
+abc	0
+-a-c-	3
+153	1
+a1.5c	1
+false	invalid capture index %2
+false	invalid use of '%' in replacement string
+false	invalid use of '%' in replacement string
+true	abc	1
+false	bad argument #3 to 'string.gsub' (string/function/table expected, got boolean)
+false	bad argument #3 to 'string.gsub' (string/function/table expected, got no value)
+false	bad argument #3 to 'string.gsub' (string/function/table expected, got nil)
+false	invalid replacement value (a boolean)
+false	invalid replacement value (a table)
+false	bad argument #4 to 'string.gsub' (number expected, got string)
+false	case:4: in a
+aabbcc	3
+false	attempt to yield across a C-call boundary
+nn
+--- gsub with garbage
+3200	true	a.b.c.d.e.
+123456789012345678901234567890	5000

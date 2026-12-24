@@ -1,6 +1,9 @@
 //! Scripts whose output was recorded with liblua 5.4 (`.claude/skills/compare-with-liblua`), run here and compared.
 #![allow(clippy::unwrap_used)]
 
+#[path = "common/host.rs"]
+mod host;
+
 use std::sync::{Arc, Mutex};
 
 use hap_lua::{ErrorKind, Lua, LuaError, Resume, Value};
@@ -20,6 +23,8 @@ fn run(source: &[u8]) -> Vec<u8> {
     let mut lua = Lua::new();
     let sink = out.clone();
     lua.set_print(move |s| sink.lock().unwrap().extend_from_slice(s));
+    lua.set_system(host::Host { out: out.clone() });
+    lua.open_all().unwrap();
     let end = match lua.load(source, b"=case") {
         Err(e) => Some([b"syntax: ".to_vec(), message(&lua, e)].concat()),
         Ok(function) => {

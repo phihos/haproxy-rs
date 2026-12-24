@@ -334,6 +334,7 @@ impl Lua {
         let mut roots = vec![
             Value::Table(self.globals),
             Value::Table(self.loaded),
+            Value::Table(self.registry),
             self.memory_message,
         ];
         roots.extend(self.refs.iter().copied());

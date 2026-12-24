@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::compiler;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
+use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
 pub use call::{Action, CallStatus, Continuation, ProtectedBy};
@@ -85,6 +86,9 @@ pub struct Lua {
     pub(crate) globals: TableRef,
     /// The loaded libraries by name, as `package.loaded`.
     pub(crate) loaded: TableRef,
+    /// What C keeps in the registry: `_LOADED`, `_PRELOAD`, the metatables and default files of `io`.
+    pub(crate) registry: TableRef,
+    system: Box<dyn System>,
     pub(crate) refs: Vec<Value>,
     /// Values the collector keeps although no Lua value reaches them yet: what the host has just made, and what an
     /// operation holds while it allocates. Emptied when instructions run again.
@@ -124,10 +128,11 @@ impl Lua {
             ..Heap::default()
         };
         // Without a limit set, the first allocations cannot fail.
-        heap.total = THREAD_BYTES + 2 * Table::size_for(0, 0);
+        heap.total = THREAD_BYTES + 3 * Table::size_for(0, 0);
         let main = ThreadRef(heap.threads.insert(Thread::default()));
         let globals = TableRef(heap.tables.insert(Table::default()));
         let loaded = TableRef(heap.tables.insert(Table::default()));
+        let registry = TableRef(heap.tables.insert(Table::default()));
         let event_names = EVENT_NAMES
             .iter()
             .map(|n| Value::Str(heap.intern(n.as_bytes()).unwrap_or(crate::value::StrRef(0))))
@@ -136,7 +141,7 @@ impl Lua {
             heap.intern(b"not enough memory")
                 .unwrap_or(crate::value::StrRef(0)),
         );
-        Lua {
+        let mut lua = Lua {
             heap,
             thread: Thread {
                 main: true,
@@ -147,6 +152,8 @@ impl Lua {
             main,
             globals,
             loaded,
+            registry,
+            system: Box::new(NoSystem),
             refs: Vec::new(),
             pinned: Vec::new(),
             free_refs: Vec::new(),
@@ -158,7 +165,40 @@ impl Lua {
             print: Box::new(|_| {}),
             gc_stopped: false,
             finalizing: 0,
-        }
+        };
+        // A state without a memory limit cannot fail here.
+        let _ = lua.fill_registry();
+        lua
+    }
+
+    fn fill_registry(&mut self) -> Result<(), LuaError> {
+        let (registry, loaded) = (self.registry, self.loaded);
+        self.raw_set(registry, Value::Int(1), Value::Thread(self.main))?;
+        self.raw_set(registry, Value::Int(2), Value::Table(self.globals))?;
+        self.set_field(registry, "_LOADED", Value::Table(loaded))?;
+        let preload = self.create_table(0, 0)?;
+        self.set_field(registry, "_PRELOAD", Value::Table(preload))?;
+        self.pinned.clear();
+        Ok(())
+    }
+
+    /// What `os`, `io`, `package`, `dofile` and `loadfile` use; set before the libraries are opened.
+    pub fn set_system(&mut self, system: impl System + 'static) {
+        self.system = Box::new(system);
+    }
+
+    pub(crate) fn system(&mut self) -> &mut dyn System {
+        &mut *self.system
+    }
+
+    /// A pivot for a lopsided sort (`l_randomizePivot`).
+    pub(crate) fn random_pivot(&mut self) -> u32 {
+        let clock = (self.system.clock() * 1e6) as u64;
+        (clock.wrapping_add(self.system.time() as u64)) as u32
+    }
+
+    pub(crate) fn entropy(&mut self) -> u64 {
+        self.system.entropy()
     }
 
     /// Where `print` writes; each call gets one line with its newline.
@@ -382,6 +422,34 @@ impl Lua {
             })
             .map_err(|OutOfMemory| self.memory_error())?;
         Ok(self.pin(Value::UserData(userdata)))
+    }
+
+    /// What a userdata counts for in the memory limit.
+    pub(crate) fn userdata_size(&self, value: Value) -> Option<usize> {
+        match value {
+            Value::UserData(u) => self.heap.userdata.get(u.index()).map(|u| u.size),
+            _ => None,
+        }
+    }
+
+    /// Changes what a userdata counts for, for data that grows.
+    pub(crate) fn resize_userdata(&mut self, value: Value, size: usize) -> Result<(), LuaError> {
+        let Value::UserData(u) = value else {
+            return Ok(());
+        };
+        let have = self.userdata_size(value).unwrap_or(0);
+        if size > have {
+            self.make_room(size - have, &[value])?;
+            self.heap
+                .charge(size - have)
+                .map_err(|OutOfMemory| self.memory_error())?;
+        } else {
+            self.heap.total = self.heap.total.saturating_sub(have - size);
+        }
+        if let Some(u) = self.heap.userdata.get_mut(u.index()) {
+            u.size = size;
+        }
+        Ok(())
     }
 
     pub fn userdata<T: std::any::Any>(&self, value: Value) -> Option<&T> {
