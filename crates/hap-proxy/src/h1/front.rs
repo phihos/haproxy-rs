@@ -1,6 +1,7 @@
 //! The client side of HTTP/1: a connection, and for each request a parser and
 //! the connection mode.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use hap_http::h1::{MsgFlags, Parser};
@@ -9,6 +10,7 @@ use hap_net::Transport;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
 use super::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
+use crate::runtime::Shared;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
 /// The client connection, as sessions and streams use it.
@@ -22,7 +24,8 @@ pub struct Front {
     output: Writer,
     /// What parsing may add to a message.
     limit: usize,
-    stopping: bool,
+    /// The frontend, whose stopping ends the connection.
+    closing: Option<(Arc<Shared>, usize)>,
 }
 
 impl Front {
@@ -39,7 +42,7 @@ impl Front {
             exchange: Exchange::default(),
             output: Writer::new(true),
             limit,
-            stopping: false,
+            closing: None,
         }
     }
 
@@ -55,9 +58,10 @@ impl Front {
         self.reader.into_inner().unsplit(self.writer)
     }
 
-    /// The soft stop has begun: connections are not kept.
-    pub fn set_stopping(&mut self, stopping: bool) {
-        self.stopping = stopping;
+    /// Keeps the connection no longer than the frontend at `proxy` runs, as
+    /// seen when a response head goes out.
+    pub fn close_with(&mut self, shared: Arc<Shared>, proxy: usize) {
+        self.closing = Some((shared, proxy));
     }
 }
 
@@ -75,7 +79,7 @@ impl Client for Front {
             io: &mut self.writer,
             exchange: &mut self.exchange,
             writer: &mut self.output,
-            stopping: self.stopping,
+            closing: self.closing.as_ref(),
             buffer: Vec::new(),
         };
         (request, response)
@@ -154,7 +158,7 @@ pub struct H1Response<'a> {
     io: &'a mut WriteHalf<Transport>,
     exchange: &'a mut Exchange,
     writer: &'a mut Writer,
-    stopping: bool,
+    closing: Option<&'a (Arc<Shared>, usize)>,
     buffer: Vec<u8>,
 }
 
@@ -166,12 +170,15 @@ impl Response for H1Response<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         self.buffer.clear();
+        let stopping = self
+            .closing
+            .is_some_and(|(shared, proxy)| shared.closing(*proxy));
         self.writer
             .write(
                 self.exchange,
                 message,
                 announced,
-                self.stopping,
+                stopping,
                 &mut self.buffer,
             )
             .map_err(|_| SendError::Unwritable)?;

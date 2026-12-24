@@ -19,6 +19,8 @@ Run it from the worktree. It takes about two minutes; `-k servers` runs one grou
   socket, half-closed after sending. A list of strings is sent in pieces. `columns=` cuts `show stat` CSV to
   what the step is about, `keep=` keeps the lines a regular expression matches (`show info`).
 - `("http", "fe", [requests])`: traffic, for counters and server states.
+- `keep("a")`: a request on a connection held over the steps: status, `connection:`, server, and whether it
+  stays open. For what a change does to connections already there.
 - `("said",)`: the warnings and alerts since the last one (state changes print there).
 
 A new command needs nothing for `help`: the reference's lists are cut to the commands ours has. Suggestions for
@@ -26,6 +28,11 @@ an unknown command are chosen among all commands, so only their frame is compare
 
 Mask only what depends on the moment (`VOLATILE_INFO`, `VOLATILE_COLUMNS`). A column that nobody feeds yet is in
 the mask with a comment; take it out when you feed it.
+
+## Under traffic
+
+`python3 -B .claude/skills/compare-cli/scripts/load.py target/debug/haproxy` changes states under 24 clients,
+then leaves clients that do not read. Its header says what to expect.
 
 ## What the reference does that is easy to get wrong
 
@@ -36,6 +43,8 @@ the mask with a comment; take it out when you feed it.
   Use a connection per change.
 - State changes are two flags, applied one at a time, and each says its own line: read `said` after each.
 - Predefined ACLs add to `PatternsAdded`.
+- A proxy stopped by `shutdown frontend` leaves idle connections open and closes each with its next answer;
+  a paused one keeps them.
 
 ## Adding a command
 

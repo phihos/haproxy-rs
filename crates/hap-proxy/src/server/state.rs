@@ -89,6 +89,8 @@ impl ServerState {
     }
 
     /// Changes a setting which no state follows from: address, port, maxconn.
+    /// Only the fields `change` writes are touched, here and in [`apply`], so
+    /// that the two do not undo each other.
     pub fn change(&self, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings.lock());
     }
@@ -199,7 +201,13 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
         _ => return Vec::new(),
     }
     let had = totals(proxy, state);
-    run.change(|settings| *settings = after.clone());
+    // Not the whole: another command may be changing the address.
+    run.change(|settings| {
+        settings.maint = after.maint;
+        settings.drain = after.drain;
+        settings.operational = after.operational;
+        settings.weight = after.weight;
+    });
     state.balancer.update(
         at,
         after.usable().then_some(after.weight),

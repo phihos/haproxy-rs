@@ -259,11 +259,13 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
                 break;
             }
         };
-        front.set_stopping(shared.stopping());
+        front.close_with(shared.clone(), session.frontend);
         if let Some(line) = message.request_line() {
-            front
-                .exchange
-                .client_request(line.method, front.parser.flags(), shared.stopping());
+            front.exchange.client_request(
+                line.method,
+                front.parser.flags(),
+                shared.closing(session.frontend),
+            );
         }
         let stream = Stream::new(shared.clone(), &mut session, message, first);
         match stream.run(&mut front).await {

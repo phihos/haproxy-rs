@@ -207,6 +207,13 @@ impl Shared {
         *self.state.borrow() == State::Stopping
     }
 
+    /// Whether connections of the proxy are no longer to be kept: the process
+    /// is stopping or `shutdown frontend` has stopped the proxy
+    /// (`PR_FL_STOPPED`). A paused one keeps them.
+    pub fn closing(&self, proxy: usize) -> bool {
+        self.stopping() || self.states[proxy].status() == Status::Stopped
+    }
+
     /// The room of a message: a buffer less its header.
     pub fn message_capacity(&self) -> usize {
         (self.global.tune.bufsize as usize).saturating_sub(BUFFER_HEADER_SIZE)

@@ -10,6 +10,7 @@ in a fresh process. Pids, dates, times and timings are masked, and what
 
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -61,9 +62,9 @@ def free_ports(count):
     return ports
 
 
-def serve(sock):
-    """A server which answers every request head with `ok` and keeps the
-    connection."""
+def serve(sock, name):
+    """A server which answers every request head with `ok`, its name in `srv`,
+    and keeps the connection."""
 
     def handle(c):
         data = b""
@@ -75,7 +76,7 @@ def serve(sock):
                 data += more
                 while b"\r\n\r\n" in data:
                     data = data.split(b"\r\n\r\n", 1)[1]
-                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    c.sendall(b"HTTP/1.1 200 OK\r\nsrv: %s\r\nContent-Length: 2\r\n\r\nok" % name)
         except OSError:
             pass
         c.close()
@@ -85,11 +86,11 @@ def serve(sock):
         threading.Thread(target=handle, args=(c,), daemon=True).start()
 
 
-def backend():
+def backend(name=b"s1"):
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
-    s.listen(64)
-    threading.Thread(target=serve, args=(s,), daemon=True).start()
+    s.listen(500)
+    threading.Thread(target=serve, args=(s, name), daemon=True).start()
     return s.getsockname()[1]
 
 
@@ -113,6 +114,7 @@ class Run:
                     pass
             time.sleep(0.02)
         self.seen = self.log.seek(0, 2)
+        self.kept = {}
 
     def connect(self, who):
         s = socket.socket(socket.AF_UNIX)
@@ -166,6 +168,39 @@ class Run:
         time.sleep(0.3)
         return b"\n".join(out)
 
+    def keep(self, name, port, path):
+        """A request on the connection `name`, opened when first used: the
+        status, the `connection: close` and server of the answer, and whether
+        the connection goes on."""
+        s = self.kept.get(name)
+        data = b""
+        try:
+            if s is None:
+                s = self.kept[name] = socket.create_connection(("127.0.0.1", self.ports[port]), 5)
+            s.sendall(b"GET %s HTTP/1.1\r\nhost: a\r\n\r\n" % path.encode())
+            while b"\r\n\r\n" not in data:
+                more = s.recv(65536)
+                if not more:
+                    break
+                data += more
+        except OSError as e:
+            data += type(e).__name__.encode()
+        out = [data.split(b"\r\n", 1)[0].decode("latin1") or "closed"]
+        out += [l for l in data.decode("latin1").lower().split("\r\n") if l.startswith(("connection:", "srv:"))]
+        if s is not None:
+            if select.select([s], [], [], 0.2)[0]:
+                try:
+                    ended = not s.recv(1, socket.MSG_PEEK)
+                except OSError:
+                    ended = True
+            else:
+                ended = False
+            out.append("closed" if ended else "open")
+            if ended:
+                s.close()
+                del self.kept[name]
+        return "\n".join(out)
+
     def said(self):
         """The warnings and alerts since the last call."""
         time.sleep(0.02)
@@ -199,8 +234,17 @@ def cli(text, who="adm", **options):
     return ("cli", who, [p.encode() if isinstance(p, str) else p for p in pieces], options)
 
 
-# name -> steps. A step is cli(...), ("http", "fe"|"li", [requests]) or
-# ("said",) for what the process has said on its standard error.
+def keep(name, port="fe", path="/"):
+    return ("keep", name, port, path)
+
+
+def choices(*names):
+    """One request on each of these connections, in turn."""
+    return [keep(name) for name in names * 2]
+
+
+# name -> steps. A step is cli(...), ("http", "fe"|"li", [requests]),
+# keep(connection), or ("said",) for what the process has said on its standard error.
 CASES = {
     "lines": [
         cli("\n"),
@@ -340,6 +384,29 @@ CASES = {
         cli("set server be/s1 addr 127.0.0.1 port +1\n"),
         cli("set server be/s1 addr 127.0.0.1 port -1\n"),
         cli("show stat\n", columns="pxname,svname,addr"),
+    ],
+    "choices": [
+        *choices("a", "b", "c"),
+        cli("set server be/s2 state ready;set server be/s1 weight 3\n"),
+        *choices("a", "d"),
+        cli("set server be/s1 state drain\n"),
+        *choices("a", "b"),
+        cli("set server be/s1 state ready;enable server be/s3\n"),
+        *choices("a", "c"),
+        cli("set server be/s1 state maint;set server be/s3 state maint\n"),
+        *choices("b", "e"),
+    ],
+    # A stopped proxy keeps no connection, a paused one does.
+    "kept": [
+        keep("a"), keep("b"), keep("c", "li"),
+        cli("disable frontend fe\n"),
+        keep("a"), keep("b"),
+        cli("enable frontend fe\n"),
+        keep("d"),
+        cli("shutdown frontend fe\n"),
+        keep("a"), keep("b"), keep("d"), keep("c", "li"),
+        cli("shutdown frontend li\n"),
+        keep("c", "li"),
     ],
     "frontends": [
         cli("disable frontend;disable frontend x;enable frontend;enable frontend fe;shutdown frontend;shutdown frontend nosuch;disable frontend be\n"),
@@ -502,6 +569,9 @@ def run_group(binary, ports, steps, bufsize=16384):
             elif step[0] == "http":
                 out = run.http(step[1], step[2]).decode("latin1")
                 label = f"http {step[1]} {step[2][0][:60]!r}"
+            elif step[0] == "keep":
+                out = run.keep(*step[1:])
+                label = " ".join(step)
             else:
                 out = mask(run.said(), run, {})
                 label = "standard error"
@@ -551,7 +621,7 @@ def main():
     if len(args) != 2:
         sys.exit(__doc__)
     reference, ours = args[0] + "/haproxy", os.path.abspath(args[1])
-    servers = {"s1": backend(), "s2": backend()}
+    servers = {"s1": backend(), "s2": backend(b"s2")}
     total = differ = 0
     for name, steps in list(CASES.items()) + [("concurrent", None)]:
         if wanted and wanted not in name:

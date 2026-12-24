@@ -287,7 +287,7 @@ async fn forward<C: Client>(
             &mut exchange,
             &mut stream.request,
             more,
-            shared.stopping(),
+            shared.closing(stream.backend),
             &mut head,
         )
         .is_err()
@@ -317,7 +317,7 @@ async fn forward<C: Client>(
     let (mut client_request, mut client_response) = client.split();
     let (request_result, response_result) = {
         let request = send_request(
-            &shared,
+            (&shared, stream.backend),
             &mut client_request,
             (&mut back.writer, &mut request_writer, back.exchange.clone()),
             head,
@@ -373,7 +373,7 @@ async fn forward<C: Client>(
                 && back.parser.is_done()
                 && back.reader.buffer.is_empty()
                 && sent_method != Method::Connect
-                && !shared.stopping();
+                && !shared.closing(stream.backend);
             if reusable {
                 let states = &shared.states[stream.backend].servers;
                 stream.session.idle_server = stream.server.map(|server| IdleServer {
@@ -508,7 +508,7 @@ async fn request_failed<C: Client>(
 
 /// Forwards the request, then watches the client until the response is over.
 async fn send_request(
-    shared: &Shared,
+    (shared, backend): (&Shared, usize),
     client: &mut impl Request,
     (server, writer, mut exchange): (&mut WriteHalf<Transport>, &mut Writer, Exchange),
     head: Vec<u8>,
@@ -532,7 +532,7 @@ async fn send_request(
                 &mut exchange,
                 &mut message,
                 more,
-                shared.stopping(),
+                shared.closing(backend),
                 &mut out,
             )
             .map_err(|_| RequestError::Invalid(500))?;
@@ -660,7 +660,7 @@ async fn receive_response<'r>(
             head_done = true;
             stream.status = status;
             stream.record.server_status = Some(status);
-            back.server_response(status, parser.flags(), shared.stopping());
+            back.server_response(status, parser.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();
             stream.count_answer(status);
             stream.enter_response_scope();

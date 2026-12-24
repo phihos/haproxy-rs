@@ -567,3 +567,37 @@ fn the_command_line_changes_where_requests_go() {
     drop(proxy);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn a_stopped_frontend_closes_the_connections_it_keeps() {
+    let (backend, _seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let port = free_port();
+    let path = std::env::temp_dir().join(format!("hap-stop-{}-{port}", std::process::id()));
+    let proxy = Proxying::start(&format!(
+        "global\n    stats socket {} level admin\ndefaults\n    mode http\n    \
+         timeout client 5s\n    timeout server 5s\n    timeout connect 5s\nlisten l\n    \
+         bind 127.0.0.1:{port}\n    server a 127.0.0.1:{backend}\n",
+        path.display()
+    ));
+    let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let mut get = || {
+        client
+            .write_all(b"GET / HTTP/1.1\r\nhost: h\r\n\r\n")
+            .expect("send");
+        let mut response = Vec::new();
+        let mut buffer = [0; 1024];
+        while !response.ends_with(b"\r\n\r\nok") {
+            let n = client.read(&mut buffer).expect("response");
+            assert_ne!(n, 0, "closed early");
+            response.extend_from_slice(&buffer[..n]);
+        }
+        String::from_utf8_lossy(&response).to_lowercase()
+    };
+    command(&path, "disable frontend l\n");
+    assert!(!get().contains("connection: close"));
+    command(&path, "enable frontend l;shutdown frontend l\n");
+    assert!(get().contains("connection: close"));
+    assert_eq!(client.read(&mut [0; 1]).expect("end"), 0);
+    drop(proxy);
+    let _ = std::fs::remove_file(path);
+}
