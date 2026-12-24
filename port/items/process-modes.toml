@@ -18,6 +18,9 @@ Gaps left by startup-and-lexer, in the binary:
   the warnings `-c` gives about cpu-map lines with unmapped or overcommitted threads.
 - Run the validation of a start with a stats socket as far as it goes; serving it is the runtime item.
 - Replace Host::socket and its inspect() in process.rs by hap_net::socket_info(). It reports an abstract socket as a UNIX one with an empty path, as C does.
+- Added by global-core-tuning, without effect so far: Global.threads (count, groups, max_per_group, hard_limit, assignments), Global.cpu, grace_ms, hard_stop_after_ms,
+  close_spread_ms. Yours: thread detection with its messages, the errors of thread_map_to_groups(), the overcommit warning, `Created N threads` with the
+  configured numbers, and the alert that tune.fd.tables per-thread-group excludes tune.idle-pool.shared full. `setcap` too.
 -W, -Ws, -S and -x belong to the master-worker item, not here.
 Proof: compare-with-reference over command lines, and strace-free checks of pid file, exit codes and signals against the reference.
 """

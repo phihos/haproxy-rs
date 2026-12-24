@@ -12,6 +12,7 @@ balance roundrobin, use_backend and default_backend, options of the first tests,
 set-header, add-header, del-header, set-var. Then check_config_validity() in C's order: ids, missing timeouts warning, unknown backends.
 hap-sample is wired in here: ParseEnv, Expr::parse, AclSet::parse, Condition::build, logformat::compile and check. The caller prints env.warnings and, when a proxy is
 complete, env.bad_regexes; it gives ParseEnv the resolver and file reader of `System`.
+`unresolvable-server-fqdn` and `on-unreliable-rules` in global belong here; h1-case-adjust needs the proxy options that use it.
 Bind lines: global/bind.rs parses those of `stats socket` with few keywords. Move it where both can use it and extend it; proxies apply `unix_bind`.
 Host::socket in crates/haproxy/src/process.rs is a stopgap for what hap-net offers after net-sockets.
 errorfile, errorloc, errorloc302, errorloc303, errorfiles and the http-errors section use hap_http::error_file, which has the loading, texts and warnings but no keywords;

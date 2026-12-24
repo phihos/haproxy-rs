@@ -1,0 +1,14 @@
+title = "Global keywords whose subsystem comes later"
+status = "ready"
+priority = 40
+depends_on = ["logging-core", "stats-page", "socket-takeover"]
+touches = ["crates/hap-config/src/global/"]
+subsystems = []
+upstream = ["src/mux_pt.c", "src/ring.c", "src/check.c", "src/filters.c: filter-api", "src/activity.c", "src/debug.c", "src/compression.c", "src/cfgparse-global.c: server-state-*, stats-file, shm-stats-file*"]
+vtc = []
+details = """
+A safety net: tune.pt.*, tune.ring.queues, tune.max-checks-per-thread, filter-api, profiling.*, debug.counters, tune.zlib.*, tune.comp.res.ring, server-state-base,
+server-state-file, stats-file and shm-stats-file*. The item of the subsystem should have added each; give the rest what C gives, state files with their
+loading and saving included. `port status` must then list no missing global keyword except those of subsystems still open.
+Proof: fuzz_config.py over them.
+"""
