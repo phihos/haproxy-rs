@@ -257,7 +257,6 @@ fn requeue(
     at: usize,
     before: &Settings,
     after: &Settings,
-    change: Change,
 ) -> u32 {
     let down = |settings: &Settings| settings.operational != Operational::Running;
     let goes = !before.maint && after.maint
@@ -284,11 +283,8 @@ fn requeue(
         }
         // `srv_shutdown_streams` has moved them already.
         if ended { 0 } else { requeued }
-    } else if !after.maint
-        && (before.operational != after.operational
-            || before.drain != after.drain
-            || matches!(change, Change::Weight(_)))
-    {
+    } else if !after.maint && before.operational != after.operational {
+        // Neither leaving drain nor a new weight serves the queue at once.
         queue::dequeue(state, &mut queues, at)
     } else {
         0
@@ -343,7 +339,7 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
     if let Change::Weight(weight) = change {
         state.balancer.reweighed(at, weight);
     }
-    let requeued = requeue(proxy, state, at, &before, &after, change);
+    let requeued = requeue(proxy, state, at, &before, &after);
     let now = totals(proxy, state);
     let mut events = Vec::new();
     let name = format!(

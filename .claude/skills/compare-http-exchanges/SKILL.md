@@ -32,6 +32,26 @@ the same places, so a case sends small pieces with pauses; for big bodies compar
 and its keywords may be given as the last lines). The reference's `show info` rates move with when it is asked, its
 `show stat` counters do not. A script that ends with `os._exit` (to leave server threads behind) must flush stdout.
 
+## Queues, retries, redispatch
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/queues.py 80 1    # limits, priorities, commands, clients leaving
+python3 -B .claude/skills/compare-http-exchanges/scripts/retries.py 100 1  # failing servers, retry-on, redispatch
+```
+
+`queues.py` goes one step at a time against servers which hold each request until it is released, so which request
+reaches which server, `qcur` after every step, counters and log lines must be identical; `-v` shows the steps, `KEEP=`
+limits the algorithms (`leastconn` and `random` have draws and are left out). Run it after any change to slots, queues or
+server states. It found that C serves no queue when a server leaves drain or gets a new weight.
+
+- Left to expect: when several queued streams are woken at once (a server going into maintenance), ours logs them before
+  the sessions before have gone, so `%ac`/`%fc` of their lines are higher.
+- `retries.py`: the reference dies of `SIGFPE` (`broken ... -8`) where `option redispatch -N` and `retries` add up to a
+  modulo by zero. `interim` servers differ in `%ST` (0 and -1) under `retry-on empty-response`; leave them out with
+  `KINDS=dead,ok,s503,s404,close,cut,partial,junk,silent`.
+- Counters which are easy to get wrong: a server which closes before its response is whole counts `eresp` twice; a
+  layer 7 retry on the same server counts `wretr` twice.
+
 ## Server connections
 
 ```sh
