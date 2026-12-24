@@ -14,8 +14,9 @@ pub(crate) use request::Request;
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 
+use hap_config::proxy::connections::HashAffinity;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Balance, Proxy};
 use hap_sample::SmpType;
@@ -29,6 +30,7 @@ use key::{Hasher, UriOptions};
 use map::Map;
 
 use crate::runtime::random;
+use crate::server::queue::Load;
 
 /// Whether the algorithm chooses by something in the request, so that the same
 /// request reaches the same server (`BE_LB_KIND_HI`).
@@ -193,9 +195,10 @@ impl Members {
 #[derive(Debug)]
 pub struct Balancer {
     members: RwLock<Members>,
-    /// Streams each server has now, and all of them together.
-    served: Vec<AtomicU32>,
-    total_served: AtomicU32,
+    /// Who has a slot of each server and who waits for one.
+    load: Load,
+    /// `hash-preserve-affinity`
+    affinity: HashAffinity,
     algorithm: Algorithm,
     hasher: Hasher,
     /// `hash-balance-factor`, 0 for none.
@@ -368,8 +371,8 @@ impl Balancer {
 
         Balancer {
             members: RwLock::new(members),
-            served: proxy.servers.iter().map(|_| AtomicU32::new(0)).collect(),
-            total_served: AtomicU32::new(0),
+            load: Load::new(&proxy.servers, proxy.connections.full_conn),
+            affinity: proxy.connections.hash_affinity,
             algorithm,
             hasher: Hasher::new(proxy.hashing.kind),
             balance_factor: proxy.hashing.balance_factor,
@@ -428,8 +431,8 @@ impl Balancer {
                 }
             }
             Lookup::LeastConn(tree) => {
-                tree.get_mut()
-                    .set_weight(server, new, self.served(server), random());
+                let inflight = self.served(server) + self.load.queued(server);
+                tree.get_mut().set_weight(server, new, inflight, random());
             }
             Lookup::Ring(ring) => ring.set_weight(server, new),
             Lookup::Map(_) => members.rebuild_map(),
@@ -452,8 +455,20 @@ impl Balancer {
         }
     }
 
-    /// The server for the next stream of a thread of `group`.
+    /// The server for the next stream of a thread of `group`, `None` if
+    /// there is none to choose or all of them are full.
     pub fn pick(&self, group: usize, request: &mut dyn Request) -> Option<usize> {
+        self.pick_avoiding(group, request, None)
+    }
+
+    /// [`Balancer::pick`], which takes `avoid` only if no other server is at
+    /// hand.
+    pub fn pick_avoiding(
+        &self,
+        group: usize,
+        request: &mut dyn Request,
+        avoid: Option<usize>,
+    ) -> Option<usize> {
         // The hash is taken before the lock: fetching it may be long.
         let hashed = match &self.algorithm {
             Algorithm::Hash(source) => {
@@ -473,23 +488,37 @@ impl Balancer {
         if members.weight == 0 {
             return None;
         }
+        // With streams waiting for any server these know that all are full
+        // (`assign_server`).
+        let waiting = self.load.backend_queued();
+        if waiting != 0
+            && self.load.total_served() != 0
+            && waiting != self.load.streams.load(Ordering::Relaxed)
+            && matches!(
+                self.algorithm,
+                Algorithm::First | Algorithm::RoundRobin(_) | Algorithm::StaticRr
+            )
+        {
+            return None;
+        }
+        let has_room = |server| self.load.has_room(server);
         match &self.algorithm {
-            Algorithm::Random { draws } => self.draw(&members, *draws, request),
+            Algorithm::Random { draws } => self.draw(&members, *draws, request, avoid),
             Algorithm::Hash(_) => match &members.lookup {
                 Lookup::Ring(ring) => hashed
-                    .and_then(|hash| self.on_ring(&members, ring, hash, None))
+                    .and_then(|hash| self.on_ring(&members, ring, hash, avoid))
                     .or_else(|| match members.class()? {
                         Class::One(server) => Some(server),
-                        class => ring.next(matches!(class, Class::Backups)),
+                        class => ring.next(matches!(class, Class::Backups), avoid, has_room),
                     }),
                 // The table has the backup servers in it.
                 Lookup::Map(map) => hashed
                     .and_then(|hash| map.by_hash(hash))
-                    .or_else(|| map.round_robin()),
+                    .or_else(|| map.round_robin(avoid, has_room)),
                 _ => None,
             },
             _ => match (&members.lookup, members.class()?) {
-                (Lookup::Map(map), _) => map.round_robin(),
+                (Lookup::Map(map), _) => map.round_robin(avoid, has_room),
                 (&Lookup::Sticky(server), _) => server,
                 (_, Class::One(server)) => Some(server),
                 (Lookup::Trees, class) => {
@@ -497,14 +526,30 @@ impl Balancer {
                         return None;
                     };
                     let backup = matches!(class, Class::Backups);
-                    groups[group % groups.len()].lock()[usize::from(backup)].next()
+                    groups[group % groups.len()].lock()[usize::from(backup)].next(avoid, has_room)
                 }
-                (Lookup::First(sets), class) => sets[usize::from(matches!(class, Class::Backups))]
-                    .first()
-                    .map(|&(_, server)| server),
-                (Lookup::LeastConn(tree), class) => tree
-                    .lock()
-                    .next(matches!(class, Class::Backups), request.random()),
+                (Lookup::First(sets), class) => {
+                    let set = &sets[usize::from(matches!(class, Class::Backups))];
+                    let mut free = set
+                        .iter()
+                        .map(|&(_, server)| server)
+                        .filter(|&s| has_room(s));
+                    let first = free.next()?;
+                    Some(match avoid {
+                        Some(avoid) if avoid == first => free.next().unwrap_or(first),
+                        _ => first,
+                    })
+                }
+                (Lookup::LeastConn(tree), class) => {
+                    // Its queue may fill up too (`maxqueue`).
+                    let may = |server| {
+                        self.load.max_conn(server) == 0
+                            || self.load.served(server) + self.load.queued(server)
+                                < self.load.dynamic_max(server) + self.load.max_queue(server)
+                    };
+                    let backup = matches!(class, Class::Backups);
+                    tree.lock().next(backup, request.random(), avoid, may)
+                }
                 (Lookup::Ring(_), _) => None,
             },
         }
@@ -580,7 +625,11 @@ impl Balancer {
         hash: u32,
         avoid: Option<usize>,
     ) -> Option<usize> {
-        let rejected = |server| avoid == Some(server) || !self.has_room(members, server);
+        let rejected = |server| {
+            avoid == Some(server)
+                || !self.has_share(members, server)
+                || self.gives_up_affinity(server)
+        };
         match members.class()? {
             Class::Active => ring.lookup(false, members.active, hash, rejected),
             Class::One(server) => Some(server),
@@ -588,13 +637,30 @@ impl Balancer {
         }
     }
 
+    /// Whether a hashed request is to go elsewhere than to this server.
+    fn gives_up_affinity(&self, server: usize) -> bool {
+        let load = &self.load;
+        if load.max_conn(server) == 0 {
+            return false;
+        }
+        match self.affinity {
+            HashAffinity::Always => false,
+            HashAffinity::MaxConn => load.served(server) >= load.dynamic_max(server),
+            HashAffinity::MaxQueue => {
+                load.max_queue(server) != 0
+                    && load.served(server) + load.queued(server)
+                        >= load.dynamic_max(server) + load.max_queue(server)
+            }
+        }
+    }
+
     /// Whether the server has less than its share of the streams, which
     /// `hash-balance-factor` gives by weight. C: chash_server_is_eligible
-    fn has_room(&self, members: &Members, server: usize) -> bool {
+    fn has_share(&self, members: &Members, server: usize) -> bool {
         if self.balance_factor == 0 {
             return true;
         }
-        let total = self.total_served.load(Ordering::Relaxed);
+        let total = self.load.total_served();
         // C's unsigned arithmetic.
         let slots = total
             .wrapping_add(1)
@@ -614,7 +680,13 @@ impl Balancer {
 
     /// `draws` servers drawn by weight, and the least loaded of them.
     /// C: get_server_rnd
-    fn draw(&self, members: &Members, draws: u32, request: &mut dyn Request) -> Option<usize> {
+    fn draw(
+        &self,
+        members: &Members,
+        draws: u32,
+        request: &mut dyn Request,
+        avoid: Option<usize>,
+    ) -> Option<usize> {
         let Lookup::Ring(ring) = &members.lookup else {
             return None;
         };
@@ -622,7 +694,10 @@ impl Balancer {
         // Without a `balance` line `draws` is 0, which draws once.
         for _ in 0..draws.max(1) {
             let previous = chosen;
-            let mut current = self.on_ring(members, ring, request.random(), previous)?;
+            let skip = avoid.or(previous);
+            let Some(mut current) = self.on_ring(members, ring, request.random(), skip) else {
+                break;
+            };
             if let Some(previous) = previous
                 && previous != current
             {
@@ -643,12 +718,20 @@ impl Balancer {
             }
             chosen = Some(current);
         }
-        chosen
+        // One that is full sends the stream to the backend's queue.
+        chosen.filter(|&s| {
+            self.load.queued(s) == 0
+                && (self.load.max_conn(s) == 0 || self.load.served(s) < self.load.dynamic_max(s))
+        })
     }
 
-    /// How many streams `server` has now.
+    /// How many streams have a slot of `server`.
     pub fn served(&self, server: usize) -> u32 {
-        self.served[server].load(Ordering::Relaxed)
+        self.load.served(server)
+    }
+
+    pub fn load(&self) -> &Load {
+        &self.load
     }
 
     /// How many servers the backend can choose from (`be_usable_srv`).
@@ -702,41 +785,53 @@ impl Balancer {
         })
     }
 
-    /// Counts a stream on `server` until the guard goes.
-    pub fn serve(&self, server: usize) -> Served<'_> {
-        self.total_served.fetch_add(1, Ordering::Relaxed);
-        self.served[server].fetch_add(1, Ordering::Relaxed);
+    /// Gives a slot of `server` to a stream.
+    pub(crate) fn take(&self, server: usize) {
+        self.load.take(server);
         self.load_changed(server);
+    }
+
+    /// Takes the slot back.
+    pub(crate) fn give_back(&self, server: usize) {
+        self.load.give_back(server);
+        self.load_changed(server);
+    }
+
+    /// Counts a stream on `server` until the guard goes.
+    #[cfg(test)]
+    pub fn serve(&self, server: usize) -> Served<'_> {
+        self.take(server);
         Served {
             balancer: self,
             server,
         }
     }
 
-    /// `server_take_conn` and `server_drop_conn`
-    fn load_changed(&self, server: usize) {
+    /// `server_take_conn` and `server_drop_conn`: the server's load or its
+    /// queue has changed.
+    pub(crate) fn load_changed(&self, server: usize) {
         if !matches!(self.algorithm, Algorithm::LeastConn) {
             return;
         }
         if let Lookup::LeastConn(tree) = &self.members.read().lookup {
             let mut tree = tree.lock();
             // Read under the lock, so that the last to move a server sees all.
-            tree.reposition(server, self.served(server), random());
+            let inflight = self.served(server) + self.load.queued(server);
+            tree.reposition(server, inflight, random());
         }
     }
 }
 
+#[cfg(test)]
 pub struct Served<'a> {
     balancer: &'a Balancer,
     server: usize,
 }
 
+#[cfg(test)]
 impl Drop for Served<'_> {
     fn drop(&mut self) {
-        let balancer = self.balancer;
-        balancer.served[self.server].fetch_sub(1, Ordering::Relaxed);
-        balancer.total_served.fetch_sub(1, Ordering::Relaxed);
-        balancer.load_changed(self.server);
+        self.balancer.give_back(self.server);
     }
 }
 

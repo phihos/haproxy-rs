@@ -1,6 +1,5 @@
 //! What rules ask about proxies and servers (`nbsrv`, `srv_conn` and the
-//! like). Nothing queues: a start refuses the server `maxconn` which queues
-//! come from.
+//! like).
 //! C: backend.c, frontend.c: smp_fetch_*, be_usable_srv
 
 use std::sync::atomic::Ordering;
@@ -52,7 +51,15 @@ pub fn proxy_value(stream: &Stream<'_>, name: &[u8], what: ProxyValue) -> Option
         V::BackendFreeConnections => Some(free_connections(stream, at)),
         V::BackendSessionRate => count(state.back.lock().session_rate.now.read(now())),
         V::ConnectionSlots => Some(connection_slots(stream, at)),
-        V::Queued | V::QueuedPerServer => Some(0),
+        V::Queued => count(state.balancer.load().total_queued().into()),
+        V::QueuedPerServer => {
+            // Without a server, twice the queue, as if half of one ran.
+            let queued = state.balancer.load().total_queued();
+            count(match usable() {
+                0 => u64::from(queued) * 2,
+                servers => queued.div_ceil(servers).into(),
+            })
+        }
         V::FrontendConnections => count(state.connections.load(Ordering::Relaxed).into()),
         V::FrontendRequestRate => count(state.front.lock().request_rate.now.read(now())),
         V::FrontendSessionRate => count(state.front.lock().session_rate.now.read(now())),
@@ -80,11 +87,8 @@ fn free_connections(stream: &Stream<'_>, at: usize) -> i64 {
         if settings.max_conn == 0 {
             return -1;
         }
-        free += i64::from(
-            settings
-                .max_conn
-                .saturating_sub(run.current.load(Ordering::Relaxed)),
-        );
+        let max = state.balancer.load().dynamic_max(server);
+        free += i64::from(max.saturating_sub(run.current.load(Ordering::Relaxed)));
     }
     free
 }
@@ -94,7 +98,7 @@ fn connection_slots(stream: &Stream<'_>, at: usize) -> i64 {
     let proxy: &Proxy = &stream.shared.proxies[at];
     let state = &stream.shared.states[at];
     let mut slots = 0;
-    for (configured, run) in proxy.servers.iter().zip(&state.servers) {
+    for (server, (configured, run)) in proxy.servers.iter().zip(&state.servers).enumerate() {
         let settings = run.settings();
         if settings.operational == crate::server::state::Operational::Stopped {
             continue;
@@ -104,7 +108,8 @@ fn connection_slots(stream: &Stream<'_>, at: usize) -> i64 {
             return -1;
         }
         slots += i64::from(settings.max_conn) - i64::from(run.current.load(Ordering::Relaxed))
-            + i64::from(queue);
+            + i64::from(queue)
+            - i64::from(state.balancer.load().queued(server));
     }
     slots
 }
@@ -124,13 +129,14 @@ pub fn server_value(
     let run = &state.servers[number];
     let settings = run.settings();
     let current = run.current.load(Ordering::Relaxed);
+    let load = state.balancer.load();
     Some(match what {
         V::Connections => current.into(),
         V::FreeConnections if settings.max_conn == 0 => -1,
-        V::FreeConnections => settings.max_conn.saturating_sub(current).into(),
+        V::FreeConnections => load.dynamic_max(number).saturating_sub(current).into(),
         // Without health checks only maintenance takes a server down.
         V::Up => (!settings.maint).into(),
-        V::Queued => 0,
+        V::Queued => load.queued(number).into(),
         V::SessionRate => {
             let counters = run.counters.lock();
             counters.session_rate.now.read(stream.shared.clock.now()) as i64

@@ -403,8 +403,11 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
     line.fields[px::CHKDOWN] = None;
     line.set(px::SVNAME, Field::str(NAME, config.name.clone()));
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
-    line.set(px::QCUR, gauge(0));
-    line.set(px::QMAX, Field::u32(MAXIMUM, 0));
+    line.set(
+        px::QCUR,
+        gauge(shared.states[at].balancer.load().queued(server)),
+    );
+    line.set(px::QMAX, Field::u32(MAXIMUM, c.max_queued.into()));
     line.set(px::SCUR, gauge(run.current.load(Ordering::Relaxed)));
     line.set(px::SMAX, Field::u32(MAXIMUM, c.max_sessions));
     if settings.max_conn != 0 {
@@ -473,8 +476,8 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     let totals = state::totals(proxy, state);
     line.set(px::SVNAME, Field::str(NAME, "BACKEND"));
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
-    line.set(px::QCUR, gauge(0));
-    line.set(px::QMAX, Field::u32(MAXIMUM, 0));
+    line.set(px::QCUR, gauge(state.balancer.load().backend_queued()));
+    line.set(px::QMAX, Field::u32(MAXIMUM, c.max_queued.into()));
     line.set(px::SCUR, gauge(state.current.load(Ordering::Relaxed)));
     line.set(px::SMAX, Field::u32(MAXIMUM, c.max_connections));
     line.set(px::SLIM, Field::u32(LIMIT, state.full_conn.into()));

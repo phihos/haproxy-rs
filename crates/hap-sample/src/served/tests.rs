@@ -59,11 +59,11 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     (
         "what the stream keeps for its log: captures, request line, statuses, compression, unique id, timers, \
-         queue lengths (nothing queues while server maxconn is refused)",
+         queue lengths, priority",
         "capture.req.hdr capture.req.method capture.req.uri capture.req.ver capture.res.hdr \
          res.comp res.comp_algo server_status txn.status unique-id txn.timer.total txn.timer.user bc.timer.connect \
          bc_be_queue bc_srv_queue fc.timer.handshake fc.timer.total req.timer.idle req.timer.tq \
-         req.timer.hdr req.timer.queue res.timer.data res.timer.hdr",
+         req.timer.hdr req.timer.queue res.timer.data res.timer.hdr prio_class prio_offset",
     ),
     (
         "the bytes of a TCP stream, which C does not give in HTTP mode either",

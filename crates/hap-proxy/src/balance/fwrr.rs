@@ -189,7 +189,13 @@ impl Fwrr {
         self.queue(server);
     }
 
-    pub fn next(&mut self) -> Option<usize> {
+    /// The next server which `has_room`, and `avoid` only if no other has.
+    /// Those passed over keep their place. C: fwrr_get_next_server
+    pub fn next(
+        &mut self,
+        avoid: Option<usize>,
+        has_room: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         if self.total_weight == 0 {
             return None;
         }
@@ -198,23 +204,45 @@ impl Fwrr {
             self.position = self.current_weight as i32;
         }
         let mut switched = false;
-        let server = loop {
-            if let Some(server) = self.first_of_group() {
-                break server;
+        let mut avoided = None;
+        let mut passed = Vec::new();
+        let chosen = loop {
+            let Some(server) = self.first_of_group() else {
+                if switched {
+                    break avoided;
+                }
+                switched = true;
+                self.init = 1 - self.init;
+                self.current_weight = self.total_weight;
+                self.position = self.current_weight as i32;
+                continue;
+            };
+            self.update_position(server);
+            self.dequeue(server);
+            self.position += 1;
+            if has_room(server) {
+                if avoid != Some(server) || avoided.is_some() {
+                    break Some(server);
+                }
+                avoided = Some(server);
+            }
+            passed.push(server);
+        };
+        if let Some(server) = chosen {
+            self.queue(server);
+        }
+        // Last first, as C chains them.
+        for &server in passed.iter().rev() {
+            if chosen == Some(server) {
+                continue;
             }
             if switched {
-                return None;
+                self.queue_by_weight(self.init, server);
+            } else {
+                self.queue(server);
             }
-            switched = true;
-            self.init = 1 - self.init;
-            self.current_weight = self.total_weight;
-            self.position = self.current_weight as i32;
-        };
-        self.update_position(server);
-        self.dequeue(server);
-        self.position += 1;
-        self.queue(server);
-        Some(server)
+        }
+        chosen
     }
 }
 
@@ -224,7 +252,9 @@ mod tests {
 
     fn sequence(weights: &[u32], n: usize) -> Vec<usize> {
         let mut tree = Fwrr::new(weights, 0);
-        (0..n).map(|_| tree.next().expect("a server")).collect()
+        (0..n)
+            .map(|_| tree.next(None, |_| true).expect("a server"))
+            .collect()
     }
 
     #[test]
@@ -243,18 +273,35 @@ mod tests {
     fn a_server_leaves_and_comes_back() {
         let mut tree = Fwrr::new(&[1, 1], 0);
         tree.set_weight(0, 0);
-        assert_eq!([tree.next(), tree.next()], [Some(1), Some(1)]);
+        assert_eq!(
+            [tree.next(None, |_| true), tree.next(None, |_| true)],
+            [Some(1), Some(1)]
+        );
         tree.set_weight(1, 0);
-        assert_eq!(tree.next(), None);
+        assert_eq!(tree.next(None, |_| true), None);
         tree.set_weight(0, 1);
         tree.set_weight(1, 3);
-        let picks: Vec<_> = (0..8).filter_map(|_| tree.next()).collect();
+        let picks: Vec<_> = (0..8).filter_map(|_| tree.next(None, |_| true)).collect();
         assert_eq!(picks.iter().filter(|&&s| s == 1).count(), 6);
+    }
+
+    #[test]
+    fn full_servers_are_passed_over() {
+        let mut tree = Fwrr::new(&[1, 1, 1], 0);
+        let next = |tree: &mut Fwrr, full: usize| tree.next(None, |s| s != full);
+        assert_eq!(next(&mut tree, 0), Some(1));
+        assert_eq!(tree.next(None, |_| false), None);
+        assert_eq!(
+            [next(&mut tree, 3), next(&mut tree, 3), next(&mut tree, 3)].len(),
+            3
+        );
+        assert_eq!(tree.next(Some(0), |s| s == 0), Some(0));
+        assert_ne!(tree.next(Some(0), |_| true), Some(0));
     }
 
     #[test]
     fn servers_without_weight_are_left_out() {
         assert_eq!(sequence(&[0, 1, 0], 3), [1, 1, 1]);
-        assert_eq!(Fwrr::new(&[0], 0).next(), None);
+        assert_eq!(Fwrr::new(&[0], 0).next(None, |_| true), None);
     }
 }

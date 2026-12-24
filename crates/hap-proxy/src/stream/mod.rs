@@ -19,6 +19,7 @@ pub mod client;
 pub mod context;
 mod count;
 mod phases;
+pub(crate) mod queue;
 mod transfer;
 mod tunnel;
 
@@ -124,6 +125,8 @@ pub struct Stream<'a> {
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
     lua: [StreamContext; 2],
+    /// The slot it has of its server.
+    slot: Option<queue::Slot>,
     /// What has been passed on, to the server and to the client.
     pub(crate) sent: counters::Bytes,
     /// Whether the server counts a connection of the stream.
@@ -207,6 +210,7 @@ impl<'a> Stream<'a> {
             abandoned: [false; 2],
             script_reply: None,
             lua: Default::default(),
+            slot: None,
             sent: counters::Bytes::default(),
             connected: false,
             server_private: false,

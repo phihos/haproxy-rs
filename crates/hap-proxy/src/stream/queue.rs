@@ -1,0 +1,376 @@
+//! A stream's way to a server: the choice, the wait in a queue while servers
+//! are full, and the slot it holds until it is done with the server.
+//! C: backend.c: assign_server_and_queue, back_try_conn_req; queue.c:
+//! process_srv_queue, pendconn_redistribute
+
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::proxy::Proxy;
+use hap_http::method::Method;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
+
+use super::Stream;
+use crate::runtime::{ProxyState, Shared};
+use crate::server::millis;
+use crate::server::queue::{Grant, Key, Queues};
+
+/// A server's slot (`s->srv_conn`), given back on drop to whoever waits.
+pub(crate) struct Slot {
+    shared: Arc<Shared>,
+    backend: usize,
+    server: usize,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let state = &self.shared.states[self.backend];
+        let mut queues = state.queues.lock();
+        state.balancer.give_back(self.server);
+        dequeue(state, &mut queues, self.server);
+    }
+}
+
+/// Gives the free slots of `server` to those who wait, and returns how many
+/// it took (`process_srv_queue`). The backend's own queue is only served by a
+/// server which new streams may reach.
+pub(crate) fn dequeue(state: &ProxyState, queues: &mut Queues, server: usize) -> u32 {
+    let load = state.balancer.load();
+    if load.total_queued() == 0 {
+        return 0;
+    }
+    let any = state.servers[server].settings().usable() && !state.balancer.is_spare(server);
+    let mut served = 0;
+    while load.has_slot(server) && queues.serve_next(load, server, any) {
+        served += 1;
+    }
+    if served != 0 {
+        state.balancer.load_changed(server);
+    }
+    served
+}
+
+/// A stream waiting in a queue. Dropping it leaves the queue, and passes on a
+/// slot which was given meanwhile.
+pub(crate) struct Ticket {
+    shared: Arc<Shared>,
+    backend: usize,
+    /// The server whose queue it is in, `None` for the backend's.
+    server: Option<usize>,
+    key: Key,
+    granted: oneshot::Receiver<Grant>,
+    /// It is out of the queue and what it was given has been taken over.
+    done: bool,
+}
+
+/// How a wait ended.
+pub(crate) enum End {
+    /// A slot of the server is the stream's.
+    Slot(Slot, usize),
+    /// The queue has been emptied (`pendconn_redistribute`): the stream is to
+    /// choose again, or to go to this server without a slot.
+    Again(Option<usize>),
+    /// `timeout queue`
+    TimedOut,
+    /// The client has given up.
+    Gone,
+}
+
+/// How a wait ended, and where it was for `%sq` and `%bq`.
+pub(crate) struct Waited {
+    pub end: End,
+    pub in_server_queue: bool,
+    pub passed: u64,
+}
+
+impl Ticket {
+    /// Leaves the queue: how many left it while the stream waited, or what has
+    /// been granted if it is out already.
+    fn leave(&mut self) -> Result<u64, Option<Grant>> {
+        if std::mem::replace(&mut self.done, true) {
+            return Err(None);
+        }
+        let state = &self.shared.states[self.backend];
+        let mut queues = state.queues.lock();
+        match queues.leave(state.balancer.load(), self.server, self.key) {
+            Some(passed) => {
+                if let Some(server) = self.server {
+                    state.balancer.load_changed(server);
+                }
+                Ok(passed)
+            }
+            None => Err(self.granted.try_recv().ok()),
+        }
+    }
+
+    fn slot(&self, server: usize) -> Slot {
+        Slot {
+            shared: self.shared.clone(),
+            backend: self.backend,
+            server,
+        }
+    }
+
+    /// Waits for a slot at most `limit`, unless `abort` completes first.
+    pub(crate) async fn wait(
+        mut self,
+        limit: Option<Duration>,
+        abort: Pin<&mut impl Future<Output = ()>>,
+    ) -> Waited {
+        let expired = async {
+            match limit {
+                Some(limit) => sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        // Why the stream gives up, or what it was told.
+        let told = tokio::select! {
+            // What has been granted counts, whatever else has happened.
+            biased;
+            granted = &mut self.granted => Ok(granted.ok()),
+            () = expired => Err(End::TimedOut),
+            () = abort => Err(End::Gone),
+        };
+        let in_server_queue = self.server.is_some();
+        let (gave_up, grant, mut passed) = match told {
+            Ok(grant) => {
+                self.done = true;
+                (None, grant, 0)
+            }
+            Err(why) => match self.leave() {
+                Ok(passed) => (Some(why), None, passed),
+                Err(grant) => (Some(why), grant, 0),
+            },
+        };
+        let end = match grant {
+            Some(Grant::Slot { server, passed: n }) => {
+                passed = n;
+                let slot = self.slot(server);
+                match gave_up {
+                    // The next one gets it.
+                    Some(End::Gone) => {
+                        drop(slot);
+                        End::Gone
+                    }
+                    _ => End::Slot(slot, server),
+                }
+            }
+            Some(Grant::Again { keep, passed: n }) => {
+                passed = n;
+                End::Again(keep)
+            }
+            None => gave_up.unwrap_or(End::Gone),
+        };
+        Waited {
+            end,
+            in_server_queue,
+            passed,
+        }
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Err(Some(Grant::Slot { server, .. })) = self.leave() {
+            drop(self.slot(server));
+        }
+    }
+}
+
+/// What the choice of a server comes to.
+pub(crate) enum Assign {
+    /// The stream has its server, and its slot if it needs one.
+    Ready(usize),
+    Wait(Ticket),
+    Refused(Refusal),
+}
+
+/// Why a stream gets no server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// None is usable (`SC`).
+    NoServer,
+    /// The queue of the server is full (`SQ`).
+    QueueFull,
+    /// `timeout queue` has passed (`sQ`).
+    TimedOut,
+    /// The client gave up in the queue (`CQ`).
+    Gone,
+}
+
+impl Refusal {
+    /// The termination state.
+    pub(crate) fn termination(self) -> &'static [u8; 2] {
+        match self {
+            Refusal::NoServer => b"SC",
+            Refusal::QueueFull => b"SQ",
+            Refusal::TimedOut => b"sQ",
+            Refusal::Gone => b"CQ",
+        }
+    }
+}
+
+/// A server for the stream, waited for in a queue if need be. `abort` tells
+/// that the client has given up (`abortonclose`).
+pub(crate) async fn obtain(
+    stream: &mut Stream<'_>,
+    mut preferred: Option<usize>,
+    abort: impl Future<Output = ()>,
+) -> Result<usize, Refusal> {
+    let mut abort = std::pin::pin!(abort);
+    loop {
+        let ticket = match assign(stream, preferred.take()) {
+            Assign::Ready(server) => return Ok(server),
+            Assign::Refused(why) => return Err(why),
+            Assign::Wait(ticket) => ticket,
+        };
+        let waited = ticket.wait(stream.queue_timeout(), abort.as_mut()).await;
+        match stream.leave_queue(waited) {
+            Step::Connect(server) => return Ok(server),
+            Step::Choose => {}
+            Step::Refused(why) => return Err(why),
+        }
+    }
+}
+
+/// Where the choice of [`assign`] is to lead.
+pub(crate) enum Step {
+    Connect(usize),
+    /// Choose again.
+    Choose,
+    Refused(Refusal),
+}
+
+/// Chooses a server for the stream, or `preferred`, and takes its slot or a
+/// place in a queue (`assign_server_and_queue`). A stream which had a server
+/// before counts a retry or a redispatch.
+pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assign {
+    let shared = stream.shared.clone();
+    let backend = stream.backend;
+    let proxy = &shared.proxies[backend];
+    let state = &shared.states[backend];
+    let balancer = &state.balancer;
+    // A stream holds no slot while it chooses.
+    stream.slot = None;
+    let group = stream.session.thread.group;
+    let mut queues = state.queues.lock();
+    let previous = stream.server;
+    let chosen = preferred.or_else(|| balancer.pick(group, stream));
+    if let Some(previous) = previous {
+        stream.count_rechoice(previous, chosen);
+    }
+    stream.server = chosen;
+    let load = balancer.load();
+    let ticket = |server: Option<usize>, key, granted| Ticket {
+        shared: shared.clone(),
+        backend,
+        server,
+        key,
+        granted,
+        done: false,
+    };
+    let priority = stream.record.priority;
+    let now = shared.clock.now() as i64;
+    let Some(server) = chosen else {
+        if balancer.usable() == 0 {
+            return Assign::Refused(Refusal::NoServer);
+        }
+        let (key, granted) = queues.join(load, None, priority, now);
+        let waiting = ticket(None, key, granted);
+        stream.count_queued(None, load.backend_queued());
+        // Nobody is at work whose end would wake it (`ready_srv`).
+        if load.total_served() == 0 {
+            for server in 0..proxy.servers.len() {
+                dequeue(state, &mut queues, server);
+            }
+        }
+        return Assign::Wait(waiting);
+    };
+    stream.count_chosen(preferred.is_none());
+    // A server which only redirects takes no slot.
+    if redirects(stream, proxy, server) {
+        return Assign::Ready(server);
+    }
+    if load.max_conn(server) == 0
+        || load.queued(server) == 0 && load.served(server) < load.dynamic_max(server)
+    {
+        balancer.take(server);
+        stream.slot = Some(Slot {
+            shared: shared.clone(),
+            backend,
+            server,
+        });
+        return Assign::Ready(server);
+    }
+    let max_queue = load.max_queue(server);
+    if max_queue > 0 && load.queued(server) >= max_queue {
+        return Assign::Refused(Refusal::QueueFull);
+    }
+    let (key, granted) = queues.join(load, Some(server), priority, now);
+    let waiting = ticket(Some(server), key, granted);
+    balancer.load_changed(server);
+    stream.count_queued(Some(server), load.queued(server));
+    dequeue(state, &mut queues, server);
+    Assign::Wait(waiting)
+}
+
+fn redirects(stream: &Stream<'_>, proxy: &Proxy, server: usize) -> bool {
+    proxy.servers[server].settings.redirect.is_some()
+        && stream
+            .request
+            .request_line()
+            .is_some_and(|line| matches!(line.method, Method::Get | Method::Head))
+}
+
+impl Stream<'_> {
+    /// Takes over what a wait in a queue has come to.
+    pub(crate) fn leave_queue(&mut self, waited: Waited) -> Step {
+        let position = if waited.in_server_queue {
+            &mut self.record.server_queue
+        } else {
+            &mut self.record.backend_queue
+        };
+        *position += waited.passed;
+        match waited.end {
+            End::Slot(slot, server) => {
+                self.slot = Some(slot);
+                self.server = Some(server);
+                Step::Connect(server)
+            }
+            End::Again(Some(server)) => Step::Connect(server),
+            End::Again(None) => Step::Choose,
+            End::TimedOut => {
+                self.record.queue = self.elapsed();
+                Step::Refused(Refusal::TimedOut)
+            }
+            End::Gone => {
+                self.record.queue = self.elapsed();
+                Step::Refused(Refusal::Gone)
+            }
+        }
+    }
+
+    /// What a stream which gets no server counts, and its termination state.
+    pub(crate) fn refused(&mut self, why: Refusal) {
+        self.end(why.termination());
+        match why {
+            Refusal::NoServer => self.count_no_server(),
+            Refusal::QueueFull | Refusal::TimedOut => self.both(|c| c.failed_connections += 1),
+            Refusal::Gone => self.back(|c| c.client_aborts += 1),
+        }
+    }
+
+    /// The stream is done with its server: the server counts its connection
+    /// no more, and its slot goes to whoever waits (`SC_ST_DIS`).
+    pub(crate) fn release_server(&mut self) {
+        self.count_disconnection();
+        self.slot = None;
+    }
+
+    /// `timeout queue`, which defaults to `timeout connect`.
+    pub(crate) fn queue_timeout(&self) -> Option<Duration> {
+        millis(self.shared.proxies[self.backend].timeouts.queue)
+    }
+}

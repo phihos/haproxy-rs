@@ -47,6 +47,14 @@ pub(crate) struct Record {
     /// `%B`: of the response, from the server.
     pub bytes_out: u64,
     pub retries: u32,
+    /// The stream has gone to another server than it was given.
+    pub redispatched: bool,
+    /// `%sq` and `%bq`: how many left the queues while it waited in them.
+    pub server_queue: u64,
+    pub backend_queue: u64,
+    /// `set-priority-class` and `set-priority-offset`, here because an
+    /// upgrade to HTTP keeps them with the record.
+    pub priority: (i32, i32),
     /// The status the server sent.
     pub server_status: Option<u16>,
     /// `%rt`
@@ -80,6 +88,10 @@ impl Record {
             bytes_in: 0,
             bytes_out: 0,
             retries: 0,
+            redispatched: false,
+            server_queue: 0,
+            backend_queue: 0,
+            priority: (0, 0),
             server_status: None,
             number: number.fetch_add(1, Ordering::Relaxed),
             pending: true,

@@ -3,8 +3,11 @@
 //! C: backend.c: connect_server, back_handle_st_cer
 
 pub mod idle;
+pub mod queue;
 pub mod reuse;
 pub mod state;
+#[cfg(test)]
+mod tests;
 
 use state::Settings;
 

@@ -69,15 +69,39 @@ impl Map {
         self.table.get(at).map(|&server| server as usize)
     }
 
-    /// The next place of the table in turn.
-    pub fn round_robin(&self) -> Option<usize> {
+    /// The next place of the table in turn whose server `has_room`, and that
+    /// of `avoid` only if no other has. C: map_get_server_rr
+    pub fn round_robin(
+        &self,
+        avoid: Option<usize>,
+        has_room: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         let mut next = self.next.lock();
         if *next >= self.table.len() {
             *next = 0;
         }
-        let server = self.table.get(*next).map(|&server| server as usize);
-        *next += 1;
-        server
+        let start = *next;
+        let mut at = start;
+        let mut avoided = None;
+        loop {
+            let server = self.table.get(at).map(|&server| server as usize)?;
+            at += 1;
+            if has_room(server) {
+                avoided = Some((server, at));
+                if avoid != Some(server) {
+                    break;
+                }
+            }
+            if at == self.table.len() {
+                at = 0;
+            }
+            if at == start {
+                break;
+            }
+        }
+        let (server, after) = avoided?;
+        *next = after;
+        Some(server)
     }
 }
 
@@ -105,11 +129,14 @@ mod tests {
     #[test]
     fn the_round_robin_keeps_its_place() {
         let mut map = map(&[(1, false), (1, false), (1, false)], false, 3);
-        assert_eq!(map.round_robin(), Some(0));
-        assert_eq!(map.round_robin(), Some(1));
+        assert_eq!(map.round_robin(None, |_| true), Some(0));
+        assert_eq!(map.round_robin(None, |_| true), Some(1));
         map.rebuild(&[(1, false), (0, false), (1, false)], false, 2);
         // Beyond the end of the shorter table it starts over.
-        assert_eq!(map.round_robin(), Some(0));
-        assert_eq!(Map::default().round_robin(), None);
+        assert_eq!(map.round_robin(None, |_| true), Some(0));
+        assert_eq!(Map::default().round_robin(None, |_| true), None);
+        assert_eq!(map.round_robin(None, |s| s == 2), Some(2));
+        assert_eq!(map.round_robin(Some(0), |_| true), Some(2));
+        assert_eq!(map.round_robin(None, |_| false), None);
     }
 }

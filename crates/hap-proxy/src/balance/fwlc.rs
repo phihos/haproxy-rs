@@ -107,19 +107,41 @@ impl Fwlc {
         }
     }
 
-    /// The first of the least loaded servers: the head of the first queue
-    /// with one, from a queue drawn by `random`. C: fwlc_get_next_server
-    pub fn next(&self, backup: bool, random: u32) -> Option<usize> {
+    /// The first of the least loaded servers which `may` be taken, and
+    /// `avoid` only if no other may: among those of equal load the queues are
+    /// asked in turn from one drawn by `random`. C: fwlc_get_next_server
+    pub fn next(
+        &self,
+        backup: bool,
+        random: u32,
+        avoid: Option<usize>,
+        may: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         let tree = &self.trees[usize::from(backup)];
-        let (&(least, ..), _) = tree.iter().next()?;
         let start = queue_of(random);
-        (0..LISTS)
-            .map(|i| (start + i) % LISTS)
-            .find_map(|queue| {
-                tree.range((least, queue, 0)..=(least, queue, u64::MAX))
-                    .next()
-            })
-            .map(|(_, &server)| server as usize)
+        let mut avoided = None;
+        let mut key = 0;
+        loop {
+            let (&(least, ..), _) = tree.range((key, 0, 0)..).next()?;
+            for queue in (0..LISTS).map(|i| (start + i) % LISTS) {
+                for (_, &server) in tree.range((least, queue, 0)..=(least, queue, u64::MAX)) {
+                    let server = server as usize;
+                    if may(server) {
+                        if avoid != Some(server) {
+                            return Some(server);
+                        }
+                        avoided = Some(server);
+                    }
+                }
+            }
+            let Some(above) = least.checked_add(1) else {
+                return avoided;
+            };
+            if tree.range((above, 0, 0)..).next().is_none() {
+                return avoided;
+            }
+            key = above;
+        }
     }
 }
 
@@ -135,30 +157,30 @@ mod tests {
     #[test]
     fn the_least_loaded_per_weight_is_next() {
         let mut lc = Fwlc::new([(false, 16), (false, 48)], &mut first);
-        assert_eq!(lc.next(false, 0), Some(0));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(0));
         // Idle servers go first, whatever their weight.
         lc.reposition(0, 1, 0);
-        assert_eq!(lc.next(false, 0), Some(1));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(1));
         lc.reposition(1, 1, 0);
         // (1+1)/3 is less than (1+1)/1.
-        assert_eq!(lc.next(false, 0), Some(1));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(1));
         lc.reposition(1, 5, 0);
-        assert_eq!(lc.next(false, 0), Some(0));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(0));
         lc.reposition(1, 0, 0);
-        assert_eq!(lc.next(false, 0), Some(1));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(1));
     }
 
     #[test]
     fn weights_take_servers_in_and_out() {
         let mut lc = Fwlc::new([(false, 16), (false, 16), (true, 16)], &mut first);
         lc.set_weight(0, 0, 0, 0);
-        assert_eq!(lc.next(false, 0), Some(1));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(1));
         lc.reposition(0, 3, 0);
         lc.set_weight(1, 0, 0, 0);
-        assert_eq!(lc.next(false, 0), None);
-        assert_eq!(lc.next(true, 0), Some(2));
+        assert_eq!(lc.next(false, 0, None, |_| true), None);
+        assert_eq!(lc.next(true, 0, None, |_| true), Some(2));
         lc.set_weight(0, 32, 3, 0);
-        assert_eq!(lc.next(false, 0), Some(0));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(0));
     }
 
     #[test]
@@ -169,9 +191,9 @@ mod tests {
         let mut lc = Fwlc::new([(false, 16), (false, 16)], &mut first);
         lc.reposition(0, 1, u32::MAX);
         lc.reposition(1, 1, 0);
-        assert_eq!(lc.next(false, u32::MAX), Some(0));
+        assert_eq!(lc.next(false, u32::MAX, None, |_| true), Some(0));
         // From the queue after the last one with anything, it wraps.
-        assert_eq!(lc.next(false, u32::MAX / 2), Some(0));
-        assert_eq!(lc.next(false, 0), Some(1));
+        assert_eq!(lc.next(false, u32::MAX / 2, None, |_| true), Some(0));
+        assert_eq!(lc.next(false, 0, None, |_| true), Some(1));
     }
 }

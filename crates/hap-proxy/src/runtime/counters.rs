@@ -236,6 +236,8 @@ pub struct Backend {
     pub session_rate: Rate,
     pub max_connections: u64,
     pub max_sessions: u64,
+    /// The most that have waited in the queue (`nbpend_max`).
+    pub max_queued: u32,
     pub bytes: Bytes,
     pub failed_connections: u64,
     pub failed_responses: u64,
@@ -263,6 +265,7 @@ impl Backend {
         self.max_connections = 0;
         self.session_rate.max = 0;
         self.max_sessions = 0;
+        self.max_queued = 0;
         self.times.max = [0; 4];
     }
 

@@ -146,6 +146,8 @@ pub trait Target: LogContext {
     fn message_mut(&mut self, direction: Direction) -> &mut Message;
     /// The addresses `src` and `dst` see, which rules may change.
     fn client_mut(&mut self) -> &mut hap_sample::Addresses;
+    /// The class, or else the offset, by which the stream is queued.
+    fn set_priority(&mut self, class: bool, value: i64);
     /// The proxy's error message of `status` (`http_error_message`).
     fn error_message(&mut self, status: u16) -> Option<Message>;
     fn shared(&self) -> &Arc<Shared>;
@@ -432,11 +434,29 @@ fn apply<'a>(
         Action::SetAddress { part, value } => {
             tcp::rules::set_address_from(target, *part, value, phase.options());
         }
+        Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
+            let class = matches!(action, Action::SetPriorityClass(_));
+            set_priority(target, class, value, phase.options());
+        }
         // The configuration refuses to start with any other action
         // (`is_served`); one that slips through fails the request.
         _ => return Err(Error::Internal),
     }
     Ok(None)
+}
+
+/// `set-priority-class` and `set-priority-offset`: an expression which gives
+/// nothing changes nothing.
+pub(crate) fn set_priority(
+    target: &mut dyn Target,
+    class: bool,
+    value: &hap_sample::expr::Expr,
+    options: u32,
+) {
+    let sample = value.fetch_as(options, SmpType::Sint, as_context(target));
+    if let Some(Data::Sint(value)) = sample.map(|sample| sample.data) {
+        target.set_priority(class, value);
+    }
 }
 
 /// `capture`: the slots are those of the frontend, so a rule which declares

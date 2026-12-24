@@ -26,6 +26,7 @@ use super::counters::{self, Clock};
 use crate::balance::Balancer;
 use crate::filters::Rates;
 use crate::log::Logs;
+use crate::server::queue::Queues;
 use crate::server::state::ServerState;
 use crate::{Owner, ProcessInfo};
 
@@ -48,13 +49,15 @@ pub struct ProxyState {
     /// Streams it has taken, as a backend.
     pub streams: AtomicU64,
     /// Streams assigned to it now (`beconn`).
-    pub current: AtomicU32,
+    pub current: Arc<AtomicU32>,
     pub front: Mutex<counters::Frontend>,
     pub back: Mutex<counters::Backend>,
     /// One per server, in order.
     pub servers: Vec<ServerState>,
     /// Seconds the backend has had no server, without the current time.
     pub down_time: Mutex<u64>,
+    /// The streams which wait for a server.
+    pub queues: Mutex<Queues>,
     /// Held while a server's state is changed.
     pub administration: Mutex<()>,
     /// `fullconn`
@@ -76,12 +79,14 @@ pub enum Status {
 
 impl ProxyState {
     pub fn new(proxy: &Proxy, groups: usize) -> ProxyState {
+        let balancer = Balancer::new(proxy, groups);
+        let current = balancer.load().streams.clone();
         ProxyState {
-            balancer: Balancer::new(proxy, groups),
+            balancer,
             connections: Arc::new(AtomicU32::new(0)),
             accepted: AtomicU64::new(0),
             streams: AtomicU64::new(0),
-            current: AtomicU32::new(0),
+            current,
             front: Mutex::default(),
             back: Mutex::new(counters::Backend {
                 last_change: counters::epoch_seconds(),
@@ -89,6 +94,7 @@ impl ProxyState {
             }),
             servers: proxy.servers.iter().map(ServerState::new).collect(),
             down_time: Mutex::new(0),
+            queues: Mutex::new(Queues::new(proxy.servers.len())),
             administration: Mutex::new(()),
             full_conn: proxy.connections.full_conn,
             max_conn: AtomicU32::new(proxy.max_conn),

@@ -246,6 +246,12 @@ pub trait Context {
         None
     }
 
+    /// The stream's priority class and offset in queues, `None` without a
+    /// stream.
+    fn priority(&self) -> Option<(i64, i64)> {
+        None
+    }
+
     /// `txn->server_status`: the status the server sent.
     fn server_status(&self) -> Option<u16> {
         None

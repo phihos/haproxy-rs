@@ -240,26 +240,58 @@ impl Chash {
 
     /// The server after the one this gave last, for a request with nothing to
     /// hash. C: chash_get_next_server
-    pub fn next(&self, backup: bool) -> Option<usize> {
+    ///
+    /// Servers without room are walked past, `avoid` is taken only if no
+    /// other has it.
+    pub fn next(
+        &self,
+        backup: bool,
+        avoid: Option<usize>,
+        has_room: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         let ring = &self.rings[usize::from(backup)];
         let mut last = self.last.lock();
-        // The last place may be on the other ring, which is then walked to
-        // its end first.
-        let after = last.and_then(|(on, at)| {
-            self.rings[on]
-                .range((
-                    std::ops::Bound::Excluded(at),
-                    std::ops::Bound::Unbounded::<Place>,
-                ))
-                .next()
-                .map(|(&place, &server)| ((on, place), server))
-        });
-        let (place, server) = after.or_else(|| {
-            let (&place, &server) = ring.iter().next()?;
-            Some(((usize::from(backup), place), server))
-        })?;
-        *last = Some(place);
-        Some(server as usize)
+        let mut avoided = None;
+        let mut stop = *last;
+        let mut wraps = 0;
+        loop {
+            // The last place may be on the other ring, which is then walked to
+            // its end first.
+            let after = last.and_then(|(on, at)| {
+                self.rings[on]
+                    .range((
+                        std::ops::Bound::Excluded(at),
+                        std::ops::Bound::Unbounded::<Place>,
+                    ))
+                    .next()
+                    .map(|(&place, &server)| ((on, place), server))
+            });
+            let (place, server) = match after {
+                Some(next) => next,
+                None => {
+                    wraps += 1;
+                    if wraps > 1 {
+                        break;
+                    }
+                    let (&place, &server) = ring.iter().next()?;
+                    ((usize::from(backup), place), server)
+                }
+            };
+            *last = Some(place);
+            let server = server as usize;
+            let stop = *stop.get_or_insert(place);
+            if has_room(server) {
+                if avoid != Some(server) {
+                    return Some(server);
+                }
+                avoided = Some((server, place));
+            }
+            if place == stop {
+                break;
+            }
+        }
+        *last = avoided.map(|(_, place)| place);
+        avoided.map(|(server, _)| server)
     }
 }
 
@@ -333,10 +365,10 @@ mod tests {
             .iter()
             .map(|&(_, s)| Some(s as usize))
             .collect();
-        let walked: Vec<_> = (0..4).map(|_| chash.next(false)).collect();
+        let walked: Vec<_> = (0..4).map(|_| chash.next(false, None, |_| true)).collect();
         assert_eq!(walked, order);
         chash.set_weight(1, 0);
-        assert!((0..5).all(|_| chash.next(false) == Some(0)));
+        assert!((0..5).all(|_| chash.next(false, None, |_| true) == Some(0)));
     }
 
     #[test]

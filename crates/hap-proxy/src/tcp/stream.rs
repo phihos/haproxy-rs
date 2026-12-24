@@ -23,7 +23,6 @@ use super::header;
 use super::pipe::{Pipe, Side, Timeouts};
 use super::prefetch;
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
-use crate::balance::Served;
 use crate::h1::write_all;
 use crate::http_rules::Phase;
 use crate::log::{self, Record};
@@ -32,6 +31,7 @@ use crate::runtime::Shared;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::{self, millis};
 use crate::session::Session;
+use crate::stream::queue::{self, Assign, Refusal, Step};
 use crate::stream::{Captured, Stream, connect_options, switching};
 
 /// What goes on as HTTP (`stream_set_http_mode`): the connection, what it has
@@ -48,8 +48,7 @@ pub(crate) struct Upgrade {
 }
 
 /// What the server counts of the stream while it lasts.
-struct Held<'s> {
-    _served: Served<'s>,
+struct Held {
     _connection: Lease,
 }
 
@@ -296,25 +295,57 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
     }
 }
 
-/// Picks a server and connects to it, while the client is watched. `served`
-/// keeps the server's count of the stream.
-async fn connect<'s>(
-    stream: &mut Stream<'_>,
-    shared: &'s Arc<Shared>,
-    held: &mut Option<Held<'s>>,
-) -> Next {
-    let backend = &shared.proxies[stream.backend];
-    let state = &shared.states[stream.backend];
-    let group = stream.session.thread.group;
-    let Some(server) = state.balancer.pick(group, stream) else {
-        end(stream, b'S', b'C');
-        stream.count_no_server();
+/// Completes once the client has failed, or has closed with nothing left to
+/// send.
+async fn client_gone(pipe: Option<&mut Pipe>) {
+    let Some(pipe) = pipe else {
+        return;
+    };
+    while !pipe.closed(Side::Client)
+        && !(pipe.ended(Side::Client) && pipe.received(Side::Client).is_empty())
+    {
+        pipe.step(None).await;
+    }
+}
+
+/// A server for the stream, waited for in a queue if need be, while the client
+/// is watched.
+async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
+    let refused = loop {
+        let ticket = match queue::assign(stream, None) {
+            Assign::Ready(server) => return Some(server),
+            Assign::Refused(why) => break why,
+            Assign::Wait(ticket) => ticket,
+        };
+        // The pipe is apart while it is watched.
+        let mut pipe = stream.pipe.take();
+        let waited = {
+            let gone = std::pin::pin!(client_gone(pipe.as_deref_mut()));
+            ticket.wait(stream.queue_timeout(), gone).await
+        };
+        stream.pipe = pipe;
+        match stream.leave_queue(waited) {
+            Step::Connect(server) => return Some(server),
+            Step::Choose => {}
+            Step::Refused(why) => break why,
+        }
+    };
+    // A client which failed or was silent for too long says so itself.
+    if let (Refusal::Gone, Some(cause)) = (refused, pipe(stream).and_then(|p| p.cause())) {
+        stream.end(&[cause, b'Q']);
+    }
+    stream.refused(refused);
+    None
+}
+
+/// Picks a server and connects to it, while the client is watched.
+async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Held>) -> Next {
+    let Some(server) = server_for(stream).await else {
         return Next::End;
     };
-    stream.server = Some(server);
+    let backend = &shared.proxies[stream.backend];
+    let state = &shared.states[stream.backend];
     stream.record.queue = stream.elapsed();
-    stream.count_chosen(true);
-    let served = state.balancer.serve(server);
     let line = &backend.servers[server];
     let Some(header) = header::build(line, stream) else {
         end(stream, b'S', b'C');
@@ -402,19 +433,12 @@ async fn connect<'s>(
     pipe.set_tunnel(millis(backend.timeouts.tunnel));
     pipe.connect(transport, timeouts);
     stream.record.connect = stream.elapsed();
-    *held = Some(Held {
-        _served: served,
-        _connection: lease,
-    });
+    *held = Some(Held { _connection: lease });
     Next::Go
 }
 
 /// The stream from the accepted connection to its end.
-async fn serve<'s>(
-    stream: &mut Stream<'_>,
-    shared: &'s Arc<Shared>,
-    held: &mut Option<Held<'s>>,
-) -> Next {
+async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Held>) -> Next {
     let frontend = &shared.proxies[stream.session.frontend];
     match inspect_request(stream, content_lists(frontend, None), frontend).await {
         Next::Go => {}

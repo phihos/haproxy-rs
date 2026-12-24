@@ -457,6 +457,8 @@ fn is_served(action: &Action) -> bool {
             | Action::SetVar { .. }
             | Action::UnsetVar(_)
             | Action::SetAddress { .. }
+            | Action::SetPriorityClass(_)
+            | Action::SetPriorityOffset(_)
             | Action::SilentDrop { .. }
             | Action::Capture { .. }
             | Action::SwitchToHttp { proto: None }

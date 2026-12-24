@@ -242,9 +242,6 @@ fn max_keep_alive_queue(line: &mut Line) -> Outcome {
     let stored = integer(&[keyword], value)?.wrapping_add(1);
     let outcome = ignored(line, Caps::BE, keyword).map_or(Ok(()), Err);
     line.proxy.connections.max_keep_alive_queue = stored;
-    if stored != 0 {
-        line.context.not_served(keyword);
-    }
     outcome
 }
 
@@ -356,9 +353,6 @@ fn hash_preserve_affinity(line: &mut Line) -> Outcome {
             ]));
         }
     };
-    if value != b"always" {
-        line.context.not_served(keyword);
-    }
     Ok(())
 }
 
@@ -446,9 +440,6 @@ fn conn_limit(line: &mut Line) -> Outcome {
     if keyword == b"fullconn" {
         line.warn_without(Caps::BE, " Maybe you want 'maxconn' instead ?");
         line.proxy.connections.full_conn = number as u32;
-        if number != 0 {
-            line.context.not_served(keyword);
-        }
     } else {
         line.warn_without(Caps::FE, "");
         line.proxy.connections.session_server_connections = number;

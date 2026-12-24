@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use super::idle;
 use crate::runtime::ProxyState;
 use crate::runtime::counters::{self, epoch_seconds};
+use crate::stream::queue;
 
 /// The operational state (`SRV_ST_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +201,58 @@ fn kind(proxy: &Proxy) -> &'static str {
     }
 }
 
+/// Moves the streams which wait as the change asks, and returns how many it
+/// took out of a queue. C: srv_update_status: pendconn_redistribute,
+/// process_srv_queue, srv_dequeue_to_backups
+fn requeue(
+    proxy: &Proxy,
+    state: &ProxyState,
+    at: usize,
+    before: &Settings,
+    after: &Settings,
+    change: Change,
+) -> u32 {
+    let down = |settings: &Settings| settings.operational != Operational::Running;
+    let goes = !before.maint && after.maint
+        || !down(before) && down(after)
+        || before.operational == Operational::Stopping && after.operational == Operational::Stopped
+        || !before.drain && after.drain && !after.maint;
+    let load = state.balancer.load();
+    let mut queues = state.queues.lock();
+    let requeued = if goes {
+        let options = proxy.options.on & (Flags::REDISPATCH | Flags::PERSIST);
+        let redispatch = options == Flags::REDISPATCH;
+        let mut requeued = 0;
+        if after.maint || redispatch {
+            // With `option redispatch` they keep the server they had.
+            let keep = proxy.options.on.contains(Flags::REDISPATCH).then_some(at);
+            requeued = queues.flush(load, Some(at), keep);
+            state.balancer.load_changed(at);
+        }
+        if state.balancer.usable() == 0 {
+            requeued += queues.flush(load, None, None);
+        }
+        requeued
+    } else if !after.maint
+        && (before.operational != after.operational
+            || before.drain != after.drain
+            || matches!(change, Change::Weight(_)))
+    {
+        queue::dequeue(state, &mut queues, at)
+    } else {
+        0
+    };
+    // No active server is left: the backups must now serve the queue.
+    if load.backend_queued() != 0 && totals(proxy, state).active == 0 {
+        for server in 0..proxy.servers.len() {
+            if proxy.servers[server].settings.backup {
+                queue::dequeue(state, &mut queues, server);
+            }
+        }
+    }
+    requeued
+}
+
 /// Makes `change` to the server at `at` and returns what is to be said about
 /// it. The caller holds [`ProxyState::administration`].
 pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Vec<Event> {
@@ -239,6 +292,7 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
     if let Change::Weight(weight) = change {
         state.balancer.reweighed(at, weight);
     }
+    let requeued = requeue(proxy, state, at, &before, &after, change);
     let now = totals(proxy, state);
     let mut events = Vec::new();
     let name = format!(
@@ -252,6 +306,7 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
         String::from_utf8_lossy(&server.name),
     );
     let sessions = run.current.load(Ordering::Relaxed);
+    let left = state.balancer.load().queued(at);
     let more = |stopped: bool| {
         let backup = if now.backup != 0 && now.active == 0 {
             " Running on backup."
@@ -261,13 +316,13 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
         if stopped {
             format!(
                 ". {} active and {} backup servers left.{backup} {sessions} sessions active, \
-                 0 requeued, 0 remaining in queue",
+                 {requeued} requeued, {left} remaining in queue",
                 now.active, now.backup
             )
         } else {
             format!(
-                ". {} active and {} backup servers online.{backup} 0 sessions requeued, \
-                 0 total in queue",
+                ". {} active and {} backup servers online.{backup} {requeued} sessions \
+                 requeued, {left} total in queue",
                 now.active, now.backup
             )
         }

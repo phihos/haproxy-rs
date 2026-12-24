@@ -123,6 +123,12 @@ pub(super) const TABLE: &[Fetch] = &[
         use_::L4SRV,
         timer!(|t| since(t.connect, t.queue)),
     ),
+    plain("prio_class", use_::INTRN, |_, smp, ctx| {
+        number(smp, ctx.priority().map(|(class, _)| class))
+    }),
+    plain("prio_offset", use_::INTRN, |_, smp, ctx| {
+        number(smp, ctx.priority().map(|(_, offset)| offset))
+    }),
     plain("bc_be_queue", use_::L4SRV, count!(backend_queue)),
     plain("bc_srv_queue", use_::L4SRV, count!(server_queue)),
     plain("fc.timer.handshake", use_::L4CLI, timer!(|t| t.handshake)),

@@ -121,6 +121,11 @@ impl hap_sample::Context for Stream<'_> {
         self.record.server_status
     }
 
+    fn priority(&self) -> Option<(i64, i64)> {
+        let (class, offset) = self.record.priority;
+        Some((class.into(), offset.into()))
+    }
+
     fn client(&self) -> Addresses {
         self.client
     }
@@ -255,15 +260,17 @@ impl LogContext for Stream<'_> {
             frontend: count(&shared.states[frontend].connections),
             backend: count(&shared.states[self.backend].current),
             server: self.server.map_or(0, |at| {
-                shared.states[self.backend].balancer.served(at).into()
+                count(&shared.states[self.backend].servers[at].current)
             }),
             retries: self.record.retries.into(),
             reused: self.record.reused,
+            redispatched: self.record.redispatched,
+            server_queue: self.record.server_queue as i64,
+            backend_queue: self.record.backend_queue as i64,
             bytes_from_server: self.record.bytes_out as i64,
             bytes_from_client: self.record.bytes_in as i64,
             logs: shared.logs.proxies[frontend].count.load(Ordering::Relaxed),
             request: self.record.number,
-            ..Counts::default()
         }
     }
 
@@ -332,6 +339,16 @@ impl Target for Stream<'_> {
 
     fn client_mut(&mut self) -> &mut Addresses {
         &mut self.client
+    }
+
+    fn set_priority(&mut self, class: bool, value: i64) {
+        let (old_class, offset) = self.record.priority;
+        let (new_class, new_offset) = crate::server::queue::limit_priority(value, value);
+        self.record.priority = if class {
+            (new_class, offset)
+        } else {
+            (old_class, new_offset)
+        };
     }
 
     fn error_message(&mut self, status: u16) -> Option<Message> {

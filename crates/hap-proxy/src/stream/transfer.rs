@@ -4,6 +4,7 @@
 //! http_{request,response}_forward_body, http_return_srv_error
 
 use std::cell::Cell;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
@@ -22,6 +23,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
+use super::queue::{self, Refusal};
 use super::{Outcome, Stream, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters};
@@ -229,16 +231,21 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return Outcome::Close;
     }
     let preferred = preferred_server(stream);
-    let chosen = preferred.or_else(|| state.balancer.pick(thread.group, stream));
-    let Some(server) = chosen else {
-        stream.end(b"SC");
-        stream.count_no_server();
-        return answer(stream, client, Local::Error(503)).await;
+    let obtained = {
+        let (mut request, _) = client.split();
+        queue::obtain(stream, preferred, request.gone(None)).await
     };
-    stream.server = Some(server);
+    let server = match obtained {
+        Ok(server) => server,
+        Err(why) => {
+            stream.refused(why);
+            if why == Refusal::Gone {
+                return Outcome::Close;
+            }
+            return answer(stream, client, Local::Error(503)).await;
+        }
+    };
     stream.record.queue = stream.elapsed();
-    stream.count_chosen(preferred.is_none());
-    let _served = state.balancer.serve(server);
     let settings = state.servers[server].settings();
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         return phases::answer(stream, client, redirect).await;
@@ -341,11 +348,17 @@ fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
     if !wanted || balance::hashes(&backend.balance) {
         return None;
     }
-    let servers = &stream.shared.states[stream.backend].servers;
-    stream
-        .session
-        .private
-        .server_in(stream.backend, |server| servers[server].settings().usable())
+    let state = &stream.shared.states[stream.backend];
+    let (servers, load) = (&state.servers, state.balancer.load());
+    let insists = stream.session.prefer_last;
+    // `max-keep-alive-queue`, less one.
+    let patience = backend.connections.max_keep_alive_queue;
+    stream.session.private.server_in(stream.backend, |server| {
+        let room = load.max_conn(server) == 0
+            || servers[server].current.load(Ordering::Relaxed) < load.dynamic_max(server);
+        (insists || patience == 0 || room || load.queued(server) + 1 < patience)
+            && servers[server].settings().usable()
+    })
 }
 
 /// The parts of the server side that the directions share out.
@@ -1069,6 +1082,11 @@ async fn receive_response<'r>(
             }
         }
         if head_done && content.done() && rules.done {
+            // With the whole response read and the whole request passed on the
+            // server's slot is free, however slow the client.
+            if parser.is_done() && progress.request_done.get() && stream.status != 101 {
+                stream.release_server();
+            }
             let mut filtered = filter_body(&filters, Direction::Response, &mut stream.response)
                 .map_err(|_| ResponseError::Invalid)?;
             let more = match filtered {

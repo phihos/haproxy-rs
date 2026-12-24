@@ -188,6 +188,7 @@ fn set_full_conn(proxies: &[Proxy], states: &mut [ProxyState], global: u32) {
     for ((proxy, state), allowed) in proxies.iter().zip(states).zip(allowed) {
         if !proxy.disabled && state.full_conn == 0 && proxy.caps.contains(Caps::BE) {
             state.full_conn = allowed.div_ceil(10).clamp(1, u64::from(u32::MAX)) as u32;
+            state.balancer.load().set_full_conn(state.full_conn);
         }
     }
 }

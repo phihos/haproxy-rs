@@ -14,6 +14,7 @@ use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use super::proxies::{announce, find};
 use crate::runtime::Status;
 use crate::server::state::{self, Change, Operational};
+use crate::stream::queue;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -194,8 +195,12 @@ fn set_maxconn(client: &mut Client, args: &Args<'_>) -> Answer {
     if used != text.len() {
         return Err(error("Trailing garbage in maxconn string\n"));
     }
-    client.shared.states[at.proxy].servers[at.server]
-        .change(|settings| settings.max_conn = value as u32);
+    let state = &client.shared.states[at.proxy];
+    let load = state.balancer.load();
+    state.servers[at.server].change(|settings| settings.max_conn = value as u32);
+    load.set_max_conn(at.server, value as u32);
+    // More may be waiting than the server could take.
+    queue::dequeue(state, &mut state.queues.lock(), at.server);
     Ok(Reply::Silent)
 }
 

@@ -672,6 +672,8 @@ fn is_served(action: &Action) -> bool {
             | Action::UpdateMap { .. }
             | Action::Capture { .. }
             | Action::SetAddress { .. }
+            | Action::SetPriorityClass(_)
+            | Action::SetPriorityOffset(_)
             | Action::WaitForBody {
                 large_buffer: false,
                 ..

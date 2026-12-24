@@ -135,7 +135,7 @@ impl Proxying {
         Proxying::with(config, 1, 100)
     }
 
-    fn with(config: &str, threads: usize, max_conn: u32) -> Proxying {
+    pub(crate) fn with(config: &str, threads: usize, max_conn: u32) -> Proxying {
         let mut parser = Parser::new(
             Facts::of_this_build(Default::default()),
             Box::new(TestSystem),
@@ -571,7 +571,7 @@ fn streams_and_failed_sessions_are_logged() {
 }
 
 /// What the command line at `path` answers to `commands`.
-fn command(path: &Path, commands: &str) -> String {
+pub(crate) fn command(path: &Path, commands: &str) -> String {
     let mut client = std::os::unix::net::UnixStream::connect(path).expect("connect");
     client.write_all(commands.as_bytes()).expect("send");
     client

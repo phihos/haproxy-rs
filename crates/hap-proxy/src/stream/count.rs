@@ -179,6 +179,48 @@ impl Stream<'_> {
         self.back(|c| c.last_session = epoch_seconds());
     }
 
+    /// The stream joins the queue of `server`, or of the backend, which now
+    /// has `length` streams.
+    pub(crate) fn count_queued(&self, server: Option<usize>, length: u32) {
+        let state = &self.shared.states[self.backend];
+        let mut counters = match server {
+            Some(server) => state.servers[server].counters.lock(),
+            None => state.back.lock(),
+        };
+        counters.max_queued = counters.max_queued.max(length);
+    }
+
+    /// A server is chosen anew for a stream which had `previous`
+    /// (`assign_server_and_queue`).
+    pub(crate) fn count_rechoice(&mut self, previous: usize, chosen: Option<usize>) {
+        let moved = chosen != Some(previous);
+        self.record.redispatched |= moved;
+        let count = |c: &mut counters::Backend| {
+            if moved {
+                c.redispatches += 1;
+            } else {
+                c.retries += 1;
+            }
+        };
+        self.back(count);
+        count(
+            &mut self.shared.states[self.backend].servers[previous]
+                .counters
+                .lock(),
+        );
+    }
+
+    /// The server counts the connection of the stream no more.
+    pub(crate) fn count_disconnection(&mut self) {
+        if std::mem::take(&mut self.connected)
+            && let Some(server) = self.server
+        {
+            self.shared.states[self.backend].servers[server]
+                .current
+                .fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
     /// A connection to the server is about to be used (`connect_server`).
     pub(crate) fn count_connection(&mut self, reused: bool) {
         self.both(|c| {
@@ -244,13 +286,7 @@ impl Stream<'_> {
         }
         self.count_failure();
         self.count_times();
-        if std::mem::take(&mut self.connected)
-            && let Some(server) = self.server
-        {
-            shared.states[self.backend].servers[server]
-                .current
-                .fetch_sub(1, Ordering::Relaxed);
-        }
+        self.release_server();
     }
 
     /// Aborts and errors, as the termination state tells them.
@@ -266,6 +302,10 @@ impl Stream<'_> {
                 c.connects += retries;
             });
             self.server_counters(|c| c.sessions += retries);
+        }
+        // What ends in a queue is counted where it happens.
+        if state == b'Q' {
+            return;
         }
         // A `mode tcp` stream has no analyser which would count an abort of
         // its own: `process_stream` and `sess_set_term_flags` do.
