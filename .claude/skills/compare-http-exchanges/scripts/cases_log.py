@@ -78,3 +78,27 @@ CASES.append({"name": "rule-capture-only", "config": "    http-request capture r
 CASES.append({"name": "captures-bad-request", "config": CAP, "send": b"G( / HTTP/1.1\r\n\r\n"})
 # a declared slot does not delay a log which only needs the request
 CASES.append({"name": "declare-logs-early", "config": "    declare capture request len 4\n    log-format \"%r\"\n", "send": C, "serve": SC})
+# the body which `wait-for-body` holds counts as received
+P = b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\n"
+for name, rule in [("", ""), ("-deny", "    http-request deny\n")]:
+    CASES.append({"name": "wait-for-body" + name, "send": [P + b"hel", 0.2, b"loworld"],
+                  "config": "    http-request wait-for-body time 1s\n" + rule + "    log-format \"%U %B %ST TR=%TR Tw=%Tw\"\n"})
+CASES.append({"name": "expect-wait", "config": "    http-request wait-for-body time 1s\n    log-format \"%U %ST\"\n",
+              "send": [b"POST /p HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n", 0.2, b"hi"]})
+# `%TR` is there once request processing ends, a deny or a redirect; rules which fail or drop leave it unset.
+F = "    log-format \"TR=%TR Tw=%Tw %ST %U %ts\"\n"
+D = [b"GET /a HTTP/1.1\r\n", 0.15, b"Host: a\r\n\r\n"]
+for name, rule in [("plain", ""), ("deny", "http-request deny"), ("tarpit", "timeout tarpit 200ms\n    http-request tarpit"),
+        ("return", "http-request return status 200"), ("redirect-rule", "http-request redirect location /x"),
+        ("redirect-kw", "redirect location /x"), ("auth", "http-request auth"), ("reject", "http-request reject"),
+        ("silent-drop", "http-request silent-drop"), ("rule-fails", "http-request replace-path (.*) " + "a" * 20000),
+        ("pause", "http-request pause 200ms"), ("pause-deny", "http-request pause 200ms\n    http-request deny"),
+        ("wait-timeout", "http-request wait-for-body time 200ms"), ("no-server", "default_backend d\nbackend d")]:
+    CASES.append({"name": "TR-" + name, "config": F + "    " + rule + "\n", "send": D, "serve": [REQ, OK], "wait": 0.6})
+CASES.append({"name": "TR-wait-timeout-body", "config": F + "    http-request wait-for-body time 200ms\n", "send": b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nab", "wait": 0.8})
+CASES.append({"name": "TR-wait-abort", "config": F + "    http-request wait-for-body time 2s\n", "send": [b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nab", 0.2, SHUT]})
+# a client which leaves while its request is held
+for name, rule, send in [("pause", "http-request pause 1s", b"GET /p HTTP/1.1\r\nHost: a\r\n\r\n"),
+        ("tarpit", "timeout tarpit 1s\n    http-request tarpit", b"GET /p HTTP/1.1\r\nHost: a\r\n\r\n")]:
+    CASES.append({"name": "leaves-" + name, "config": "    " + rule + "\n    log-format \"TR=%TR Tw=%Tw Ta=%Ta %ST %ts\"\n",
+                  "send": [send, 0.2, SHUT], "wait": 1.5})

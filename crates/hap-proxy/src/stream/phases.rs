@@ -86,6 +86,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return answer(stream, client, intercept).await;
     }
     client_cookie(stream);
+    stream.record.request = stream.elapsed();
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
@@ -99,13 +100,21 @@ pub(super) async fn answer<C: Client>(
     client: &mut C,
     intercept: Intercept<'_>,
 ) -> Outcome {
+    // A rule which answers in place of a server ends the request there; one
+    // which drops it, or fails, does not (`request_ts`).
+    if let Intercept::Reply(_, [_, b'R']) | Intercept::Made(_, [_, b'R']) = intercept {
+        stream.record.request = stream.elapsed();
+    }
     let (local, termination) = match intercept {
         Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
         Intercept::Made(message, termination) => (Local::Made(message), termination),
         Intercept::Error(status, termination) => (Local::Error(status), termination),
         Intercept::Tarpit(reply) => {
             stream.end(b"PT");
-            if !tarpit(stream, client).await {
+            let held = tarpit(stream, client).await;
+            stream.record.queue = stream.elapsed();
+            if !held {
+                stream.status = 500;
                 return Outcome::Close;
             }
             (Local::Reply(reply), *b"PT")
@@ -291,12 +300,16 @@ async fn hold_request<'a, C: Client>(
     let shared = stream.shared.clone();
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let gone = Intercept::Abort(*b"CR");
+    let left = |stream: &mut Stream<'_>| stream.record.request = stream.elapsed();
     match wait {
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {
                 () = sleep(delay) => Ok(()),
-                () = request.gone() => Err(gone),
+                () = request.gone() => {
+                    left(stream);
+                    Err(gone)
+                }
             }
         }
         Wait::Interim(mut message) => {
@@ -330,16 +343,23 @@ async fn hold_request<'a, C: Client>(
                         None => std::future::pending().await,
                     }
                 };
+                let held = log::payload(&stream.request);
                 let received = tokio::select! {
                     received = request.receive(&mut stream.request, timeout) => received,
                     () = expired => Err(RequestError::TimedOut),
                 };
                 stream.body_sizes[0] = request.body_size();
+                stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
                 match received {
                     Ok(()) => {}
                     Err(RequestError::TimedOut) if no_fail => break,
                     Err(RequestError::TimedOut) => return Err(Intercept::Error(408, *b"cR")),
-                    Err(RequestError::Closed) => return Err(gone),
+                    // C answers 400 to a client which may still read.
+                    Err(RequestError::Closed) => {
+                        left(stream);
+                        stream.status = 400;
+                        return Err(gone);
+                    }
                     Err(RequestError::Invalid(status)) => {
                         return Err(Intercept::Error(status, *b"PR"));
                     }

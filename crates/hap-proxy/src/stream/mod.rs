@@ -91,7 +91,6 @@ impl<'a> Stream<'a> {
             .request_line()
             .map(|line| context::format_request_line(line, shared.uri_length));
         let mut record = Record::new(session, &shared.logs.requests);
-        record.request = session.accepted_at.elapsed().as_millis() as i64;
         record.bytes_in = log::payload(&request);
         let frontend = &shared.proxies[session.frontend];
         let captured = Captured::new(frontend);
