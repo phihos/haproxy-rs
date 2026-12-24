@@ -59,4 +59,6 @@ different, and `port supersede <id> <new ids>`. An open blocked item keeps the g
 Never weaken a gate, drop a test from the ratchet, or mark an upstream commit as not applicable to make progress. If a
 gate itself is wrong, prove it with the reference binary and tell the user.
 
+When `main` is matched for the first time, tell the user that the weekly runs in `docs/WEEKLY.md` can be set up now.
+
 When the goal is met, `port release` if the target is a release, and report: version matched, commits ported, deviations.
