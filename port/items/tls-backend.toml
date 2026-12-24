@@ -10,4 +10,6 @@ details = """
 `server ... ssl`: verify none and required, verifyhost and SNI (sni, sni-auto) with C's host name rules, client certificates, ALPN and the choice of the protocol, session reuse, 0-RTT as far as rustls allows.
 server/idle.rs shares idle connections by a Key of address, port and pool-conn-name: SNI, client certificate and ALPN belong into it as in be_calculate_conn_hash(), or requests cross over.
 Before the start: read which tests of reg-tests/ssl need nothing else and adapt `vtc`.
+Certificates of servers are checked by hap_tls::server::chain with the purpose of a server. Its review found eight kinds of certificate accepted that OpenSSL refuses: run the certificate cases of compare-tls-handshakes for
+servers too, with verifyhost and SNI names, before the hand-in. option httpslog and ssl_fc come with samples-tls.
 """

@@ -10,4 +10,6 @@ details = """
 Parts 3 and 4 of lua-load; its report says what is accepted and refused now. Names registered while loading must be known to later lines (`lua.<name>` fetches and converters are rejected at -c today, C accepts them).
 set_loglevel, marks, priorities, nice; core.log to syslog while parsing; `http-buffer-request` and bodies for scripts. The feature LUA is reported at the end, which lets 33 tests run: list what they then show.
 Before the start: choose the tests marked feature LUA whose needs are met.
+From lua-load: `return act.ABORT` without txn:done keeps the stream open in C after the client's half-close, ours ends it at once: compare again and do as C does. capture.req.uri is filled in ours where C has it only with %r in the log.
+tune.fd.tables against lua-load, os.getenv, core.log to syslog while parsing, internal_errors and failed_req of TCP actions. No load test of TCP rule actions was made.
 """

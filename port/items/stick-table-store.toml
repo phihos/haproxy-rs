@@ -13,4 +13,5 @@ reference counts, access from several threads with one lock per shard as in C. T
 A new crate hap-stick if hap-sample need not know the storage; keep hap-sample free of cycles (a trait in its Context).
 Time is passed in, so that expiry and rates can be tested exactly. Keys come from the network: memory stays within `size`.
 Proof: random operation sequences with C's functions (compare-with-c-internals, stateful code), rates included.
+In `track-sc*` rules C's messages about unresolved arguments say `ACL keyword 'x' in proxy 'l'`, ours name the http-request expression, unless sample-registry has corrected it.
 """

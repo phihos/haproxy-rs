@@ -27,3 +27,6 @@ it, ask for the rebase alone.
 
 Each finding: file and line, what C does and where, what this does instead. Style preferences are not findings. If nothing is
 left, merge exactly the commit you reviewed.
+
+Code that decides about trust (certificates, access rules, sessions taken up again) is read line by line, with the question what it accepts that C refuses. Then
+make those inputs yourself and try them on both proxies: random mutations of good input do not reach them.
