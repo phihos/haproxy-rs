@@ -1,2 +1,8 @@
+reg-tests/balance/balance-rr.vtc
+reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc
+reg-tests/http-messaging/h1_absolute_uri_no_host.vtc
+reg-tests/http-messaging/h1_chunked_resp_to_http10.vtc
+reg-tests/http-messaging/h1_error_after_content_length.vtc
+reg-tests/http-messaging/h1_set_method_head_resp.vtc
 reg-tests/spoe/wrong_init.vtc
 reg-tests/startup/check_condition.vtc
