@@ -96,8 +96,7 @@ def apply(run, step):
         sent = sent.replace("{}", "#" + named)
     out = run.talk("adm", [sent.replace("{dir}", run.dir).encode()])
     out = c.mask(out, run, {})
-    # What C's thread happened to look up last shows here.
-    return re.sub(r"(type=bool, .*)idx=(tree|list), pattern=unknown", r"\1idx=?, pattern=unknown", out)
+    return out
 
 
 def main():

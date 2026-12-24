@@ -924,6 +924,8 @@ def mask(data, run, options):
     # Where C has the address of an entry, ours is made to look like one.
     text = re.sub(r"(?m)^((?:> )?)0x[0-9a-f]+ ", r"\g<1>0xENTRY ", text)
     text = re.sub(r"unknown\(0x[0-9a-f]+\)", "unknown(FUNCTION)", text)
+    # `get acl` of a `bool` keeps what the thread's last lookup left there.
+    text = re.sub(r"(type=bool, .*)idx=(tree|list), pattern=unknown", r"\1idx=?, pattern=unknown", text)
     if "# pxname" in text:
         text = mask_csv(text, options.get("columns"))
     # show info, plain, typed and JSON
