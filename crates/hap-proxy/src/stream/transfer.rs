@@ -23,7 +23,7 @@ use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::{Outcome, Stream, tunnel};
 use crate::balance;
-use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
+use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, server_modes, write_all};
 use crate::log;
 use crate::lua::Wake;
 use crate::server::idle::{Key, Lease, Place};
@@ -355,6 +355,11 @@ async fn forward<C: Client>(
     let (read, writer) = tokio::io::split(transport);
     let mut request_writer = Writer::new(false);
     let mut exchange = Exchange::default();
+    exchange.modes = server_modes(
+        &shared.proxies[stream.session.frontend],
+        &shared.proxies[stream.backend],
+        &shared.global,
+    );
     let mut head = Vec::new();
     let more = client.split().0.announced();
     stream.sent.req_out += log::payload(&stream.request);

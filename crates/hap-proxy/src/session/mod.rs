@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
 use hap_config::proxy::Mode;
+use hap_config::proxy::options::Flags;
 use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{Tlv, Transport};
@@ -16,7 +17,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 use crate::errors;
-use crate::h1::{Front, ReadError, Reader, write_all};
+use crate::h1::{Front, ReadError, Reader, client_modes, write_all};
 use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
@@ -99,6 +100,10 @@ async fn read_request(
     } else {
         request
     });
+    let closes_idle = !shared.proxies[frontend]
+        .options
+        .on
+        .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
     let mut message = Message::new(shared.message_capacity());
     let mut state = shared.state.subscribe();
     loop {
@@ -127,8 +132,9 @@ async fn read_request(
                 return Request::Head(message);
             }
         }
-        // A soft stop closes connections that wait for a next request.
-        if waiting && *state.borrow_and_update() == State::Stopping {
+        // A soft stop closes connections that wait for a next request, unless
+        // `option idle-close-on-response` leaves that to the next response.
+        if waiting && closes_idle && *state.borrow_and_update() == State::Stopping {
             return Request::Gone;
         }
         // Without a deadline of its own an idle connection has that of the
@@ -140,7 +146,7 @@ async fn read_request(
         };
         let read = tokio::select! {
             read = front.reader.fill_before(inactivity, deadline) => read,
-            changed = state.changed(), if waiting => {
+            changed = state.changed(), if waiting && closes_idle => {
                 if changed.is_ok() {
                     continue;
                 }
@@ -292,6 +298,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             }
         };
         front.close_with(shared.clone(), session.frontend);
+        front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
         if let Some(line) = message.request_line() {
             front.exchange.client_request(
                 line.method,

@@ -17,12 +17,26 @@ pub enum Want {
     Tunnel,
 }
 
+/// What the options say of a connection's life.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modes {
+    /// A message without `Connection: keep-alive` of its own ends the
+    /// connection: `option httpclose` of the frontend for the client, `option
+    /// httpclose` or `http-server-close` for the server.
+    pub force_close: bool,
+    /// `option http-pretend-keepalive`: the server is not told of a close.
+    pub pretend_keepalive: bool,
+    /// `h1-do-not-close-on-insecure-transfer-encoding`
+    pub keep_on_te_with_length: bool,
+}
+
 /// One connection's view of a request and its response (C's `struct h1s`).
 #[derive(Debug, Clone)]
 pub struct Exchange {
     pub method: Method,
     pub status: u16,
     pub want: Want,
+    pub modes: Modes,
     /// The message flags of the request on this connection.
     pub request_flags: u32,
     /// No body goes out with the response.
@@ -37,6 +51,7 @@ impl Default for Exchange {
             method: Method::Other,
             status: 0,
             want: Want::KeepAlive,
+            modes: Modes::default(),
             request_flags: 0,
             bodyless_response: false,
             bodyless_request: false,
@@ -373,20 +388,27 @@ impl Writer {
         } else if has(self.flags, MsgFlags::CONN_CLO) {
             ex.want = Want::Close;
         }
+        // Of the request this is only asked about the server connection.
+        if ex.want == Want::KeepAlive
+            && ex.modes.force_close
+            && !has(self.flags, MsgFlags::CONN_KAL)
+        {
+            ex.want = Want::Close;
+        }
         ex.stop_keeping(stopping);
         if ex.want == Want::Tunnel || has(self.flags, MsgFlags::CONN_UPG) {
             return None;
         }
-        match ex.want {
-            Want::KeepAlive => {
-                let needed = if self.response() {
-                    !ver_11 || !has(self.flags & ex.request_flags, MsgFlags::VER_11)
-                } else {
-                    !ver_11
-                };
-                needed.then_some(b"keep-alive")
+        if self.response() {
+            match ex.want {
+                Want::KeepAlive => (!ver_11 || !has(ex.request_flags, MsgFlags::VER_11))
+                    .then_some(b"keep-alive"),
+                _ => ver_11.then_some(b"close"),
             }
-            _ => ver_11.then_some(b"close"),
+        } else if ex.want == Want::KeepAlive || ex.modes.pretend_keepalive {
+            (!ver_11).then_some(b"keep-alive")
+        } else {
+            ver_11.then_some(b"close")
         }
     }
 
@@ -418,7 +440,9 @@ impl Writer {
             let te_and_length = MsgFlags::XFER_ENC | MsgFlags::CLEN;
             if self.flags & te_and_length == te_and_length {
                 self.flags &= !MsgFlags::CLEN;
-                ex.want = Want::Close;
+                if !ex.modes.keep_on_te_with_length {
+                    ex.want = Want::Close;
+                }
             } else if self.flags & (MsgFlags::VER_11 | MsgFlags::XFER_ENC) == MsgFlags::XFER_ENC {
                 ex.want = Want::Close;
             } else if has(self.flags, MsgFlags::CLEN)

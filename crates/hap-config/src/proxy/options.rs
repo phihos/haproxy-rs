@@ -189,6 +189,8 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::ALLBACKUPS)
     // served by the streams
     .union(Flags::HTTP_BUFFER_REQUEST)
+    .union(Flags::HTTP_PRETEND_KEEPALIVE)
+    .union(Flags::IDLE_CLOSE_ON_RESPONSE)
     // served by the logs
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)
@@ -393,11 +395,6 @@ fn option(line: &mut Line) -> Outcome {
             match modifier {
                 Modifier::Plain => {
                     line.proxy.options.http_mode = Some(mode);
-                    // Keeping connections alive is what happens anyway.
-                    if mode != HttpMode::KeepAlive {
-                        let keyword = line.statement.arg(1);
-                        line.context.not_served(&[b"option ", keyword].concat());
-                    }
                     return state.outcome();
                 }
                 Modifier::No => {
