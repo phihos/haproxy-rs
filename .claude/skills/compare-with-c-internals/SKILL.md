@@ -41,5 +41,9 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 - A harness that sets state the real caller does not (flags of the other direction, a fresh struct each call) invents
   differences. Copy the caller's loop.
 - Functions that take `struct buffer` treat a full buffer specially; vary the buffer size, not only the input.
+- Small pure functions fit one harness: a line is `op<TAB>hex args`, both sides print one line; see
+  `crates/hap-core/tests/support/mod.rs` and `tests/data/c_results.tsv`.
+- Do not feed functions that resolve names (`PA_O_RESOLVE`, `url2sa`) random input: they ask the DNS. `getenv("_")` differs
+  between the two processes. `get_gmtime(0)` returns a zeroed struct while its cache is empty.
 - `http-hardening` rules are in the thread-local `http_hdng_chk.rules`; violations in `global.acc_h*_vio` plus
   `err_pos = -1`.

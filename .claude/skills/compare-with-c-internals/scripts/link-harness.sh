@@ -12,6 +12,12 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$ref"
 # the options the reference was built with, to get its flags and link line
 options="TARGET=linux-glibc $(./haproxy -vv | sed -n 's/^ *OPTIONS = //p')"
+# a reference built against a private OpenSSL (see port.py) needs it again
+ssl=$(./haproxy -vv | sed -n 's/^Built with SSL library version : OpenSSL \([0-9.]*\).*/\1/p')
+dir=$(dirname "$ref")/openssl-$ssl
+if [ -n "$ssl" ] && [ -d "$dir/lib" ]; then
+	options="$options SSL_INC=$dir/include SSL_LIB=$dir/lib"
+fi
 compile=$(make -n $options -W src/h1.c src/h1.o | grep ' -c -o src/h1\.o src/h1\.c' | tail -1)
 link=$(make -n $options -W src/h1.c haproxy | grep '^cc .* -o haproxy ')
 ${compile%% -c -o src/h1.o*} -c -o "$tmp/harness.o" "$src"
