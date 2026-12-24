@@ -16,6 +16,22 @@ pub enum DerError {
     BmpLength,
     UniversalLength,
     Characters,
+    FieldMissing,
+    LengthMismatch,
+    UnexpectedEoc,
+    NotConstructed,
+    NotPrimitive,
+    ExplicitNotConstructed,
+    ZeroContent,
+    Padding,
+    ObjectEncoding,
+    BooleanLength,
+    NullLength,
+    ShortString,
+    BitsLeft,
+    ExplicitLength,
+    /// A public key that is not a point of its curve.
+    Point,
 }
 
 impl DerError {
@@ -32,10 +48,27 @@ impl DerError {
             Self::BmpLength => "bmpstring is wrong length",
             Self::UniversalLength => "universalstring is wrong length",
             Self::Characters => "illegal characters",
+            Self::FieldMissing => "field missing",
+            Self::LengthMismatch => "sequence length mismatch",
+            Self::UnexpectedEoc => "unexpected eoc",
+            Self::NotConstructed => "sequence not constructed",
+            Self::NotPrimitive => "type not primitive",
+            Self::ExplicitNotConstructed => "explicit tag not constructed",
+            Self::ZeroContent => "illegal zero content",
+            Self::Padding => "illegal padding",
+            Self::ObjectEncoding => "invalid object encoding",
+            Self::BooleanLength => "boolean is wrong length",
+            Self::NullLength => "null is wrong length",
+            Self::ShortString => "string too short",
+            Self::BitsLeft => "invalid bit string bits left",
+            Self::ExplicitLength => "explicit length mismatch",
+            Self::Point => "decode error",
         }
     }
 }
 
+/// The bit of an identifier that says the content is made of values.
+const CONSTRUCTED: u8 = 0x20;
 pub const BOOLEAN: u8 = 0x01;
 pub const INTEGER: u8 = 0x02;
 pub const BIT_STRING: u8 = 0x03;
@@ -129,49 +162,122 @@ impl<'a> Der<'a> {
         })
     }
 
-    /// The next value, which must have this tag.
+    /// The next field of a SEQUENCE, which must have this tag, with the
+    /// complaints of OpenSSL's templates in their order: the framing of the
+    /// value, then its tag, then its form. Primitive contents are checked.
     pub fn expect(&mut self, tag: u8) -> Result<Value<'a>, DerError> {
-        let value = self.any()?;
-        if value.tag != tag {
+        let value = self.field()?;
+        if value.tag & !CONSTRUCTED != tag & !CONSTRUCTED {
             return Err(DerError::WrongTag);
+        }
+        match (tag & CONSTRUCTED != 0, value.tag & CONSTRUCTED != 0) {
+            (true, false) if tag & 0xc0 != 0 => return Err(DerError::ExplicitNotConstructed),
+            (true, false) => return Err(DerError::NotConstructed),
+            (false, true) => return Err(DerError::NotPrimitive),
+            _ => {}
+        }
+        // Implicitly tagged values are checked by who knows their type.
+        if tag & 0xc0 == 0 {
+            primitive(value)?;
         }
         Ok(value)
     }
 
-    /// The content of the next value, which must have this tag.
+    /// The next field, whatever it is; there must be one.
+    pub fn field(&mut self) -> Result<Value<'a>, DerError> {
+        if self.rest.is_empty() {
+            return Err(DerError::FieldMissing);
+        }
+        if self.rest.starts_with(&[0, 0]) {
+            return Err(DerError::UnexpectedEoc);
+        }
+        self.any()
+    }
+
+    /// The content of the next field, which must have this tag.
     pub fn enter(&mut self, tag: u8) -> Result<Der<'a>, DerError> {
         Ok(Der::new(self.expect(tag)?.content))
     }
 
-    /// The next value if it has this tag.
+    /// The next field if it has this tag.
     pub fn optional(&mut self, tag: u8) -> Result<Option<Value<'a>>, DerError> {
-        if self.peek() == Some(tag) {
-            self.any().map(Some)
+        if self
+            .peek()
+            .is_some_and(|next| next & !CONSTRUCTED == tag & !CONSTRUCTED)
+        {
+            self.expect(tag).map(Some)
         } else {
             Ok(None)
         }
     }
-}
 
-/// The first framing error of `content`, looking into every constructed
-/// value: OpenSSL meets it before it can tell that the structure is wrong.
-pub fn framing(content: &[u8]) -> Option<DerError> {
-    let mut left = vec![Der::new(content)];
-    while let Some(mut values) = left.pop() {
-        if values.is_empty() {
-            continue;
-        }
-        match values.any() {
-            Ok(value) => {
-                left.push(values);
-                if value.tag & 0x20 != 0 {
-                    left.push(Der::new(value.content));
-                }
-            }
-            Err(e) => return Some(e),
+    /// The last field of a SEQUENCE when it may be left out. OpenSSL does not
+    /// treat it as optional when something is there.
+    pub fn last(&mut self, tag: u8) -> Result<Option<Value<'a>>, DerError> {
+        if self.rest.is_empty() {
+            Ok(None)
+        } else {
+            self.expect(tag).map(Some)
         }
     }
-    None
+
+    /// The end of what an explicit tag wraps.
+    pub fn end_explicit(&self) -> Result<(), DerError> {
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(DerError::ExplicitLength)
+        }
+    }
+
+    /// The end of a SEQUENCE: nothing may follow.
+    pub fn end(&self) -> Result<(), DerError> {
+        match self.rest {
+            [] => Ok(()),
+            [0, 0, ..] => Err(DerError::UnexpectedEoc),
+            _ => Err(DerError::LengthMismatch),
+        }
+    }
+}
+
+/// What OpenSSL checks of a primitive content when it decodes it.
+pub fn primitive(value: Value) -> Result<(), DerError> {
+    let content = value.content;
+    match value.tag {
+        BOOLEAN if content.len() != 1 => Err(DerError::BooleanLength),
+        0x05 if !content.is_empty() => Err(DerError::NullLength),
+        INTEGER | 0x0a => match content {
+            [] => Err(DerError::ZeroContent),
+            [0, next, ..] if *next < 0x80 => Err(DerError::Padding),
+            [0xff, next, ..] if *next >= 0x80 => Err(DerError::Padding),
+            _ => Ok(()),
+        },
+        OID => {
+            // The last byte ends a number, and no number starts with a zero
+            // digit.
+            let mut start = true;
+            for &b in content {
+                if start && b == 0x80 {
+                    return Err(DerError::ObjectEncoding);
+                }
+                start = b & 0x80 == 0;
+            }
+            if content.is_empty() || !start {
+                return Err(DerError::ObjectEncoding);
+            }
+            Ok(())
+        }
+        BIT_STRING => match content.first() {
+            None => Err(DerError::ShortString),
+            Some(&left) if left > 7 => Err(DerError::BitsLeft),
+            Some(_) => Ok(()),
+        },
+        BMP_STRING if !content.len().is_multiple_of(2) => Err(DerError::BmpLength),
+        UNIVERSAL_STRING if !content.len().is_multiple_of(4) => Err(DerError::UniversalLength),
+        UTC_TIME if content.len() < 13 => Err(DerError::ShortUtcTime),
+        GENERALIZED_TIME if content.len() < 15 => Err(DerError::ShortGeneralizedTime),
+        _ => Ok(()),
+    }
 }
 
 /// An unsigned INTEGER without its leading zeros.

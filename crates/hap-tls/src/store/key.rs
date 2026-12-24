@@ -9,7 +9,7 @@ use std::fmt;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
 
 use super::decrypt;
-use crate::pem::{Block, PemError, Reader};
+use crate::pem::{Block, PemError, Reader, cipher_info};
 use crate::x509::der::{self, Der, DerError, context};
 use crate::x509::{Algorithm, Curve, PublicKey, rsa_public};
 
@@ -28,6 +28,10 @@ pub enum KeyError {
     BadDecrypt,
     /// The pass phrase is wrong: of an `ENCRYPTED PRIVATE KEY`.
     Cipher,
+    /// A block with a header that is not an encryption.
+    NotProcType,
+    /// An elliptic curve key whose public point is not on the curve.
+    Point,
 }
 
 impl KeyError {
@@ -40,6 +44,8 @@ impl KeyError {
             Self::NoPassword => "error:04800068:PEM routines::bad password read",
             Self::BadDecrypt => "error:04800065:PEM routines::bad decrypt",
             Self::Cipher => "error:11800074:PKCS12 routines::pkcs12 cipherfinal error",
+            Self::NotProcType => "error:0480006B:PEM routines::not proc type",
+            Self::Point => "error:0800008E:elliptic curve routines::decode error",
         }
     }
 }
@@ -172,6 +178,14 @@ impl From<DerError> for Failure {
 }
 
 fn key_of(block: Block, phrases: &mut dyn PassPhrases) -> Result<Option<PrivateKey>, Failure> {
+    // OpenSSL reads the header of every block, and one it cannot make sense of
+    // ends the search.
+    if let Err(why) = cipher_info(&block.header) {
+        return Err(Failure::Final(match why {
+            "not proc type" => KeyError::NotProcType,
+            _ => KeyError::Unsupported,
+        }));
+    }
     let format = match block.name.as_slice() {
         b"PRIVATE KEY" => Some(Format::Pkcs8),
         b"ENCRYPTED PRIVATE KEY" => None,
@@ -208,7 +222,8 @@ impl Failure {
     fn from_parse(e: DerError) -> Self {
         // A SEQUENCE that ends early lacks a field.
         Self::Skip(match e {
-            DerError::HeaderTooLong => KeyError::MissingField,
+            DerError::FieldMissing => KeyError::MissingField,
+            DerError::Point => KeyError::Point,
             _ => KeyError::Malformed,
         })
     }
@@ -277,14 +292,29 @@ fn sec1(content: &[u8]) -> Result<Sec1<'_>, DerError> {
         Some(v) => Some(Curve::from_parameters(Some(Der::new(v.content).any()?))),
         None => None,
     };
-    let point = match fields.optional(context(1))? {
+    let point = match fields.last(context(1))? {
         Some(v) => Der::new(v.content)
             .expect(der::BIT_STRING)?
             .content
             .get(1..),
         None => None,
     };
+    fields.end()?;
     Ok((scalar, curve, point))
+}
+
+/// Whether an uncompressed public point is on its curve; true when there is
+/// no code to tell.
+fn on_curve(curve: Curve, point: &[u8]) -> bool {
+    use graviola::signing::ecdsa::{P256, P384, VerifyingKey};
+    if point.first() != Some(&4) || !graviola::util::is_cpu_supported() {
+        return true;
+    }
+    match curve {
+        Curve::P256 => VerifyingKey::<P256>::from_x962_uncompressed(point).is_ok(),
+        Curve::P384 => VerifyingKey::<P384>::from_x962_uncompressed(point).is_ok(),
+        _ => true,
+    }
 }
 
 /// The public point of a scalar, on the curves there is code for.
@@ -321,7 +351,10 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
         Format::Sec1 => {
             let (scalar, curve, public) = sec1(data)?;
             // OpenSSL needs the curve.
-            let curve = curve.ok_or(DerError::HeaderTooLong)?;
+            let curve = curve.ok_or(DerError::FieldMissing)?;
+            if public.is_some_and(|p| !on_curve(curve, p)) {
+                return Err(DerError::Point);
+            }
             let public = public.map(<[u8]>::to_vec);
             let public = public.or_else(|| point(curve, scalar));
             (Algorithm::Ec(curve), curve.bits(), public)
@@ -348,6 +381,9 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                 }
                 Algorithm::Ec(curve) => {
                     let (scalar, _, public) = sec1(inner)?;
+                    if public.is_some_and(|p| !on_curve(curve, p)) {
+                        return Err(DerError::Point);
+                    }
                     let public = public.map(<[u8]>::to_vec);
                     let public = public.or_else(|| point(curve, scalar));
                     (algorithm, curve.bits(), public)

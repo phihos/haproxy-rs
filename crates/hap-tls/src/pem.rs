@@ -47,17 +47,84 @@ pub struct Block {
 
 impl Block {
     /// What OpenSSL says of the header of a block that needs no pass phrase,
-    /// such as a certificate: `PEM_get_EVP_CIPHER_INFO()`. An encrypted one
-    /// would prompt, and -c has no terminal for that.
+    /// such as a certificate. An encrypted one would prompt, and -c has no
+    /// terminal for that.
     pub fn header_error(&self) -> Option<&'static str> {
-        if self.header.is_empty() {
-            None
-        } else if self.header.starts_with(b"Proc-Type:") {
-            Some("bad password read")
-        } else {
-            Some("not proc type")
+        match cipher_info(&self.header) {
+            Ok(None) => None,
+            Ok(Some(_)) => Some("bad password read"),
+            Err(why) => Some(why),
         }
     }
+}
+
+/// The ciphers of `DEK-Info` and their IV lengths, as far as OpenSSL's usual
+/// names go.
+fn iv_length(name: &[u8]) -> Option<usize> {
+    let name = name.to_ascii_uppercase();
+    let name = std::str::from_utf8(&name).ok()?;
+    let (family, mode) = name.split_once('-').unwrap_or((name, ""));
+    Some(match (family, mode) {
+        ("AES128" | "AES192" | "AES256" | "CAMELLIA128" | "CAMELLIA192" | "CAMELLIA256", "") => 16,
+        ("AES" | "CAMELLIA" | "ARIA", _) => match mode.split_once('-')?.1 {
+            "ECB" => 0,
+            _ => 16,
+        },
+        ("DES3" | "DES" | "BF" | "CAST" | "RC2", "") => 8,
+        ("DES" | "BF" | "CAST5" | "RC2" | "IDEA", _) => {
+            if mode.ends_with("ECB") || matches!(mode, "EDE" | "EDE3") {
+                0
+            } else {
+                8
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// An encryption as a header says it: the cipher and its IV.
+pub type CipherInfo<'a> = (&'a [u8], Vec<u8>);
+
+/// `PEM_get_EVP_CIPHER_INFO()`: nothing for a block without header. A header
+/// that stops OpenSSL without a word gives `PEM lib`.
+pub fn cipher_info(header: &[u8]) -> Result<Option<CipherInfo<'_>>, &'static str> {
+    let skip = |text: &[u8], set: &[u8]| text.iter().take_while(|&c| set.contains(c)).count();
+    if header.is_empty() || header.starts_with(b"\n") {
+        return Ok(None);
+    }
+    let rest = header.strip_prefix(b"Proc-Type:").ok_or("not proc type")?;
+    let rest = &rest[skip(rest, b" \t")..];
+    let rest = rest.strip_prefix(b"4,").ok_or("PEM lib")?;
+    let rest = &rest[skip(rest, b" \t")..];
+    let rest = rest
+        .strip_prefix(b"ENCRYPTED")
+        .filter(|r| r.first().is_some_and(|c| b" \t\r\n".contains(c)))
+        .ok_or("not encrypted")?;
+    let rest = &rest[skip(rest, b" \t\r")..];
+    let rest = rest.strip_prefix(b"\n").ok_or("short header")?;
+    let rest = rest.strip_prefix(b"DEK-Info:").ok_or("not dek info")?;
+    let rest = &rest[skip(rest, b" \t")..];
+    let end = rest
+        .iter()
+        .position(|c| b" \t,".contains(c))
+        .unwrap_or(rest.len());
+    let (name, rest) = rest.split_at(end);
+    // The name is a C string, which a newline is part of.
+    let length = iv_length(name).ok_or("unsupported encryption")?;
+    let mut rest = &rest[skip(rest, b" \t")..];
+    if length > 0 {
+        rest = rest.strip_prefix(b",").ok_or("missing dek iv")?;
+    } else if rest.starts_with(b",") {
+        return Err("unexpected dek iv");
+    }
+    let digit = |c: Option<&u8>| {
+        c.and_then(|&c| (c as char).to_digit(16))
+            .ok_or("bad iv chars")
+    };
+    let iv = (0..length)
+        .map(|i| Ok((digit(rest.get(2 * i))? << 4 | digit(rest.get(2 * i + 1))?) as u8))
+        .collect::<Result<_, &'static str>>()?;
+    Ok(Some((name, iv)))
 }
 
 /// The content of a block may be a private key: it is never printed.

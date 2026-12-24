@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::key::{self, KeyError, PassPhrases};
 use super::{Environment, Report, Store, text};
-use crate::pem::{PemError, Reader};
+use crate::pem::{PemError, Reader, cipher_info};
 use crate::x509::{Certificate, check_crl};
 
 /// Which keyword a store was first loaded for.
@@ -71,12 +71,13 @@ impl CaFile {
                     lists.push(block.data);
                 }
                 // A key is of no use here, but a broken one is an error.
+                b"ENCRYPTED PRIVATE KEY" => {
+                    cipher_info(&block.header)?;
+                }
                 name if name != b"ENCRYPTED PRIVATE KEY"
                     && name.windows(11).any(|w| w == b"PRIVATE KEY") =>
                 {
-                    if !block.header.is_empty() && !block.header.starts_with(b"Proc-Type:") {
-                        return Err("not proc type");
-                    }
+                    let encryption = cipher_info(&block.header)?;
                     let known = matches!(
                         name,
                         b"PRIVATE KEY"
@@ -91,6 +92,9 @@ impl CaFile {
                     // is left as it is.
                     if block.header.len() > 10 {
                         continue;
+                    }
+                    if encryption.is_some() {
+                        return Err("bad password read");
                     }
                     let mut pem = text(&[b"-----BEGIN ", &block.name, b"-----\n"]);
                     pem.extend(content_of(&block.data));

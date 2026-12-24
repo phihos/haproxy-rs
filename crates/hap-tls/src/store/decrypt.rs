@@ -7,6 +7,7 @@ use md5::{Digest, Md5};
 use pkcs5::EncryptionScheme;
 
 use super::key::{KeyError, PassPhrases};
+use crate::pem::cipher_info;
 use crate::x509::der::{self, Der};
 
 /// The ciphers of `DEK-Info` that are understood. OpenSSL knows more.
@@ -75,51 +76,29 @@ fn derive(phrase: &[u8], salt: &[u8], length: usize) -> Vec<u8> {
     key
 }
 
-fn from_hex(text: &[u8], length: usize) -> Option<Vec<u8>> {
-    let digit = |c: u8| (c as char).to_digit(16);
-    text.get(..2 * length)?
-        .chunks_exact(2)
-        .map(|pair| Some((digit(pair[0])? << 4 | digit(pair[1])?) as u8))
-        .collect()
-}
-
-/// The cipher and IV of the header lines.
-fn header(header: &[u8]) -> Option<(Cipher, Vec<u8>)> {
-    let mut lines = header.split(|&c| c == b'\n');
-    let mut kind = lines
-        .next()?
-        .strip_prefix(b"Proc-Type:")?
-        .trim_ascii_start();
-    kind = kind.strip_prefix(b"4,")?.trim_ascii_start();
-    kind.strip_prefix(b"ENCRYPTED")?;
-    let info = lines.next()?.strip_prefix(b"DEK-Info:")?.trim_ascii_start();
-    let end = info
-        .iter()
-        .position(|&c| matches!(c, b' ' | b'\t' | b','))
-        .unwrap_or(info.len());
-    let cipher = Cipher::named(&info[..end])?;
-    let iv = info[end..].trim_ascii_start().strip_prefix(b",")?;
-    Some((cipher, from_hex(iv, cipher.key_and_iv().1)?))
-}
-
 /// Decrypts the data of a block with a `Proc-Type` header.
 pub(super) fn traditional(
-    text: &[u8],
+    header: &[u8],
     data: &[u8],
     phrases: &mut dyn PassPhrases,
     good: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, KeyError> {
-    let (cipher, iv) = header(text).ok_or(KeyError::Unsupported)?;
+    let Ok(Some((name, iv))) = cipher_info(header) else {
+        return Err(KeyError::Unsupported);
+    };
+    // A cipher of OpenSSL that there is no code for opens nothing.
+    let cipher = Cipher::named(name);
     let mut failure = KeyError::NoPassword;
     for attempt in 0.. {
         let Some(phrase) = phrases.next(attempt) else {
             break;
         };
-        let key = derive(&phrase, &iv[..8], cipher.key_and_iv().0);
-        match cipher.decrypt(&key, &iv, data) {
-            Some(plain) if good(&plain) => {
-                return Ok(plain);
-            }
+        let plain = cipher.and_then(|c| {
+            let key = derive(&phrase, iv.get(..8)?, c.key_and_iv().0);
+            c.decrypt(&key, &iv, data)
+        });
+        match plain {
+            Some(plain) if good(&plain) => return Ok(plain),
             _ => failure = KeyError::BadDecrypt,
         }
     }
@@ -142,6 +121,7 @@ pub(super) fn pkcs8(
         let mut info = Der::new(data).enter(der::SEQUENCE)?;
         let scheme = info.expect(der::SEQUENCE)?.whole;
         let encrypted = info.expect(der::OCTET_STRING)?.content;
+        info.end()?;
         Ok::<_, der::DerError>((scheme, encrypted))
     };
     let (scheme, encrypted) = parts().map_err(|_| Error::Encoding)?;

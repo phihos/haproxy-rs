@@ -93,20 +93,13 @@ impl Name {
             while !members.is_empty() {
                 let mut pair = members.enter(der::SEQUENCE)?;
                 let oid = pair.expect(der::OID)?.content.to_vec();
-                let value = pair.any()?;
+                let value = pair.field()?;
                 // The types of `ASN1_PRINTABLE`, unknown ones included.
                 if matches!(value.tag, 1 | 2 | 4..=6 | 10 | 17 | 21 | 23..=27 | 0x31) {
                     return Err(DerError::OtherType);
                 }
-                match value.tag {
-                    der::BMP_STRING if !value.content.len().is_multiple_of(2) => {
-                        return Err(DerError::BmpLength);
-                    }
-                    der::UNIVERSAL_STRING if !value.content.len().is_multiple_of(4) => {
-                        return Err(DerError::UniversalLength);
-                    }
-                    _ => {}
-                }
+                der::primitive(value)?;
+                pair.end()?;
                 let attribute = Attribute {
                     oid,
                     tag: value.tag,
@@ -234,8 +227,11 @@ impl Algorithm {
 impl PublicKey {
     fn parse(info: Value) -> Result<Self, DerError> {
         let mut info = Der::new(info.content);
+        let mut identifier = info;
+        algorithm_identifier(&mut identifier)?;
         let (algorithm, parameters) = Algorithm::parse(info.enter(der::SEQUENCE)?)?;
         let key = info.expect(der::BIT_STRING)?.content;
+        info.end()?;
         let key = key.get(1..).unwrap_or_default();
         let bits = match algorithm {
             Algorithm::Rsa | Algorithm::RsaPss => rsa_public(key).map_or(0, |(n, _)| der::bits(n)),
@@ -316,64 +312,45 @@ const KEY_CERT_SIGN: u16 = 1 << 5;
 
 impl Certificate {
     /// Takes the certificate at the start of `der`; what follows it, such as
-    /// the trust settings of a `TRUSTED CERTIFICATE`, is left alone.
+    /// the trust settings of a `TRUSTED CERTIFICATE`, is left alone. The
+    /// fields are read and checked in the order OpenSSL does it, so that the
+    /// first complaint is the same.
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
-        // Only the value at the start counts.
-        let whole = Der::new(der).any()?;
-        // OpenSSL decodes all of it, also what is not looked at here.
-        match der::framing(whole.whole) {
-            Some(e) => Err(e),
-            None => Self::take_apart(der),
-        }
-    }
-
-    /// `d2i_X509_AUX()`: what follows the certificate, if anything, is its
-    /// trust settings, a SEQUENCE.
-    pub fn parse_with_trust(der: &[u8]) -> Result<Self, DerError> {
-        let certificate = Self::parse(der)?;
-        let rest = &der[certificate.der.len()..];
-        if !rest.is_empty() {
-            let settings = Der::new(rest).expect(der::SEQUENCE)?;
-            if let Some(e) = der::framing(settings.content) {
-                return Err(e);
-            }
-        }
-        Ok(certificate)
-    }
-
-    fn take_apart(der: &[u8]) -> Result<Self, DerError> {
         let whole = Der::new(der).expect(der::SEQUENCE)?;
         let mut certificate = Der::new(whole.content);
         let mut tbs = certificate.enter(der::SEQUENCE)?;
         let version = match tbs.optional(context(0))? {
-            Some(v) => Der::new(v.content)
-                .expect(der::INTEGER)?
-                .content
-                .last()
-                .map_or(1, |v| v.saturating_add(1)),
+            Some(wrapper) => {
+                let mut inner = Der::new(wrapper.content);
+                let version = inner.expect(der::INTEGER)?.content;
+                inner.end_explicit()?;
+                version.last().map_or(1, |v| v.saturating_add(1))
+            }
             None => 1,
         };
         let serial = tbs.expect(der::INTEGER)?.content.to_vec();
-        tbs.expect(der::SEQUENCE)?;
+        algorithm_identifier(&mut tbs)?;
         let issuer = Name::parse(tbs.expect(der::SEQUENCE)?)?;
         let mut validity = tbs.enter(der::SEQUENCE)?;
         let not_before = time(&mut validity)?;
         let not_after = time(&mut validity)?;
+        validity.end()?;
         let subject = Name::parse(tbs.expect(der::SEQUENCE)?)?;
         let public_key = PublicKey::parse(tbs.expect(der::SEQUENCE)?)?;
         // The unique identifiers.
-        while matches!(tbs.peek(), Some(0x81 | 0x82 | 0xa1 | 0xa2)) {
-            tbs.any()?;
+        for tag in [0x81, 0x82] {
+            tbs.optional(tag)?;
         }
-        let extensions = tbs.optional(context(3))?;
-
-        let mut algorithm = certificate.enter(der::SEQUENCE)?;
-        let signature = der::oid_text(algorithm.expect(der::OID)?.content);
+        let mut extensions = Vec::new();
+        if let Some(wrapper) = tbs.last(context(3))? {
+            let mut inner = Der::new(wrapper.content);
+            extensions = extension_list(inner.enter(der::SEQUENCE)?)?;
+            inner.end_explicit()?;
+        }
+        tbs.end()?;
+        let signature = algorithm_identifier(&mut certificate)?;
         certificate.expect(der::BIT_STRING)?;
-        // Nothing may follow the last field of either.
-        if !tbs.is_empty() || !certificate.is_empty() {
-            return Err(DerError::WrongTag);
-        }
+        certificate.end()?;
 
         let mut out = Self {
             der: whole.whole.into(),
@@ -391,19 +368,40 @@ impl Certificate {
             key_usage: None,
             ca: false,
         };
-        if let Some(extensions) = extensions {
-            let mut list = Der::new(extensions.content).enter(der::SEQUENCE)?;
-            while !list.is_empty() {
-                let mut extension = list.enter(der::SEQUENCE)?;
-                let oid = der::oid_text(extension.expect(der::OID)?.content);
-                extension.optional(der::BOOLEAN)?;
-                let value = extension.expect(der::OCTET_STRING)?.content;
-                // OpenSSL only decodes an extension when it is asked for, and
-                // one that does not decode is as if it were not there.
-                let _ = out.extension(&oid, value);
-            }
+        for (oid, value) in extensions {
+            // OpenSSL only decodes an extension when it is asked for, and
+            // one that does not decode is as if it were not there.
+            let _ = out.extension(&oid, value);
         }
         Ok(out)
+    }
+
+    /// `d2i_X509_AUX()`: what follows the certificate, if anything, is its
+    /// trust settings, `X509_CERT_AUX`.
+    pub fn parse_with_trust(der: &[u8]) -> Result<Self, DerError> {
+        let certificate = Self::parse(der)?;
+        let rest = &der[certificate.der.len()..];
+        if !rest.is_empty() {
+            let mut settings = Der::new(rest).enter(der::SEQUENCE)?;
+            for tag in [der::SEQUENCE, context(0)] {
+                if let Some(uses) = settings.optional(tag)? {
+                    let mut uses = Der::new(uses.content);
+                    while !uses.is_empty() {
+                        uses.expect(der::OID)?;
+                    }
+                }
+            }
+            settings.optional(der::UTF8_STRING)?;
+            settings.optional(der::OCTET_STRING)?;
+            if let Some(others) = settings.last(context(1))? {
+                let mut others = Der::new(others.content);
+                while !others.is_empty() {
+                    algorithm_identifier(&mut others)?;
+                }
+            }
+            settings.end()?;
+        }
+        Ok(certificate)
     }
 
     fn extension(&mut self, oid: &str, value: &[u8]) -> Result<(), DerError> {
@@ -496,37 +494,77 @@ impl Certificate {
     }
 }
 
-fn time(validity: &mut Der) -> Result<Time, DerError> {
-    let value = validity.any()?;
+/// An `AlgorithmIdentifier`; the result is the dotted OID. The parameters may
+/// be anything, and a constructed one is not looked into.
+fn algorithm_identifier(from: &mut Der) -> Result<String, DerError> {
+    let mut fields = from.enter(der::SEQUENCE)?;
+    let oid = der::oid_text(fields.expect(der::OID)?.content);
+    if !fields.is_empty() {
+        der::primitive(fields.field()?)?;
+    }
+    fields.end()?;
+    Ok(oid)
+}
+
+/// The OIDs and values of `Extensions`.
+fn extension_list(mut list: Der<'_>) -> Result<Vec<(String, &[u8])>, DerError> {
+    let mut out = Vec::new();
+    while !list.is_empty() {
+        let mut extension = list.enter(der::SEQUENCE)?;
+        let oid = der::oid_text(extension.expect(der::OID)?.content);
+        extension.optional(der::BOOLEAN)?;
+        let value = extension.expect(der::OCTET_STRING)?.content;
+        extension.end()?;
+        out.push((oid, value));
+    }
+    Ok(out)
+}
+
+/// A `Time`, which is one of two types.
+fn time(from: &mut Der) -> Result<Time, DerError> {
+    let value = from.field()?;
+    if value.tag != der::UTC_TIME && value.tag != der::GENERALIZED_TIME {
+        return Err(DerError::OtherType);
+    }
     // OpenSSL looks at the length here, and at the digits only when the date
     // is used.
-    match value.tag {
-        der::UTC_TIME if value.content.len() < 13 => return Err(DerError::ShortUtcTime),
-        der::GENERALIZED_TIME if value.content.len() < 15 => {
-            return Err(DerError::ShortGeneralizedTime);
-        }
-        der::UTC_TIME | der::GENERALIZED_TIME => {}
-        _ => return Err(DerError::OtherType),
-    }
+    der::primitive(value)?;
     Ok(Time {
         tag: value.tag,
         text: value.content.to_vec(),
     })
 }
 
-/// Checks that `der` is a revocation list.
+/// Checks that `der` is a revocation list, `d2i_X509_CRL()`.
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
-    revocation_list(der).map_err(|e| der::framing(der).unwrap_or(e))
-}
-
-fn revocation_list(der: &[u8]) -> Result<(), DerError> {
     let mut list = Der::new(der).enter(der::SEQUENCE)?;
     let mut tbs = list.enter(der::SEQUENCE)?;
     tbs.optional(der::INTEGER)?;
-    tbs.expect(der::SEQUENCE)?;
+    algorithm_identifier(&mut tbs)?;
     Name::parse(tbs.expect(der::SEQUENCE)?)?;
     time(&mut tbs)?;
-    list.expect(der::SEQUENCE)?;
+    if matches!(tbs.peek(), Some(der::UTC_TIME | der::GENERALIZED_TIME)) {
+        time(&mut tbs)?;
+    }
+    if let Some(revoked) = tbs.optional(der::SEQUENCE)? {
+        let mut revoked = Der::new(revoked.content);
+        while !revoked.is_empty() {
+            let mut entry = revoked.enter(der::SEQUENCE)?;
+            entry.expect(der::INTEGER)?;
+            time(&mut entry)?;
+            if let Some(extensions) = entry.last(der::SEQUENCE)? {
+                extension_list(Der::new(extensions.content))?;
+            }
+            entry.end()?;
+        }
+    }
+    if let Some(wrapper) = tbs.last(context(0))? {
+        let mut inner = Der::new(wrapper.content);
+        extension_list(inner.enter(der::SEQUENCE)?)?;
+        inner.end_explicit()?;
+    }
+    tbs.end()?;
+    algorithm_identifier(&mut list)?;
     list.expect(der::BIT_STRING)?;
-    Ok(())
+    list.end()
 }
