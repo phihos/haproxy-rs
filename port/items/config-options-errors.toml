@@ -1,5 +1,5 @@
 title = "Configuration: option, error files, logging and persistence keywords of proxies"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["proxy-sections"]
 touches = ["crates/hap-config/src/proxy/options.rs", "crates/hap-config/src/proxy/errors.rs", "crates/hap-config/src/proxy/logging.rs", "crates/hap-config/src/proxy/persistence.rs", "crates/hap-config/src/proxy/balance.rs", "crates/hap-config/src/proxy/misc.rs", "crates/hap-config/src/registry.rs"]
