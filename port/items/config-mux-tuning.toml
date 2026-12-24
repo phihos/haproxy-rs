@@ -1,5 +1,5 @@
 title = "Configuration: global tuning of HTTP/2, QUIC, Lua and the smaller subsystems"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["global-core-tuning", "config-small-sections"]
 touches = ["crates/hap-config/src/global/"]
