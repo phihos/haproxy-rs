@@ -1,0 +1,22 @@
+//! The algorithm lists of OpenSSL: which a configuration may write, what
+//! each selects and in which order, and what of it rustls has.
+//!
+//! OpenSSL decides what `-c` accepts, so every name of the reference's build
+//! is known here, whether rustls can do it or not.
+
+mod ciphers;
+mod dh;
+mod groups;
+mod list;
+mod sigalgs;
+mod suites;
+pub mod support;
+mod tables;
+#[cfg(test)]
+mod tests;
+
+pub use ciphers::{Cipher, parse as ciphers};
+pub use dh::loadable as dh_parameters;
+pub use groups::{Groups, parse as groups};
+pub use sigalgs::parse as sigalgs;
+pub use suites::parse as ciphersuites;

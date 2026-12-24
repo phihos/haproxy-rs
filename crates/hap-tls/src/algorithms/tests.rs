@@ -1,0 +1,85 @@
+use std::fmt::Write as _;
+
+use super::*;
+
+/// Lists and what the reference's OpenSSL made of them, recorded with the
+/// script of the compare-tls-lists skill.
+const RECORDED: &str = include_str!("testdata/openssl.txt");
+
+fn numbers(values: impl IntoIterator<Item = u16>) -> String {
+    values.into_iter().fold(String::new(), |mut text, n| {
+        let _ = write!(text, " {n:04x}");
+        text
+    })
+}
+
+fn answer(kind: &str, list: &[u8]) -> Option<String> {
+    match kind {
+        "c" => ciphers(list).map(|v| numbers(v.iter().map(|c| c.id))),
+        "s" => ciphersuites(list).map(numbers),
+        "g" => groups(list).map(|g| {
+            let tuples: String = g.tuples.iter().map(|n| format!(" {n}")).collect();
+            format!(" g{} t{tuples} k{}", numbers(g.ids), numbers(g.key_shares))
+        }),
+        _ => sigalgs(list).map(numbers),
+    }
+}
+
+#[test]
+fn as_openssl() {
+    for line in RECORDED.lines() {
+        let mut words = line.splitn(3, ' ');
+        let (kind, hex, expected) = (
+            words.next().unwrap_or_default(),
+            words.next().unwrap_or_default(),
+            words.next().unwrap_or_default(),
+        );
+        let list: Vec<u8> = (0..hex.len() / 2)
+            .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+            .collect();
+        let got = answer(kind, &list).map_or("err".to_string(), |s| format!("ok{s}"));
+        assert_eq!(got, expected, "{kind} {:?}", String::from_utf8_lossy(&list));
+    }
+}
+
+#[test]
+fn defaults() {
+    let all = ciphers(b"DEFAULT").expect("the default list");
+    assert_eq!(all[0].name, "ECDHE-ECDSA-AES256-GCM-SHA384");
+    let default = groups(b"DEFAULT").expect("the default groups");
+    assert_eq!(default.tuples, [1, 2, 3, 2]);
+    assert_eq!(default.key_shares, [0x11ec, 0x001d]);
+    assert_eq!(groups(b"*DEFAULT"), None);
+    assert_eq!(groups(b"?nothing"), Some(Groups::default()));
+}
+
+#[test]
+fn what_rustls_has() {
+    let selected = ciphers(b"ECDHE+AESGCM:AES128-SHA").expect("a list");
+    assert_eq!(
+        support::of(selected.iter().map(|c| c.id), &support::TLS12_SUITES),
+        [0xc02c, 0xc030, 0xc02b, 0xc02f]
+    );
+    let nothing = ciphers(b"AES128-SHA").expect("a list");
+    assert!(support::of(nothing.iter().map(|c| c.id), &support::TLS12_SUITES).is_empty());
+}
+
+#[test]
+fn parameter_files() {
+    // p = 23, g = 5
+    let block =
+        |name: &str, body: &str| format!("-----BEGIN {name}-----\n{body}\n-----END {name}-----\n");
+    let good = block("DH PARAMETERS", "MAYCARcCAQU=");
+    assert!(dh_parameters(good.as_bytes()));
+    assert!(dh_parameters(
+        format!("x\n{}{good}", block("DH PARAMETERS", "AAAA")).as_bytes()
+    ));
+    assert!(!dh_parameters(
+        block("X9.42 DH PARAMETERS", "MAYCARcCAQU=").as_bytes()
+    ));
+    // no generator
+    assert!(!dh_parameters(
+        block("DH PARAMETERS", "MAMCARc=").as_bytes()
+    ));
+    assert!(!dh_parameters(b""));
+}
