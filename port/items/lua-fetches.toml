@@ -1,5 +1,5 @@
 title = "Lua: fetches, converters, services, tasks and the classes of messages"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["lua-load"]
 touches = ["crates/hap-lua/src/api/", "crates/hap-proxy/src/lua/", "crates/hap-sample/src/registry.rs"]
