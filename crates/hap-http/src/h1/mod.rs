@@ -9,11 +9,14 @@ mod convert;
 mod framing;
 mod head;
 pub mod options;
+mod raw;
 mod scan;
 pub mod serialize;
 mod state;
 mod trailers;
 pub mod websocket;
+
+pub use raw::parse_raw_response;
 
 pub use framing::{BadEncoding, parse_connection, parse_transfer_encoding, parse_upgrade};
 pub use options::{Hardening, Options, Violations};

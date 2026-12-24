@@ -134,7 +134,7 @@ impl Dump {
     }
 
     fn message(&mut self, msg: &Message) {
-        let count = msg.blocks().len();
+        let count = msg.blocks().count();
         for (i, block) in msg.blocks().enumerate() {
             match block {
                 Block::Request(l) => {

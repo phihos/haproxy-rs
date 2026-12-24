@@ -7,6 +7,13 @@ pub const ERROR_CODES: [u16; 22] = [
     502, 503, 504,
 ];
 
+/// The place of `status` in [`ERROR_CODES`]; that of 500 for an unknown one.
+/// C: http_get_status_idx
+pub fn error_index(status: u16) -> usize {
+    let find = |code| ERROR_CODES.iter().position(|&c| c == code);
+    find(status).or_else(|| find(500)).unwrap_or_default()
+}
+
 /// The default response sent for `status`; unknown codes get the 500 one.
 pub fn error_message(status: u16) -> &'static [u8] {
     match status {

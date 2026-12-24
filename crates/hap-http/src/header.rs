@@ -294,6 +294,15 @@ pub fn parse_qvalue(value: &[u8]) -> (u32, usize) {
     (q.min(1000), used)
 }
 
+/// Whether an accepted language range covers the language `tag`: the same, or
+/// `tag` is a prefix of the range before a `-`.
+/// C: http.h: http_language_range_match
+pub fn language_range_matches(range: &[u8], tag: &[u8]) -> bool {
+    range
+        .strip_prefix(tag)
+        .is_some_and(|rest| rest.is_empty() || rest[0] == b'-')
+}
+
 /// Strips the weakness prefix of a well-formed entity tag.
 fn etag_body(etag: &[u8]) -> Option<&[u8]> {
     if etag.len() < 2 || etag.last() != Some(&b'"') {
@@ -405,6 +414,15 @@ mod tests {
         };
         assert!(next_param(&mut &b"a = 1"[..], lax).is_ok());
         assert!(next_param(&mut &b"a; b"[..], lax).is_ok());
+    }
+
+    #[test]
+    fn language_ranges() {
+        assert!(language_range_matches(b"en-GB", b"en"));
+        assert!(language_range_matches(b"en", b"en"));
+        assert!(!language_range_matches(b"en", b"en-GB"));
+        assert!(!language_range_matches(b"eng", b"en"));
+        assert!(!language_range_matches(b"EN", b"en"));
     }
 
     #[test]

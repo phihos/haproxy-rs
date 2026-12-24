@@ -1,9 +1,13 @@
 //! HTTP message model and sans-I/O protocol codecs.
 
 pub mod chars;
+pub mod cookie;
+pub mod error_file;
 pub mod h1;
 pub mod header;
+pub mod line;
 pub mod message;
 pub mod method;
+pub mod params;
 pub mod status;
 pub mod uri;

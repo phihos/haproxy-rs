@@ -30,6 +30,16 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 5. Record a few hundred C dumps as test data, so `cargo test` holds the result without C. See
    `crates/hap-http/tests/data/record.py`, which also records the proxy's answers.
 
+## Stateful code (edit sequences)
+
+One case is a line of operations applied to one object, both sides printing after each. `crates/hap-http/tests/data/record_values.py`
+(HTX edits, `http.c` helpers) is the example, with `compare` and `record` modes; its interpreter is `tests/support/values.rs`.
+
+- C aborts (`BUG_ON`) on sequences no caller makes, such as the end of message on the wrong block or a stale context. The
+  driver sees fewer answers than cases: run them one by one, drop operations while it still dies, then forbid it in both.
+- Generate only calls a real caller makes (no request-line setter on a response).
+- Use small buffer sizes (100-900) so that "no room" and compaction are common.
+
 ## Traps
 
 - Dump every output the runtime can see, not only the returned data: side channels such as `http_hdng_chk.found` and

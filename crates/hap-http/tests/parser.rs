@@ -103,7 +103,7 @@ fn hardening_is_reported() {
         ..Options::default()
     });
     let (_, msg) = run(&mut parser, "GET / HTTP/1.1\r\na_b: 1\r\n\r\n").expect("accepted");
-    assert_eq!(msg.blocks().len(), 2);
+    assert_eq!(msg.blocks().count(), 2);
     let (found, fixed) = parser.hardening_report();
     assert!(found.has(Hardening::REJ_USCORE_HDR_NAM));
     assert_eq!(fixed, Hardening::DEL_USCORE_HDR_NAM);
@@ -152,7 +152,7 @@ fn head_and_connect_change_the_response() {
     let mut parser = Parser::response(Options::default(), Method::Connect, None);
     let (_, msg) = run(&mut parser, text).expect("accepted");
     assert!(parser.is_done());
-    assert_eq!(msg.blocks().len(), 2, "content-length is dropped");
+    assert_eq!(msg.blocks().count(), 2, "content-length is dropped");
 
     parser.set_tunnel();
     let (parsed, msg) = run(&mut parser, "raw").expect("tunnel");
