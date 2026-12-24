@@ -335,7 +335,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
         return ErrorCode::empty();
     }
     let keywords = KEYWORDS.iter().map(|k| k.name.as_bytes());
-    let sections = registry::sections().iter().map(|s| s.name.as_bytes());
+    let sections = registry::SECTION_NAMES.iter().map(|name| name.as_bytes());
     match best_match(name, keywords.chain(sections)) {
         Some(best) => context.alert(&[
             b" : unknown keyword '",

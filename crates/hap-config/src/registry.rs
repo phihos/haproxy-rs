@@ -16,6 +16,35 @@ pub fn sections() -> &'static [Section] {
     SECTIONS
 }
 
+/// The names of all sections of the reference, which it also suggests.
+pub const SECTION_NAMES: &[&str] = &[
+    "listen",
+    "frontend",
+    "backend",
+    "defaults",
+    "global",
+    "userlist",
+    "mailers",
+    "namespace_list",
+    "traces",
+    "cache",
+    "fcgi-app",
+    "spoe-agent",
+    "spoe-group",
+    "spoe-message",
+    "log-forward",
+    "log-profile",
+    "loggers",
+    "resolvers",
+    "http-hardening",
+    "http-errors",
+    "ring",
+    "healthcheck",
+    "crt-store",
+    "acme",
+    "peers",
+];
+
 /// A section of the `-dKcfg` output.
 pub struct KeywordList {
     pub heading: &'static str,
