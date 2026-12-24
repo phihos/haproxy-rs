@@ -23,6 +23,9 @@ write idiomatic Rust, do not transliterate C.
   doc comment. A second version of the same parser drifts from the first.
 - Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
   such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
+- Four cores are shared by everyone. One comparison run takes about a minute, two clean seeds are enough, and nothing waits in a
+  long sleep. Unit tests run in every item's gates: a crate's tests take seconds. A test that does not end is a bug to find, not a
+  timeout to wait for.
 - No stubs that pretend to work. A keyword that is not implemented is rejected as the reference rejects an unknown one.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,

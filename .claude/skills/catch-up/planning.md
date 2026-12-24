@@ -20,6 +20,8 @@ Work from evidence: `port status`, `port/parity/failing.json` (first diagnostic 
 `port/parity/missing-keywords.json`, reports of merged items, `docs/analysis/`. Look at the code that exists. Follow the phases in
 `docs/ARCHITECTURE.md`, and prefer what unlocks most tests.
 
+- Keep the critical path short: what others wait for goes first and is handed in as soon as it is sound, the rest becomes an item. An
+  item of a late phase only fills a slot that nothing on the way to the next phase can use.
 - One coherent piece, roughly 500-3000 lines of Rust. Split anything larger.
 - `touches` of items meant to run in parallel must not overlap.
 - `subsystems` counts towards the goal once the item is done, so list a subsystem only on the item that finishes it, after

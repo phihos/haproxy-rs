@@ -1,6 +1,6 @@
 title = "Lua standard library: string, table, math, utf8, os, io, debug, package"
 status = "ready"
-priority = 31
+priority = 60
 depends_on = ["lua-core"]
 touches = ["crates/hap-lua/"]
 subsystems = []
