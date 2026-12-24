@@ -5,6 +5,8 @@ The gates already passed; do not repeat them. Look for what they cannot see. In 
 1. `git diff main...HEAD`, all of it. Compare it with the C code named in `upstream`, function by function.
 2. For doubtful behaviour, run both binaries side by side on the same input. Try inputs the tests do not: malformed, oversized,
    split across packets, wrong argument counts.
+   Where the item brought a random comparison, run it with a seed and values of your own; it takes a minute. Then read for what
+   it cannot generate: bytes above 127, state kept between calls, the environment, limits, a function ported twice.
 3. Check the report against the diff: is everything the item asks for there?
 
 Send back:

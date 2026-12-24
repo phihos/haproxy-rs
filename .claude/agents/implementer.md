@@ -19,6 +19,10 @@ write idiomatic Rust, do not transliterate C.
 
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.
+- Before you write a helper, search the crates below yours for the C function's name: ported functions name it in their
+  doc comment. A second version of the same parser drifts from the first.
+- Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
+  such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
 - No stubs that pretend to work. A keyword that is not implemented is rejected as the reference rejects an unknown one.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,

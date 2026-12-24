@@ -24,6 +24,8 @@ Work from evidence: `port status`, `port/parity/failing.json` (first diagnostic 
 - `touches` of items meant to run in parallel must not overlap.
 - `subsystems` counts towards the goal once the item is done, so list a subsystem only on the item that finishes it, after
   checking its `observable_surface` in `subsystems.json`.
+- In `upstream`, name the functions. For a whole C file, `grep` for what it registers and what others call from it, and put what
+  the item leaves out into another item at once. Keywords of one section are registered by many C files.
 - `vtc`: open each test and check that this item and its dependencies cover everything it uses. Groundwork may have none;
   then `details` says which unit tests or comparisons with the reference prove it.
 - Behaviour that no upstream test covers (messages, limits, CLI output) gets a case in `port/configs/*.cfg`, or a precise check
