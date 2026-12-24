@@ -1,6 +1,6 @@
 //! TCP streams through a running proxy.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -173,4 +173,44 @@ fn response_rules_of_an_http_proxy_refuse_a_response() {
         .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
         .expect("send");
     assert_eq!(rest(&mut client), b"");
+}
+
+#[test]
+fn a_connection_told_of_one_client_serves_no_other() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let server = listener.local_addr().expect("address").port();
+    // Answers each request with the PROXY line of its connection.
+    thread::spawn(move || {
+        for connection in listener.incoming().flatten() {
+            thread::spawn(move || {
+                let mut reader = BufReader::new(connection);
+                let mut told = String::new();
+                let _ = reader.read_line(&mut told);
+                let mut line = String::new();
+                while matches!(reader.read_line(&mut line), Ok(1..)) {
+                    if line == "\r\n" {
+                        let answer = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{told}",
+                            told.len()
+                        );
+                        let _ = reader.get_mut().write_all(answer.as_bytes());
+                    }
+                    line.clear();
+                }
+            });
+        }
+    });
+    let fe = free_port();
+    let _proxy = Proxying::start(&format!(
+        "{DEFAULTS}listen li\n    mode http\n    http-reuse always\n    \
+         bind 127.0.0.1:{fe} accept-proxy\n    server s 127.0.0.1:{server} send-proxy\n"
+    ));
+    for source in ["10.0.0.1", "10.0.0.2", "10.0.0.1"] {
+        let header = format!("PROXY TCP4 {source} 10.9.9.9 7 80\r\n");
+        let mut client = connect(fe);
+        let request = format!("{header}GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n");
+        client.write_all(request.as_bytes()).expect("send");
+        let answer = String::from_utf8_lossy(&rest(&mut client)).into_owned();
+        assert!(answer.ends_with(&header), "{answer:?}");
+    }
 }

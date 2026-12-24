@@ -28,6 +28,10 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/reuseload.py BINARY alw
 CLI commands. Under load compare the two histograms of `reuseload.py`: the `408`s are the server's junk taken for an
 answer, as often in the reference. The reference closes idle server connections with a reset, and hands a new
 client connection to the threads in turn, which ours does not: cases with `nbthread` compare answers only.
+`ppreuse.py BINARY [mode]` is the check that a connection opened with a PROXY header never serves another client: four
+threads, addresses from `accept-proxy` and `set-src`, a TLV per request. Run it after any change to what names a
+connection (`idle::Key`). Note that a TLV format of `%[req.hdr(..)]` is empty in both proxies; go through a variable.
+
 ## TCP, the PROXY protocol, content rules
 
 `tcp.py CASES.py` scripts both ends of one connection (send, pause, half-close, reset, slow reads) and compares bytes, how
