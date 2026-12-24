@@ -1,5 +1,5 @@
 title = "Refuse to start with fetches and converters the runtime cannot answer"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["http-rules", "samples-http-rest", "config-tcp-rules"]
 touches = ["crates/hap-sample/src/registry.rs", "crates/hap-sample/src/served.rs", "crates/hap-config/src/proxy/sample.rs", "crates/hap-config/src/unserved.rs"]
