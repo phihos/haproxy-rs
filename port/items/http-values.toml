@@ -1,5 +1,5 @@
 title = "Rest of the HTTP value helpers: cookies, URL parameters, stored messages"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["http1-parser"]
 touches = ["crates/hap-http/"]
