@@ -67,10 +67,14 @@ pub(super) fn parse_socket(
         let options = Options {
             system: context.system,
             others: &context.global.stats.sockets,
+            time_warning: Default::default(),
         };
-        option
-            .apply(&options, &mut bind, word, statement.arg(at + 1))
-            .map_err(|error| cat(&[b"'stats socket' : '", &error, b"'"]))?;
+        let applied = option.apply(&options, &mut bind, word, statement.arg(at + 1));
+        if let Some(warning) = options.time_warning.take() {
+            let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
+            context.diag.warning(warning);
+        }
+        applied.map_err(|error| cat(&[b"'stats socket' : '", &error, b"'"]))?;
         at += 1 + option.values;
     }
     Ok(bind)

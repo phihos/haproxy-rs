@@ -66,9 +66,15 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
                 let options = Options {
                     system: line.context.system,
                     others: &line.proxy.binds,
+                    time_warning: Default::default(),
                 };
                 let value = statement.arg(at + 1);
-                if let Err(error) = option.apply(&options, &mut bind, word, value) {
+                let applied = option.apply(&options, &mut bind, word, value);
+                if let Some(warning) = options.time_warning.take() {
+                    let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
+                    line.context.diag.warning(warning);
+                }
+                if let Err(error) = applied {
                     line.context
                         .alert(&[b" : ", &words, section, b"' : ", &error]);
                     failed = true;

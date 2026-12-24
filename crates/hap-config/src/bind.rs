@@ -2,6 +2,8 @@
 //! C: cfgparse.c: str2listener(); listener.c, cfgparse-tcp.c,
 //! cfgparse-unix.c, cli.c: bind keywords
 
+use std::cell::Cell;
+
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, parse_address};
 use hap_core::fingerprint::best_match;
 use hap_core::number::{atol, strtol};
@@ -87,6 +89,8 @@ pub(crate) struct Options<'a> {
     pub system: &'a dyn System,
     /// The other `bind` lines of the frontend.
     pub others: &'a [BindLine],
+    /// What a time value made the parser of times say, for the caller to print.
+    pub time_warning: Cell<Option<Vec<u8>>>,
 }
 
 type Parser = fn(&Options, &mut BindLine, &[u8], &[u8]) -> Result<(), Vec<u8>>;
@@ -419,9 +423,16 @@ fn mss(_: &Options, bind: &mut BindLine, word: &[u8], value: &[u8]) -> Result<()
     Ok(())
 }
 
-fn tcp_ut(_: &Options, bind: &mut BindLine, word: &[u8], value: &[u8]) -> Result<(), Vec<u8>> {
+fn tcp_ut(
+    options: &Options,
+    bind: &mut BindLine,
+    word: &[u8],
+    value: &[u8],
+) -> Result<(), Vec<u8>> {
     let value = required(word, value, "TCP User Timeout value")?;
-    bind.tcp_user_timeout = parse_time(value, TimeUnit::Millis).value.map_err(|error| {
+    let parsed = parse_time(value, TimeUnit::Millis);
+    options.time_warning.set(parsed.warning);
+    bind.tcp_user_timeout = parsed.value.map_err(|error| {
         let limit = match error {
             TimeError::Overflow => "' (maximum value is 2147483647 ms or ~24.8 days)".to_string(),
             TimeError::Underflow => "' (minimum non-null value is 1 ms)".to_string(),
