@@ -179,6 +179,9 @@ pub(crate) fn check(
     }
     global.tls = certificates;
     global.experimental_used |= experimental;
+    if !fatal && server::check_http_clients(global, diag) {
+        return status | ErrorCode::ALERT_FATAL;
+    }
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
         diag.set_context(server::HTTP_CLIENT.to_vec());

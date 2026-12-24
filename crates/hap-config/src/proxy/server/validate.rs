@@ -9,7 +9,7 @@ use hap_tls::algorithms;
 use hap_tls::store::Store;
 
 use super::Server;
-use super::settings::{MuxMode, ProxyProtocol, UseSource, Verify};
+use super::settings::{MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify};
 use super::target::{Prefix, lossy};
 use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, ErrorCode};
@@ -184,14 +184,21 @@ pub(in crate::proxy) fn check_modes(proxy: &mut Proxy, diag: &mut Diagnostics) -
     errors
 }
 
+/// What messages call a server and its proxy.
+#[derive(Clone, Copy)]
+struct Names<'a> {
+    kind: &'static str,
+    proxy: &'a [u8],
+    server: &'a [u8],
+}
+
 /// The TLS versions the server is left with.
 fn check_versions(
-    proxy: &Proxy,
-    server: &Server,
+    names: Names,
+    versions: TlsVersions,
     prefix: &mut Prefix,
     diag: &mut Diagnostics,
 ) -> usize {
-    let versions = server.settings.ssl.versions;
     let mut disabled = versions.disabled;
     if disabled != 0 && (versions.min != 0 || versions.max != 0) {
         prefix.warning(
@@ -212,9 +219,9 @@ fn check_versions(
         let message = format!(
             "{} '{}': SSL/TLS versions range not contiguous for server '{}'. Hole find for \
              {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
-            proxy.type_name(),
-            lossy(&proxy.name),
-            lossy(&server.name)
+            names.kind,
+            lossy(names.proxy),
+            lossy(names.server)
         );
         prefix.warning(diag, message.as_bytes());
     }
@@ -223,9 +230,9 @@ fn check_versions(
     }
     let message = format!(
         "{} '{}': all SSL/TLS versions are disabled for server '{}'.",
-        proxy.type_name(),
-        lossy(&proxy.name),
-        lossy(&server.name)
+        names.kind,
+        lossy(names.proxy),
+        lossy(names.server)
     );
     prefix.alert(diag, message.as_bytes());
     1
@@ -254,7 +261,12 @@ fn check_tls(
             errors += 1;
         }
     }
-    errors += check_versions(proxy, server, prefix, diag);
+    let names = Names {
+        kind: proxy.type_name(),
+        proxy: &proxy.name,
+        server: &server.name,
+    };
+    errors += check_versions(names, ssl.versions, prefix, diag);
     let required = global.ssl_server_verify == ServerVerify::Required;
     let verify = match ssl.verify {
         Verify::Required => true,
@@ -273,7 +285,7 @@ fn check_tls(
         prefix.alert(diag, message);
         errors += 1;
     }
-    for message in refused_lists(proxy, server) {
+    for message in refused_lists(names, ssl) {
         prefix.alert(diag, &message);
         errors += 1;
     }
@@ -292,8 +304,7 @@ fn check_tls(
 
 /// What OpenSSL does not accept of the server's lists, in the order of
 /// `ssl_sock_prepare_srv_ssl_ctx()`.
-fn refused_lists(proxy: &Proxy, server: &Server) -> Vec<Vec<u8>> {
-    let ssl = &server.settings.ssl;
+fn refused_lists(names: Names, ssl: &SslSettings) -> Vec<Vec<u8>> {
     let refused = |list: &Option<Vec<u8>>, accepts: fn(&[u8]) -> bool| {
         list.as_ref().filter(|l| !accepts(l)).cloned()
     };
@@ -335,11 +346,11 @@ fn refused_lists(proxy: &Proxy, server: &Server) -> Vec<Vec<u8>> {
             messages.push(
                 [
                     b"Proxy '",
-                    &proxy.name[..],
+                    names.proxy,
                     middle.as_bytes(),
                     &list,
                     b"' for server '",
-                    &server.name,
+                    names.server,
                     b"'.",
                 ]
                 .concat(),
@@ -347,6 +358,47 @@ fn refused_lists(proxy: &Proxy, server: &Server) -> Vec<Vec<u8>> {
         }
     }
     messages
+}
+
+/// The HTTP clients C creates for itself, in the order it checks them.
+const HTTP_CLIENTS: [&str; 3] = ["<CLT-OCSP-CHK>", "<OCSP-UPDATE>", "<HTTPCLIENT>"];
+
+/// Their servers with TLS take what `ssl-default-server-*` say, which is
+/// where a mistake in those is first seen. True ends the checks.
+pub(in crate::proxy) fn check_http_clients(global: &Global, diag: &mut Diagnostics) -> bool {
+    let defaults = &global.ssl.server;
+    let ssl = SslSettings {
+        ciphers: defaults.ciphers.clone(),
+        ciphersuites: defaults.ciphersuites.clone(),
+        curves: defaults.curves.clone(),
+        sigalgs: defaults.sigalgs.clone(),
+        client_sigalgs: defaults.client_sigalgs.clone(),
+        ..SslSettings::default()
+    };
+    // Without any algorithm there is no context to make.
+    let query = global.ssl.property_query.as_deref();
+    let no_context = query.and_then(algorithms::property_query) == Some(true);
+    for proxy in HTTP_CLIENTS {
+        let mut prefix = Prefix::new(format!("'server {proxy}/<HTTPSCLIENT>' : ").into_bytes());
+        if no_context {
+            prefix.alert(diag, b"unable to allocate ssl context.");
+            return true;
+        }
+        let names = Names {
+            kind: "proxy",
+            proxy: proxy.as_bytes(),
+            server: b"<HTTPSCLIENT>",
+        };
+        let mut errors = check_versions(names, defaults.versions, &mut prefix, diag);
+        for message in refused_lists(names, &ssl) {
+            prefix.alert(diag, &message);
+            errors += 1;
+        }
+        if errors > 0 {
+            return true;
+        }
+    }
+    false
 }
 
 /// `srv_apply_track()`: the server `list[at].servers[index]` follows.

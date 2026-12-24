@@ -39,6 +39,8 @@ pub struct TlsDefaults {
 /// line with TLS refuses the start by itself.
 #[derive(Debug, Clone)]
 pub struct SslGlobal {
+    /// `ssl-propquery`
+    pub property_query: Option<Vec<u8>>,
     pub bind: TlsDefaults,
     pub server: TlsDefaults,
     pub ca_base: Option<Vec<u8>>,
@@ -77,6 +79,7 @@ pub struct SslGlobal {
 impl Default for SslGlobal {
     fn default() -> Self {
         Self {
+            property_query: None,
             bind: TlsDefaults::default(),
             server: TlsDefaults::default(),
             ca_base: None,
@@ -558,11 +561,12 @@ fn default_dh_param(context: &mut Context, statement: &Statement) -> KeywordResu
     if statement.arg(1).is_empty() {
         return Err(alert(&[b"'", keyword, b"' expects an integer argument."]));
     }
-    let bits = atol(statement.arg(1)) as i32;
+    // C keeps it unsigned, which a negative number passes.
+    let bits = atol(statement.arg(1)) as u32;
     if bits < 1024 {
         return Err(alert(&[b"'", keyword, b"' expects a value >= 1024."]));
     }
-    context.global.ssl.default_dh_param = bits as u32;
+    context.global.ssl.default_dh_param = bits;
     Ok(())
 }
 
@@ -614,11 +618,8 @@ fn propquery(context: &mut Context, statement: &Statement) -> KeywordResult {
             "expects a property string as an argument.",
         ));
     }
-    let excluded = algorithms::property_query(statement.arg(1)).ok_or_else(unexplained)?;
-    // OpenSSL then has no algorithms left, which nothing here follows.
-    if excluded {
-        context.not_served(name(statement));
-    }
+    algorithms::property_query(statement.arg(1)).ok_or_else(unexplained)?;
+    context.global.ssl.property_query = Some(statement.arg(1).to_vec());
     Ok(())
 }
 

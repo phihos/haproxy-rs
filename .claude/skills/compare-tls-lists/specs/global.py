@@ -1,0 +1,32 @@
+# The TLS keywords of the global section, through -c (see SKILL.md).
+{"head": "global\n",
+ "keywords": ["ssl-workaround-bogus-keylogfile <onoff>", "ca-base <dir>", "crt-base <dir>", "key-base <dir>",
+  "issuers-chain-path <dir>", "maxsslconn <num>", "ssl-default-bind-options <opt*4>", "ssl-default-server-options <opt*4>",
+  "ssl-dh-param-file <file>", "ssl-mode-async <w?>", "ssl-engine <w?>", "ssl-propquery <prop?> <w?>",
+  "ssl-provider <prov?> <w?>", "ssl-provider-path <dir> <w?>", "ssl-security-level <num> <w?>",
+  "ssl-skip-self-issued-ca <w?>", "tune.ssl.cachesize <num> <w?>", "tune.ssl.certificate-compression <auto> <w?>",
+  "tune.ssl.default-dh-param <num> <w?>", "tune.ssl.force-private-cache <w?>", "tune.ssl.lifetime <time> <w?>",
+  "tune.ssl.maxrecord <num> <w?>", "tune.ssl.hard-maxrecord <num>", "tune.ssl.ssl-ctx-cache-size <num>",
+  "tune.ssl.capture-cipherlist-size <num>", "tune.ssl.capture-buffer-size <num> <w?>", "tune.ssl.ktls-unsafe <w?>",
+  "tune.ssl.keylog <onoff> <w?>", "tune.ssl.keyupdate-rate-limit <num> <w?>", "ssl-default-bind-ciphers <list?> <w?>",
+  "ssl-default-server-ciphersuites <list?> <w?>", "ssl-default-bind-curves <list?>", "ssl-default-server-sigalgs <list?>",
+  "ssl-default-bind-client-sigalgs <list?> <w?>", "ssl-load-extra-files <extra*4>", "ssl-load-extra-del-ext <w?>",
+  "ssl-passphrase-cmd <w?> <w?>", "expose-experimental-directives"],
+ "pools": {
+  "w": ["x", "on", "off", "all", "default", "1"],
+  "onoff": ["on", "off", "yes", "ON"],
+  "auto": ["auto", "off", "on"],
+  "num": ["0", "1", "5", "6", "-1", "1023", "1024", "2048", "4294967297", "99999999999999999999", "1x", "x", "+3", "' 2'"],
+  "time": ["0", "1", "300", "1s", "1ms", "1us", "1d", "99999999d", "2147483647", "2147483648", "1x", "x", "s", "-1"],
+  "file": ["/tmp/tls-spec/dh.pem", "/tmp/tls-spec/bad.pem", "/nonexistent", "x", ""],
+  "dir": ["/tmp/tls-spec/issuers/sub", "/tmp/tls-spec/issuers", "/tmp/tls-spec/issuers/", "/tmp/tls-spec/dh.pem", "/tmp/tls-spec/bad.pem", "/nonexistent", "x", ""],
+  "opt": ["no-tls-tickets", "tls-tickets", "prefer-client-ciphers", "strict-sni", "no-strict-sni", "renegotiate",
+          "no-renegotiate", "ssl-min-ver TLSv1.2", "ssl-max-ver TLSv1.3", "ssl-min-ver SSLv3", "ssl-min-ver x",
+          "ssl-max-ver", "no-sslv3", "no-tlsv10", "no-tlsv13", "force-tlsv12", "force-tlsv14", "no-x", "bogus", "x-tlsv12"],
+  "prop": ["provider=default", "?fips=yes", "fips=no", "-fips", "version=1", "a.b=2", "x", "x=1,y=2", "a=1,a=2",
+           "===", "a=", "='x'", "a='x", "a=0x1g", "a=09", "provider!=fips", "?provider=fips", "a.b!=c,input", "1a"],
+  "prov": ["default", "base", "null", "legacy", "fips", "x"],
+  "list": ["HIGH", "DEFAULT", "x", "''", "a:b", "@SECLEVEL=1"],
+  "extra": ["none", "all", "bundle", "sctl", "ocsp", "issuer", "key", "x"]
+ }
+}
