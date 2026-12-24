@@ -1,4 +1,6 @@
 reg-tests/balance/balance-rr.vtc
+reg-tests/cli/cmdline_full_buffer.vtc
+reg-tests/cli/levels.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/arith.vtc
 reg-tests/converter/be2dec.vtc
@@ -63,4 +65,6 @@ reg-tests/sample_fetches/srv_name.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/spoe/wrong_init.vtc
 reg-tests/startup/check_condition.vtc
+reg-tests/stats/clear_counters_all_survives.vtc
+reg-tests/stats/clear_counters_server.vtc
 reg-tests/webstats/missing-stats-fields.vtc
