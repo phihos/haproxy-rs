@@ -219,7 +219,7 @@ async fn forward_abandoned<C: Client>(stream: &mut Stream<'_>, client: &mut C) -
         let (mut request, _) = client.split();
         tokio::select! {
             () = sleep(timeout.unwrap_or(FOREVER)) => {}
-            () = request.gone() => return Outcome::Close,
+            () = request.gone(None) => return Outcome::Close,
         }
     }
     answer(stream, client, Intercept::Error(503, *b"PR")).await
@@ -475,7 +475,7 @@ async fn lua_wait<'a, C: Client>(
         Wake::Now => {
             return Ok(tokio::select! {
                 biased;
-                () = request.gone() => Woken::Gone,
+                () = request.gone(None) => Woken::Gone,
                 () = yield_now() => Woken::Turn,
             });
         }
@@ -491,7 +491,7 @@ async fn lua_wait<'a, C: Client>(
     if request.complete() || stream.request.free_data() <= max_rewrite(&shared) {
         return Ok(tokio::select! {
             () = timer => Woken::Turn,
-            () = request.gone() => Woken::Gone,
+            () = request.gone(None) => Woken::Gone,
         });
     }
     let deadline =
@@ -508,7 +508,7 @@ async fn lua_wait<'a, C: Client>(
             *client_deadline = None;
             Ok(Woken::Turn)
         }
-        Err(RequestError::Closed) => Ok(Woken::Gone),
+        Err(RequestError::Closed | RequestError::Reset) => Ok(Woken::Gone),
         Err(RequestError::TimedOut) => Ok(Woken::Late),
         Err(RequestError::Invalid(status)) => Err(Intercept::Error(status, *b"PR")),
     }

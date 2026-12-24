@@ -465,7 +465,7 @@ async fn forward<C: Client>(
                 result = &mut response => break Some(result),
                 result = &mut request, if request_result.is_none() => {
                     let cause = match result {
-                        Err(UploadError::Client(RequestError::Closed)) => Some(b'C'),
+                        Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
                         Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
                         _ => None,
                     };
@@ -512,7 +512,7 @@ async fn forward<C: Client>(
             } else {
                 stream.unlogged = true;
             }
-            client.split().0.gone().await;
+            client.split().0.gone(None).await;
             // Closed, not reset, as far as this side still can.
             let _ = back.writer.shutdown().await;
             Outcome::Close

@@ -94,7 +94,7 @@ pub async fn inspect_request<C: Client>(
             Some(Wake::Now) => {
                 tokio::select! {
                     biased;
-                    () = request.gone() => failed = Some(Decision::ClientGone),
+                    () = request.gone(None) => failed = Some(Decision::ClientGone),
                     () = yield_now() => {}
                 }
                 continue;
