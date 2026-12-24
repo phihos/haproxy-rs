@@ -230,8 +230,9 @@ const ORDER: &[&str] = &[
     "external-check",
 ];
 
-/// The names of all sections of the reference, which it also suggests.
-const SECTIONS: &[&str] = &[
+/// The names of all sections of the reference, which it also suggests. The
+/// `spoe-*` ones only exist while an SPOE file is read.
+pub(crate) const SECTIONS: &[&str] = &[
     "listen",
     "frontend",
     "backend",
@@ -243,9 +244,6 @@ const SECTIONS: &[&str] = &[
     "traces",
     "cache",
     "fcgi-app",
-    "spoe-agent",
-    "spoe-group",
-    "spoe-message",
     "log-forward",
     "log-profile",
     "loggers",

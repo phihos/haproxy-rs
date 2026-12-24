@@ -10,6 +10,7 @@ use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::proxy::{self, Proxies};
 use crate::registry;
+use crate::sections::Sections;
 use crate::text::{c_str, cat};
 use crate::unserved::Unserved;
 
@@ -82,6 +83,8 @@ pub struct Context<'a> {
     pub system: &'a dyn System,
     /// The `defaults`, `frontend`, `backend` and `listen` sections.
     pub proxies: &'a mut Proxies,
+    /// The other sections.
+    pub sections: &'a mut Sections,
     pub unserved: &'a mut Unserved,
     /// A section other than `global` has been opened.
     pub after_other_section: bool,
@@ -126,6 +129,7 @@ pub struct Parser {
     /// What the `global` sections read so far have configured.
     pub global: Global,
     pub proxies: Proxies,
+    pub sections: Sections,
     /// What was accepted and has no effect yet.
     pub unserved: Unserved,
     system: Box<dyn System>,
@@ -191,6 +195,7 @@ impl Parser {
             non_global_section_seen: false,
             global: Global::default(),
             proxies: Proxies::default(),
+            sections: Sections::default(),
             unserved: Unserved::default(),
             system,
         }
@@ -199,9 +204,17 @@ impl Parser {
     /// `check_config_validity()`: what can only be told once everything has
     /// been read. A fatal result ends the start.
     pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        // An unknown user or group ends the checks before they start.
+        let users = self.sections.userlists.resolve(diag);
+        if !users.is_empty() {
+            return users;
+        }
+        self.sections.hardening.report_unserved(&mut self.unserved);
+        self.sections.traces.report_unserved(&mut self.unserved);
         proxy::check_validity(
             &mut self.proxies,
             &mut self.global,
+            &mut self.sections,
             self.system.as_ref(),
             diag,
         )
@@ -244,6 +257,7 @@ impl Parser {
                 facts: &mut self.facts,
                 system: self.system.as_ref(),
                 proxies: &mut self.proxies,
+                sections: &mut self.sections,
                 unserved: &mut self.unserved,
                 after_other_section: false,
             },

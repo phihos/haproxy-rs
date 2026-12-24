@@ -1,0 +1,360 @@
+//! Messages as the reference prints them, and the values that come out.
+
+use hap_http::h1::Hardening;
+
+use crate::cond::{Facts, Switches};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::env::Environment;
+use crate::global::FakeSystem;
+use crate::parse::Parser;
+
+/// Reads and checks a configuration; the messages come without labels and
+/// process ids.
+fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
+    let (mut diag, _, err) = Diagnostics::captured();
+    let facts = Facts::of_this_build(Switches::default());
+    let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));
+    let mut env = Environment::default();
+    let mut status = parser
+        .parse(b"t.cfg", config.as_bytes(), &mut env, &mut diag, false)
+        .unwrap_or(ErrorCode::ABORT);
+    if !status.intersects(ErrorCode::ABORT | ErrorCode::FATAL) {
+        status |= parser.check_validity(&mut diag);
+    }
+    let messages = err
+        .text()
+        .split("\n[")
+        .filter(|m| !m.contains("haproxy version"))
+        .filter_map(|m| m.split_once(") : "))
+        .map(|(_, m)| m.trim_end().to_string())
+        .collect();
+    (parser, status, messages)
+}
+
+fn accepted(config: &str) -> Parser {
+    let (parser, status, messages) = load(config);
+    assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
+    parser
+}
+
+/// Each line and what it says, one section header going before them.
+fn says(header: &str, cases: &[(&str, &str)]) {
+    for (line, expected) in cases {
+        let messages = load(&format!("{header}\n{line}\n")).2;
+        let found = messages.iter().any(|m| m.contains(expected));
+        assert!(found, "{line}: {messages:?}");
+    }
+}
+
+#[test]
+fn hardening_profiles() {
+    let parser = accepted(
+        "http-hardening a\n reject-lowercase-method on\n all-delete on\n \
+         delete-all-trailer-fields off\n\
+         http-hardening b from a\n all off\n\
+         http-hardening c from basic-web\nhttp-hardening basic-web\n\
+         http-hardening untrusted\n",
+    );
+    let profiles = &parser.sections.hardening;
+    let a = profiles.lookup(b"a").unwrap();
+    assert_eq!(
+        a.0,
+        Hardening::REJ_LCASE_METHOD.0 | (Hardening::ALL_DELETE.0 & !Hardening::DEL_ALL_TLR.0)
+    );
+    assert_eq!(profiles.lookup(b"b"), Some(Hardening::NONE));
+    assert_eq!(profiles.lookup(b"c"), Some(Hardening::BASIC_WEB));
+    // Declaring `basic-web` does not start from its preset.
+    assert_eq!(profiles.lookup(b"basic-web"), Some(Hardening::NONE));
+    assert_eq!(profiles.lookup(b"untrusted"), Some(Hardening::UNTRUSTED));
+    assert_eq!(profiles.lookup(b"trusted"), Some(Hardening::TRUSTED));
+    assert_eq!(profiles.lookup(b"nope"), None);
+    assert!(parser.unserved.settings().is_empty());
+}
+
+#[test]
+fn changed_presets_are_not_served() {
+    let parser = accepted("http-hardening trusted\n all on\n");
+    let [setting] = parser.unserved.settings() else {
+        panic!("one setting");
+    };
+    assert_eq!(setting.keyword, b"http-hardening trusted");
+    assert_eq!(setting.line, 1);
+}
+
+#[test]
+fn hardening_messages() {
+    says(
+        "http-hardening a",
+        &[
+            (
+                "reject-lowercase-metho on",
+                "unknown keyword 'reject-lowercase-metho' in http-hardening 'a'. Maybe you meant \
+                 'reject-lowercase-method' ?",
+            ),
+            ("all maybe", "'all' expects 'on' or 'off'."),
+            ("all on x", "'all' cannot handle unexpected argument 'x'."),
+            (
+                "no option",
+                "negation or default is not supported for 'option' in http-hardening.",
+            ),
+            (
+                "http-hardening a",
+                "http-hardening 'a' has same name as another one (declared at t.cfg:1).",
+            ),
+        ],
+    );
+    for (line, expected) in [
+        ("http-hardening", "missing name for http-hardening section."),
+        (
+            "http-hardening auto",
+            "'http-hardening' name 'auto' is reserved.",
+        ),
+        (
+            "http-hardening a b",
+            "'http-hardening a' only supports an optional 'from <name>'.",
+        ),
+        (
+            "http-hardening a from b c",
+            "'http-hardening a from' cannot handle unexpected argument 'c'.",
+        ),
+        (
+            "http-hardening a from a",
+            "'http-hardening a' cannot inherit from 'a' (not found).",
+        ),
+        (
+            "http-hardening trusted from trusted",
+            "http-hardening 'trusted' cannot inherit from itself.",
+        ),
+    ] {
+        let (_, status, messages) = load(&format!("{line}\n"));
+        assert!(status.contains(ErrorCode::ABORT), "{line}");
+        assert!(messages[0].contains(expected), "{line}: {messages:?}");
+    }
+}
+
+#[test]
+fn users_and_groups() {
+    let parser = accepted(
+        "userlist l\n group admins users a,,b\n group ops\n user a password ab groups ops\n \
+         user b insecure-password x\nuserlist m\nuserlist l\n user c\n",
+    );
+    let lists = &parser.sections.userlists;
+    let list = lists.find(b"l").unwrap();
+    let [a, b] = list.users.as_slice() else {
+        panic!("two users");
+    };
+    // The group's `users` come on top of the user's `groups`.
+    assert_eq!(
+        (a.groups.as_slice(), a.insecure),
+        ([1, 0].as_slice(), false)
+    );
+    assert_eq!((b.groups.as_slice(), b.insecure), ([0].as_slice(), true));
+    // The lines of the repeated section went to the last list made.
+    assert_eq!(lists.find(b"m").unwrap().users[0].name, b"c");
+}
+
+#[test]
+fn userlist_messages() {
+    says(
+        "userlist l\n group g\n user u",
+        &[
+            ("userlist", "'userlist' expects <name> as arguments."),
+            (
+                "userlist a b",
+                "'userlist' cannot handle unexpected argument 'b'.",
+            ),
+            (
+                "userlist a/",
+                "character '/' is not permitted in 'userlist' name 'a/'.",
+            ),
+            ("userlist l", "ignoring duplicated userlist 'l'."),
+            ("group g", "ignoring duplicated group 'g' in userlist 'l'."),
+            (
+                "group h users u users u",
+                "'users' option already defined in 'group' name 'h'.",
+            ),
+            ("group h x", "'group' only supports 'users' option."),
+            (
+                "group h users v",
+                "userlist 'l': no such user 'v' specified in group 'h'",
+            ),
+            ("user u", "ignoring duplicated user 'u' in userlist 'l'."),
+            (
+                "user v groups x",
+                "userlist 'l': no such group 'x' specified in user 'v'",
+            ),
+            (
+                "user v password x",
+                "the encrypted password used for user 'v' is not supported by crypt(3).",
+            ),
+            (
+                "user v password $2y$12$abcdefghijklmnopqrstuu",
+                "milliseconds to verify",
+            ),
+            (
+                "user v x",
+                "'user' only supports 'password', 'insecure-password' and 'groups' options.",
+            ),
+            ("foo", "unknown keyword 'foo' in 'userlist' section"),
+        ],
+    );
+}
+
+#[test]
+fn groups_of_acls() {
+    let messages = load(
+        "userlist l\n group g\nfrontend f\n bind :1\n mode http\n \
+         acl a http_auth_group(l) g G\n acl b http_auth_group(l)\n",
+    )
+    .2;
+    let errors: Vec<&String> = messages
+        .iter()
+        .filter(|m| m.starts_with("proxy "))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "proxy f: acl a http_auth_group(): invalid group 'G'.",
+            "proxy f: acl b http_auth_group(): no groups specified.",
+        ]
+    );
+}
+
+#[test]
+fn mailers() {
+    let (parser, status, messages) =
+        load("mailers m\n mailer a 127.0.0.1:25\n timeout mail 5s\nmailers n\n");
+    assert!(!status.contains(ErrorCode::FATAL));
+    assert_eq!(
+        messages,
+        [
+            "config : Removing incomplete section 'mailers n'.",
+            "config : Removing incomplete section 'mailers m'.",
+        ]
+        .map(|m| m.trim_start_matches("config : "))
+    );
+    assert!(parser.sections.mailers.sections.is_empty());
+    says(
+        "mailers m",
+        &[
+            (
+                "mailer a",
+                "'mailer' expects <name> and <addr>[:<port>] as arguments.",
+            ),
+            (
+                "mailer a/ 127.0.0.1:25",
+                "character '/' is not permitted in server name 'a/'.",
+            ),
+            (
+                "mailer a unix@/tmp/x",
+                "'mailer a' : TCP not supported for this address family.",
+            ),
+            (
+                "timeout",
+                "'timeout' expects 'mail' and <time> as arguments.",
+            ),
+            (
+                "timeout x",
+                "expects 'mail' and <time> as arguments got 'x'.",
+            ),
+            ("timeout mail", "'timeout mail' expects <time> as argument."),
+            (
+                "timeout mail 1x",
+                "unexpected character 'x' in argument to <timeout mail>.",
+            ),
+            ("timeout mail 100d", "timer overflow in argument <100d>"),
+            (
+                "mailers m",
+                "has the same name as another mailers section declared at t.cfg:1.",
+            ),
+            ("nope", "unknown keyword 'nope' in 'mailers' section"),
+        ],
+    );
+}
+
+#[test]
+fn namespaces() {
+    says(
+        "namespace_list",
+        &[
+            (
+                "namespace a/b",
+                "character '/' is not permitted in 'namespace' name 'a/b'.",
+            ),
+            (
+                "namespace no-such-namespace",
+                "Cannot open namespace 'no-such-namespace'.",
+            ),
+        ],
+    );
+    assert!(
+        accepted("namespace_list\n anything\n")
+            .sections
+            .namespaces
+            .names
+            .is_empty()
+    );
+}
+
+#[test]
+fn trace_statements() {
+    let parser = accepted(
+        "traces\n trace all sink mine\n trace h1 level data verbosity quiet lock h1s\n \
+         trace qmux event -any\n trace h2 start rx_data\n",
+    );
+    let traces = &parser.sections.traces;
+    assert_eq!(traces.declared_sinks[0].1, b"parsing [t.cfg:2] : traces");
+    let [setting] = parser.unserved.settings() else {
+        panic!("one setting");
+    };
+    assert_eq!(
+        (setting.keyword.as_slice(), setting.line),
+        (&b"trace"[..], 5)
+    );
+    assert!(
+        accepted("traces\n trace h1 start now\n trace 0\n")
+            .unserved
+            .settings()
+            .is_empty()
+    );
+    says(
+        "traces",
+        &[
+            (
+                "traces x",
+                "'traces' cannot handle unexpected argument 'x'.",
+            ),
+            (
+                "trce",
+                "unknown keyword 'trce' in 'traces' section; did you mean 'trace' maybe ?",
+            ),
+            ("nope", "unknown keyword 'nope' in 'global' section"),
+            ("trace x", "No such trace source 'x'"),
+            ("trace all foo", "'foo' not applicable to meta-source 'all'"),
+            ("trace h1 foo", "Unknown trace keyword 'foo'"),
+            (
+                "trace h1 lock check",
+                "Unsupported lock-on criterion 'check'",
+            ),
+            ("trace h1 event nope", "No such trace event 'nope'"),
+            (
+                "trace h1 level x",
+                "No such trace level 'x'. Supported trace levels for source h1:",
+            ),
+            (
+                "trace session verbosity x",
+                "No such verbosity level 'x'. Supported trace verbosities for source session:\n    \
+                 quiet      : only report basic information with no decoding\n  * default",
+            ),
+            (
+                "trace peers lock appctx lock",
+                "* applet     : lock on the applet that started the trace",
+            ),
+            (
+                "trace h1 sink x sink",
+                "  * x          : parsing [t.cfg:2] : traces",
+            ),
+            ("trace 0", "'trace': All traces now stopped"),
+        ],
+    );
+}

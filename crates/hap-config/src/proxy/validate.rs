@@ -1,7 +1,10 @@
 //! The checks that need all sections.
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
-use hap_sample::acl::Condition;
+use std::collections::HashSet;
+
+use hap_sample::Objects;
+use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::ArgContext;
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
 use hap_sample::place::{use_, val};
@@ -11,8 +14,60 @@ use super::sample::{Surroundings, print};
 use super::{Caps, Mode, Proxies, Proxy, SampleState, Target};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
+use crate::sections::Sections;
+use crate::sections::userlist::Userlists;
+
+/// The names arguments may refer to.
+#[derive(Default)]
+struct Declared {
+    frontends: HashSet<Vec<u8>>,
+    backends: HashSet<Vec<u8>>,
+    /// Backend and server.
+    servers: HashSet<(Vec<u8>, Vec<u8>)>,
+    userlists: HashSet<Vec<u8>>,
+}
+
+impl Declared {
+    fn new(proxies: &[Proxy], userlists: &Userlists) -> Declared {
+        let mut all = Declared::default();
+        for proxy in proxies {
+            if proxy.caps.contains(Caps::FE) {
+                all.frontends.insert(proxy.name.clone());
+            }
+            if proxy.caps.contains(Caps::BE) {
+                all.backends.insert(proxy.name.clone());
+                for server in &proxy.servers {
+                    all.servers
+                        .insert((proxy.name.clone(), server.name.clone()));
+                }
+            }
+        }
+        all.userlists = userlists.lists.iter().map(|l| l.name.clone()).collect();
+        all
+    }
+}
+
+impl Objects for Declared {
+    fn has_frontend(&self, name: &[u8]) -> bool {
+        self.frontends.contains(name)
+    }
+
+    fn has_backend(&self, name: &[u8]) -> bool {
+        self.backends.contains(name)
+    }
+
+    fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
+        self.servers.contains(&(backend.to_vec(), server.to_vec()))
+    }
+
+    fn has_userlist(&self, name: &[u8]) -> bool {
+        self.userlists.contains(name)
+    }
+}
 
 struct Checks<'a> {
+    declared: &'a Declared,
+    userlists: &'a Userlists,
     global: &'a Global,
     system: &'a dyn System,
     diag: &'a mut Diagnostics,
@@ -22,13 +77,17 @@ struct Checks<'a> {
 pub(crate) fn check(
     proxies: &mut Proxies,
     global: &mut Global,
+    sections: &mut Sections,
     system: &dyn System,
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
+    let declared = Declared::new(&proxies.list, &sections.userlists);
     for defaults in &proxies.defaults {
         let errors = check_rules(global, diag, &defaults.proxy);
-        if errors + report_regexes(&defaults.proxy, diag) > 0 {
+        let errors =
+            errors + check_arguments(&defaults.proxy, &declared, &sections.userlists, diag);
+        if errors > 0 {
             status |= ErrorCode::ALERT_FATAL;
         }
     }
@@ -40,6 +99,8 @@ pub(crate) fn check(
             continue;
         }
         let mut checks = Checks {
+            declared: &declared,
+            userlists: &sections.userlists,
             global,
             system,
             diag,
@@ -56,6 +117,7 @@ pub(crate) fn check(
         diag.warning(warning);
         status |= ErrorCode::WARN;
     }
+    sections.mailers.remove_unused(diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         check_formats(&mut proxies.list, global, system, &mut proxies.sample, diag);
@@ -79,10 +141,79 @@ fn assign_numbers(proxies: &mut [Proxy]) {
     }
 }
 
-/// `smp_resolve_args()`: the regular expressions that did not compile.
-fn report_regexes(proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+/// The names and groups the expressions of a proxy refer to. The groups are
+/// only looked at once all names are known.
+fn check_arguments(
+    proxy: &Proxy,
+    declared: &Declared,
+    userlists: &Userlists,
+    diag: &mut Diagnostics,
+) -> usize {
+    match resolve_arguments(proxy, declared, diag) {
+        0 => check_groups(&proxy.name, &proxy.acls, userlists, diag),
+        errors => errors,
+    }
+}
+
+/// `acl_find_targets()`: the groups of `http_auth_group` must exist.
+fn check_groups(
+    proxy: &[u8],
+    acls: &AclSet,
+    userlists: &Userlists,
+    diag: &mut Diagnostics,
+) -> usize {
+    let mut errors = 0;
+    for acl in acls.iter() {
+        for expr in acl.exprs() {
+            let Some((list, patterns)) = expr.userlist_groups() else {
+                continue;
+            };
+            let list = userlists.find(list);
+            let mut say = |what: &[u8]| {
+                let message = [
+                    b"proxy ",
+                    proxy,
+                    b": acl ",
+                    &acl.name,
+                    b" ",
+                    expr.keyword.as_bytes(),
+                    b"(): ",
+                    what,
+                    b".",
+                ];
+                diag.alert(message.concat());
+                errors += 1;
+            };
+            for groups in patterns {
+                if groups.is_empty() {
+                    say(b"no groups specified");
+                }
+                for group in groups {
+                    if list.is_none_or(|l| l.group(&group).is_none()) {
+                        say(&[b"invalid group '", group.as_slice(), b"'"].concat());
+                    }
+                }
+            }
+        }
+    }
+    errors
+}
+
+/// `smp_resolve_args()`: unknown names, and the regular expressions that did
+/// not compile.
+fn resolve_arguments(proxy: &Proxy, declared: &Declared, diag: &mut Diagnostics) -> usize {
     let name = String::from_utf8_lossy(&proxy.name);
-    let messages: Vec<String> = proxy.bad_regexes.iter().map(|b| b.message(&name)).collect();
+    let described = hap_sample::Proxy {
+        name: &name,
+        defaults: proxy.caps.contains(Caps::DEF),
+        frontend: proxy.caps.contains(Caps::FE),
+        backend: proxy.caps.contains(Caps::BE),
+    };
+    let messages: Vec<String> = proxy
+        .bad_regexes
+        .iter()
+        .filter_map(|b| b.resolve(described, declared))
+        .collect();
     match messages.as_slice() {
         [] => {}
         [message] => diag.alert(message.trim_end_matches('\n')),
@@ -118,7 +249,7 @@ impl Checks<'_> {
 
         errors += check_rules(self.global, self.diag, &list[at]);
         let proxy = &mut list[at];
-        errors += report_regexes(proxy, self.diag);
+        errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
 
         let t = &proxy.timeouts;
         let http = proxy.mode == Mode::Http;

@@ -78,3 +78,16 @@ One case is a line of operations applied to one object, both sides printing afte
   between the two processes. `get_gmtime(0)` returns a zeroed struct while its cache is empty.
 - `http-hardening` rules are in the thread-local `http_hdng_chk.rules`; violations in `global.acc_h*_vio` plus
   `err_pos = -1`.
+
+## System libraries the reference links (libcrypt)
+
+No harness is needed: call them with `ctypes` (`ctypes.CDLL("libcrypt.so.1")`). For a private Rust function, append a
+temporary `#[test] #[ignore]` that reads cases from a file in `/tmp` and writes one answer per line, run it with
+`cargo test -p <crate> <name> -- --ignored` from the driver, and delete it afterwards. Mutating a few valid seeds found
+rules (length limits of the output buffer) that reading libxcrypt's source had missed. The source of the library's
+version is at `raw.githubusercontent.com/besser82/libxcrypt/v4.4.36/lib/`.
+
+## Tables of names the reference prints
+
+Where the reference lists what it knows when asked (`traces` section: `trace X event`, `lock`, `verbosity`), generate
+the Rust table from that output with a script rather than copying it from the C initializers.

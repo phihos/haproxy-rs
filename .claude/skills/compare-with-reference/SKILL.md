@@ -115,3 +115,8 @@ thirty lines around `subprocess.run` of both binaries finds what hand-written ca
   many descriptors the reference counted.
 - A start which succeeds keeps the reference running: give it `timeout`. Its failures (chroot, uid, gid, bind) are
   quickest to provoke with `setpriv --reuid=1000 --regid=1000 --clear-groups`.
+
+## Suggestions and temporary sections
+
+Words that only exist for a while are not suggested: `spoe-agent`, `spoe-group` and `spoe-message` are registered while
+an SPOE file is read (`flt_spoe.c`). Check where a `cfg_register_section()` call sits before adding a name to a list.

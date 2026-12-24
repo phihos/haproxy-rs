@@ -13,5 +13,6 @@ pub mod parse;
 pub mod proxy;
 pub mod read;
 pub mod registry;
+pub mod sections;
 pub mod text;
 pub mod unserved;

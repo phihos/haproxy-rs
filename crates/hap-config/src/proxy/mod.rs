@@ -24,6 +24,7 @@ use hap_sample::logformat::LogFormat;
 
 pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
 pub use http_rules::HttpRule;
+pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
 pub use server::{Server, ServerSettings};
 pub(crate) use validate::check as check_validity;
