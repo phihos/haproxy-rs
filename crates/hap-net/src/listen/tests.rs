@@ -22,7 +22,7 @@ fn inet(port: u16) -> Endpoint {
 fn options() -> BindOptions {
     BindOptions {
         backlog: 16,
-        reuseport: false,
+        no_reuseport: true,
         ..BindOptions::default()
     }
 }

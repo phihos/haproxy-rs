@@ -64,8 +64,8 @@ pub struct BindOptions {
     pub tfo: bool,
     pub nolinger: bool,
     pub no_quickack: bool,
-    /// Global `noreuseport` was not given.
-    pub reuseport: bool,
+    /// Global `noreuseport`.
+    pub no_reuseport: bool,
     /// Owner of a UNIX socket.
     pub uid: Option<u32>,
     pub gid: Option<u32>,
@@ -305,7 +305,7 @@ fn open_inet(
     if socket.set_reuse_address(true).is_err() {
         note(ErrorFlags::ALERT, "cannot do so_reuseaddr".into());
     }
-    if options.reuseport {
+    if !options.no_reuseport {
         // Old kernels refuse it, which is silently accepted.
         let _ = socket.set_reuse_port(true);
     }
