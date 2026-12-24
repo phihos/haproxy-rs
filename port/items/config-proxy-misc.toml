@@ -1,0 +1,15 @@
+title = "Configuration: the remaining proxy keywords: balance, persistence, connections, source, monitor"
+status = "ready"
+priority = 8
+depends_on = ["config-options-errors"]
+touches = ["crates/hap-config/src/proxy/balance.rs", "crates/hap-config/src/proxy/persistence.rs", "crates/hap-config/src/proxy/misc.rs", "crates/hap-config/src/proxy/connections.rs", "crates/hap-config/src/proxy/errors.rs"]
+subsystems = []
+upstream = ["src/backend.c: backend_parse_balance()", "src/cfgparse-listen.c", "src/proxy.c: keyword table, proxy_parse_retry_on(), proxy_parse_tcpka_*(), proxy_parse_rate_limit()", "src/server_state.c: keywords", "src/guid.c", "src/cfgparse.c: the checks of these settings in check_config_validity()"]
+vtc = []
+strict = ["kw:listen.balance.", "kw:listen.retry-on.", "kw:listen.fullconn.", "kw:listen.rate-limit.", "kw:listen.monitor.", "kw:listen.monitor-uri.", "kw:listen.guid.", "kw:listen.dynamic-cookie-key.", "kw:listen.hash-preserve-affinity.", "kw:listen.persist.", "kw:listen.force-persist.", "kw:listen.ignore-persist.", "kw:listen.http-send-name-header.", "kw:listen.max-keep-alive-queue.", "kw:listen.max-session-srv-conns.", "kw:listen.clitcpka-", "kw:listen.srvtcpka-", "kw:listen.be-unpublished.", "kw:listen.force-be-switch.", "kw:listen.load-server-state-from-file.", "kw:listen.server-state-file-name.", "kw:listen.contimeout."]
+details = """
+What config-options-errors left. `balance` first, 14 reference tests stop there. Then `source` with usesrc, retry-on, the persistence rules, limits, tcpka, monitor, guid, server state files (names only; loading
+is global-remaining). `stick`, stick-table and use-server belong to config-tcp-rules. Algorithms the runtime lacks are not served.
+A finding of the last review: `errorfile 503 <directory>` warns in C "custom error message file '<dir>' larger than 16384 bytes. Truncating." when the directory's size says so, before the read error; ours only has the error.
+Proof: `strict.py` for the groups, strict_causes.py, fuzz_config.py with word pools, two clean seeds; port/configs cases for the messages of your C functions in port/parity/uncompared-messages.json.
+"""
