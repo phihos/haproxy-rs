@@ -348,6 +348,10 @@ impl Target for Stream<'_> {
         &mut self.lua
     }
 
+    fn to_proxy(&self) -> bool {
+        self.to_proxy
+    }
+
     fn rejects_ctl(&self) -> bool {
         let mut options = self.shared.client_parser;
         if self.session.source.is_some_and(|a| is_untrusted(a.ip())) {

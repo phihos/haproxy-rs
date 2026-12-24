@@ -95,6 +95,9 @@ pub struct Stream<'a> {
     pub(crate) hardening: [Option<(Hardening, Hardening)>; 2],
     /// Whether `message_vars` holds `res` variables.
     response_scope: bool,
+    /// The request named a scheme or an authority where the frontend asks
+    /// for proxy headers then (`option http-use-proxy-header`).
+    pub(crate) to_proxy: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
     /// The client left while its request was awaited. The rules still run,
@@ -189,6 +192,7 @@ impl<'a> Stream<'a> {
             body_sizes: [0; 2],
             hardening: [None; 2],
             first,
+            to_proxy: false,
             client_left: false,
             uri,
             status: 0,

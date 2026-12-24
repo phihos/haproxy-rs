@@ -289,12 +289,15 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         return Err(bad);
     };
     let (method, flags) = (line.method, line.flags);
+    let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         return Err(bad);
     }
     if method == Method::Other && line.name.eq_ignore_ascii_case(b"PRI") {
         return Err(bad);
     }
+    let frontend = &stream.shared.proxies[stream.session.frontend];
+    stream.to_proxy = absolute && frontend.options.on.contains(Flags::HTTP_USE_PROXY_HEADER);
     // `Expect` does not exist in HTTP/1.0.
     if !flags.has(LineFlags::VER_11) {
         let mut after = None;

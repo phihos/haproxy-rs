@@ -163,6 +163,9 @@ pub trait Target: LogContext {
     fn client_is_11(&self) -> bool;
     /// What the Lua functions of the stream keep: in the shared state and in the thread's.
     fn lua_contexts(&mut self) -> &mut [hap_lua::api::StreamContext; 2];
+    /// Whether the request came as to a proxy, under
+    /// `option http-use-proxy-header` (`TX_USE_PX_CONN`).
+    fn to_proxy(&self) -> bool;
 }
 
 /// Why a rule could not be applied.
@@ -517,11 +520,16 @@ fn interim(status: u16, reason: &[u8], capacity: usize) -> Result<Box<Message>, 
 
 /// The `401` of `auth` (`http_action_auth`).
 fn challenge(realm: &[u8], target: &mut dyn Target) -> Result<Message, Error> {
-    let mut message = target.error_message(401).ok_or(Error::Internal)?;
-    remove_headers(&mut message, HeaderMatch::Exact(b"www-authenticate"));
+    let (status, header): (u16, &[u8]) = if target.to_proxy() {
+        (407, b"proxy-authenticate")
+    } else {
+        (401, b"www-authenticate")
+    };
+    let mut message = target.error_message(status).ok_or(Error::Internal)?;
+    remove_headers(&mut message, HeaderMatch::Exact(header));
     let value = [b"Basic realm=\"", realm, b"\""].concat();
     message
-        .add_header(b"www-authenticate", &value, false)
+        .add_header(header, &value, false)
         .map_err(|_| Error::Internal)?;
     Ok(message)
 }

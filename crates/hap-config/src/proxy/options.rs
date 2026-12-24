@@ -192,6 +192,7 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::NOLINGER)
     .union(Flags::ABORTONCLOSE)
     .union(Flags::HTTP_IGNORE_PROBES)
+    .union(Flags::HTTP_USE_PROXY_HEADER)
     .union(Flags::HTTP_DROP_REQUEST_TRAILERS)
     .union(Flags::HTTP_DROP_RESPONSE_TRAILERS)
     .union(Flags::HTTP_PRETEND_KEEPALIVE)
