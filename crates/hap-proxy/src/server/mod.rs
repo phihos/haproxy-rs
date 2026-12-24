@@ -2,10 +2,14 @@
 //! Idle connections and their reuse plug in here.
 //! C: backend.c: connect_server, back_handle_st_cer
 
+pub mod state;
+
+use state::Settings;
+
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use hap_config::proxy::{Proxy, Server};
+use hap_config::proxy::Proxy;
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, Transport, connect};
 use hap_sample::logformat::LogAddress;
@@ -24,14 +28,10 @@ pub enum Failure {
     Aborted,
 }
 
-/// Where `server` is for a client that connected to `client_destination`.
-fn destination(server: &Server, client_destination: Option<SocketAddr>) -> (Address, u16) {
-    let mut address = match server.resolved {
-        Some(IpAddr::V4(ip)) => Address::V4(ip),
-        Some(IpAddr::V6(ip)) => Address::V6(ip),
-        None => server.address.address.clone(),
-    };
-    let mut port = server.address.port as u16;
+/// Where a server is for a client that connected to `client_destination`.
+fn destination(server: &Settings, client_destination: Option<SocketAddr>) -> (Address, u16) {
+    let mut address = server.address.clone();
+    let mut port = server.port;
     if server.map_ports {
         port = port.wrapping_add(client_destination.map_or(0, |a| a.port()));
     }
@@ -55,7 +55,7 @@ fn destination(server: &Server, client_destination: Option<SocketAddr>) -> (Addr
 /// `abort` completes first.
 pub async fn open(
     backend: &Proxy,
-    server: &Server,
+    server: &Settings,
     client_destination: Option<SocketAddr>,
     options: &ConnectOptions,
     record: &mut Record,

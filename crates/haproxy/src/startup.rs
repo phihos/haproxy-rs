@@ -14,7 +14,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_core::features;
-use hap_proxy::{Setup, ThreadInfo};
+use hap_proxy::{ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
@@ -48,6 +48,7 @@ pub struct Start<'a> {
 
 /// Starts, in C's order, and serves. Returns the exit code.
 pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
+    let booting = std::time::Instant::now();
     let Start {
         invoked,
         program,
@@ -249,7 +250,21 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let restrict = Arc::new(restrict);
     let on_thread = restrict.clone();
     let after = restrict.clone();
+    // What the descriptor limit was set to.
+    let ulimit_n = match input.ulimit_n {
+        0 => limits.maxsock,
+        n => i64::from(n),
+    };
+    let info = ProcessInfo {
+        ulimit_n: u64::try_from(ulimit_n).unwrap_or(0),
+        max_sockets: u64::try_from(limits.maxsock).unwrap_or(0),
+        hard_max_conn: max_conn,
+        memory_mb: u64::try_from(input.memory).unwrap_or(0),
+        warnings: diag.warnings(),
+        boot_ms: booting.elapsed().as_millis() as u64,
+    };
     let setup = Setup {
+        process: info,
         global,
         patterns: proxies.sample.patterns.files().to_vec(),
         http_errors,

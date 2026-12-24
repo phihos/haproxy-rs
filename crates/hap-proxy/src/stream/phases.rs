@@ -65,6 +65,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     // filters start (FE): filters
     // tcp-request content (FE): tcp-rules
     stream.body_sizes[0] = client.split().0.body_size();
+    stream.count_request();
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
     }
@@ -220,14 +221,17 @@ async fn http_process<'a, C: Client>(
     loop {
         match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
             Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
-            verdict => match intercept(verdict, Phase::Request) {
-                Some(end @ (Intercept::Tarpit(_) | Intercept::Reply(_, [b'P', _]))) => {
-                    client_cookie(stream);
-                    return Err(end);
+            verdict => {
+                stream.count_verdict(&verdict, Phase::Request);
+                match intercept(verdict, Phase::Request) {
+                    Some(end @ (Intercept::Tarpit(_) | Intercept::Reply(_, [b'P', _]))) => {
+                        client_cookie(stream);
+                        return Err(end);
+                    }
+                    Some(end) => return Err(end),
+                    None => break,
                 }
-                Some(end) => return Err(end),
-                None => break,
-            },
+            }
         }
     }
     // `option http-restrict-req-hdr-names`, `Early-Data` and statistics come
@@ -242,7 +246,10 @@ async fn http_process<'a, C: Client>(
             continue;
         };
         match http_rules::redirect(redirect, stream) {
-            Ok(Some(message)) => return Err(Intercept::Made(Box::new(message), *b"LR")),
+            Ok(Some(message)) => {
+                stream.front(|c| c.intercepted += 1);
+                return Err(Intercept::Made(Box::new(message), *b"LR"));
+            }
             Ok(None) => {}
             Err(()) => return Err(Intercept::Error(500, *b"IR")),
         }
@@ -498,6 +505,7 @@ pub(super) async fn response_rules<'r>(
                 // No response rule sends an interim response.
                 Verdict::Wait(Wait::Interim(_)) => continue,
                 verdict => {
+                    stream.count_verdict(&verdict, Phase::Response);
                     if let Some(end) = intercept(verdict, Phase::Response) {
                         return Err(end);
                     }

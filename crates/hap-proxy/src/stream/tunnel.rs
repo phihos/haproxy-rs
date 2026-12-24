@@ -109,6 +109,8 @@ pub(super) async fn run(
     );
     stream.record.bytes_in += sent.get();
     stream.record.bytes_out += received.get();
+    stream.sent.req_out += sent.get();
+    stream.sent.res_out += received.get();
     if both.is_err() {
         stream.end(b"SD");
     }

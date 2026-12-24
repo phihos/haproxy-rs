@@ -7,7 +7,19 @@ pub struct Fingerprint([u8; 1024]);
 
 impl Fingerprint {
     pub fn new(word: &[u8]) -> Self {
-        let mut fp = [0u8; 1024];
+        let mut fingerprint = Self::empty();
+        fingerprint.add(word);
+        fingerprint
+    }
+
+    /// Of no word at all, to [`Fingerprint::add`] several to.
+    pub fn empty() -> Self {
+        Self([0; 1024])
+    }
+
+    /// Counts the transitions of one more word (`update_word_fingerprint`).
+    pub fn add(&mut self, word: &[u8]) {
+        let fp = &mut self.0;
         let mut from = 28;
         for &c in word {
             let to = match c.to_ascii_lowercase() {
@@ -21,7 +33,6 @@ impl Fingerprint {
         }
         let end = 32 * from + 28;
         fp[end] = fp[end].wrapping_add(1);
-        Self(fp)
     }
 
     pub fn distance(&self, other: &Self) -> usize {

@@ -328,6 +328,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("strict-limits", values::boolean),
     keyword("tune.bufsize", tune::bufsize),
     keyword("tune.chksize", values::unsupported),
+    keyword("tune.cli.max-payload-size", tune::cli_max_payload_size),
     keyword("tune.comp.maxlevel", tune::comp_max_level),
     keyword("tune.debug-file-directory", tune::debug_file_directory),
     keyword("tune.defaults.purge", tune::defaults_purge),

@@ -142,6 +142,7 @@ pub(super) async fn answer<C: Client>(
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let complete = {
         let (mut request, mut response) = client.split();
+        stream.sent.res_out += log::payload(&message);
         if response.send(&mut message, 0, timeout).await.is_err() {
             return Outcome::Close;
         }
@@ -193,11 +194,14 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let mut random = crate::runtime::random;
     let Some(server) = state.balancer.pick(group, &mut random) else {
         stream.end(b"SC");
+        stream.count_no_server();
         return answer(stream, client, Local::Error(503)).await;
     };
     stream.server = Some(server);
     stream.record.queue = stream.elapsed();
+    stream.count_chosen();
     let _served = state.balancer.serve(server);
+    let settings = state.servers[server].settings();
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         return phases::answer(stream, client, redirect).await;
     }
@@ -209,18 +213,21 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         .idle_server
         .take()
         .filter(|idle| (idle.backend, idle.server) == (stream.backend, server))
+        .filter(|idle| idle.generation == settings.generation)
         .filter(|idle| idle.transport.is_quiet());
     if let Some(idle) = kept {
         (stream.record.source_address, stream.record.server_address) = idle.log_addresses;
         stream.record.connect = stream.elapsed();
+        stream.count_connection(true);
         return forward(stream, client, idle.transport, true).await;
     }
     let options = connect_options(stream);
+    stream.count_connection(false);
     let opened = {
         let (mut request, _) = client.split();
         server::open(
             backend,
-            &backend.servers[server],
+            &settings,
             stream.session.destination,
             &options,
             &mut stream.record,
@@ -274,6 +281,7 @@ async fn forward<C: Client>(
     let mut exchange = Exchange::default();
     let mut head = Vec::new();
     let more = client.split().0.announced();
+    stream.sent.req_out += log::payload(&stream.request);
     if request_writer
         .write(
             &mut exchange,
@@ -349,6 +357,7 @@ async fn forward<C: Client>(
         (request_result, response_result)
     };
     stream.record.bytes_in += progress.received.get();
+    stream.sent.req_out += progress.received.get();
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
         let server = (back.reader, back.parser, back.writer);
@@ -366,7 +375,9 @@ async fn forward<C: Client>(
                 && sent_method != Method::Connect
                 && !shared.stopping();
             if reusable {
+                let states = &shared.states[stream.backend].servers;
                 stream.session.idle_server = stream.server.map(|server| IdleServer {
+                    generation: states[server].settings().generation,
                     backend: stream.backend,
                     server,
                     log_addresses: (stream.record.source_address, stream.record.server_address),
@@ -489,6 +500,7 @@ async fn request_failed<C: Client>(
                 .client,
         );
         let (_, mut response) = client.split();
+        stream.sent.res_out += log::payload(&message);
         let _ = response.send(&mut message, 0, timeout).await;
     }
     Outcome::Close
@@ -637,6 +649,7 @@ async fn receive_response<'r>(
                         break;
                     }
                 }
+                stream.sent.res_out += log::payload(&interim);
                 client.send(&mut interim, 0, client_timeout).await?;
                 progress.client_took.set(Some(Instant::now()));
                 continue;
@@ -649,6 +662,7 @@ async fn receive_response<'r>(
             stream.record.server_status = Some(status);
             back.server_response(status, parser.flags(), shared.stopping());
             stream.record.data = stream.elapsed();
+            stream.count_answer(status);
             stream.enter_response_scope();
             stream.captured.headers(
                 &shared.proxies[stream.session.frontend],
@@ -686,6 +700,7 @@ async fn receive_response<'r>(
         if head_done && rules.done {
             let more = announced(parser);
             progress.head_sent.set(true);
+            stream.sent.res_out += log::payload(&stream.response);
             client
                 .send(&mut stream.response, more, client_timeout)
                 .await?;

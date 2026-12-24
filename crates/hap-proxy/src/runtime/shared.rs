@@ -3,7 +3,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use hap_config::env::Environment;
@@ -13,6 +13,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::Options;
 use hap_http::message::BUFFER_HEADER_SIZE;
+use hap_net::{Endpoint, Receiver};
 use hap_sample::LocalTime;
 use hap_sample::pattern::File;
 use hap_sample::vars::{VarLimits, Vars};
@@ -20,8 +21,11 @@ use parking_lot::Mutex;
 use tokio::sync::{Notify, watch};
 
 use super::State;
+use super::counters::{self, Clock};
 use crate::balance::Balancer;
 use crate::log::Logs;
+use crate::server::state::ServerState;
+use crate::{Owner, ProcessInfo};
 
 /// Where a thread is in C's numbering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +47,99 @@ pub struct ProxyState {
     pub streams: AtomicU64,
     /// Streams assigned to it now (`beconn`).
     pub current: AtomicU32,
+    pub front: Mutex<counters::Frontend>,
+    pub back: Mutex<counters::Backend>,
+    /// One per server, in order.
+    pub servers: Vec<ServerState>,
+    /// Seconds the backend has had no server, without the current time.
+    pub down_time: Mutex<u64>,
+    /// Held while a server's state is changed.
+    pub administration: Mutex<()>,
+    /// `fullconn`
+    pub full_conn: u32,
+    /// `set maxconn frontend`; 0 is the global limit.
+    pub max_conn: AtomicU32,
+    status: AtomicU8,
+}
+
+/// Whether a frontend's listeners accept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Open,
+    /// `disable frontend`
+    Paused,
+    /// `shutdown frontend`
+    Stopped,
+}
+
+impl ProxyState {
+    pub fn new(proxy: &Proxy, groups: usize) -> ProxyState {
+        ProxyState {
+            balancer: Balancer::new(proxy, groups),
+            connections: Arc::new(AtomicU32::new(0)),
+            accepted: AtomicU64::new(0),
+            streams: AtomicU64::new(0),
+            current: AtomicU32::new(0),
+            front: Mutex::default(),
+            back: Mutex::new(counters::Backend {
+                last_change: counters::epoch_seconds(),
+                ..counters::Backend::default()
+            }),
+            servers: proxy.servers.iter().map(ServerState::new).collect(),
+            down_time: Mutex::new(0),
+            administration: Mutex::new(()),
+            full_conn: proxy.connections.full_conn,
+            max_conn: AtomicU32::new(proxy.max_conn),
+            status: AtomicU8::new(0),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        match self.status.load(Ordering::Acquire) {
+            0 => Status::Open,
+            1 => Status::Paused,
+            _ => Status::Stopped,
+        }
+    }
+
+    pub fn set_status(&self, status: Status) {
+        let value = match status {
+            Status::Open => 0,
+            Status::Paused => 1,
+            Status::Stopped => 2,
+        };
+        self.status.store(value, Ordering::Release);
+    }
+}
+
+/// One listening socket.
+pub struct ListenerState {
+    pub owner: Owner,
+    /// Where it listens.
+    pub endpoint: Endpoint,
+    /// Its number within its frontend (`luid`).
+    pub number: u32,
+    /// Another descriptor of the socket, to stop it with; gone once the
+    /// frontend is.
+    pub socket: Mutex<Option<Receiver>>,
+    pub counters: Mutex<counters::Frontend>,
+    /// Connections it has now.
+    pub connections: Arc<AtomicU32>,
+    pub max_connections: u32,
+}
+
+/// What the process counts as a whole.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Totals {
+    /// `totalconn`
+    pub connections: u64,
+    pub conn_rate: counters::Rate,
+    pub session_rate: counters::Rate,
+    /// Streams now and ever, those of command line connections included.
+    pub current_streams: u32,
+    pub streams: u64,
+    /// Times a connection found `global.maxconn` reached.
+    pub maxconn_reached: u32,
 }
 
 pub struct Shared {
@@ -61,8 +158,28 @@ pub struct Shared {
     pub jobs: AtomicU32,
     /// Held while a connection is counted and accepted.
     pub accepting: Mutex<()>,
-    /// `global.maxconn`
-    pub max_connections: u32,
+    /// `global.maxconn`, which the command line may change.
+    pub max_connections: AtomicU32,
+    /// The most `global.maxconn` may be (`hardmaxconn`).
+    pub hard_max_connections: u32,
+    /// `set rate-limit connections global` and `sessions`, 0 for none.
+    pub conn_rate_limit: AtomicU32,
+    pub session_rate_limit: AtomicU32,
+    /// `set rate-limit ssl-sessions global`
+    pub ssl_rate_limit: AtomicU32,
+    /// `set rate-limit http-compression global`, in bytes a second.
+    pub compression_rate_limit: AtomicU32,
+    /// `set anon global-key`
+    pub anon_key: AtomicU32,
+    pub listeners: Vec<ListenerState>,
+    /// `global.nbthread` and `global.thread-groups`
+    pub threads: u32,
+    pub thread_groups: u32,
+    pub totals: Mutex<Totals>,
+    /// Warnings said so far (`tot_warnings`).
+    pub warnings: AtomicU32,
+    pub clock: Clock,
+    pub process: ProcessInfo,
     /// Connections accepted in one go.
     pub max_accept: u32,
     /// `global.maxsock`
@@ -126,8 +243,8 @@ impl Shared {
 
     /// `maxconn` of a frontend, which defaults to the global one.
     pub fn frontend_limit(&self, proxy: usize) -> u32 {
-        match self.proxies[proxy].max_conn {
-            0 => self.max_connections,
+        match self.states[proxy].max_conn.load(Ordering::Relaxed) {
+            0 => self.max_connections.load(Ordering::Relaxed),
             limit => limit,
         }
     }

@@ -96,6 +96,7 @@ pub struct Diagnostics {
     /// The message being written has no newline.
     unterminated: bool,
     warned: bool,
+    warnings: u32,
     log: StartupLog,
 }
 
@@ -114,6 +115,7 @@ impl Diagnostics {
             exec_path_shown: false,
             unterminated: false,
             warned: false,
+            warnings: 0,
             log: StartupLog::default(),
         }
     }
@@ -150,8 +152,14 @@ impl Diagnostics {
         self.print("ALERT", message.as_ref());
     }
 
+    /// How many warnings there have been (`tot_warnings`).
+    pub fn warnings(&self) -> u32 {
+        self.warnings
+    }
+
     pub fn warning(&mut self, message: impl AsRef<[u8]>) {
         self.warned = true;
+        self.warnings += 1;
         self.show_exec_path();
         self.print("WARNING", message.as_ref());
     }

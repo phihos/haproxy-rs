@@ -54,6 +54,11 @@ impl Environment {
         });
     }
 
+    /// Names and values, as `environ` lists them.
+    pub fn entries(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        self.vars.iter().map(|(n, v)| (n.as_slice(), v.as_slice()))
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.vars.iter().map(|(n, _)| n.as_slice())
     }

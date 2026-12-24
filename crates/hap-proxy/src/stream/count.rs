@@ -1,0 +1,249 @@
+//! What a stream adds to the counters of its frontend, listener, backend and
+//! server, at the places C counts.
+//! C: stream.c: stream_process_counters, stream_update_time_stats and the end
+//! of process_stream; http_ana.c; backend.c: connect_server
+
+use std::sync::atomic::Ordering;
+
+use hap_config::proxy::Mode;
+
+use super::Stream;
+use crate::http_rules::{Phase, Verdict};
+use crate::runtime::counters::{self, epoch_seconds};
+
+/// The class of a status, 0 for one outside 100 to 599.
+pub(crate) fn class(status: u16) -> usize {
+    match status / 100 {
+        n @ 1..=5 => usize::from(n),
+        _ => 0,
+    }
+}
+
+impl Stream<'_> {
+    pub(super) fn front(&self, change: impl Fn(&mut counters::Frontend)) {
+        let shared = &self.shared;
+        change(&mut shared.states[self.session.frontend].front.lock());
+        change(&mut shared.listeners[self.session.socket].counters.lock());
+    }
+
+    fn back(&self, change: impl FnOnce(&mut counters::Backend)) {
+        change(&mut self.shared.states[self.backend].back.lock());
+    }
+
+    /// The counters of the server, if one is chosen.
+    fn server_counters(&self, change: impl FnOnce(&mut counters::Backend)) {
+        if let Some(server) = self.server {
+            change(
+                &mut self.shared.states[self.backend].servers[server]
+                    .counters
+                    .lock(),
+            );
+        }
+    }
+
+    /// Changes the counters of the backend and of the server alike.
+    fn both(&self, change: impl Fn(&mut counters::Backend)) {
+        self.back(&change);
+        self.server_counters(&change);
+    }
+
+    /// A stream starts and ends (`stream_new`, `stream_free`).
+    pub(super) fn count_stream(&self, begins: bool) {
+        let mut totals = self.shared.totals.lock();
+        if begins {
+            totals.current_streams += 1;
+            totals.streams += 1;
+        } else {
+            totals.current_streams -= 1;
+        }
+    }
+
+    /// A request head has been read (`proxy_inc_fe_req_ctr`).
+    pub(super) fn count_request(&self) {
+        let now = self.shared.clock.now();
+        self.front(|counters| {
+            counters.requests[1] += 1;
+            counters.request_rate.count(now);
+        });
+    }
+
+    /// What a rule that ends the processing counts.
+    pub(super) fn count_verdict(&mut self, verdict: &Verdict<'_>, phase: Phase) {
+        let request = phase == Phase::Request;
+        match verdict {
+            Verdict::Deny(_) | Verdict::Tarpit(_) | Verdict::Reject | Verdict::SilentDrop(_) => {
+                if request {
+                    self.front(|c| c.denied_requests += 1);
+                    if self.assigned {
+                        self.back(|c| c.denied_requests += 1);
+                    }
+                } else {
+                    self.front(|c| c.denied_responses += 1);
+                    self.both(|c| c.denied_responses += 1);
+                }
+            }
+            Verdict::Invalid if request => self.front(|c| c.failed_requests += 1),
+            Verdict::RewriteFailed => {
+                self.front(|c| {
+                    c.failed_rewrites += 1;
+                    c.internal_errors += 1;
+                });
+                if self.assigned {
+                    self.both(|c| {
+                        c.failed_rewrites += 1;
+                        c.internal_errors += 1;
+                    });
+                }
+            }
+            Verdict::Failed => {
+                self.front(|c| c.internal_errors += 1);
+                if self.assigned {
+                    self.both(|c| c.internal_errors += 1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The backend counts the stream from now on (`stream_set_backend`).
+    pub(super) fn count_backend(&self) {
+        let now = self.shared.clock.now();
+        let state = &self.shared.states[self.backend];
+        let current = u64::from(state.current.load(Ordering::Relaxed));
+        self.back(|counters| {
+            counters.sessions += 1;
+            counters.session_rate.count(now);
+            counters.max_connections = counters.max_connections.max(current);
+        });
+    }
+
+    /// There is no server to choose.
+    pub(super) fn count_no_server(&self) {
+        self.back(|c| c.failed_connections += 1);
+    }
+
+    /// Load balancing has chosen the server (`assign_server`).
+    pub(super) fn count_chosen(&self) {
+        self.both(|c| c.balanced += 1);
+        self.back(|c| c.last_session = epoch_seconds());
+    }
+
+    /// A connection to the server is about to be used (`connect_server`).
+    pub(super) fn count_connection(&mut self, reused: bool) {
+        self.both(|c| {
+            if reused {
+                c.reuses += 1;
+            } else {
+                c.connects += 1;
+            }
+        });
+        let Some(server) = self.server else {
+            return;
+        };
+        let now = self.shared.clock.now();
+        let run = &self.shared.states[self.backend].servers[server];
+        let current = run.current.fetch_add(1, Ordering::Relaxed) + 1;
+        self.connected = true;
+        self.server_counters(|counters| {
+            counters.max_sessions = counters.max_sessions.max(current.into());
+            counters.sessions += 1;
+            counters.session_rate.count(now);
+            counters.last_session = epoch_seconds();
+        });
+    }
+
+    /// The server has answered with `status`.
+    pub(super) fn count_answer(&self, status: u16) {
+        self.server_counters(|c| {
+            c.responses[class(status)] += 1;
+            c.requests += 1;
+        });
+    }
+
+    /// The end of the stream: status, bytes, times and how it went wrong.
+    pub(super) fn count_end(&mut self) {
+        let shared = self.shared.clone();
+        let assigned = self.assigned;
+        let http = |proxy: usize| shared.proxies[proxy].mode == Mode::Http;
+        if self.status != 0 {
+            let at = class(self.status);
+            if http(self.session.frontend) {
+                self.front(|c| c.responses[at] += 1);
+            }
+            if assigned && http(self.backend) {
+                self.back(|c| {
+                    c.responses[at] += 1;
+                    c.requests += 1;
+                });
+            }
+        }
+        let bytes = counters::Bytes {
+            req_in: self.record.bytes_in,
+            res_in: self.record.bytes_out,
+            ..self.sent
+        };
+        self.front(|c| c.bytes += bytes);
+        if assigned {
+            self.both(|c| c.bytes += bytes);
+        }
+        self.count_failure();
+        self.count_times();
+        if std::mem::take(&mut self.connected)
+            && let Some(server) = self.server
+        {
+            shared.states[self.backend].servers[server]
+                .current
+                .fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Aborts and errors, as the termination state tells them.
+    fn count_failure(&self) {
+        let [cause, state] = self.termination;
+        let started = state != b'R';
+        let retries = u64::from(self.record.retries);
+        if retries != 0 {
+            self.both(|c| c.retries += retries);
+        }
+        match cause {
+            b'C' | b'c' if started => {
+                self.both(|c| c.client_aborts += 1);
+            }
+            b'C' | b'c' => self.front(|c| c.failed_requests += 1),
+            b'S' | b's' if state == b'D' => self.both(|c| c.server_aborts += 1),
+            b'S' | b's' if state == b'C' && self.server.is_some() => {
+                self.both(|c| c.failed_connections += 1);
+            }
+            b'S' | b's' | b'P' if state == b'H' && self.status >= 500 => {
+                self.both(|c| c.failed_responses += 1);
+            }
+            b'I' => {
+                self.front(|c| c.internal_errors += 1);
+            }
+            _ => {}
+        }
+    }
+
+    fn count_times(&self) {
+        let record = &self.record;
+        if record.connect < 0 || record.data < 0 {
+            return;
+        }
+        let request = record.request.max(0);
+        let time = |from: i64| u64::try_from(from).unwrap_or(0);
+        let times = [
+            time(record.queue - request),
+            time(record.connect - record.queue),
+            time(record.data - record.connect),
+            time(self.elapsed()),
+        ];
+        self.both(|counters| {
+            let samples = if self.shared.proxies[self.backend].mode == Mode::Http {
+                counters.requests
+            } else {
+                counters.balanced
+            };
+            counters.times.add(samples, times);
+        });
+    }
+}

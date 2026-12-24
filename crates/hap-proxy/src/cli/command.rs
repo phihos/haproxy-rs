@@ -1,0 +1,369 @@
+//! A command line client, the commands it may run and the usage message.
+//! C: cli.c: cli_process_cmdline, cli_gen_usage_msg
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::bind::{AccessLevel, SeverityOutput};
+use hap_core::fingerprint::Fingerprint;
+
+use super::input::{self, Command as Line};
+use super::{general, patterns, proxies, servers, stats};
+use crate::runtime::Shared;
+
+/// The levels of syslog messages have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Severity {
+    Err = 3,
+    Warning = 4,
+    Notice = 5,
+    Info = 6,
+}
+
+/// What a command answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Reply {
+    /// Nothing but what ends every answer.
+    Silent,
+    /// A message, which may get a severity in front.
+    Message(Severity, Vec<u8>),
+    /// A dump, sent as it is.
+    Output(Vec<u8>),
+}
+
+/// The answer of a command, `Err` where it stops early.
+pub(super) type Answer = Result<Reply, Reply>;
+
+pub(super) fn error(text: impl Into<Vec<u8>>) -> Reply {
+    Reply::Message(Severity::Err, text.into())
+}
+
+pub(super) fn info(text: impl Into<Vec<u8>>) -> Reply {
+    Reply::Message(Severity::Info, text.into())
+}
+
+/// The words of a command and its payload.
+pub(super) struct Args<'a> {
+    words: Vec<Vec<u8>>,
+    pub payload: Option<&'a [u8]>,
+}
+
+impl Args<'_> {
+    /// The word at `at`, empty past the last.
+    pub fn get(&self, at: usize) -> &[u8] {
+        self.words.get(at).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// What a command asks of its client's mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // for the commands of later items
+pub(super) enum Restriction {
+    None,
+    Expert,
+    Experimental,
+}
+
+pub(super) struct Command {
+    /// The words which name it.
+    pub words: &'static [&'static str],
+    /// Its line in `help`, empty for one that is not listed.
+    pub usage: &'static str,
+    pub restriction: Restriction,
+    pub run: fn(&mut Client, &Args<'_>) -> Answer,
+}
+
+impl Command {
+    /// An entry of a table.
+    pub const fn new(
+        words: &'static [&'static str],
+        usage: &'static str,
+        run: fn(&mut Client, &Args<'_>) -> Answer,
+    ) -> Command {
+        Command {
+            words,
+            usage,
+            restriction: Restriction::None,
+            run,
+        }
+    }
+}
+
+/// Every command, in the order C registers them in.
+pub(super) const TABLES: &[&[Command]] = &[
+    general::COMMANDS,
+    stats::COMMANDS,
+    proxies::COMMANDS,
+    servers::COMMANDS,
+    patterns::COMMANDS,
+];
+
+fn all() -> impl Iterator<Item = &'static Command> + Clone {
+    TABLES.iter().copied().flatten()
+}
+
+/// The state of one command line connection.
+pub(super) struct Client {
+    pub shared: Arc<Shared>,
+    /// Its `stats socket` line.
+    pub bind: usize,
+    pub level: AccessLevel,
+    pub expert: bool,
+    pub experimental: bool,
+    pub severity: SeverityOutput,
+    /// Show a prompt, and keep the connection after a line.
+    pub show_prompt: bool,
+    pub interactive: bool,
+    pub timed: bool,
+    /// The next answer ends without a line feed.
+    pub no_line_feed: bool,
+    pub quit: bool,
+    /// How long it may be idle.
+    pub timeout: Option<Duration>,
+    /// `set anon on`, 0 for off.
+    pub anon_key: u32,
+}
+
+impl Client {
+    pub fn new(shared: Arc<Shared>, bind: usize) -> Client {
+        let line = &shared.global.stats.sockets[bind];
+        Client {
+            level: line.level,
+            severity: line.severity_output,
+            expert: false,
+            experimental: false,
+            show_prompt: false,
+            interactive: false,
+            timed: false,
+            no_line_feed: false,
+            quit: false,
+            timeout: super::client_timeout(&shared),
+            anon_key: 0,
+            shared,
+            bind,
+        }
+    }
+
+    pub fn prompted(&self) -> bool {
+        self.show_prompt
+    }
+
+    /// Whether the client has `level` at least (`cli_has_level`).
+    pub fn require(&self, level: AccessLevel) -> Result<(), Reply> {
+        let rank = |level| match level {
+            AccessLevel::User => 1,
+            AccessLevel::Operator => 2,
+            AccessLevel::Admin => 3,
+        };
+        if rank(self.level) < rank(level) {
+            return Err(error("Permission denied\n"));
+        }
+        Ok(())
+    }
+
+    pub fn severity_prefix(&self, severity: Severity) -> Vec<u8> {
+        let name = match severity {
+            Severity::Err => "err",
+            Severity::Warning => "warning",
+            Severity::Notice => "notice",
+            Severity::Info => "info",
+        };
+        match self.severity {
+            SeverityOutput::None => Vec::new(),
+            SeverityOutput::Number => format!("[{}]: ", severity as u8).into_bytes(),
+            SeverityOutput::String => format!("[{name}]: ").into_bytes(),
+        }
+    }
+
+    /// What follows the answer to a command; `last` if it ended its line.
+    pub fn prompt(&mut self, last: bool) -> Vec<u8> {
+        let no_line_feed = std::mem::take(&mut self.no_line_feed);
+        if !self.show_prompt {
+            return if no_line_feed {
+                Vec::new()
+            } else {
+                b"\n".to_vec()
+            };
+        }
+        if !last {
+            b"\n".to_vec()
+        } else if self.timed {
+            let up = self.shared.started.elapsed().as_secs();
+            let (days, hours) = (up / 86400, up / 3600 % 24);
+            format!("\n[{days}:{hours:02}:{:02}:{:02}]> ", up / 60 % 60, up % 60).into_bytes()
+        } else {
+            b"\n> ".to_vec()
+        }
+    }
+
+    /// Runs one command.
+    pub fn execute(&mut self, line: &Line<'_>) -> Reply {
+        let Some(words) = input::words(line.text) else {
+            return error(format!(
+                "Too many arguments. Commands must have at most {} arguments.\n",
+                input::MAX_ARGS
+            ));
+        };
+        let args = Args {
+            words,
+            payload: line.payload,
+        };
+        if args.get(0).is_empty() {
+            return Reply::Silent;
+        }
+        let found = all().find(|command| {
+            command
+                .words
+                .iter()
+                .enumerate()
+                .all(|(at, word)| args.get(at) == word.as_bytes())
+        });
+        let Some(command) = found else {
+            return info(self.usage(&args));
+        };
+        match command.restriction {
+            Restriction::Expert if !self.expert => {
+                return error("This command is restricted to expert mode only.\n");
+            }
+            Restriction::Experimental if !self.experimental => {
+                return error("This command is restricted to experimental mode only.\n");
+            }
+            _ => {}
+        }
+        (command.run)(self, &args).unwrap_or_else(|stop| stop)
+    }
+
+    fn sees(&self, command: &Command) -> bool {
+        match command.restriction {
+            Restriction::None => true,
+            Restriction::Expert => self.expert,
+            Restriction::Experimental => self.experimental,
+        }
+    }
+
+    /// The list of commands for `help`, or for a command that does not exist.
+    pub fn usage(&self, args: &Args<'_>) -> Vec<u8> {
+        usage(all().filter(|c| self.sees(c)), args)
+    }
+}
+
+/// `CLI_MAX_MATCHES`
+const MAX_MATCHES: usize = 5;
+
+fn usage<'c>(visible: impl Iterator<Item = &'c Command> + Clone, args: &Args<'_>) -> Vec<u8> {
+    let help = args.get(0) == b"help";
+    let word = |at: usize| args.get(at + usize::from(help));
+    // How many words of the command line some command begins with.
+    let matching = |command: &Command| {
+        command
+            .words
+            .iter()
+            .enumerate()
+            .take_while(|&(at, w)| !word(at).is_empty() && word(at) == w.as_bytes())
+            .count()
+    };
+    let length = visible.clone().map(matching).max().unwrap_or(0);
+    let mut out = Vec::new();
+    if help {
+        out.extend_from_slice(b"The following commands are valid at this level:\n");
+    } else {
+        out.extend_from_slice(b"Unknown command: '");
+        out.extend_from_slice(word(0));
+        out.push(b'\'');
+        out.extend_from_slice(if length == 0 && word(0).is_empty() {
+            b". Please enter one of the following commands only:\n"
+        } else {
+            b", but maybe one of the following ones is a better match:\n"
+        });
+    }
+    // Those whose other words look most like the other words of the line.
+    let mut close: Vec<(usize, &Command)> = Vec::new();
+    if !word(length).is_empty() {
+        for command in visible.clone() {
+            if command.usage.is_empty() || matching(command) < length {
+                continue;
+            }
+            let mut wanted = Fingerprint::empty();
+            let mut had = Fingerprint::empty();
+            let mut total = 0;
+            for at in (length..5).take_while(|&at| !word(at).is_empty()) {
+                wanted.add(word(at));
+                total += word(at).len();
+            }
+            for w in command.words.iter().skip(length) {
+                had.add(w.as_bytes());
+                total += w.len();
+            }
+            let distance = wanted.distance(&had);
+            if distance < 5 * total / 2 {
+                close.push((distance, command));
+            }
+        }
+        close.sort_by_key(|&(distance, _)| distance);
+        close.truncate(MAX_MATCHES);
+    }
+    let mut listed: Vec<&str> = match close.first() {
+        Some(&(best, _)) => close
+            .iter()
+            .take_while(|&&(distance, _)| distance <= 5 * best / 2)
+            .map(|&(_, command)| command.usage)
+            .collect(),
+        None => visible
+            .filter(|c| !c.usage.is_empty() && matching(c) >= length)
+            .map(|c| c.usage)
+            .collect(),
+    };
+    listed.sort_unstable();
+    for line in listed {
+        out.extend_from_slice(format!("  {line}\n").as_bytes());
+    }
+    out.extend_from_slice(
+        b"  help [<command>]                        : list matching or all commands\n\
+          \x20 prompt [help | n | i | p | timed ]*     : toggle interactive mode with prompt\n\
+          \x20 quit                                    : disconnect\n",
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn none(_: &mut Client, _: &Args<'_>) -> Answer {
+        Ok(Reply::Silent)
+    }
+
+    const TABLE: &[Command] = &[
+        Command::new(&["help"], "", none),
+        Command::new(&["show", "info"], "show info", none),
+        Command::new(&["show", "stat"], "show stat", none),
+        Command::new(&["clear", "counters"], "clear counters", none),
+    ];
+
+    fn text(line: &[&str]) -> String {
+        let args = Args {
+            words: line.iter().map(|w| w.as_bytes().to_vec()).collect(),
+            payload: None,
+        };
+        String::from_utf8(usage(TABLE.iter(), &args)).expect("text")
+    }
+
+    #[test]
+    fn help_lists_what_begins_alike() {
+        let all = text(&["help"]);
+        let listed: Vec<&str> = all.lines().skip(1).take(3).map(str::trim).collect();
+        assert_eq!(listed, ["clear counters", "show info", "show stat"]);
+        assert!(!text(&["help", "show"]).contains("clear"));
+    }
+
+    #[test]
+    fn a_word_close_to_another_is_suggested() {
+        let out = text(&["show", "stats"]);
+        assert!(
+            out.starts_with("Unknown command: 'show', but maybe"),
+            "{out}"
+        );
+        assert!(out.contains("show stat\n"), "{out}");
+        assert!(!out.contains("clear"), "{out}");
+    }
+}

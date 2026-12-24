@@ -47,6 +47,23 @@ pub(crate) fn set_option<T: Copy>(fd: RawFd, level: i32, name: i32, value: &T) -
     })
 }
 
+/// `connect()` to no address, which makes a listening socket stop listening.
+pub(crate) fn disconnect(fd: RawFd) -> io::Result<()> {
+    let address = libc::sockaddr {
+        sa_family: libc::AF_UNSPEC as libc::sa_family_t,
+        sa_data: [0; 14],
+    };
+    // SAFETY: the pointer and length describe `address`, which the kernel only
+    // reads.
+    check(unsafe {
+        libc::connect(
+            fd,
+            std::ptr::from_ref(&address),
+            size_of::<libc::sockaddr>() as libc::socklen_t,
+        )
+    })
+}
+
 pub(crate) fn set_int(fd: RawFd, level: i32, name: i32, value: i32) -> io::Result<()> {
     set_option(fd, level, name, &value)
 }

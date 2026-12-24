@@ -157,9 +157,60 @@ impl Fwrr {
         }
     }
 
+    /// The server's weight has changed, 0 when it may not be chosen: it moves
+    /// in the trees as `fwrr_set_server_status_up`, `_down` and
+    /// `fwrr_update_server_weight` move it.
+    pub fn set_weight(&mut self, server: usize, weight: u32) {
+        let new = weight * SCALE;
+        let old = self.servers[server].weight;
+        if old == new {
+            return;
+        }
+        self.total_weight = self.total_weight - old + new;
+        if old == 0 {
+            self.servers[server].weight = new;
+            let ahead = (self.total_weight + self.current_weight) as i32 - self.position;
+            self.servers[server].next_position = self.position + ahead / new as i32;
+            self.queue(server);
+            return;
+        }
+        if new == 0 {
+            self.dequeue(server);
+            self.servers[server].place = Place::None;
+            self.servers[server].weight = 0;
+            return;
+        }
+        self.servers[server].weight = new;
+        if self.servers[server].place == Place::Weights(self.init) {
+            self.dequeue(server);
+            self.queue_by_weight(self.init, server);
+            return;
+        }
+        let step = (self.total_weight / new) as i32;
+        let (position, current) = (self.position, self.current_weight as i32);
+        let s = &mut self.servers[server];
+        // One taken from the next tree counts from the round after this.
+        if matches!(s.place, Place::Weights(_)) {
+            s.next_position += current;
+        }
+        let previous = s.next_position;
+        s.next_position = s.last_position + step;
+        s.remainder = 0;
+        s.next_position = s.next_position.min(previous);
+        if s.next_position < position + 2 {
+            s.next_position = position + step;
+        }
+        self.dequeue(server);
+        self.queue(server);
+    }
+
     pub fn next(&mut self) -> Option<usize> {
         if self.total_weight == 0 {
             return None;
+        }
+        if self.current_weight == 0 {
+            self.current_weight = self.total_weight;
+            self.position = self.current_weight as i32;
         }
         let mut switched = false;
         let server = loop {
@@ -201,6 +252,19 @@ mod tests {
         // The order the reference gives for weights 5, 1 and 1.
         assert_eq!(sequence(&[5, 1, 1], 7), [0, 0, 0, 1, 0, 0, 2]);
         assert_eq!(sequence(&[3, 2], 10), [0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_server_leaves_and_comes_back() {
+        let mut tree = Fwrr::new(&[1, 1], 0);
+        tree.set_weight(0, 0);
+        assert_eq!([tree.next(), tree.next()], [Some(1), Some(1)]);
+        tree.set_weight(1, 0);
+        assert_eq!(tree.next(), None);
+        tree.set_weight(0, 1);
+        tree.set_weight(1, 3);
+        let picks: Vec<_> = (0..8).filter_map(|_| tree.next()).collect();
+        assert_eq!(picks.iter().filter(|&&s| s == 1).count(), 6);
     }
 
     #[test]

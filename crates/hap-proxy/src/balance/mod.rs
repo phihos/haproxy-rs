@@ -7,7 +7,7 @@ mod fwrr;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::{Balance, Proxy, Server};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use fwrr::Fwrr;
 
@@ -21,12 +21,45 @@ enum Algorithm {
     Random,
 }
 
-/// The state of load balancing in one backend.
-pub struct Balancer {
-    /// Usable servers of each class, by their position in the backend.
+/// The servers that may be chosen.
+struct Members {
+    /// The weight of each server, 0 for one that may not be chosen, and
+    /// whether it is a backup.
+    all: Vec<(u32, bool)>,
+    /// Those of the first class, by their position in the backend.
     active: Vec<(usize, u32)>,
     /// Only the first backup server serves (no `option allbackups`).
     backup: Option<usize>,
+}
+
+impl Members {
+    fn new(all: Vec<(u32, bool)>) -> Members {
+        let mut members = Members {
+            all,
+            active: Vec::new(),
+            backup: None,
+        };
+        members.sort_out();
+        members
+    }
+
+    fn sort_out(&mut self) {
+        self.active.clear();
+        self.backup = None;
+        for (server, &(weight, backup)) in self.all.iter().enumerate() {
+            if weight == 0 {
+            } else if !backup {
+                self.active.push((server, weight));
+            } else if self.backup.is_none() {
+                self.backup = Some(server);
+            }
+        }
+    }
+}
+
+/// The state of load balancing in one backend.
+pub struct Balancer {
+    members: RwLock<Members>,
     /// Streams each server has now.
     served: Vec<AtomicU32>,
     algorithm: Algorithm,
@@ -34,30 +67,23 @@ pub struct Balancer {
 
 impl Balancer {
     pub fn new(proxy: &Proxy, groups: usize) -> Balancer {
-        let active: Vec<(usize, u32)> = proxy
-            .servers
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| usable(s) && !s.settings.backup)
-            .map(|(i, s)| (i, u32::from(s.settings.weight)))
-            .collect();
-        let backup = proxy
-            .servers
-            .iter()
-            .position(|s| usable(s) && s.settings.backup);
+        let members = Members::new(
+            proxy
+                .servers
+                .iter()
+                .map(|s| {
+                    let weight = if usable(s) { s.settings.weight } else { 0 };
+                    (u32::from(weight), s.settings.backup)
+                })
+                .collect(),
+        );
         let algorithm = match proxy.balance {
             Balance::Random { .. } => Algorithm::Random,
             Balance::RoundRobin => {
-                let weights: Vec<u32> = proxy
-                    .servers
+                let weights: Vec<u32> = members
+                    .all
                     .iter()
-                    .map(|s| {
-                        if usable(s) && !s.settings.backup {
-                            u32::from(s.settings.weight)
-                        } else {
-                            0
-                        }
-                    })
+                    .map(|&(weight, backup)| if backup { 0 } else { weight })
                     .collect();
                 Algorithm::RoundRobin(
                     (0..groups.max(1))
@@ -69,37 +95,52 @@ impl Balancer {
             _ => Algorithm::Random,
         };
         Balancer {
-            active,
-            backup,
+            members: RwLock::new(members),
             served: proxy.servers.iter().map(|_| AtomicU32::new(0)).collect(),
             algorithm,
+        }
+    }
+
+    /// The server at `server` may now be chosen with `weight`, or not at all.
+    pub fn update(&self, server: usize, weight: Option<u16>, backup: bool) {
+        let weight = u32::from(weight.unwrap_or(0));
+        let mut members = self.members.write();
+        members.all[server] = (weight, backup);
+        members.sort_out();
+        if let Algorithm::RoundRobin(groups) = &self.algorithm
+            && !backup
+        {
+            for group in groups {
+                group.lock().set_weight(server, weight);
+            }
         }
     }
 
     /// The server for the next stream of a thread of `group`, given random
     /// numbers by `random`.
     pub fn pick(&self, group: usize, random: &mut dyn FnMut() -> u32) -> Option<usize> {
-        if self.active.is_empty() {
-            return self.backup;
+        let members = self.members.read();
+        if members.active.is_empty() {
+            return members.backup;
         }
         match &self.algorithm {
             Algorithm::RoundRobin(groups) => groups[group % groups.len()].lock().next(),
-            Algorithm::Random => Some(self.draw(random)),
+            Algorithm::Random => Some(self.draw(&members.active, random)),
         }
     }
 
     /// Two draws by weight, and the less loaded of them.
-    fn draw(&self, random: &mut dyn FnMut() -> u32) -> usize {
-        let total: u32 = self.active.iter().map(|&(_, w)| w).sum();
+    fn draw(&self, active: &[(usize, u32)], random: &mut dyn FnMut() -> u32) -> usize {
+        let total: u32 = active.iter().map(|&(_, w)| w).sum();
         let mut draw = || {
             let mut at = random() % total.max(1);
-            for &(server, weight) in &self.active {
+            for &(server, weight) in active {
                 if at < weight {
                     return (server, u64::from(weight));
                 }
                 at -= weight;
             }
-            (self.active[0].0, u64::from(self.active[0].1))
+            (active[0].0, u64::from(active[0].1))
         };
         let (first, first_weight) = draw();
         let (second, second_weight) = draw();

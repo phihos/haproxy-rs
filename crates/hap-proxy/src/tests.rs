@@ -125,6 +125,7 @@ impl Proxying {
             }
         }
         let mut setup = Setup {
+            process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
             proxies: std::mem::take(&mut parser.proxies.list),
             env,

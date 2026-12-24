@@ -654,6 +654,15 @@ impl File {
         self.contents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// How many entries it has.
+    pub fn len(&self) -> usize {
+        self.lock().lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The entries and their ids, in order.
     pub fn entries(&self) -> Vec<(u64, Line)> {
         let contents = self.lock();

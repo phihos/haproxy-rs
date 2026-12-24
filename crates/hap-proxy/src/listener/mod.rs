@@ -13,7 +13,7 @@ use hap_sample::vars::Vars;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep};
 
-use crate::runtime::{Shared, State, ThreadInfo};
+use crate::runtime::{Shared, State, Status, ThreadInfo};
 use crate::session::{self, Session};
 use crate::{Owner, cli};
 
@@ -54,7 +54,11 @@ impl Counts {
             Owner::Frontend { proxy, .. } => {
                 let limit = shared.frontend_limit(proxy);
                 let frontend = Count::take(&shared.states[proxy].connections, limit)?;
-                let process = Count::take(&shared.connections, shared.max_connections)?;
+                let limit = shared.max_connections.load(Ordering::Relaxed);
+                let Some(process) = Count::take(&shared.connections, limit) else {
+                    shared.totals.lock().maxconn_reached += 1;
+                    return None;
+                };
                 (frontend, Some(process))
             }
             // `stats socket` is not held to `global.maxconn`, and has the
@@ -128,18 +132,71 @@ fn accept(
 #[derive(Clone)]
 pub struct Socket {
     pub owner: Owner,
+    /// Its place in [`Shared::listeners`].
+    at: usize,
     connections: Arc<AtomicU32>,
     max_connections: u32,
 }
 
 impl Socket {
-    pub fn new(owner: Owner, max_connections: u32) -> Socket {
+    pub fn new(
+        owner: Owner,
+        at: usize,
+        connections: Arc<AtomicU32>,
+        max_connections: u32,
+    ) -> Socket {
         Socket {
             owner,
-            connections: Arc::new(AtomicU32::new(0)),
+            at,
+            connections,
             max_connections,
         }
     }
+}
+
+/// Counts an accepted connection (`listener_accept`).
+fn count(shared: &Shared, socket: &Socket) {
+    let now = shared.clock.now();
+    let mut totals = shared.totals.lock();
+    totals.connections += 1;
+    let Owner::Frontend { proxy, .. } = socket.owner else {
+        // The connection is a stream of the command line's own.
+        totals.streams += 1;
+        totals.current_streams += 1;
+        shared.logs.requests.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    totals.conn_rate.count(now);
+    drop(totals);
+    let frontend = u64::from(shared.states[proxy].connections.load(Ordering::Relaxed));
+    let own = u64::from(socket.connections.load(Ordering::Relaxed));
+    for (counters, held) in [
+        (&shared.states[proxy].front, frontend),
+        (&shared.listeners[socket.at].counters, own),
+    ] {
+        let mut counters = counters.lock();
+        counters.connections += 1;
+        counters.conn_rate.count(now);
+        counters.max_connections = counters.max_connections.max(held);
+    }
+}
+
+/// How long to leave connections waiting for `rate-limit` to allow one, if
+/// it does not now.
+fn throttled(shared: &Shared) -> Option<Duration> {
+    let conn = shared.conn_rate_limit.load(Ordering::Relaxed);
+    let session = shared.session_rate_limit.load(Ordering::Relaxed);
+    if conn == 0 && session == 0 {
+        return None;
+    }
+    let now = shared.clock.now();
+    let totals = shared.totals.lock();
+    let full = [(conn, totals.conn_rate), (session, totals.session_rate)]
+        .into_iter()
+        .filter(|&(limit, rate)| limit != 0 && rate.now.remain(now, limit.into()) == 0)
+        .map(|(limit, _)| limit)
+        .min()?;
+    Some(Duration::from_millis(u64::from(1000 / full).max(1)))
 }
 
 /// Accepts on `receiver` until the soft stop.
@@ -170,6 +227,26 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 continue;
             }
             State::Running => {}
+        }
+        if let Owner::Frontend { proxy, .. } = socket.owner {
+            match shared.states[proxy].status() {
+                Status::Open => {}
+                // The socket goes with the last thread's descriptor.
+                Status::Stopped => return,
+                Status::Paused => {
+                    if state.changed().await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            if let Some(wait) = throttled(&shared) {
+                tokio::select! {
+                    () = sleep(wait) => {}
+                    _ = state.changed() => {}
+                }
+                continue;
+            }
         }
         let pending = tokio::select! {
             pending = listener.pending() => pending,
@@ -202,10 +279,13 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 continue;
             }
         };
+        count(&shared, &socket);
         match socket.owner {
-            Owner::Cli { .. } => {
+            Owner::Cli { bind } => {
+                let shared = shared.clone();
                 spawn_local(async move {
-                    cli::run(accepted.transport).await;
+                    cli::run(shared.clone(), bind, accepted.transport).await;
+                    shared.totals.lock().current_streams -= 1;
                     drop(slot);
                 });
             }
@@ -238,6 +318,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     handshake: 0,
                     idle: None,
                     listener: number,
+                    socket: socket.at,
                     vars: Vars::default(),
                     idle_server: None,
                 };

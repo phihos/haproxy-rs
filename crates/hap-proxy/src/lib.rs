@@ -43,12 +43,12 @@ mod stream;
 mod tests;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use hap_config::env::Environment;
 use hap_config::global::Global;
-use hap_config::proxy::{Caps, Proxy};
+use hap_config::proxy::{Caps, Proxy, Target};
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::{Hardening, Options, Violations};
@@ -62,9 +62,9 @@ use tokio::sync::{Notify, watch};
 pub use runtime::ThreadInfo;
 pub use stream::context::utc;
 
-use balance::Balancer;
 use listener::Socket;
-use runtime::shared_parts::{ProxyState, Shared};
+use runtime::counters::Clock;
+use runtime::{ListenerState, ProxyState, Shared};
 use runtime::{Signals, State};
 
 /// What a socket listens for.
@@ -76,8 +76,26 @@ pub enum Owner {
     Cli { bind: usize },
 }
 
+/// What start-up knows of the process, which `show info` reports.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessInfo {
+    /// The descriptor limit in force (`Ulimit-n`).
+    pub ulimit_n: u64,
+    /// `global.maxsock`
+    pub max_sockets: u64,
+    /// `global.hardmaxconn`
+    pub hard_max_conn: u32,
+    /// The `-m` limit in megabytes, 0 for none.
+    pub memory_mb: u64,
+    /// Warnings start-up has said.
+    pub warnings: u32,
+    /// How long start-up took.
+    pub boot_ms: u64,
+}
+
 /// Everything start-up hands over.
 pub struct Setup {
+    pub process: ProcessInfo,
     pub global: Global,
     pub proxies: Vec<Proxy>,
     /// The environment as the configuration left it.
@@ -116,19 +134,52 @@ fn parser_options(global: &Global, request: bool) -> Options {
     }
 }
 
+/// Gives each backend without `fullconn` a tenth of what the frontends which
+/// may use it allow (`proxy_adjust_all_maxconn`).
+fn set_full_conn(proxies: &[Proxy], states: &mut [ProxyState], global: u32) {
+    let mut allowed = vec![0u64; proxies.len()];
+    for (at, proxy) in proxies.iter().enumerate() {
+        if proxy.disabled || !proxy.caps.contains(Caps::FE) {
+            continue;
+        }
+        let limit = u64::from(match proxy.max_conn {
+            0 => global,
+            limit => limit,
+        });
+        let default = match proxy.default_backend {
+            Some(Target::Proxy(backend)) => Some(backend),
+            _ => proxy.caps.contains(Caps::LISTEN).then_some(at),
+        };
+        let mut targets: Vec<usize> = proxy
+            .switching_rules
+            .iter()
+            .filter_map(|rule| match rule.target {
+                Target::Proxy(backend) => Some(backend),
+                _ => None,
+            })
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        targets.retain(|&backend| Some(backend) != default);
+        for backend in targets.into_iter().chain(default) {
+            allowed[backend] += limit;
+        }
+    }
+    for ((proxy, state), allowed) in proxies.iter().zip(states).zip(allowed) {
+        if !proxy.disabled && state.full_conn == 0 && proxy.caps.contains(Caps::BE) {
+            state.full_conn = allowed.div_ceil(10).clamp(1, u64::from(u32::MAX)) as u32;
+        }
+    }
+}
+
 fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     let proxies = std::mem::take(&mut setup.proxies);
     let groups = threads.iter().map(|t| t.group + 1).max().unwrap_or(1);
-    let states = proxies
+    let mut states: Vec<ProxyState> = proxies
         .iter()
-        .map(|proxy| ProxyState {
-            balancer: Balancer::new(proxy, groups),
-            connections: Arc::new(AtomicU32::new(0)),
-            accepted: AtomicU64::new(0),
-            streams: AtomicU64::new(0),
-            current: AtomicU32::new(0),
-        })
+        .map(|proxy| ProxyState::new(proxy, groups))
         .collect();
+    set_full_conn(&proxies, &mut states, setup.max_conn);
     let max_rewrite = global.tune.max_rewrite.max(0) as usize;
     let limits = Limits {
         buffer_size: global.tune.bufsize as usize,
@@ -161,7 +212,20 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         cli_connections: Arc::new(AtomicU32::new(0)),
         jobs: AtomicU32::new(0),
         accepting: Mutex::new(()),
-        max_connections: setup.max_conn,
+        max_connections: AtomicU32::new(setup.max_conn),
+        hard_max_connections: setup.process.hard_max_conn.max(setup.max_conn),
+        conn_rate_limit: AtomicU32::new(global.max_conn_rate.max(0) as u32),
+        session_rate_limit: AtomicU32::new(global.max_sess_rate.max(0) as u32),
+        ssl_rate_limit: AtomicU32::new(0),
+        compression_rate_limit: AtomicU32::new(0),
+        anon_key: AtomicU32::new(0),
+        listeners: Vec::new(),
+        threads: threads.len() as u32,
+        thread_groups: groups as u32,
+        totals: Mutex::default(),
+        warnings: AtomicU32::new(setup.process.warnings),
+        clock: Clock::new(),
+        process: setup.process,
         max_accept,
         max_fd: setup.max_fd,
         limits,
@@ -181,18 +245,38 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Socket, Receiver)>) {
     let global = std::mem::take(&mut setup.global);
-    let shared = Arc::new(shared(setup, global, threads));
-    let sockets = std::mem::take(&mut setup.sockets)
-        .into_iter()
-        .map(|(owner, receiver)| {
-            let limit = match owner {
-                Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds[bind].max_conn,
-                Owner::Cli { bind } => shared.global.stats.sockets[bind].max_conn,
-            };
-            (Socket::new(owner, limit), receiver)
-        })
-        .collect();
-    (shared, sockets)
+    let mut shared = shared(setup, global, threads);
+    let mut numbers = vec![0; shared.proxies.len()];
+    let mut command_sockets = 0;
+    let mut sockets = Vec::new();
+    for (owner, receiver) in std::mem::take(&mut setup.sockets) {
+        let (limit, number) = match owner {
+            Owner::Frontend { proxy, bind } => {
+                numbers[proxy] += 1;
+                let line = &shared.proxies[proxy].binds[bind];
+                (line.max_conn, line.id.unwrap_or(numbers[proxy]))
+            }
+            Owner::Cli { bind } => {
+                command_sockets += 1;
+                (shared.global.stats.sockets[bind].max_conn, command_sockets)
+            }
+        };
+        let connections = Arc::new(AtomicU32::new(0));
+        sockets.push((
+            Socket::new(owner, shared.listeners.len(), connections.clone(), limit),
+            receiver,
+        ));
+        shared.listeners.push(ListenerState {
+            owner,
+            endpoint: sockets[sockets.len() - 1].1.endpoint().clone(),
+            number,
+            socket: Mutex::new(sockets[sockets.len() - 1].1.try_clone().ok()),
+            counters: Mutex::default(),
+            connections,
+            max_connections: limit,
+        });
+    }
+    (Arc::new(shared), sockets)
 }
 
 /// Serves until the process is told to stop and its connections have ended.

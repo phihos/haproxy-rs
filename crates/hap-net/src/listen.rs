@@ -101,6 +101,30 @@ pub struct Receiver {
 }
 
 impl Receiver {
+    /// Where it listens.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    /// Makes a TCP socket refuse connections until [`Receiver::resume`]
+    /// (`tcp_suspend_receiver`). Others are only no longer accepted from.
+    pub fn suspend(&self) -> std::io::Result<()> {
+        match self.endpoint.address {
+            Address::V4(_) | Address::V6(_) => sys::disconnect(self.as_raw_fd()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Listens again after [`Receiver::suspend`].
+    pub fn resume(&self, backlog: u32) -> std::io::Result<()> {
+        match self.endpoint.address {
+            Address::V4(_) | Address::V6(_) => {
+                self.socket.listen(backlog.min(i32::MAX as u32) as i32)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Another descriptor of the same socket, for a thread to accept on.
     pub fn try_clone(&self) -> std::io::Result<Receiver> {
         Ok(Receiver {

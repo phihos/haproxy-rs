@@ -17,9 +17,12 @@
 mod captures;
 pub mod client;
 pub mod context;
+mod count;
 mod phases;
 mod transfer;
 mod tunnel;
+
+pub(crate) use count::class;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -32,6 +35,7 @@ use captures::Captured;
 use crate::errors::Sources;
 use crate::log::{self, Record};
 use crate::runtime::Shared;
+use crate::runtime::counters;
 use crate::session::Session;
 use client::Client;
 
@@ -76,6 +80,10 @@ pub struct Stream<'a> {
     pub(crate) record: Record,
     /// Whether the backend counts the stream.
     assigned: bool,
+    /// What has been passed on, to the server and to the client.
+    pub(crate) sent: counters::Bytes,
+    /// Whether the server counts a connection of the stream.
+    connected: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -112,6 +120,8 @@ impl<'a> Stream<'a> {
             termination: *b"--",
             record,
             assigned: false,
+            sent: counters::Bytes::default(),
+            connected: false,
         }
     }
 
@@ -152,17 +162,21 @@ impl<'a> Stream<'a> {
         state.streams.fetch_add(1, Ordering::Relaxed);
         state.current.fetch_add(1, Ordering::Relaxed);
         self.assigned = true;
+        self.count_backend();
     }
 
     /// Runs the stream to its end.
     pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
+        self.count_stream(true);
         log::accepted(&self);
         let outcome = phases::run(&mut self, client).await;
+        self.count_end();
         if std::mem::take(&mut self.assigned) {
             let state = &self.shared.states[self.backend];
             state.current.fetch_sub(1, Ordering::Relaxed);
         }
         log::stream_ended(&mut self);
+        self.count_stream(false);
         outcome
     }
 }

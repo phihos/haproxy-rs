@@ -1,0 +1,334 @@
+//! What may change about a server while the process runs, and what follows
+//! from a change of its state: what the balancer may choose, the counts of the
+//! backend and the messages.
+//! C: server.c: srv_update_status, srv_set_admin_flag
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hap_config::proxy::{Caps, Proxy, Server};
+use hap_core::addr::Address;
+use parking_lot::Mutex;
+
+use crate::runtime::ProxyState;
+use crate::runtime::counters::{self, epoch_seconds};
+
+/// The operational state (`SRV_ST_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operational {
+    Stopped,
+    /// Up, but to get no new load (`NOLB`).
+    Stopping,
+    Running,
+}
+
+/// The settings and states a command may change.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub address: Address,
+    pub port: u16,
+    /// The client's port plus `port` is used.
+    pub map_ports: bool,
+    /// `uweight`, 0 to 256.
+    pub weight: u16,
+    /// 0 is none.
+    pub max_conn: u32,
+    /// In forced maintenance (`SRV_ADMF_FMAINT`).
+    pub maint: bool,
+    /// In forced drain (`SRV_ADMF_FDRAIN`).
+    pub drain: bool,
+    pub operational: Operational,
+    /// Counts changes of the address, which connections kept for later must
+    /// not outlive.
+    pub generation: u32,
+    /// Seconds spent down, without the current time down.
+    pub down_time: u64,
+}
+
+pub struct ServerState {
+    settings: Mutex<Settings>,
+    pub counters: Mutex<counters::Backend>,
+    /// Streams connecting or connected (`cur_sess`).
+    pub current: AtomicU32,
+}
+
+impl ServerState {
+    pub fn new(server: &Server) -> ServerState {
+        let address = match server.resolved {
+            Some(std::net::IpAddr::V4(ip)) => Address::V4(ip),
+            Some(std::net::IpAddr::V6(ip)) => Address::V6(ip),
+            None => server.address.address.clone(),
+        };
+        let disabled = server.settings.disabled;
+        ServerState {
+            settings: Mutex::new(Settings {
+                address,
+                port: server.address.port as u16,
+                map_ports: server.map_ports,
+                weight: server.settings.weight,
+                max_conn: server.settings.max_conn,
+                maint: disabled,
+                drain: false,
+                operational: if disabled {
+                    Operational::Stopped
+                } else {
+                    Operational::Running
+                },
+                generation: 0,
+                down_time: 0,
+            }),
+            counters: Mutex::new(counters::Backend {
+                last_change: epoch_seconds(),
+                ..counters::Backend::default()
+            }),
+            current: AtomicU32::new(0),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().clone()
+    }
+
+    /// Changes a setting which no state follows from: address, port, maxconn.
+    pub fn change(&self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings.lock());
+    }
+}
+
+impl Settings {
+    /// Whether load balancing may choose it (`srv_willbe_usable`).
+    pub fn usable(&self) -> bool {
+        self.weight != 0 && !self.maint && !self.drain && self.operational == Operational::Running
+    }
+}
+
+/// How many servers a backend may choose from, and their weights.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub active: u32,
+    pub backup: u32,
+    /// Of the servers that would be chosen (`tot_weight`).
+    pub weight: u64,
+    /// `be_usable weight` as `show stat` adds it up.
+    pub user_weight: u64,
+}
+
+/// `recount_servers` and `update_backend_weight`.
+pub fn totals(proxy: &Proxy, state: &ProxyState) -> Totals {
+    let mut totals = Totals::default();
+    let mut active = 0;
+    let mut backup = 0;
+    let mut first_backup = None;
+    for (server, run) in proxy.servers.iter().zip(&state.servers) {
+        let settings = run.settings();
+        if !settings.usable() {
+            continue;
+        }
+        let weight = u64::from(settings.weight);
+        if server.settings.backup {
+            totals.backup += 1;
+            backup += weight;
+            first_backup.get_or_insert(weight);
+        } else {
+            totals.active += 1;
+            active += weight;
+        }
+    }
+    // Only the first backup serves, without `option allbackups`.
+    totals.weight = match first_backup {
+        _ if totals.active != 0 => active,
+        Some(first) => first,
+        None => backup,
+    };
+    totals.user_weight = totals.weight;
+    totals
+}
+
+/// A change of state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Maint(bool),
+    Drain(bool),
+    /// `set server ... health`
+    Health(Operational),
+    Weight(u16),
+}
+
+/// Something to be said, at `alert` or warning level.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Event {
+    pub alert: bool,
+    /// The level of the line for the `log` lines.
+    pub level: u8,
+    pub message: String,
+}
+
+const EMERG: u8 = 0;
+const ALERT: u8 = 1;
+const NOTICE: u8 = 5;
+
+fn kind(proxy: &Proxy) -> &'static str {
+    if proxy.caps.contains(Caps::LISTEN) {
+        "proxy"
+    } else if proxy.caps.contains(Caps::FE) {
+        "frontend"
+    } else {
+        "backend"
+    }
+}
+
+/// Makes `change` to the server at `at` and returns what is to be said about
+/// it. The caller holds [`ProxyState::administration`].
+pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Vec<Event> {
+    let server = &proxy.servers[at];
+    let run = &state.servers[at];
+    let before = run.settings();
+    let mut after = before.clone();
+    match change {
+        // Setting what is set, and clearing what is not, is nothing.
+        Change::Maint(on) if before.maint != on => {
+            after.maint = on;
+            if on {
+                after.operational = Operational::Stopped;
+            } else {
+                after.operational = Operational::Running;
+            }
+        }
+        Change::Drain(on) if before.drain != on => after.drain = on,
+        Change::Health(to) if !before.maint && before.operational != to => after.operational = to,
+        Change::Weight(weight) => after.weight = weight,
+        _ => return Vec::new(),
+    }
+    let had = totals(proxy, state);
+    run.change(|settings| *settings = after.clone());
+    state.balancer.update(
+        at,
+        after.usable().then_some(after.weight),
+        server.settings.backup,
+    );
+    let now = totals(proxy, state);
+    let mut events = Vec::new();
+    let name = format!(
+        "{}Server {}/{}",
+        if server.settings.backup {
+            "Backup "
+        } else {
+            ""
+        },
+        String::from_utf8_lossy(&proxy.name),
+        String::from_utf8_lossy(&server.name),
+    );
+    let sessions = run.current.load(Ordering::Relaxed);
+    let more = |stopped: bool| {
+        let backup = if now.backup != 0 && now.active == 0 {
+            " Running on backup."
+        } else {
+            ""
+        };
+        if stopped {
+            format!(
+                ". {} active and {} backup servers left.{backup} {sessions} sessions active, \
+                 0 requeued, 0 remaining in queue",
+                now.active, now.backup
+            )
+        } else {
+            format!(
+                ". {} active and {} backup servers online.{backup} 0 sessions requeued, \
+                 0 total in queue",
+                now.active, now.backup
+            )
+        }
+    };
+    let mut say = |level: u8, message: String| {
+        events.push(Event {
+            alert: false,
+            level,
+            message: format!("{message}."),
+        });
+    };
+    let was_stopping = before.operational == Operational::Stopping || before.drain;
+    let stopped = after.operational == Operational::Stopped;
+    let up = if stopped { "DOWN" } else { "UP" };
+    match change {
+        Change::Health(to) => {
+            let cause = ", changed from CLI";
+            let (what, level) = match to {
+                Operational::Stopped if was_stopping => ("is DOWN", NOTICE),
+                Operational::Stopped => ("is DOWN", ALERT),
+                Operational::Stopping => ("is stopping", NOTICE),
+                Operational::Running => ("is UP", NOTICE),
+            };
+            say(level, format!("{name} {what}{cause}{}", more(stopped)));
+        }
+        Change::Maint(true) if before.operational == Operational::Stopped => {
+            say(
+                NOTICE,
+                format!("{name} was DOWN and now enters maintenance"),
+            );
+        }
+        Change::Maint(true) => {
+            let level = if was_stopping { NOTICE } else { ALERT };
+            say(
+                level,
+                format!("{name} is going DOWN for maintenance{}", more(true)),
+            );
+        }
+        Change::Maint(false) => {
+            let drain = if after.drain { "DRAIN" } else { "READY" };
+            say(
+                NOTICE,
+                format!("{name} is {up}/{drain} (leaving forced maintenance)"),
+            );
+        }
+        Change::Drain(_) | Change::Weight(_) => {}
+    }
+    if !after.maint {
+        match (before.drain, after.drain) {
+            (false, true) => say(
+                NOTICE,
+                format!("{name} enters drain state{}", more(stopped)),
+            ),
+            (true, false) => say(NOTICE, format!("{name} is {up} (leaving forced drain)")),
+            // Still draining after leaving maintenance.
+            (true, true) if change == Change::Maint(false) => {
+                say(NOTICE, format!("{name} remains in forced drain mode"));
+            }
+            _ => {}
+        }
+    }
+    let mut counters = run.counters.lock();
+    if before.operational != after.operational {
+        let now_seconds = epoch_seconds();
+        if before.operational == Operational::Stopped {
+            let down = now_seconds.saturating_sub(counters.last_change);
+            run.change(|settings| settings.down_time += down);
+        } else if after.operational == Operational::Stopped {
+            counters.down_transitions += 1;
+        }
+        counters.last_change = now_seconds;
+    }
+    drop(counters);
+    let count = |t: Totals| t.active + t.backup;
+    if count(had) != 0 && count(now) == 0 {
+        let mut backend = state.back.lock();
+        backend.last_change = epoch_seconds();
+        backend.down_transitions += 1;
+        drop(backend);
+        events.push(Event {
+            alert: true,
+            level: EMERG,
+            message: format!(
+                "{} '{}' has no server available!",
+                kind(proxy),
+                String::from_utf8_lossy(&proxy.name)
+            ),
+        });
+    } else if count(had) == 0 && count(now) != 0 {
+        let now_seconds = epoch_seconds();
+        let mut backend = state.back.lock();
+        let down = now_seconds.saturating_sub(backend.last_change);
+        backend.last_change = now_seconds;
+        drop(backend);
+        *state.down_time.lock() += down;
+    }
+    events
+}

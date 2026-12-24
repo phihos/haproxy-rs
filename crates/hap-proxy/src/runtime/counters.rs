@@ -1,0 +1,283 @@
+//! What `show stat` and `show info` count: rates over the last second, moving
+//! averages, and the counters of frontends, listeners, backends and servers.
+//! C: freq_ctr.c, counters.c, counters-t.h
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// `TIME_STATS_SAMPLES`
+pub const TIME_SAMPLES: u64 = 512;
+
+/// Seconds since the epoch, for the ages of `show stat`.
+pub fn epoch_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Events per second, over a window that slides between the current and the
+/// previous second (`struct freq_ctr`). Times are milliseconds of the caller's
+/// clock.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FreqCounter {
+    /// When the current second started.
+    start: u64,
+    current: u64,
+    previous: u64,
+}
+
+impl FreqCounter {
+    const PERIOD: u64 = 1000;
+
+    /// Counts `n` events at `now` and returns those of the current second.
+    pub fn add(&mut self, now: u64, n: u64) -> u64 {
+        let elapsed = now.saturating_sub(self.start);
+        if elapsed >= Self::PERIOD {
+            self.previous = if elapsed < 2 * Self::PERIOD {
+                self.current
+            } else {
+                0
+            };
+            // A counter that was idle starts its second now.
+            self.start = if elapsed < 2 * Self::PERIOD {
+                self.start + Self::PERIOD
+            } else {
+                now
+            };
+            self.current = 0;
+        }
+        self.current += n;
+        self.current
+    }
+
+    /// The events of the last second, in thousandths (`freq_ctr_total`).
+    fn total(&self, now: u64, correct: bool) -> u64 {
+        let end = self.start + Self::PERIOD;
+        let (remain, past, current) = if end >= now {
+            (end - now, self.previous, self.current)
+        } else if end + Self::PERIOD >= now {
+            (end + Self::PERIOD - now, self.current, 0)
+        } else {
+            (0, 0, 0)
+        };
+        // Very low rates would flap between 0 and 1.
+        if correct && current == 0 && past <= 1 {
+            return past * Self::PERIOD;
+        }
+        past * remain + current * Self::PERIOD
+    }
+
+    pub fn read(&self, now: u64) -> u64 {
+        self.total(now, true) / Self::PERIOD
+    }
+
+    /// How many more events `limit` per second allows now
+    /// (`freq_ctr_remain`).
+    pub fn remain(&self, now: u64, limit: u64) -> u64 {
+        limit.saturating_sub(self.total(now, false) / Self::PERIOD)
+    }
+}
+
+/// A clock for the rates.
+#[derive(Debug)]
+pub struct Clock(Instant);
+
+impl Clock {
+    pub fn new() -> Clock {
+        Clock(Instant::now())
+    }
+
+    /// Milliseconds, never 0.
+    pub fn now(&self) -> u64 {
+        self.0.elapsed().as_millis() as u64 + 1000
+    }
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A rate and the highest it has been.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Rate {
+    pub now: FreqCounter,
+    pub max: u64,
+}
+
+impl Rate {
+    pub fn count(&mut self, now: u64) {
+        let n = self.now.add(now, 1);
+        self.max = self.max.max(n);
+    }
+}
+
+/// `swrate_add_dynamic`: a sum over about the last `n` samples, or of all of
+/// them while `n` is 0.
+pub fn add_sample(sum: &mut u64, n: u64, value: u64) {
+    let out = if n != 0 { sum.div_ceil(n) } else { 0 };
+    *sum = sum.saturating_sub(out) + value;
+}
+
+/// The times of requests: queue, connect, response and total.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Times {
+    sum: [u64; 4],
+    pub max: [u64; 4],
+}
+
+impl Times {
+    pub fn add(&mut self, samples: u64, values: [u64; 4]) {
+        let n = if samples > TIME_SAMPLES {
+            TIME_SAMPLES
+        } else {
+            0
+        };
+        for (at, value) in values.into_iter().enumerate() {
+            add_sample(&mut self.sum[at], n, value);
+            self.max[at] = self.max[at].max(value);
+        }
+    }
+
+    /// The averages, when `samples` requests have been seen.
+    pub fn average(&self, samples: u64) -> [u64; 4] {
+        let window = if samples < TIME_SAMPLES && samples > 0 {
+            samples
+        } else {
+            TIME_SAMPLES
+        };
+        self.sum.map(|sum| sum.div_ceil(window))
+    }
+}
+
+/// The bytes of both directions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Bytes {
+    /// Received from the client and sent to the server.
+    pub req_in: u64,
+    pub req_out: u64,
+    /// Received from the server and sent to the client.
+    pub res_in: u64,
+    pub res_out: u64,
+}
+
+impl std::ops::AddAssign for Bytes {
+    fn add_assign(&mut self, other: Bytes) {
+        self.req_in += other.req_in;
+        self.req_out += other.req_out;
+        self.res_in += other.res_in;
+        self.res_out += other.res_out;
+    }
+}
+
+/// Of a frontend or a listener (`struct fe_counters`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Frontend {
+    pub connections: u64,
+    pub sessions: u64,
+    /// Sessions speaking HTTP/1.
+    pub h1_sessions: u64,
+    /// Requests other than HTTP, then by HTTP version.
+    pub requests: [u64; 4],
+    pub conn_rate: Rate,
+    pub session_rate: Rate,
+    pub request_rate: Rate,
+    pub max_connections: u64,
+    pub bytes: Bytes,
+    pub denied_requests: u64,
+    pub denied_responses: u64,
+    pub failed_requests: u64,
+    pub intercepted: u64,
+    pub failed_rewrites: u64,
+    pub internal_errors: u64,
+    /// By class, other ones first.
+    pub responses: [u64; 6],
+}
+
+impl Frontend {
+    /// `clear counters`: the highest values only.
+    pub fn reset_max(&mut self) {
+        self.max_connections = 0;
+        self.conn_rate.max = 0;
+        self.session_rate.max = 0;
+        self.request_rate.max = 0;
+    }
+
+    pub fn reset(&mut self) {
+        *self = Frontend::default();
+    }
+}
+
+/// Of a backend or a server (`struct be_counters`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Backend {
+    pub sessions: u64,
+    /// Chosen by load balancing.
+    pub balanced: u64,
+    /// HTTP responses.
+    pub requests: u64,
+    pub session_rate: Rate,
+    pub max_connections: u64,
+    pub max_sessions: u64,
+    pub bytes: Bytes,
+    pub failed_connections: u64,
+    pub failed_responses: u64,
+    pub retries: u64,
+    pub redispatches: u64,
+    pub client_aborts: u64,
+    pub server_aborts: u64,
+    /// Connections opened and taken again.
+    pub connects: u64,
+    pub reuses: u64,
+    pub denied_requests: u64,
+    pub denied_responses: u64,
+    pub failed_rewrites: u64,
+    pub internal_errors: u64,
+    pub responses: [u64; 6],
+    /// Seconds since the epoch, 0 for never.
+    pub last_session: u64,
+    pub last_change: u64,
+    pub times: Times,
+    pub down_transitions: u64,
+}
+
+impl Backend {
+    pub fn reset_max(&mut self) {
+        self.max_connections = 0;
+        self.session_rate.max = 0;
+        self.max_sessions = 0;
+        self.times.max = [0; 4];
+    }
+
+    pub fn reset(&mut self) {
+        *self = Backend::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rate_slides_over_the_last_second() {
+        let mut counter = FreqCounter::default();
+        for _ in 0..10 {
+            counter.add(5000, 1);
+        }
+        assert_eq!(counter.read(5000), 10);
+        // Half of the second before is left.
+        assert_eq!(counter.read(6500), 5);
+        assert_eq!(counter.read(7500), 0);
+        assert_eq!(counter.add(9000, 1), 1);
+        assert_eq!(counter.remain(9000, 3), 2);
+    }
+
+    #[test]
+    fn averages_are_plain_at_first() {
+        let mut times = Times::default();
+        times.add(1, [2, 0, 0, 0]);
+        times.add(2, [3, 0, 0, 0]);
+        assert_eq!(times.average(2)[0], 3);
+        assert_eq!(times.max[0], 3);
+    }
+}

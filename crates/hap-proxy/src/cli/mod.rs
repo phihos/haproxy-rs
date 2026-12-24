@@ -1,19 +1,147 @@
-//! `stats socket` connections. The command line interface is not there yet:
-//! a connection is accepted, told so and closed.
+//! The command line interface on `stats socket` connections.
+//!
+//! [`input`] cuts what arrives into command lines, [`command`] finds the
+//! command and writes `help`, and the other modules are the commands. Each of
+//! them has a `COMMANDS` table: adding a command is one entry there, and a new
+//! table is one line in [`command::TABLES`].
+//! C: cli.c: cli_io_handler
 
+mod command;
+mod general;
+mod input;
+mod patterns;
+mod proxies;
+mod servers;
+mod stats;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_net::Transport;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::yield_now;
 use tokio::time::timeout;
 
-const ANSWER: &[u8] = b"The CLI is not implemented yet.\n\n";
+use crate::h1::write_all;
+use crate::runtime::Shared;
+use crate::server::millis;
+use command::{Client, Reply, Severity};
+use input::{Input, Parsed};
 
-pub async fn run(mut transport: Transport) {
-    let mut command = [0; 1024];
-    // The command is read so that closing does not reset the connection.
-    let limit = Duration::from_secs(10);
-    let _ = timeout(limit, transport.read(&mut command)).await;
-    let _ = timeout(limit, transport.write_all(ANSWER)).await;
-    let _ = transport.shutdown().await;
+/// `tune.cli.max-payload-size` when not set.
+const DEFAULT_MAX_PAYLOAD: usize = 128 * 1024;
+
+/// What a message looks like on the wire (`cli_output_msg`).
+fn message(client: &Client, severity: Severity, text: &[u8]) -> Vec<u8> {
+    let mut out = client.severity_prefix(severity);
+    let end = text
+        .iter()
+        .rposition(|&c| c != b'\n')
+        .map_or(0, |at| at + 1);
+    out.extend_from_slice(&text[..end]);
+    out.push(b'\n');
+    out
+}
+
+/// Serves a connection to the `stats socket` line at `bind`.
+pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
+    let bufsize = shared.global.tune.bufsize as usize;
+    let max_payload = shared
+        .global
+        .tune
+        .cli_max_payload_size
+        .map_or(DEFAULT_MAX_PAYLOAD, |n| n as usize);
+    let mut client = Client::new(shared, bind);
+    let mut input = Input::new(bufsize, max_payload);
+    let (mut reader, mut writer) = tokio::io::split(transport);
+    let mut buffer = Vec::new();
+    let mut chunk = vec![0; bufsize];
+    let mut ended = false;
+    let mut arrived = false;
+    'connection: loop {
+        let limit = client.timeout;
+        match input.parse(&mut buffer) {
+            Parsed::Line(line) => {
+                for command in line.commands() {
+                    let last = command.last;
+                    let mut out = match client.execute(&command) {
+                        Reply::Silent => Vec::new(),
+                        Reply::Message(severity, text) => message(&client, severity, &text),
+                        Reply::Output(out) => out,
+                    };
+                    if client.quit {
+                        break 'connection;
+                    }
+                    out.extend(client.prompt(last));
+                    if write_all(&mut writer, &out, client.timeout).await.is_err() {
+                        break 'connection;
+                    }
+                    // Others get their turn between commands.
+                    yield_now().await;
+                }
+                if !client.interactive {
+                    break;
+                }
+            }
+            Parsed::Error(text) => {
+                let out = message(&client, Severity::Err, text.as_bytes());
+                let _ = write_all(&mut writer, &out, limit).await;
+                break;
+            }
+            Parsed::More => {
+                // A payload which is not complete asks for more.
+                if std::mem::take(&mut arrived)
+                    && input.in_payload()
+                    && client.prompted()
+                    && write_all(&mut writer, b"+ ", limit).await.is_err()
+                {
+                    break;
+                }
+                let room = bufsize.saturating_sub(buffer.len());
+                if ended || room == 0 {
+                    break;
+                }
+                let read = reader.read(&mut chunk[..room]);
+                let read = match limit {
+                    Some(limit) => match timeout(limit, read).await {
+                        Ok(read) => read,
+                        Err(_) => break,
+                    },
+                    None => read.await,
+                };
+                match read {
+                    // What has arrived is still processed.
+                    Ok(0) => ended = true,
+                    Ok(n) => {
+                        buffer.extend_from_slice(&chunk[..n]);
+                        arrived = true;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    let _ = writer.shutdown().await;
+    // Closing with unread input would reset the connection.
+    let mut left = 16 * bufsize;
+    let drain = async {
+        while left > 0 {
+            match reader.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+    };
+    let _ = timeout(Duration::from_millis(100), drain).await;
+}
+
+/// `stats timeout`
+fn client_timeout(shared: &Shared) -> Option<Duration> {
+    millis(shared.global.stats.client_timeout_ms)
+}
+
+/// The highest `global.maxconn` may be set to, and what is now.
+fn max_connections(shared: &Shared) -> u32 {
+    shared.max_connections.load(Ordering::Relaxed)
 }

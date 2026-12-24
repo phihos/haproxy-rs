@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use hap_config::proxy::Mode;
 use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::Transport;
@@ -38,6 +39,8 @@ pub struct Session {
     pub idle: Option<i64>,
     /// The number of the socket within the frontend.
     pub listener: i64,
+    /// Its place in [`Shared::listeners`].
+    pub socket: usize,
     /// `sess` variables.
     pub vars: Vars,
     /// The server connection the last response left open.
@@ -49,6 +52,8 @@ pub struct Session {
 pub struct IdleServer {
     pub backend: usize,
     pub server: usize,
+    /// Of the server's address when the connection was opened.
+    pub generation: u32,
     pub transport: Transport,
     /// What the logs say of its two ends.
     pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
@@ -186,6 +191,39 @@ fn parser_options(
     options
 }
 
+/// Counts a new session (`session_new`).
+fn count(shared: &Shared, session: &Session) {
+    let now = shared.clock.now();
+    shared.totals.lock().session_rate.count(now);
+    let http = shared.proxies[session.frontend].mode == Mode::Http;
+    for counters in [
+        &shared.states[session.frontend].front,
+        &shared.listeners[session.socket].counters,
+    ] {
+        let mut counters = counters.lock();
+        counters.sessions += 1;
+        counters.h1_sessions += u64::from(http);
+        counters.session_rate.count(now);
+    }
+}
+
+/// Counts a request which never made a stream (`h1_handle_bad_req`).
+fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool) {
+    let now = shared.clock.now();
+    for counters in [
+        &shared.states[session.frontend].front,
+        &shared.listeners[session.socket].counters,
+    ] {
+        let mut counters = counters.lock();
+        counters.failed_requests += 1;
+        counters.responses[crate::stream::class(status)] += 1;
+        if received {
+            counters.requests[1] += 1;
+            counters.request_rate.count(now);
+        }
+    }
+}
+
 /// Serves a connection accepted for the frontend of `session`.
 pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport) {
     let options = parser_options(&shared, session.hardening, session.source);
@@ -198,6 +236,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
     );
     session.accepted = now();
     session.accepted_at = Instant::now();
+    count(&shared, &session);
     let mut first = true;
     loop {
         front.reset(Parser::request(options));
@@ -215,6 +254,7 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
                 let reply = errors::raw(status, &shared.proxies[session.frontend], shared.limits);
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
+                count_refused(&shared, &session, status, received);
                 log::session_error(&shared, &mut session, status, termination, received);
                 break;
             }

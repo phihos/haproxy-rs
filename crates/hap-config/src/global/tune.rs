@@ -56,6 +56,18 @@ pub(super) fn parse_size(keyword: &[u8], text: &[u8]) -> Result<u32, KeywordErro
     })
 }
 
+/// `tune.cli.max-payload-size`
+pub(super) fn cli_max_payload_size(context: &mut Context, statement: &Statement) -> KeywordResult {
+    let keyword = statement.arg(0);
+    too_many(statement, 1)?;
+    let value = statement.arg(1);
+    if value.is_empty() {
+        return Err(alert(&[b"'", keyword, b"' expects a size argument."]));
+    }
+    context.global.tune.cli_max_payload_size = Some(parse_size(keyword, value)?);
+    Ok(())
+}
+
 /// The settings are read by parts of proxies as they are parsed.
 fn changed_late(context: &Context, keyword: &[u8]) -> KeywordResult {
     if !context.after_other_section {

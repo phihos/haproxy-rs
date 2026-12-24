@@ -5,6 +5,7 @@
 //! it. The main thread waits for signals.
 //! C: haproxy.c: run_poll_loop, proxy.c: soft_stop
 
+pub mod counters;
 mod shared;
 mod signals;
 
@@ -17,11 +18,8 @@ use std::time::Duration;
 use hap_net::Receiver;
 use tokio::task::{LocalSet, spawn_local};
 
-pub use shared::{Shared, ThreadInfo, is_untrusted};
+pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, is_untrusted};
 
-pub(crate) mod shared_parts {
-    pub(crate) use super::shared::{ProxyState, Shared};
-}
 pub use signals::{Signals, block_signals};
 
 use crate::listener::{self, Socket};

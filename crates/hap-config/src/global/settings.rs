@@ -225,6 +225,8 @@ pub struct Tune {
     pub max_http_headers: u16,
     pub comp_max_level: u8,
     pub pattern_cache_size: u32,
+    /// The longest payload of a command; unset is 128 kB.
+    pub cli_max_payload_size: Option<u32>,
     /// Percent of `maxconn`; 0 disables.
     pub streams_elasticity: i64,
     pub purge_defaults: Purge,
@@ -277,6 +279,7 @@ impl Default for Tune {
             max_http_headers: 101,
             comp_max_level: 1,
             pattern_cache_size: 10000,
+            cli_max_payload_size: None,
             streams_elasticity: 0,
             purge_defaults: Purge::default(),
             idle_takeover: None,

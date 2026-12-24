@@ -1,0 +1,265 @@
+//! `show info`
+//! C: stats.c: stats_fill_info, stats_dump_info_fields
+
+use std::sync::atomic::Ordering;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use hap_core::version;
+
+use super::columns::{INFO, inf};
+use super::{AVERAGE, COUNTER, DURATION, Field, Form, Format, GAUGE, RATE, Value};
+use crate::runtime::Shared;
+use crate::runtime::counters::{FreqCounter, Rate};
+
+const PRODUCT: super::Tags = *b"POS";
+/// A setting of the process (`CGS`).
+const CONFIG: super::Tags = *b"CGS";
+const LIMIT: super::Tags = *b"CLP";
+
+/// A number or, with `float`, a fraction.
+fn rate(tags: super::Tags, counter: &FreqCounter, now: u64, floats: bool) -> Field {
+    let value = counter.read(now);
+    if floats {
+        Field {
+            tags,
+            value: Value::Float(value as f64),
+        }
+    } else {
+        Field::u32(tags, value)
+    }
+}
+
+/// The fields, in the order of [`INFO`]; `None` for one not shown.
+fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
+    let mut line: Vec<Option<Field>> = vec![None; INFO.len()];
+    let mut set = |at: usize, field: Field| line[at] = Some(field);
+    let global = &shared.global;
+    let now = shared.clock.now();
+    let totals = *shared.totals.lock();
+    let load = |n: &std::sync::atomic::AtomicU32| u64::from(n.load(Ordering::Relaxed));
+    let seconds = |tags, value: f64| {
+        if floats {
+            Field {
+                tags,
+                value: Value::Float(value),
+            }
+        } else {
+            Field::u32(tags, value as u64)
+        }
+    };
+
+    set(inf::NAME, Field::str(PRODUCT, "HAProxy"));
+    set(inf::VERSION, Field::str(PRODUCT, version::version()));
+    set(inf::BUILD_INFO, Field::str(PRODUCT, version::version()));
+    set(inf::RELEASE_DATE, Field::str(PRODUCT, version::date()));
+    set(inf::NBTHREAD, Field::u32(CONFIG, shared.threads.into()));
+    set(inf::NBPROC, Field::u32(CONFIG, 1));
+    set(inf::PROCESS_NUM, Field::u32(*b"KGP", 1));
+    set(inf::PID, Field::u32(*b"SGP", std::process::id().into()));
+    let up = shared.started.elapsed();
+    let s = up.as_secs();
+    set(
+        inf::UPTIME,
+        Field::str(
+            DURATION,
+            format!(
+                "{}d {}h{:02}m{:02}s",
+                s / 86400,
+                s % 86400 / 3600,
+                s % 3600 / 60,
+                s % 60
+            ),
+        ),
+    );
+    set(inf::UPTIME_SEC, seconds(DURATION, up.as_secs_f64()));
+    let start = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.saturating_sub(up).as_secs_f64());
+    set(inf::START_TIME_SEC, seconds(DURATION, start));
+    let process = &shared.process;
+    set(inf::MEMMAX_MB, Field::u32(LIMIT, process.memory_mb));
+    set(
+        inf::MEMMAX_BYTES,
+        Field::u32(LIMIT, process.memory_mb * 1_048_576),
+    );
+    // There are no memory pools.
+    set(inf::POOL_ALLOC_MB, Field::u32(GAUGE, 0));
+    set(inf::POOL_ALLOC_BYTES, Field::u64(GAUGE, 0));
+    set(inf::POOL_USED_MB, Field::u32(GAUGE, 0));
+    set(inf::POOL_USED_BYTES, Field::u64(GAUGE, 0));
+    set(inf::POOL_FAILED, Field::u32(COUNTER, 0));
+    set(inf::ULIMIT_N, Field::u32(LIMIT, process.ulimit_n));
+    set(inf::MAXSOCK, Field::u32(LIMIT, process.max_sockets));
+    set(
+        inf::MAXCONN,
+        Field::u32(LIMIT, super::super::max_connections(shared).into()),
+    );
+    set(
+        inf::HARD_MAXCONN,
+        Field::u32(LIMIT, shared.hard_max_connections.into()),
+    );
+    set(inf::CURR_CONN, Field::u32(GAUGE, load(&shared.connections)));
+    set(inf::CUM_CONN, Field::u32(COUNTER, totals.connections));
+    set(
+        inf::CUM_REQ,
+        Field::u32(COUNTER, load(&shared.logs.requests)),
+    );
+    // TLS, splicing and compression are not there.
+    for at in [
+        inf::CURR_SSL_CONNS,
+        inf::PIPES_USED,
+        inf::PIPES_FREE,
+        inf::SSL_CACHE_LOOKUPS,
+    ] {
+        set(at, Field::u32(GAUGE, 0));
+    }
+    set(inf::MAX_SSL_CONNS, Field::u32(*b"MMP", 0));
+    set(inf::CUM_SSL_CONNS, Field::u32(COUNTER, 0));
+    set(inf::SSL_CACHE_LOOKUPS, Field::u32(COUNTER, 0));
+    set(inf::SSL_CACHE_MISSES, Field::u32(COUNTER, 0));
+    set(inf::MAXPIPES, Field::u32(LIMIT, 0));
+    let Rate {
+        now: conns,
+        max: max_conns,
+    } = totals.conn_rate;
+    set(inf::CONN_RATE, rate(RATE, &conns, now, floats));
+    set(
+        inf::CONN_RATE_LIMIT,
+        Field::u32(LIMIT, load(&shared.conn_rate_limit)),
+    );
+    set(inf::MAX_CONN_RATE, Field::u32(*b"MMP", max_conns));
+    let Rate {
+        now: sessions,
+        max: max_sessions,
+    } = totals.session_rate;
+    set(inf::SESS_RATE, rate(RATE, &sessions, now, floats));
+    set(
+        inf::SESS_RATE_LIMIT,
+        Field::u32(LIMIT, load(&shared.session_rate_limit)),
+    );
+    set(inf::MAX_SESS_RATE, Field::u32(RATE, max_sessions));
+    let none = FreqCounter::default();
+    set(inf::SSL_RATE, rate(RATE, &none, now, floats));
+    set(
+        inf::SSL_RATE_LIMIT,
+        Field::u32(LIMIT, load(&shared.ssl_rate_limit)),
+    );
+    set(inf::MAX_SSL_RATE, Field::u32(*b"MMP", 0));
+    set(
+        inf::SSL_FRONTEND_KEY_RATE,
+        rate(if floats { RATE } else { GAUGE }, &none, now, floats),
+    );
+    set(inf::SSL_FRONTEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
+    set(
+        inf::SSL_FRONTEND_SESSION_REUSE_PCT,
+        rate(if floats { RATE } else { GAUGE }, &none, now, floats),
+    );
+    set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &none, now, floats));
+    set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
+    set(inf::COMPRESS_BPS_IN, rate(RATE, &none, now, floats));
+    set(inf::COMPRESS_BPS_OUT, rate(RATE, &none, now, floats));
+    set(
+        inf::COMPRESS_BPS_RATE_LIM,
+        Field::u32(LIMIT, load(&shared.compression_rate_limit)),
+    );
+    set(inf::TASKS, Field::u32(GAUGE, 0));
+    set(inf::RUN_QUEUE, Field::u32(GAUGE, 0));
+    set(inf::IDLE_PCT, Field::u32(AVERAGE, 100));
+    let node = global
+        .node
+        .clone()
+        .unwrap_or_else(|| shared.hostname.clone());
+    set(inf::NODE, Field::str(*b"COS", node));
+    if let Some(description) = &global.description {
+        set(inf::DESCRIPTION, Field::str(*b"COS", description.clone()));
+    }
+    set(inf::STOPPING, Field::u32(GAUGE, shared.stopping().into()));
+    let listeners = shared.listeners.len() as u64;
+    set(inf::JOBS, Field::u32(GAUGE, load(&shared.jobs) + listeners));
+    set(inf::UNSTOPPABLE_JOBS, Field::u32(GAUGE, 0));
+    set(inf::LISTENERS, Field::u32(GAUGE, listeners));
+    set(inf::ACTIVE_PEERS, Field::u32(GAUGE, 0));
+    set(inf::CONNECTED_PEERS, Field::u32(GAUGE, 0));
+    set(
+        inf::DROPPED_LOGS,
+        Field::u32(GAUGE, shared.logs.dropped.load(Ordering::Relaxed)),
+    );
+    set(
+        inf::BUSY_POLLING,
+        Field::u32(GAUGE, global.no_effect.busy_polling.into()),
+    );
+    set(inf::FAILED_RESOLUTIONS, Field::u32(GAUGE, 0));
+    // What goes out is not counted by thread.
+    set(inf::TOTAL_BYTES_OUT, Field::u64(GAUGE, 0));
+    set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, 0));
+    set(inf::BYTES_OUT_RATE, Field::u64(RATE, 0));
+    set(inf::DEBUG_COMMANDS_ISSUED, Field::u32(GAUGE, 0));
+    set(inf::CUM_LOG_MSGS, Field::u32(COUNTER, 0));
+    set(inf::TAINTED, Field::str(*b"SGP", "0"));
+    set(inf::WARNINGS, Field::u32(COUNTER, load(&shared.warnings)));
+    set(
+        inf::MAXCONN_REACHED,
+        Field::u32(COUNTER, totals.maxconn_reached.into()),
+    );
+    set(inf::BOOTTIME_MS, Field::u32(DURATION, process.boot_ms));
+    set(inf::NICED_TASKS, Field::u32(GAUGE, 0));
+    set(
+        inf::CURR_STRM,
+        Field::u64(GAUGE, totals.current_streams.into()),
+    );
+    set(inf::CUM_STRM, Field::u64(GAUGE, totals.streams));
+    set(inf::WARN_BLOCKED, Field::u32(GAUGE, 0));
+    let patterns = shared.patterns.iter().map(|f| f.len() as u64).sum();
+    set(inf::PATTERNS_ADDED, Field::u64(GAUGE, patterns));
+    set(inf::PATTERNS_FREED, Field::u64(GAUGE, 0));
+    set(
+        inf::NBTGROUPS,
+        Field::u32(CONFIG, shared.thread_groups.into()),
+    );
+    if let Some(id) = shared.env.get(b"HAPROXY_WORKER_ID") {
+        set(inf::WORKER_ID, Field::str(*b"COS", id));
+    }
+    set(inf::FIPS_MODE, Field::u32(*b"SGP", 0));
+    line
+}
+
+pub(super) fn dump(shared: &Shared, form: Form, floats: bool) -> Vec<u8> {
+    let line = fields(shared, floats);
+    let shown = line
+        .iter()
+        .enumerate()
+        .filter_map(|(at, field)| Some((at, field.as_ref()?)));
+    let mut out = Vec::new();
+    for (at, field) in shown {
+        let (name, description) = INFO[at];
+        match form.format {
+            Format::Plain => {
+                out.extend_from_slice(format!("{name}: ").as_bytes());
+                field.raw(&mut out);
+            }
+            Format::Typed => {
+                out.extend_from_slice(format!("{at}.{name}.1:").as_bytes());
+                field.typed_tags(&mut out, false);
+                field.typed(&mut out);
+            }
+            Format::Json => {
+                out.push(if out.is_empty() { b'[' } else { b',' });
+                out.extend_from_slice(
+                    format!("{{\"field\":{{\"pos\":{at},\"name\":\"{name}\"}},\"processNum\":1,")
+                        .as_bytes(),
+                );
+                field.json(&mut out);
+                out.push(b'}');
+                continue;
+            }
+        }
+        if form.descriptions {
+            out.extend_from_slice(format!(":\"{description}\"").as_bytes());
+        }
+        out.push(b'\n');
+    }
+    if form.format == Format::Json {
+        out.extend_from_slice(b"]\n");
+    }
+    out
+}
