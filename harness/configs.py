@@ -1,0 +1,49 @@
+"""Second oracle: `haproxy -c` on upstream's sample configs plus our own.
+
+Exit code and messages must equal the reference's. Our own cases live in
+parity/configs/*.cfg; a `# args: ...` first line adds command-line arguments.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+# Only what differs between any two runs or builds.
+NOISE = [(re.compile(r"\(\d+\) : "), "(PID) : "), (re.compile(r"/\S*/haproxy\b"), "HAPROXY"),
+         (re.compile(r"0x[0-9a-f]{6,}"), "0xPTR")]
+
+
+def cases(upstream: Path, root: Path) -> dict[str, Path]:
+    found = sorted((upstream / "tests/conf").glob("*.cfg")) + sorted((upstream / "examples").glob("*.cfg"))
+    out = {str(p.relative_to(upstream)): p for p in found}
+    out |= {str(p.relative_to(root)): p for p in sorted((root / "parity/configs").glob("*.cfg"))}
+    return out
+
+
+def observe(exe: Path, cfg: Path) -> str:
+    first = cfg.read_text(errors="replace").split("\n", 1)[0]
+    extra = first.removeprefix("# args:").split() if first.startswith("# args:") else []
+    try:
+        p = subprocess.run([str(exe), "-c", *extra, "-f", cfg.name], cwd=cfg.parent, text=True, errors="replace",
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        text, code = p.stdout, p.returncode
+    except subprocess.TimeoutExpired:
+        text, code = "timeout", -1
+    for pattern, repl in NOISE:
+        text = pattern.sub(repl, text)
+    return f"exit={code}\n{text}"
+
+
+def compare(names: list[str] | None, reference: Path, ours: Path, upstream: Path, root: Path) -> dict[str, str]:
+    """Case -> empty string when identical, else what differs."""
+    todo = {n: p for n, p in cases(upstream, root).items() if names is None or n in names}
+
+    def one(entry):
+        name, cfg = entry
+        want, got = observe(reference, cfg), observe(ours, cfg)
+        return name, "" if want == got else f"--- reference\n{want[:1500]}\n--- ours\n{got[:1500]}"
+
+    with ThreadPoolExecutor(4) as pool:
+        return dict(pool.map(one, todo.items()))

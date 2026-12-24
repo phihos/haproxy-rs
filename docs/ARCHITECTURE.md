@@ -1,0 +1,130 @@
+# Architecture
+
+Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
+`harness/state/upstream.json`; structure comes from here.
+
+## Rules
+
+1. **Observable behaviour is identical**: configuration language, messages, exit codes, wire bytes, logs,
+   CLI and stats output, defaults, limits, timeouts. Where Rust-only dependencies leave no alternative,
+   the difference goes into `docs/DEVIATIONS.md`.
+2. **Rust-only dependencies.** No crate that compiles or links C, directly or transitively. `libc`, `nix`
+   and `socket2` are bindings to the system's libc and are fine. Checked against `Cargo.lock`.
+3. **Unknown is an error.** An unimplemented keyword is rejected exactly as C HAProxy rejects an unknown one.
+   `-vv` and `feature()` list a feature only once it works.
+4. **Untrusted input never panics** and never grows memory beyond the configured limits (`tune.*`).
+
+## What is not ported
+
+Memory pools, buffer wait queues, intrusive lists, ebtrees, hand-written refcounts, tasklets, the poller
+abstraction, initcalls, `THREAD_LOCAL` scratch buffers, the applet/conn-stream/mux callback tables. They exist
+because of C. Use ownership, `BTreeMap`, `Arc`, async tasks and channels. Their *visible* effects are ported:
+ordering, limits, and the counters in `show info` and `show activity`.
+
+## Workspace
+
+Dependencies point downwards only.
+
+| Crate | Responsibility | I/O |
+|---|---|---|
+| `haproxy` (bin) | command line, startup order, process model, exit codes | yes |
+| `hap-proxy` | runtime: listeners, streams, rules, load balancing, servers, checks, queues, stick tables, stats, CLI, logs, peers, resolvers, cache, compression, SPOE | yes |
+| `hap-lua` | Lua 5.4 interpreter and the HAProxy Lua API | no |
+| `hap-tls` | certificate stores, rustls configuration, TLS sample data | no |
+| `hap-net` | sockets, `fd@`/`sockpair@`/abstract addresses, PROXY protocol, the `Transport` type | yes |
+| `hap-config` | tokenizer, `.if` conditions, environment, sections to typed configuration, diagnostics | files |
+| `hap-sample` | sample types, fetch and converter registry, expressions, ACLs, patterns and maps, variables, log-format | no |
+| `hap-http` | message model, H1 parser and serializer, HPACK, H2, QPACK, H3, FCGI framing | no |
+| `hap-core` | addresses, time and size parsing, hashes, encodings, versions | no |
+
+Protocol crates are sans-I/O: bytes in, events and bytes out. That makes them testable and fuzzable.
+
+## Runtime
+
+- One OS thread per HAProxy thread, each with a tokio `current_thread` runtime and a `LocalSet`. Threads and
+  thread groups are numbered as in C, because `thread`, `shards`, `process`, the CLI and logs expose them.
+  Never use the multi-threaded tokio runtime.
+- A connection is a `spawn_local` task and stays on its thread. Its futures need not be `Send`. State shared by
+  threads (servers, tables, counters) uses atomics or short `parking_lot` locks, never held across `.await`.
+- Mostly-static state (proxies, rules) is immutable after startup behind `Arc`. What the CLI can change is in
+  explicit mutable fields with interior mutability.
+- Timeouts are `tokio::time` deadlines computed as C does (millisecond ticks). Termination states
+  (`cD`, `sH--`, ...) are values of an enum decided at the place where the stream ends.
+- Fork (master-worker, daemon) happens before any thread or runtime exists. Reload re-executes the binary and
+  passes listeners as C does.
+
+## HTTP
+
+- Header names and values are bytes, never `String`. Order, duplicates and original case are kept as C keeps
+  them (HTX lowercases names; H1 output does so too, except for `h1-case-adjust`).
+- All versions convert to one internal message: start line, headers, then a stream of data, trailers and end
+  events. This has HTX's role and carries its semantics (flags such as "content-length known", "chunked",
+  "upgrade"). Rules and filters see only this.
+- Parsers are our own. `httparse`, `hyper` and `h2` accept and reject different input than HAProxy and hide the
+  error position, so they cannot reproduce its behaviour.
+
+## Configuration
+
+Three stages: lines to words with positions (`hap-config::lexer`), words to typed structures (one module per
+section), then cross-reference checks after everything is read, in C's order, because messages appear in that
+order. All messages go through one `Diagnostics` value that produces C's format and remembers the error code
+(`ERR_WARN`, `ERR_ALERT`, `ERR_FATAL`, `ERR_ABORT`). Nothing prints directly.
+
+Keywords, fetches, converters, actions and CLI commands are declared as `const` tables in the module that
+implements them, and collected in one explicit function per registry. No linker tricks, no global mutation.
+
+## Libraries
+
+| Need | Crate | Why |
+|---|---|---|
+| event loop | `tokio` (`rt`, `net`, `time`, `io-util`, `sync`, `macros`) | current-thread mode suits the thread model |
+| sockets, syscalls | `socket2`, `nix`, `libc` | options std lacks: fd passing, fork, namespaces, splice |
+| TLS | `rustls` with `rustls-graviola` | the only maintained TLS stack here without C; `ring` and `aws-lc-rs` build C |
+| X.509 | `x509-parser` without `verify`, `rustls-pki-types` | certificate samples, SNI from CN and SAN |
+| hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
+| regular expressions | `regex::bytes`, then `fancy-regex` for lookaround and backreferences | leftmost-first like PCRE |
+| data structures | `bytes`, `memchr`, `smallvec`, `bitflags`, `parking_lot` | |
+| errors | `thiserror` in libraries | messages are part of the behaviour, so no `anyhow` |
+
+Our own, because the output must be byte-identical or nothing suitable exists: hashes used for balancing, the SLZ
+deflate encoder, HPACK/QPACK, H1/H2/H3/FCGI framing, DNS messages, protobuf and JSON samples, strftime log dates.
+Adding a crate that is not listed needs a reason in the item's report.
+
+**Lua**: `mlua` binds C and `piccolo` lacks most of the standard library, so `hap-lua` contains our own
+interpreter, designed so a script can be suspended (HAProxy's API yields everywhere).
+
+**QUIC**: our own transport on `rustls::quic`, like C does. `quinn` hides the parameters and counters HAProxy exposes.
+
+## Code
+
+Errors are values; `unwrap`/`expect` only where an invariant next to it proves it. `unsafe` only in `hap-net` and
+the binary's process module, with a `SAFETY:` comment. Modules are named for what they do, not after C files. Cite
+the C function in a comment only where behaviour looks odd: `// C: http_msg_analyzer: ...`. Files above about 800
+lines should be split.
+
+## Phases
+
+Order in which the coordinator plans. A phase may start before the previous one is complete when files do not overlap.
+
+Names in brackets are subsystem ids from `docs/analysis/subsystems.json`.
+
+1. **Starts and answers.** Command line, `-c`, `-cc`, `-vv`, config lexer and conditions, diagnostics, `global`/
+   `defaults`/`frontend`/`backend`/`listen`, `fd@` binds, H1 parser, streams, round-robin, http-request/response
+   basics, samples needed by the first VTCs. [foundation-util, errors-diagnostics, config-parser, process-lifecycle,
+   sockets-protocols, listeners, http-core, http1, stream-engine, http-analysis, load-balancing, proxy-config,
+   servers, samples]
+2. **Everyday proxying.** ACLs and maps, variables, log-format and logs, tcp rules, all balance algorithms, cookies,
+   queues, retries and redispatch, stats page, CLI, threads. [acl-patterns, variables, logging, tcp-rules, stats,
+   cli, threads-topology, auth, filters, sinks-rings]
+3. **Operations and TLS.** Health checks, stick tables, master-worker and seamless reload, HTTP/2, TLS termination and
+   to servers, certificate management over the CLI. [health-checks, stick-tables, master-worker, http2, tls-core,
+   certificates, tls-samples]
+4. **Services.** Cache, compression, resolvers, peers, FastCGI, SPOE, JWT, http client, traces, Prometheus, mailers,
+   bandwidth limits, reverse HTTP, ACME. [cache, compression, decompression, resolvers, peers, fastcgi, spoe, jose,
+   payload-protocols, http-client, trace, prometheus, mailers, bwlim, reverse-http, event-hdl, acme, debug-diagnosis]
+5. **Lua, QUIC and HTTP/3.** [lua, quic-tls, quic-congestion, quic-transport, http3]
+
+buffers-memory, connection-layer, containers, event-loop and time-counters are mostly replaced by Rust and tokio; their
+visible parts (limits, counters, timeouts) belong to whichever phase needs them first.
+
+Not planned: bench-tools; device-detection (51Degrees, DeviceAtlas and WURFL are proprietary C libraries, and optional in C too).

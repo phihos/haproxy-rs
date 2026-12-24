@@ -1,0 +1,4107 @@
+[
+{
+ "id": "containers",
+ "title": "Trees, lists, locks, atomics (do not port)",
+ "c_files": [
+  "include/haproxy/atomic.h",
+  "include/haproxy/dict-t.h",
+  "include/haproxy/dict.h",
+  "include/haproxy/list-t.h",
+  "include/haproxy/list.h",
+  "include/haproxy/obj_type-t.h",
+  "include/haproxy/obj_type.h",
+  "include/haproxy/port_range-t.h",
+  "include/haproxy/port_range.h",
+  "include/haproxy/vecpair.h",
+  "include/haproxy/window_filter.h",
+  "include/haproxy/xref-t.h",
+  "include/haproxy/xref.h",
+  "include/haproxy/xxhash.h",
+  "include/import/atomic-ops.h",
+  "include/import/ceb32_tree.h",
+  "include/import/ceb64_tree.h",
+  "include/import/ceba_tree.h",
+  "include/import/cebb_tree.h",
+  "include/import/cebib_tree.h",
+  "include/import/cebis_tree.h",
+  "include/import/cebl_tree.h",
+  "include/import/cebs_tree.h",
+  "include/import/cebtree-prv.h",
+  "include/import/cebtree.h",
+  "include/import/eb32sctree.h",
+  "include/import/eb32tree.h",
+  "include/import/eb64tree.h",
+  "include/import/ebimtree.h",
+  "include/import/ebistree.h",
+  "include/import/ebmbtree.h",
+  "include/import/ebpttree.h",
+  "include/import/ebsttree.h",
+  "include/import/ebtree-t.h",
+  "include/import/ebtree.h",
+  "include/import/ist.h",
+  "include/import/lru.h",
+  "include/import/mt_list.h",
+  "include/import/plock.h",
+  "include/import/xxhash.h",
+  "src/_ceb_addr.c",
+  "src/_ceb_blk.c",
+  "src/_ceb_int.c",
+  "src/_ceb_str.c",
+  "src/ceb32_tree.c",
+  "src/ceb64_tree.c",
+  "src/ceba_tree.c",
+  "src/cebb_tree.c",
+  "src/cebib_tree.c",
+  "src/cebis_tree.c",
+  "src/cebl_tree.c",
+  "src/cebs_tree.c",
+  "src/cebtree-dbg.c",
+  "src/dict.c",
+  "src/eb32sctree.c",
+  "src/eb32tree.c",
+  "src/eb64tree.c",
+  "src/ebimtree.c",
+  "src/ebistree.c",
+  "src/ebmbtree.c",
+  "src/ebsttree.c",
+  "src/ebtree.c",
+  "src/lru.c"
+ ],
+ "loc": 28302,
+ "purpose": "Intrusive ebtree/cebtree, doubly-linked and MT lists, progressive locks, atomics, LRU, string dictionary, typed object pointers, XXH.",
+ "depends_on": [],
+ "observable_surface": {
+  "summary": ""
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "DO NOT PORT. Use BTreeMap/HashMap/VecDeque/slab, Arc, std atomics, parking_lot. Observable leftovers: (1) iteration order. ebtrees keep duplicate keys in insertion order and iterate by key; anything dumped from a tree (show table, show map, chash ring, wait queues) must reproduce that order. (2) XXH32/XXH64/XXH3 outputs are visible through converters, stick-table peers shards, consistent hash and cookies: use a crate such as xxhash-rust and test vectors. (3) longest-prefix match semantics of ebmb for IP ACLs/maps. (4) lru.c backs the pattern cache (tune.pattern.cache-size), not externally visible except in speed.",
+ "size": "S",
+ "priority": 0
+},
+{
+ "id": "foundation-util",
+ "title": "Strings, integers, encoding, parsing helpers",
+ "c_files": [
+  "include/haproxy/api-t.h",
+  "include/haproxy/api.h",
+  "include/haproxy/base64.h",
+  "include/haproxy/chunk.h",
+  "include/haproxy/compat.h",
+  "include/haproxy/compiler.h",
+  "include/haproxy/defaults.h",
+  "include/haproxy/hash.h",
+  "include/haproxy/intops-t.h",
+  "include/haproxy/intops.h",
+  "include/haproxy/istbuf.h",
+  "include/haproxy/show_flags-t.h",
+  "include/haproxy/stress.h",
+  "include/haproxy/tools-t.h",
+  "include/haproxy/tools.h",
+  "include/haproxy/uri_auth-t.h",
+  "include/haproxy/uri_auth.h",
+  "include/import/sha1.h",
+  "src/base64.c",
+  "src/chunk.c",
+  "src/hash.c",
+  "src/intops.c",
+  "src/sha1.c",
+  "src/tools.c",
+  "src/uri_auth.c"
+ ],
+ "loc": 15140,
+ "purpose": "Config/line tokenizer (parse_line), address parsing (str2sa_range), time/size suffix parsing, number formatting (U2H, ultoa), escaping and dump helpers, hashes, base64, compile-time defaults.",
+ "depends_on": [],
+ "observable_surface": {
+  "summary": "parse_line quoting/env expansion rules and caret-position errors; address syntax and prefixes; duration/size error texts; escaping used by logs and CLI dumps; hash functions behind balance/hash-type (sdbm, djb2, wt6, crc32) and converters."
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Highest leverage for parity: port parse_line, str2sa_range, parse_time_err, parse_size_err, sanitize_for_printing, dump_text/dump_binary exactly with unit tests before config work. Use memchr/std for searching; base64/sha1/crc crates are fine where the output is standard, but hash_wt6/hash_djb2/hash_sdbm/full_hash need hand ports. defaults.h constants belong in one Rust module. uri_auth holds the stats page auth/scope config.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "buffers-memory",
+ "title": "Buffers, pools, pipes (mostly do not port)",
+ "c_files": [
+  "include/haproxy/buf-t.h",
+  "include/haproxy/buf.h",
+  "include/haproxy/dynbuf-t.h",
+  "include/haproxy/dynbuf.h",
+  "include/haproxy/hbuf.h",
+  "include/haproxy/ncbmbuf-t.h",
+  "include/haproxy/ncbmbuf.h",
+  "include/haproxy/ncbuf-t.h",
+  "include/haproxy/ncbuf.h",
+  "include/haproxy/ncbuf_common-t.h",
+  "include/haproxy/pipe-t.h",
+  "include/haproxy/pipe.h",
+  "include/haproxy/pool-os.h",
+  "include/haproxy/pool-t.h",
+  "include/haproxy/pool.h",
+  "src/buf.c",
+  "src/dynbuf.c",
+  "src/hbuf.c",
+  "src/ncbmbuf.c",
+  "src/ncbuf.c",
+  "src/pipe.c",
+  "src/pool.c"
+ ],
+ "loc": 7281,
+ "purpose": "Ring buffers, on-demand buffer allocation with wait queues, non-contiguous buffers (QUIC reassembly), splice pipes, object pools.",
+ "depends_on": [
+  "foundation-util",
+  "containers"
+ ],
+ "observable_surface": {
+  "summary": "tune.buffers.*, tune.bufsize[.small|.large], tune.memory.*, tune.pipesize, tune.pool-*, `show pools`, `-dM`/`-m` options, behaviour under memory pressure.",
+  "config_keywords": [
+   "no-memory-trimming",
+   "tune.buffers.limit",
+   "tune.buffers.reserve",
+   "tune.bufsize.large",
+   "tune.bufsize.small",
+   "tune.fail-alloc",
+   "tune.memory.hot-size"
+  ],
+  "cli_commands": [
+   "show pools"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Pools, magazines and manual refcounts: do not port; use the allocator plus bounded buffer slabs. Must preserve: fixed buffer size (bufsize) and maxrewrite reserve, because they decide 400/500/414-style limits, chunk/frame segmentation and log truncation; priority-ordered buffer wait queue; -dM must be accepted (the test runner passes it). `show pools` needs plausible output with the same format. ncbuf semantics: reject gaps < 8 bytes; any interval set works.",
+ "size": "M",
+ "priority": 0
+},
+{
+ "id": "time-counters",
+ "title": "Clock, ticks, frequency counters",
+ "c_files": [
+  "include/haproxy/clock.h",
+  "include/haproxy/counters-t.h",
+  "include/haproxy/counters.h",
+  "include/haproxy/freq_ctr-t.h",
+  "include/haproxy/freq_ctr.h",
+  "include/haproxy/ticks.h",
+  "include/haproxy/time-t.h",
+  "include/haproxy/time.h",
+  "include/haproxy/timeshift.h",
+  "src/clock.c",
+  "src/counters.c",
+  "src/freq_ctr.c",
+  "src/time.c"
+ ],
+ "loc": 2979,
+ "purpose": "Monotonic/wall clocks corrected for jumps, 32-bit millisecond ticks, sliding-window rate counters, per-thread-group shared counters.",
+ "depends_on": [
+  "foundation-util"
+ ],
+ "observable_surface": {
+  "summary": "All *_rate values in stats/fetches/CLI, date strings in logs, uptime."
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Port the freq_ctr maths literally (current + previous period weighting, including the \"less than\" rounding) since rates are compared in stats, stick tables and rate limits. Ticks: internal, use u64 ms or Instant; keep 24.8-day limit in the parser. Counters tables are described in keywords.json stats_columns.",
+ "size": "M",
+ "priority": 0
+},
+{
+ "id": "errors-diagnostics",
+ "title": "Alerts, warnings, startup logs, diag mode",
+ "c_files": [
+  "include/haproxy/cfgdiag.h",
+  "include/haproxy/errors.h",
+  "src/cfgdiag.c",
+  "src/errors.c"
+ ],
+ "loc": 739,
+ "purpose": "ha_alert/ha_warning/ha_notice/ha_diag_warning, message context prefixing, startup-logs ring.",
+ "depends_on": [
+  "foundation-util",
+  "logging"
+ ],
+ "observable_surface": {
+  "summary": "stderr format `[ALERT]    (pid) : msg`, `config : ` prefix, `show startup-logs`, `-dD`, `-dW`/zero-warning, `-q`/`-V`.",
+  "cli_commands": [
+   "show startup-logs"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/startup"
+ ],
+ "rust_port_notes": "See architecture.md section \"Messages\". Model config errors as a diagnostics collector that carries severity bits (WARN, ALERT, FATAL, ABORT); render in one place.",
+ "size": "S",
+ "priority": 0
+},
+{
+ "id": "event-loop",
+ "title": "Pollers, scheduler, signals",
+ "c_files": [
+  "include/haproxy/fd-t.h",
+  "include/haproxy/fd.h",
+  "include/haproxy/signal-t.h",
+  "include/haproxy/signal.h",
+  "include/haproxy/task-t.h",
+  "include/haproxy/task.h",
+  "src/ev_epoll.c",
+  "src/ev_evports.c",
+  "src/ev_kqueue.c",
+  "src/ev_poll.c",
+  "src/ev_select.c",
+  "src/fd.c",
+  "src/signal.c",
+  "src/task.c"
+ ],
+ "loc": 7137,
+ "purpose": "fd table and pollers, priority run queues, timer queue, tasklets, signal queue.",
+ "depends_on": [
+  "time-counters",
+  "containers"
+ ],
+ "observable_surface": {
+  "summary": "tune.maxpollevents, tune.runqueue-depth, tune.sched.low-latency, tune.epoll.mask-events, noepoll/nopoll, -de/-dp, busy-polling, `show fd`, `show tasks`, `show activity`, poller lines in -vv.",
+  "config_keywords": [
+   "tune.epoll.mask-events",
+   "tune.fd.edge-triggered",
+   "tune.sched.low-latency"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Do not port the tree/list machinery. Choose a thread-per-core reactor (own epoll via rustix/mio, or a current_thread tokio per worker thread); see architecture.md for ordering guarantees. kqueue/evports/select files matter only for portability: rely on the reactor crate. -vv must list pollers; -de/-dp must be accepted.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "threads-topology",
+ "title": "Threads, groups, CPU binding, cross-thread work",
+ "c_files": [
+  "include/haproxy/cpu_topo-t.h",
+  "include/haproxy/cpu_topo.h",
+  "include/haproxy/cpuset-t.h",
+  "include/haproxy/cpuset.h",
+  "include/haproxy/thread-t.h",
+  "include/haproxy/thread.h",
+  "include/haproxy/tinfo-t.h",
+  "include/haproxy/tinfo.h",
+  "include/haproxy/twork-t.h",
+  "include/haproxy/twork.h",
+  "src/cpu_topo.c",
+  "src/cpuset.c",
+  "src/thread.c",
+  "src/twork.c"
+ ],
+ "loc": 7174,
+ "purpose": "Thread and thread-group creation, CPU topology detection, cpu-map/cpu-policy, thread isolation, deferred cross-thread calls.",
+ "depends_on": [
+  "event-loop",
+  "config-parser"
+ ],
+ "observable_surface": {
+  "summary": "nbthread, thread-groups, thread-group, thread-hard-limit, cpu-map, cpu-policy, cpu-set, numa-cpu-mapping, bind `thread`, shards, -dc, HAPROXY thread count in `show info`.",
+  "config_keywords": [
+   "cpu-affinity",
+   "cpu-policy",
+   "cpu-set",
+   "max-threads-per-group",
+   "nbthread",
+   "thread-group",
+   "thread-groups",
+   "thread-hard-limit",
+   "tune.sched.remote-work-budget"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Isolation, rwlock variants, lock debugging: do not port (use Arc-swap/locks/messages). Keep nbthread auto-detection rules, group limits (32 groups, 64 threads per group) and their messages. twork is just \"send closure to thread N\".",
+ "size": "L",
+ "priority": 1
+},
+{
+ "id": "process-lifecycle",
+ "title": "Main, command line, limits, privileges",
+ "c_files": [
+  "include/haproxy/global-t.h",
+  "include/haproxy/global.h",
+  "include/haproxy/init-t.h",
+  "include/haproxy/init.h",
+  "include/haproxy/initcall.h",
+  "include/haproxy/limits.h",
+  "include/haproxy/linuxcap.h",
+  "include/haproxy/namespace-t.h",
+  "include/haproxy/namespace.h",
+  "include/haproxy/version.h",
+  "src/haproxy.c",
+  "src/init.c",
+  "src/limits.c",
+  "src/linuxcap.c",
+  "src/namespace.c",
+  "src/version.c"
+ ],
+ "loc": 6606,
+ "purpose": "main(), option parsing, startup sequence, daemonisation, chroot/setuid, capabilities, network namespaces, rlimits and maxconn computation, version and build-option output.",
+ "depends_on": [
+  "foundation-util",
+  "errors-diagnostics",
+  "config-parser",
+  "event-loop"
+ ],
+ "observable_surface": {
+  "summary": "Every command-line option, -v/-vv/-vq*/-cc output, exit codes 0/1/2, pidfile, HAPROXY_* environment, -sf/-st/-x, maxconn auto-setting.",
+  "config_keywords": [
+   "setcap"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/startup",
+  "reg-tests/seamless-reload"
+ ],
+ "rust_port_notes": "Do not port initcalls: use explicit registration tables. The feature list in -vv drives test gating (testing.md) so it must be a deliberate decision. rustix/nix cover rlimit, setuid, capabilities (caps crate), setns. fork before threads: keep daemon/worker fork before any runtime starts.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "master-worker",
+ "title": "Master process, reload, sd_notify",
+ "c_files": [
+  "include/haproxy/mworker-t.h",
+  "include/haproxy/mworker.h",
+  "include/haproxy/proto_sockpair.h",
+  "include/haproxy/systemd.h",
+  "src/mworker.c",
+  "src/proto_sockpair.c",
+  "src/systemd.c"
+ ],
+ "loc": 2319,
+ "purpose": "-W/-Ws master mode: fork worker, supervise, reload by re-exec, pass listener fds, master CLI plumbing.",
+ "depends_on": [
+  "process-lifecycle",
+  "cli",
+  "sockets-protocols"
+ ],
+ "observable_surface": {
+  "summary": "-W -Ws -S, SIGUSR2/HUP/USR1/TERM/INT, HAPROXY_PROCESSES/HAPROXY_MWORKER*, `show proc`, `reload`, `hard-reload`, `@<pid>` routing, sd_notify strings, sockpair@ addresses.",
+  "config_keywords": [
+   "mworker-max-reloads"
+  ],
+  "cli_commands": [
+   "@!<pid>",
+   "@<relative pid>",
+   "@master",
+   "_loadstatus",
+   "hard-reload",
+   "reload",
+   "show proc"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/mcli",
+  "reg-tests/seamless-reload"
+ ],
+ "rust_port_notes": "Re-exec with -sf/-x sockpair@fd is externally visible (ps, upgrades). State handover through HAPROXY_PROCESSES must stay compatible if a C master is to be upgraded to the Rust one in place; decide explicitly.",
+ "size": "L",
+ "priority": 2
+},
+{
+ "id": "debug-diagnosis",
+ "title": "Crash handling, watchdog, profiling, symbols",
+ "c_files": [
+  "include/haproxy/activity-t.h",
+  "include/haproxy/activity.h",
+  "include/haproxy/bug.h",
+  "include/haproxy/debug.h",
+  "include/haproxy/sym-t.h",
+  "include/haproxy/sym.h",
+  "include/import/xz.h",
+  "include/import/xz_config.h",
+  "include/import/xz_lzma2.h",
+  "include/import/xz_private.h",
+  "include/import/xz_stream.h",
+  "src/activity.c",
+  "src/calltrace.c",
+  "src/debug.c",
+  "src/sym.c",
+  "src/wdt.c",
+  "src/xz_crc32.c",
+  "src/xz_crc64.c",
+  "src/xz_dec_lzma2.c",
+  "src/xz_dec_stream.c"
+ ],
+ "loc": 12624,
+ "purpose": "BUG_ON, thread dumps, watchdog, post-mortem, task/memory profiling, ELF symbol resolution (xz is only used by sym.c to read .gnu_debugdata).",
+ "depends_on": [
+  "event-loop",
+  "cli"
+ ],
+ "observable_surface": {
+  "summary": "`show threads`, `show dev`, `show libs`, `show activity`, `show profiling`, `debug dev *` (expert), `debug counters`, taint flags, warn-blocked-traffic-after, profiling.*",
+  "config_keywords": [
+   "debug.counters",
+   "profiling.memory",
+   "profiling.tasks",
+   "warn-blocked-traffic-after"
+  ],
+  "cli_commands": [
+   "debug counters",
+   "debug dev abort",
+   "debug dev bug",
+   "debug dev check",
+   "debug dev close",
+   "debug dev deadlock",
+   "debug dev delay",
+   "debug dev delay-inj",
+   "debug dev exec",
+   "debug dev exit",
+   "debug dev fd",
+   "debug dev hash",
+   "debug dev hex",
+   "debug dev log",
+   "debug dev loop",
+   "debug dev memstats",
+   "debug dev panic",
+   "debug dev sched",
+   "debug dev stream",
+   "debug dev sym",
+   "debug dev task",
+   "debug dev tkill",
+   "debug dev trace",
+   "debug dev warn",
+   "debug dev write",
+   "set profiling",
+   "show activity",
+   "show dev",
+   "show libs",
+   "show profiling",
+   "show tasks",
+   "show threads"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Do not port sym.c, calltrace.c or xz_*: use the backtrace crate. Keep CLI commands and stable header lines; inner content is developer-only and may deviate. Watchdog: keep warning then panic behaviour. Tainted value is exposed in `show info`.",
+ "size": "L",
+ "priority": 4
+},
+{
+ "id": "trace",
+ "title": "Runtime traces",
+ "c_files": [
+  "include/haproxy/trace-t.h",
+  "include/haproxy/trace.h",
+  "src/trace.c"
+ ],
+ "loc": 1858,
+ "purpose": "Trace sources with levels, events, verbosity, sinks and lock-on.",
+ "depends_on": [
+  "sinks-rings"
+ ],
+ "observable_surface": {
+  "summary": "`trace` / `show trace` CLI, `traces` section, -dt option, per-source event names (keywords.json trace_sources).",
+  "config_keywords": [
+   "trace"
+  ],
+  "cli_commands": [
+   "show trace",
+   "trace"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Provide the control surface over the tracing crate. Trace text is not a compatibility target; source and event names are, since configs name them.",
+ "size": "M",
+ "priority": 3
+},
+{
+ "id": "event-hdl",
+ "title": "Internal event publication",
+ "c_files": [
+  "include/haproxy/event_hdl-t.h",
+  "include/haproxy/event_hdl.h",
+  "src/event_hdl.c"
+ ],
+ "loc": 1866,
+ "purpose": "Publish/subscribe for server and pattern-ref events, consumed by Lua and internals.",
+ "depends_on": [
+  "event-loop"
+ ],
+ "observable_surface": {
+  "summary": "tune.events.max-events-at-once; Lua core.event_sub.",
+  "config_keywords": [
+   "tune.events.max-events-at-once"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Replace with channels/callback lists. Only semantics visible to Lua matter.",
+ "size": "S",
+ "priority": 4
+},
+{
+ "id": "config-parser",
+ "title": "Configuration files, sections, conditionals, global section",
+ "c_files": [
+  "include/haproxy/cfgcond-t.h",
+  "include/haproxy/cfgcond.h",
+  "include/haproxy/cfgparse.h",
+  "src/cfgcond.c",
+  "src/cfgparse-global.c",
+  "src/cfgparse.c"
+ ],
+ "loc": 6343,
+ "purpose": "File loading, line loop, env variables, .if/.elif/.else, section dispatch, post-parsing validation (check_config_validity), global keywords.",
+ "depends_on": [
+  "foundation-util",
+  "errors-diagnostics"
+ ],
+ "observable_surface": {
+  "summary": "All sections; error text and positions; -c, -f file/dir, -C, -dC dump; default-path; experimental/deprecated gating; `Hint`/\"did you mean\" suggestions.",
+  "config_sections": [
+   "backend",
+   "defaults",
+   "frontend",
+   "global",
+   "listen",
+   "mailers",
+   "namespace_list",
+   "traces",
+   "userlist"
+  ],
+  "config_keywords": [
+   "anonkey",
+   "busy-polling",
+   "chroot",
+   "cluster-secret",
+   "cpu-map",
+   "daemon",
+   "default-path",
+   "description",
+   "expose-deprecated-directives",
+   "expose-experimental-directives",
+   "external-check",
+   "fd-hard-limit",
+   "force-cfg-parser-pause",
+   "gid",
+   "group",
+   "h2-workaround-bogus-websocket-clients",
+   "harden.reject-privileged-ports.quic",
+   "harden.reject-privileged-ports.tcp",
+   "insecure-fork-wanted",
+   "insecure-setuid-wanted",
+   "limited-quic",
+   "localpeer",
+   "log",
+   "log-send-hostname",
+   "log-tag",
+   "master-worker",
+   "max-spread-checks",
+   "maxcompcpuusage",
+   "maxcomprate",
+   "maxconn",
+   "maxconnrate",
+   "maxpipes",
+   "maxsessrate",
+   "maxsslrate",
+   "maxzlibmem",
+   "nbproc",
+   "node",
+   "noepoll",
+   "noevports",
+   "nogetaddrinfo",
+   "nokqueue",
+   "noktls",
+   "nopoll",
+   "noreuseport",
+   "nosplice",
+   "numa-cpu-mapping",
+   "pidfile",
+   "prealloc-fd",
+   "presetenv",
+   "quick-exit",
+   "quiet",
+   "resetenv",
+   "server-state-base",
+   "server-state-file",
+   "set-dumpable",
+   "setenv",
+   "shm-stats-file",
+   "shm-stats-file-max-objects",
+   "spread-checks",
+   "ssl-server-verify",
+   "stats-file",
+   "stress-level",
+   "strict-limits",
+   "tune.bufsize",
+   "tune.chksize",
+   "tune.comp.maxlevel",
+   "tune.debug-file-directory",
+   "tune.defaults.purge",
+   "tune.disable-elf-symbols",
+   "tune.disable-fast-forward",
+   "tune.disable-zero-copy-forwarding",
+   "tune.fd.tables",
+   "tune.glitches.kill.cpu-usage",
+   "tune.h2.fe.enabled",
+   "tune.http.cookielen",
+   "tune.http.logurilen",
+   "tune.http.maxhdr",
+   "tune.idletimer",
+   "tune.max-rules-at-once",
+   "tune.maxaccept",
+   "tune.maxpollevents",
+   "tune.maxrewrite",
+   "tune.notsent-lowat.client",
+   "tune.notsent-lowat.server",
+   "tune.pattern.cache-size",
+   "tune.pipesize",
+   "tune.rcvbuf.client",
+   "tune.rcvbuf.server",
+   "tune.recv_enough",
+   "tune.renice.runtime",
+   "tune.renice.startup",
+   "tune.runqueue-depth",
+   "tune.sndbuf.client",
+   "tune.sndbuf.server",
+   "tune.streams-elasticity",
+   "tune.takeover-other-tg-connections",
+   "uid",
+   "ulimit-n",
+   "unix-bind",
+   "unsetenv",
+   "user",
+   "worker-id",
+   "zero-warning"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/startup"
+ ],
+ "rust_port_notes": "See architecture.md \"Configuration pipeline\". Parse to typed config structs plus source location, then a separate resolve/validate phase in the same order as check_config_validity because message order is visible. Keyword tables are in keywords.json. Two passes in master mode (discovery).",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "proxy-config",
+ "title": "Proxies: defaults, frontend, backend, listen",
+ "c_files": [
+  "include/haproxy/guid-t.h",
+  "include/haproxy/guid.h",
+  "include/haproxy/proxy-t.h",
+  "include/haproxy/proxy.h",
+  "src/cfgparse-listen.c",
+  "src/guid.c",
+  "src/proxy.c"
+ ],
+ "loc": 10401,
+ "purpose": "Proxy object, defaults inheritance, option tables, per-proxy keywords, start/stop/pause, soft stop, GUIDs, dynamic backends.",
+ "depends_on": [
+  "config-parser",
+  "samples",
+  "acl-patterns"
+ ],
+ "observable_surface": {
+  "summary": "All CFG_LISTEN keywords, `option *`, proxy ids, `add/del backend`, `disable/enable/shutdown frontend`, `set maxconn frontend`, `show servers conn`, `show backend`, stop log lines (`Proxy X stopped (cumulated conns: ...)`).",
+  "config_keywords": [
+   "acl",
+   "appsession",
+   "backlog",
+   "balance",
+   "be-unpublished",
+   "bind",
+   "bind-process",
+   "block",
+   "capture",
+   "cliexp",
+   "clitcpka-cnt",
+   "clitcpka-idle",
+   "clitcpka-intvl",
+   "clitimeout",
+   "close-spread-time",
+   "contimeout",
+   "cookie",
+   "declare",
+   "default-server",
+   "default_backend",
+   "description",
+   "disabled",
+   "dispatch",
+   "dynamic-cookie-key",
+   "email-alert",
+   "enabled",
+   "error-log-format",
+   "force-be-switch",
+   "force-persist",
+   "fullconn",
+   "grace",
+   "guid",
+   "hard-stop-after",
+   "hash-balance-factor",
+   "hash-preserve-affinity",
+   "hash-type",
+   "http-after-response",
+   "http-request",
+   "http-response",
+   "http-reuse",
+   "http-send-name-header",
+   "id",
+   "ignore-persist",
+   "load-server-state-from-file",
+   "log",
+   "log-format",
+   "log-format-sd",
+   "log-tag",
+   "max-keep-alive-queue",
+   "max-session-srv-conns",
+   "maxconn",
+   "mode",
+   "monitor",
+   "monitor-net",
+   "monitor-uri",
+   "option",
+   "persist",
+   "rate-limit",
+   "redirect",
+   "redisp",
+   "redispatch",
+   "reqadd",
+   "reqallow",
+   "reqdel",
+   "reqdeny",
+   "reqiallow",
+   "reqidel",
+   "reqideny",
+   "reqipass",
+   "reqirep",
+   "reqitarpit",
+   "reqpass",
+   "reqrep",
+   "reqtarpit",
+   "retries",
+   "retry-on",
+   "rspadd",
+   "rspdel",
+   "rspdeny",
+   "rspidel",
+   "rspideny",
+   "rspirep",
+   "rsprep",
+   "server",
+   "server-state-file-name",
+   "server-template",
+   "source",
+   "srvexp",
+   "srvtcpka-cnt",
+   "srvtcpka-idle",
+   "srvtcpka-intvl",
+   "srvtimeout",
+   "stats",
+   "stick",
+   "stick-table",
+   "timeout",
+   "transparent",
+   "unique-id-format",
+   "unique-id-header",
+   "use-server",
+   "use_backend",
+   "usesrc"
+  ],
+  "proxy_options": [
+   "abortonclose",
+   "accept-unsafe-violations-in-http-request",
+   "accept-unsafe-violations-in-http-response",
+   "allbackups",
+   "assume-rfc6587-ntf",
+   "checkcache",
+   "clitcpka",
+   "contstats",
+   "disable-h2-upgrade",
+   "dont-parse-log",
+   "dontlog-normal",
+   "dontlognull",
+   "h1-case-adjust-bogus-client",
+   "h1-case-adjust-bogus-server",
+   "http-buffer-request",
+   "http-drop-request-trailers",
+   "http-drop-response-trailers",
+   "http-ignore-probes",
+   "http-no-delay",
+   "http-pretend-keepalive",
+   "http-use-proxy-header",
+   "idle-close-on-response",
+   "independent-streams",
+   "log-health-checks",
+   "log-separate-errors",
+   "logasap",
+   "nolinger",
+   "persist",
+   "prefer-last-server",
+   "socket-stats",
+   "splice-auto",
+   "splice-request",
+   "splice-response",
+   "srvtcpka",
+   "tcp-smart-accept",
+   "tcp-smart-connect",
+   "transparent"
+  ],
+  "cli_commands": [
+   "add backend",
+   "del backend",
+   "disable dynamic-cookie backend",
+   "disable frontend",
+   "enable dynamic-cookie backend",
+   "enable frontend",
+   "publish backend",
+   "purge backend",
+   "set dynamic-cookie-key backend",
+   "set maxconn frontend",
+   "show backend",
+   "show default-server",
+   "show defaults",
+   "show errors",
+   "show servers conn",
+   "show servers state",
+   "shutdown frontend",
+   "unpublish backend"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/proxy",
+  "reg-tests/startup"
+ ],
+ "rust_port_notes": "Defaults inheritance rules (named defaults, `from`, which keywords are not inherited, http rules only allowed in named defaults) are tested by startup/default_rules.vtc. Numeric proxy ids start at 2 for historical reasons (cfgparse.c next_pxid).",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "samples",
+ "title": "Sample types, casts, expressions, arguments",
+ "c_files": [
+  "include/haproxy/action-t.h",
+  "include/haproxy/action.h",
+  "include/haproxy/arg-t.h",
+  "include/haproxy/arg.h",
+  "include/haproxy/sample-t.h",
+  "include/haproxy/sample.h",
+  "include/haproxy/sample_data-t.h",
+  "src/action.c",
+  "src/arg.c",
+  "src/sample.c"
+ ],
+ "loc": 8579,
+ "purpose": "Typed samples, implicit casts, fetch+converter expression parser, capability masks per rule position, generic converters, action keyword infrastructure.",
+ "depends_on": [
+  "foundation-util",
+  "config-parser"
+ ],
+ "observable_surface": {
+  "summary": "~100 generic converters, sample expression syntax and error texts, use-position errors (\"fetch method X extracts information from Y, none of which is available here\").",
+  "sample_fetches": [
+   "act_conn",
+   "always_false",
+   "always_true",
+   "bc.timer.connect",
+   "bc_be_queue",
+   "bc_srv_queue",
+   "bin",
+   "bool",
+   "bytes_in",
+   "bytes_out",
+   "cpu_calls",
+   "cpu_ns_avg",
+   "cpu_ns_tot",
+   "cpu_usage_grp",
+   "cpu_usage_proc",
+   "cpu_usage_thr",
+   "date",
+   "date_us",
+   "env",
+   "fc.timer.handshake",
+   "fc.timer.total",
+   "h2_enabled",
+   "hostname",
+   "int",
+   "ipv4",
+   "ipv6",
+   "lat_ns_avg",
+   "lat_ns_tot",
+   "master_id",
+   "meth",
+   "nbproc",
+   "pid",
+   "proc",
+   "quic_enabled",
+   "rand",
+   "req.bytes_in",
+   "req.bytes_out",
+   "req.timer.hdr",
+   "req.timer.idle",
+   "req.timer.queue",
+   "req.timer.tq",
+   "res.bytes_in",
+   "res.bytes_out",
+   "res.timer.data",
+   "res.timer.hdr",
+   "stopping",
+   "str",
+   "tgroup",
+   "thread",
+   "txn.timer.total",
+   "txn.timer.user",
+   "uptime",
+   "uuid",
+   "worker_id"
+  ],
+  "converters": [
+   "add",
+   "add_item",
+   "and",
+   "b64dec",
+   "base2",
+   "base64",
+   "be2dec",
+   "be2hex",
+   "be_sort",
+   "bool",
+   "bytes",
+   "concat",
+   "cpl",
+   "crc32",
+   "crc32c",
+   "cut_crlf",
+   "debug",
+   "div",
+   "djb2",
+   "even",
+   "field",
+   "fix_is_valid",
+   "fix_tag_value",
+   "has_ctl",
+   "hex",
+   "hex2i",
+   "host_only",
+   "htonl",
+   "iif",
+   "ipmask",
+   "json",
+   "json_query",
+   "jwt_header_query",
+   "jwt_payload_query",
+   "jwt_verify",
+   "jwt_verify_cert",
+   "jwt_verify_secret",
+   "le2dec",
+   "length",
+   "lower",
+   "ltime",
+   "ltrim",
+   "mod",
+   "mqtt_field_value",
+   "mqtt_is_valid",
+   "ms_ltime",
+   "ms_utime",
+   "mul",
+   "neg",
+   "not",
+   "odd",
+   "or",
+   "param",
+   "port_only",
+   "protobuf",
+   "regsub",
+   "reverse",
+   "reverse_dom",
+   "rtrim",
+   "sdbm",
+   "sha1",
+   "strcmp",
+   "sub",
+   "tr",
+   "ub64dec",
+   "ub64enc",
+   "ungrpc",
+   "upper",
+   "us_ltime",
+   "us_utime",
+   "utime",
+   "when",
+   "word",
+   "wt6",
+   "xor",
+   "xxh3",
+   "xxh32",
+   "xxh64"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/converter",
+  "reg-tests/sample_fetches"
+ ],
+ "rust_port_notes": "Core abstraction. Model as enum Sample {Bool,Int,Ipv4,Ipv6,Str,Bin,Method} with const/volatile/may-change flags. The cast matrix (sample_casts) and may-change/final semantics (tcp-inspect wait) must be exact. Fetch validity masks are extracted in keywords.json `use`; -dKsmp prints the matrix.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "acl-patterns",
+ "title": "ACLs, patterns, maps, regex",
+ "c_files": [
+  "include/haproxy/acl-t.h",
+  "include/haproxy/acl.h",
+  "include/haproxy/map-t.h",
+  "include/haproxy/map.h",
+  "include/haproxy/pattern-t.h",
+  "include/haproxy/pattern.h",
+  "include/haproxy/regex-t.h",
+  "include/haproxy/regex.h",
+  "src/acl.c",
+  "src/map.c",
+  "src/pattern.c",
+  "src/regex.c"
+ ],
+ "loc": 7462,
+ "purpose": "ACL parsing, match methods, pattern references shared by file, runtime updates with generations, map_* converters.",
+ "depends_on": [
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "acl flags -i -f -m -M -n -u, opt@/virt@/file@ prefixes, map converters, `show/add/del/set/clear/commit/prepare acl|map`, set-map/add-acl actions, built-in ACLs (TRUE, HTTP_1.1, METH_GET...).",
+  "sample_fetches": [
+   "acl"
+  ],
+  "converters": [
+   "map",
+   "map_beg",
+   "map_beg_int",
+   "map_beg_ip",
+   "map_beg_key",
+   "map_dir",
+   "map_dir_int",
+   "map_dir_ip",
+   "map_dir_key",
+   "map_dom",
+   "map_dom_int",
+   "map_dom_ip",
+   "map_dom_key",
+   "map_end",
+   "map_end_int",
+   "map_end_ip",
+   "map_end_key",
+   "map_int",
+   "map_int_int",
+   "map_int_ip",
+   "map_int_key",
+   "map_ip",
+   "map_ip_int",
+   "map_ip_ip",
+   "map_ip_key",
+   "map_reg",
+   "map_reg_int",
+   "map_reg_ip",
+   "map_reg_key",
+   "map_regm",
+   "map_str",
+   "map_str_int",
+   "map_str_ip",
+   "map_str_key",
+   "map_sub",
+   "map_sub_int",
+   "map_sub_ip",
+   "map_sub_key"
+  ],
+  "cli_commands": [
+   "add acl",
+   "add map",
+   "clear acl",
+   "clear map",
+   "commit acl",
+   "commit map",
+   "del acl",
+   "del map",
+   "get acl",
+   "get map",
+   "prepare acl",
+   "prepare map",
+   "set map",
+   "show acl",
+   "show map"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-rules"
+ ],
+ "rust_port_notes": "Regex: PCRE2 syntax (lookaround, backrefs, possessive) is used in real configs and the regex crate does not support it. Prefer fancy-regex or a pure-Rust PCRE-compatible engine and list unsupported constructs as deviations. Match order: exact strings/IPs use trees, others are lists in insertion order; first match wins.",
+ "size": "L",
+ "priority": 1
+},
+{
+ "id": "variables",
+ "title": "Variables",
+ "c_files": [
+  "include/haproxy/vars-t.h",
+  "include/haproxy/vars.h",
+  "src/vars.c"
+ ],
+ "loc": 2307,
+ "purpose": "proc/sess/txn/req/res/check scoped variables, set-var with conditions and formats.",
+ "depends_on": [
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "set-var, set-var-fmt, unset-var, set-vars-from-map, var() fetch, set-var converter, `get/set var` CLI, tune.vars.*-max-size.",
+  "config_keywords": [
+   "set-var",
+   "set-var-fmt",
+   "tune.vars.check-max-size",
+   "tune.vars.from-map.max",
+   "tune.vars.global-max-size",
+   "tune.vars.proc-max-size",
+   "tune.vars.reqres-max-size",
+   "tune.vars.sess-max-size",
+   "tune.vars.txn-max-size"
+  ],
+  "actions": [
+   "set-var",
+   "set-var-fmt",
+   "set-vars-from-map",
+   "unset-var"
+  ],
+  "sample_fetches": [
+   "dump_all_vars",
+   "var"
+  ],
+  "converters": [
+   "set-var",
+   "unset-var"
+  ],
+  "cli_commands": [
+   "get var",
+   "set var"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/sample_fetches",
+  "reg-tests/http-rules"
+ ],
+ "rust_port_notes": "Name hashing and trees: do not port, use HashMap. Keep size accounting limits and conditions (ifexists, ifset, ifgt...).",
+ "size": "M",
+ "priority": 1
+},
+{
+ "id": "logging",
+ "title": "Logs, log-format, log-forward",
+ "c_files": [
+  "include/haproxy/log-t.h",
+  "include/haproxy/log.h",
+  "src/log.c"
+ ],
+ "loc": 8250,
+ "purpose": "Log-format compiler and renderer, syslog headers, targets and sampling, log-forward, log-profile, loggers section, log backends.",
+ "depends_on": [
+  "samples",
+  "sinks-rings"
+ ],
+ "observable_surface": {
+  "summary": "log, log-format*, error-log-format, log-tag, option httplog/tcplog/httpslog/logasap/dontlog*, all %aliases, +Q +E +X +json +cbor encodings, termination codes, log-steps, unique-id.",
+  "config_sections": [
+   "log-forward",
+   "log-profile",
+   "loggers"
+  ],
+  "config_keywords": [
+   "log-steps"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/log"
+ ],
+ "rust_port_notes": "Byte-exact output. 65 aliases extracted (logformat_aliases). Port escaping, truncation at `len`, `-` for missing values and + prefix for logasap exactly. UDP/unix/fd/stdout/ring targets, one datagram per line.",
+ "size": "XL",
+ "priority": 1
+},
+{
+ "id": "sinks-rings",
+ "title": "Rings and event sinks",
+ "c_files": [
+  "include/haproxy/mpring.h",
+  "include/haproxy/ring-t.h",
+  "include/haproxy/ring.h",
+  "include/haproxy/sink-t.h",
+  "include/haproxy/sink.h",
+  "src/mpring.c",
+  "src/ring.c",
+  "src/sink.c"
+ ],
+ "loc": 3121,
+ "purpose": "In-memory rings, ring sections with TCP/UDP forwarders, buf0/stdout/stderr sinks, mmap-backed rings.",
+ "depends_on": [
+  "event-loop",
+  "config-parser"
+ ],
+ "observable_surface": {
+  "summary": "`ring` section, `show events`, backing-file format (read by dev/haring), log to ring@.",
+  "config_sections": [
+   "ring"
+  ],
+  "config_keywords": [
+   "tune.ring.queues"
+  ],
+  "cli_commands": [
+   "show events"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/log"
+ ],
+ "rust_port_notes": "Lock-free ring layout: do not port, except the backing-file format if external haring compatibility is wanted. Drop accounting message must be kept.",
+ "size": "M",
+ "priority": 2
+},
+{
+ "id": "sockets-protocols",
+ "title": "Address families and socket protocols",
+ "c_files": [
+  "include/haproxy/proto_tcp.h",
+  "include/haproxy/proto_udp.h",
+  "include/haproxy/proto_uxst.h",
+  "include/haproxy/protocol-t.h",
+  "include/haproxy/protocol.h",
+  "include/haproxy/receiver-t.h",
+  "include/haproxy/sock-t.h",
+  "include/haproxy/sock.h",
+  "include/haproxy/sock_inet.h",
+  "include/haproxy/sock_unix.h",
+  "src/cfgparse-tcp.c",
+  "src/cfgparse-unix.c",
+  "src/proto_tcp.c",
+  "src/proto_udp.c",
+  "src/proto_uxdg.c",
+  "src/proto_uxst.c",
+  "src/protocol.c",
+  "src/sock.c",
+  "src/sock_inet.c",
+  "src/sock_unix.c"
+ ],
+ "loc": 6221,
+ "purpose": "Binding, connecting, accepting for TCP, UDP, unix, abns; socket options; fd inheritance and transfer (_getsocks).",
+ "depends_on": [
+  "event-loop",
+  "config-parser"
+ ],
+ "observable_surface": {
+  "summary": "bind/server address syntax, fd@, abns(z)@, cc, defer-accept, interface, mss, namespace, tcp-ut, tcp-md5sig, tfo, transparent, v4v6, v6only, source/usesrc, unix-bind.",
+  "bind_keywords": [
+   "cc",
+   "defer-accept",
+   "gid",
+   "group",
+   "interface",
+   "mode",
+   "mss",
+   "namespace",
+   "tcp-md5sig",
+   "tcp-ss",
+   "tcp-ut",
+   "tfo",
+   "transparent",
+   "uid",
+   "user",
+   "v4v6",
+   "v6only"
+  ],
+  "server_keywords": [
+   "cc",
+   "tcp-md5sig",
+   "tcp-ut"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/connection",
+  "reg-tests/seamless-reload"
+ ],
+ "rust_port_notes": "socket2 + rustix. Unsafe FromRawFd is needed for fd@ (VTest uses it on every bind). Unix sockets are bound to a temporary name then renamed; stale .bak handling is visible in the filesystem.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "listeners",
+ "title": "Listeners and accept",
+ "c_files": [
+  "include/haproxy/frontend.h",
+  "include/haproxy/listener-t.h",
+  "include/haproxy/listener.h",
+  "src/frontend.c",
+  "src/listener.c"
+ ],
+ "loc": 4140,
+ "purpose": "bind lines, accept queue and thread distribution, listener states, maxconn/rate limits, stick counters at accept.",
+ "depends_on": [
+  "sockets-protocols",
+  "proxy-config",
+  "threads-topology"
+ ],
+ "observable_surface": {
+  "summary": "generic bind keywords, maxconn/maxconnrate/maxsessrate, backlog, shards, `show cli listeners` output, fe_conn/so_* fetches.",
+  "config_keywords": [
+   "tune.listener.default-shards",
+   "tune.listener.multi-queue"
+  ],
+  "bind_keywords": [
+   "accept-netscaler-cip",
+   "accept-proxy",
+   "backlog",
+   "guid-prefix",
+   "http-hardening",
+   "id",
+   "idle-ping",
+   "label",
+   "maxconn",
+   "name",
+   "nbconn",
+   "nice",
+   "process",
+   "proto",
+   "shards",
+   "thread"
+  ],
+  "sample_fetches": [
+   "dst_conn",
+   "fe_client_timeout",
+   "fe_conn",
+   "fe_defbe",
+   "fe_id",
+   "fe_name",
+   "fe_req_rate",
+   "fe_sess_rate",
+   "fe_tarpit_timeout",
+   "so_id",
+   "so_name"
+  ],
+  "converters": [
+   "fe_exists"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/connection",
+  "reg-tests/proxy"
+ ],
+ "rust_port_notes": "States ASSIGNED/PAUSED/LISTEN/READY/FULL/LIMITED/PAUSED drive accept backpressure; when global or frontend maxconn is reached accept stops, connections stay in the kernel backlog.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "connection-layer",
+ "title": "Connections, handshakes, PROXY protocol, passthrough mux",
+ "c_files": [
+  "include/haproxy/connection-t.h",
+  "include/haproxy/connection.h",
+  "src/connection.c",
+  "src/mux_pt.c",
+  "src/raw_sock.c",
+  "src/xprt_handshake.c"
+ ],
+ "loc": 6960,
+ "purpose": "Connection object, transport stacking, PROXY v1/v2 in/out, NetScaler CIP, SOCKS4, splice, mux registry and ALPN-based selection, idle connection reuse hash.",
+ "depends_on": [
+  "sockets-protocols",
+  "event-loop"
+ ],
+ "observable_surface": {
+  "summary": "accept-proxy, expect-proxy, send-proxy*, set-proxy-v2-tlv-fmt, socks4, fc_*/bc_* fetches incl. fc_err codes and texts, mux list in -vv.",
+  "config_keywords": [
+   "pp2-never-send-local",
+   "tune.pt.zero-copy-forwarding"
+  ],
+  "sample_fetches": [
+   "bc_err",
+   "bc_err_name",
+   "bc_err_str",
+   "bc_glitches",
+   "bc_http_major",
+   "bc_nb_streams",
+   "bc_settings_streams_limit",
+   "fc_err",
+   "fc_err_name",
+   "fc_err_str",
+   "fc_glitches",
+   "fc_http_major",
+   "fc_nb_streams",
+   "fc_pp_authority",
+   "fc_pp_tlv",
+   "fc_pp_unique_id",
+   "fc_rcvd_proxy",
+   "fc_settings_streams_limit"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/connection"
+ ],
+ "rust_port_notes": "Express transports as an async read/write trait with splice support; muxes as a trait or enum. fc_err numeric codes and strings (conn_err_code_str) are visible in logs. CRC32c and SSL TLVs in PPv2.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "stream-engine",
+ "title": "Sessions, streams, stream connectors, channels, applets",
+ "c_files": [
+  "include/haproxy/applet-t.h",
+  "include/haproxy/applet.h",
+  "include/haproxy/channel-t.h",
+  "include/haproxy/channel.h",
+  "include/haproxy/sc_strm.h",
+  "include/haproxy/session-t.h",
+  "include/haproxy/session.h",
+  "include/haproxy/stconn-t.h",
+  "include/haproxy/stconn.h",
+  "include/haproxy/stream-t.h",
+  "include/haproxy/stream.h",
+  "src/applet.c",
+  "src/channel.c",
+  "src/session.c",
+  "src/stconn.c",
+  "src/stream.c"
+ ],
+ "loc": 15113,
+ "purpose": "The L7-agnostic engine: analysers, switching/sticking rules, connection establishment, retries, timeouts, forwarding, counters, applet runtime.",
+ "depends_on": [
+  "connection-layer",
+  "samples",
+  "logging",
+  "servers",
+  "load-balancing"
+ ],
+ "observable_surface": {
+  "summary": "termination state codes, timers (Tq Tw Tc Tr Tt Ta), timeouts, retries/retry-on/redispatch, use_backend/use-server, `show sess`, `shutdown session`, set-timeout/set-log-level etc.",
+  "config_keywords": [
+   "tune.applet.zero-copy-forwarding"
+  ],
+  "actions": [
+   "set-log-level",
+   "set-nice",
+   "set-retries",
+   "switch-mode",
+   "use-service"
+  ],
+  "sample_fetches": [
+   "bs.aborted",
+   "bs.debug_str",
+   "bs.id",
+   "bs.rst_code",
+   "cur_client_timeout",
+   "cur_connect_timeout",
+   "cur_max_retries",
+   "cur_queue_timeout",
+   "cur_server_timeout",
+   "cur_tarpit_timeout",
+   "cur_tunnel_timeout",
+   "fs.aborted",
+   "fs.debug_str",
+   "fs.id",
+   "fs.rst_code",
+   "last_entity",
+   "last_rule_file",
+   "last_rule_line",
+   "term_events",
+   "txn.conn_retries",
+   "txn.id32",
+   "txn.redispatched",
+   "txn.sess_term_state",
+   "waiting_entity"
+  ],
+  "cli_commands": [
+   "show sess",
+   "shutdown session",
+   "shutdown sessions server"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/stream",
+  "reg-tests/connection",
+  "reg-tests/http-messaging"
+ ],
+ "rust_port_notes": "The hardest behavioural core. See architecture.md. Express process_stream as an async task per stream with explicit ordered phases, but keep the analyser order, the SC state machine names (used by show sess), half-close rules (abortonclose, nolinger) and who-closed attribution.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "filters",
+ "title": "Filter framework and trace filter",
+ "c_files": [
+  "include/haproxy/filters-t.h",
+  "include/haproxy/filters.h",
+  "src/filters.c",
+  "src/flt_trace.c"
+ ],
+ "loc": 5852,
+ "purpose": "Per-stream filter chain hooks on headers, payload and TCP data; ordering and defaults rules.",
+ "depends_on": [
+  "stream-engine"
+ ],
+ "observable_surface": {
+  "summary": "`filter` keyword, filter-sequence, legacy vs explicit modes, `trace` filter, filter list in -vv.",
+  "config_keywords": [
+   "filter",
+   "filter-api",
+   "filter-config",
+   "filter-disable",
+   "filter-enable",
+   "filter-sequence"
+  ],
+  "filters": [
+   "trace"
+  ],
+  "cli_commands": [
+   "show filter classes",
+   "show filter instance",
+   "show filter instances"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/filters"
+ ],
+ "rust_port_notes": "Trait with default methods. Filter order is per direction and can be overridden; the trace filter with random-forwarding is used by tests to stress chunked delivery.",
+ "size": "L",
+ "priority": 2
+},
+{
+ "id": "tcp-rules",
+ "title": "tcp-request / tcp-response rules and TCP actions",
+ "c_files": [
+  "include/haproxy/tcp_rules.h",
+  "src/tcp_act.c",
+  "src/tcp_rules.c",
+  "src/tcp_sample.c"
+ ],
+ "loc": 3143,
+ "purpose": "L4/L5/L6-7 rule sets, inspect-delay, TCP actions and TCP_INFO/address fetches.",
+ "depends_on": [
+  "samples",
+  "stream-engine"
+ ],
+ "observable_surface": {
+  "summary": "tcp-request connection|session|content, tcp-response content, set-src/dst, set-mark/tos (fc-/bc-), silent-drop, attach-srv; src, dst, fc_rtt...",
+  "config_keywords": [
+   "tcp-request",
+   "tcp-response"
+  ],
+  "actions": [
+   "attach-srv",
+   "do-log",
+   "set-bc-mark",
+   "set-bc-tos",
+   "set-dst",
+   "set-dst-port",
+   "set-fc-mark",
+   "set-fc-tos",
+   "set-mark",
+   "set-src",
+   "set-src-port",
+   "set-tos",
+   "silent-drop"
+  ],
+  "sample_fetches": [
+   "accept_date",
+   "bc_dst",
+   "bc_dst_port",
+   "bc_reused",
+   "bc_rtt",
+   "bc_rttvar",
+   "bc_src",
+   "bc_src_port",
+   "dst",
+   "dst_is_local",
+   "dst_port",
+   "fc_dst",
+   "fc_dst_is_local",
+   "fc_dst_port",
+   "fc_fackets",
+   "fc_lost",
+   "fc_reordering",
+   "fc_retrans",
+   "fc_rtt",
+   "fc_rttvar",
+   "fc_sacked",
+   "fc_saved_syn",
+   "fc_src",
+   "fc_src_is_local",
+   "fc_src_port",
+   "fc_unacked",
+   "request_date",
+   "src",
+   "src_is_local",
+   "src_port"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/tcp-rules",
+  "reg-tests/sample_fetches"
+ ],
+ "rust_port_notes": "Evaluation is resumable: a rule whose sample may change waits until inspect-delay expires or buffer is full. silent-drop needs TCP_REPAIR or TTL tricks.",
+ "size": "M",
+ "priority": 1
+},
+{
+ "id": "http-core",
+ "title": "HTTP semantics, HTX, HTTP utilities",
+ "c_files": [
+  "include/haproxy/http-hdr-t.h",
+  "include/haproxy/http-hdr.h",
+  "include/haproxy/http-t.h",
+  "include/haproxy/http.h",
+  "include/haproxy/http_htx-t.h",
+  "include/haproxy/http_htx.h",
+  "include/haproxy/htx-t.h",
+  "include/haproxy/htx.h",
+  "src/http.c",
+  "src/http_htx.c",
+  "src/htx.c"
+ ],
+ "loc": 9741,
+ "purpose": "Methods, statuses, header token rules, internal message representation, error messages and http-errors sections, hardening profiles.",
+ "depends_on": [
+  "foundation-util",
+  "buffers-memory"
+ ],
+ "observable_surface": {
+  "summary": "errorfile/errorloc/http-error/errorfiles, default error bodies, http-hardening section, status reason phrases.",
+  "config_sections": [
+   "http-errors",
+   "http-hardening"
+  ],
+  "config_keywords": [
+   "acceptable-http-request-violations",
+   "acceptable-http-response-violations",
+   "errorfile",
+   "errorfiles",
+   "errorloc",
+   "errorloc302",
+   "errorloc303",
+   "http-err-codes",
+   "http-error",
+   "http-fail-codes"
+  ],
+  "sample_fetches": [
+   "internal.htx.data",
+   "internal.htx.free",
+   "internal.htx.free_data",
+   "internal.htx.has_eom",
+   "internal.htx.nbblks",
+   "internal.htx.size",
+   "internal.htx.used",
+   "internal.htx_blk.data",
+   "internal.htx_blk.hdrname",
+   "internal.htx_blk.hdrval",
+   "internal.htx_blk.size",
+   "internal.htx_blk.start_line",
+   "internal.htx_blk.type",
+   "internal.strm.is_htx"
+  ],
+  "cli_commands": [
+   "set http-hardening",
+   "show http-hardening"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-errorfiles",
+  "reg-tests/http-messaging"
+ ],
+ "rust_port_notes": "Do not port the HTX byte layout. Use a block list (start line, headers, EOH, data, trailers, EOT) but keep: order and duplicates of headers, lowercase names from H2, byte accounting against bufsize-maxrewrite (htx->data counts block metadata of 8 bytes) since it decides when 400/500 or 502 occur. Avoid the http crate types internally: they reject or normalise bytes HAProxy accepts.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "http1",
+ "title": "HTTP/1 parser and mux",
+ "c_files": [
+  "include/haproxy/h1.h",
+  "include/haproxy/h1_htx-t.h",
+  "include/haproxy/h1_htx.h",
+  "include/haproxy/mux_h1-t.h",
+  "src/h1.c",
+  "src/h1_htx.c",
+  "src/mux_h1.c"
+ ],
+ "loc": 10346,
+ "purpose": "H1 parsing, message framing, keep-alive, upgrades, header case adjustment, H1 to HTX conversion and back, zero-copy forwarding.",
+ "depends_on": [
+  "http-core",
+  "connection-layer"
+ ],
+ "observable_surface": {
+  "summary": "tune.h1.*, h1-case-adjust, accept-unsafe-violations-in-http-*, option httpclose/http-server-close/keep-alive/http-pretend-keepalive, 400/408/501 decisions, `show errors`, h1 stats module.",
+  "config_keywords": [
+   "h1-accept-payload-with-any-method",
+   "h1-case-adjust",
+   "h1-case-adjust-file",
+   "h1-do-not-close-on-insecure-transfer-encoding",
+   "tune.h1.be.glitches-threshold",
+   "tune.h1.fe.glitches-threshold",
+   "tune.h1.zero-copy-fwd-recv",
+   "tune.h1.zero-copy-fwd-send"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-messaging",
+  "reg-tests/connection"
+ ],
+ "rust_port_notes": "Write a dedicated parser; httparse/hyper cannot reproduce the exact rejections, `show errors` positions, or request-target rules. http_hardening_h1.vtc, h1_host_normalization.vtc and h1_chunk_extensions.vtc are the conformance suites.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "http-analysis",
+ "title": "HTTP analysers, rules, actions, fetches",
+ "c_files": [
+  "include/haproxy/capture-t.h",
+  "include/haproxy/capture.h",
+  "include/haproxy/http_ana-t.h",
+  "include/haproxy/http_ana.h",
+  "include/haproxy/http_ext-t.h",
+  "include/haproxy/http_ext.h",
+  "include/haproxy/http_fetch.h",
+  "include/haproxy/http_rules.h",
+  "include/haproxy/payload.h",
+  "include/haproxy/uri_normalizer-t.h",
+  "include/haproxy/uri_normalizer.h",
+  "src/http_acl.c",
+  "src/http_act.c",
+  "src/http_ana.c",
+  "src/http_conv.c",
+  "src/http_ext.c",
+  "src/http_fetch.c",
+  "src/http_rules.c",
+  "src/payload.c",
+  "src/uri_normalizer.c"
+ ],
+ "loc": 17379,
+ "purpose": "http-request/response/after-response evaluation, redirects, cookies persistence, forwardfor/forwarded, captures, body wait, stats/monitor interception, HTTP fetches and converters.",
+ "depends_on": [
+  "http1",
+  "http-core",
+  "samples",
+  "stream-engine",
+  "acl-patterns"
+ ],
+ "observable_surface": {
+  "summary": "~70 http-request actions, ~44 http-response, 27 after-response, HTTP fetches/ACLs, cookie keyword, monitor-uri, tarpit, normalize-uri, forwarded header options.",
+  "config_keywords": [
+   "on-unreliable-rules"
+  ],
+  "actions": [
+   "add-acl",
+   "add-header",
+   "add-headers-bin",
+   "allow",
+   "auth",
+   "capture",
+   "del-acl",
+   "del-header",
+   "del-headers-bin",
+   "del-map",
+   "deny",
+   "disable-l7-retry",
+   "do-log",
+   "early-hint",
+   "normalize-uri",
+   "pause",
+   "redirect",
+   "reject",
+   "replace-header",
+   "replace-path",
+   "replace-pathq",
+   "replace-uri",
+   "replace-value",
+   "return",
+   "set-header",
+   "set-headers-bin",
+   "set-map",
+   "set-method",
+   "set-path",
+   "set-pathq",
+   "set-query",
+   "set-status",
+   "set-timeout",
+   "set-uri",
+   "strict-mode",
+   "tarpit",
+   "track-sc",
+   "wait-for-body"
+  ],
+  "sample_fetches": [
+   "base",
+   "base32",
+   "base32+src",
+   "baseq",
+   "bs.hdng.fixed",
+   "bs.hdng.found",
+   "capture.req.hdr",
+   "capture.req.method",
+   "capture.req.uri",
+   "capture.req.ver",
+   "capture.res.hdr",
+   "capture.res.ver",
+   "cook",
+   "cook_cnt",
+   "cook_val",
+   "cookie",
+   "distcc_body",
+   "distcc_param",
+   "fs.hdng.fixed",
+   "fs.hdng.found",
+   "hdr",
+   "hdr_cnt",
+   "hdr_ip",
+   "hdr_val",
+   "http_auth",
+   "http_auth_bearer",
+   "http_auth_group",
+   "http_auth_pass",
+   "http_auth_type",
+   "http_auth_user",
+   "http_first_req",
+   "method",
+   "path",
+   "pathq",
+   "payload",
+   "payload_lv",
+   "query",
+   "rdp_cookie",
+   "rdp_cookie_cnt",
+   "rep_ssl_hello_type",
+   "req.body",
+   "req.body_len",
+   "req.body_param",
+   "req.body_size",
+   "req.cook",
+   "req.cook_cnt",
+   "req.cook_names",
+   "req.cook_val",
+   "req.fhdr",
+   "req.fhdr_cnt",
+   "req.hdr",
+   "req.hdr_cnt",
+   "req.hdr_ip",
+   "req.hdr_names",
+   "req.hdr_val",
+   "req.hdrs",
+   "req.hdrs_bin",
+   "req.len",
+   "req.payload",
+   "req.payload_lv",
+   "req.proto_http",
+   "req.rdp_cookie",
+   "req.rdp_cookie_cnt",
+   "req.ssl_alpn",
+   "req.ssl_cipherlist",
+   "req.ssl_ec_ext",
+   "req.ssl_hello_type",
+   "req.ssl_keyshare_groups",
+   "req.ssl_sigalgs",
+   "req.ssl_sni",
+   "req.ssl_st_ext",
+   "req.ssl_supported_groups",
+   "req.ssl_ver",
+   "req.ver",
+   "req_len",
+   "req_proto_http",
+   "req_ssl_hello_type",
+   "req_ssl_sni",
+   "req_ssl_ver",
+   "req_ver",
+   "res.body",
+   "res.body_len",
+   "res.body_size",
+   "res.cook",
+   "res.cook_cnt",
+   "res.cook_names",
+   "res.cook_val",
+   "res.fhdr",
+   "res.fhdr_cnt",
+   "res.hdr",
+   "res.hdr_cnt",
+   "res.hdr_ip",
+   "res.hdr_names",
+   "res.hdr_val",
+   "res.hdrs",
+   "res.hdrs_bin",
+   "res.len",
+   "res.payload",
+   "res.payload_lv",
+   "res.ssl_hello_type",
+   "res.ver",
+   "resp_ver",
+   "scook",
+   "scook_cnt",
+   "scook_val",
+   "server_status",
+   "shdr",
+   "shdr_cnt",
+   "shdr_ip",
+   "shdr_val",
+   "status",
+   "txn.status",
+   "unique-id",
+   "url",
+   "url32",
+   "url32+src",
+   "url_ip",
+   "url_param",
+   "url_port",
+   "urlp",
+   "urlp_val",
+   "wait_end"
+  ],
+  "converters": [
+   "capture-req",
+   "capture-res",
+   "date",
+   "hdng_rej_name",
+   "http_date",
+   "language",
+   "rfc7239_field",
+   "rfc7239_is_valid",
+   "rfc7239_n2nn",
+   "rfc7239_n2np",
+   "rfc7239_nn",
+   "rfc7239_np",
+   "url_dec",
+   "url_enc"
+  ],
+  "acl_keywords": [
+   "base",
+   "base_beg",
+   "base_dir",
+   "base_dom",
+   "base_end",
+   "base_len",
+   "base_reg",
+   "base_sub",
+   "cook",
+   "cook_beg",
+   "cook_dir",
+   "cook_dom",
+   "cook_end",
+   "cook_len",
+   "cook_reg",
+   "cook_sub",
+   "hdr",
+   "hdr_beg",
+   "hdr_dir",
+   "hdr_dom",
+   "hdr_end",
+   "hdr_len",
+   "hdr_reg",
+   "hdr_sub",
+   "http_auth_group",
+   "method",
+   "path",
+   "path_beg",
+   "path_dir",
+   "path_dom",
+   "path_end",
+   "path_len",
+   "path_reg",
+   "path_sub",
+   "payload",
+   "payload_lv",
+   "req.ssl_ver",
+   "req_rdp_cookie",
+   "req_rdp_cookie_cnt",
+   "req_ssl_sni",
+   "req_ssl_ver",
+   "req_ver",
+   "resp_ver",
+   "scook",
+   "scook_beg",
+   "scook_dir",
+   "scook_dom",
+   "scook_end",
+   "scook_len",
+   "scook_reg",
+   "scook_sub",
+   "shdr",
+   "shdr_beg",
+   "shdr_dir",
+   "shdr_dom",
+   "shdr_end",
+   "shdr_len",
+   "shdr_reg",
+   "shdr_sub",
+   "url",
+   "url_beg",
+   "url_dir",
+   "url_dom",
+   "url_end",
+   "url_len",
+   "url_reg",
+   "url_sub",
+   "urlp",
+   "urlp_beg",
+   "urlp_dir",
+   "urlp_dom",
+   "urlp_end",
+   "urlp_len",
+   "urlp_reg",
+   "urlp_sub"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-rules",
+  "reg-tests/http-cookies",
+  "reg-tests/http-capture",
+  "reg-tests/http-messaging",
+  "reg-tests/sample_fetches"
+ ],
+ "rust_port_notes": "Order inside http_process_req_common (monitor, http-request rules, stats, Early-Hints, redirects...) must match. Strict vs relaxed rewrite failure (500) matters. Header addition placement is observable.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "http2",
+ "title": "HTTP/2 mux and HPACK",
+ "c_files": [
+  "include/haproxy/h2.h",
+  "include/haproxy/hpack-dec.h",
+  "include/haproxy/hpack-enc.h",
+  "include/haproxy/hpack-huff.h",
+  "include/haproxy/hpack-tbl-t.h",
+  "include/haproxy/hpack-tbl.h",
+  "include/haproxy/mux_h2-t.h",
+  "src/h2.c",
+  "src/hpack-dec.c",
+  "src/hpack-enc.c",
+  "src/hpack-huff.c",
+  "src/hpack-tbl.c",
+  "src/mux_h2.c"
+ ],
+ "loc": 13683,
+ "purpose": "H2 framing, HPACK, flow control, priorities ignored, extended CONNECT, WebSocket bridging, glitch counting.",
+ "depends_on": [
+  "http-core",
+  "connection-layer"
+ ],
+ "observable_surface": {
+  "summary": "tune.h2.*, proto h2, alpn, `show fd` details, h2 stats, GOAWAY/RST codes, glitches.",
+  "config_keywords": [
+   "tune.h2.be.glitches-threshold",
+   "tune.h2.be.initial-window-size",
+   "tune.h2.be.max-concurrent-streams",
+   "tune.h2.be.max-frames-at-once",
+   "tune.h2.be.rxbuf",
+   "tune.h2.fe.glitches-threshold",
+   "tune.h2.fe.initial-window-size",
+   "tune.h2.fe.max-concurrent-streams",
+   "tune.h2.fe.max-frames-at-once",
+   "tune.h2.fe.max-rst-at-once",
+   "tune.h2.fe.max-total-streams",
+   "tune.h2.fe.rxbuf",
+   "tune.h2.header-table-size",
+   "tune.h2.initial-window-size",
+   "tune.h2.log-errors",
+   "tune.h2.max-concurrent-streams",
+   "tune.h2.max-frame-size",
+   "tune.h2.zero-copy-fwd-send"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-messaging",
+  "reg-tests/connection"
+ ],
+ "rust_port_notes": "The h2 crate hides frame-level control, so error codes, glitches, window update timing and padding differ from VTest expectations. Plan a hand-written mux; reuse a HPACK crate only if its encoder output (static/dynamic indexing choices) is acceptable; VTest decodes semantically.",
+ "size": "XL",
+ "priority": 2
+},
+{
+ "id": "servers",
+ "title": "Servers, server state, dynamic servers",
+ "c_files": [
+  "include/haproxy/server-t.h",
+  "include/haproxy/server.h",
+  "src/server.c",
+  "src/server_state.c"
+ ],
+ "loc": 10894,
+ "purpose": "server/default-server/server-template lines, admin and operational states, weights, slowstart, connection pools, runtime add/del, state file.",
+ "depends_on": [
+  "proxy-config",
+  "connection-layer"
+ ],
+ "observable_surface": {
+  "summary": "130 server keywords, `set server`, `add/del server`, `show servers state`, state-file format, log lines \"Server b/s is UP/DOWN...\".",
+  "config_keywords": [
+   "tune.idle-pool.shared",
+   "tune.pool-high-fd-ratio",
+   "tune.pool-low-fd-ratio",
+   "unresolvable-server-fqdn"
+  ],
+  "server_keywords": [
+   "backup",
+   "cookie",
+   "disabled",
+   "enabled",
+   "error-limit",
+   "from",
+   "guid",
+   "hash-key",
+   "http-hardening",
+   "id",
+   "idle-ping",
+   "init-addr",
+   "init-state",
+   "log-bufsize",
+   "log-proto",
+   "max-reuse",
+   "maxconn",
+   "maxqueue",
+   "minconn",
+   "namespace",
+   "no-backup",
+   "no-send-proxy",
+   "no-send-proxy-v2",
+   "no-tfo",
+   "non-stick",
+   "observe",
+   "on-error",
+   "on-marked-down",
+   "on-marked-up",
+   "pool-conn-name",
+   "pool-low-conn",
+   "pool-max-conn",
+   "pool-purge-delay",
+   "proto",
+   "proxy-v2-options",
+   "redir",
+   "resolve-net",
+   "resolve-opts",
+   "resolve-prefer",
+   "resolvers",
+   "send-proxy",
+   "send-proxy-v2",
+   "set-proxy-v2-tlv-fmt",
+   "shard",
+   "slowstart",
+   "socks4",
+   "source",
+   "stick",
+   "strict-maxconn",
+   "tfo",
+   "track",
+   "usesrc",
+   "weight",
+   "ws"
+  ],
+  "cli_commands": [
+   "add server",
+   "del server",
+   "disable agent",
+   "disable health",
+   "disable server",
+   "enable agent",
+   "enable health",
+   "enable server",
+   "get weight",
+   "purge all servers",
+   "purge server",
+   "set maxconn server",
+   "set server",
+   "set weight"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/server"
+ ],
+ "rust_port_notes": "State-change log/notice text is asserted by checks tests. State file is a versioned text format: keep. Idle connection takeover between threads is an optimisation; reuse policy (never/safe/aggressive/always) is behaviour.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "load-balancing",
+ "title": "Backends, LB algorithms, queues",
+ "c_files": [
+  "include/haproxy/backend-t.h",
+  "include/haproxy/backend.h",
+  "include/haproxy/lb_chash-t.h",
+  "include/haproxy/lb_chash.h",
+  "include/haproxy/lb_fas-t.h",
+  "include/haproxy/lb_fas.h",
+  "include/haproxy/lb_fwlc-t.h",
+  "include/haproxy/lb_fwlc.h",
+  "include/haproxy/lb_fwrr-t.h",
+  "include/haproxy/lb_fwrr.h",
+  "include/haproxy/lb_map-t.h",
+  "include/haproxy/lb_map.h",
+  "include/haproxy/lb_ss-t.h",
+  "include/haproxy/lb_ss.h",
+  "include/haproxy/queue-t.h",
+  "include/haproxy/queue.h",
+  "src/backend.c",
+  "src/lb_chash.c",
+  "src/lb_fas.c",
+  "src/lb_fwlc.c",
+  "src/lb_fwrr.c",
+  "src/lb_map.c",
+  "src/lb_ss.c",
+  "src/queue.c"
+ ],
+ "loc": 9183,
+ "purpose": "Server selection, hashing, connection establishment and reuse, queueing with priorities, retries on another server.",
+ "depends_on": [
+  "servers",
+  "stream-engine"
+ ],
+ "observable_surface": {
+  "summary": "balance, hash-type, hash-key, hash-preserve-affinity, maxqueue/minconn/fullconn, set-priority-*, be_*/srv_* fetches.",
+  "actions": [
+   "set-priority-class",
+   "set-priority-offset"
+  ],
+  "sample_fetches": [
+   "avg_queue",
+   "be_conn",
+   "be_conn_free",
+   "be_connect_timeout",
+   "be_id",
+   "be_max_retries",
+   "be_name",
+   "be_queue_timeout",
+   "be_server_timeout",
+   "be_sess_rate",
+   "be_tarpit_timeout",
+   "be_tunnel_timeout",
+   "connslots",
+   "nbsrv",
+   "prio_class",
+   "prio_offset",
+   "queue",
+   "srv_conn",
+   "srv_conn_free",
+   "srv_id",
+   "srv_is_up",
+   "srv_iweight",
+   "srv_name",
+   "srv_queue",
+   "srv_sess_rate",
+   "srv_uweight",
+   "srv_weight"
+  ],
+  "converters": [
+   "nbsrv",
+   "srv_is_up",
+   "srv_queue"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/balance",
+  "reg-tests/connection"
+ ],
+ "rust_port_notes": "Port fwrr position maths, chash ring construction (hash of server id * index, full_hash) and map-based tables literally: request to server mapping is observable. leastconn tie-breaking changes with threads; exact only with one thread.",
+ "size": "XL",
+ "priority": 0
+},
+{
+ "id": "health-checks",
+ "title": "Health, agent and external checks",
+ "c_files": [
+  "include/haproxy/check-t.h",
+  "include/haproxy/check.h",
+  "include/haproxy/extcheck.h",
+  "include/haproxy/tcpcheck-t.h",
+  "include/haproxy/tcpcheck.h",
+  "src/check.c",
+  "src/extcheck.c",
+  "src/tcpcheck.c"
+ ],
+ "loc": 10807,
+ "purpose": "tcp-check/http-check rule engine, protocol presets, agent checks, observe, external command, state transitions.",
+ "depends_on": [
+  "servers",
+  "stream-engine",
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "check*, agent-*, inter/rise/fall, option *chk/*-check, healthcheck section, external-check, check status codes (L4OK L7STS ...), check log lines.",
+  "config_sections": [
+   "healthcheck"
+  ],
+  "config_keywords": [
+   "external-check",
+   "http-check",
+   "tcp-check",
+   "tune.max-checks-per-thread"
+  ],
+  "server_keywords": [
+   "addr",
+   "agent-addr",
+   "agent-check",
+   "agent-inter",
+   "agent-port",
+   "agent-send",
+   "check",
+   "check-pool-conn-name",
+   "check-proto",
+   "check-reuse-pool",
+   "check-send-proxy",
+   "check-via-socks4",
+   "downinter",
+   "fall",
+   "fastinter",
+   "healthcheck",
+   "inter",
+   "no-agent-check",
+   "no-check",
+   "no-check-reuse-pool",
+   "no-check-send-proxy",
+   "port",
+   "rise"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/checks"
+ ],
+ "rust_port_notes": "External checks fork/exec with HAPROXY_* env. Presets (mysql, pgsql, redis, ldap, smtp, ssl-hello, spop) are generated rule lists: do the same.",
+ "size": "XL",
+ "priority": 2
+},
+{
+ "id": "mailers",
+ "title": "Email alerts",
+ "c_files": [
+  "include/haproxy/mailers-t.h",
+  "include/haproxy/mailers.h",
+  "src/mailers.c"
+ ],
+ "loc": 181,
+ "purpose": "mailers section data; actual sending is done by examples/lua/mailers.lua.",
+ "depends_on": [
+  "health-checks",
+  "lua"
+ ],
+ "observable_surface": {
+  "summary": "mailers section, email-alert keywords, timeout mail."
+ },
+ "reg_test_dirs": [
+  "reg-tests/mailers"
+ ],
+ "rust_port_notes": "Small; the only test needs Lua.",
+ "size": "S",
+ "priority": 4
+},
+{
+ "id": "stick-tables",
+ "title": "Stick tables and counters",
+ "c_files": [
+  "include/haproxy/stick_table-t.h",
+  "include/haproxy/stick_table.h",
+  "src/stick_table.c"
+ ],
+ "loc": 7267,
+ "purpose": "Keyed expiring entries with counters, track-sc*, stick on/store, table fetches and CLI.",
+ "depends_on": [
+  "samples",
+  "time-counters"
+ ],
+ "observable_surface": {
+  "summary": "stick-table, stick *, track-sc*, sc_*/src_*/table_* , `show/set/clear table`, data types list.",
+  "config_keywords": [
+   "tune.stick-counters"
+  ],
+  "actions": [
+   "sc-add-gpc",
+   "sc-inc-gpc",
+   "sc-inc-gpc0",
+   "sc-inc-gpc1",
+   "sc-set-gpt",
+   "sc-set-gpt0"
+  ],
+  "sample_fetches": [
+   "sc0_bytes_in_rate",
+   "sc0_bytes_out_rate",
+   "sc0_clr_gpc0",
+   "sc0_clr_gpc1",
+   "sc0_conn_cnt",
+   "sc0_conn_cur",
+   "sc0_conn_rate",
+   "sc0_get_gpc0",
+   "sc0_get_gpc1",
+   "sc0_get_gpt0",
+   "sc0_glitch_cnt",
+   "sc0_glitch_rate",
+   "sc0_gpc0_rate",
+   "sc0_gpc1_rate",
+   "sc0_http_err_cnt",
+   "sc0_http_err_rate",
+   "sc0_http_fail_cnt",
+   "sc0_http_fail_rate",
+   "sc0_http_req_cnt",
+   "sc0_http_req_rate",
+   "sc0_inc_gpc0",
+   "sc0_inc_gpc1",
+   "sc0_kbytes_in",
+   "sc0_kbytes_out",
+   "sc0_key",
+   "sc0_sess_cnt",
+   "sc0_sess_rate",
+   "sc0_tracked",
+   "sc0_trackers",
+   "sc1_bytes_in_rate",
+   "sc1_bytes_out_rate",
+   "sc1_clr_gpc",
+   "sc1_clr_gpc0",
+   "sc1_clr_gpc1",
+   "sc1_conn_cnt",
+   "sc1_conn_cur",
+   "sc1_conn_rate",
+   "sc1_get_gpc0",
+   "sc1_get_gpc1",
+   "sc1_get_gpt0",
+   "sc1_glitch_cnt",
+   "sc1_glitch_rate",
+   "sc1_gpc0_rate",
+   "sc1_gpc1_rate",
+   "sc1_http_err_cnt",
+   "sc1_http_err_rate",
+   "sc1_http_fail_cnt",
+   "sc1_http_fail_rate",
+   "sc1_http_req_cnt",
+   "sc1_http_req_rate",
+   "sc1_inc_gpc0",
+   "sc1_inc_gpc1",
+   "sc1_kbytes_in",
+   "sc1_kbytes_out",
+   "sc1_key",
+   "sc1_sess_cnt",
+   "sc1_sess_rate",
+   "sc1_tracked",
+   "sc1_trackers",
+   "sc2_bytes_in_rate",
+   "sc2_bytes_out_rate",
+   "sc2_clr_gpc0",
+   "sc2_clr_gpc1",
+   "sc2_conn_cnt",
+   "sc2_conn_cur",
+   "sc2_conn_rate",
+   "sc2_get_gpc0",
+   "sc2_get_gpc1",
+   "sc2_get_gpt0",
+   "sc2_glitch_cnt",
+   "sc2_glitch_rate",
+   "sc2_gpc0_rate",
+   "sc2_gpc1_rate",
+   "sc2_http_err_cnt",
+   "sc2_http_err_rate",
+   "sc2_http_fail_cnt",
+   "sc2_http_fail_rate",
+   "sc2_http_req_cnt",
+   "sc2_http_req_rate",
+   "sc2_inc_gpc0",
+   "sc2_inc_gpc1",
+   "sc2_kbytes_in",
+   "sc2_kbytes_out",
+   "sc2_key",
+   "sc2_sess_cnt",
+   "sc2_sess_rate",
+   "sc2_tracked",
+   "sc2_trackers",
+   "sc_bytes_in_rate",
+   "sc_bytes_out_rate",
+   "sc_clr_gpc",
+   "sc_clr_gpc0",
+   "sc_clr_gpc1",
+   "sc_conn_cnt",
+   "sc_conn_cur",
+   "sc_conn_rate",
+   "sc_get_gpc",
+   "sc_get_gpc0",
+   "sc_get_gpc1",
+   "sc_get_gpt",
+   "sc_get_gpt0",
+   "sc_glitch_cnt",
+   "sc_glitch_rate",
+   "sc_gpc0_rate",
+   "sc_gpc1_rate",
+   "sc_gpc_rate",
+   "sc_http_err_cnt",
+   "sc_http_err_rate",
+   "sc_http_fail_cnt",
+   "sc_http_fail_rate",
+   "sc_http_req_cnt",
+   "sc_http_req_rate",
+   "sc_inc_gpc",
+   "sc_inc_gpc0",
+   "sc_inc_gpc1",
+   "sc_kbytes_in",
+   "sc_kbytes_out",
+   "sc_key",
+   "sc_sess_cnt",
+   "sc_sess_rate",
+   "sc_tracked",
+   "sc_trackers",
+   "src_bytes_in_rate",
+   "src_bytes_out_rate",
+   "src_clr_gpc",
+   "src_clr_gpc0",
+   "src_clr_gpc1",
+   "src_conn_cnt",
+   "src_conn_cur",
+   "src_conn_rate",
+   "src_get_gpc",
+   "src_get_gpc0",
+   "src_get_gpc1",
+   "src_get_gpt",
+   "src_get_gpt0",
+   "src_glitch_cnt",
+   "src_glitch_rate",
+   "src_gpc0_rate",
+   "src_gpc1_rate",
+   "src_gpc_rate",
+   "src_http_err_cnt",
+   "src_http_err_rate",
+   "src_http_fail_cnt",
+   "src_http_fail_rate",
+   "src_http_req_cnt",
+   "src_http_req_rate",
+   "src_inc_gpc",
+   "src_inc_gpc0",
+   "src_inc_gpc1",
+   "src_kbytes_in",
+   "src_kbytes_out",
+   "src_sess_cnt",
+   "src_sess_rate",
+   "src_updt_conn_cnt",
+   "table_avl",
+   "table_cnt"
+  ],
+  "converters": [
+   "in_table",
+   "table_bytes_in_rate",
+   "table_bytes_out_rate",
+   "table_clr_gpc",
+   "table_clr_gpc0",
+   "table_clr_gpc1",
+   "table_conn_cnt",
+   "table_conn_cur",
+   "table_conn_rate",
+   "table_expire",
+   "table_glitch_cnt",
+   "table_glitch_rate",
+   "table_gpc",
+   "table_gpc0",
+   "table_gpc0_rate",
+   "table_gpc1",
+   "table_gpc1_rate",
+   "table_gpc_rate",
+   "table_gpt",
+   "table_gpt0",
+   "table_http_err_cnt",
+   "table_http_err_rate",
+   "table_http_fail_cnt",
+   "table_http_fail_rate",
+   "table_http_req_cnt",
+   "table_http_req_rate",
+   "table_idle",
+   "table_inc_gpc",
+   "table_inc_gpc0",
+   "table_inc_gpc1",
+   "table_kbytes_in",
+   "table_kbytes_out",
+   "table_server_id",
+   "table_sess_cnt",
+   "table_sess_rate",
+   "table_trackers"
+  ],
+  "cli_commands": [
+   "clear table",
+   "set table",
+   "show table"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/stick-table",
+  "reg-tests/stickiness"
+ ],
+ "rust_port_notes": "27 data types (keywords.json). Expiry and purge at size limit; `show table` line format; refcount rules decide when entries can be purged.",
+ "size": "L",
+ "priority": 2
+},
+{
+ "id": "peers",
+ "title": "Peers protocol",
+ "c_files": [
+  "include/haproxy/peers-t.h",
+  "include/haproxy/peers.h",
+  "src/cfgparse-peers.c",
+  "src/peers.c"
+ ],
+ "loc": 5511,
+ "purpose": "Stick-table replication between haproxy nodes and with the old process on reload.",
+ "depends_on": [
+  "stick-tables",
+  "stream-engine"
+ ],
+ "observable_surface": {
+  "summary": "peers section, wire protocol HAProxyS 2.1, shards, `show peers`, -L, localpeer.",
+  "config_sections": [
+   "peers"
+  ],
+  "config_keywords": [
+   "tune.peers.max-updates-at-once"
+  ],
+  "cli_commands": [
+   "show peers"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/peers"
+ ],
+ "rust_port_notes": "Wire format must interoperate with C haproxy: varint encoding, table definitions, dictionary cache, heartbeats, resync state machine (doc/peers-v2.0.txt).",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "auth",
+ "title": "Userlists",
+ "c_files": [
+  "include/haproxy/auth-t.h",
+  "include/haproxy/auth.h",
+  "src/auth.c"
+ ],
+ "loc": 436,
+ "purpose": "userlist section, http_auth*, crypt(3) passwords.",
+ "depends_on": [
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "userlist/user/group, http_auth(), http_auth_group."
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-rules"
+ ],
+ "rust_port_notes": "crypt(3) without libc crypt: pure Rust crates (pwhash, sha-crypt, bcrypt, yescrypt) cover $1$ $2*$ $5$ $6$; DES and yescrypt need checking.",
+ "size": "S",
+ "priority": 2
+},
+{
+ "id": "cli",
+ "title": "Runtime API and master CLI proxy",
+ "c_files": [
+  "include/haproxy/cli-t.h",
+  "include/haproxy/cli.h",
+  "src/cli.c"
+ ],
+ "loc": 5036,
+ "purpose": "stats sockets, command lexer, levels, payloads, prompt modes, pipelining, master-to-worker proxying.",
+ "depends_on": [
+  "stream-engine",
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "stats socket, `help`, permission messages, prompt, severity output, expert/experimental mode, `wait`, `show env/cli/version`, @-prefixes.",
+  "config_keywords": [
+   "stats",
+   "tune.cli.max-payload-size"
+  ],
+  "bind_keywords": [
+   "expose-fd",
+   "level",
+   "severity-output"
+  ],
+  "cli_commands": [
+   "_getsocks",
+   "_send_status",
+   "echo",
+   "experimental-mode",
+   "expert-mode",
+   "help",
+   "kill",
+   "mcli-debug-mode",
+   "operator",
+   "prompt",
+   "quit",
+   "set anon global-key",
+   "set anon off",
+   "set anon on",
+   "set maxconn global",
+   "set rate-limit",
+   "set severity-output",
+   "set timeout",
+   "show anon",
+   "show cli level",
+   "show cli sockets",
+   "show env",
+   "show fd",
+   "show version",
+   "user",
+   "wait"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/cli",
+  "reg-tests/mcli"
+ ],
+ "rust_port_notes": "Needed at priority 0 only for `stats socket` parsing, fd@${cli} and basic commands since VTest injects them into every config. Each command ends with an empty line. Handlers yield on full output buffers.",
+ "size": "L",
+ "priority": 0
+},
+{
+ "id": "stats",
+ "title": "Statistics output",
+ "c_files": [
+  "include/haproxy/stats-file-t.h",
+  "include/haproxy/stats-file.h",
+  "include/haproxy/stats-html-t.h",
+  "include/haproxy/stats-html.h",
+  "include/haproxy/stats-json.h",
+  "include/haproxy/stats-proxy.h",
+  "include/haproxy/stats-t.h",
+  "include/haproxy/stats.h",
+  "src/stats-file.c",
+  "src/stats-html.c",
+  "src/stats-json.c",
+  "src/stats-proxy.c",
+  "src/stats.c"
+ ],
+ "loc": 7874,
+ "purpose": "show stat/info in CSV, typed, JSON; HTML page with admin actions; stats-file preload; shared memory stats.",
+ "depends_on": [
+  "cli",
+  "time-counters"
+ ],
+ "observable_surface": {
+  "summary": "CSV column order, `show info` keys, HTML at stats uri, stats admin POST, `dump stats-file`, shm-stats-file, JSON schema.",
+  "cli_commands": [
+   "clear counters",
+   "dump stats-file",
+   "show info",
+   "show schema json",
+   "show stat"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/stats",
+  "reg-tests/webstats",
+  "reg-tests/contrib"
+ ],
+ "rust_port_notes": "Column order equals the tables order and is a public contract. Extra module columns (h1, h2, quic, ssl, resolvers) are appended.",
+ "size": "L",
+ "priority": 1
+},
+{
+ "id": "tls-core",
+ "title": "TLS transport, bind/server ssl options",
+ "c_files": [
+  "include/haproxy/ech.h",
+  "include/haproxy/fips.h",
+  "include/haproxy/openssl-compat.h",
+  "include/haproxy/ssl_gencert.h",
+  "include/haproxy/ssl_sock-t.h",
+  "include/haproxy/ssl_sock.h",
+  "include/haproxy/ssl_trace.h",
+  "include/haproxy/ssl_utils.h",
+  "src/cfgparse-ssl.c",
+  "src/ech.c",
+  "src/fips.c",
+  "src/ssl_clienthello.c",
+  "src/ssl_gencert.c",
+  "src/ssl_sock.c",
+  "src/ssl_trace.c",
+  "src/ssl_utils.c"
+ ],
+ "loc": 17907,
+ "purpose": "TLS termination and origination, SNI selection, session cache/tickets, ALPN/NPN, 0-RTT, kTLS, async engines, generated certificates.",
+ "depends_on": [
+  "connection-layer",
+  "certificates"
+ ],
+ "observable_surface": {
+  "summary": "~45 ssl bind keywords, server ssl keywords, ssl-default-*, tune.ssl.*, ssl log errors, ssl stats module, -vv SSL lines, ssllib/openssl_version predicates.",
+  "config_keywords": [
+   "ca-base",
+   "crt-base",
+   "issuers-chain-path",
+   "key-base",
+   "maxsslconn",
+   "ssl-default-bind-ciphers",
+   "ssl-default-bind-ciphersuites",
+   "ssl-default-bind-client-sigalgs",
+   "ssl-default-bind-curves",
+   "ssl-default-bind-options",
+   "ssl-default-bind-sigalgs",
+   "ssl-default-server-ciphers",
+   "ssl-default-server-ciphersuites",
+   "ssl-default-server-client-sigalgs",
+   "ssl-default-server-curves",
+   "ssl-default-server-options",
+   "ssl-default-server-sigalgs",
+   "ssl-dh-param-file",
+   "ssl-engine",
+   "ssl-f-use",
+   "ssl-load-extra-del-ext",
+   "ssl-load-extra-files",
+   "ssl-mode-async",
+   "ssl-passphrase-cmd",
+   "ssl-propquery",
+   "ssl-provider",
+   "ssl-provider-path",
+   "ssl-security-level",
+   "ssl-skip-self-issued-ca",
+   "ssl-workaround-bogus-keylogfile",
+   "tune.ssl.cachesize",
+   "tune.ssl.capture-buffer-size",
+   "tune.ssl.capture-cipherlist-size",
+   "tune.ssl.certificate-compression",
+   "tune.ssl.default-dh-param",
+   "tune.ssl.force-private-cache",
+   "tune.ssl.hard-maxrecord",
+   "tune.ssl.keylog",
+   "tune.ssl.keyupdate-rate-limit",
+   "tune.ssl.ktls-unsafe",
+   "tune.ssl.lifetime",
+   "tune.ssl.maxrecord",
+   "tune.ssl.ssl-ctx-cache-size"
+  ],
+  "bind_keywords": [
+   "allow-0rtt",
+   "alpn",
+   "ca-file",
+   "ca-ignore-err",
+   "ca-sign-file",
+   "ca-sign-pass",
+   "ca-verify-file",
+   "ciphers",
+   "ciphersuites",
+   "client-sigalgs",
+   "crl-file",
+   "crt",
+   "crt-ignore-err",
+   "crt-list",
+   "curves",
+   "default-crt",
+   "ecdhe",
+   "ech",
+   "force-sslv3",
+   "force-tlsv10",
+   "force-tlsv11",
+   "force-tlsv12",
+   "force-tlsv13",
+   "generate-certificates",
+   "ktls",
+   "no-alpn",
+   "no-ca-names",
+   "no-sslv3",
+   "no-strict-sni",
+   "no-tls-tickets",
+   "no-tlsv10",
+   "no-tlsv11",
+   "no-tlsv12",
+   "no-tlsv13",
+   "npn",
+   "prefer-client-ciphers",
+   "sigalgs",
+   "ssl",
+   "ssl-max-ver",
+   "ssl-min-ver",
+   "strict-sni",
+   "tls-ticket-keys",
+   "tls-tickets",
+   "verify"
+  ],
+  "server_keywords": [
+   "allow-0rtt",
+   "alpn",
+   "ca-file",
+   "check-alpn",
+   "check-sni",
+   "check-sni-auto",
+   "check-ssl",
+   "ciphers",
+   "ciphersuites",
+   "client-sigalgs",
+   "crl-file",
+   "crt",
+   "curves",
+   "force-sslv3",
+   "force-tlsv10",
+   "force-tlsv11",
+   "force-tlsv12",
+   "force-tlsv13",
+   "ktls",
+   "no-check-sni-auto",
+   "no-check-ssl",
+   "no-pha",
+   "no-renegotiate",
+   "no-send-proxy-v2-ssl",
+   "no-send-proxy-v2-ssl-cn",
+   "no-sni-auto",
+   "no-ssl",
+   "no-ssl-reuse",
+   "no-sslv3",
+   "no-tls-tickets",
+   "no-tlsv10",
+   "no-tlsv11",
+   "no-tlsv12",
+   "no-tlsv13",
+   "npn",
+   "pha",
+   "renegotiate",
+   "send-proxy-v2-ssl",
+   "send-proxy-v2-ssl-cn",
+   "sigalgs",
+   "sni",
+   "sni-auto",
+   "ssl",
+   "ssl-max-ver",
+   "ssl-min-ver",
+   "ssl-reuse",
+   "tls-tickets",
+   "verify",
+   "verifyhost"
+  ],
+  "actions": [
+   "wait-for-handshake"
+  ],
+  "converters": [
+   "curve2name"
+  ],
+  "cli_commands": [
+   "add ssl ech",
+   "del ssl ech",
+   "set ssl ech",
+   "set ssl tls-key",
+   "show ssl ech",
+   "show ssl providers",
+   "show tls-keys"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/ssl"
+ ],
+ "rust_port_notes": "rustls + (RustCrypto provider, since ring/aws-lc-rs contain C/asm) is the candidate. Impossible or partial with rustls: SSLv3/TLS1.0/1.1, OpenSSL cipher strings beyond a mapping, engines/providers, security levels, NPN, DHE and RSA key exchange, OpenSSL error strings/codes in logs, ciphersuite capture, keylog format via callbacks (possible). ClientHello inspection via Acceptor. Advertised feature(OPENSSL) decides whether ~55 tests run.",
+ "size": "XL",
+ "priority": 2
+},
+{
+ "id": "certificates",
+ "title": "Certificate stores, crt-list, OCSP",
+ "c_files": [
+  "include/haproxy/ssl_ckch-t.h",
+  "include/haproxy/ssl_ckch.h",
+  "include/haproxy/ssl_crtlist-t.h",
+  "include/haproxy/ssl_crtlist.h",
+  "include/haproxy/ssl_ocsp-t.h",
+  "include/haproxy/ssl_ocsp.h",
+  "src/ssl_ckch.c",
+  "src/ssl_crtlist.c",
+  "src/ssl_ocsp.c"
+ ],
+ "loc": 10956,
+ "purpose": "crt-store/crt-list files, CA/CRL files, runtime certificate transactions, OCSP stapling and auto-update.",
+ "depends_on": [
+  "config-parser",
+  "cli"
+ ],
+ "observable_surface": {
+  "summary": "`show/set/commit/abort/new/del/add/dump ssl cert|ca-file|crl-file|crt-list`, ocsp-update, crt-store section, issuers-chain-path, .ocsp/.issuer/.sctl/.key bundles.",
+  "config_sections": [
+   "crt-store"
+  ],
+  "config_keywords": [
+   "crt-base",
+   "key-base",
+   "load",
+   "ocsp-update.disable",
+   "ocsp-update.httpproxy",
+   "ocsp-update.maxdelay",
+   "ocsp-update.mindelay",
+   "ocsp-update.mode",
+   "ocsp-update.timeout",
+   "tune.ssl.ocsp-update.maxdelay",
+   "tune.ssl.ocsp-update.mindelay"
+  ],
+  "actions": [
+   "do-ocsp-request"
+  ],
+  "converters": [
+   "ocsp_check_err_str"
+  ],
+  "cli_commands": [
+   "abort ssl ca-file",
+   "abort ssl cert",
+   "abort ssl crl-file",
+   "add ssl ca-file",
+   "add ssl crt-list",
+   "add ssl jwt",
+   "commit ssl ca-file",
+   "commit ssl cert",
+   "commit ssl crl-file",
+   "del ssl ca-file",
+   "del ssl cert",
+   "del ssl crl-file",
+   "del ssl crt-list",
+   "del ssl jwt",
+   "dump ssl cert",
+   "new ssl ca-file",
+   "new ssl cert",
+   "new ssl crl-file",
+   "set ssl ca-file",
+   "set ssl cert",
+   "set ssl crl-file",
+   "set ssl ocsp-response",
+   "show ssl ca-file",
+   "show ssl cert",
+   "show ssl crl-file",
+   "show ssl crt-list",
+   "show ssl jwt",
+   "show ssl ocsp-response",
+   "show ssl ocsp-updates",
+   "show ssl sni",
+   "update ssl ocsp-response"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/ssl"
+ ],
+ "rust_port_notes": "x509-parser/rustls-pki-types/RustCrypto x509-cert. `show ssl cert` prints OpenSSL-style names, serials and dates. OCSP updates use the internal HTTP client.",
+ "size": "XL",
+ "priority": 3
+},
+{
+ "id": "tls-samples",
+ "title": "TLS fetches and crypto converters",
+ "c_files": [
+  "src/ssl_sample.c"
+ ],
+ "loc": 2996,
+ "purpose": "ssl_fc_*, ssl_c_*, ssl_bc_* fetches; digest/hmac/aes converters.",
+ "depends_on": [
+  "tls-core",
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "~150 fetches, sha2, digest, hmac, aes_gcm/cbc, x509_v_err, ssl_*_ja3-style data.",
+  "sample_fetches": [
+   "ssl_bc",
+   "ssl_bc_alg_keysize",
+   "ssl_bc_alpn",
+   "ssl_bc_cipher",
+   "ssl_bc_client_early_traffic_secret",
+   "ssl_bc_client_handshake_traffic_secret",
+   "ssl_bc_client_random",
+   "ssl_bc_client_traffic_secret_0",
+   "ssl_bc_curve",
+   "ssl_bc_early_exporter_secret",
+   "ssl_bc_err",
+   "ssl_bc_err_str",
+   "ssl_bc_exporter_secret",
+   "ssl_bc_is_resumed",
+   "ssl_bc_npn",
+   "ssl_bc_protocol",
+   "ssl_bc_server_handshake_traffic_secret",
+   "ssl_bc_server_random",
+   "ssl_bc_server_traffic_secret_0",
+   "ssl_bc_session_id",
+   "ssl_bc_session_key",
+   "ssl_bc_sni",
+   "ssl_bc_unique_id",
+   "ssl_bc_use_keysize",
+   "ssl_c_ca_err",
+   "ssl_c_ca_err_depth",
+   "ssl_c_chain_der",
+   "ssl_c_der",
+   "ssl_c_err",
+   "ssl_c_i_dn",
+   "ssl_c_key_alg",
+   "ssl_c_notafter",
+   "ssl_c_notbefore",
+   "ssl_c_policies",
+   "ssl_c_r_dn",
+   "ssl_c_s_dn",
+   "ssl_c_san",
+   "ssl_c_serial",
+   "ssl_c_sha1",
+   "ssl_c_sig_alg",
+   "ssl_c_used",
+   "ssl_c_verify",
+   "ssl_c_version",
+   "ssl_f_der",
+   "ssl_f_i_dn",
+   "ssl_f_key_alg",
+   "ssl_f_notafter",
+   "ssl_f_notbefore",
+   "ssl_f_s_dn",
+   "ssl_f_serial",
+   "ssl_f_sha1",
+   "ssl_f_sig_alg",
+   "ssl_f_version",
+   "ssl_fc",
+   "ssl_fc_alg_keysize",
+   "ssl_fc_alpn",
+   "ssl_fc_cipher",
+   "ssl_fc_cipherlist_bin",
+   "ssl_fc_cipherlist_hex",
+   "ssl_fc_cipherlist_str",
+   "ssl_fc_cipherlist_xxh",
+   "ssl_fc_client_early_traffic_secret",
+   "ssl_fc_client_handshake_traffic_secret",
+   "ssl_fc_client_random",
+   "ssl_fc_client_traffic_secret_0",
+   "ssl_fc_crtname",
+   "ssl_fc_curve",
+   "ssl_fc_early_exporter_secret",
+   "ssl_fc_early_rcvd",
+   "ssl_fc_ecformats_bin",
+   "ssl_fc_ech_outer_sni",
+   "ssl_fc_ech_status",
+   "ssl_fc_eclist_bin",
+   "ssl_fc_err",
+   "ssl_fc_err_str",
+   "ssl_fc_exporter_secret",
+   "ssl_fc_extlist_bin",
+   "ssl_fc_has_crt",
+   "ssl_fc_has_early",
+   "ssl_fc_has_sni",
+   "ssl_fc_is_resumed",
+   "ssl_fc_npn",
+   "ssl_fc_protocol",
+   "ssl_fc_protocol_hello_id",
+   "ssl_fc_server_handshake_traffic_secret",
+   "ssl_fc_server_random",
+   "ssl_fc_server_traffic_secret_0",
+   "ssl_fc_session_id",
+   "ssl_fc_session_key",
+   "ssl_fc_sigalgs_bin",
+   "ssl_fc_sni",
+   "ssl_fc_supported_versions_bin",
+   "ssl_fc_unique_id",
+   "ssl_fc_use_keysize",
+   "ssl_s_chain_der",
+   "ssl_s_der",
+   "ssl_s_i_dn",
+   "ssl_s_key_alg",
+   "ssl_s_notafter",
+   "ssl_s_notbefore",
+   "ssl_s_s_dn",
+   "ssl_s_serial",
+   "ssl_s_sha1",
+   "ssl_s_sig_alg",
+   "ssl_s_version"
+  ],
+  "converters": [
+   "aes_cbc_dec",
+   "aes_cbc_enc",
+   "aes_gcm_dec",
+   "aes_gcm_enc",
+   "digest",
+   "hmac",
+   "secure_memcmp",
+   "sha2",
+   "x509_v_err_str"
+  ],
+  "acl_keywords": [
+   "ssl_fc_sni_end",
+   "ssl_fc_sni_reg"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/ssl",
+  "reg-tests/converter"
+ ],
+ "rust_port_notes": "Digest/hmac names accept anything OpenSSL knows: enumerate a fixed list. DN formatting (rfc2253) must be reproduced. ssl_fc_err_str values are OpenSSL strings.",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "jose",
+ "title": "JWT, JWS, JWE",
+ "c_files": [
+  "include/haproxy/jws.h",
+  "include/haproxy/jwt-t.h",
+  "include/haproxy/jwt.h",
+  "src/jwe.c",
+  "src/jws.c",
+  "src/jwt.c"
+ ],
+ "loc": 3935,
+ "purpose": "jwt_* converters, JWK handling, JWE decryption, ACME signing.",
+ "depends_on": [
+  "samples",
+  "certificates"
+ ],
+ "observable_surface": {
+  "summary": "jwt_header_query, jwt_payload_query, jwt_verify*, jwt_decrypt_*, jwk PEM conversion.",
+  "config_keywords": [
+   "jwt.allow_none_alg",
+   "jwt.decrypt_alg_list",
+   "jwt.decrypt_enc_list"
+  ],
+  "converters": [
+   "jwt_decrypt_cert",
+   "jwt_decrypt_jwk",
+   "jwt_decrypt_secret"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/jwt"
+ ],
+ "rust_port_notes": "RustCrypto rsa/p256/p384/p521/ed25519-dalek; error return values of jwt_verify (-1..-5) are part of the contract. rsa crate has a known timing advisory.",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "acme",
+ "title": "ACME client",
+ "c_files": [
+  "include/haproxy/acme-t.h",
+  "include/haproxy/acme.h",
+  "include/haproxy/acme_resolvers-t.h",
+  "include/haproxy/acme_resolvers.h",
+  "src/acme.c",
+  "src/acme_resolvers.c"
+ ],
+ "loc": 4337,
+ "purpose": "Certificate issuance/renewal over http-01/dns-01.",
+ "depends_on": [
+  "http-client",
+  "jose",
+  "certificates",
+  "resolvers"
+ ],
+ "observable_surface": {
+  "summary": "acme section, `acme renew/ps/status/challenge_ready`, dns/dpapi events.",
+  "config_sections": [
+   "acme"
+  ],
+  "config_keywords": [
+   "account-key",
+   "acme-vars",
+   "acme.scheduler",
+   "bits",
+   "challenge",
+   "challenge-ready",
+   "contact",
+   "curves",
+   "directory",
+   "dns-delay",
+   "dns-timeout",
+   "eab-key-id",
+   "eab-mac-alg",
+   "eab-mac-key",
+   "keytype",
+   "map",
+   "profile",
+   "provider-name",
+   "reuse-key"
+  ],
+  "cli_commands": [
+   "acme challenge_ready",
+   "acme renew",
+   "acme status"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "State machine over the HTTP client; no reg-test in tree needs a real CA.",
+ "size": "L",
+ "priority": 4
+},
+{
+ "id": "cache",
+ "title": "HTTP cache",
+ "c_files": [
+  "include/haproxy/shctx-t.h",
+  "include/haproxy/shctx.h",
+  "src/cache.c",
+  "src/shctx.c"
+ ],
+ "loc": 4595,
+ "purpose": "Small-object shared cache with Vary, conditional requests, Early Hints generation.",
+ "depends_on": [
+  "http-analysis",
+  "filters"
+ ],
+ "observable_surface": {
+  "summary": "cache section, cache-use/cache-store, `show cache`, res.cache_* fetches.",
+  "config_sections": [
+   "cache"
+  ],
+  "actions": [
+   "cache-store",
+   "cache-use"
+  ],
+  "filters": [
+   "cache"
+  ],
+  "sample_fetches": [
+   "res.cache_hit",
+   "res.cache_name"
+  ],
+  "cli_commands": [
+   "show cache"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/cache"
+ ],
+ "rust_port_notes": "shctx block allocator and shared memory: do not port; keep total-max-size accounting and eviction (LRU by block) approximately. Primary key: hash of host+uri; secondary key from Vary.",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "compression",
+ "title": "HTTP compression",
+ "c_files": [
+  "include/haproxy/compression-t.h",
+  "include/haproxy/compression.h",
+  "include/haproxy/flt_http_comp.h",
+  "include/import/slz-prv.h",
+  "include/import/slz-tables.h",
+  "include/import/slz.h",
+  "src/compression.c",
+  "src/flt_http_comp.c",
+  "src/slz.c",
+  "src/slz_common.c"
+ ],
+ "loc": 16153,
+ "purpose": "gzip/deflate response and request compression.",
+ "depends_on": [
+  "filters",
+  "http-analysis"
+ ],
+ "observable_surface": {
+  "summary": "compression *, filter comp-req/comp-res, maxcomprate, maxcompcpuusage, tune.comp.*, ETag weakening, Vary.",
+  "config_keywords": [
+   "compression",
+   "tune.comp.res.ring",
+   "tune.zlib.memlevel",
+   "tune.zlib.windowsize"
+  ],
+  "filters": [
+   "comp-req",
+   "comp-res",
+   "compression"
+  ],
+  "sample_fetches": [
+   "res.comp",
+   "res.comp_algo"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/compression"
+ ],
+ "rust_port_notes": "slz is stateless and low ratio. flate2 with miniz_oxide (pure Rust) is a valid replacement; compressed bytes and http_comp byte counters differ. feature(SLZ)/feature(ZLIB) gates tests. An slz port is small (static huffman) if byte parity is wanted.",
+ "size": "M",
+ "priority": 3
+},
+{
+ "id": "decompression",
+ "title": "HTTP decompression",
+ "c_files": [
+  "include/haproxy/decompression-t.h",
+  "include/haproxy/flt_decomp.h",
+  "src/flt_decomp.c",
+  "src/uslz.c"
+ ],
+ "loc": 3960,
+ "purpose": "Filter decompressing gzip/deflate payloads.",
+ "depends_on": [
+  "filters"
+ ],
+ "observable_surface": {
+  "summary": "filter decomp-req/decomp-res, decompression *.",
+  "config_keywords": [
+   "decompression"
+  ],
+  "filters": [
+   "decomp-req",
+   "decomp-res"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/decompression"
+ ],
+ "rust_port_notes": "flate2/miniz_oxide streaming inflate. Tests require feature(SLZ).",
+ "size": "M",
+ "priority": 4
+},
+{
+ "id": "bwlim",
+ "title": "Bandwidth limitation",
+ "c_files": [
+  "src/flt_bwlim.c"
+ ],
+ "loc": 1056,
+ "purpose": "bwlim-in/out filters, per stream or shared via stick tables.",
+ "depends_on": [
+  "filters",
+  "stick-tables"
+ ],
+ "observable_surface": {
+  "summary": "filter bwlim-in/out, set-bandwidth-limit.",
+  "actions": [
+   "set-bandwidth-limit"
+  ],
+  "filters": [
+   "bwlim-in",
+   "bwlim-out"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/filters"
+ ],
+ "rust_port_notes": "Port the token computation, min-size and wake-up expiry.",
+ "size": "S",
+ "priority": 4
+},
+{
+ "id": "resolvers",
+ "title": "DNS resolution",
+ "c_files": [
+  "include/haproxy/dgram-t.h",
+  "include/haproxy/dgram.h",
+  "include/haproxy/dns-t.h",
+  "include/haproxy/dns.h",
+  "include/haproxy/dns_ring-t.h",
+  "include/haproxy/dns_ring.h",
+  "include/haproxy/resolvers-t.h",
+  "include/haproxy/resolvers.h",
+  "src/dgram.c",
+  "src/dns.c",
+  "src/dns_ring.c",
+  "src/resolvers.c"
+ ],
+ "loc": 7113,
+ "purpose": "Runtime DNS over UDP/TCP, SRV and server-template population, do-resolve.",
+ "depends_on": [
+  "sockets-protocols",
+  "servers"
+ ],
+ "observable_surface": {
+  "summary": "resolvers section, resolve-*, init-addr, do-resolve, `show resolvers`.",
+  "config_sections": [
+   "resolvers"
+  ],
+  "config_keywords": [
+   "dns-accept-family",
+   "tune.rcvbuf.backend",
+   "tune.rcvbuf.frontend",
+   "tune.sndbuf.backend",
+   "tune.sndbuf.frontend"
+  ],
+  "actions": [
+   "do-resolve"
+  ],
+  "cli_commands": [
+   "show resolvers"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/resolvers"
+ ],
+ "rust_port_notes": "Do not use hickory-resolver semantics directly: hold timers, record ordering, SRV weight mapping, EDNS size and query id randomisation are HAProxy-specific. hickory-proto may be used for the message codec. dns_ring: a channel.",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "fastcgi",
+ "title": "FastCGI",
+ "c_files": [
+  "include/haproxy/fcgi-app-t.h",
+  "include/haproxy/fcgi-app.h",
+  "include/haproxy/fcgi.h",
+  "include/haproxy/mux_fcgi-t.h",
+  "src/fcgi-app.c",
+  "src/fcgi.c",
+  "src/mux_fcgi.c"
+ ],
+ "loc": 6695,
+ "purpose": "fcgi-app section and backend mux.",
+ "depends_on": [
+  "http-core",
+  "connection-layer",
+  "filters"
+ ],
+ "observable_surface": {
+  "summary": "fcgi-app, use-fcgi-app, proto fcgi, FCGI params set.",
+  "config_sections": [
+   "fcgi-app"
+  ],
+  "config_keywords": [
+   "use-fcgi-app"
+  ],
+  "filters": [
+   "fcgi-app"
+  ],
+  "sample_fetches": [
+   "fcgi.docroot",
+   "fcgi.index"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/http-messaging",
+  "reg-tests/http-rules"
+ ],
+ "rust_port_notes": "Parameter list and order in fcgi_set_default_param; stderr logging.",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "spoe",
+ "title": "Stream Processing Offload",
+ "c_files": [
+  "include/haproxy/mux_spop-t.h",
+  "include/haproxy/spoe-t.h",
+  "include/haproxy/spoe.h",
+  "src/flt_spoe.c",
+  "src/mux_spop.c"
+ ],
+ "loc": 7508,
+ "purpose": "SPOE filter and SPOP mux.",
+ "depends_on": [
+  "filters",
+  "connection-layer",
+  "variables"
+ ],
+ "observable_surface": {
+  "summary": "spoe-agent/message/group files, mode spop, send-spoe-group, SPOP 2.0 wire format.",
+  "config_sections": [
+   "spoe-agent",
+   "spoe-group",
+   "spoe-message"
+  ],
+  "actions": [
+   "send-spoe-group"
+  ],
+  "filters": [
+   "spoe"
+  ],
+  "sample_fetches": [
+   "spoe.engine-id"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/spoe",
+  "reg-tests/checks"
+ ],
+ "rust_port_notes": "doc/SPOE.txt defines frames, varints and typed data. Config is a separate file with scopes [engine].",
+ "size": "L",
+ "priority": 3
+},
+{
+ "id": "http-client",
+ "title": "Internal HTTP client",
+ "c_files": [
+  "include/haproxy/http_client-t.h",
+  "include/haproxy/http_client.h",
+  "src/http_client.c",
+  "src/httpclient_cli.c"
+ ],
+ "loc": 2458,
+ "purpose": "Client used by OCSP update, ACME, Lua and the CLI.",
+ "depends_on": [
+  "stream-engine",
+  "http-core",
+  "resolvers"
+ ],
+ "observable_surface": {
+  "summary": "httpclient.* globals, `httpclient` CLI command, internal proxy names in logs.",
+  "config_keywords": [
+   "httpclient.resolvers.disabled",
+   "httpclient.resolvers.id",
+   "httpclient.resolvers.prefer",
+   "httpclient.retries",
+   "httpclient.ssl.ca-file",
+   "httpclient.ssl.verify",
+   "httpclient.timeout.connect"
+  ],
+  "cli_commands": [
+   "httpclient"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/cli",
+  "reg-tests/ssl",
+  "reg-tests/lua"
+ ],
+ "rust_port_notes": "Runs through the normal stream engine over hidden proxies so timeouts, retries and logs behave the same.",
+ "size": "M",
+ "priority": 3
+},
+{
+ "id": "payload-protocols",
+ "title": "Binary protocol converters",
+ "c_files": [
+  "include/haproxy/fix-t.h",
+  "include/haproxy/fix.h",
+  "include/haproxy/mqtt-t.h",
+  "include/haproxy/mqtt.h",
+  "include/haproxy/net_helper.h",
+  "include/haproxy/protobuf-t.h",
+  "include/haproxy/protobuf.h",
+  "include/import/mjson.h",
+  "src/fix.c",
+  "src/mjson.c",
+  "src/mqtt.c",
+  "src/net_helper.c"
+ ],
+ "loc": 4717,
+ "purpose": "FIX, MQTT, Ethernet/IP/TCP header, protobuf/gRPC and JSON query converters.",
+ "depends_on": [
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "fix_*, mqtt_*, eth.*/ip.*/tcp.*, protobuf, ungrpc, json_query.",
+  "converters": [
+   "eth.data",
+   "eth.dst",
+   "eth.hdr",
+   "eth.proto",
+   "eth.src",
+   "eth.vlan",
+   "ip.data",
+   "ip.df",
+   "ip.dst",
+   "ip.fp",
+   "ip.hdr",
+   "ip.proto",
+   "ip.src",
+   "ip.tos",
+   "ip.ttl",
+   "ip.ver",
+   "tcp.dst",
+   "tcp.flags",
+   "tcp.options.mss",
+   "tcp.options.sack",
+   "tcp.options.tsopt",
+   "tcp.options.tsval",
+   "tcp.options.wscale",
+   "tcp.options.wsopt",
+   "tcp.options_list",
+   "tcp.seq",
+   "tcp.src",
+   "tcp.win"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/converter",
+  "reg-tests/protobuf"
+ ],
+ "rust_port_notes": "json_query uses mjson path syntax and lenient parsing: port mjson_find rather than serde_json.",
+ "size": "M",
+ "priority": 3
+},
+{
+ "id": "reverse-http",
+ "title": "Reverse HTTP connections",
+ "c_files": [
+  "include/haproxy/proto_rhttp-t.h",
+  "include/haproxy/proto_rhttp.h",
+  "src/proto_rhttp.c"
+ ],
+ "loc": 566,
+ "purpose": "Listeners fed by outgoing connections, attach-srv.",
+ "depends_on": [
+  "http2",
+  "listeners"
+ ],
+ "observable_surface": {
+  "summary": "rhttp@, attach-srv, nbconn, pool-conn-name (experimental)."
+ },
+ "reg_test_dirs": [
+  "reg-tests/connection"
+ ],
+ "rust_port_notes": "Connection reversal: a connection changes side; design the connection type so ownership can move.",
+ "size": "M",
+ "priority": 4
+},
+{
+ "id": "quic-transport",
+ "title": "QUIC transport",
+ "c_files": [
+  "include/haproxy/proto_quic.h",
+  "include/haproxy/quic_ack-t.h",
+  "include/haproxy/quic_ack.h",
+  "include/haproxy/quic_cid-t.h",
+  "include/haproxy/quic_cid.h",
+  "include/haproxy/quic_cli-t.h",
+  "include/haproxy/quic_conn-t.h",
+  "include/haproxy/quic_conn.h",
+  "include/haproxy/quic_enc.h",
+  "include/haproxy/quic_fctl-t.h",
+  "include/haproxy/quic_fctl.h",
+  "include/haproxy/quic_frame-t.h",
+  "include/haproxy/quic_frame.h",
+  "include/haproxy/quic_loss-t.h",
+  "include/haproxy/quic_loss.h",
+  "include/haproxy/quic_pacing-t.h",
+  "include/haproxy/quic_pacing.h",
+  "include/haproxy/quic_retransmit.h",
+  "include/haproxy/quic_retry.h",
+  "include/haproxy/quic_rules.h",
+  "include/haproxy/quic_rx-t.h",
+  "include/haproxy/quic_rx.h",
+  "include/haproxy/quic_sock-t.h",
+  "include/haproxy/quic_sock.h",
+  "include/haproxy/quic_stats-t.h",
+  "include/haproxy/quic_stats.h",
+  "include/haproxy/quic_stream-t.h",
+  "include/haproxy/quic_stream.h",
+  "include/haproxy/quic_token.h",
+  "include/haproxy/quic_tp-t.h",
+  "include/haproxy/quic_tp.h",
+  "include/haproxy/quic_trace-t.h",
+  "include/haproxy/quic_trace.h",
+  "include/haproxy/quic_tune-t.h",
+  "include/haproxy/quic_tune.h",
+  "include/haproxy/quic_tx-t.h",
+  "include/haproxy/quic_tx.h",
+  "include/haproxy/quic_utils-t.h",
+  "include/haproxy/quic_utils.h",
+  "src/cfgparse-quic.c",
+  "src/proto_quic.c",
+  "src/quic_ack.c",
+  "src/quic_cid.c",
+  "src/quic_cli.c",
+  "src/quic_conn.c",
+  "src/quic_enc.c",
+  "src/quic_fctl.c",
+  "src/quic_frame.c",
+  "src/quic_loss.c",
+  "src/quic_pacing.c",
+  "src/quic_retransmit.c",
+  "src/quic_retry.c",
+  "src/quic_rules.c",
+  "src/quic_rx.c",
+  "src/quic_sock.c",
+  "src/quic_stats.c",
+  "src/quic_stream.c",
+  "src/quic_token.c",
+  "src/quic_tp.c",
+  "src/quic_trace.c",
+  "src/quic_tx.c",
+  "src/xprt_quic.c"
+ ],
+ "loc": 21506,
+ "purpose": "Packet and frame handling, loss recovery, CIDs, retry and tokens, sockets, listener and backend sides.",
+ "depends_on": [
+  "tls-core",
+  "connection-layer"
+ ],
+ "observable_surface": {
+  "summary": "quic4@/quic6@, tune.quic.*, quic-initial rules, `show quic`, quic stats module, limited-quic.",
+  "config_keywords": [
+   "quic-initial",
+   "tune.quic.be.cc.cubic-min-losses",
+   "tune.quic.be.cc.hystart",
+   "tune.quic.be.cc.initial-rtt",
+   "tune.quic.be.cc.max-frame-loss",
+   "tune.quic.be.cc.max-win-size",
+   "tune.quic.be.cc.reorder-ratio",
+   "tune.quic.be.max-idle-timeout",
+   "tune.quic.be.sec.glitches-threshold",
+   "tune.quic.be.stream.data-ratio",
+   "tune.quic.be.stream.max-concurrent",
+   "tune.quic.be.stream.rxbuf",
+   "tune.quic.be.tx.pacing",
+   "tune.quic.be.tx.udp-gso",
+   "tune.quic.fe.cc.cubic-min-losses",
+   "tune.quic.fe.cc.hystart",
+   "tune.quic.fe.cc.initial-rtt",
+   "tune.quic.fe.cc.max-frame-loss",
+   "tune.quic.fe.cc.max-win-size",
+   "tune.quic.fe.cc.reorder-ratio",
+   "tune.quic.fe.max-idle-timeout",
+   "tune.quic.fe.sec.glitches-threshold",
+   "tune.quic.fe.sec.retry-threshold",
+   "tune.quic.fe.sock-per-conn",
+   "tune.quic.fe.stream.data-ratio",
+   "tune.quic.fe.stream.max-concurrent",
+   "tune.quic.fe.stream.max-total",
+   "tune.quic.fe.stream.rxbuf",
+   "tune.quic.fe.tx.pacing",
+   "tune.quic.fe.tx.udp-gso",
+   "tune.quic.interop",
+   "tune.quic.listen",
+   "tune.quic.mem.tx-max",
+   "tune.quic.sec.stateless-reset-rate",
+   "tune.quic.zero-copy-fwd-send"
+  ],
+  "bind_keywords": [
+   "quic-cc-algo",
+   "quic-force-retry",
+   "quic-socket"
+  ],
+  "server_keywords": [
+   "quic-cc-algo"
+  ],
+  "actions": [
+   "accept",
+   "dgram-drop",
+   "do-log",
+   "reject",
+   "send-retry"
+  ],
+  "cli_commands": [
+   "show quic"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/quic"
+ ],
+ "rust_port_notes": "quinn-proto (with rustls) is the realistic base; tune.quic.* knobs, `show quic` fields, retry policy and stats then map only partly. Tests need feature(QUIC) and an HTTP/3 client.",
+ "size": "XL",
+ "priority": 4
+},
+{
+ "id": "quic-tls",
+ "title": "QUIC TLS and crypto",
+ "c_files": [
+  "include/haproxy/quic_openssl_compat-t.h",
+  "include/haproxy/quic_openssl_compat.h",
+  "include/haproxy/quic_ssl-t.h",
+  "include/haproxy/quic_ssl.h",
+  "include/haproxy/quic_tls-t.h",
+  "include/haproxy/quic_tls.h",
+  "src/quic_openssl_compat.c",
+  "src/quic_ssl.c",
+  "src/quic_tls.c"
+ ],
+ "loc": 5040,
+ "purpose": "Key schedule, packet protection, TLS integration.",
+ "depends_on": [
+  "tls-core"
+ ],
+ "observable_surface": {
+  "summary": "feature(QUIC_OPENSSL_COMPAT), transport parameter dumps."
+ },
+ "reg_test_dirs": [
+  "reg-tests/quic"
+ ],
+ "rust_port_notes": "Do not port openssl_compat. rustls quic module supplies keys.",
+ "size": "L",
+ "priority": 4
+},
+{
+ "id": "quic-congestion",
+ "title": "QUIC congestion control",
+ "c_files": [
+  "include/haproxy/quic_cc-t.h",
+  "include/haproxy/quic_cc.h",
+  "include/haproxy/quic_cc_drs.h",
+  "include/haproxy/quic_cc_hystart.h",
+  "src/quic_cc.c",
+  "src/quic_cc_bbr.c",
+  "src/quic_cc_cubic.c",
+  "src/quic_cc_drs.c",
+  "src/quic_cc_newreno.c",
+  "src/quic_cc_nocc.c"
+ ],
+ "loc": 3302,
+ "purpose": "NewReno, CUBIC (HyStart++), BBRv3, nocc, pacing inputs.",
+ "depends_on": [
+  "quic-transport"
+ ],
+ "observable_surface": {
+  "summary": "quic-cc-algo, tune.quic.*.cc.*."
+ },
+ "reg_test_dirs": [
+  "reg-tests/quic"
+ ],
+ "rust_port_notes": "quinn-proto has pluggable controllers; port CUBIC/BBR variants behind its trait.",
+ "size": "L",
+ "priority": 4
+},
+{
+ "id": "http3",
+ "title": "QUIC mux, HTTP/3, QPACK, QMux",
+ "c_files": [
+  "include/haproxy/h3.h",
+  "include/haproxy/h3_stats-t.h",
+  "include/haproxy/h3_stats.h",
+  "include/haproxy/hq_interop.h",
+  "include/haproxy/mux_quic-t.h",
+  "include/haproxy/mux_quic.h",
+  "include/haproxy/mux_quic_priv.h",
+  "include/haproxy/qcm_http.h",
+  "include/haproxy/qcm_qmux.h",
+  "include/haproxy/qcm_trace.h",
+  "include/haproxy/qpack-dec.h",
+  "include/haproxy/qpack-enc.h",
+  "include/haproxy/qpack-t.h",
+  "include/haproxy/qpack-tbl-t.h",
+  "include/haproxy/qpack-tbl.h",
+  "include/haproxy/xprt_qmux.h",
+  "src/h3.c",
+  "src/h3_stats.c",
+  "src/hq_interop.c",
+  "src/mux_quic.c",
+  "src/qcm_http.c",
+  "src/qcm_qmux.c",
+  "src/qcm_trace.c",
+  "src/qpack-dec.c",
+  "src/qpack-enc.c",
+  "src/qpack-tbl.c",
+  "src/xprt_qmux.c"
+ ],
+ "loc": 13948,
+ "purpose": "Stream multiplexing over QUIC and QMux (QUIC frames over TCP), HTTP/3 to HTX.",
+ "depends_on": [
+  "quic-transport",
+  "http-core"
+ ],
+ "observable_surface": {
+  "summary": "alpn h3/hq-interop, proto quic/qmux, h3 stats, H3 error codes."
+ },
+ "reg_test_dirs": [
+  "reg-tests/quic",
+  "reg-tests/qmux"
+ ],
+ "rust_port_notes": "h3 crate is an option but, as with h2, exact error codes and header validation argue for an own implementation. QPACK encoder uses only static table entries.",
+ "size": "XL",
+ "priority": 4
+},
+{
+ "id": "lua",
+ "title": "Lua",
+ "c_files": [
+  "include/haproxy/hlua-t.h",
+  "include/haproxy/hlua.h",
+  "include/haproxy/hlua_fcn.h",
+  "src/hlua.c",
+  "src/hlua_fcn.c"
+ ],
+ "loc": 18571,
+ "purpose": "Embedded Lua 5.3+/5.4 with coroutines bound to streams: actions, services, tasks, fetches, converters, filters, CLI, checks.",
+ "depends_on": [
+  "stream-engine",
+  "samples",
+  "http-analysis",
+  "cli"
+ ],
+ "observable_surface": {
+  "summary": "lua-load*, tune.lua.*, core/TXN/HTTP/Channel/Applet*/Socket/Proxy/Server classes (doc/lua-api).",
+  "config_keywords": [
+   "lua-load",
+   "lua-load-per-thread",
+   "lua-prepend-path",
+   "tune.lua.bool-sample-conversion",
+   "tune.lua.burst-timeout",
+   "tune.lua.forced-yield",
+   "tune.lua.log.loggers",
+   "tune.lua.log.stderr",
+   "tune.lua.maxmem",
+   "tune.lua.openlibs",
+   "tune.lua.service-timeout",
+   "tune.lua.session-timeout",
+   "tune.lua.task-timeout"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/lua",
+  "reg-tests/compression",
+  "reg-tests/mailers"
+ ],
+ "rust_port_notes": "mlua vendors or links C Lua, which violates Rust-only. Pure Rust interpreters (piccolo and similar) are incomplete in stdlib and C API. Needs an explicit decision; ~20 tests gate on feature(LUA).",
+ "size": "XL",
+ "priority": 4
+},
+{
+ "id": "bench-tools",
+ "title": "haterm and haload",
+ "c_files": [
+  "include/haproxy/haload.h",
+  "include/haproxy/hldstream-t.h",
+  "include/haproxy/hstream-t.h",
+  "include/haproxy/hstream.h",
+  "src/haload.c",
+  "src/haload_init.c",
+  "src/haterm.c",
+  "src/haterm_init.c"
+ ],
+ "loc": 6343,
+ "purpose": "Dummy HTTP server (also `mode haterm` in haproxy) and load generator binaries built from the same code.",
+ "depends_on": [
+  "stream-engine",
+  "http-analysis"
+ ],
+ "observable_surface": {
+  "summary": "haterm/haload binaries and options, `mode haterm`, request parameters /?s=&t=..."
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Separate binaries; optional. `mode haterm` is accepted by haproxy configs (cfgparse-listen.c proxy_parse_mode).",
+ "size": "M",
+ "priority": 4
+},
+{
+ "id": "prometheus",
+ "title": "Prometheus exporter (addon)",
+ "c_files": [],
+ "loc": 0,
+ "purpose": "`prometheus-exporter` HTTP service.",
+ "depends_on": [
+  "stats",
+  "http-analysis"
+ ],
+ "observable_surface": {
+  "summary": "http-request use-service prometheus-exporter; metric names and labels; scope/no-maint query parameters.",
+  "actions": [
+   "prometheus-exporter"
+  ]
+ },
+ "reg_test_dirs": [
+  "reg-tests/contrib"
+ ],
+ "rust_port_notes": "Lives in addons/promex, gated by feature(PROMEX). Names derive from stats alt_name plus tables in the C file.",
+ "size": "M",
+ "priority": 3,
+ "extra_files": [
+  "addons/promex/service-prometheus.c",
+  "addons/promex/include/promex/promex.h"
+ ],
+ "extra_loc": 2359
+},
+{
+ "id": "device-detection",
+ "title": "Device detection addons",
+ "c_files": [],
+ "loc": 0,
+ "purpose": "DeviceAtlas, 51Degrees and WURFL bindings.",
+ "depends_on": [
+  "samples"
+ ],
+ "observable_surface": {
+  "summary": "deviceatlas-*, 51degrees-*, wurfl-* globals, da-csv-*, 51d.*, wurfl-get-*.",
+  "config_keywords": [
+   "51degrees-allow-unmatched",
+   "51degrees-cache-size",
+   "51degrees-data-file",
+   "51degrees-difference",
+   "51degrees-drift",
+   "51degrees-property-name-list",
+   "51degrees-property-separator",
+   "51degrees-use-performance-graph",
+   "51degrees-use-predictive-graph",
+   "deviceatlas-cache-size",
+   "deviceatlas-json-file",
+   "deviceatlas-log-level",
+   "deviceatlas-properties-cookie",
+   "deviceatlas-property-separator",
+   "wurfl-cache-size",
+   "wurfl-data-file",
+   "wurfl-engine-mode",
+   "wurfl-information-list",
+   "wurfl-information-list-separator",
+   "wurfl-patch-file",
+   "wurfl-useragent-priority"
+  ],
+  "sample_fetches": [
+   "51d.all",
+   "da-csv-fetch",
+   "wurfl-get",
+   "wurfl-get-all"
+  ],
+  "converters": [
+   "51d.single",
+   "da-csv-conv"
+  ]
+ },
+ "reg_test_dirs": [],
+ "rust_port_notes": "Proprietary C libraries: out of scope under Rust-only rule. Advertise -DEVICEATLAS -51DEGREES -WURFL as a default C build does; keywords are then unknown, matching C.",
+ "size": "S",
+ "priority": 4,
+ "extra_files": [
+  "addons/deviceatlas/da.c",
+  "addons/51degrees/51d.c",
+  "addons/wurfl/wurfl.c"
+ ],
+ "extra_loc": 2592
+}
+]
