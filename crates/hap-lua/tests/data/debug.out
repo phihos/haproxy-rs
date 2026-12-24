@@ -1,0 +1,111 @@
+--- traceback
+stack traceback:
+	case:1: in local 'f'
+	case:2: in main chunk
+msg
+stack traceback:
+	case:1: in local 'f'
+	case:2: in main chunk
+msg
+stack traceback:
+	case:2: in main chunk
+stack traceback:
+	case:1: in local 'f'
+	case:2: in main chunk
+42
+stack traceback:
+	case:1: in local 'f'
+	case:2: in main chunk
+true	boolean
+in method
+stack traceback:
+	case:1: in upvalue 'f'
+	case:3: in method 'm'
+	case:3: in main chunk
+stack traceback:
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	...	(skipping 10 levels)
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in upvalue 'deep'
+	case:4: in local 'deep'
+	case:4: in main chunk
+stack traceback:
+	[C]: in function 'coroutine.yield'
+	case:5: in local 'g'
+	case:5: in function <case:5>
+m
+stack traceback:
+	case:5: in local 'g'
+	case:5: in function <case:5>
+true	stack traceback:
+	case:6: in function <case:6>
+	[C]: in function 'pcall'
+	case:6: in main chunk
+oops
+stack traceback:
+	[C]: in function 'error'
+	[C]: in function 'xpcall'
+	case:7: in function <case:7>
+	case:7: in main chunk
+stack traceback:
+	case:8: in main chunk
+--- getinfo
+source==case short_src=case linedefined=4 lastlinedefined=4 what=Lua currentline=4 nups=4 nparams=2 isvararg=false name=f namewhat=local istailcall=false ftransfer=0
+source==case short_src=case linedefined=0 lastlinedefined=0 what=main currentline=5 nups=1 nparams=0 isvararg=true name=nil namewhat= istailcall=false ftransfer=0
+source==case short_src=case linedefined=4 lastlinedefined=4 what=Lua currentline=-1 nups=4 nparams=2 isvararg=false name=nil namewhat= istailcall=false ftransfer=0
+source==[C] short_src=[C] linedefined=-1 lastlinedefined=-1 what=C currentline=-1 nups=0 nparams=0 isvararg=true name=nil namewhat= istailcall=false ftransfer=0
+source==case short_src=case linedefined=0 lastlinedefined=0 what=main currentline=nil nups=nil nparams=nil isvararg=nil name=nil namewhat=nil istailcall=nil ftransfer=nil
+nil
+source=nil short_src=nil linedefined=nil lastlinedefined=nil what=nil currentline=nil nups=nil nparams=nil isvararg=nil name=getinfo namewhat=field istailcall=nil ftransfer=nil
+true	true
+9,10,11
+false	bad argument #2 to 'debug.getinfo' (invalid option '>')
+false	bad argument #2 to 'debug.getinfo' (invalid option)
+false	bad argument #1 to 'debug.getinfo' (number expected, got table)
+--- locals and upvalues
+p1=1 p2=2 a=10 b=x i=8 
+(vararg)	3
+(vararg)	4
+nil
+a	1	2	99	x
+nil
+(vararg)	v	4
+p1	p2	nil	nil
+false	bad argument #1 to 'debug.getlocal' (level out of range)
+false	bad argument #1 to 'debug.setlocal' (level out of range)
+false	bad argument #3 to 'debug.setlocal' (value expected)
+u1	1
+u2	2
+0
+u1	12
+0
+true	false	userdata	nil
+4
+false	bad argument #2 to 'debug.upvaluejoin' (invalid upvalue index)
+false	bad argument #2 to 'debug.upvaluejoin' (invalid upvalue index)
+	thread
+--- tables
+locked	table	nil	table
+1
+hello5
+false	bad argument #2 to 'debug.setmetatable' (nil or table expected, got number)
+false	bad argument #1 to 'debug.getmetatable' (value expected)
+table	true	true	table	table
+nil	nil	false	bad argument #1 to 'debug.setuservalue' (userdata expected, got number)
+200

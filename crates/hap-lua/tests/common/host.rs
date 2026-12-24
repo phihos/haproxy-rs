@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use hap_lua::{File, Status, SysError, System};
+use hap_lua::{File, Status, SysError, System, Tm};
 
 pub type Sink = Arc<Mutex<dyn Write + Send>>;
 
@@ -107,6 +107,13 @@ impl System for Host {
             .map_or(0, |d| d.as_secs() as i64)
     }
 
+    fn local_time(&mut self, t: i64) -> Option<Tm> {
+        // As with `TZ=UTC`, under which the outputs are recorded.
+        let mut tm = hap_lua::utc_time(t)?;
+        tm.zone = "UTC".to_string();
+        Some(tm)
+    }
+
     fn getenv(&mut self, name: &[u8]) -> Option<Vec<u8>> {
         std::env::var_os(std::ffi::OsStr::from_bytes(name)).map(|v| v.as_bytes().to_vec())
     }
@@ -149,8 +156,12 @@ impl System for Host {
 
     fn remove(&mut self, name: &[u8]) -> Result<(), SysError> {
         let name = path(name);
+        // As `remove` does: a directory goes to `rmdir`.
         std::fs::remove_file(name)
-            .or_else(|e| std::fs::remove_dir(name).map_err(|_| e))
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::IsADirectory => std::fs::remove_dir(name),
+                _ => Err(e),
+            })
             .map_err(error)
     }
 

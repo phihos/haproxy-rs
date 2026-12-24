@@ -445,7 +445,8 @@ fn getregistry(lua: &mut Lua) -> Outcome {
 
 fn setcstacklimit(lua: &mut Lua) -> Outcome {
     lua.check_integer(1)?;
-    give(lua, Value::Int(0))
+    // There is no such limit to set: the one in force is reported.
+    give(lua, Value::Int(200))
 }
 
 /// `pushfuncname`.

@@ -229,7 +229,7 @@ fn conversion(out: &mut String, c: u8, tm: &Tm) {
             compose(out, b"%a %b %e %H:%M:%S %Y");
             Ok(())
         }
-        b'C' => write!(out, "{:02}", year.div_euclid(100)),
+        b'C' => write!(out, "{}", year.div_euclid(100)),
         b'd' => write!(out, "{:02}", tm.mday),
         b'D' | b'x' => {
             compose(out, b"%m/%d/%y");

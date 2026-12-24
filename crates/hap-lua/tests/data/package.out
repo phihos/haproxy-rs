@@ -1,0 +1,50 @@
+--- fields
+true	table	true	true	true	table	4
+/usr/local/share/lua/5.4/?.lua;/usr/local/share/lua/5.4/?/init.lua;/usr/local/lib/lua/5.4/?.lua;/usr/local/lib/lua/5.4/?/init.lua;/usr/share/lua/5.4/?.lua;/usr/share/lua/5.4/?/init.lua;./?.lua;./?/init.lua
+/usr/local/lib/lua/5.4/?.so;/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;/usr/lib/lua/5.4/?.so;/usr/local/lib/lua/5.4/loadall.so;./?.so
+true	true	true
+--- require
+m	true	true	true	1
+false DIR/sub/n.lua
+false DIR/sub/n.lua
+true DIR/nothing.lua
+set by module DIR/self.lua
+false	module 'missing' not found:
+	no field package.preload['missing']
+	no file 'DIR/missing.lua'
+	no file 'DIR/missing/init.lua'
+	no file 'DIR/missing.so'
+false	module 'missing.sub' not found:
+	no field package.preload['missing.sub']
+	no file 'DIR/missing/sub.lua'
+	no file 'DIR/missing/sub/init.lua'
+	no file 'DIR/missing/sub.so'
+	no file 'DIR/missing.so'
+false	error loading module 'bad' from file 'DIR/bad.lua':
+	DIR/bad.lua:1: syntax error near 'x'
+false	DIR/err.lua:1: boom
+false	attempt to yield across a C-call boundary
+false	bad argument #1 to 'require' (string expected, got nil)
+false	module '1.5' not found:
+	no field package.preload['1.5']
+	no file 'DIR/1/5.lua'
+	no file 'DIR/1/5/init.lua'
+	no file 'DIR/1/5.so'
+	no file 'DIR/1.so'
+pre	:preload:
+true	true	true
+no file '/x/q-r'
+	no file '/y/q-r.z'
+	no file ''
+	no file 'q-r'
+nil	no file ''
+false	module 'zz' not found:
+	
+	first said no
+	5
+	
+	last
+zz2:data	data
+false	'package.searchers' must be a table
+false	module 'zz4' not found:
+false	'package.searchers' must be a table

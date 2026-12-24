@@ -1,0 +1,92 @@
+--- time and date
+%a	Fri	Thu
+%A	Friday	Thursday
+%b	Feb	Jan
+%B	February	January
+%c	Fri_Feb_13_23:31:30_2009	Thu_Jan__1_00:00:00_1970
+%C	20	19
+%d	13	01
+%D	02/13/09	01/01/70
+%e	13	_1
+%F	2009-02-13	1970-01-01
+%g	09	70
+%G	2009	1970
+%h	Feb	Jan
+%H	23	00
+%I	11	12
+%j	044	001
+%m	02	01
+%M	31	00
+%n	_	_
+%p	PM	AM
+%r	11:31:30_PM	12:00:00_AM
+%R	23:31	00:00
+%S	30	00
+%t	_	_
+%T	23:31:30	00:00:00
+%u	5	4
+%U	06	00
+%V	07	01
+%w	5	4
+%W	06	00
+%x	02/13/09	01/01/70
+%X	23:31:30	00:00:00
+%y	09	70
+%Y	2009	1970
+%z	+0000	+0000
+%Z	GMT	UTC
+%%	%	%
+%Ec	Fri_Feb_13_23:31:30_2009	Thu_Jan__1_00:00:00_1970
+%Od	13	01
+%EY	2009	1970
+1970-01-01 00:00:00 001 Thu 1970-W01 00 00 70 19
+1969-12-31 23:59:59 365 Wed 1970-W01 52 52 69 19
+1970-01-01 23:59:59 001 Thu 1970-W01 00 00 70 19
+2000-02-29 00:00:00 060 Tue 2000-W09 09 09 00 20
+2019-12-30 00:00:00 364 Mon 2020-W01 52 52 19 20
+2021-01-03 00:00:00 003 Sun 2020-W53 01 00 21 20
+2038-01-19 03:14:08 019 Tue 2038-W03 03 03 38 20
+2100-01-01 00:00:00 001 Fri 2099-W53 00 00 00 21
+1-01-01 00:00:00 001 Mon 1-W01 00 01 01 0
+5-04-19 09:46:40 109 Tue 5-W16 16 16 05 0
+10000-01-01 00:00:00 001 Sat 9999-W52 00 00 00 100
+2009	2	13	23	31	30	6	44	false
+	abc		7	2009	2009
+1234567890	946728000	946733400	981079321
+980895600	2001	1	30	23	0	0	3	30	false
+981201600
+7.0	-7.0	integer	float
+--- errors
+false	bad argument #1 to 'os.date' (invalid conversion specifier '%Q')
+false	bad argument #1 to 'os.date' (invalid conversion specifier '%')
+false	bad argument #1 to 'os.date' (invalid conversion specifier '%E more')
+false	bad argument #1 to 'os.date' (invalid conversion specifier '%Ez')
+false	bad argument #2 to 'os.date' (number expected, got string)
+false	bad argument #2 to 'os.date' (number has no integer representation)
+false	date result cannot be represented in this installation
+false	date result cannot be represented in this installation
+false	field 'year' missing in date table
+false	field 'month' missing in date table
+false	field 'day' missing in date table
+false	field 'day' is not an integer
+false	field 'day' is not an integer
+false	field 'year' is out-of-bound
+false	field 'month' is out-of-bound
+false	bad argument #1 to 'os.time' (table expected, got number)
+false	field 'year' is out-of-bound
+false	bad argument #2 to 'os.difftime' (number expected, got no value)
+false	bad argument #1 to 'os.difftime' (number expected, got no value)
+false	bad argument #1 to 'os.getenv' (string expected, got no value)
+false	bad argument #1 to 'os.remove' (string expected, got no value)
+false	bad argument #2 to 'os.rename' (string expected, got no value)
+false	bad argument #2 to 'os.setlocale' (invalid option 'bad')
+false	bad argument #2 to 'os.setlocale' (string expected, got table)
+--- environment and processes
+true	nil	C	C	C	nil
+true
+true	exit	0
+nil	exit	3
+nil	signal	9
+nil	/nonexistent/x: No such file or directory	2
+nil	No such file or directory	2
+true	true	true	nil	/tmp: Directory not empty	39

@@ -1,0 +1,90 @@
+--- write and read
+file	nil	file	true	true	true	closed file	file (closed)
+false	attempt to use a closed file
+false	attempt to use a closed file
+false	attempt to use a closed file
+one	two	3 4.5 1
+	nil	nil	nil	true
+one
+two
+3 4.5 1
+
+	nil	nil	nil
+on	e
+t	w
+nil
+nil
+6	0	one	3	16	4	two
+[one][two][3 4.5 1]
+one
+two
+3 4.5 1
+on|e;
+t|w;o
+|3; 4|.;5 |1;
+|error 2: case:10: bad argument #3 to 'write' (string expected, got nil)
+--- numbers
+12 -3.5 31 1000.0 0.5 7 nil (i) nil (n) nil (f) nil (n) nil (a) nil (n) 16.0 5.0 
+317
+--- modes and errors
+true	nil	/nonexistent/x: No such file or directory	2
+true	nil	/nonexistent/x: No such file or directory	2
+false	bad argument #2 to 'io.open' (invalid mode)
+false	bad argument #2 to 'io.open' (invalid mode)
+false	bad argument #2 to 'io.open' (invalid mode)
+false	bad argument #1 to 'io.open' (string expected, got no value)
+false	cannot open file '/nonexistent/x' (No such file or directory)
+false	cannot open file '/nonexistent/x' (No such file or directory)
+false	cannot open file '/nonexistent/x/y' (No such file or directory)
+true	nil	Bad file descriptor	9
+true	nil	Bad file descriptor	9
+false	case:4: bad argument #1 to 'read' (invalid format)
+false	case:5: bad argument #1 to 'read' (invalid format)
+false	case:5: bad argument #1 to 'read' (string expected, got table)
+false	case:5: bad argument #1 to 'seek' (invalid option 'x')
+true	nil	Invalid argument	22
+false	case:5: bad argument #2 to 'seek' (number has no integer representation)
+false	case:5: bad argument #1 to 'setvbuf' (invalid option 'x')
+false	case:5: bad argument #1 to 'setvbuf' (string expected, got no value)
+true	true	true	true	true
+false	bad argument #1 to 'io.read' (invalid format)
+false	bad argument #1 to 'io.write' (string expected, got table)
+true	nil	cannot close standard file
+true	nil	cannot close standard file
+false	bad argument #1 to 'io.type' (value expected)
+true
+false	case:7: attempt to use a closed file
+FILE*	nil	false	bad argument #1 to '?' (FILE* expected, got number)
+false	bad argument #1 to '?' (FILE* expected, got no value)
+--- default files and closing
+true	true	false	default output file is closed
+to file 1
+true
+false	default input file is closed
+false	attempt to use a closed file
+nil	
+closed file
+flush
+true	true
+--- popen and tmpfile
+hello
+
+nil	exit	2
+true	exit	0
+false	bad argument #2 to 'io.popen' (invalid mode)
+false	bad argument #2 to 'io.popen' (invalid mode)
+abc
+--- loading files
+loaded	nil	2
+loaded	5	2
+function
+true	nil	attempt to load a text chunk (mode is 'b')
+nil
+:1: syntax error near 'error'
+:1: syntax error near 'error'
+:1: inside
+nil	1
+attempt to load a binary chunk (mode is 't')
+nil	cannot open /nonexistent/x: No such file or directory
+false	cannot open /nonexistent/x: No such file or directory
+1	2
