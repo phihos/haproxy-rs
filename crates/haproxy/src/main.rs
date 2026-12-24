@@ -1,8 +1,237 @@
-//! Command line and process model.
+//! Command line, start-up order and exit codes (C's `main()`).
 
+mod cli;
+mod keywords;
+mod memdebug;
+mod output;
+mod process;
+
+use std::ffi::OsString;
+use std::io::{Read, stderr, stdout};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use hap_config::cond::{self, Facts};
+use hap_config::diag::Diagnostics;
+use hap_config::env::Environment;
+use hap_config::load::{self, ConfigFile};
+use hap_config::parse::Parser;
+use hap_config::read;
+use hap_config::text::os_error;
+
+use cli::{Options, Stop};
+
+/// Most threads of one group unless configured, and most groups.
+const THREADS_PER_GROUP: usize = 16;
+const MAX_GROUPS: usize = 32;
 
 fn main() -> ExitCode {
-    eprintln!("haproxy: nothing is implemented yet");
-    ExitCode::FAILURE
+    let mut args = std::env::args_os();
+    let invoked = args.next().unwrap_or_default().into_vec();
+    let args: Vec<OsString> = args.collect();
+    let mut diag = Diagnostics::new(Box::new(stdout()), Box::new(stderr()), process::exec_path());
+    ExitCode::from(run(&invoked, &args, &mut diag))
+}
+
+fn usage(invoked: &[u8], maxpconn: i64, diag: &mut Diagnostics) -> u8 {
+    let program = invoked.rsplit(|&c| c == b'/').next().unwrap_or_default();
+    diag.print_out(output::version_text());
+    diag.print_err(output::usage_text(program, maxpconn));
+    1
+}
+
+fn run(invoked: &[u8], args: &[OsString], diag: &mut Diagnostics) -> u8 {
+    let mut env = Environment::new(
+        std::env::vars_os().map(|(name, value)| (name.into_vec(), value.into_vec())),
+    );
+    let startup_version = hap_core::version::version().as_bytes();
+    let _ = env.set(b"HAPROXY_STARTUP_VERSION", startup_version, false);
+
+    let options = match cli::parse(args, diag) {
+        Ok(options) => options,
+        Err(Stop::Usage { maxpconn }) => return usage(invoked, maxpconn, diag),
+        Err(Stop::Exit(code)) => return code,
+        Err(Stop::Version { build }) => {
+            diag.print_out(output::version_text());
+            if build {
+                diag.print_out(output::build_text());
+            }
+            return 0;
+        }
+        Err(Stop::Print(text)) => {
+            diag.print_out(format!("{text}\n"));
+            return 0;
+        }
+    };
+    diag.quiet = options.quiet;
+    diag.verbose = options.verbose;
+    diag.diag = options.diag;
+    diag.zero_warning = options.zero_warning;
+    let facts = Facts::of_this_build(options.switches.clone());
+
+    if let Some(condition) = &options.check_condition {
+        let Some(condition) = condition else {
+            return usage(invoked, options.maxpconn, diag);
+        };
+        return match cond::check(condition, &env, &facts) {
+            Ok(true) => 0,
+            Ok(false) => 1,
+            Err(message) => {
+                diag.alert(message);
+                2
+            }
+        };
+    }
+    if let Some(dir) = &options.change_dir
+        && let Err(error) = std::env::set_current_dir(dir)
+    {
+        let message = [
+            b"Could not change to directory ",
+            dir.as_bytes(),
+            b" : ",
+            os_error(&error).as_bytes(),
+        ]
+        .concat();
+        diag.alert(message);
+        return 1;
+    }
+    start(invoked, &options, facts, &mut env, diag)
+}
+
+/// Reads the configuration twice, as C does: first what decides how to start,
+/// then everything.
+fn start(
+    invoked: &[u8],
+    options: &Options,
+    facts: Facts,
+    env: &mut Environment,
+    diag: &mut Diagnostics,
+) -> u8 {
+    let mut parser = Parser::new(facts);
+    parser.dump = options.dump_config;
+
+    diag.prefix = Some("config");
+    let files = match load_files(options, diag) {
+        Ok(Some(files)) => files,
+        Ok(None) => return usage(invoked, options.maxpconn, diag),
+        Err(load::Reported) => return 1,
+    };
+    if read::read(&files, &mut parser, env, diag, true).is_err() {
+        return 1;
+    }
+    diag.prefix = None;
+
+    if !options.master_cli.is_empty() && !options.master_worker {
+        diag.alert("a master CLI socket was defined, but master-worker mode (-W) is not enabled.");
+        return 1;
+    }
+
+    // Debug mode wins over quiet, but says so only if it may speak.
+    if options.debug && !options.daemon && options.quiet {
+        diag.warning("<debug> mode incompatible with <quiet> and <daemon>. Keeping <debug> only.");
+        diag.quiet = false;
+    }
+
+    diag.prefix = Some("config");
+    let local_peer = options.local_peer.clone();
+    let local_peer = local_peer.unwrap_or_else(process::host_name);
+    let _ = env.set(b"HAPROXY_LOCALPEER", &local_peer, true);
+    let _ = env.set(b"HAPROXY_WORKER_ID", worker_id().as_bytes(), true);
+    parser.restart();
+    if read::read(&files, &mut parser, env, diag, false).is_err() {
+        return 1;
+    }
+    diag.prefix = None;
+
+    finish(invoked, options, diag)
+}
+
+/// `Ok(None)` when no file was given.
+fn load_files(
+    options: &Options,
+    diag: &mut Diagnostics,
+) -> Result<Option<Vec<ConfigFile>>, load::Reported> {
+    let paths = load::expand_directories(&options.files, diag)?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    paths
+        .iter()
+        .map(|path| load::load(path, diag))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// What comes after the configuration has been accepted.
+fn finish(invoked: &[u8], options: &Options, diag: &mut Diagnostics) -> u8 {
+    let threads = process::usable_cpus().min(THREADS_PER_GROUP * MAX_GROUPS);
+    let groups = threads.div_ceil(THREADS_PER_GROUP);
+    diag.diag_notice(format!(
+        "Created {threads} threads split into {groups} groups"
+    ));
+
+    if diag.warned() && diag.zero_warning {
+        diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
+        return 1;
+    }
+    if let Some(classes) = &options.dump_keywords {
+        keywords::dump(classes, diag);
+    }
+    if options.check {
+        if diag.warned() {
+            diag.say("Warnings were found.\n");
+        }
+        // No section that can declare a listener exists yet.
+        diag.say("Configuration file has no error but will not start (no listener) => exit(2).\n");
+        return 2;
+    }
+    if options.dump_config.is_some() {
+        return 0;
+    }
+
+    let mode = if options.master_worker {
+        Some("master-worker mode (-W, -Ws)")
+    } else if options.daemon {
+        Some("daemon mode (-D)")
+    } else if options
+        .old_socket
+        .as_ref()
+        .is_some_and(|s| s != "/dev/null")
+    {
+        Some("taking over listeners (-x)")
+    } else {
+        None
+    };
+    if let Some(mode) = mode {
+        diag.alert(format!("{mode} is not implemented yet"));
+        return 1;
+    }
+    let message = [
+        b"[",
+        invoked,
+        b".main()] No enabled listener found (check for 'bind' directives) ! Exiting.",
+    ]
+    .concat();
+    diag.alert(message);
+    1
+}
+
+/// A UUID of version 7, which orders by the time it was made.
+fn worker_id() -> String {
+    let mut random = [0u8; 16];
+    // Without a source of randomness the time still tells workers apart.
+    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut random));
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let id = u128::from_be_bytes(random);
+    let version = (id >> 64) as u16 & 0x0fff | 0x7000;
+    let variant = (id >> 48) as u16 & 0x3fff | 0x8000;
+    format!(
+        "{:08x}-{:04x}-{version:04x}-{variant:04x}-{:012x}",
+        millis >> 16,
+        millis & 0xffff,
+        id as u64 & 0xffff_ffff_ffff
+    )
 }

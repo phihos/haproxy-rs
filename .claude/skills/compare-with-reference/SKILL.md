@@ -1,0 +1,24 @@
+---
+name: compare-with-reference
+description: Run many command lines through the C reference haproxy and ours and diff exit status, stdout and stderr. Use to check command-line handling, -c, -cc and diagnostics, or to find out how the reference behaves for a list of inputs.
+---
+# Compare command lines with the reference
+
+```sh
+cargo build
+printf '%s\n' "-cc 'streq(a,b)'" 'X=1 -c -f a.cfg' > /tmp/cases
+python3 -B .claude/skills/compare-with-reference/scripts/compare.py /tmp/cases --files /tmp/inputs
+```
+
+One case per line: arguments only, shell quoting, optional leading `NAME=VALUE`. `--files DIR` puts config files into each
+case's working directory. For whole `port/configs/*.cfg` cases, call `compare()` of
+`.claude/skills/catch-up/scripts/configs.py` as `port.py check` does.
+
+## Reference behaviour that looks like a bug and is not
+
+- `-c` reads the configuration twice: a discovery pass (only `global` keywords flagged for it; errors end the process
+  there) and then everything. So a keyword's message can come from either pass, and `setenv` from pass one is visible in
+  pass two.
+- `-cc` tokenizes its argument in place: a variable longer than its `$NAME` overwrites unread input ("Unmatched quote").
+- A `${NAME-default}` on the first line that needs the word buffer is parsed twice and reports an unmatched brace.
+- Test each new message on a line that is not the first of its file for that reason.

@@ -363,6 +363,8 @@ impl Lexer<'_> {
         }
         let name: Vec<u8> = (name_start..pos).map(|i| self.buffers.at(i)).collect();
         let Ok(found) = variable(&name) else {
+            // C leaves the line terminated after the name, and shows it so.
+            self.buffers.set_input(pos, 0);
             self.errors |= Errors::BAD_VARIABLE_NAME;
             return Err(name_start);
         };

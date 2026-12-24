@@ -12,6 +12,7 @@ use hap_core::number::strtol;
 use hap_core::version;
 
 use crate::env::Environment;
+use crate::lexer::{self, Errors, InvalidVariable, Syntax};
 use crate::text::cat;
 
 /// Most nesting and chaining of a condition (`MAX_CFG_RECURSION`).
@@ -463,6 +464,51 @@ pub fn evaluate(text: &[u8], env: &Environment, facts: &Facts) -> Result<bool, C
             message,
             at: parser.pos,
         })
+}
+
+/// Evaluates the argument of `-cc`: tokenized like a configuration line, in
+/// place, then read as one condition. `Err` is the message to report.
+pub fn check(condition: &[u8], env: &Environment, facts: &Facts) -> Result<bool, Vec<u8>> {
+    let mut line = condition.to_vec();
+    let max_out = line.len() + 1;
+    let lookup = |name: &[u8]| match name {
+        b".LINE" => Ok(Some(b"0".to_vec())),
+        b".FILE" | b".SECTION" => Ok(None),
+        [b'.', ..] => Err(InvalidVariable),
+        _ => Ok(env.get(name).map(<[u8]>::to_vec)),
+    };
+    let syntax = Syntax::all() - Syntax::COMMENTS;
+    let parsed = lexer::parse_line(&mut line, None, max_out, syntax, &lookup);
+    let errors = [
+        (
+            Errors::UNMATCHED_QUOTE,
+            "Syntax Error in condition: Unmatched quote.",
+        ),
+        (
+            Errors::BAD_HEX,
+            "Syntax Error in condition: Truncated or invalid hexadecimal sequence.",
+        ),
+        (Errors::TOO_LARGE, "Error in condition: Line too long."),
+        (
+            Errors::TOO_MANY_WORDS,
+            "Error in condition: Too many words.",
+        ),
+        (
+            Errors::all(),
+            "Unhandled error in condition, please report this to the developers.",
+        ),
+    ];
+    if let Some((_, message)) = errors.iter().find(|(e, _)| parsed.errors.intersects(*e)) {
+        return Err(message.as_bytes().to_vec());
+    }
+    // The words become one expression again.
+    line.truncate(parsed.out_len.saturating_sub(1));
+    for c in &mut line {
+        if *c == 0 {
+            *c = b' ';
+        }
+    }
+    evaluate(&line, env, facts).map_err(|e| cat(&[b"Failed to evaluate condition: ", &e.message]))
 }
 
 #[cfg(test)]
