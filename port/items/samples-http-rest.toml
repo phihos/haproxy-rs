@@ -1,5 +1,5 @@
 title = "Remaining HTTP and core fetches and converters"
-status = "ready"
+status = "active"
 priority = 8
 depends_on = ["sample-engine"]
 touches = ["crates/hap-sample/"]
