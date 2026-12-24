@@ -48,8 +48,15 @@ hits most cases (a section we lack, a keyword of another item) hides everything 
 Two thousand such cases take a minute and found what hand-written ones had not (a second `id` line, a rule after
 `use_backend`, errors in `defaults` sections only). Leave out of `lines` what needs fetches we do not have.
 
-Configuration cases for `port/configs` are protected: implementers cannot commit them, so turn what the fuzzer found into
-unit tests and name the cases in the report.
+New files in `port/configs` may be added (existing ones are protected). `-c` stops after 50 lines with a fatal
+error, so give a file of bad lines at most 45, or the rest is compared with nothing and still "passes". Messages of the
+checks after reading only come from a file without a single parse error, and a check that ends everything (a missing
+`healthcheck`, a check without a port) hides what follows: one file for each.
+
+Settings that travel from line to line (`default-server`, `from`) only show their mistakes in the checks after reading.
+Give `fuzz_config.py` a second spec whose `lines` hardly ever fail while parsing, so that most cases get that far. In
+C, look at what the caller does with the code: the `server` keywords drop `ERR_ALERT`, `ERR_WARN` and even `ERR_ABORT`
+without `ERR_FATAL`.
 
 `ignore` in the spec is a regex of output lines that may differ (thread counts depend on parts not built yet:
 `usable CPUs detected|Created .* threads`). Sections we do not have yet make every case differ: do not use them in `head`.
