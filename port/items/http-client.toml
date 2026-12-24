@@ -1,0 +1,12 @@
+title = "The internal HTTP client and its CLI command"
+status = "ready"
+priority = 12
+depends_on = ["h1-connections", "tls-backend"]
+touches = ["crates/hap-proxy/src/httpclient/"]
+subsystems = []
+upstream = ["src/http_client.c", "src/httpclient_cli.c"]
+vtc = ["reg-tests/cli/httpclient_no_headers.vtc"]
+details = """
+The client that OCSP updates, Lua's core.httpclient and ACME use, with its three internal proxies and settings (httpclient.*), and `httpclient <method> <uri>` in expert mode. Requests go through the usual streams and
+server connections. Before the start: check the names of the source files.
+"""

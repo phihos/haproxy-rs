@@ -1,0 +1,15 @@
+title = "Runtime API: maps, ACLs and payloads"
+status = "ready"
+priority = 6
+depends_on = ["cli-core", "sample-registry"]
+touches = ["crates/hap-proxy/src/cli/maps.rs", "crates/hap-sample/src/pattern/"]
+subsystems = []
+upstream = ["src/map.c: the CLI part", "src/pattern.c: pat_ref_*(), generations", "src/cli.c: payloads"]
+vtc = ["reg-tests/http-rules/acl_map_updates.vtc", "reg-tests/http-rules/cli_acl_map.vtc", "reg-tests/http-rules/map_acl_long_lines.vtc", "reg-tests/http-rules/acl_icase_tree.vtc", "reg-tests/cli/payload_parsing.vtc"]
+details = """
+show, get, set, add, del, clear, prepare and commit of map and acl, by file, #id and @version, payloads with their own end marks, `opt@` and `virt@` files, and the rules which change maps at run time (set-map, del-map,
+add-acl, del-acl) on the same data.
+Lookups run on every thread for every request: a change of a large map must not stop them, and a request sees the old or the new entry, never none. Measure lookups while a map of 100000 lines is replaced by prepare, add
+and commit, and `show map` with a slow reader.
+Proof: compare-cli with cases for each command, random sequences of them included.
+"""

@@ -1,14 +1,14 @@
-title = "The runtime API: sessions, servers, maps, errors, wait"
+title = "Runtime API: sessions, errors and the counters nobody feeds"
 status = "ready"
 priority = 9
 depends_on = ["cli-core", "server-queues"]
-touches = ["crates/hap-proxy/src/cli/"]
+touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/cli/errors.rs"]
 subsystems = []
-upstream = ["src/stream.c: cli_parse_show_sess(), shutdown session", "src/server.c, src/proxy.c: show servers state and conn, show backend", "src/map.c, src/acl.c: map and ACL commands with versions", "src/cli.c: wait, show fd, show errors via src/proxy.c: cli_io_handler_show_errors()", "src/server.c: add server, del server"]
-vtc = ["reg-tests/http-rules/acl_map_updates.vtc", "reg-tests/http-rules/cli_acl_map.vtc", "reg-tests/http-rules/map_acl_long_lines.vtc", "reg-tests/http-rules/acl_icase_tree.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc"]
+upstream = ["src/stream.c: cli_parse_show_sess(), shutdown session", "src/proxy.c: show backend", "src/cli.c: show fd, show errors via src/proxy.c: cli_io_handler_show_errors()"]
+vtc = []
 details = """
-What cli-core left: all map and ACL commands (show, get, set, add, del, clear, prepare, commit, by #id and @version, payloads), show servers state and conn, show backend, show sess with its filters, shutdown session
-and sessions, wait, kill, set server name, add, enable and del server, set rate-limit for the rest, the `shutdown` family.
+What cli-core left: show backend, show sess with its filters, shutdown session
+and sessions, kill, set rate-limit for the rest, the `shutdown` family.
 `show errors` needs the H1 parser to keep the position of an error, the captured bytes and C's state names; add that to hap_http::h1 without slowing the good path.
 The counters nobody feeds are in the report of cli-core: h1_* columns, qcur, qmax, idle connections, comp_*, cache_*, ssl_*; each belongs to the item that brings the function. Bytes are counted at the end of a stream,
 in C while it runs: count them as they pass, `show stat` of a long download shows it.
