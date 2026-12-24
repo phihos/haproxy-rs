@@ -1,0 +1,119 @@
+//! Descriptors handed over by the parent process: `fd@N` and `sockpair@N`.
+
+use std::collections::HashSet;
+use std::io;
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+
+use hap_core::addr::{Address, SocketInfo};
+
+use crate::sockaddr::query_name;
+use crate::sys;
+
+/// What `str2sa_range()` asks of an inherited socket, for
+/// `hap_core::addr::AddrEnv::socket()`. The error is the system's message.
+///
+/// C does not restore the abstract families here: an abstract socket is a UNIX
+/// socket with an empty path. A socket of a family HAProxy has no protocol for
+/// is reported without address.
+pub fn socket_info(fd: i32) -> Result<SocketInfo, String> {
+    let local = query_name(fd, false).map_err(|e| sys::error_text(&e))?;
+    let stream = sys::get_int(fd, libc::SOL_SOCKET, libc::SO_TYPE)
+        .ok()
+        .map(|kind| kind == libc::SOCK_STREAM);
+    let (address, port) = match local.as_socket() {
+        Some(inet) if inet.is_ipv4() || inet.is_ipv6() => {
+            let address = match inet.ip() {
+                std::net::IpAddr::V4(ip) => Address::V4(ip),
+                std::net::IpAddr::V6(ip) => Address::V6(ip),
+            };
+            (address, inet.port())
+        }
+        _ if local.family() == libc::AF_UNIX as libc::sa_family_t => {
+            let path = local
+                .as_pathname()
+                .map(|p| p.as_os_str().as_bytes().to_vec())
+                .unwrap_or_default();
+            (Address::Unix(path), 0)
+        }
+        _ => (Address::Unresolved(None), 0),
+    };
+    Ok(SocketInfo {
+        address,
+        port,
+        stream,
+    })
+}
+
+/// Hands out the inherited descriptors the configuration names. Create it once,
+/// at startup.
+#[derive(Debug, Default)]
+pub struct InheritedFds {
+    taken: HashSet<RawFd>,
+}
+
+impl InheritedFds {
+    /// Takes descriptor `fd` over. A second listener on the same one gets a
+    /// duplicate. The error is the message of `dup()` or `fcntl()`.
+    pub fn claim(&mut self, fd: RawFd) -> io::Result<OwnedFd> {
+        if fd < 0 {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        }
+        // SAFETY: fcntl(F_GETFD) takes no pointers and only reads the flags.
+        if unsafe { libc::fcntl(fd, libc::F_GETFD) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        if self.taken.insert(fd) {
+            // SAFETY: `fd` is open, it was inherited from the parent and is
+            // named by the configuration, so no object of this process owns
+            // it, and `taken` hands it out only once.
+            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+        // SAFETY: `fd` is open, as checked above, and is only borrowed for the
+        // duplication.
+        unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::os::fd::{AsRawFd, IntoRawFd};
+    use std::os::unix::net::UnixDatagram;
+
+    use super::*;
+
+    #[test]
+    fn inspection() {
+        let tcp = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let info = socket_info(tcp.as_raw_fd()).expect("socket");
+        assert_eq!(info.address, Address::V4([127, 0, 0, 1].into()));
+        assert_eq!(info.port, tcp.local_addr().expect("name").port());
+        assert_eq!(info.stream, Some(true));
+
+        let unix = UnixDatagram::unbound().expect("socket");
+        let info = socket_info(unix.as_raw_fd()).expect("socket");
+        assert_eq!(info.address, Address::Unix(Vec::new()));
+        assert_eq!(info.stream, Some(false));
+
+        let file = std::fs::File::open("/dev/null").expect("open");
+        assert_eq!(
+            socket_info(file.as_raw_fd()).unwrap_err(),
+            "Socket operation on non-socket"
+        );
+        assert_eq!(socket_info(1_000_000).unwrap_err(), "Bad file descriptor");
+    }
+
+    #[test]
+    fn claimed_once() {
+        let fd = TcpListener::bind("127.0.0.1:0")
+            .expect("bind")
+            .into_raw_fd();
+        let mut inherited = InheritedFds::default();
+        let first = inherited.claim(fd).expect("claim");
+        let second = inherited.claim(fd).expect("claim");
+        assert_eq!(first.as_raw_fd(), fd);
+        assert_ne!(second.as_raw_fd(), fd);
+        assert!(inherited.claim(1_000_000).is_err());
+    }
+}

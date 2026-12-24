@@ -6,3 +6,17 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+bitflags = "2"
+hap-core = { path = "../hap-core" }
+libc = "0.2"
+nix = { version = "0.32", features = ["fs", "socket", "uio"] }
+socket2 = { version = "0.6", features = ["all"] }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "net"] }
+
+[dev-dependencies]
+hap-core = { path = "../hap-core" }
+libc = "0.2"
+tokio = { version = "1", features = ["io-util", "macros", "rt", "time"] }

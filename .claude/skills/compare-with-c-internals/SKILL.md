@@ -30,6 +30,20 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 5. Record a few hundred C dumps as test data, so `cargo test` holds the result without C. See
    `crates/hap-http/tests/data/record.py`, which also records the proxy's answers.
 
+## Functions that take a connection
+
+`conn_recv_proxy()`, `make_proxy_line()` and the like need no proxy, only this (Rust side and driver:
+`crates/hap-net/tests/data/record.py`):
+
+- `int main(int argc, char **argv)` exactly (global.h declares it); `fdtab = calloc(1024, sizeof(*fdtab))`.
+- Input: write to one end of a `socketpair()`, set `fdtab[fd].state = FD_EV_READY_R`,
+  `conn.flags = CO_FL_CTRL_READY`, `conn.handle.fd`, `conn.owner = &sess`, `LIST_INIT(&conn.tlv_list)`.
+  `recv()` back what is left to learn how much was consumed. `memset(trash.area, 0, trash.size)` per case:
+  C reads past short input.
+- `struct netns_entry.node.key` is a pointer, not an array.
+- Addresses: set `conn.src`/`conn.dst` and no syscall is made. `conn.target` is `&listener.obj_type` or
+  `&server.obj_type` (decides front or back); a fake `struct xprt_ops` provides ALPN.
+
 ## Stateful code (edit sequences)
 
 One case is a line of operations applied to one object, both sides printing after each. `crates/hap-http/tests/data/record_values.py`

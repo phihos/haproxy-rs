@@ -1,0 +1,232 @@
+//! An established stream connection. TLS will sit between [`Transport`] and the
+//! socket, so users only see bytes.
+
+use std::io::{self, Read};
+use std::net::Shutdown;
+use std::os::fd::{AsRawFd, RawFd};
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+
+use nix::sys::socket::{MsgFlags, recv};
+use socket2::{SockRef, Socket};
+use tokio::io::unix::AsyncFd;
+use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
+
+use crate::connect::{KeepAlive, PortLease};
+use crate::sockaddr::{Peer, from_sockaddr, original_destination};
+use crate::sys;
+
+/// The options a frontend sets on an accepted connection
+/// (`session_accept_fd()`).
+#[derive(Debug, Clone, Default)]
+pub struct ClientOptions {
+    /// `option tcpka` or `clitcpka`.
+    pub keepalive: Option<KeepAlive>,
+    /// `option nolinger`.
+    pub nolinger: bool,
+    /// The bind line's `mss` if negative: how much to lower it by.
+    pub mss: i32,
+    /// `tune.sndbuf.client` and `tune.rcvbuf.client`.
+    pub sndbuf: Option<i32>,
+    pub rcvbuf: Option<i32>,
+}
+
+/// A connected, non-blocking stream socket registered with the thread's
+/// runtime.
+#[derive(Debug)]
+pub struct Transport {
+    io: AsyncFd<Socket>,
+    inet: bool,
+    /// Closing resets the connection (`FD_LINGER_RISK`), unless the peer has
+    /// closed its side.
+    linger_risk: bool,
+    /// The source port it was taken from, returned when dropped.
+    _port: Option<PortLease>,
+}
+
+impl Transport {
+    /// Takes a non-blocking socket. Must be called within a runtime.
+    pub(crate) fn new(socket: Socket, inet: bool) -> io::Result<Self> {
+        // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
+        // stays open and the same for as long as the `AsyncFd`.
+        let io = unsafe { AsyncFd::register(socket) }?;
+        Ok(Self {
+            io,
+            inet,
+            linger_risk: false,
+            _port: None,
+        })
+    }
+
+    pub(crate) fn with_port(mut self, port: Option<PortLease>) -> Self {
+        self._port = port;
+        self
+    }
+
+    pub(crate) fn socket(&self) -> &Socket {
+        self.io.get_ref()
+    }
+
+    pub fn is_inet(&self) -> bool {
+        self.inet
+    }
+
+    /// `getpeername()`: the source of a client, the destination of a server.
+    pub fn peer_address(&self) -> io::Result<Peer> {
+        Ok(from_sockaddr(&self.socket().peer_addr()?))
+    }
+
+    /// `getsockname()`.
+    pub fn local_address(&self) -> io::Result<Peer> {
+        Ok(from_sockaddr(&self.socket().local_addr()?))
+    }
+
+    /// The address a client connected to, before any redirection.
+    pub fn destination_address(&self) -> io::Result<Peer> {
+        Ok(from_sockaddr(&original_destination(SockRef::from(
+            self.socket(),
+        ))?))
+    }
+
+    /// Failures to set an option are ignored, as C does.
+    pub fn apply_client_options(&mut self, options: &ClientOptions) {
+        const TCP: i32 = libc::IPPROTO_TCP;
+        let fd = self.as_raw_fd();
+        if self.inet {
+            let _ = sys::set_int(fd, TCP, libc::TCP_NODELAY, 1);
+            if let Some(keepalive) = &options.keepalive {
+                keepalive.apply(fd);
+            }
+            if options.nolinger {
+                self.linger_risk = true;
+            }
+            if options.mss < 0
+                && let Ok(mss) = sys::get_int(fd, TCP, libc::TCP_MAXSEG)
+            {
+                let lowered = mss.saturating_add(options.mss);
+                let _ = sys::set_int(fd, TCP, libc::TCP_MAXSEG, lowered);
+            }
+        }
+        if let Some(size) = options.sndbuf {
+            let _ = sys::set_int(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, size);
+        }
+        if let Some(size) = options.rcvbuf {
+            let _ = sys::set_int(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, size);
+        }
+    }
+
+    pub fn set_linger_risk(&mut self, risk: bool) {
+        self.linger_risk = risk;
+    }
+
+    pub fn linger_risk(&self) -> bool {
+        self.linger_risk
+    }
+
+    /// Waits until there is something to read, or the peer has closed.
+    pub async fn readable(&self) -> io::Result<()> {
+        self.io.readable().await?.retain_ready();
+        Ok(())
+    }
+
+    /// Waits until there is room to write.
+    pub async fn writable(&self) -> io::Result<()> {
+        self.io.writable().await?.retain_ready();
+        Ok(())
+    }
+
+    /// Looks at what has arrived without taking it, waiting for at least one
+    /// byte or the end of the stream.
+    pub async fn peek(&self, buf: &mut [u8]) -> io::Result<usize> {
+        let fd = self.as_raw_fd();
+        self.io
+            .async_io(Interest::READABLE, |_| {
+                Ok(recv(fd, buf, MsgFlags::MSG_PEEK)?)
+            })
+            .await
+    }
+
+    /// One `send()`. `more` announces that data follows (`MSG_MORE`).
+    pub fn poll_send(
+        &self,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+        more: bool,
+    ) -> Poll<io::Result<usize>> {
+        let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
+        loop {
+            let mut guard = ready!(self.io.poll_write_ready(cx))?;
+            match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
+                Ok(result) => return Poll::Ready(result),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+
+    /// Half-closes the receiving side.
+    pub fn shutdown_read(&self) -> io::Result<()> {
+        self.socket().shutdown(Shutdown::Read)
+    }
+}
+
+impl AsRawFd for Transport {
+    fn as_raw_fd(&self) -> RawFd {
+        self.socket().as_raw_fd()
+    }
+}
+
+impl AsyncRead for Transport {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+        let read = loop {
+            let mut guard = ready!(self.io.poll_read_ready(cx))?;
+            let space = buf.initialize_unfilled();
+            match guard.try_io(|io| io.get_ref().read(space)) {
+                Ok(result) => break result?,
+                Err(_would_block) => continue,
+            }
+        };
+        if read == 0 {
+            // The peer closed first, so there is no risk in closing normally.
+            self.linger_risk = false;
+        }
+        buf.advance(read);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Transport {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.poll_send(cx, buf, false)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    /// Half-closes the sending side.
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.socket().shutdown(Shutdown::Write) {
+            Err(e) if e.kind() != io::ErrorKind::NotConnected => Poll::Ready(Err(e)),
+            _ => Poll::Ready(Ok(())),
+        }
+    }
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        if self.linger_risk {
+            let _ = sys::set_linger(self.as_raw_fd(), 1, 0);
+        }
+    }
+}

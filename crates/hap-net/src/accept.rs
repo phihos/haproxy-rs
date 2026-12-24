@@ -1,0 +1,240 @@
+//! Accepting connections.
+
+use std::io;
+use std::os::fd::{AsRawFd, RawFd};
+
+use hap_core::addr::Address;
+use socket2::Socket;
+use tokio::io::Interest;
+use tokio::io::unix::AsyncFd;
+
+use crate::listen::Receiver;
+use crate::sockaddr::{Peer, from_sockaddr};
+use crate::sockpair::recv_fd;
+use crate::sys::{self, errno};
+use crate::transport::Transport;
+
+#[derive(Debug, Clone, Default)]
+pub struct AcceptOptions {
+    /// Descriptors from this one on are refused (`global.maxsock`).
+    pub max_fd: Option<RawFd>,
+    /// `harden.reject-privileged-ports.tcp reject`.
+    pub reject_privileged_ports: bool,
+    /// The master marks what it accepts close-on-exec.
+    pub cloexec: bool,
+}
+
+#[derive(Debug)]
+pub struct Accepted {
+    pub transport: Transport,
+    /// The client as `accept()` names it. A `sockpair@` client is a UNIX one
+    /// without a path.
+    pub peer: Peer,
+}
+
+/// Why nothing was accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptError {
+    /// `EINTR` or `ECONNABORTED`.
+    Interrupted,
+    /// The listening socket was shut down.
+    Closed,
+    /// `ENFILE`.
+    SystemFdLimit,
+    /// `EMFILE`.
+    ProcessFdLimit,
+    /// `ENOBUFS` or `ENOMEM`.
+    Memory,
+    /// The descriptor is beyond the limit; the connection was closed.
+    MaxSock,
+    /// The client used a privileged port; the connection was closed.
+    PrivilegedPort,
+    Other(i32),
+}
+
+/// What the accept loop does about an error (`CO_AC_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptAction {
+    Retry,
+    /// Let other tasks run for a moment.
+    Yield,
+    /// Stop accepting for a while.
+    Pause,
+}
+
+impl AcceptError {
+    fn from_errno(code: i32) -> Self {
+        match code {
+            libc::EINTR | libc::ECONNABORTED => Self::Interrupted,
+            libc::EINVAL => Self::Closed,
+            libc::ENFILE => Self::SystemFdLimit,
+            libc::EMFILE => Self::ProcessFdLimit,
+            libc::ENOBUFS | libc::ENOMEM => Self::Memory,
+            other => Self::Other(other),
+        }
+    }
+
+    pub fn action(self) -> AcceptAction {
+        match self {
+            Self::Interrupted => AcceptAction::Retry,
+            Self::Other(_) => AcceptAction::Yield,
+            _ => AcceptAction::Pause,
+        }
+    }
+
+    /// A lack of resources that may pass.
+    pub fn is_exhaustion(self) -> bool {
+        matches!(
+            self,
+            Self::SystemFdLimit | Self::ProcessFdLimit | Self::Memory
+        )
+    }
+
+    /// The `LOG_EMERG` line of the proxy, if there is one.
+    pub fn log_message(self, proxy: &str, actconn: u32, maxsock: i32) -> Option<String> {
+        Some(match self {
+            Self::SystemFdLimit => format!(
+                "Proxy {proxy} reached system FD limit (actconn={actconn}). Please check system tunables."
+            ),
+            Self::ProcessFdLimit => format!(
+                "Proxy {proxy} reached process FD limit (maxsock={maxsock}). Please check 'ulimit-n' and restart."
+            ),
+            Self::Memory => format!(
+                "Proxy {proxy} reached system memory limit (actconn={actconn}). Please check system tunables."
+            ),
+            Self::MaxSock => format!(
+                "Proxy {proxy} reached the configured maximum connection limit. Please check the global 'maxconn' value."
+            ),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Inet,
+    Unix,
+    Sockpair,
+}
+
+/// A listening socket registered with the thread's runtime.
+#[derive(Debug)]
+pub struct Listener {
+    io: AsyncFd<Socket>,
+    kind: Kind,
+}
+
+impl Listener {
+    /// Takes a receiver that listens. Must be called within a runtime.
+    pub fn new(receiver: Receiver) -> io::Result<Self> {
+        let kind = match receiver.endpoint.address {
+            Address::V4(_) | Address::V6(_) => Kind::Inet,
+            Address::Sockpair(_) => Kind::Sockpair,
+            _ => Kind::Unix,
+        };
+        // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
+        // stays open and the same for as long as the `AsyncFd`.
+        let io = unsafe { AsyncFd::register_with_interest(receiver.socket, Interest::READABLE) }?;
+        Ok(Self { io, kind })
+    }
+
+    pub fn local_address(&self) -> io::Result<Peer> {
+        Ok(from_sockaddr(&self.io.get_ref().local_addr()?))
+    }
+
+    /// Waits for the next connection.
+    pub async fn accept(&self, options: &AcceptOptions) -> Result<Accepted, AcceptError> {
+        let failed = |e: io::Error| AcceptError::from_errno(errno(&e));
+        let (socket, peer) = self
+            .io
+            .async_io(Interest::READABLE, |socket| {
+                self.accept_now(socket, options)
+            })
+            .await
+            .map_err(failed)?;
+        let Some(socket) = socket else {
+            return Err(AcceptError::Closed);
+        };
+        if self.kind != Kind::Sockpair {
+            if options.max_fd.is_some_and(|max| socket.as_raw_fd() >= max) {
+                return Err(AcceptError::MaxSock);
+            }
+            if options.reject_privileged_ports && (1..1024).contains(&peer.port) {
+                return Err(AcceptError::PrivilegedPort);
+            }
+        }
+        Ok(Accepted {
+            transport: Transport::new(socket, self.kind == Kind::Inet).map_err(failed)?,
+            peer,
+        })
+    }
+
+    fn accept_now(
+        &self,
+        listener: &Socket,
+        options: &AcceptOptions,
+    ) -> io::Result<(Option<Socket>, Peer)> {
+        if self.kind == Kind::Sockpair {
+            let socket = recv_fd(listener.as_raw_fd())?.map(Socket::from);
+            if let Some(socket) = &socket {
+                socket.set_nonblocking(true)?;
+                if options.cloexec {
+                    socket.set_cloexec(true)?;
+                }
+            }
+            let peer = Peer {
+                address: Address::Unix(Vec::new()),
+                port: 0,
+            };
+            return Ok((socket, peer));
+        }
+        let cloexec = if options.cloexec {
+            libc::SOCK_CLOEXEC
+        } else {
+            0
+        };
+        let (socket, peer) = listener.accept4(libc::SOCK_NONBLOCK | cloexec)?;
+        Ok((Some(socket), from_sockaddr(&peer)))
+    }
+}
+
+impl AsRawFd for Listener {
+    fn as_raw_fd(&self) -> RawFd {
+        self.io.get_ref().as_raw_fd()
+    }
+}
+
+/// The text of an unexpected accept error, for diagnostics.
+impl std::fmt::Display for AcceptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = match self {
+            Self::Interrupted => libc::EINTR,
+            Self::Closed => libc::EINVAL,
+            Self::SystemFdLimit => libc::ENFILE,
+            Self::ProcessFdLimit | Self::MaxSock => libc::EMFILE,
+            Self::Memory => libc::ENOMEM,
+            Self::PrivilegedPort => libc::EPERM,
+            Self::Other(code) => *code,
+        };
+        f.write_str(&sys::strerror(code))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classification() {
+        for code in [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM] {
+            let error = AcceptError::from_errno(code);
+            assert!(error.is_exhaustion());
+            assert_eq!(error.action(), AcceptAction::Pause);
+        }
+        let error = AcceptError::from_errno(libc::ECONNABORTED);
+        assert_eq!(error.action(), AcceptAction::Retry);
+        let error = AcceptError::from_errno(libc::EPERM);
+        assert_eq!(error.action(), AcceptAction::Yield);
+        assert!(!error.is_exhaustion());
+    }
+}

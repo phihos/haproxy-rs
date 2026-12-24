@@ -1,1 +1,33 @@
-//! Sockets, addresses and transports.
+//! Sockets, addresses and transports of TCP and UNIX streams, inherited
+//! descriptors and the PROXY protocol.
+
+mod accept;
+mod code;
+mod connect;
+mod inherited;
+mod listen;
+mod netscaler;
+mod proxy;
+mod proxy_build;
+mod sockaddr;
+mod sockpair;
+mod sys;
+mod transport;
+
+pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener};
+pub use code::ErrorCode;
+pub use connect::{
+    ConnectError, ConnectErrorKind, ConnectOptions, Connecting, KeepAlive, PortRange, Priority,
+    Report, SourceBind, StreamError, Transparent, connect,
+};
+pub use inherited::{InheritedFds, socket_info};
+pub use listen::{
+    BindOptions, Endpoint, ErrorFlags, Receiver, Status, bind_receiver, listener_backlog,
+};
+pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
+pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy};
+pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
+pub use sockaddr::{Peer, to_sockaddr};
+pub use sockpair::{recv_fd, send_fd};
+pub use sys::error_text;
+pub use transport::{ClientOptions, Transport};
