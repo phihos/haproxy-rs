@@ -13,7 +13,7 @@ use hap_sample::place::{use_, val};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
-use super::{Caps, Mode, Proxies, Proxy, SampleState, Target};
+use super::{Caps, Mode, Proxies, Proxy, SampleState, Target, logging, options};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::Sections;
@@ -248,6 +248,7 @@ impl Checks<'_> {
     /// Returns the number of errors.
     fn finalize(&mut self, list: &mut [Proxy], at: usize) -> usize {
         let mut errors = 0;
+        logging::fall_back_to_tcp(self.diag, &mut list[at]);
         let proxy = &list[at];
         let kind = proxy.type_name();
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
@@ -259,6 +260,7 @@ impl Checks<'_> {
             ));
         }
 
+        errors += self.external_check(&list[at]);
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
 
@@ -296,6 +298,7 @@ impl Checks<'_> {
         }
         let proxy = &list[at];
         let kind = proxy.type_name();
+        logging::report_unused(self.diag, proxy);
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
             for (rules, keyword) in [
@@ -310,8 +313,35 @@ impl Checks<'_> {
                     ));
                 }
             }
+            options::ignored_without_http(self.diag, &mut list[at]);
         }
         errors
+    }
+
+    /// `option external-check` needs the global keyword and a command.
+    fn external_check(&mut self, proxy: &Proxy) -> usize {
+        let wanted = matches!(proxy.options.check, Some(options::Check::External));
+        if !wanted || !proxy.caps.contains(Caps::BE) {
+            return 0;
+        }
+        let name = String::from_utf8_lossy(&proxy.name);
+        let missing = |what: &str| {
+            format!("Proxy '{name}' : 'option external-check' unable to find required '{what}'.")
+        };
+        let mut errors = 0;
+        if self.global.external_check.is_none() {
+            self.diag.alert(missing("global.external-check"));
+            errors += 1;
+        }
+        // `external-check command` belongs to the checks, which are not there.
+        self.diag.alert(missing("external-check command"));
+        if !self.global.insecure_fork {
+            self.diag.warning(format!(
+                "Proxy '{name}' : 'insecure-fork-wanted' not enabled in the global section, \
+                 'option external-check' will likely fail."
+            ));
+        }
+        errors + 1
     }
 
     /// The backend called `wanted` that `list[at]` may use, or what is wrong
@@ -550,13 +580,20 @@ fn check_each(
     // The implicit `tcp-check connect` rule that the first backend adds to the
     // rules all backends share.
     let mut default_rules = false;
+    let mut status = ErrorCode::empty();
     for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
         let Some(sockets) = server::post_check(proxy, default_rules, diag) else {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
-        default_rules |= proxy.caps.contains(Caps::BE);
+        default_rules |= proxy.caps.contains(Caps::BE) && proxy.options.check.is_none();
+        let gai = global.getaddrinfo;
+        let bufsize = global.tune.bufsize as usize;
+        status |= options::check_headers(system, gai, bufsize, state, diag, proxy);
+        if status.contains(ErrorCode::FATAL) {
+            break;
+        }
         let mut request = std::mem::take(&mut proxy.http_request);
         let mut response = std::mem::take(&mut proxy.http_response);
         let mut after = std::mem::take(&mut proxy.http_after_response);
@@ -596,5 +633,5 @@ fn check_each(
         proxy.http_after_response = after;
         proxy.servers = servers;
     }
-    ErrorCode::empty()
+    status
 }

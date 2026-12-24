@@ -12,6 +12,7 @@ use super::ssl::missing_certificate;
 use super::target::{Prefix, lossy};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ServerVerify, System};
+use crate::proxy::options::Check;
 use crate::proxy::{Caps, Mode, Proxy};
 
 /// How the checks of a proxy's servers went.
@@ -458,9 +459,19 @@ fn post_check_servers(
     );
     let mut sockets = 0;
     for server in servers.iter().filter(|s| s.settings.check.enabled) {
-        // Without `option httpchk` and the like, checks are TCP ones.
+        // `option external-check` connects nowhere.
+        if matches!(proxy.options.check, Some(Check::External)) {
+            sockets += 1;
+            continue;
+        }
+        // The mux of a check must speak what the option asks for, TCP without one.
+        let wanted = match proxy.options.check {
+            Some(Check::Http { .. }) => MuxMode::Http,
+            Some(Check::Spop) => MuxMode::Spop,
+            _ => MuxMode::Tcp,
+        };
         let mux = server.settings.check.mux;
-        if mux.is_some_and(|m| m.mode != MuxMode::Tcp) {
+        if mux.is_some_and(|m| m.mode != wanted) {
             diag.alert(format!(
                 "{about}{}' uses an incompatible MUX protocol for the selected check type",
                 lossy(&server.name)
@@ -468,7 +479,14 @@ fn post_check_servers(
             return None;
         }
         if !has_check_port(server) {
-            let rules = if default_rules {
+            // The rules of an option have a `connect` or a `send` of their
+            // own; `tcp-check` alone brings none.
+            let has_rules = match proxy.options.check {
+                None => default_rules,
+                Some(Check::Tcp) => false,
+                Some(_) => true,
+            };
+            let rules = if has_rules {
                 " nor tcp_check rule 'connect' with port information"
             } else {
                 ""

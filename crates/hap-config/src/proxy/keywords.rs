@@ -2,7 +2,7 @@
 
 use hap_core::fingerprint::best_match;
 
-use super::{Proxy, Timeouts, bind, http_rules, server, settings, switching};
+use super::{Proxy, Timeouts, bind, http_rules, options, server, settings, switching};
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
 
@@ -13,6 +13,8 @@ pub(super) enum Failure {
     Warning(Vec<u8>),
     /// The messages are out already.
     Reported,
+    /// A warning is out and the line did nothing wrong otherwise.
+    Warned,
 }
 
 pub(super) type Outcome = Result<(), Failure>;
@@ -35,16 +37,22 @@ impl Line<'_, '_> {
 
     /// `warnifnotcap()`: says that the keyword is of no use here.
     pub fn warn_without(&mut self, caps: super::Caps, hint: &str) -> bool {
+        let keyword = self.statement.arg(0);
+        self.warn_named(keyword, caps, hint)
+    }
+
+    /// The same, about something else than the keyword.
+    pub fn warn_named(&mut self, keyword: &[u8], caps: super::Caps, hint: &str) -> bool {
         if self.proxy.caps.intersects(caps) {
             return false;
         }
-        let what = if caps == super::Caps::BE {
-            "backend"
-        } else {
-            "frontend"
+        let what = match caps {
+            super::Caps::BE => "no backend",
+            super::Caps::FE => "no frontend",
+            _ => "neither frontend nor backend",
         };
-        let tail = format!("' has no {what} capability.{hint}");
-        let (kind, keyword) = (self.proxy.type_name(), self.statement.arg(0));
+        let tail = format!("' has {what} capability.{hint}");
+        let kind = self.proxy.type_name();
         let name = self.proxy.name.clone();
         self.context.warning(&[
             b" : '",
@@ -90,6 +98,7 @@ pub(super) type Table = &'static [(&'static str, Handler)];
 const FAMILIES: &[Table] = &[
     bind::KEYWORDS,
     http_rules::KEYWORDS,
+    options::KEYWORDS,
     server::KEYWORDS,
     settings::KEYWORDS,
     switching::KEYWORDS,
@@ -297,6 +306,7 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
             ErrorCode::WARN
         }
         Err(Failure::Reported) => ErrorCode::ALERT_FATAL,
+        Err(Failure::Warned) => ErrorCode::WARN,
     }
 }
 

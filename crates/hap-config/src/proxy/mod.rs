@@ -4,6 +4,8 @@
 mod bind;
 pub mod http_rules;
 mod keywords;
+pub mod logging;
+pub mod options;
 mod sample;
 mod section;
 pub mod server;
@@ -191,6 +193,8 @@ pub struct Proxy {
     /// How many capture slots requests and responses have.
     pub request_captures: u32,
     pub response_captures: u32,
+    pub options: options::Options,
+    pub logging: logging::LogSettings,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
     /// Regular expressions that did not compile; reported at the end.
@@ -230,6 +234,8 @@ impl Proxy {
             redirects: Vec::new(),
             request_captures: 0,
             response_captures: 0,
+            options: options::Options::default(),
+            logging: logging::LogSettings::default(),
             rules_from: None,
             bad_regexes: Vec::new(),
             http_upgrade: false,
@@ -242,6 +248,8 @@ impl Proxy {
         self.explicit_mode = from.explicit_mode;
         self.mode = from.mode;
         self.server_defaults = from.server_defaults.inherit();
+        self.options.inherit(&from.options, self.caps);
+        self.logging.inherit(&from.logging, self.caps);
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
