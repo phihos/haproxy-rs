@@ -9,6 +9,7 @@ pub mod shutdown;
 pub mod state;
 #[cfg(test)]
 mod tests;
+pub mod tls;
 
 use state::Settings;
 
@@ -32,6 +33,9 @@ pub enum Failure {
     Refused,
     /// The client gave up while another attempt was waited for.
     Aborted,
+    /// The server's certificate is not for the name that was sent: `SC` as a
+    /// refusal, and no other attempt is made (`CO_ER_SSL_MISMATCH_SNI`).
+    WrongName,
 }
 
 /// Where a server is for a client that connected to `client_destination`.
@@ -58,13 +62,14 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
 
 /// One attempt to connect to `server` within `timeout connect`, given up if
 /// `abort` completes first. Retrying is the caller's, which may choose another
-/// server for it.
+/// server for it. With `tls` the handshake is part of the attempt.
 pub async fn open(
     backend: &Proxy,
     server: &Settings,
     client_destination: Option<SocketAddr>,
     options: &ConnectOptions,
     record: &mut Record,
+    tls: Option<&tls::Attempt>,
     abort: impl Future<Output = ()>,
 ) -> Result<Transport, Failure> {
     let (address, port) = destination(server, client_destination);
@@ -73,6 +78,7 @@ pub async fn open(
         Address::V6(ip) => LogAddress::Ip((ip, port).into()),
         _ => LogAddress::Unix,
     });
+    let limit = millis(backend.timeouts.connect);
     let attempt = async {
         match connect(&address, port, options) {
             Ok(connecting) => {
@@ -80,19 +86,24 @@ pub async fn open(
                     record.source_address =
                         Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
                 }
-                connecting.established().await
+                let mut transport = connecting
+                    .established()
+                    .await
+                    .map_err(|_| Failure::Refused)?;
+                if let Some(tls) = tls {
+                    tls.run(&mut transport, limit).await?;
+                }
+                Ok(transport)
             }
-            Err(error) => Err(error),
+            Err(_) => Err(Failure::Refused),
         }
     };
     let limited = async {
-        match millis(backend.timeouts.connect) {
-            Some(limit) => match timeout(limit, attempt).await {
-                Ok(Ok(transport)) => Ok(transport),
-                Ok(Err(_)) => Err(Failure::Refused),
-                Err(_) => Err(Failure::Timeout),
-            },
-            None => attempt.await.map_err(|_| Failure::Refused),
+        match limit {
+            Some(limit) => timeout(limit, attempt)
+                .await
+                .unwrap_or(Err(Failure::Timeout)),
+            None => attempt.await,
         }
     };
     tokio::select! {

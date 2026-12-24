@@ -2,21 +2,26 @@
 """Client certificates OpenSSL refuses for unusual reasons: does ours refuse them too?
 
     certificates.py REFERENCE OURS [--save DIR [name-part ...]]
+    certificates.py REFERENCE OURS --server [--random SEED COUNT] [--save DIR]
+
+With --server the certificates are presented by servers instead, which `server ... ssl verify required`
+of each proxy connects to, and cases for `sni`, `sni-auto` and `verifyhost` are added.
 
 Every case is tried on both with TLS 1.2 and 1.3; "!!" marks one only ours accepts. With --save the
 files of the cases and what the reference says are written to DIR, for the unit test of hap-tls.
 Needs Python's `cryptography` and `openssl`.
 """
-import datetime as dt,os,shutil,ssl,socket,subprocess,sys,tempfile,time,random
+import datetime as dt,ipaddress,os,shutil,ssl,socket,subprocess,sys,tempfile,threading,time,random
 from cryptography import x509
 from cryptography.x509.oid import NameOID as N, ExtendedKeyUsageOID as E, ObjectIdentifier as OID
 from cryptography.hazmat.primitives import hashes,serialization as S
 from cryptography.hazmat.primitives.asymmetric import ec
+r0_=random.Random(7); status=0
 D=tempfile.mkdtemp(prefix='tls-certs.')+'/'; now=dt.datetime.now(dt.timezone.utc); day=dt.timedelta(1)
 nm=lambda c: x509.Name([x509.NameAttribute(N.COMMON_NAME,c)])
-def cert(subj,issuer=None,ca=False,plen=None,ku=None,eku=None,extra=(),frm=-9,to=300,iname=None,bc=True,aki=None,ver=3):
+def cert(subj,issuer=None,ca=False,plen=None,ku=None,eku=None,extra=(),frm=-9,to=300,iname=None,bc=True,aki=None,ver=3,subject=None):
     k=ec.generate_private_key(ec.SECP256R1()); ic,ik=issuer or (None,k)
-    b=x509.CertificateBuilder().subject_name(nm(subj)).issuer_name(iname or (ic.subject if ic else nm(subj))).public_key(k.public_key()).serial_number(random.getrandbits(100)).not_valid_before(now+frm*day).not_valid_after(now+to*day)
+    b=x509.CertificateBuilder().subject_name(nm(subj) if subject is None else x509.Name([x509.NameAttribute(o,v) for o,v in subject])).issuer_name(iname or (ic.subject if ic else nm(subj))).public_key(k.public_key()).serial_number(random.getrandbits(100)).not_valid_before(now+frm*day).not_valid_after(now+to*day)
     if bc: b=b.add_extension(x509.BasicConstraints(ca,plen if ca else None),True)
     if ku is not None: b=b.add_extension(x509.KeyUsage(**{f:f in ku for f in 'digital_signature content_commitment key_encipherment data_encipherment key_agreement key_cert_sign crl_sign encipher_only decipher_only'.split()}),True)
     if eku: b=b.add_extension(x509.ExtendedKeyUsage(eku),False)
@@ -222,6 +227,157 @@ if '--random' in sys.argv:
     if '--only-random' in sys.argv: C.clear()
     r=random.Random(seed)
     for k in range(count): random_case(r,k)
+# --- `--server`: the same certificates presented by servers, with names to check them against
+def serve():
+    """Every case is a Python server with the case's chain, and a `listen` of each proxy which
+    verifies it: 200 is accepted, 503 refused."""
+    global status
+    pem=lambda c:c.public_bytes(S.Encoding.PEM); key=lambda k:k.private_bytes(S.Encoding.PEM,S.PrivateFormat.PKCS8,S.NoEncryption())
+    servers={}; skipped=[]; seen={}
+    version=[ssl.TLSVersion.TLSv1_3]
+    def context(j):
+        x=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); x.set_ciphers('DEFAULT:@SECLEVEL=0'); x.load_cert_chain(f'{D}{j}.pem')
+        x.sni_callback=lambda s,n,_: setattr(s,'sni',n)
+        return x
+    def answer(j,conn):
+        try:
+            x=context(j); x.minimum_version=x.maximum_version=version[0]
+            with x.wrap_socket(conn,server_side=True) as s:
+                seen[j]=getattr(s,'sni',None)
+                head=b''
+                while b'\r\n\r\n' not in head:
+                    part=s.recv(4096)
+                    if not part: return
+                    head+=part
+                s.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
+        except (ssl.SSLError,OSError): pass
+    def loop(j,l):
+        while True:
+            conn,_=l.accept(); conn.settimeout(15); threading.Thread(target=answer,args=(j,conn),daemon=True).start()
+    for j,(n,(l,mid,cas,crls)) in enumerate(C.items()):
+        open(f'{D}{j}.pem','wb').write(b''.join(map(pem,[l[0]]+[x[0] for x in mid]))+key(l[1])); open(f'{D}{j}.ca','wb').write(b''.join(x if isinstance(x,bytes) else pem(x[0]) for x in cas))
+        if crls: open(f'{D}{j}.crl','wb').write(b''.join(map(pem,crls)))
+        try: context(j)
+        except (ssl.SSLError,ValueError) as e: skipped.append(n); continue
+        s=socket.create_server(('127.0.0.1',0),backlog=64); servers[j]=s.getsockname()[1]
+        threading.Thread(target=loop,args=(j,s),daemon=True).start()
+    out=[]
+    for port in random.sample(range(10000,32000),4*2*len(C)):
+        with socket.socket() as h:
+            try: h.bind(('127.0.0.1',port))
+            except OSError: continue
+        out.append(port)
+    names=list(C)
+    res={}
+    for tag,B,ports_ in(('C',sys.argv[1],out[:len(C)]),('ours',sys.argv[2],out[len(C):2*len(C)])):
+        t='global\n log 127.0.0.1:9 local0\ndefaults d\n mode http\n retries 0\n timeout client 12s\n timeout server 12s\n timeout connect 10s\n'
+        for j in servers:
+            n=names[j]; opts=NAMES.get(n,('no-sni-auto',''))[0]
+            verify='' if 'verify none' in opts else f' verify required ca-file {D}{j}.ca'+(f' crl-file {D}{j}.crl' if C[n][3] else '')
+            t+=f'listen f{j}\n bind 127.0.0.1:{ports_[j]}\n http-reuse never\n server s 127.0.0.1:{servers[j]} ssl{verify} {opts}\n'
+        open(D+tag+'.cfg','w').write(t); h=subprocess.Popen([B,'-f',D+tag+'.cfg'],stdout=-3,stderr=open(D+tag+'.err','w')); began=time.time()
+        while time.time()-began<60 and h.poll() is None:
+            try: socket.create_connection(('127.0.0.1',ports_[max(servers)]),1).close(); break
+            except OSError: time.sleep(0.05)
+        time.sleep(0.3)
+        if h.poll() is not None: sys.exit(tag+' did not start: '+open(D+tag+'.err').read()[-900:])
+        for v in (ssl.TLSVersion.TLSv1_2,ssl.TLSVersion.TLSv1_3):
+            version[0]=v
+            for j in servers:
+                n=names[j]; host=NAMES.get(n,('','a'))[1]; seen.pop(j,None)
+                try:
+                    with socket.create_connection(('127.0.0.1',ports_[j]),3) as s:
+                        s.settimeout(15); s.sendall(b'GET / HTTP/1.1\r\n'+(b'host: '+host.encode()+b'\r\n' if host else b'')+b'connection: close\r\n\r\n'); got=s.recv(99)
+                    r='ACCEPTED' if got.startswith(b'HTTP/1.1 200') else 'refused' if got.startswith(b'HTTP/1.1 503') else repr(got[:20])
+                except OSError as e: r=type(e).__name__
+                res.setdefault((n,v.name),{})[tag]=(r,seen.get(j))
+        h.kill(); h.wait()
+    print('skipped (the server cannot load them):',skipped)
+    print(len(res),'handshakes; accepted by C',sum(r['C'][0]=='ACCEPTED' for r in res.values()))
+    for (n,v),r in res.items():
+        if r['C'][0]!=r['ours'][0]: print('!!' if r['ours'][0]=='ACCEPTED' else ' >',n,v,r); status=1
+    print('server name differs:'); [print('  ',n,v,r['C'][1],'/',r['ours'][1]) for (n,v),r in res.items() if r['C'][1]!=r['ours'][1] and r['C'][0]==r['ours'][0]=='ACCEPTED']
+    if '--save' in sys.argv:
+        at=sys.argv.index('--save'); outdir=sys.argv[at+1]
+        shutil.rmtree(outdir,ignore_errors=True); os.makedirs(outdir); text=b''
+        for j in servers:
+            n=names[j]; l,mid,cas,crls=C[n]; opts=NAMES.get(n,('no-sni-auto',''))[0]
+            if 'verify none' in opts: continue
+            chain=open(f'{D}{j}.pem','rb').read().split(b'-----BEGIN PRIVATE KEY')[0]
+            # The name verified against: what the reference compared.
+            host=NAMES.get(n,('','a'))[1]
+            sni=None
+            if ' sni str(' in ' '+opts or ' sni "str(' in ' '+opts: sni=(' '+opts).split('str(')[1].split(')')[0]
+            elif 'no-sni-auto' not in opts: sni=host.split(':')[0]
+            if sni is not None and not 0<len(sni.encode())<256: sni=None
+            want=sni if sni is not None else (opts.split('verifyhost ')[1].split()[0] if 'verifyhost ' in opts else None)
+            text+=b'case %s %s\n'%(n.encode().replace(b' ',b'_'),res[(n,'TLSv1_3')]['C'][0].encode())
+            text+=b'name '+(want.encode() if want is not None else b'')+b'\n'
+            text+=b'sent\n'+chain+b'trusted\n'+open(f'{D}{j}.ca','rb').read()+(b'lists\n'+open(f'{D}{j}.crl','rb').read() if crls else b'')
+        open(f'{outdir}/cases.txt','wb').write(b'now %d\n'%time.time()+text)
+    shutil.rmtree(D,ignore_errors=True)
+NAMES={}
+if '--server' in sys.argv:
+    def named(n,sans=None,cn='l',opts='verifyhost a.example.com no-sni-auto',host='a.example.com',extra=(),subject=None):
+        e=list(extra)
+        if sans is not None: e.append((x509.SubjectAlternativeName(sans),False))
+        case('name '+n,cert(cn,root,extra=e,subject=subject)); NAMES['name '+n]=(opts,host)
+    D_=x509.DNSName; ip=lambda a: x509.IPAddress(ipaddress.ip_address(a))
+    vh=lambda h: 'verifyhost %s no-sni-auto'%h; sni=lambda h: 'sni str(%s)'%h
+    wanted=['a.example.com','A.Example.COM','b.a.example.com','example.com','xa.example.com','127.0.0.1','a.example.com.','localhost','*.example.com','www.example.com','ab.example.com','aba.example.com']
+    patterns=['a.example.com','*.example.com','*.a.example.com','a*.example.com','*a.example.com','x*a.example.com','ab*ba.example.com','**.example.com','a.*.com','*.com','*','example.*','*.0.0.1','127.0.0.1','localhost','a.example.com.','www.*.com','w*w.example.com','*.example.com.']
+    for p in patterns:
+        for w in wanted:
+            if r0_.random()<0.22 or (p,w) in [('*.example.com','a.example.com'),('a*.example.com','a.example.com'),('*','localhost'),('*.0.0.1','127.0.0.1')]:
+                how=r0_.choice([vh,sni])
+                named(p+' for '+w+' '+how(w).split()[0],[D_(p)],opts=how(w))
+    for how,n in ((vh,'verifyhost'),(sni,'sni')):
+        w='a.example.com'
+        named('cn only '+n,cn=w,opts=how(w))
+        named('cn wildcard '+n,cn='*.example.com',opts=how(w))
+        named('cn other '+n,cn='b.example.com',opts=how(w))
+        named('cn matches, san other '+n,[D_('other.example.com')],cn=w,opts=how(w))
+        named('cn matches, san only address '+n,[ip('127.0.0.1')],cn=w,opts=how(w))
+        named('cn matches, san only email '+n,[x509.RFC822Name('a@example.com')],cn=w,opts=how(w))
+        named('second name '+n,[D_('other.com'),D_(w)],opts=how(w))
+        named('address in san '+n,[ip('127.0.0.1')],opts=how('127.0.0.1'))
+        named('address as dns name '+n,[D_('127.0.0.1')],opts=how('127.0.0.1'))
+        named('address as cn '+n,cn='127.0.0.1',opts=how('127.0.0.1'))
+        named('second cn '+n,opts=how(w),subject=[(N.COMMON_NAME,'x'),(N.COMMON_NAME,w)])
+        named('two cn, organisation '+n,opts=how(w),subject=[(N.ORGANIZATION_NAME,w),(N.COMMON_NAME,'x')])
+        named('no name at all '+n,opts=how(w),subject=[(N.ORGANIZATION_NAME,'o')])
+    san=lambda *v: tlv_(0x30,b''.join(v))
+    def tlv_(t,c): return bytes([t,len(c)])+c
+    named('nul in the name',[D_('a.example.com\x00.evil.com')])
+    named('nul after the name',extra=[raw('2.5.29.17',san(tlv_(0x82,b'a.example.com\0')))])
+    named('nul in the cn',cn='a.example.com\x00x')
+    named('empty names',extra=[raw('2.5.29.17',b'\x30\x00')],cn='a.example.com')
+    named('name then junk',extra=[raw('2.5.29.17',san(tlv_(0x82,b'a.example.com'),tlv_(0x9f,b'x')))])
+    named('other name kinds first',[x509.RegisteredID(OID('1.2.3')),x509.UniformResourceIdentifier('https://x'),D_('a.example.com')])
+    both='verifyhost a.example.com sni str(b.example.com)'
+    named('sni wins over verifyhost, cert for verifyhost',[D_('a.example.com')],opts=both)
+    named('sni wins over verifyhost, cert for sni',[D_('b.example.com')],opts=both)
+    named('neither name asked for',[D_('other')],opts='no-sni-auto')
+    named('neither, sni-auto',[D_('a.example.com')],opts='',host='a.example.com')
+    named('sni-auto other host',[D_('a.example.com')],opts='',host='b.example.com')
+    named('sni-auto host with port',[D_('a.example.com')],opts='',host='a.example.com:8080')
+    named('sni-auto address',[D_('127.0.0.1')],opts='',host='127.0.0.1:80')
+    named('sni-auto address mismatch',[D_('a.example.com')],opts='',host='127.0.0.1')
+    named('sni-auto with verifyhost',[D_('v.example.com')],opts='verifyhost v.example.com',host='h.example.com')
+    named('sni-auto no host, verifyhost matches',[D_('v.example.com')],opts='verifyhost v.example.com',host='')
+    named('sni-auto no host, verifyhost differs',[D_('a.example.com')],opts='verifyhost v.example.com',host='')
+    named('empty sni, verifyhost',[D_('v.example.com')],opts='verifyhost v.example.com sni str()')
+    named('long sni, verifyhost',[D_('v.example.com')],opts='verifyhost v.example.com sni str(%s)'%('a'*256))
+    named('sni with a space',[D_('v.example.com')],opts='verifyhost v.example.com sni "str(a b)"')
+    named('unicode name',[],cn='\u00e9.example.com',opts='verifyhost \u00e9.example.com no-sni-auto')
+    for v in ['verify none verifyhost a.example.com no-sni-auto','verify none sni str(a.example.com)']:
+        named('mismatch with '+v,[D_('other')],opts=v)
+    case('verify none expired',cert('l',root,to=-1)); NAMES['verify none expired']=('verify none','a')
+    case('verify none unknown CA',cert('l',cert('Root',ca=True))); NAMES['verify none unknown CA']=('verify none','a')
+    case('verify none unknown critical',cert('l',root,extra=[raw('1.2.3.4',b'\x05\0',True)])); NAMES['verify none unknown critical']=('verify none','a')
+    case('verify none not for signing',cert('l',root,ku={'key_encipherment'})); NAMES['verify none not for signing']=('verify none','a')
+    case('key may only agree',cert('l',root,ku={'key_agreement'}))
+    serve(); sys.exit(status)
 pem=lambda c:c.public_bytes(S.Encoding.PEM); key=lambda k:k.private_bytes(S.Encoding.PEM,S.PrivateFormat.PKCS8,S.NoEncryption())
 srv=cert('srv',root); open(D+'srv.pem','wb').write(pem(srv[0])+key(srv[1]))
 res={}

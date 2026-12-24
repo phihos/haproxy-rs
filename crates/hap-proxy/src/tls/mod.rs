@@ -57,6 +57,8 @@ impl Connections {
 pub struct Tls {
     /// By frontend and line.
     lines: HashMap<(usize, usize), Server>,
+    /// Those of the `server` lines.
+    pub(crate) servers: crate::server::tls::Clients,
     pub sessions: Arc<Sessions>,
     pub connections: Arc<Connections>,
 }
@@ -65,6 +67,7 @@ impl Default for Tls {
     fn default() -> Self {
         Tls {
             lines: HashMap::new(),
+            servers: Default::default(),
             sessions: Arc::new(Sessions::new(0, 0)),
             connections: Arc::default(),
         }

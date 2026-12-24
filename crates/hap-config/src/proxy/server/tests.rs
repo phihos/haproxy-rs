@@ -146,8 +146,9 @@ fn messages_of_the_checks() {
 
 #[test]
 fn settings_nobody_serves() {
-    let (parser, messages) =
-        load("backend b\n default-server check\n server a 127.0.0.1:80 weight 2 ssl verify none\n");
+    let (parser, messages) = load(
+        "backend b\n default-server check\n server a 127.0.0.1:80 weight 2 check-ssl verify none\n",
+    );
     assert_eq!(messages, [""; 0]);
     let names: Vec<_> = parser
         .unserved
@@ -155,7 +156,7 @@ fn settings_nobody_serves() {
         .iter()
         .map(|s| lossy(&s.keyword).into_owned())
         .collect();
-    assert_eq!(names, ["default-server check", "server ssl"]);
+    assert_eq!(names, ["default-server check", "server check-ssl"]);
 }
 
 #[test]
@@ -213,4 +214,28 @@ fn tls_defaults_and_lists() {
     assert_eq!(found.len(), 3, "{found:?}");
     assert!(found[0].ends_with("unable to set SSL cipher list to 'x'."));
     assert!(found[2].ends_with("unable to set SSL curves list to 'x' for server 's'."));
+}
+
+#[test]
+fn a_server_with_tls_takes_its_name_from_the_host_header() {
+    let (parser, messages) = load(
+        "defaults\n mode http\nbackend b\n server a 127.0.0.1:80 ssl verify none\n \
+         server b 127.0.0.1:80 ssl verify none no-sni-auto\n server c 127.0.0.1:80\n \
+         server d 127.0.0.1:80 ssl verify none pool-conn-name str(x)\n\
+         backend t\n mode tcp\n server a 127.0.0.1:80 ssl verify none\n",
+    );
+    // Only the timeouts are missed.
+    assert_eq!(messages.len(), 2);
+    let named = |name: &[u8]| -> Vec<(bool, bool)> {
+        let proxy = parser.proxies.list.iter().find(|p| p.name == name);
+        let servers = &proxy.expect("proxy").servers;
+        servers
+            .iter()
+            .map(|s| (s.sni.is_some(), s.pool_conn_name.is_some()))
+            .collect()
+    };
+    // What a pooled connection is found by follows the name.
+    let (yes, no) = ((true, true), (false, false));
+    assert_eq!(named(b"b"), [yes, no, no, yes]);
+    assert_eq!(named(b"t"), [no]);
 }

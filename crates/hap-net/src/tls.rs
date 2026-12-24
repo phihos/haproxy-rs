@@ -12,8 +12,9 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 
+use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
-use rustls::{Connection, ServerConfig};
+use rustls::{ClientConfig, ClientConnection, Connection, ServerConfig};
 use socket2::Socket;
 use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
@@ -371,6 +372,29 @@ pub(crate) async fn accept(
     };
     tls.conn.set_buffer_limit(Some(2 * PIECE));
     finish(io, &mut tls, first).await?;
+    Ok(tls)
+}
+
+/// The client side of a handshake on `io`, which calls the server `name`.
+/// Cancelling it leaves the connection unusable.
+pub(crate) async fn connect(
+    io: &AsyncFd<Socket>,
+    config: Arc<ClientConfig>,
+    name: ServerName<'static>,
+) -> Result<Tls, HandshakeError> {
+    let conn = ClientConnection::new(config, name).map_err(|error| HandshakeError::Tls {
+        error,
+        first: Vec::new(),
+    })?;
+    let mut tls = Tls {
+        conn: Connection::Client(conn),
+        unreported: 0,
+        eof: false,
+        closing: false,
+        _guard: None,
+    };
+    tls.conn.set_buffer_limit(Some(2 * PIECE));
+    finish(io, &mut tls, Vec::new()).await?;
     Ok(tls)
 }
 

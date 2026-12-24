@@ -1,0 +1,270 @@
+//! TLS to servers: what each `server` line with `ssl` is connected to with,
+//! made before the start, and the handshake of a new connection, ahead of
+//! which nothing of a request is sent. The rustls side is `hap_tls::client`,
+//! the records are `hap_net`'s.
+//! C: ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_init(),
+//! ssl_sock_handshake(); backend.c: connect_server()
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::global::{Global, ServerVerify};
+use hap_config::proxy::server::{SslSettings, Verify};
+use hap_config::proxy::{Mode, Proxy, Server};
+use hap_net::{HandshakeError, Transport};
+use hap_sample::{SmpType, opt};
+use hap_tls::client::{Client, ServerSpec};
+use rustls::HandshakeKind;
+use tokio::io::AsyncWriteExt;
+use tokio::time::timeout;
+
+use super::Failure;
+use crate::runtime::Shared;
+use crate::stream::Stream;
+
+/// The clients of the `server` lines with `ssl`, by backend and server.
+#[derive(Debug, Default)]
+pub struct Clients(HashMap<(usize, usize), Arc<Client>>);
+
+/// The names of a protocol list in its wire form.
+fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
+    let mut rest = wire;
+    let mut names = Vec::new();
+    while let Some((&length, tail)) = rest.split_first() {
+        let Some((name, tail)) = tail.split_at_checked(length.into()) else {
+            break;
+        };
+        names.push(name.to_vec());
+        rest = tail;
+    }
+    names
+}
+
+/// What the server is offered with ALPN. HTTP/2 to servers is not there yet:
+/// in `mode http` it is left out, and a list of nothing else is refused.
+fn alpn(mode: Mode, wire: Option<&[u8]>) -> Result<Vec<Vec<u8>>, &'static str> {
+    let mut names = wire.map(protocols).unwrap_or_default();
+    if mode == Mode::Http && names.iter().any(|n| n == b"h2") {
+        names.retain(|n| n != b"h2");
+        if names.is_empty() {
+            return Err("'alpn h2' without http/1.1 (HTTP/2 is not served yet)");
+        }
+    }
+    Ok(names)
+}
+
+fn client(global: &Global, proxy: &Proxy, server: &Server) -> Result<Client, String> {
+    let ssl: &SslSettings = &server.settings.ssl;
+    // It selects among OpenSSL's providers, which are not there.
+    if global.ssl.property_query.is_some() {
+        return Err("'ssl-propquery'".to_string());
+    }
+    if ssl.npn.is_some() {
+        return Err("'npn' (rustls has ALPN only)".to_string());
+    }
+    if ssl.post_handshake_auth {
+        return Err("'pha' (rustls does not offer it)".to_string());
+    }
+    let store = &global.tls.store;
+    // What a line names has to be there: verification must not go on without
+    // it.
+    let file = |path: &Option<Vec<u8>>| match path.as_deref() {
+        Some(path) => store
+            .ca_file(path)
+            .map(Some)
+            .ok_or("a CA or CRL file which could not be loaded"),
+        None => Ok(None),
+    };
+    let certificate = match &ssl.client_crt {
+        Some(path) => Some(
+            store
+                .certificate(path)
+                .ok_or("a certificate which could not be loaded")?,
+        ),
+        None => None,
+    };
+    let verify = match ssl.verify {
+        Verify::Required => true,
+        Verify::None => false,
+        Verify::Unset => global.ssl_server_verify == ServerVerify::Required,
+    };
+    let (tls12, tls13) = ssl.versions.served();
+    let alpn = alpn(proxy.mode, ssl.alpn.as_deref())?;
+    let max_record = [global.ssl.hard_max_record, global.ssl.max_record]
+        .into_iter()
+        .filter(|&n| n > 0)
+        .min()
+        .unwrap_or(0);
+    Client::new(ServerSpec {
+        tls12,
+        tls13,
+        ciphers: ssl.ciphers.as_deref(),
+        ciphersuites: ssl.ciphersuites.as_deref(),
+        groups: ssl.curves.as_deref(),
+        sigalgs: ssl.sigalgs.as_deref(),
+        client_sigalgs: ssl.client_sigalgs.as_deref(),
+        alpn: &alpn,
+        verify,
+        verify_host: ssl.verify_host.as_deref(),
+        ca_file: file(&ssl.ca_file)?.map(Arc::as_ref),
+        crl_file: file(&ssl.crl_file)?.map(Arc::as_ref),
+        certificate: certificate.map(Arc::as_ref),
+        security_level: store.options.security_level,
+        skip_self_issued_ca: global.ssl.skip_self_issued_ca,
+        max_record,
+        reuse: !ssl.no_reuse,
+        tickets: !ssl.no_tickets,
+    })
+    .map_err(|why| why.to_string())
+}
+
+/// Whether a server is connected to with TLS.
+fn used(server: &Server) -> bool {
+    server.settings.ssl.enabled == 1
+}
+
+impl Clients {
+    /// The error is what the start says.
+    pub fn new(global: &Global, proxies: &[Proxy]) -> Result<Clients, String> {
+        let mut clients = Clients::default();
+        for (at, proxy) in proxies.iter().enumerate() {
+            if proxy.disabled {
+                continue;
+            }
+            for (number, server) in proxy.servers.iter().enumerate() {
+                if !used(server) {
+                    continue;
+                }
+                let made = client(global, proxy, server).map_err(|why| {
+                    format!(
+                        "Proxy '{}': cannot serve server '{}' at [{}:{}]: {why}.",
+                        String::from_utf8_lossy(&proxy.name),
+                        String::from_utf8_lossy(&server.name),
+                        String::from_utf8_lossy(&server.file),
+                        server.line
+                    )
+                })?;
+                clients.0.insert((at, number), Arc::new(made));
+            }
+        }
+        Ok(clients)
+    }
+}
+
+/// What one stream's connections to a server are made with.
+pub struct Attempt {
+    shared: Arc<Shared>,
+    client: Arc<Client>,
+    backend: usize,
+    server: usize,
+    /// The value of `sni`.
+    name: Option<Vec<u8>>,
+    /// The PROXY protocol header, which goes first.
+    header: Vec<u8>,
+}
+
+/// What `stream` needs for a connection to `server`, if that has TLS.
+pub fn attempt(
+    shared: &Arc<Shared>,
+    stream: &mut Stream<'_>,
+    server: usize,
+    header: &[u8],
+) -> Option<Attempt> {
+    let backend = stream.backend;
+    let client = shared.tls.servers.0.get(&(backend, server))?.clone();
+    let name = shared.proxies[backend].servers[server]
+        .sni
+        .as_ref()
+        .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
+        .map(|sample| sample.data.bytes().to_vec());
+    Some(Attempt {
+        shared: shared.clone(),
+        client,
+        backend,
+        server,
+        name,
+        header: header.to_vec(),
+    })
+}
+
+impl Attempt {
+    /// Sends the PROXY header and does the handshake. Once it has succeeded
+    /// the transport carries the data inside.
+    pub async fn run(
+        &self,
+        transport: &mut Transport,
+        header_limit: Option<Duration>,
+    ) -> Result<(), Failure> {
+        if !self.header.is_empty() {
+            let write = transport.write_all(&self.header);
+            let written = match header_limit {
+                Some(limit) => timeout(limit, write).await.is_ok_and(|w| w.is_ok()),
+                None => write.await.is_ok(),
+            };
+            if !written {
+                return Err(Failure::Refused);
+            }
+        }
+        // `maxsslconn` counts the connections of both sides.
+        let Some(permit) = self.shared.tls.connections.take() else {
+            return Err(Failure::Refused);
+        };
+        let connect = self.client.connect(self.name.as_deref());
+        let result = transport
+            .connect_tls(connect.config.clone(), connect.name.clone())
+            .await;
+        if let Err(error) = result {
+            connect.failed();
+            self.count(None);
+            return Err(match &error {
+                HandshakeError::Tls { error, .. }
+                    if hap_tls::client::name_mismatch(error) == Some(true) =>
+                {
+                    Failure::WrongName
+                }
+                _ => Failure::Refused,
+            });
+        }
+        transport.set_tls_guard(Box::new(permit));
+        let resumed = transport
+            .tls()
+            .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
+        self.count(Some(resumed));
+        Ok(())
+    }
+
+    /// The handshakes of the backend and the server, and the keys made
+    /// (`ssl_sock_update_counters()`).
+    fn count(&self, resumed: Option<bool>) {
+        let state = &self.shared.states[self.backend];
+        for counters in [&state.back, &state.servers[self.server].counters] {
+            let mut counters = counters.lock();
+            match resumed {
+                None => counters.ssl_failed_handshakes += 1,
+                Some(true) => counters.ssl_reused_sessions += 1,
+                Some(false) => counters.ssl_sessions += 1,
+            }
+        }
+        if resumed == Some(false) {
+            let now = self.shared.clock.now();
+            self.shared.totals.lock().ssl_be_key_rate.count(now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http2_is_not_offered_in_http_mode() {
+        let both = b"\x02h2\x08http/1.1";
+        let http1 = vec![b"http/1.1".to_vec()];
+        assert_eq!(alpn(Mode::Http, Some(both)), Ok(http1));
+        assert!(alpn(Mode::Http, Some(b"\x02h2")).is_err());
+        let tcp = alpn(Mode::Tcp, Some(both)).map(|names| names.len());
+        assert_eq!(tcp, Ok(2));
+        assert_eq!(alpn(Mode::Http, None), Ok(Vec::new()));
+    }
+}

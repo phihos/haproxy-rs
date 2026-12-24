@@ -346,6 +346,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
+    let tls = server::tls::attempt(&shared, stream, server, &key.proxy);
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let mut lease = Lease::new(&shared, place, key, private);
@@ -359,6 +360,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             stream.client.destination,
             &options,
             &mut stream.record,
+            tls.as_ref(),
             // abortonclose, which HTTP has unless told otherwise
             request.gone(None),
         )
@@ -374,7 +376,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             return connect_failed(stream, client, failure).await;
         }
     };
-    if !lease.key.proxy.is_empty() {
+    if tls.is_none() && !lease.key.proxy.is_empty() {
         let limit = millis(backend.timeouts.connect);
         if write_all(&mut transport, &lease.key.proxy, limit)
             .await
@@ -413,7 +415,7 @@ async fn connect_failed<C: Client>(
     };
     let termination = match failure {
         server::Failure::Timeout => b"sC",
-        server::Failure::Refused => b"SC",
+        server::Failure::Refused | server::Failure::WrongName => b"SC",
         server::Failure::Aborted => b"CC",
     };
     stream.end(termination);

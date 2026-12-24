@@ -17,7 +17,7 @@ use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse
 use hap_core::fingerprint::best_match;
 use hap_core::number::atol;
 use hap_core::text::{invalid_name_char, invalid_prefix_char};
-use hap_sample::expr::{ArgContext, Expr};
+use hap_sample::expr::{ArgContext, Expr, ParseEnv};
 use hap_sample::logformat;
 use hap_sample::place::{source_names, val};
 
@@ -630,6 +630,24 @@ fn expressions(
     let sni = sni_text.map(|t| server_expression(line, t)).transpose()?;
     let pool = pool.map(|t| server_expression(line, t)).transpose()?;
     Ok((sni, pool))
+}
+
+/// Gives the servers with TLS of a proxy in `mode http` without `sni` the
+/// name the client's `Host` header asks for (`srv_configure_auto_sni`).
+pub(super) fn auto_sni(servers: &mut [Server], env: &mut ParseEnv) {
+    for server in servers {
+        let ssl = &server.settings.ssl;
+        if ssl.enabled != 1 || server.sni.is_some() || ssl.no_auto_sni {
+            continue;
+        }
+        let text: &[u8] = b"req.hdr(host),field(1,:)";
+        // Nothing can be wrong with it.
+        let Ok(expr) = Expr::parse(&[text], &mut 0, env) else {
+            continue;
+        };
+        server.pool_conn_name.get_or_insert_with(|| expr.clone());
+        server.sni = Some(expr);
+    }
 }
 
 /// What `_srv_parse_finalize()` says about the protocols chosen.

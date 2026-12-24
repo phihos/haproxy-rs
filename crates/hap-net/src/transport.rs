@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 
 use nix::sys::socket::{MsgFlags, recv};
-use rustls::ServerConfig;
+use rustls::pki_types::ServerName;
 use rustls::server::ClientHello;
+use rustls::{ClientConfig, ServerConfig};
 use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
@@ -135,6 +136,18 @@ impl Transport {
         Ok(())
     }
 
+    /// The client side of a TLS handshake, likewise. Nothing may be written
+    /// before it has succeeded.
+    pub async fn connect_tls(
+        &mut self,
+        config: Arc<ClientConfig>,
+        name: ServerName<'static>,
+    ) -> Result<(), HandshakeError> {
+        let tls = tls::connect(&self.io, config, name).await?;
+        self.tls = Some(Box::new(tls));
+        Ok(())
+    }
+
     /// The TLS connection, if there is one.
     pub fn tls(&self) -> Option<&rustls::Connection> {
         self.tls.as_deref().map(Tls::connection)
@@ -221,13 +234,42 @@ impl Transport {
         self.more.get_or_insert_default().clone()
     }
 
-    /// Whether the peer has neither closed nor sent anything that is unread.
-    pub fn is_quiet(&self) -> bool {
+    /// Whether the peer has neither closed nor sent data that is unread. What
+    /// TLS sends on its own, such as tickets, is taken in.
+    pub fn is_quiet(&mut self) -> bool {
+        if let Some(tls) = &mut self.tls {
+            let read = tls.try_read(self.io.get_ref(), &mut [0]);
+            return matches!(read, Err(e) if e.kind() == io::ErrorKind::WouldBlock);
+        }
         let mut byte = [std::mem::MaybeUninit::uninit()];
         matches!(
             self.socket().peek(&mut byte),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock
         )
+    }
+
+    /// Waits until the peer of an idle connection closes it or sends data,
+    /// which is lost with it. Dropping the future loses nothing.
+    pub async fn disturbed(&mut self) {
+        if self.tls.is_none() {
+            let _ = self.peek(&mut [0]).await;
+            return;
+        }
+        if !self.is_quiet() {
+            return;
+        }
+        let Some(tls) = &mut self.tls else {
+            return;
+        };
+        loop {
+            let Ok(mut guard) = self.io.readable().await else {
+                return;
+            };
+            match tls.try_read(guard.get_inner(), &mut [0]) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => guard.clear_ready(),
+                _ => return,
+            }
+        }
     }
 
     /// `silent-drop`: closes without the peer learning of it. With a `ttl` of
@@ -399,6 +441,11 @@ impl AsyncWrite for Transport {
 
 impl Drop for Transport {
     fn drop(&mut self) {
+        // A server is told of the close, however its connection ends.
+        let server = |tls: &Tls| matches!(tls.connection(), rustls::Connection::Client(_));
+        if self.tls.as_deref().is_some_and(server) {
+            self.close_notify();
+        }
         if self.linger_risk {
             let _ = sys::set_linger(self.as_raw_fd(), 1, 0);
         }

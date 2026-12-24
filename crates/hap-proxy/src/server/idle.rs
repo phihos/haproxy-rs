@@ -402,7 +402,7 @@ impl Pool {
 async fn claim(claim: oneshot::Sender<Claim>, thread: usize) -> Option<(Transport, Lease)> {
     let (reply, handed) = oneshot::channel();
     claim.send(Claim { thread, reply }).ok()?;
-    let (transport, lease) = match handed.await.ok()? {
+    let (mut transport, lease) = match handed.await.ok()? {
         Handed::Here(transport, lease) => (transport, lease),
         Handed::Moved(detached, lease) => (detached.attach().ok()?, lease),
     };
@@ -649,15 +649,14 @@ async fn hold(
     shared: Arc<Shared>,
     thread: usize,
     id: u64,
-    transport: Transport,
+    mut transport: Transport,
     lease: Lease,
     claimed: oneshot::Receiver<Claim>,
 ) {
-    let mut byte = [0];
     let claimed = tokio::select! {
         biased;
         claimed = claimed => Some(claimed),
-        _ = transport.peek(&mut byte) => None,
+        () = transport.disturbed() => None,
     };
     match claimed {
         Some(Ok(Claim { thread: to, reply })) => {

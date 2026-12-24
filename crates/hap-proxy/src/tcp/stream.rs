@@ -345,7 +345,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     stream.record.queue = stream.elapsed();
-    let (mut transport, lease) = loop {
+    let (mut transport, lease, with_tls) = loop {
         let line = &backend.servers[server];
         let Some(header) = header::build(line, stream) else {
             end(stream, b'S', b'C');
@@ -370,6 +370,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         };
         let private = backend.persistence.reuse == Reuse::Never;
         let allowed = state.servers[server].may_connect(line);
+        let tls = server::tls::attempt(shared, stream, server, &key.proxy);
         let lease = Lease::new(shared, place, key, private);
         let opened = if !allowed {
             Err(server::Failure::Refused)
@@ -381,6 +382,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 destination,
                 &options,
                 record,
+                tls.as_ref(),
                 std::future::pending(),
             );
             tokio::pin!(open);
@@ -400,7 +402,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             }
         };
         let failure = match opened {
-            Ok(transport) => break (transport, lease),
+            Ok(transport) => break (transport, lease, tls.is_some()),
             Err(failure) => failure,
         };
         // The failed attempt counts among the server's no longer.
@@ -435,14 +437,15 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         };
         let (cause, phase) = match failure {
             server::Failure::Timeout => (b's', b'C'),
-            server::Failure::Refused => (b'S', b'C'),
+            server::Failure::Refused | server::Failure::WrongName => (b'S', b'C'),
             server::Failure::Aborted => (b'C', b'C'),
         };
         end(stream, cause, phase);
         return Next::End;
     };
     let header = &lease.key.proxy;
-    if !header.is_empty() {
+    // With TLS it went out ahead of the handshake.
+    if !with_tls && !header.is_empty() {
         let limit = millis(backend.timeouts.connect);
         if write_all(&mut transport, header, limit).await.is_err() {
             end(stream, b'S', b'C');

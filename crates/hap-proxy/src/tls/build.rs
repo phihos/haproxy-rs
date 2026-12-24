@@ -11,6 +11,7 @@ use hap_tls::server::{ContextSpec, InstanceSpec, LineSpec, Server, Sessions, Tic
 use hap_tls::store::Store;
 
 use super::Tls;
+use crate::server::tls::Clients;
 
 /// `bufsize` below which C does not offer HTTP/2 on its own.
 const HTTP2_BUFFER: u32 = 16384;
@@ -227,6 +228,7 @@ impl Tls {
                 tls.lines.insert((at, number), server);
             }
         }
+        tls.servers = Clients::new(global, proxies)?;
         Ok(tls)
     }
 }

@@ -8,12 +8,12 @@ mod constraints;
 mod crl;
 mod info;
 mod name;
-mod names;
+pub(crate) mod names;
 mod resume;
 mod select;
 #[cfg(test)]
 mod tests;
-mod verify;
+pub(crate) mod verify;
 
 use std::sync::Arc;
 
@@ -129,7 +129,7 @@ impl From<VerifierBuilderError> for BuildError {
 /// The signing key with the order of preference of the server, which OpenSSL
 /// applies (`SSL_OP_CIPHER_SERVER_PREFERENCE`).
 #[derive(Debug)]
-struct Preferred {
+pub(crate) struct Preferred {
     key: Arc<dyn SigningKey>,
     order: Vec<SignatureScheme>,
 }
@@ -248,10 +248,21 @@ fn suite_numbers(spec: &ContextSpec) -> (Vec<u16>, Vec<u16>) {
     )
 }
 
+/// For tests of the client side.
+#[cfg(test)]
+pub(crate) fn info(certificate: crate::x509::Certificate) -> Option<info::Info> {
+    info::Info::new(certificate).ok()
+}
+
+#[cfg(test)]
+pub(crate) fn list(der: &[u8]) -> Option<crl::Crl> {
+    crl::Crl::parse(der).ok()
+}
+
 /// What the peer's certificate is verified against. C puts all of the three
 /// files into one store (`ssl_set_cert_crl_file()`), and has revocation
 /// checked when there is a `crl-file`.
-fn trust(
+pub(crate) fn trust(
     spec: &ContextSpec,
     level: u8,
     purpose: chain::Purpose,
@@ -406,7 +417,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
 }
 
 /// The certificate and its chain with the key to sign with.
-fn certified(
+pub(crate) fn certified(
     data: &CertificateData,
     spec: &ContextSpec,
     skip_self_issued_ca: bool,

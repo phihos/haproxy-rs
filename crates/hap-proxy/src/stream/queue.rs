@@ -306,6 +306,11 @@ impl Stream<'_> {
         let backend = &self.shared.proxies[self.backend];
         let retries = backend.connections.retry_on.contains(RetryOn::CONN_FAILED);
         let connect = backend.timeouts.connect;
+        // The attempts left are used up without being made or counted, so
+        // that the client cannot have the server asked over and over.
+        if failure == Failure::WrongName {
+            self.record.retries = self.max_retries();
+        }
         if self.record.retries >= self.max_retries() || !retries {
             self.both(|c| c.failed_connections += 1);
             self.slot = None;

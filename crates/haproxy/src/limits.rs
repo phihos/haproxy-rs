@@ -19,7 +19,9 @@ const STREAM_COST: i64 = 1056 + 2 * 104 + 2 * 264;
 const REQURI_LEN: i64 = 1024;
 const COOKIE_LEN: i64 = 64;
 /// Memory of a TLS session and of a handshake, which only one message uses.
-const SSL_COSTS: i64 = (16 + 76) * 1024;
+const SSL_COSTS: i64 = SSL_SESSION_COST + SSL_HANDSHAKE_COST;
+const SSL_SESSION_COST: i64 = 16 * 1024;
+const SSL_HANDSHAKE_COST: i64 = 76 * 1024;
 
 /// `getrlimit()` and `setrlimit()` of `RLIMIT_NOFILE`.
 pub trait Descriptors {
@@ -58,8 +60,9 @@ pub struct Input {
     pub requri_len: Option<i32>,
     pub cookie_len: Option<i32>,
     pub max_zlib_mem: i64,
-    /// Some `bind` line has TLS (`ssl_used_frontend`).
-    pub tls: bool,
+    /// The sides with TLS, `bind` lines and servers
+    /// (`ssl_used_frontend` and `ssl_used_backend`).
+    pub tls_sides: u8,
     /// `maxsslconn`; 0 is not given.
     pub max_ssl_conn: u32,
     /// `tune.ssl.cachesize`
@@ -102,7 +105,7 @@ impl Input {
             requri_len: global.tune.requri_len.map(std::num::NonZeroI32::get),
             cookie_len: global.tune.cookie_len.map(std::num::NonZeroI32::get),
             max_zlib_mem: global.max_zlib_mem,
-            tls: false,
+            tls_sides: 0,
             max_ssl_conn: global.ssl.max_connections,
             ssl_cache_size: global.ssl.cache_size,
         }
@@ -184,20 +187,24 @@ pub fn compute(
     let mut maxconn = input.maxconn;
     let mut max_ssl_conn = input.max_ssl_conn;
     let mut memory = i64::from(input.memory) * 1_048_576 - input.max_zlib_mem;
-    if input.tls {
+    let tls = input.tls_sides > 0;
+    let sides = i32::from(input.tls_sides);
+    if tls {
         // About 200 bytes per entry of the session cache.
         memory -= i64::from(input.ssl_cache_size) * 200;
     }
     let memory = (memory as f64 * 0.97) as i64;
     let per_stream = input.stream_cost() + 2 * input.bufsize;
-    if input.memory != 0 && input.tls && maxconn == 0 && max_ssl_conn == 0 {
+    if input.memory != 0 && tls && maxconn == 0 && max_ssl_conn == 0 {
+        // One handshake, and a session for each side.
+        let per_connection = i64::from(sides) * SSL_SESSION_COST + SSL_HANDSHAKE_COST;
         for attempt in 0..3 {
-            maxconn = (memory / (per_stream + SSL_COSTS)) as i32;
+            maxconn = (memory / (per_stream + per_connection)) as i32;
             if attempt == 1 {
                 maxconn = maxconn.min(ideal as i32);
             }
             maxconn = round_two_digits(maxconn as u32) as i32;
-            max_ssl_conn = maxconn.max(0) as u32;
+            max_ssl_conn = maxconn.saturating_mul(sides).max(0) as u32;
             if permitted(
                 fds,
                 fd_hard_limit,
@@ -210,10 +217,10 @@ pub fn compute(
             "Automatically setting global.maxconn to {maxconn} and global.maxsslconn to \
              {max_ssl_conn}."
         ));
-    } else if input.memory != 0 && input.tls && max_ssl_conn == 0 {
+    } else if input.memory != 0 && tls && max_ssl_conn == 0 {
         let ssl_memory = memory - i64::from(maxconn) * per_stream;
         let found = round_two_digits((ssl_memory / SSL_COSTS) as u32) as i32;
-        if ssl_memory <= 0 || found < 1 {
+        if ssl_memory <= 0 || found < sides {
             diag.alert(format!(
                 "Cannot compute the automatic maxsslconn because global.maxconn is already too \
                  high for the global.memmax value ({} MB). The absolute maximum possible value \
@@ -223,7 +230,7 @@ pub fn compute(
             ));
             return None;
         }
-        max_ssl_conn = found.min(maxconn).max(0) as u32;
+        max_ssl_conn = found.min(maxconn.saturating_mul(sides)).max(0) as u32;
         if verbose {
             diag.print_err(format!(
                 "Note: setting global.maxsslconn to {max_ssl_conn}\n"
@@ -237,7 +244,7 @@ pub fn compute(
             ));
         }
     } else if maxconn == 0 {
-        let clear = if input.tls {
+        let clear = if tls {
             memory - SSL_COSTS * i64::from(max_ssl_conn)
         } else {
             memory

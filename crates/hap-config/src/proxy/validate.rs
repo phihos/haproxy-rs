@@ -1110,6 +1110,7 @@ fn check_each(
             kind: proxy.type_name(),
             id: &name,
         };
+        let http_mode = proxy.mode == Mode::Http;
         let surroundings = Surroundings {
             system,
             gai: global.getaddrinfo,
@@ -1135,6 +1136,9 @@ fn check_each(
                 if let ServerTarget::Dynamic(format) = &mut rule.target {
                     format.check(described, env);
                 }
+            }
+            if http_mode {
+                server::auto_sni(&mut servers, env);
             }
             for server in &mut servers {
                 for tlv in &mut server.settings.tlvs {

@@ -94,15 +94,15 @@ impl Line {
         }
     }
 
-    /// The handshakes of a frontend or listener among the columns of TLS.
-    fn handshakes(&mut self, c: &Frontend) {
+    /// The handshakes made and failed among the columns of TLS.
+    fn handshakes(&mut self, sessions: u64, reused: u64, failed: u64) {
         let mut at = PROXY.len();
         for (group, _) in EXTRA {
             for &(name, _, _) in group {
                 let value = match name {
-                    "ssl_sess" => Some(c.ssl_sessions),
-                    "ssl_reused_sess" => Some(c.ssl_reused_sessions),
-                    "ssl_failed_handshake" => Some(c.ssl_failed_handshakes),
+                    "ssl_sess" => Some(sessions),
+                    "ssl_reused_sess" => Some(reused),
+                    "ssl_failed_handshake" => Some(failed),
                     _ => None,
                 };
                 if let Some(value) = value {
@@ -302,7 +302,11 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
     let other = c.sessions.saturating_sub(c.h1_sessions);
     line.set(px::SESS_OTHER, Field::u64(COUNTER, other));
     line.protocols(FE);
-    line.handshakes(&c);
+    line.handshakes(
+        c.ssl_sessions,
+        c.ssl_reused_sessions,
+        c.ssl_failed_handshakes,
+    );
     line
 }
 
@@ -356,7 +360,11 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     };
     line.set(px::PROTO, Field::str(STATUS, protocol));
     line.protocols(LI);
-    line.handshakes(&c);
+    line.handshakes(
+        c.ssl_sessions,
+        c.ssl_reused_sessions,
+        c.ssl_failed_handshakes,
+    );
     line
 }
 
@@ -453,6 +461,11 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         line.set(column, gauge(value));
     }
     line.protocols(SV);
+    line.handshakes(
+        c.ssl_sessions,
+        c.ssl_reused_sessions,
+        c.ssl_failed_handshakes,
+    );
     line
 }
 
@@ -522,6 +535,11 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     let samples = if http { c.requests } else { c.balanced };
     times(&mut line, &c, samples);
     line.protocols(BE);
+    line.handshakes(
+        c.ssl_sessions,
+        c.ssl_reused_sessions,
+        c.ssl_failed_handshakes,
+    );
     line
 }
 

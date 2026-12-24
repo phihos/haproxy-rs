@@ -1,6 +1,7 @@
 //! Certificate stores and rustls configuration.
 
 pub mod algorithms;
+pub mod client;
 pub mod pem;
 pub mod quic;
 pub mod server;

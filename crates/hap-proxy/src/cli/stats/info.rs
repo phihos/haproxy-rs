@@ -148,7 +148,6 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         Field::u32(LIMIT, load(&shared.session_rate_limit)),
     );
     set(inf::MAX_SESS_RATE, Field::u32(RATE, max_sessions));
-    let none = FreqCounter::default();
     let Rate {
         now: handshakes,
         max: max_handshakes,
@@ -183,8 +182,12 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::SSL_FRONTEND_SESSION_REUSE_PCT,
         Field::u32(tags, reused),
     );
-    set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &none, now, floats));
-    set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", 0));
+    let Rate {
+        now: keys,
+        max: max_keys,
+    } = totals.ssl_be_key_rate;
+    set(inf::SSL_BACKEND_KEY_RATE, rate(RATE, &keys, now, floats));
+    set(inf::SSL_BACKEND_MAX_KEY_RATE, Field::u32(*b"MMP", max_keys));
     let compressed_in = *shared.compression.input.lock();
     let compressed_out = *shared.compression.output.lock();
     set(

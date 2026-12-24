@@ -230,6 +230,13 @@ pub struct TlsVersions {
     pub max: u8,
 }
 
+impl TlsVersions {
+    /// Which of TLS 1.2 and 1.3 they leave.
+    pub fn served(&self) -> (bool, bool) {
+        crate::tls::served(self)
+    }
+}
+
 pub const TLS_VERSIONS: [&str; 5] = ["SSLv3", "TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

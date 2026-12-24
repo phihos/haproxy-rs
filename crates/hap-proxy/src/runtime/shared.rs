@@ -146,6 +146,8 @@ pub struct Totals {
     /// TLS connections accepted, and handshakes which needed the key.
     pub ssl_rate: counters::Rate,
     pub ssl_key_rate: counters::Rate,
+    /// And those with servers.
+    pub ssl_be_key_rate: counters::Rate,
     /// Streams now and ever, those of command line connections included.
     pub current_streams: u32,
     pub streams: u64,

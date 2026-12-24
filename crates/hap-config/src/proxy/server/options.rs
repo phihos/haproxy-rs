@@ -106,7 +106,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("sigalgs", 1, ssl::sigalgs).served(),
     keyword("sni", 1, ssl::sni).served(),
     keyword("sni-auto", 0, ssl::sni_auto).served(),
-    keyword("ssl", 0, ssl::ssl),
+    keyword("ssl", 0, ssl::ssl).served(),
     keyword("ssl-min-ver", 1, ssl::tls_version).served(),
     keyword("ssl-max-ver", 1, ssl::tls_version).served(),
     keyword("ssl-reuse", 0, ssl::ssl_reuse).served(),

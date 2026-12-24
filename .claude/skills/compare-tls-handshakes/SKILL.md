@@ -1,6 +1,6 @@
 ---
 name: compare-tls-handshakes
-description: Run the same TLS handshakes (SNI, versions, suites, groups, sigalgs, ALPN, client certificates, resumption) against the reference haproxy and ours and diff what openssl s_client sees and what gets logged; load test a TLS bind line. Use for any work on TLS termination, crates/hap-tls/src/server, hap-net's tls.rs or hap-proxy/src/tls.
+description: Run the same TLS handshakes (SNI, versions, suites, groups, sigalgs, ALPN, client certificates, resumption) against the reference haproxy and ours and diff what openssl s_client sees and what gets logged; load test a TLS bind line or TLS to servers. Use for any work on TLS termination or TLS to servers: crates/hap-tls/src/server and client, hap-net's tls.rs, hap-proxy/src/tls and server/tls.rs.
 ---
 # Compare TLS with the reference
 
@@ -24,6 +24,26 @@ two tables at the top of `handshakes.py`. A new setting is one line in each.
 Differences that are expected (rustls, not yet served): `h2` is not offered before HTTP/2 is served; P-521 and other groups
 rustls-graviola lacks; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the list
 of signature algorithms in a CertificateRequest.
+
+## TLS to servers
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+python3 -I $s/servers.py ../upstream/ref/haproxy target/debug/haproxy [name-part]   # answers, stats, logs
+python3 -I $s/serversload.py target/debug/haproxy 1 30   # 4 threads: does a request cross to another name?
+python3 -I $s/certificates.py ../upstream/ref/haproxy $PWD/target/debug/haproxy --server [--only-random --random 1 250]
+python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client/testdata/certificates
+```
+
+- `--server` presents each case's chain by a Python server and adds the names: `sni`, `sni-auto`, `verifyhost`, wildcards,
+  addresses, CN and SAN. Expected: no `!!`; under "server name differs" only addresses, which rustls does not send as SNI.
+- The reference keeps a session per server *and thread*, and hands client connections to its threads in turn: compare
+  resumption and reuse with `nbthread 1` (`servers.py` does).
+- `verify none` still refuses what cannot be read and a bad handshake signature, and in TLS 1.2 an ECDSA certificate
+  whose `keyUsage` lacks `digitalSignature`; `verifyhost` does nothing with it; `sni` wins over `verifyhost`.
+- A missing client certificate in TLS 1.3 shows after the handshake: the reference's retries then vary from run to run.
+- `openssl s_server` without `-quiet` sends a KeyUpdate on the line `k` of its stdin, which shows whether an idle
+  connection survives one. Python's `ssl` with `suppress_ragged_eofs=False` tells `close_notify` from a bare close.
 
 ## What is worth knowing
 

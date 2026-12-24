@@ -54,7 +54,7 @@ impl Verification {
 
 /// The alert OpenSSL sends for a verification error (`ssl_x509err2alert()`),
 /// as rustls names it.
-pub(super) fn alert(code: u32) -> CertificateError {
+pub(crate) fn alert(code: u32) -> CertificateError {
     use chain::*;
     match code {
         CA_KEY_TOO_SMALL

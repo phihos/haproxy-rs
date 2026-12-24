@@ -228,6 +228,10 @@ pub struct Backend {
     pub compressed_out: u64,
     pub bypassed: u64,
     pub compressed_responses: u64,
+    /// TLS handshakes with the servers, as [`Frontend`] counts them.
+    pub ssl_sessions: u64,
+    pub ssl_reused_sessions: u64,
+    pub ssl_failed_handshakes: u64,
     pub sessions: u64,
     /// Chosen by load balancing.
     pub balanced: u64,

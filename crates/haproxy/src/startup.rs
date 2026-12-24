@@ -96,10 +96,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         threads,
         listening,
     );
-    input.tls = proxies
-        .list
-        .iter()
-        .any(|p| !p.disabled && p.binds.iter().any(|b| b.tls.enabled));
+    let enabled = || proxies.list.iter().filter(|p| !p.disabled);
+    let binds = enabled().any(|p| p.binds.iter().any(|b| b.tls.enabled));
+    let servers = enabled().any(|p| p.servers.iter().any(|s| s.settings.ssl.enabled == 1));
+    input.tls_sides = u8::from(binds) + u8::from(servers);
     let verbose = options.verbose || options.debug && !options.daemon;
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
