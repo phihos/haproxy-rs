@@ -1,18 +1,17 @@
 title = "Queues, retries, redispatch and reuse of server connections"
 status = "ready"
 priority = 7
-depends_on = ["runtime-http1"]
-touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/"]
+depends_on = ["runtime-http1", "logging-core"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/session/"]
 subsystems = []
 upstream = ["src/backend.c", "src/queue.c", "src/server.c: idle connections", "src/lb_chash.c, src/lb_fas.c, src/lb_map.c, src/lb_fwlc.c"]
-vtc = []
+vtc = ["reg-tests/connection/http_reuse_aggressive.vtc", "reg-tests/connection/http_reuse_never.vtc", "reg-tests/connection/http_reuse_safe.vtc", "reg-tests/balance/balance-uri.vtc"]
 details = """
 maxconn and the queues with priorities, retries, redispatch, retry-on, turn-around, http-reuse with the idle pools and pool limits, and all balance algorithms with hash-type: identical server for identical
-requests. Split the algorithms off as an item of their own if this grows beyond 3000 lines.
+requests. In this order, handing in after each: reuse and pools, queues with maxconn and retries, algorithms.
 Found while parsing: without a `balance` line, and for a bare `balance`, C's random algorithm draws one server (arg_opt1 is 0), only an explicit `random` draws two; the balancer always draws two.
 http-rules keeps one server connection per session for its next request (session::IdleServer): replace it. Then the fetches and converters about proxies and servers (nbsrv, be_*, fe_*, srv_*, queue, connslots,
 avg_queue): configurations stop at them.
 Proof: reg-tests/connection/http_reuse_*.vtc and reg-tests/balance, and 1000 requests per algorithm through both proxies.
-Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
 The queue fetches and the aliases %bq and %sq may stay 0 only while server maxconn is refused: serve both together.
 """
