@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 LIBS = [("_G", "luaopen_base"), ("coroutine", "luaopen_coroutine")]
+LIMIT = 60
 
 
 def run(source):
@@ -74,7 +75,7 @@ def cases(path):
 
 def output(source):
     done = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "one"], input=source,
-                          capture_output=True, timeout=60)
+                          capture_output=True, timeout=LIMIT)
     out = done.stdout
     if done.returncode != 0:
         out += b"exit %d\n" % done.returncode
@@ -98,4 +99,5 @@ def main():
         sys.exit(__doc__)
 
 
-main()
+if __name__ == "__main__":
+    main()

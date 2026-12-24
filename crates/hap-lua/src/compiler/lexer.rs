@@ -177,6 +177,10 @@ impl<'a> Lexer<'a> {
     /// `message` followed by "near" the given token.
     pub fn error_near(&self, message: &str, token: &Token) -> CompileError {
         let mut text = self.locate(message).message;
+        // C takes a NUL byte for "no token".
+        if *token == Token::Char(0) {
+            return CompileError::new(text);
+        }
         text.extend_from_slice(b" near ");
         match token {
             Token::Name(_) | Token::Str(_) | Token::Float(_) | Token::Int(_) => {

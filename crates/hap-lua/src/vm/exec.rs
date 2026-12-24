@@ -307,6 +307,14 @@ impl Lua {
                 && !self.in_finalizer()
             {
                 if self.heap.total > self.heap.threshold && !self.gc_stopped {
+                    // Registers the instruction is about to fill, and those above, hold nothing.
+                    let dead_from = match op {
+                        Op::NewTable { a, .. } | Op::Closure { a, .. } => reg(a),
+                        Op::Concat { a, n } => reg(a) + n as usize,
+                        Op::Call { a, b, .. } if b != 0 => reg(a) + b as usize,
+                        _ => self.thread.top,
+                    };
+                    self.thread.collect_top = Some(dead_from);
                     self.collect_garbage();
                 }
                 if !self.heap.to_finalize.is_empty() {

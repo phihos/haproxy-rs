@@ -119,6 +119,8 @@ pub(crate) struct Thread {
     pub resumer: Option<ThreadRef>,
     /// Running `__gc` frames; no collection starts inside one.
     pub finalizers: usize,
+    /// Where the live stack ends for the next collection, when an instruction knows better than `live_top`.
+    pub collect_top: Option<usize>,
     /// The thread cannot yield at all (the main thread, and calls made by the host).
     pub main: bool,
 }
@@ -136,6 +138,7 @@ impl Default for Thread {
             c_depth: 0,
             resumer: None,
             finalizers: 0,
+            collect_top: None,
             main: false,
         }
     }

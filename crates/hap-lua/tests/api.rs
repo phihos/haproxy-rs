@@ -193,6 +193,16 @@ fn deep_recursion_is_an_error() {
 }
 
 #[test]
+fn files_are_read_as_lua_reads_them() {
+    let mut lua = Lua::new();
+    let f = lua
+        .load_file(b"\xef\xbb\xbf#!/usr/bin/lua\nerror('x')", b"@f.lua")
+        .unwrap();
+    let e = lua.call(f, &[]).unwrap_err();
+    assert_eq!(text(&lua, e.value), "f.lua:2: x");
+}
+
+#[test]
 fn a_dead_coroutine_keeps_its_frames() {
     let mut lua = Lua::new();
     let thread = thread_of(

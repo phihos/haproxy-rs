@@ -88,7 +88,11 @@ impl Marker<'_> {
 
     /// Marks what a thread can still reach and clears the rest of its stack.
     fn mark_thread(&mut self, thread: &mut Thread) {
-        let top = thread.live_top().min(thread.stack.len());
+        let top = thread
+            .collect_top
+            .take()
+            .unwrap_or_else(|| thread.live_top());
+        let top = top.min(thread.stack.len());
         for &v in &thread.stack[..top] {
             self.mark(v);
         }

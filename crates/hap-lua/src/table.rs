@@ -193,6 +193,10 @@ impl Table {
         if let Value::Int(i) = key {
             let index = (i as u64).wrapping_sub(1);
             if index < self.array.len() as u64 {
+                // C finds the slot as `get_int` does, which moves the limit.
+                if index >= self.limit.get() as u64 {
+                    self.limit.set(i as usize);
+                }
                 self.array[index as usize] = value;
                 return true;
             }

@@ -416,6 +416,21 @@ impl Lua {
         self.load_with_env(source, name, globals)
     }
 
+    /// Like [`Lua::load`] for the contents of a file, as `luaL_loadfile` reads them: a byte order mark and a first line
+    /// starting with `#` are skipped.
+    pub fn load_file(&mut self, contents: &[u8], name: &[u8]) -> Result<Value, LuaError> {
+        let text = contents.strip_prefix(b"\xef\xbb\xbf").unwrap_or(contents);
+        let text = match text.first() {
+            // The newline stays, so that lines keep their numbers.
+            Some(b'#') => {
+                let end = text.iter().position(|&c| c == b'\n');
+                end.map_or(&b""[..], |end| &text[end..])
+            }
+            _ => text,
+        };
+        self.load(text, name)
+    }
+
     pub(crate) fn load_with_env(
         &mut self,
         source: &[u8],
