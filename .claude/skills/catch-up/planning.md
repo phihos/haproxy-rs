@@ -20,6 +20,8 @@ What to build, and the contracts that are easy to get wrong: messages, defaults,
 Work from evidence: `port status`, `port/parity/failing.json` (first diagnostic of each failure),
 `port/parity/missing-keywords.json`, reports of merged items, `docs/analysis/`. Look at the code that exists. Follow the phases in
 `docs/ARCHITECTURE.md`, and prefer what unlocks most tests.
+`test_blockers.py` of compare-with-reference counts what the configurations of failing tests stop at; run it after every few
+merges and set the priorities by it.
 
 - Keep the critical path short: what others wait for goes first and is handed in as soon as it is sound, the rest becomes an item. An
   item of a late phase only fills a slot that nothing on the way to the next phase can use.

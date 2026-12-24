@@ -37,4 +37,4 @@ appended to a `listen` section, and may open further sections. About 50 cases ta
   is complete the rest of the request is read and dropped, and mid-response the connection is closed at once.
 - What the client takes of a response renews `timeout client` for the rest of its request.
 - `stats socket` connections are not in `global.maxconn`; a soft stop still waits for them.
-- Start and stop by signal: a shell's background job ignores `SIGINT`; kill what a script leaves with `pgrep -f`.
+- Start and stop by signal: a shell's background job ignores `SIGINT`; a script must end the processes it started, by their pid.

@@ -1,12 +1,12 @@
 title = "Configuration: health checks: option *-check, http-check, tcp-check, healthcheck sections, email alerts"
 status = "ready"
 priority = 11
-depends_on = ["config-server-options", "config-options-errors", "config-small-sections"]
+depends_on = ["config-server-options", "config-options-errors", "config-small-sections", "config-bind-options"]
 touches = ["crates/hap-config/src/proxy/checks/", "crates/hap-config/src/sections/healthcheck.rs"]
 subsystems = []
 upstream = ["src/tcpcheck.c: parsing and cfg_parse_healthchecks()", "src/check.c: keywords", "src/extcheck.c", "src/mailers.c", "src/cfgparse-listen.c: email-alert, external-check"]
 vtc = []
-strict = ["mut:healthcheck."]
+strict = ["mut:healthcheck.", "mut:http-hardening."]
 details = """
 All protocol checks (httpchk, ssl-hello, smtpchk, ldap, mysql, pgsql, redis, spop, tcp-check) become the same list of steps as in C, so that the later item only has to run steps.
 Rulesets are shared by content and by defaults section in C: what shows of that are the messages and the order of the checks after parsing.

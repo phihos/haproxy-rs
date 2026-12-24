@@ -1,0 +1,13 @@
+title = "The HTTP cache: section, rules and storage"
+status = "ready"
+priority = 11
+depends_on = ["http-rules", "config-resolvers-peers-cache"]
+touches = ["crates/hap-cache/", "crates/hap-proxy/src/http_rules/cache.rs"]
+subsystems = ["cache"]
+upstream = ["src/cache.c without the CLI", "src/shctx.c for the limits and eviction that show"]
+vtc = ["reg-tests/cache/basic.vtc", "reg-tests/cache/expires.vtc", "reg-tests/cache/vary.vtc"]
+details = """
+`http-request cache-use` and `http-response cache-store`, the primary and secondary keys, Vary with its accepted headers, max-age and Expires, If-None-Match and If-Modified-Since, object and total
+sizes, eviction order, the age header, and the fetches res.cache_hit and res.cache_name. 21 reference tests stop at the section. Open the other tests of reg-tests/cache and add those whose needs are met.
+Proof: the tests, and sequences of random requests through both proxies.
+"""

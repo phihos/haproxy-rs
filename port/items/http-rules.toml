@@ -1,17 +1,28 @@
 title = "Rest of the http-request, http-response and http-after-response rules"
 status = "ready"
-priority = 9
+priority = 7
 depends_on = ["runtime-http1"]
-touches = ["crates/hap-proxy/src/http_rules/", "crates/hap-config/src/proxy/http_rules/"]
+touches = ["crates/hap-proxy/src/http_rules/", "crates/hap-proxy/src/errors/", "crates/hap-proxy/src/stream/phases.rs"]
 subsystems = []
 upstream = ["src/http_act.c", "src/http_rules.c", "src/http_ana.c: http_replace_hdrs(), http_apply_redirect_rule()", "src/http.c: http_header_match2()"]
-vtc = []
+vtc = [
+  "reg-tests/http-rules/path_and_pathq.vtc",
+  "reg-tests/http-rules/redirect-self-path.vtc",
+  "reg-tests/http-rules/replace_backref_injection.vtc",
+  "reg-tests/http-rules/replace_crlf_injection.vtc",
+  "reg-tests/http-rules/replace_header_host_authority.vtc",
+  "reg-tests/http-rules/replace_header_limits.vtc",
+  "reg-tests/http-rules/replace_uri.vtc",
+  "reg-tests/http-rules/headers_bin.vtc",
+  "reg-tests/http-messaging/http_wait_for_body.vtc",
+  "reg-tests/http-messaging/http_wait_for_body_no_fail.vtc",
+]
 details = """
 The actions runtime-http1 did not need: replace-header, replace-value, replace-uri, replace-path, replace-pathq, set-uri, set-path, set-pathq, set-query, set-status, redirect with
 all its options, capture, early-hint, wait-for-body, map and ACL updates as far as patterns exist, normalize-uri, auth, tarpit, reject, silent-drop, strict-mode.
 The message operations exist in hap_http::message; the regex loop over header values does not. A failed rewrite counts and, in strict mode,
 gives the 500 that C gives. del-header with -m needs NameMatch.
-Before the start: adapt `touches` to the modules runtime-http1 created, choose the tests from reg-tests/http-rules whose other needs are met, and
-split off redirect and normalize-uri if this grows beyond 3000 lines.
+http-after-response runs for every response, also for those the proxy makes itself. Each action served leaves is_served() in crates/hap-config/src/proxy/http_rules/mod.rs, one line each.
+Capture slots, auth against userlists and log profiles stay unserved until their items come.
 Proof: the chosen tests, and the bytes both proxies send for the same rules and requests, small tune.bufsize included.
 """

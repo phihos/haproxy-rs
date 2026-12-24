@@ -1,15 +1,15 @@
 title = "Configuration: remaining options of bind lines"
 status = "ready"
-priority = 11
-depends_on = ["proxy-sections", "config-small-sections", "config-server-options", "config-options-errors"]
+priority = 8
+depends_on = ["proxy-sections", "config-small-sections", "config-server-options"]
 touches = ["crates/hap-config/src/bind.rs"]
 subsystems = []
 upstream = ["src/listener.c: bind_kws", "src/cfgparse-ssl.c: bind keywords", "src/cfgparse-tcp.c", "src/cfgparse-unix.c", "src/thread.c: parse_thread_set()"]
 vtc = []
-strict = ["kw:listen.bind_127.0.0.1_20002_thread.", "kw:listen.bind_127.0.0.1_20002_shards.", "kw:listen.bind_127.0.0.1_20002_nice.", "mut:http-hardening."]
+strict = ["kw:listen.bind_127.0.0.1_20002_thread.", "kw:listen.bind_127.0.0.1_20002_shards.", "kw:listen.bind_127.0.0.1_20002_nice."]
 details = """
 `http-hardening <profile>` on bind lines, and the server keyword of that name resolved with sections::hardening::Profiles::lookup, with "unknown profile" and "auto is reserved".
-thread, shards, proto, process, nice, cc, label, guid-prefix, idle-ping, nbconn, namespace, tcp-md5sig, tcp-ss and the SSL and QUIC options, with the checks of the thread sets against the
+`proto` first: 36 reference tests stop at it. thread, shards, proto, process, nice, cc, label, guid-prefix, idle-ping, nbconn, namespace, tcp-md5sig, tcp-ss and the SSL and QUIC options, with the checks of the thread sets against the
 groups. QUIC and reverse HTTP addresses must then parse as in C and go on the list of unserved settings instead of being refused.
 A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
 Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
