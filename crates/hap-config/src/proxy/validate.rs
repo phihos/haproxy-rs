@@ -2,6 +2,7 @@
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use hap_sample::Objects;
 use hap_sample::acl::{AclSet, Condition};
@@ -526,8 +527,9 @@ fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
     }
 }
 
-/// What C checks of the log-format strings once the proxies are complete
-/// (`postcheck_logformat_proxy()`): it says in diagnostic mode which need HTTP.
+/// What C checks of each proxy once all are complete: the servers, and
+/// (`postcheck_logformat_proxy()`) which log-format strings need HTTP, said in
+/// diagnostic mode.
 fn check_each(
     proxies: &mut Proxies,
     global: &Global,
@@ -535,15 +537,20 @@ fn check_each(
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let state = &mut proxies.sample;
+    // The implicit `tcp-check connect` rule that the first backend adds to the
+    // rules all backends share.
+    let mut default_rules = false;
     for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
-        let Some(sockets) = server::post_check(proxy, diag) else {
+        let Some(sockets) = server::post_check(proxy, default_rules, diag) else {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
+        default_rules |= proxy.caps.contains(Caps::BE);
         let mut request = std::mem::take(&mut proxy.http_request);
         let mut response = std::mem::take(&mut proxy.http_response);
         let mut after = std::mem::take(&mut proxy.http_after_response);
+        let mut servers = std::mem::take(&mut proxy.servers);
         let name = String::from_utf8_lossy(&proxy.name).into_owned();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
@@ -564,12 +571,20 @@ fn check_each(
                     format.check(described, env);
                 }
             }
+            for server in &mut servers {
+                for tlv in &mut server.settings.tlvs {
+                    if let Some(format) = &mut tlv.compiled {
+                        Arc::make_mut(format).check(described, env);
+                    }
+                }
+            }
             std::mem::take(&mut env.warnings)
         });
         print(diag, warnings);
         proxy.http_request = request;
         proxy.http_response = response;
         proxy.http_after_response = after;
+        proxy.servers = servers;
     }
     ErrorCode::empty()
 }

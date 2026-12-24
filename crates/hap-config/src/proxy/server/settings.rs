@@ -435,4 +435,80 @@ impl ServerSettings {
         }
         copy
     }
+
+    /// What `from none` does to settings that exist already: only the fields
+    /// `srv_settings_init()` writes go back to their defaults.
+    pub(crate) fn reinit(&mut self) {
+        let fresh = Self::default();
+        self.check.inter = fresh.check.inter;
+        self.check.fast_inter = 0;
+        self.check.down_inter = 0;
+        self.check.rise = fresh.check.rise;
+        self.check.fall = fresh.check.fall;
+        self.check.port = 0;
+        self.check.reuse_pool = false;
+        self.agent.inter = fresh.agent.inter;
+        self.agent.port = 0;
+        self.init_state = InitState::default();
+        (self.max_queue, self.min_conn, self.max_conn) = (0, 0, 0);
+        self.max_reuse = fresh.max_reuse;
+        self.pool_max_conn = fresh.pool_max_conn;
+        self.pool_purge_delay = fresh.pool_purge_delay;
+        self.slow_start = 0;
+        self.on_error = fresh.on_error;
+        self.error_limit = fresh.error_limit;
+        self.weight = fresh.weight;
+        self.tlvs.clear();
+    }
+
+    /// Copies `from` onto settings that exist already: what it does not set is
+    /// kept, and its flags are added.
+    pub(crate) fn copy_from(&mut self, from: &Self) {
+        let old = std::mem::replace(self, from.inherit());
+        macro_rules! keep {
+            ($($field:ident).+) => {
+                if self.$($field).+.is_none() {
+                    self.$($field).+ = old.$($field).+;
+                }
+            };
+        }
+        keep!(cookie);
+        keep!(redirect);
+        keep!(pool_conn_name);
+        keep!(tcp_md5sig);
+        keep!(congestion_control);
+        keep!(track);
+        keep!(resolvers);
+        keep!(source.interface);
+        keep!(agent.send);
+        keep!(check.sni);
+        keep!(check.alpn);
+        keep!(check.healthcheck);
+        keep!(check.pool_conn_name);
+        keep!(ssl.ca_file);
+        keep!(ssl.crl_file);
+        keep!(ssl.client_crt);
+        keep!(ssl.verify_host);
+        keep!(ssl.ciphers);
+        keep!(ssl.ciphersuites);
+        keep!(ssl.curves);
+        keep!(ssl.sigalgs);
+        keep!(ssl.client_sigalgs);
+        keep!(ssl.alpn);
+        keep!(ssl.npn);
+        keep!(ssl.sni);
+        self.check.mux = old.check.mux;
+        self.idle_ping = old.idle_ping;
+        self.shard = old.shard;
+        self.log_proto = old.log_proto;
+        self.backup |= old.backup;
+        self.disabled |= old.disabled;
+        self.non_stick |= old.non_stick;
+        self.fast_open |= old.fast_open;
+        self.strict_max_conn |= old.strict_max_conn;
+        self.agent.explicit_address |= old.agent.explicit_address;
+        self.agent.explicit_port |= old.agent.explicit_port;
+        self.ssl.no_check_auto_sni |= old.ssl.no_check_auto_sni;
+        self.ssl.inherited |= old.ssl.inherited;
+    }
 }

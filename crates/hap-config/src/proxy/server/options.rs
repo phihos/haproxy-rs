@@ -51,7 +51,9 @@ impl Keyword {
 
 /// In C's registration order, which decides between equally good suggestions.
 pub(super) const OPTIONS: &[Keyword] = &[
-    keyword("quic-cc-algo", 1, ssl::quic_cc_algo).served(),
+    keyword("quic-cc-algo", 1, ssl::quic_cc_algo)
+        .served()
+        .not_in_default_server(),
     keyword("allow-0rtt", 0, ssl::allow_0rtt).served(),
     keyword("alpn", 1, ssl::alpn).served(),
     keyword("ca-file", 1, ssl::ca_file).served(),

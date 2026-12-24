@@ -23,7 +23,7 @@ use hap_sample::place::{source_names, val};
 
 use super::keywords::{Failure, Line, Outcome, Table};
 use super::sample::with_env;
-use super::{Caps, Proxies, Proxy};
+use super::{Caps, Mode, Proxies, Proxy};
 use crate::diag::Diagnostics;
 use crate::global::{ParserEnv, System};
 use options::{EXTRA, OPTIONS};
@@ -61,6 +61,8 @@ pub struct Server {
     pub pool_conn_name: Option<Expr>,
     /// The proxy and server that `track` names.
     pub tracked: Option<(usize, usize)>,
+    /// The prefix, for the first server of a `server-template` line.
+    pub template: Option<Vec<u8>>,
 }
 
 /// A named `default-server`.
@@ -195,6 +197,9 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
     match kind {
         Kind::Default => {
             // Defaults keep what was applied, whatever came after it.
+            if outcome.is_ok() {
+                weight_diagnostic(line, &mut prefix, parsed.settings.weight);
+            }
             match named {
                 Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
                 None => line.proxy.server_defaults = parsed.settings,
@@ -409,10 +414,11 @@ fn from(
     let value = statement.arg(at + 1);
     // Whether the source is the unnamed `default-server` of this proxy.
     let mut own_defaults = false;
-    let (mut settings, map_ports) = if value.is_empty() {
+    // `None` for `from none`.
+    let (settings, map_ports) = if value.is_empty() {
         return Err(reject(line, prefix, b"from: missing value."));
     } else if value == b"none" {
-        (ServerSettings::default(), false)
+        (None, false)
     } else if let Some(backend) = value.strip_prefix(b"be:") {
         let found = if backend.is_empty() || is_current(line.proxy, backend) {
             own_defaults = true;
@@ -429,10 +435,10 @@ fn from(
             .concat();
             return Err(reject(line, prefix, &message));
         };
-        (found.inherit(), false)
+        (Some(found.inherit()), false)
     } else if let Some(server) = value.strip_prefix(b"srv:") {
         match find_server(line, server) {
-            Ok(found) => found,
+            Ok((found, map_ports)) => (Some(found), map_ports),
             Err(why) => {
                 let message = [b"from: ", &why[..], b"."].concat();
                 return Err(reject(line, prefix, &message));
@@ -448,9 +454,19 @@ fn from(
     }
     // An unnamed `default-server` taking from itself changes nothing.
     if !(own_defaults && kind == Kind::Default && named.is_none()) {
-        settings.ssl.inherited |= own_defaults && settings.ssl.enabled == 1;
-        parsed.map_ports |= map_ports;
-        parsed.settings = settings;
+        match settings {
+            None if kind == Kind::Default => parsed.settings.reinit(),
+            None => parsed.settings = ServerSettings::default(),
+            Some(mut settings) => {
+                settings.ssl.inherited |= own_defaults && settings.ssl.enabled == 1;
+                parsed.map_ports |= map_ports;
+                if kind == Kind::Default {
+                    parsed.settings.copy_from(&settings);
+                } else {
+                    parsed.settings = settings;
+                }
+            }
+        }
     }
     Ok(at + 2)
 }
@@ -611,6 +627,46 @@ fn expressions(
     Ok((sni, pool))
 }
 
+/// What `_srv_parse_finalize()` says about the protocols chosen.
+fn check_protocols(line: &mut Line, prefix: &mut Prefix, settings: &ServerSettings) -> Outcome {
+    let ssl = &settings.ssl;
+    let alpn = ssl.alpn.as_deref().unwrap_or_default();
+    let http3 = alpn.windows(3).any(|w| w == b"\x02h3");
+    if line.proxy.mode == Mode::Http && settings.mux.is_none() && http3 {
+        if !line.context.global.experimental_allowed {
+            let message = b"HTTP/3 on TCP listed via ALPN requires the QMUX protocol which is \
+                            experimental, must be allowed via a global \
+                            'expose-experimental-directives'.";
+            return Err(reject(line, prefix, message));
+        }
+        line.context.global.experimental_used = true;
+    }
+    if ssl.enabled != 0 && ssl.post_handshake_auth {
+        let wrong = if ssl.alpn.is_some() && alpn != b"\x08http/1.1" {
+            "alpn"
+        } else if settings.mux.is_some_and(|m| m.name != "h1") {
+            "proto"
+        } else {
+            return Ok(());
+        };
+        let message = format!(
+            "Post Handshake Authentication can only be used with 'http/1.1' protocol (wrong \
+             '{wrong}' value)."
+        );
+        prefix.warning(line.context.diag, message.as_bytes());
+    }
+    Ok(())
+}
+
+fn weight_diagnostic(line: &mut Line, prefix: &mut Prefix, weight: u16) {
+    if weight == 0 && line.context.diag.diag && !line.proxy.caps.contains(Caps::DEF) {
+        let message = prefix.take(
+            b"configured with weight of 0 will never be selected by load balancing algorithms",
+        );
+        line.context.diag.diag_warning(message);
+    }
+}
+
 /// `_srv_parse_finalize()` and `_srv_parse_tmpl_init()`
 fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Parsed) -> Outcome {
     let settings = &parsed.settings;
@@ -652,6 +708,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         }
     }
     parsed.settings.tlvs = tlvs;
+    check_protocols(line, prefix, &parsed.settings)?;
 
     let statement = line.statement;
     let names: Box<dyn Iterator<Item = Vec<u8>>> = match kind {
@@ -684,14 +741,10 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             sni: sni.clone(),
             pool_conn_name: pool_conn_name.clone(),
             tracked: None,
+            template: (kind == Kind::Template && number == 0).then(|| statement.arg(1).to_vec()),
         });
     }
-    if weight == 0 && line.context.diag.diag {
-        let message = prefix.take(
-            b"configured with weight of 0 will never be selected by load balancing algorithms",
-        );
-        line.context.diag.diag_warning(message);
-    }
+    weight_diagnostic(line, prefix, weight);
     Ok(())
 }
 

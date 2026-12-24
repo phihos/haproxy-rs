@@ -16,7 +16,11 @@ use crate::proxy::{Caps, Mode, Proxy};
 
 /// What goes in front of the messages about a server.
 fn label(proxy: &Proxy, server: &Server) -> Prefix {
-    let place = format!(":{}] : 'server ", server.line);
+    let (keyword, name) = match &server.template {
+        Some(prefix) => ("server-template", prefix),
+        None => ("server", &server.name),
+    };
+    let place = format!(":{}] : '{keyword} ", server.line);
     Prefix::new(
         [
             b"[",
@@ -24,7 +28,7 @@ fn label(proxy: &Proxy, server: &Server) -> Prefix {
             place.as_bytes(),
             &proxy.name,
             b"/",
-            &server.name,
+            name,
             b"' : ",
         ]
         .concat(),
@@ -417,9 +421,13 @@ fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> boo
 
 /// The checks that follow all others, for one proxy that is not disabled.
 /// Returns the sockets its checks need, or `None` if the start ends here.
-pub(in crate::proxy) fn post_check(proxy: &mut Proxy, diag: &mut Diagnostics) -> Option<usize> {
+pub(in crate::proxy) fn post_check(
+    proxy: &mut Proxy,
+    default_rules: bool,
+    diag: &mut Diagnostics,
+) -> Option<usize> {
     let mut servers = std::mem::take(&mut proxy.servers);
-    let result = post_check_servers(proxy, &mut servers, diag);
+    let result = post_check_servers(proxy, &mut servers, default_rules, diag);
     proxy.servers = servers;
     result
 }
@@ -427,6 +435,7 @@ pub(in crate::proxy) fn post_check(proxy: &mut Proxy, diag: &mut Diagnostics) ->
 fn post_check_servers(
     proxy: &Proxy,
     servers: &mut [Server],
+    default_rules: bool,
     diag: &mut Diagnostics,
 ) -> Option<usize> {
     for server in servers.iter_mut() {
@@ -454,8 +463,13 @@ fn post_check_servers(
             return None;
         }
         if !has_check_port(server) {
+            let rules = if default_rules {
+                " nor tcp_check rule 'connect' with port information"
+            } else {
+                ""
+            };
             diag.alert(format!(
-                "{about}{}' has neither service port nor check port.",
+                "{about}{}' has neither service port nor check port{rules}.",
                 lossy(&server.name)
             ));
             return None;
