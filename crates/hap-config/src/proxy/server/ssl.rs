@@ -1,10 +1,12 @@
-//! The TLS options. Certificates and the like are only checked for being
-//! there: loading them belongs to the TLS implementation.
+//! The TLS options. CA files are loaded as they are named, the certificate
+//! once all of the configuration is read, as C does.
 //! C: cfgparse-ssl.c: srv_kws, cfgparse-quic.c: srv_parse_quic_cc_algo()
 
 use super::settings::{ProxyProtocol, Verify};
 use super::target::{Problem, Target, fatal, lossy};
+use crate::certificates::{self, Files};
 use crate::tls::{self, CcError};
+use hap_tls::store::CaKind;
 
 fn missing<T>(t: &Target, what: &str) -> Result<T, Problem> {
     fatal(format!("'{}' : missing {what}", t.keyword()))
@@ -63,31 +65,43 @@ pub(super) fn verify_host(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// A CA or CRL file, which must be there.
-fn store(t: &mut Target, what: &str) -> Result<Vec<u8>, Problem> {
+/// `ssl_store_load_locations_file()`: a CA or CRL file, or a directory of
+/// them.
+fn store(t: &mut Target, what: &str, kind: CaKind) -> Result<Vec<u8>, Problem> {
     let value = text(t, what)?;
-    let Err(reason) = tls::check_store(t.context.system, &value) else {
-        return Ok(value);
+    let files = Files {
+        system: t.context.system,
+        ca_dir: t
+            .context
+            .env
+            .get(b"SSL_CERT_DIR")
+            .unwrap_or(certificates::CA_DIR),
     };
-    t.alert(
-        &[
-            b"Couldn't open the ca-file '",
-            &value[..],
-            format!("' ({reason}).").as_bytes(),
-        ]
-        .concat(),
-    );
+    let mut reports = Vec::new();
+    let store = &mut t.context.global.tls;
+    let loaded = store.load_ca_file(&files, &value, kind, &mut reports);
+    for report in reports {
+        let message = certificates::message(&report.message);
+        if report.alert {
+            t.alert(message);
+        } else {
+            t.warning(message);
+        }
+    }
+    if loaded {
+        return Ok(value);
+    }
     let keyword = t.keyword();
     fatal(format!("'{keyword}' : unable to load {}", lossy(&value)))
 }
 
 pub(super) fn ca_file(t: &mut Target) -> Result<(), Problem> {
-    t.settings.ssl.ca_file = Some(store(t, "CAfile path")?);
+    t.settings.ssl.ca_file = Some(store(t, "CAfile path", CaKind::Certificates)?);
     Ok(())
 }
 
 pub(super) fn crl_file(t: &mut Target) -> Result<(), Problem> {
-    t.settings.ssl.crl_file = Some(store(t, "CRLfile path")?);
+    t.settings.ssl.crl_file = Some(store(t, "CRLfile path", CaKind::RevocationLists)?);
     Ok(())
 }
 

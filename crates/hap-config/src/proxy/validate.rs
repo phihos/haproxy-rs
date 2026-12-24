@@ -20,6 +20,7 @@ use super::{
     errors, logging, misc, options, persistence,
 };
 use crate::bind;
+use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::Sections;
@@ -87,6 +88,8 @@ struct Checks<'a> {
     fatal: &'a mut bool,
     global: &'a Global,
     system: &'a dyn System,
+    /// Taken out of `global` while the servers are checked.
+    certificates: &'a mut hap_tls::store::Store,
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
     http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
@@ -138,8 +141,11 @@ pub(crate) fn check(
     // gives up at its first server.
     let mut fatal = status.contains(ErrorCode::FATAL);
     let mut experimental = false;
+    let mut certificates = std::mem::take(&mut global.tls);
+    certificates.options.buffer_size = global.tune.bufsize as usize;
     for at in 0..=proxies.list.len() {
         if at == cli_at && check_cli_binds(global, &mut proxies.guids, fatal, diag) > 0 {
+            global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
         }
         if proxies.list.get(at).is_none_or(|p| p.disabled) {
@@ -151,6 +157,7 @@ pub(crate) fn check(
             fatal: &mut fatal,
             global,
             system,
+            certificates: &mut certificates,
             diag,
             state: &mut proxies.sample,
             http_errors: &sections.http_errors,
@@ -160,11 +167,14 @@ pub(crate) fn check(
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
-            return status | checks.status | ErrorCode::ALERT_FATAL;
+            let status = status | checks.status | ErrorCode::ALERT_FATAL;
+            global.tls = certificates;
+            return status;
         }
         status |= checks.status;
         fatal |= status.contains(ErrorCode::FATAL);
     }
+    global.tls = certificates;
     global.experimental_used |= experimental;
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
@@ -535,8 +545,19 @@ impl Checks<'_> {
         proxy.number_servers();
         self.status |= misc::truncate_cookie(self.global, self.diag, proxy);
         self.status |= misc::finish_server_state(self.diag, proxy);
-        let outcome =
-            server::check_servers(list, at, self.global, self.system, self.diag, self.fatal);
+        let outcome = server::check_servers(
+            list,
+            at,
+            self.global,
+            Files {
+                system: self.system,
+                // Only `@system-ca` asks, and CA files are loaded already.
+                ca_dir: certificates::CA_DIR,
+            },
+            self.certificates,
+            self.diag,
+            self.fatal,
+        );
         errors += outcome.errors;
         if outcome.stopped {
             return errors;

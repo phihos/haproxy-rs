@@ -110,4 +110,8 @@ impl Target<'_, '_> {
     pub fn alert(&mut self, message: &[u8]) {
         self.prefix.alert(self.context.diag, message);
     }
+
+    pub fn warning(&mut self, message: &[u8]) {
+        self.prefix.warning(self.context.diag, message);
+    }
 }

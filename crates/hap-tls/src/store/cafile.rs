@@ -1,0 +1,244 @@
+//! CA and CRL files and directories, `ca-file`, `crl-file` and the like.
+//! C: ssl_ckch.c: ssl_store_load_locations_file()
+//! C (OpenSSL): by_file.c: X509_load_cert_crl_file_ex(), pem_info.c:
+//! PEM_X509_INFO_read_bio_ex()
+
+use std::sync::Arc;
+
+use super::key::{self, KeyError, PassPhrases};
+use super::{Environment, Report, Store, text};
+use crate::pem::{PemError, Reader};
+use crate::x509::{Certificate, check_crl};
+
+/// Which keyword a store was first loaded for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaKind {
+    Certificates,
+    RevocationLists,
+}
+
+/// What a `ca-file` or `crl-file` holds. Both can hold both.
+#[derive(Debug)]
+pub struct CaFile {
+    pub kind: CaKind,
+    pub certificates: Vec<Certificate>,
+    /// Revocation lists, DER.
+    pub revocation_lists: Vec<Vec<u8>>,
+}
+
+struct NoPhrases;
+
+impl PassPhrases for NoPhrases {
+    fn next(&mut self, _attempt: usize) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+impl CaFile {
+    fn is_empty(&self) -> bool {
+        self.certificates.is_empty() && self.revocation_lists.is_empty()
+    }
+
+    /// Adds the objects of one file, all of them or none; the error is
+    /// OpenSSL's reason string.
+    fn load(&mut self, content: &[u8]) -> Result<(), &'static str> {
+        let mut reader = Reader::new(content);
+        let (mut certificates, mut lists) = (Vec::new(), Vec::new());
+        loop {
+            let block = match reader.next_block() {
+                Ok(block) => block,
+                Err(PemError::NoStartLine) => break,
+                Err(PemError::Silent) => return Err("PEM lib"),
+                Err(e) => return Err(e.reason()),
+            };
+            match block.name.as_slice() {
+                b"CERTIFICATE" | b"X509 CERTIFICATE" | b"TRUSTED CERTIFICATE" => {
+                    if let Some(why) = block.header_error() {
+                        return Err(why);
+                    }
+                    let parse = if block.name == b"TRUSTED CERTIFICATE" {
+                        Certificate::parse_with_trust
+                    } else {
+                        Certificate::parse
+                    };
+                    certificates.push(parse(&block.data).map_err(|e| e.reason())?);
+                }
+                b"X509 CRL" => {
+                    if let Some(why) = block.header_error() {
+                        return Err(why);
+                    }
+                    check_crl(&block.data).map_err(|e| e.reason())?;
+                    lists.push(block.data);
+                }
+                // A key is of no use here, but a broken one is an error.
+                name if name != b"ENCRYPTED PRIVATE KEY"
+                    && name.windows(11).any(|w| w == b"PRIVATE KEY") =>
+                {
+                    if !block.header.is_empty() && !block.header.starts_with(b"Proc-Type:") {
+                        return Err("not proc type");
+                    }
+                    let known = matches!(
+                        name,
+                        b"PRIVATE KEY"
+                            | b"RSA PRIVATE KEY"
+                            | b"EC PRIVATE KEY"
+                            | b"DSA PRIVATE KEY"
+                    );
+                    if !known {
+                        return Err("unsupported");
+                    }
+                    // A header of any length means the key is encrypted and
+                    // is left as it is.
+                    if block.header.len() > 10 {
+                        continue;
+                    }
+                    let mut pem = text(&[b"-----BEGIN ", &block.name, b"-----\n"]);
+                    pem.extend(content_of(&block.data));
+                    pem.extend(text(&[b"-----END ", &block.name, b"-----\n"]));
+                    if let Err(e) = key::read(&pem, &mut NoPhrases)
+                        && e != KeyError::NoPassword
+                    {
+                        return Err("unsupported");
+                    }
+                }
+                _ => {}
+            }
+        }
+        if certificates.is_empty() && lists.is_empty() {
+            return Err("no certificate or crl found");
+        }
+        // The same object twice counts once.
+        for certificate in certificates {
+            if !self.certificates.contains(&certificate) {
+                self.certificates.push(certificate);
+            }
+        }
+        for list in lists {
+            if !self.revocation_lists.contains(&list) {
+                self.revocation_lists.push(list);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The body of a PEM block for `data`.
+pub(super) fn content_of(data: &[u8]) -> Vec<u8> {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(data.len() * 2);
+    for (i, chunk) in data.chunks(3).enumerate() {
+        let mut word = [0; 4];
+        word[1..=chunk.len()].copy_from_slice(chunk);
+        let word = u32::from_be_bytes(word);
+        for k in 0..4 {
+            out.push(if k <= chunk.len() {
+                DIGITS[(word >> (18 - 6 * k)) as usize & 63]
+            } else {
+                b'='
+            });
+        }
+        if i % 16 == 15 {
+            out.push(b'\n');
+        }
+    }
+    if out.last() != Some(&b'\n') {
+        out.push(b'\n');
+    }
+    out
+}
+
+/// The files of a CA directory that are loaded.
+fn taken(name: &[u8]) -> bool {
+    !name.starts_with(b".")
+        && [&b".pem"[..], b".crt", b".cer", b".crl"]
+            .iter()
+            .any(|e| name.ends_with(e))
+}
+
+impl Store {
+    /// `ssl_store_load_locations_file()`. `false` when the store could not be
+    /// made, after the alert that says why.
+    pub fn load_ca_file(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        kind: CaKind,
+        reports: &mut Vec<Report>,
+    ) -> bool {
+        if self.ca_files.contains_key(path) {
+            return true;
+        }
+        let cannot_open = |reason: &str| {
+            Report::alert(text(&[
+                b"Couldn't open the ca-file '",
+                path,
+                b"' (",
+                reason.as_bytes(),
+                b").\n",
+            ]))
+        };
+        let directory = if path == b"@system-ca" {
+            Some(env.system_ca_dir())
+        } else {
+            match env.is_dir(path) {
+                Ok(true) => Some(path.to_vec()),
+                Ok(false) => None,
+                Err(e) => {
+                    reports.push(cannot_open(&env.error_text(&e)));
+                    return false;
+                }
+            }
+        };
+        let mut loaded = CaFile {
+            kind,
+            certificates: Vec::new(),
+            revocation_lists: Vec::new(),
+        };
+        match directory {
+            None => {
+                let added = match self.read(env, path) {
+                    Ok(content) => loaded.load(&content),
+                    // OpenSSL has no text for a system error.
+                    Err(_) => Err("(null)"),
+                };
+                if let Err(reason) = added {
+                    reports.push(cannot_open(reason));
+                    return false;
+                }
+            }
+            Some(directory) => {
+                let Ok(mut names) = env.read_dir(&directory) else {
+                    return false;
+                };
+                names.sort();
+                for name in names.iter().filter(|n| taken(n)) {
+                    let file = text(&[&directory, b"/", name]);
+                    let added = match self.read(env, &file) {
+                        Ok(content) => loaded.load(&content),
+                        Err(_) => Err("(null)"),
+                    };
+                    if let Err(reason) = added {
+                        reports.push(Report::warning(text(&[
+                            b"ca-file: '",
+                            path,
+                            b"' couldn't load '",
+                            &file,
+                            b"' (",
+                            reason.as_bytes(),
+                            b")\n",
+                        ])));
+                    }
+                }
+            }
+        }
+        if loaded.is_empty() {
+            reports.push(Report::warning(text(&[
+                b"ca-file: 0 CA were loaded from '",
+                path,
+                b"'\n",
+            ])));
+        }
+        self.ca_files.insert(path.to_vec(), Arc::new(loaded));
+        true
+    }
+}

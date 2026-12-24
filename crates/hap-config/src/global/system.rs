@@ -1,7 +1,7 @@
 //! What parsing the `global` section needs from the operating system. The
 //! binary supplies it; configurations and tests see nothing else of it.
 
-use std::io;
+use std::io::{self, Cursor, ErrorKind, Read};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,23 @@ pub trait System {
     /// about what cannot be read, a directory, ask for it.
     fn file_size(&self, _path: &Path) -> u64 {
         0
+    }
+    /// Opens a file that is read piece by piece, such as a certificate, which
+    /// may be `/dev/zero`.
+    fn open(&self, path: &Path) -> io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(Cursor::new(self.read_file(path)?)))
+    }
+    /// `stat()`: whether `path` is a directory.
+    fn is_dir(&self, path: &Path) -> io::Result<bool> {
+        match self.read_file(path) {
+            Ok(_) => Ok(false),
+            Err(e) if e.kind() == ErrorKind::IsADirectory => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+    /// The names of what a directory holds.
+    fn read_dir(&self, _path: &Path) -> io::Result<Vec<Vec<u8>>> {
+        Err(ErrorKind::Unsupported.into())
     }
     fn current_dir(&self) -> io::Result<PathBuf>;
     fn set_current_dir(&self, path: &Path) -> io::Result<()>;

@@ -1,0 +1,492 @@
+//! A certificate with its key and what comes with it, from a PEM file and the
+//! files next to it.
+//! C: ssl_ckch.c: ssl_sock_load_files_into_ckch(),
+//! ssl_sock_load_pem_into_ckch()
+
+use std::io::Read;
+
+use super::key::{self, KeyError, PassPhrases, PrivateKey};
+use super::{Environment, Report, Store, text};
+use crate::pem::{PemError, Reader};
+use crate::x509::Certificate;
+use crate::x509::der::{self, Der};
+
+/// Which other files are looked for, `ssl-load-extra-files`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ExtraFiles {
+    pub bundle: bool,
+    pub sctl: bool,
+    pub ocsp: bool,
+    pub issuer: bool,
+    pub key: bool,
+}
+
+impl ExtraFiles {
+    pub const NONE: Self = Self {
+        bundle: false,
+        sctl: false,
+        ocsp: false,
+        issuer: false,
+        key: false,
+    };
+    pub const ALL: Self = Self {
+        bundle: true,
+        sctl: true,
+        ocsp: true,
+        issuer: true,
+        key: true,
+    };
+}
+
+/// A certificate as configured.
+#[derive(Debug)]
+pub struct CertificateData {
+    pub certificate: Certificate,
+    pub key: PrivateKey,
+    /// The intermediate certificates, as they are to be sent.
+    pub chain: Vec<Certificate>,
+    /// The `DH PARAMETERS` of the file, DER.
+    pub dh_parameters: Option<Vec<u8>>,
+    pub sctl: Option<Vec<u8>>,
+    /// The stapled response, DER, not looked into.
+    pub ocsp_response: Option<Vec<u8>>,
+    pub ocsp_issuer: Option<Certificate>,
+}
+
+/// A chain of `issuers-chain-path`.
+#[derive(Clone, Debug)]
+pub(super) struct IssuerChain {
+    path: Vec<u8>,
+    chain: Vec<Certificate>,
+}
+
+/// Why a file gives no certificate.
+pub struct Failed(pub Vec<u8>);
+
+/// What a PEM file holds. All of it is optional: the key may be elsewhere,
+/// and OpenSSL can fail to read a certificate without saying so.
+#[derive(Default)]
+struct PemContent {
+    key: Option<PrivateKey>,
+    certificate: Option<Certificate>,
+    chain: Vec<Certificate>,
+    dh_parameters: Option<Vec<u8>>,
+}
+
+/// The cached pass phrases, then one run of the command.
+struct Phrases<'a> {
+    cache: &'a mut Vec<Vec<u8>>,
+    env: &'a dyn Environment,
+    command: Option<&'a [Vec<u8>]>,
+    path: &'a [u8],
+    /// Set once the command has been asked.
+    asked: bool,
+    reports: &'a mut Vec<Report>,
+}
+
+impl PassPhrases for Phrases<'_> {
+    fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {
+        let Some(command) = self.command else {
+            if attempt == 0 {
+                self.reports.push(Report::alert(
+                    b"Trying to load a passphrase-protected private key without an \
+                      'ssl-passphrase-cmd' defined.\n"
+                        .to_vec(),
+                ));
+            }
+            return None;
+        };
+        // C goes through the cache and then, if the key is still closed, would
+        // loop for ever instead of asking the command; it is asked here.
+        if let Some(phrase) = self.cache.get(attempt) {
+            return Some(phrase.clone());
+        }
+        if self.asked {
+            return None;
+        }
+        self.asked = true;
+        let (status, phrase) = self.env.passphrase(command, self.path);
+        if !phrase.is_empty() {
+            self.cache.push(phrase.clone());
+        }
+        if status != 0 {
+            let message = format!("ssl_sock_passwd_cb: external tool error ({status})\n");
+            self.reports.push(Report::alert(message.into_bytes()));
+            return None;
+        }
+        Some(phrase)
+    }
+}
+
+/// The blocks `PEM_read_bio_X509()` takes.
+fn is_certificate(name: &[u8]) -> bool {
+    matches!(name, b"CERTIFICATE" | b"X509 CERTIFICATE")
+}
+
+/// The next certificate of a file, or what is said about it. `Ok(None)` when
+/// there is no further one; `trusted` also takes `TRUSTED CERTIFICATE`.
+fn next_certificate(
+    reader: &mut Reader,
+    trusted: bool,
+) -> Result<Option<Certificate>, &'static str> {
+    loop {
+        let block = match reader.next_block() {
+            Ok(block) => block,
+            Err(PemError::NoStartLine) => return Ok(None),
+            Err(e) => return Err(e.reason()),
+        };
+        if is_certificate(&block.name) || trusted && block.name == b"TRUSTED CERTIFICATE" {
+            if let Some(why) = block.header_error() {
+                return Err(why);
+            }
+            let parse = if trusted {
+                Certificate::parse_with_trust
+            } else {
+                Certificate::parse
+            };
+            return parse(&block.data).map(Some).map_err(|e| e.reason());
+        }
+    }
+}
+
+/// Reads the first certificate of a file, `PEM_read_bio_X509_AUX()`.
+pub(super) fn first_certificate(content: &[u8]) -> Result<Certificate, &'static str> {
+    next_certificate(&mut Reader::new(content), true)?.ok_or("no start line")
+}
+
+/// The DH parameters of a file, `ssl_sock_get_dh_from_bio()`.
+fn dh_parameters(content: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = Reader::new(content);
+    while !reader.at_end() {
+        match reader.next_block() {
+            Ok(block) if matches!(&block.name[..], b"DH PARAMETERS" | b"X9.42 DH PARAMETERS") => {
+                let well_formed = Der::new(&block.data)
+                    .enter(der::SEQUENCE)
+                    .and_then(|mut s| {
+                        s.expect(der::INTEGER)?;
+                        s.expect(der::INTEGER)
+                    });
+                if well_formed.is_ok() {
+                    return Some(block.data);
+                }
+            }
+            Ok(_) => {}
+            Err(PemError::NoStartLine) => break,
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// `ssl_sock_parse_sctl()`: a list of length-prefixed entries.
+fn valid_sctl(data: &[u8]) -> bool {
+    let entry = |d: &[u8]| {
+        let (length, rest) = d.split_first_chunk::<2>()?;
+        let length = usize::from(u16::from_be_bytes(*length));
+        rest.get(length..).map(<[u8]>::len)
+    };
+    let Some((length, mut rest)) = data.split_first_chunk::<2>() else {
+        return false;
+    };
+    if usize::from(u16::from_be_bytes(*length)) != rest.len() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let Some(left) = entry(rest) else {
+            return false;
+        };
+        rest = &rest[rest.len() - left..];
+    }
+    true
+}
+
+impl Store {
+    /// `ssl_sock_load_pem_into_ckch()`. A certificate that OpenSSL fails to
+    /// read without an error is only mentioned in `said`, and the file then
+    /// gives nothing.
+    fn load_pem(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        said: &mut Vec<u8>,
+        reports: &mut Vec<Report>,
+    ) -> Result<PemContent, Vec<u8>> {
+        let Ok(content) = self.read(env, path) else {
+            return Err(text(&[b"cannot open the file '", path, b"'.\n"]));
+        };
+        // Errors with the key are not reported: it may be in another file.
+        let key = self.read_key(env, path, &content, reports).ok();
+        let dh_parameters = dh_parameters(&content);
+
+        let failed = |what: &str, why: &str, end: &[u8]| {
+            text(&[
+                b"unable to load ",
+                what.as_bytes(),
+                b" from file '",
+                path,
+                b"': ",
+                why.as_bytes(),
+                end,
+            ])
+        };
+        let mut reader = Reader::new(&content);
+        let certificate = match next_certificate(&mut reader, true) {
+            Ok(Some(certificate)) => certificate,
+            Ok(None) => return Err(failed("certificate", "no start line", b".\n")),
+            Err(why) if why == PemError::Silent.reason() => {
+                said.extend(failed("certificate", why, b".\n"));
+                return Ok(PemContent::default());
+            }
+            Err(why) => return Err(failed("certificate", why, b".\n")),
+        };
+        let mut chain = Vec::new();
+        loop {
+            match next_certificate(&mut reader, false) {
+                Ok(Some(next)) => chain.push(next),
+                Ok(None) => break,
+                Err(why) if why == PemError::Silent.reason() => break,
+                Err(why) => return Err(failed("certificate chain", why, b"\n")),
+            }
+        }
+        if chain.is_empty()
+            && let Some(issuer) = self.issuer_chain(&certificate)
+        {
+            chain = issuer.to_vec();
+        }
+        Ok(PemContent {
+            key,
+            certificate: Some(certificate),
+            chain,
+            dh_parameters,
+        })
+    }
+
+    fn read_key(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        content: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<PrivateKey, KeyError> {
+        let mut phrases = Phrases {
+            cache: &mut self.phrases,
+            env,
+            command: self.options.passphrase_command.as_deref(),
+            path,
+            asked: false,
+            reports,
+        };
+        key::read(content, &mut phrases)
+    }
+
+    /// `ssl_sock_load_key_into_ckch()`
+    fn load_key(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<PrivateKey, Vec<u8>> {
+        // A file that cannot be opened reads as an empty one.
+        let content = self.read(env, path).unwrap_or_default();
+        self.read_key(env, path, &content, reports).map_err(|e| {
+            text(&[
+                b"unable to load private key from file '",
+                path,
+                b"' (",
+                e.openssl().as_bytes(),
+                b").\n",
+            ])
+        })
+    }
+
+    /// `ssl_sock_load_files_into_ckch()`
+    pub(super) fn load_files(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<CertificateData, Vec<u8>> {
+        // What has been said so far; it prefixes any later error.
+        let mut said = Vec::new();
+        let pem = self.load_pem(env, path, &mut said, reports)?;
+        let fail = |said: &mut Vec<u8>, parts: &[&[u8]]| {
+            let mut message = std::mem::take(said);
+            message.extend(text(parts));
+            message
+        };
+
+        let mut base = path.to_vec();
+        if self.options.extra_files_noext && base.ends_with(b".crt") {
+            base.truncate(base.len() - 4);
+        }
+        let extra = self.options.extra_files;
+        let with = |extension: &str| text(&[&base, extension.as_bytes()]);
+
+        let key = match pem.key {
+            Some(key) => key,
+            None => {
+                if !extra.key {
+                    return Err(fail(
+                        &mut said,
+                        &[b"No Private Key found in '", &base, b"'.\n"],
+                    ));
+                }
+                let file = with(".key");
+                let mut key = None;
+                if env.is_dir(&file).is_ok() {
+                    match self.load_key(env, &file, reports) {
+                        Ok(found) => key = Some(found),
+                        Err(why) => {
+                            said.extend(why);
+                            return Err(fail(
+                                &mut said,
+                                &[
+                                    b" '",
+                                    &file,
+                                    b"' is present but cannot be read or parsed'.\n",
+                                ],
+                            ));
+                        }
+                    }
+                }
+                let Some(key) = key else {
+                    return Err(fail(
+                        &mut said,
+                        &[b"No Private Key found in '", &file, b"'.\n"],
+                    ));
+                };
+                key
+            }
+        };
+
+        let certificate = pem.certificate.filter(|c| key.matches(&c.public_key));
+        let Some(certificate) = certificate else {
+            return Err(fail(
+                &mut said,
+                &[
+                    b"inconsistencies between private key and certificate loaded '",
+                    path,
+                    b"'.\n",
+                ],
+            ));
+        };
+        let mut data = CertificateData {
+            certificate,
+            key,
+            chain: pem.chain,
+            dh_parameters: pem.dh_parameters,
+            sctl: None,
+            ocsp_response: None,
+            ocsp_issuer: None,
+        };
+
+        let file = with(".sctl");
+        if extra.sctl && env.is_dir(&file).is_ok() {
+            let sctl = self.read_limited(env, &file).ok().filter(|s| valid_sctl(s));
+            if sctl.is_none() {
+                return Err(fail(
+                    &mut said,
+                    &[
+                        b" '",
+                        &file,
+                        b".sctl' is present but cannot be read or parsed'.\n",
+                    ],
+                ));
+            }
+            data.sctl = sctl;
+        }
+
+        let file = with(".ocsp");
+        if extra.ocsp && env.is_dir(&file).is_ok() {
+            match self.read_limited(env, &file) {
+                Ok(response) => data.ocsp_response = Some(response),
+                Err(why) => return Err(fail(&mut said, &[why.as_bytes()])),
+            }
+        }
+
+        let file = with(".issuer");
+        if data.ocsp_response.is_some() && extra.issuer && env.is_dir(&file).is_ok() {
+            let content = self.read(env, &file).unwrap_or_default();
+            let Ok(issuer) = first_certificate(&content) else {
+                return Err(fail(
+                    &mut said,
+                    &[b"'", &file, b"' cannot be read or parsed'.\n"],
+                ));
+            };
+            if !issuer.issued(&data.certificate) {
+                return Err(fail(&mut said, &[b" '", &file, b"' is not an issuer'.\n"]));
+            }
+            data.ocsp_issuer = Some(issuer);
+        }
+        Ok(data)
+    }
+
+    /// Reads at most a buffer's worth, as C does for the DER files.
+    fn read_limited(&self, env: &dyn Environment, path: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let Ok(file) = env.open(path) else {
+            return Err("Error opening OCSP response file");
+        };
+        let mut content = Vec::new();
+        file.take(self.options.buffer_size as u64)
+            .read_to_end(&mut content)
+            .map_err(|_| "Error reading OCSP response from file")?;
+        Ok(content)
+    }
+
+    /// `ssl_load_global_issuer_from_BIO()`: a chain to complete certificates
+    /// with. The warning, if there is one, is returned.
+    pub fn add_issuer_chain(&mut self, path: &[u8], content: &[u8]) -> Option<Vec<u8>> {
+        let mut reader = Reader::new(content);
+        let mut chain = Vec::new();
+        while let Ok(Some(next)) = next_certificate(&mut reader, false) {
+            chain.push(next);
+        }
+        let refused = |why: &str| {
+            Some(text(&[
+                b"unable to load issuers-chain ",
+                path,
+                b" : ",
+                why.as_bytes(),
+                b".\n",
+            ]))
+        };
+        let Some(first) = chain.first() else {
+            return refused("pem certificate not found");
+        };
+        let Some(key_id) = &first.subject_key_id else {
+            return refused("SubjectKeyIdentifier not found");
+        };
+        let known = self.issuers.iter().find(|i| {
+            i.chain.first().is_some_and(|c| {
+                c.subject_key_id.as_ref() == Some(key_id) && c.subject.der == first.subject.der
+            })
+        });
+        if let Some(known) = known {
+            return Some(text(&[
+                b"duplicate issuers-chain ",
+                path,
+                b": ",
+                &known.path,
+                b" already in store\n",
+            ]));
+        }
+        self.issuers.push(IssuerChain {
+            path: path.to_vec(),
+            chain,
+        });
+        None
+    }
+
+    /// `ssl_get0_issuer_chain()`
+    fn issuer_chain(&self, certificate: &Certificate) -> Option<&[Certificate]> {
+        let wanted = certificate.authority_key_id.as_ref()?.key_id.as_ref()?;
+        self.issuers
+            .iter()
+            .find(|i| {
+                i.chain.first().is_some_and(|c| {
+                    c.subject_key_id.as_ref() == Some(wanted) && c.issued(certificate)
+                })
+            })
+            .map(|i| &i.chain[..])
+    }
+}

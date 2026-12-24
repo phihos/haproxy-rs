@@ -81,6 +81,20 @@ impl System for Host {
         std::fs::metadata(path).map_or(0, |m| m.len())
     }
 
+    fn open(&self, path: &Path) -> io::Result<Box<dyn io::Read + '_>> {
+        Ok(Box::new(std::fs::File::open(path)?))
+    }
+
+    fn is_dir(&self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::metadata(path)?.is_dir())
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<Vec<u8>>> {
+        std::fs::read_dir(path)?
+            .map(|entry| Ok(entry?.file_name().into_encoded_bytes()))
+            .collect()
+    }
+
     fn current_dir(&self) -> io::Result<PathBuf> {
         std::env::current_dir()
     }

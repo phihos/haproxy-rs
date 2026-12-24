@@ -11,4 +11,5 @@ workspace = true
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
 hap-sample = { path = "../hap-sample" }
+hap-tls = { path = "../hap-tls" }
 bitflags = "2"

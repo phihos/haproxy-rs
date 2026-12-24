@@ -1,0 +1,373 @@
+//! Private keys: finding one in a PEM file the way `PEM_read_bio_PrivateKey()`
+//! does, decrypting it, and telling whether it belongs to a certificate.
+//!
+//! No key material goes into a message, an error or `Debug` output.
+//! C (OpenSSL): pem_pkey.c: pem_read_bio_key()
+
+use std::fmt;
+
+use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
+
+use super::decrypt;
+use crate::pem::{Block, PemError, Reader};
+use crate::x509::der::{self, Der, DerError, context};
+use crate::x509::{Algorithm, Curve, PublicKey, rsa_public};
+
+/// Why a file gave no key; [`KeyError::openssl`] is what C prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyError {
+    /// Nothing that could be read as a key.
+    Unsupported,
+    /// A key block whose content is not a key.
+    Malformed,
+    /// A key block that lacks fields.
+    MissingField,
+    /// Encrypted, and there is no pass phrase to try.
+    NoPassword,
+    /// The pass phrase is wrong: of a key with an RFC 1421 header.
+    BadDecrypt,
+    /// The pass phrase is wrong: of an `ENCRYPTED PRIVATE KEY`.
+    Cipher,
+}
+
+impl KeyError {
+    /// `ERR_error_string()`.
+    pub fn openssl(self) -> &'static str {
+        match self {
+            Self::Unsupported => "error:1E08010C:DECODER routines::unsupported",
+            Self::Malformed => "error:0688010A:asn1 encoding routines::nested asn1 error",
+            Self::MissingField => "error:06800079:asn1 encoding routines::field missing",
+            Self::NoPassword => "error:04800068:PEM routines::bad password read",
+            Self::BadDecrypt => "error:04800065:PEM routines::bad decrypt",
+            Self::Cipher => "error:11800074:PKCS12 routines::pkcs12 cipherfinal error",
+        }
+    }
+}
+
+/// The container a key came in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Pkcs8,
+    Pkcs1,
+    Sec1,
+    Dsa,
+}
+
+/// A private key.
+pub struct PrivateKey {
+    der: Vec<u8>,
+    format: Format,
+    pub algorithm: Algorithm,
+    /// The bits of the modulus or the curve.
+    pub bits: u32,
+    /// The public half as a certificate would have it, when it can be had:
+    /// the key bytes, and for RSA the modulus and exponent.
+    public: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for PrivateKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PrivateKey")
+            .field("algorithm", &self.algorithm)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Wipes the bytes; the compiler has no reason to drop the store.
+impl Drop for PrivateKey {
+    fn drop(&mut self) {
+        self.der.fill(0);
+        std::hint::black_box(&self.der);
+    }
+}
+
+impl PrivateKey {
+    /// The key for the TLS implementation.
+    pub fn der(&self) -> Option<PrivateKeyDer<'static>> {
+        let der = self.der.clone();
+        Some(match self.format {
+            Format::Pkcs8 => PrivatePkcs8KeyDer::from(der).into(),
+            Format::Pkcs1 => PrivatePkcs1KeyDer::from(der).into(),
+            Format::Sec1 => PrivateSec1KeyDer::from(der).into(),
+            Format::Dsa => return None,
+        })
+    }
+
+    /// Whether the TLS library here can sign with it. OpenSSL takes more: a
+    /// configuration with such a key is valid, but it cannot be served.
+    pub fn can_sign(&self) -> bool {
+        match self.algorithm {
+            Algorithm::Rsa => (2048..=8192).contains(&self.bits),
+            Algorithm::Ec(curve) => matches!(curve, Curve::P256 | Curve::P384),
+            Algorithm::Ed25519 => true,
+            _ => false,
+        }
+    }
+
+    /// `X509_check_private_key()`. What cannot be derived is taken on trust.
+    pub fn matches(&self, public: &PublicKey) -> bool {
+        if self.algorithm != public.algorithm {
+            return false;
+        }
+        let Some(own) = &self.public else {
+            return true;
+        };
+        match self.algorithm {
+            Algorithm::Rsa | Algorithm::RsaPss => {
+                rsa_public(own).is_some() && rsa_public(own) == rsa_public(&public.key)
+            }
+            // Points may be written compressed, with the x coordinate only.
+            Algorithm::Ec(_) if own.len() != public.key.len() => {
+                let short = own.len().min(public.key.len());
+                own.get(1..short) == public.key.get(1..short)
+            }
+            _ => *own == public.key,
+        }
+    }
+}
+
+/// Where pass phrases come from.
+pub trait PassPhrases {
+    /// The pass phrases to try, one after the other, until one opens the key.
+    /// `None` when there are no more.
+    fn next(&mut self, attempt: usize) -> Option<Vec<u8>>;
+}
+
+/// The first private key of `content`.
+pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey, KeyError> {
+    let mut reader = Reader::new(content);
+    let mut failure = KeyError::Unsupported;
+    while !reader.at_end() {
+        let block = match reader.next_block() {
+            Ok(block) => block,
+            Err(PemError::NoStartLine) => break,
+            Err(_) => continue,
+        };
+        match key_of(block, phrases) {
+            Ok(Some(key)) => return Ok(key),
+            Ok(None) => {}
+            Err(Failure::Final(e)) => return Err(e),
+            Err(Failure::Skip(e)) => {
+                // OpenSSL tries the first key block once more on its own,
+                // and reports what that says.
+                if failure == KeyError::Unsupported {
+                    failure = e;
+                }
+            }
+        }
+    }
+    Err(failure)
+}
+
+enum Failure {
+    /// Another block may still be a key.
+    Skip(KeyError),
+    Final(KeyError),
+}
+
+impl From<DerError> for Failure {
+    fn from(_: DerError) -> Self {
+        Self::Skip(KeyError::Malformed)
+    }
+}
+
+fn key_of(block: Block, phrases: &mut dyn PassPhrases) -> Result<Option<PrivateKey>, Failure> {
+    let format = match block.name.as_slice() {
+        b"PRIVATE KEY" => Some(Format::Pkcs8),
+        b"ENCRYPTED PRIVATE KEY" => None,
+        b"RSA PRIVATE KEY" => Some(Format::Pkcs1),
+        b"EC PRIVATE KEY" => Some(Format::Sec1),
+        b"DSA PRIVATE KEY" => Some(Format::Dsa),
+        // Any other block may still hold a key, whatever it calls itself.
+        _ => {
+            return Ok([Format::Pkcs8, Format::Pkcs1, Format::Sec1]
+                .into_iter()
+                .find_map(|f| parse(&block.data, f).ok()));
+        }
+    };
+    if block.header.starts_with(b"Proc-Type:") {
+        let format = format.ok_or(Failure::Skip(KeyError::Malformed))?;
+        let data = decrypt::traditional(&block.header, &block.data, phrases, |plain| {
+            parse(plain, format).is_ok()
+        })
+        .map_err(Failure::Final)?;
+        return parse(&data, format).map(Some).map_err(Failure::from_parse);
+    }
+    let Some(format) = format else {
+        let plain = decrypt::pkcs8(&block.data, phrases, |p| parse(p, Format::Pkcs8).is_ok())?;
+        return parse(&plain, Format::Pkcs8)
+            .map(Some)
+            .map_err(Failure::from_parse);
+    };
+    parse(&block.data, format)
+        .map(Some)
+        .map_err(Failure::from_parse)
+}
+
+impl Failure {
+    fn from_parse(e: DerError) -> Self {
+        // A SEQUENCE that ends early lacks a field.
+        Self::Skip(match e {
+            DerError::HeaderTooLong => KeyError::MissingField,
+            _ => KeyError::Malformed,
+        })
+    }
+}
+
+impl From<decrypt::Error> for Failure {
+    fn from(e: decrypt::Error) -> Self {
+        match e {
+            decrypt::Error::Encoding => Self::Skip(KeyError::Malformed),
+            decrypt::Error::Key(e) => Self::Final(e),
+        }
+    }
+}
+
+/// An INTEGER's content; a missing one is a missing field.
+fn integer<'a>(from: &mut Der<'a>) -> Result<&'a [u8], DerError> {
+    Ok(from.expect(der::INTEGER)?.content)
+}
+
+fn sequence(content: &[u8]) -> Result<Der<'_>, DerError> {
+    Der::new(content)
+        .enter(der::SEQUENCE)
+        .map_err(|_| DerError::WrongTag)
+}
+
+fn rsa(content: &[u8]) -> Result<(u32, Vec<u8>), DerError> {
+    let mut fields = sequence(content)?;
+    integer(&mut fields)?;
+    let bits = der::bits(integer(&mut fields)?);
+    for _ in 0..7 {
+        integer(&mut fields)?;
+    }
+    // The public key is the SEQUENCE of the second and third INTEGER.
+    let mut fields = sequence(content)?;
+    integer(&mut fields)?;
+    let n = fields.expect(der::INTEGER)?.whole;
+    let e = fields.expect(der::INTEGER)?.whole;
+    Ok((bits, der_sequence(&[n, e])))
+}
+
+fn der_sequence(values: &[&[u8]]) -> Vec<u8> {
+    let length: usize = values.iter().map(|v| v.len()).sum();
+    let mut out = vec![der::SEQUENCE];
+    if length < 0x80 {
+        out.push(length as u8);
+    } else {
+        let digits = length.to_be_bytes();
+        let used = &digits[length.leading_zeros() as usize / 8..];
+        out.push(0x80 | used.len() as u8);
+        out.extend_from_slice(used);
+    }
+    for value in values {
+        out.extend_from_slice(value);
+    }
+    out
+}
+
+/// `ECPrivateKey`: the scalar, the curve and the public point.
+type Sec1<'a> = (&'a [u8], Option<Curve>, Option<&'a [u8]>);
+
+fn sec1(content: &[u8]) -> Result<Sec1<'_>, DerError> {
+    let mut fields = sequence(content)?;
+    integer(&mut fields)?;
+    let scalar = fields.expect(der::OCTET_STRING)?.content;
+    let curve = match fields.optional(context(0))? {
+        Some(v) => Some(Curve::from_parameters(Some(Der::new(v.content).any()?))),
+        None => None,
+    };
+    let point = match fields.optional(context(1))? {
+        Some(v) => Der::new(v.content)
+            .expect(der::BIT_STRING)?
+            .content
+            .get(1..),
+        None => None,
+    };
+    Ok((scalar, curve, point))
+}
+
+/// The public point of a scalar, on the curves there is code for.
+fn point(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
+    use graviola::key_agreement::{p256, p384};
+    if !graviola::util::is_cpu_supported() {
+        return None;
+    }
+    match curve {
+        Curve::P256 => p256::StaticPrivateKey::from_bytes(scalar)
+            .ok()
+            .map(|k| k.public_key_uncompressed().to_vec()),
+        Curve::P384 => p384::StaticPrivateKey::from_bytes(scalar)
+            .ok()
+            .map(|k| k.public_key_uncompressed().to_vec()),
+        _ => None,
+    }
+}
+
+fn ed25519_public(seed: &[u8]) -> Option<Vec<u8>> {
+    if !graviola::util::is_cpu_supported() {
+        return None;
+    }
+    let key = graviola::signing::eddsa::Ed25519SigningKey::from_bytes(seed).ok()?;
+    Some(key.public_key().as_bytes().to_vec())
+}
+
+fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
+    let (algorithm, bits, public) = match format {
+        Format::Pkcs1 => {
+            let (bits, public) = rsa(data)?;
+            (Algorithm::Rsa, bits, Some(public))
+        }
+        Format::Sec1 => {
+            let (scalar, curve, public) = sec1(data)?;
+            // OpenSSL needs the curve.
+            let curve = curve.ok_or(DerError::HeaderTooLong)?;
+            let public = public.map(<[u8]>::to_vec);
+            let public = public.or_else(|| point(curve, scalar));
+            (Algorithm::Ec(curve), curve.bits(), public)
+        }
+        Format::Dsa => {
+            let mut fields = sequence(data)?;
+            integer(&mut fields)?;
+            let bits = der::bits(integer(&mut fields)?);
+            integer(&mut fields)?;
+            integer(&mut fields)?;
+            let y = fields.expect(der::INTEGER)?.whole;
+            integer(&mut fields)?;
+            (Algorithm::Dsa, bits, Some(y.to_vec()))
+        }
+        Format::Pkcs8 => {
+            let mut fields = sequence(data)?;
+            integer(&mut fields)?;
+            let (algorithm, _) = Algorithm::parse(fields.enter(der::SEQUENCE)?)?;
+            let inner = fields.expect(der::OCTET_STRING)?.content;
+            match algorithm {
+                Algorithm::Rsa | Algorithm::RsaPss => {
+                    let (bits, public) = rsa(inner)?;
+                    (algorithm, bits, Some(public))
+                }
+                Algorithm::Ec(curve) => {
+                    let (scalar, _, public) = sec1(inner)?;
+                    let public = public.map(<[u8]>::to_vec);
+                    let public = public.or_else(|| point(curve, scalar));
+                    (algorithm, curve.bits(), public)
+                }
+                Algorithm::Ed25519 => {
+                    let seed = Der::new(inner).expect(der::OCTET_STRING)?.content;
+                    (algorithm, 256, ed25519_public(seed))
+                }
+                Algorithm::Ed448 => (algorithm, 456, None),
+                // DSA's public half would take arithmetic on big numbers.
+                Algorithm::Dsa | Algorithm::Other => (algorithm, 0, None),
+                Algorithm::Unknown => return Err(DerError::WrongTag),
+            }
+        }
+    };
+    Ok(PrivateKey {
+        der: data.to_vec(),
+        format,
+        algorithm,
+        bits,
+        public,
+    })
+}

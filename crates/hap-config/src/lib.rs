@@ -3,6 +3,7 @@
 //! the diagnostics everything reports through.
 
 pub mod bind;
+mod certificates;
 pub mod cond;
 pub mod diag;
 pub mod env;

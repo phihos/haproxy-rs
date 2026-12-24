@@ -1,0 +1,177 @@
+//! The certificates and CA files of a configuration, each loaded once however
+//! often it is named.
+//!
+//! Nothing here touches the system: files, directories and the pass phrase
+//! command reach the store through [`Environment`].
+//! C: ssl_ckch.c, ssl_crtlist.c
+
+mod cafile;
+mod certificate;
+mod decrypt;
+pub mod key;
+mod security;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::io::{self, Read};
+use std::sync::Arc;
+
+pub use cafile::{CaFile, CaKind};
+pub use certificate::{CertificateData, ExtraFiles, Failed};
+
+/// What the store needs from its caller.
+pub trait Environment {
+    /// Opens a file for reading.
+    fn open(&self, path: &[u8]) -> io::Result<Box<dyn Read + '_>>;
+    /// `stat()`: whether `path` is a directory.
+    fn is_dir(&self, path: &[u8]) -> io::Result<bool>;
+    /// The names in a directory, in any order, without `.` and `..`.
+    fn read_dir(&self, path: &[u8]) -> io::Result<Vec<Vec<u8>>>;
+    /// `strerror()` of an error of the functions above.
+    fn error_text(&self, error: &io::Error) -> String;
+    /// Runs the `ssl-passphrase-cmd`: `command[0]`, the path of the key, then
+    /// the rest of `command`. The result is its exit status (127 and the like
+    /// included; C exits with 1 when the program cannot be run) and the first
+    /// 1024 bytes of its output.
+    fn passphrase(&self, command: &[Vec<u8>], key_path: &[u8]) -> (u8, Vec<u8>);
+    /// Where `@system-ca` points: `$SSL_CERT_DIR` of the process, else
+    /// OpenSSL's default directory.
+    fn system_ca_dir(&self) -> Vec<u8>;
+}
+
+/// The global settings that change how certificates are loaded.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// `ssl-load-extra-files`
+    pub extra_files: ExtraFiles,
+    /// `ssl-load-extra-del-ext`
+    pub extra_files_noext: bool,
+    /// `ssl-security-level`, OpenSSL's default being 2.
+    pub security_level: u8,
+    /// `ssl-passphrase-cmd` and its arguments.
+    pub passphrase_command: Option<Vec<Vec<u8>>>,
+    /// `tune.bufsize`, which limits `.ocsp` and `.sctl` files.
+    pub buffer_size: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            extra_files: ExtraFiles::ALL,
+            extra_files_noext: false,
+            security_level: 2,
+            passphrase_command: None,
+            buffer_size: 16384,
+        }
+    }
+}
+
+/// A message on the side of the result, in the order C emits them. The text
+/// is C's, without the file and line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub alert: bool,
+    pub message: Vec<u8>,
+}
+
+impl Report {
+    fn alert(message: Vec<u8>) -> Self {
+        Self {
+            alert: true,
+            message,
+        }
+    }
+
+    fn warning(message: Vec<u8>) -> Self {
+        Self {
+            alert: false,
+            message,
+        }
+    }
+}
+
+/// Everything that has been loaded, by the path it was asked for with.
+#[derive(Clone, Debug, Default)]
+pub struct Store {
+    pub options: Options,
+    certificates: BTreeMap<Vec<u8>, Arc<CertificateData>>,
+    ca_files: BTreeMap<Vec<u8>, Arc<CaFile>>,
+    issuers: Vec<certificate::IssuerChain>,
+    /// The outputs of the pass phrase command, tried on further keys.
+    phrases: Vec<Vec<u8>>,
+}
+
+/// Joins message parts.
+fn text(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+impl Store {
+    pub fn new(options: Options) -> Self {
+        Self {
+            options,
+            ..Self::default()
+        }
+    }
+
+    pub fn certificate(&self, path: &[u8]) -> Option<&Arc<CertificateData>> {
+        self.certificates.get(path)
+    }
+
+    pub fn ca_file(&self, path: &[u8]) -> Option<&Arc<CaFile>> {
+        self.ca_files.get(path)
+    }
+
+    /// Reads a whole file.
+    fn read(&self, env: &dyn Environment, path: &[u8]) -> io::Result<Vec<u8>> {
+        crate::pem::read_file(env.open(path)?)
+    }
+
+    /// The certificate of `server ... crt`: `ssl_sock_load_srv_cert()`.
+    /// The error is the text C alerts with.
+    pub fn server_certificate(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<Arc<CertificateData>, Vec<u8>> {
+        let data = match self.certificates.get(path) {
+            Some(data) => data.clone(),
+            None => {
+                let missing = match env.is_dir(path) {
+                    Ok(false) => None,
+                    // Directories are not handled on this side, and C
+                    // then reports an `errno` that is left over.
+                    Ok(true) => Some("No such file or directory".to_string()),
+                    Err(e) => Some(env.error_text(&e)),
+                };
+                if let Some(reason) = missing {
+                    return Err(text(&[
+                        b"unable to stat SSL certificate from file '",
+                        path,
+                        b"' : ",
+                        reason.as_bytes(),
+                        b".\n",
+                    ]));
+                }
+                self.load_certificate(env, path, reports)?
+            }
+        };
+        security::check_server(&data, path, self.options.security_level)?;
+        Ok(data)
+    }
+
+    /// Loads `path` with its extra files and keeps it:
+    /// `ckch_store_new_load_files_path()`.
+    fn load_certificate(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<Arc<CertificateData>, Vec<u8>> {
+        let data = Arc::new(self.load_files(env, path, reports)?);
+        self.certificates.insert(path.to_vec(), data.clone());
+        Ok(data)
+    }
+}

@@ -5,12 +5,14 @@
 use std::net::IpAddr;
 
 use hap_core::addr::{Address, ParsedAddr, SockType};
+use hap_tls::store::Store;
 
 use super::Server;
 use super::settings::{MuxMode, ProxyProtocol, UseSource, Verify};
 use super::target::{Prefix, lossy};
+use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, ErrorCode};
-use crate::global::{Global, ServerVerify, System};
+use crate::global::{Global, ServerVerify};
 use crate::proxy::connections::RetryOn;
 use crate::proxy::options::Check;
 use crate::proxy::{Caps, Mode, Proxy};
@@ -33,7 +35,8 @@ pub(in crate::proxy) fn check_servers(
     list: &mut [Proxy],
     at: usize,
     global: &Global,
-    system: &dyn System,
+    files: Files,
+    store: &mut Store,
     diag: &mut Diagnostics,
     fatal: &mut bool,
 ) -> Outcome {
@@ -81,7 +84,7 @@ pub(in crate::proxy) fn check_servers(
             || server.settings.check.use_ssl == 1
             || (ssl.inherited && ssl.enabled != 1)
         {
-            errors += check_tls(proxy, server, global, system, &mut prefix, diag);
+            errors += check_tls(proxy, server, global, files, store, &mut prefix, diag);
         }
 
         let replayable = RetryOn::DISCONNECTED | RetryOn::TIMEOUT;
@@ -232,17 +235,23 @@ fn check_tls(
     proxy: &Proxy,
     server: &Server,
     global: &Global,
-    system: &dyn System,
+    files: Files,
+    store: &mut Store,
     prefix: &mut Prefix,
     diag: &mut Diagnostics,
 ) -> usize {
     let ssl = &server.settings.ssl;
     let mut errors = 0;
-    if let Some(certificate) = &ssl.client_crt
-        && let Some(message) = crate::tls::missing_certificate(system, certificate)
-    {
-        prefix.alert(diag, message.as_bytes());
-        errors += 1;
+    if let Some(certificate) = &ssl.client_crt {
+        let mut reports = Vec::new();
+        let loaded = store.server_certificate(&files, certificate, &mut reports);
+        for report in reports {
+            prefix.alert(diag, certificates::message(&report.message));
+        }
+        if let Err(message) = loaded {
+            prefix.alert(diag, certificates::message(&message));
+            errors += 1;
+        }
     }
     errors += check_versions(proxy, server, prefix, diag);
     let required = global.ssl_server_verify == ServerVerify::Required;

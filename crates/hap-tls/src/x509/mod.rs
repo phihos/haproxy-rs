@@ -1,0 +1,492 @@
+//! Certificates and revocation lists, as far as HAProxy looks into them. The
+//! bytes come from files and later from the network: nothing here trusts them.
+//! What OpenSSL's decoder lets pass, such as odd dates or strings, passes here.
+
+pub mod der;
+mod tables;
+
+use std::sync::Arc;
+
+use der::{Der, DerError, Value, context};
+
+/// `id-ce-*` of the extensions looked at.
+const SUBJECT_KEY_ID: &str = "2.5.29.14";
+const KEY_USAGE: &str = "2.5.29.15";
+const SUBJECT_ALT_NAME: &str = "2.5.29.17";
+const BASIC_CONSTRAINTS: &str = "2.5.29.19";
+const AUTHORITY_KEY_ID: &str = "2.5.29.35";
+
+/// One attribute of a distinguished name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attribute {
+    /// The content of the OBJECT IDENTIFIER.
+    pub oid: Vec<u8>,
+    /// The string type.
+    pub tag: u8,
+    pub value: Vec<u8>,
+    /// Which relative name it is part of.
+    pub set: usize,
+}
+
+impl Attribute {
+    /// The short name, or the dotted OID of an unknown attribute.
+    pub fn name(&self) -> String {
+        let oid = der::oid_text(&self.oid);
+        tables::ATTRIBUTES
+            .iter()
+            .find(|(known, _)| *known == oid)
+            .map_or(oid, |(_, name)| (*name).to_string())
+    }
+
+    pub fn is_common_name(&self) -> bool {
+        self.oid == [0x55, 0x04, 0x03]
+    }
+
+    /// `ASN1_STRING_to_UTF8()`: none when the bytes do not fit the type.
+    pub fn utf8(&self) -> Option<Vec<u8>> {
+        let width = match self.tag {
+            der::UTF8_STRING => return Some(self.value.clone()),
+            der::BMP_STRING => 2,
+            der::UNIVERSAL_STRING => 4,
+            _ => 1,
+        };
+        if !self.value.len().is_multiple_of(width) {
+            return None;
+        }
+        let mut out = String::new();
+        for unit in self.value.chunks_exact(width) {
+            let code = unit.iter().fold(0u32, |v, &b| v << 8 | u32::from(b));
+            out.push(char::from_u32(code)?);
+        }
+        Some(out.into_bytes())
+    }
+}
+
+/// A distinguished name, in the order of the certificate.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Name {
+    pub attributes: Vec<Attribute>,
+    /// The encoded name, for comparing and hashing.
+    pub der: Vec<u8>,
+}
+
+impl Name {
+    fn parse(value: Value) -> Result<Self, DerError> {
+        let mut attributes = Vec::new();
+        let mut sets = Der::new(value.content);
+        let mut set = 0;
+        while !sets.is_empty() {
+            let mut members = sets.enter(der::SET)?;
+            while !members.is_empty() {
+                let mut pair = members.enter(der::SEQUENCE)?;
+                let oid = pair.expect(der::OID)?.content.to_vec();
+                let value = pair.any()?;
+                attributes.push(Attribute {
+                    oid,
+                    tag: value.tag,
+                    value: value.content.to_vec(),
+                    set,
+                });
+            }
+            set += 1;
+        }
+        Ok(Self {
+            attributes,
+            der: value.whole.to_vec(),
+        })
+    }
+}
+
+/// A date as it is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Time {
+    pub tag: u8,
+    pub text: Vec<u8>,
+}
+
+/// The public key of a certificate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicKey {
+    pub algorithm: Algorithm,
+    /// `EVP_PKEY_bits()`; 0 when unknown.
+    pub bits: u32,
+    /// The key itself: the content of the BIT STRING.
+    pub key: Vec<u8>,
+}
+
+/// The kinds of keys OpenSSL takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Algorithm {
+    Rsa,
+    RsaPss,
+    Ec(Curve),
+    Dsa,
+    Ed25519,
+    Ed448,
+    /// Keys that do not sign handshakes here: X25519, DH, ML-DSA and so on.
+    Other,
+    /// An algorithm nothing is known of.
+    Unknown,
+}
+
+/// Named curves of EC keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    P224,
+    P256,
+    P384,
+    P521,
+    Secp256k1,
+    /// Another curve, or one given by its parameters.
+    Other,
+}
+
+impl Curve {
+    pub(crate) fn from_parameters(parameters: Option<Value>) -> Self {
+        let oid = parameters
+            .filter(|v| v.tag == der::OID)
+            .map(|v| der::oid_text(v.content))
+            .unwrap_or_default();
+        match oid.as_str() {
+            "1.3.132.0.33" => Self::P224,
+            "1.2.840.10045.3.1.7" => Self::P256,
+            "1.3.132.0.34" => Self::P384,
+            "1.3.132.0.35" => Self::P521,
+            "1.3.132.0.10" => Self::Secp256k1,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::P224 => 224,
+            Self::P256 | Self::Secp256k1 => 256,
+            Self::P384 => 384,
+            Self::P521 => 521,
+            Self::Other => 0,
+        }
+    }
+}
+
+impl Algorithm {
+    /// From an `AlgorithmIdentifier`, its content.
+    pub(crate) fn parse(mut identifier: Der) -> Result<(Self, Option<Value>), DerError> {
+        let oid = der::oid_text(identifier.expect(der::OID)?.content);
+        let parameters = if identifier.is_empty() {
+            None
+        } else {
+            Some(identifier.any()?)
+        };
+        let algorithm = match oid.as_str() {
+            "1.2.840.113549.1.1.1" => Self::Rsa,
+            "1.2.840.113549.1.1.10" => Self::RsaPss,
+            "1.2.840.10045.2.1" => Self::Ec(Curve::from_parameters(parameters)),
+            "1.2.840.10040.4.1" => Self::Dsa,
+            "1.3.101.112" => Self::Ed25519,
+            "1.3.101.113" => Self::Ed448,
+            // X25519, X448, DH, DHX, ML-DSA.
+            "1.3.101.110"
+            | "1.3.101.111"
+            | "1.2.840.113549.1.3.1"
+            | "1.2.840.10046.2.1"
+            | "2.16.840.1.101.3.4.3.17"
+            | "2.16.840.1.101.3.4.3.18"
+            | "2.16.840.1.101.3.4.3.19" => Self::Other,
+            _ => Self::Unknown,
+        };
+        Ok((algorithm, parameters))
+    }
+}
+
+impl PublicKey {
+    fn parse(info: Value) -> Result<Self, DerError> {
+        let mut info = Der::new(info.content);
+        let (algorithm, parameters) = Algorithm::parse(info.enter(der::SEQUENCE)?)?;
+        let key = info.expect(der::BIT_STRING)?.content;
+        let key = key.get(1..).unwrap_or_default();
+        let bits = match algorithm {
+            Algorithm::Rsa | Algorithm::RsaPss => rsa_public(key).map_or(0, |(n, _)| der::bits(n)),
+            Algorithm::Ec(curve) => curve.bits(),
+            Algorithm::Dsa => parameters
+                .and_then(|p| Der::new(p.content).expect(der::INTEGER).ok())
+                .map_or(0, |p| der::bits(p.content)),
+            Algorithm::Ed25519 => 256,
+            Algorithm::Ed448 => 456,
+            Algorithm::Other | Algorithm::Unknown => 0,
+        };
+        Ok(Self {
+            algorithm,
+            bits,
+            key: key.to_vec(),
+        })
+    }
+}
+
+/// The modulus and the exponent of an `RSAPublicKey`, without leading zeros.
+pub(crate) fn rsa_public(key: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut sequence = Der::new(key).enter(der::SEQUENCE).ok()?;
+    let n = sequence.expect(der::INTEGER).ok()?.content;
+    let e = sequence.expect(der::INTEGER).ok()?.content;
+    Some((der::magnitude(n), der::magnitude(e)))
+}
+
+/// Who may sign a certificate, as its extension says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuthorityKeyId {
+    pub key_id: Option<Vec<u8>>,
+    /// The first directory name of `authorityCertIssuer`.
+    pub issuer: Option<Vec<u8>>,
+    pub serial: Option<Vec<u8>>,
+}
+
+/// An entry of the subject alternative names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AltName {
+    Dns(Vec<u8>),
+    /// Any other kind: its tag number and content.
+    Other(u8, Vec<u8>),
+}
+
+/// A certificate that has been taken apart.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Certificate {
+    pub der: Arc<[u8]>,
+    /// 1, 2 or 3.
+    pub version: u8,
+    /// The content of the serial number's INTEGER.
+    pub serial: Vec<u8>,
+    /// The OID of the signature algorithm, dotted.
+    pub signature: String,
+    pub issuer: Name,
+    pub subject: Name,
+    pub not_before: Time,
+    pub not_after: Time,
+    pub public_key: PublicKey,
+    pub alt_names: Vec<AltName>,
+    pub subject_key_id: Option<Vec<u8>>,
+    pub authority_key_id: Option<AuthorityKeyId>,
+    /// The bits of `keyUsage`, the first one the lowest.
+    pub key_usage: Option<u16>,
+    pub ca: bool,
+}
+
+impl std::fmt::Debug for Certificate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Certificate")
+            .field("subject", &self.subject.attributes)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `keyCertSign` in [`Certificate::key_usage`].
+const KEY_CERT_SIGN: u16 = 1 << 5;
+
+impl Certificate {
+    /// Takes the certificate at the start of `der`; what follows it, such as
+    /// the trust settings of a `TRUSTED CERTIFICATE`, is left alone.
+    pub fn parse(der: &[u8]) -> Result<Self, DerError> {
+        // Only the value at the start counts.
+        let whole = Der::new(der).any()?;
+        // OpenSSL decodes all of it, also what is not looked at here.
+        match der::framing(whole.whole) {
+            Some(e) => Err(e),
+            None => Self::take_apart(der),
+        }
+    }
+
+    /// `d2i_X509_AUX()`: what follows the certificate, if anything, is its
+    /// trust settings, a SEQUENCE.
+    pub fn parse_with_trust(der: &[u8]) -> Result<Self, DerError> {
+        let certificate = Self::parse(der)?;
+        let rest = &der[certificate.der.len()..];
+        if !rest.is_empty() {
+            let settings = Der::new(rest).expect(der::SEQUENCE)?;
+            if let Some(e) = der::framing(settings.content) {
+                return Err(e);
+            }
+        }
+        Ok(certificate)
+    }
+
+    fn take_apart(der: &[u8]) -> Result<Self, DerError> {
+        let whole = Der::new(der).expect(der::SEQUENCE)?;
+        let mut certificate = Der::new(whole.content);
+        let mut tbs = certificate.enter(der::SEQUENCE)?;
+        let version = match tbs.optional(context(0))? {
+            Some(v) => Der::new(v.content)
+                .expect(der::INTEGER)?
+                .content
+                .last()
+                .map_or(1, |v| v.saturating_add(1)),
+            None => 1,
+        };
+        let serial = tbs.expect(der::INTEGER)?.content.to_vec();
+        tbs.expect(der::SEQUENCE)?;
+        let issuer = Name::parse(tbs.expect(der::SEQUENCE)?)?;
+        let mut validity = tbs.enter(der::SEQUENCE)?;
+        let not_before = time(&mut validity)?;
+        let not_after = time(&mut validity)?;
+        let subject = Name::parse(tbs.expect(der::SEQUENCE)?)?;
+        let public_key = PublicKey::parse(tbs.expect(der::SEQUENCE)?)?;
+        // The unique identifiers.
+        while matches!(tbs.peek(), Some(0x81 | 0x82 | 0xa1 | 0xa2)) {
+            tbs.any()?;
+        }
+        let extensions = tbs.optional(context(3))?;
+
+        let mut algorithm = certificate.enter(der::SEQUENCE)?;
+        let signature = der::oid_text(algorithm.expect(der::OID)?.content);
+        certificate.expect(der::BIT_STRING)?;
+        // Nothing may follow the last field of either.
+        if !tbs.is_empty() || !certificate.is_empty() {
+            return Err(DerError::WrongTag);
+        }
+
+        let mut out = Self {
+            der: whole.whole.into(),
+            version,
+            serial,
+            signature,
+            issuer,
+            subject,
+            not_before,
+            not_after,
+            public_key,
+            alt_names: Vec::new(),
+            subject_key_id: None,
+            authority_key_id: None,
+            key_usage: None,
+            ca: false,
+        };
+        if let Some(extensions) = extensions {
+            let mut list = Der::new(extensions.content).enter(der::SEQUENCE)?;
+            while !list.is_empty() {
+                let mut extension = list.enter(der::SEQUENCE)?;
+                let oid = der::oid_text(extension.expect(der::OID)?.content);
+                extension.optional(der::BOOLEAN)?;
+                let value = extension.expect(der::OCTET_STRING)?.content;
+                // OpenSSL only decodes an extension when it is asked for, and
+                // one that does not decode is as if it were not there.
+                let _ = out.extension(&oid, value);
+            }
+        }
+        Ok(out)
+    }
+
+    fn extension(&mut self, oid: &str, value: &[u8]) -> Result<(), DerError> {
+        let mut value = Der::new(value);
+        match oid {
+            SUBJECT_ALT_NAME => {
+                let mut names = value.enter(der::SEQUENCE)?;
+                let mut out = Vec::new();
+                while !names.is_empty() {
+                    let name = names.any()?;
+                    out.push(match name.tag {
+                        0x82 => AltName::Dns(name.content.to_vec()),
+                        tag => AltName::Other(tag & 0x1f, name.content.to_vec()),
+                    });
+                }
+                self.alt_names = out;
+            }
+            SUBJECT_KEY_ID => {
+                self.subject_key_id = Some(value.expect(der::OCTET_STRING)?.content.to_vec());
+            }
+            AUTHORITY_KEY_ID => {
+                let mut fields = value.enter(der::SEQUENCE)?;
+                let key_id = fields.optional(0x80)?.map(|v| v.content.to_vec());
+                let mut issuer = None;
+                if let Some(names) = fields.optional(0xa1)? {
+                    let mut names = Der::new(names.content);
+                    while !names.is_empty() {
+                        let name = names.any()?;
+                        if name.tag == 0xa4 {
+                            issuer = Some(name.content.to_vec());
+                            break;
+                        }
+                    }
+                }
+                let serial = fields.optional(0x82)?.map(|v| v.content.to_vec());
+                self.authority_key_id = Some(AuthorityKeyId {
+                    key_id,
+                    issuer,
+                    serial,
+                });
+            }
+            KEY_USAGE => {
+                let content = value.expect(der::BIT_STRING)?.content;
+                let mut usage = 0;
+                for (i, &byte) in content.iter().skip(1).take(2).enumerate() {
+                    usage |= u16::from(byte.reverse_bits()) << (8 * i);
+                }
+                self.key_usage = Some(usage);
+            }
+            BASIC_CONSTRAINTS => {
+                let mut fields = value.enter(der::SEQUENCE)?;
+                self.ca = fields
+                    .optional(der::BOOLEAN)?
+                    .is_some_and(|v| v.content.iter().any(|&b| b != 0));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Whether `self` could have signed `subject`, `X509_check_issued()`: by
+    /// names, key identifiers and key usage, not by the signature.
+    pub fn issued(&self, subject: &Certificate) -> bool {
+        if subject.issuer.der != self.subject.der {
+            return false;
+        }
+        if let Some(akid) = &subject.authority_key_id {
+            if let (Some(wanted), Some(own)) = (&akid.key_id, &self.subject_key_id)
+                && wanted != own
+            {
+                return false;
+            }
+            if let Some(serial) = &akid.serial
+                && *serial != self.serial
+            {
+                return false;
+            }
+            if let Some(name) = &akid.issuer
+                && *name != self.issuer.der
+            {
+                return false;
+            }
+        }
+        self.key_usage
+            .is_none_or(|usage| usage & KEY_CERT_SIGN != 0)
+    }
+
+    pub fn self_signed(&self) -> bool {
+        self.issued(self)
+    }
+}
+
+fn time(validity: &mut Der) -> Result<Time, DerError> {
+    let value = validity.any()?;
+    if value.tag != der::UTC_TIME && value.tag != der::GENERALIZED_TIME {
+        return Err(DerError::WrongTag);
+    }
+    Ok(Time {
+        tag: value.tag,
+        text: value.content.to_vec(),
+    })
+}
+
+/// Checks that `der` is a revocation list.
+pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
+    revocation_list(der).map_err(|e| der::framing(der).unwrap_or(e))
+}
+
+fn revocation_list(der: &[u8]) -> Result<(), DerError> {
+    let mut list = Der::new(der).enter(der::SEQUENCE)?;
+    let mut tbs = list.enter(der::SEQUENCE)?;
+    tbs.optional(der::INTEGER)?;
+    tbs.expect(der::SEQUENCE)?;
+    Name::parse(tbs.expect(der::SEQUENCE)?)?;
+    time(&mut tbs)?;
+    list.expect(der::SEQUENCE)?;
+    list.expect(der::BIT_STRING)?;
+    Ok(())
+}
