@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hap_config::cond::{self, Facts};
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
+use hap_config::global::{Global, ServerVerify, Startup};
 use hap_config::load::{self, ConfigFile};
 use hap_config::parse::Parser;
 use hap_config::read;
@@ -108,8 +109,22 @@ fn start(
     env: &mut Environment,
     diag: &mut Diagnostics,
 ) -> u8 {
-    let mut parser = Parser::new(facts);
+    let mut parser = Parser::new(facts, Box::new(process::Host));
     parser.dump = options.dump_config;
+    let global = &mut parser.global;
+    global.startup = Startup {
+        check: options.check,
+        master_worker: options.master_worker,
+        systemd: options.systemd,
+        local_peer_on_command_line: options.local_peer.is_some(),
+    };
+    global.local_peer = options
+        .local_peer
+        .clone()
+        .unwrap_or_else(process::host_name);
+    if options.switches.ssl_verify_none {
+        global.ssl_server_verify = ServerVerify::None;
+    }
 
     diag.prefix = Some("config");
     let files = match load_files(options, diag) {
@@ -127,6 +142,14 @@ fn start(
         return 1;
     }
 
+    // Debug and foreground modes undo what the configuration says about
+    // going into the background and keeping quiet.
+    if options.debug || options.foreground {
+        parser.global.daemon = false;
+        parser.global.quiet = false;
+        diag.quiet = options.quiet;
+    }
+
     // Debug mode wins over quiet, but says so only if it may speak.
     if options.debug && !options.daemon && options.quiet {
         diag.warning("<debug> mode incompatible with <quiet> and <daemon>. Keeping <debug> only.");
@@ -134,9 +157,7 @@ fn start(
     }
 
     diag.prefix = Some("config");
-    let local_peer = options.local_peer.clone();
-    let local_peer = local_peer.unwrap_or_else(process::host_name);
-    let _ = env.set(b"HAPROXY_LOCALPEER", &local_peer, true);
+    let _ = env.set(b"HAPROXY_LOCALPEER", &parser.global.local_peer, true);
     let _ = env.set(b"HAPROXY_WORKER_ID", worker_id().as_bytes(), true);
     parser.restart();
     if read::read(&files, &mut parser, env, diag, false).is_err() {
@@ -144,7 +165,7 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, diag)
+    finish(invoked, options, &parser.global, diag)
 }
 
 /// `Ok(None)` when no file was given.
@@ -164,12 +185,13 @@ fn load_files(
 }
 
 /// What comes after the configuration has been accepted.
-fn finish(invoked: &[u8], options: &Options, diag: &mut Diagnostics) -> u8 {
+fn finish(invoked: &[u8], options: &Options, global: &Global, diag: &mut Diagnostics) -> u8 {
     let threads = process::usable_cpus().min(THREADS_PER_GROUP * MAX_GROUPS);
     let groups = threads.div_ceil(THREADS_PER_GROUP);
     diag.diag_notice(format!(
         "Created {threads} threads split into {groups} groups"
     ));
+    global.check_validity(diag);
 
     if diag.warned() && diag.zero_warning {
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
@@ -182,7 +204,13 @@ fn finish(invoked: &[u8], options: &Options, diag: &mut Diagnostics) -> u8 {
         if diag.warned() {
             diag.say("Warnings were found.\n");
         }
-        // No section that can declare a listener exists yet.
+        // Stats sockets are the only listeners a section can declare yet.
+        if !global.stats.sockets.is_empty() {
+            if options.verbose {
+                diag.say("Configuration file is valid\n");
+            }
+            return 0;
+        }
         diag.say("Configuration file has no error but will not start (no listener) => exit(2).\n");
         return 2;
     }
@@ -192,7 +220,7 @@ fn finish(invoked: &[u8], options: &Options, diag: &mut Diagnostics) -> u8 {
 
     let mode = if options.master_worker {
         Some("master-worker mode (-W, -Ws)")
-    } else if options.daemon {
+    } else if options.daemon || global.daemon {
         Some("daemon mode (-D)")
     } else if options
         .old_socket
@@ -200,6 +228,8 @@ fn finish(invoked: &[u8], options: &Options, diag: &mut Diagnostics) -> u8 {
         .is_some_and(|s| s != "/dev/null")
     {
         Some("taking over listeners (-x)")
+    } else if !global.stats.sockets.is_empty() {
+        Some("serving a stats socket")
     } else {
         None
     };

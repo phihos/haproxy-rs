@@ -85,7 +85,9 @@ pub fn read(
 
     let mut errors = ErrorCode::empty();
     for file in files {
-        let status = parser.parse(&file.name, &file.content, env, diag, discovery);
+        let status = parser
+            .parse(&file.name, &file.content, env, diag, discovery)
+            .ok_or(Reported)?;
         if status.intersects(ErrorCode::ABORT | ErrorCode::FATAL) {
             diag.alert([&b"Error(s) found in configuration file : "[..], &file.name].concat());
         }
@@ -116,7 +118,8 @@ mod tests {
 
     fn run(content: &str, env: &mut Environment) -> (bool, String) {
         let (mut diag, _, err) = Diagnostics::captured();
-        let mut parser = Parser::new(Facts::of_this_build(Switches::default()));
+        let facts = Facts::of_this_build(Switches::default());
+        let mut parser = Parser::new(facts, Box::new(crate::global::FakeSystem::default()));
         let files = [ConfigFile {
             name: b"t.cfg".to_vec(),
             content: content.as_bytes().to_vec(),

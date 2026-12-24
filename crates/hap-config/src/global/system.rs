@@ -1,0 +1,48 @@
+//! What parsing the `global` section needs from the operating system. The
+//! binary supplies it; configurations and tests see nothing else of it.
+
+use std::io;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+use hap_core::addr::{AddrEnv, IpFamily, SocketInfo};
+
+use crate::env::Environment;
+
+pub trait System {
+    /// `getpwnam()`. The error is `errno`, 0 when there is no such user.
+    fn user_id(&self, name: &[u8]) -> Result<u32, i32>;
+    /// `getgrnam()`, with the same error.
+    fn group_id(&self, name: &[u8]) -> Result<u32, i32>;
+    fn host_name(&self) -> Vec<u8>;
+    /// Looks a host name up, `gai` telling whether `getaddrinfo()` may be used.
+    fn resolve(&self, name: &[u8], family: Option<IpFamily>, gai: bool) -> Option<IpAddr>;
+    /// Inspects an inherited socket. The error is the system's message.
+    fn socket(&self, fd: i32) -> Result<SocketInfo, String>;
+    fn current_dir(&self) -> io::Result<PathBuf>;
+    fn set_current_dir(&self, path: &Path) -> io::Result<()>;
+    fn set_niceness(&self, niceness: i32) -> io::Result<()>;
+    fn niceness(&self) -> io::Result<i32>;
+}
+
+/// The view of [`System`] that address parsing takes: variables are those of
+/// the configuration.
+pub(crate) struct ParserEnv<'a> {
+    pub env: &'a Environment,
+    pub system: &'a dyn System,
+    pub gai: bool,
+}
+
+impl AddrEnv for ParserEnv<'_> {
+    fn var(&self, name: &[u8]) -> Option<Vec<u8>> {
+        self.env.get(name).map(<[u8]>::to_vec)
+    }
+
+    fn resolve(&self, name: &[u8], family: Option<IpFamily>) -> Option<IpAddr> {
+        self.system.resolve(name, family, self.gai)
+    }
+
+    fn socket(&self, fd: i32) -> Result<SocketInfo, String> {
+        self.system.socket(fd)
+    }
+}

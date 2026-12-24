@@ -27,6 +27,8 @@ pub struct Options {
     pub verbose: bool,
     /// `-d`
     pub debug: bool,
+    /// `-db`
+    pub foreground: bool,
     /// `-D`
     pub daemon: bool,
     /// `-W` and `-Ws`
@@ -154,8 +156,7 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
                 }
                 options.dump_config = Some(Dump { line_numbers });
             }
-            // Foreground, which is the only mode there is.
-            (b'd', b'b') => {}
+            (b'd', b'b') => options.foreground = true,
             (b'd', b'D') => options.diag = true,
             (b'd', b'W') => options.zero_warning = true,
             (b'd', b'M') => match pools.apply(value) {

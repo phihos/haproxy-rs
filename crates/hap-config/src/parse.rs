@@ -6,6 +6,7 @@ use hap_core::number::is_space;
 use crate::cond::{self, Facts};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
+use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::registry;
 use crate::text::{c_str, cat};
@@ -73,11 +74,17 @@ pub struct Context<'a> {
     pub discovery: bool,
     pub file: &'a [u8],
     pub line: u32,
+    pub global: &'a mut Global,
+    /// What `enabled()` and the other predicates answer from.
+    pub facts: &'a mut Facts,
+    pub system: &'a dyn System,
+    /// A section other than `global` has been opened.
+    pub after_other_section: bool,
 }
 
 impl Context<'_> {
     /// `parsing [file:line]` followed by `rest`.
-    fn located(&self, rest: &[&[u8]]) -> Vec<u8> {
+    pub fn located(&self, rest: &[&[u8]]) -> Vec<u8> {
         let line = self.line.to_string();
         let mut message = cat(&[b"parsing [", self.file, b":", line.as_bytes(), b"]"]);
         message.extend(rest.concat());
@@ -103,6 +110,9 @@ pub struct Parser {
     /// The hint about empty arguments is given once.
     explained_empty_argument: bool,
     non_global_section_seen: bool,
+    /// What the `global` sections read so far have configured.
+    pub global: Global,
+    system: Box<dyn System>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -138,7 +148,9 @@ enum Step {
 }
 
 struct File<'p, 'c> {
-    parser: &'p mut Parser,
+    dump: Option<Dump>,
+    explained_empty_argument: &'p mut bool,
+    non_global_section_seen: &'p mut bool,
     context: Context<'c>,
     errors: ErrorCode,
     fatal: u32,
@@ -155,12 +167,14 @@ struct File<'p, 'c> {
 }
 
 impl Parser {
-    pub fn new(facts: Facts) -> Self {
+    pub fn new(facts: Facts, system: Box<dyn System>) -> Self {
         Self {
             facts,
             dump: None,
             explained_empty_argument: false,
             non_global_section_seen: false,
+            global: Global::default(),
+            system,
         }
     }
 
@@ -169,7 +183,8 @@ impl Parser {
         self.non_global_section_seen = false;
     }
 
-    /// Parses the content of the file called `name`.
+    /// Parses the content of the file called `name`. `None` if the file could
+    /// not be started on, which has been reported and ends the reading.
     pub fn parse(
         &mut self,
         name: &[u8],
@@ -177,15 +192,21 @@ impl Parser {
         env: &mut Environment,
         diag: &mut Diagnostics,
         discovery: bool,
-    ) -> ErrorCode {
+    ) -> Option<ErrorCode> {
         let mut file = File {
-            parser: self,
+            dump: self.dump,
+            explained_empty_argument: &mut self.explained_empty_argument,
+            non_global_section_seen: &mut self.non_global_section_seen,
             context: Context {
                 env,
                 diag,
                 discovery,
                 file: name,
                 line: 0,
+                global: &mut self.global,
+                facts: &mut self.facts,
+                system: self.system.as_ref(),
+                after_other_section: false,
             },
             errors: ErrorCode::empty(),
             fatal: 0,
@@ -196,8 +217,20 @@ impl Parser {
             out: Vec::new(),
             out_size: 0,
         };
+        let applied = file
+            .context
+            .global
+            .default_path
+            .apply(file.context.system, name, None);
+        if let Err(error) = applied {
+            let message = cat(&[b": failed to apply default-path: ", &error, b"."]);
+            file.context.alert(&[&message]);
+            return None;
+        }
         file.run(content);
-        file.errors
+        let errors = file.errors;
+        self.global.default_path.restore(self.system.as_ref());
+        Some(errors)
     }
 }
 
@@ -412,7 +445,7 @@ impl File<'_, '_> {
             modifier: Modifier::Plain,
         };
 
-        if let Some(dump) = self.parser.dump {
+        if let Some(dump) = self.dump {
             self.dump(dump, &statement);
             return Step::Next;
         }
@@ -443,6 +476,10 @@ impl File<'_, '_> {
         if modifier != Modifier::Plain {
             statement.modifier = modifier;
             statement.words.remove(0);
+            // C: lshift_args() moves the words up to the first empty one only.
+            if let Some(gap) = statement.words.iter().position(Vec::is_empty) {
+                statement.words.insert(gap, Vec::new());
+            }
             if !NEGATABLE.contains(&statement.arg(0)) {
                 self.fail(&[
                     b": negation/default currently supported only for options, log, \
@@ -569,7 +606,7 @@ impl File<'_, '_> {
             .iter()
             .map(|&c| if c == 0 { b' ' } else { c })
             .collect();
-        cond::evaluate(&text, self.context.env, &self.parser.facts).map_err(|error| {
+        cond::evaluate(&text, self.context.env, self.context.facts).map_err(|error| {
             let column = lexer::sanitize_for_printing(&mut text, error.at, width);
             let found = format!(
                 " in '{keyword}' at position {}:\n  {keyword} ",
@@ -640,7 +677,7 @@ impl File<'_, '_> {
             indent + at + 1
         );
         let mut tail = format!("\n  {:>w$}", "^", w = column + 1);
-        if !std::mem::replace(&mut self.parser.explained_empty_argument, true) {
+        if !std::mem::replace(self.explained_empty_argument, true) {
             tail.push_str(
                 "\nAborting to prevent all subsequent arguments from being silently ignored. If \
                  this is caused by an environment variable expansion, please have a look at \
@@ -680,8 +717,8 @@ impl File<'_, '_> {
             };
             self.section_name = Some(name.to_vec());
             if section.name != "global" {
-                self.parser.non_global_section_seen = true;
-            } else if self.parser.non_global_section_seen {
+                *self.non_global_section_seen = true;
+            } else if *self.non_global_section_seen {
                 let message = self
                     .context
                     .located(&[b" : global section detected after a \
@@ -707,6 +744,7 @@ impl File<'_, '_> {
         if self.context.discovery && !matches!(section.name, "global" | "program") {
             return Step::Next;
         }
+        self.context.after_other_section = *self.non_global_section_seen;
         let status = (section.parse)(&mut self.context, statement);
         self.errors |= status;
         self.fatal += u32::from(status.contains(ErrorCode::FATAL));
