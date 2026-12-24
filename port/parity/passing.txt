@@ -19,6 +19,7 @@ reg-tests/converter/tr.vtc
 reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
 reg-tests/converter/word.vtc
+reg-tests/http-capture/multiple_headers.vtc
 reg-tests/http-errorfiles/errorloc.vtc
 reg-tests/http-errorfiles/http-error.vtc
 reg-tests/http-errorfiles/http_errors.vtc
@@ -51,6 +52,8 @@ reg-tests/http-rules/replace_crlf_injection.vtc
 reg-tests/http-rules/replace_header_host_authority.vtc
 reg-tests/http-rules/replace_header_limits.vtc
 reg-tests/http-rules/replace_uri.vtc
+reg-tests/log/load_balancing.vtc
+reg-tests/log/log_uri.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/cook.vtc
 reg-tests/sample_fetches/hashes.vtc

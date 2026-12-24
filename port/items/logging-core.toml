@@ -1,5 +1,5 @@
 title = "Log targets, the log keyword and sending"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["runtime-http1", "config-options-errors"]
 touches = ["crates/hap-config/src/global/log.rs", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/stream/context.rs"]
