@@ -1,0 +1,28 @@
+title = "Lua 5.4 interpreter: compiler, virtual machine, coroutines, base library"
+status = "ready"
+priority = 30
+depends_on = []
+touches = ["crates/hap-lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_ctx_resume(), hlua_alloc(), hlua_hook(), as the demands on the interpreter", "Lua 5.4 reference manual, as linked by the reference (/usr/include/lua5.4, liblua5.4)"]
+vtc = []
+details = """
+A new crate hap-lua: the language, without anything of HAProxy's API and without I/O. No dependency on other hap crates.
+- Lexer, parser and compiler for all of Lua 5.4: integers and floats, goto, attribs <const> and <close>, integer division, bit operators, varargs,
+  method calls, long strings, all escapes. Sources and strings are bytes. Syntax and runtime error texts as liblua gives them, including
+  variable names (`attempt to index a nil value (field 'x')`) and `chunk:line:` positions: HAProxy prints them.
+- Values, tables (array and hash part, `next` order stable during traversal, border as C where scripts can see it), metatables with all
+  metamethods, closures and upvalues, tail calls, userdata that host code defines, registry of host references.
+- Coroutines must not use the host stack: a script can be suspended from inside a host function, a metamethod, an iterator or pcall and resumed
+  later, because HAProxy's API yields everywhere. A host function can return "yield, then continue with this state".
+- Execution budget: after N instructions the VM returns to the host (tune.lua.forced-yield), which can resume or abort it. A memory limit
+  (tune.lua.maxmem) gives `not enough memory`. Deep recursion gives C's `stack overflow` error, never a crash. Nothing a script does panics.
+- Garbage: cycles are collected. __gc and __close run as the manual says; weak tables work.
+- Base library (print through a host callback, pcall, xpcall, error, select, tostring, tonumber, load, setmetatable, collectgarbage ...) and
+  the coroutine library.
+- `unsafe` is not allowed in this crate (ARCHITECTURE.md), which decides the design of the heap: arena with indices or similar. State the choice
+  and its cost in the module documentation.
+string, table, math, utf8, os, io, debug and package follow in lua-stdlib; leave a clean way to add libraries.
+Proof: a small C program outside the repository linked with liblua5.4 runs the same scripts; compare results and error texts over a corpus of at least
+200 scripts, stored with expected output as test data. All .lua files of reg-tests/ and examples/lua compile.
+"""

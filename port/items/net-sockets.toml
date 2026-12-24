@@ -1,0 +1,20 @@
+title = "Sockets: listen, connect, inherited descriptors, PROXY protocol"
+status = "ready"
+priority = 5
+depends_on = ["core-values"]
+touches = ["crates/hap-net/"]
+subsystems = []
+upstream = ["src/sock.c", "src/sock_inet.c", "src/sock_unix.c", "src/proto_tcp.c", "src/proto_uxst.c", "src/connection.c: conn_recv_proxy(), make_proxy_line*(), conn_recv_netscaler_cip()"]
+vtc = []
+details = """
+The hap-net crate for TCP and unix streams; UDP and QUIC come later.
+- Binding from the address type of core-values: options (backlog, v4v6, v6only, transparent, interface, mss, defer-accept, tfo, tcp-ut), unix sockets
+  through a temporary name and rename with mode, uid and gid, abns and abnsz, C's error texts for each failure.
+- fd@N and sockpair@N: adopt the inherited descriptor, set O_NONBLOCK, address from getsockname, never bind or unlink.
+- Accept that tells temporary exhaustion (EMFILE, ENFILE, ENOBUFS, ENOMEM) from other errors. Connect with source address, port ranges
+  and the socket options of server lines.
+- `Transport`: one type for plain streams now, with room for TLS; half-close, lingering reset (nolinger), read and write readiness on a
+  current-thread tokio runtime.
+- PROXY protocol v1 and v2: parser and builder with TLVs, sans-I/O, and NetScaler CIP.
+Proof: unit tests over real sockets; the PROXY parser and builder compared with the C functions on random input.
+"""

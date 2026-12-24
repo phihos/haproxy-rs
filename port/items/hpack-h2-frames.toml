@@ -1,0 +1,18 @@
+title = "HPACK and HTTP/2 framing (sans-I/O)"
+status = "ready"
+priority = 12
+depends_on = ["http-values"]
+touches = ["crates/hap-http/"]
+subsystems = []
+upstream = ["src/hpack-dec.c", "src/hpack-enc.c", "src/hpack-huff.c", "src/hpack-tbl.c", "src/h2.c", "include/haproxy/h2.h"]
+vtc = []
+details = """
+Everything of HTTP/2 that needs no connection: the mux item builds on it.
+- HPACK decoder with dynamic table (size updates, eviction, limits) and C's error for each malformed input; encoder with exactly C's choices of
+  static entries and literals; Huffman decoding, and encoding as far as C uses it.
+- Frame header codec, the per-type length and stream id rules of h2_frame_definition and h2_frame_check(), settings, error codes and names.
+- Header lists to the message model and back: h2_make_htx_request(), h2_make_htx_response(), h2_make_htx_trailers(), with pseudo-header rules, cookie
+  joining, content-length checks, extended CONNECT, forbidden headers.
+Nothing grows beyond the table size and buffer parameters; no panic on any input.
+Proof: compare-with-c-internals harness over random and mutated header blocks and lists; recorded cases as test data.
+"""

@@ -1,0 +1,17 @@
+title = "Lua standard library: string, table, math, utf8, os, io, debug, package"
+status = "ready"
+priority = 31
+depends_on = ["lua-core"]
+touches = ["crates/hap-lua/"]
+subsystems = []
+upstream = ["Lua 5.4 reference manual, section 6, as liblua5.4 of the reference behaves", "src/hlua.c: hlua_openlibs_tbl, hlua_cfg_parse_openlibs()"]
+vtc = []
+details = """
+The libraries lua-core left out, each opened separately because tune.lua.openlibs selects them.
+- string with Lua patterns (own matcher, with C's limits and errors), format with C's number output (%g, %a, %q), pack and unpack, string metatable.
+- table (sort with the same comparison errors), math (xoshiro256**, integer and float rules), utf8, os, io on files, debug as far as scripts can use it.
+- package and require with package.path, for lua-prepend-path; loading C modules (package.cpath, loadlib) is impossible: answer as a C build
+  without dynamic loading does, and name it in the report as a deviation.
+Library functions that call back into Lua (gsub, sort) follow C on yielding: `attempt to yield across a C-call boundary`.
+Proof: scripts run by a program linked with liblua5.4 and by ours, results stored as test data; random comparison for patterns, format, pack.
+"""
