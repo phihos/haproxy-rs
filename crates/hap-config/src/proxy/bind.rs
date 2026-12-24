@@ -3,9 +3,7 @@
 
 use super::Caps;
 use super::keywords::{Failure, Line, Outcome, Table, alert};
-use hap_core::addr::{Address, SockType};
-
-use crate::bind::{BindLine, Listen, Options, find_option, parse_listeners};
+use crate::bind::{BindLine, Error, Options, find_option, finish_line, parse_listeners};
 
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[("bind", bind)];
@@ -30,20 +28,11 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
         ]));
     }
     let unix = line.context.global.unix_bind.clone();
-    let listen = parse_listeners(line.context, argument, unix.prefix.as_deref())
-        .map_err(|error| alert(&[b"'", keyword, b"' : ", &error]))?;
-    // QUIC and reverse HTTP parse as addresses, but nothing can serve them.
-    let unserved =
-        |l: &Listen| l.address.sock_type == SockType::Dgram || l.address.address == Address::Rhttp;
-    if listen.iter().any(unserved) {
-        return Err(alert(&[
-            b"'",
-            keyword,
-            b"' : QUIC and reverse HTTP listeners are not implemented yet: '",
-            argument,
-            b"'",
-        ]));
-    }
+    let listen =
+        parse_listeners(line.context, argument, unix.prefix.as_deref()).map_err(|error| {
+            let error = error.strip_suffix(b"\n").unwrap_or(&error);
+            alert(&[b"'", keyword, b"' : ", error])
+        })?;
     let mut bind = BindLine {
         file: line.context.file.to_vec(),
         line: line.context.line,
@@ -52,55 +41,62 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
         mode: unix.mode,
         uid: unix.uid,
         gid: unix.gid,
+        shards: line.context.global.tune.default_shards.into(),
         ..BindLine::default()
     };
 
     let words = [b"'", keyword, b" ", argument, b"' in section '"].concat();
     let section = line.section.as_bytes();
+    let about = [&words, section, b"'"].concat();
     let mut at = 2;
     let mut failed = false;
-    while !statement.arg(at).is_empty() {
+    while !statement.arg(at).is_empty() && !failed {
         let word = statement.arg(at);
         match find_option(word) {
+            Ok(option) if bind.reverse() && !option.for_reverse() => {
+                let message = [b"'", word, b"' option is not accepted for reverse HTTP"].concat();
+                line.context.diag.alert(message);
+                failed = true;
+            }
             Ok(option) => {
-                let options = Options {
-                    system: line.context.system,
-                    others: &line.proxy.binds,
-                    time_warning: Default::default(),
-                };
+                let mut options = Options::new(line.context, &line.proxy.binds);
                 let value = statement.arg(at + 1);
-                let applied = option.apply(&options, &mut bind, word, value);
-                if let Some(warning) = options.time_warning.take() {
-                    let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-                    line.context.diag.warning(warning);
-                }
-                if let Err(error) = applied {
-                    line.context
-                        .alert(&[b" : ", &words, section, b"' : ", &error]);
-                    failed = true;
-                    break;
+                let applied = option.apply(&mut options, &mut bind, word, value);
+                options.effects().apply(line.context);
+                let error = match applied {
+                    Ok(()) => None,
+                    Err(Error::Fatal(error)) => {
+                        failed = true;
+                        Some(error)
+                    }
+                    Err(Error::Alert(error)) => Some(error),
+                    Err(Error::Unexplained) => {
+                        failed = true;
+                        Some([b"error encountered while processing '", word, b"'."].concat())
+                    }
+                };
+                if let Some(error) = error {
+                    let error = error.strip_suffix(b"\n").unwrap_or(&error);
+                    line.context.alert(&[b" : ", &about, b" : ", error]);
                 }
                 at += 1 + option.values;
             }
             Err(best) => {
-                let mut message = [b"': unknown keyword '", word, b"'"].concat();
+                let mut message = [b": unknown keyword '", word, b"'"].concat();
                 match best {
                     Some(best) => {
                         message.extend([b"; did you mean '", best, b"' maybe ?"].concat());
                     }
                     None => message.push(b'.'),
                 }
-                line.context.alert(&[b" : ", &words, section, &message]);
+                line.context.alert(&[b" : ", &about, &message]);
                 failed = true;
-                break;
             }
         }
     }
-    if bind.accept_proxy {
-        line.context.not_served(b"bind accept-proxy");
-    }
-    if bind.netscaler_cip.is_some() {
-        line.context.not_served(b"bind accept-netscaler-cip");
+    failed = failed || !finish_line(&mut bind, line.context, &about);
+    for setting in bind.unserved() {
+        line.context.not_served(setting.as_bytes());
     }
     // The line stays even so: later messages depend on its listeners.
     line.proxy.binds.push(bind);

@@ -3,7 +3,6 @@
 //! C: server.c, cfgparse-tcp.c: srv_kws
 
 use std::ffi::OsStr;
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -21,10 +20,6 @@ use crate::parse::Context;
 
 pub(super) fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name))
-}
-
-pub(super) fn read(t: &Target, name: &[u8]) -> io::Result<Vec<u8>> {
-    t.context.system.read_file(path(name))
 }
 
 pub(super) fn address_env<'a>(t: &'a Target) -> ParserEnv<'a> {

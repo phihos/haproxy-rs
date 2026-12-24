@@ -15,4 +15,5 @@ pub mod read;
 pub mod registry;
 pub mod sections;
 pub mod text;
+mod tls;
 pub mod unserved;

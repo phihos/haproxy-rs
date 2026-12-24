@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hap_config::diag::Diagnostics;
 use hap_config::global::{
     Assignments, CpuConfig, CpuMap, Global, GroupRange, MAX_GROUPS, MAX_THREADS,
-    MAX_THREADS_PER_GROUP, POLICIES,
+    MAX_THREADS_PER_GROUP, POLICIES, ThreadGroup,
 };
 
 use crate::topology::Topology;
@@ -274,6 +274,18 @@ pub fn detect(
         assignments: request.assignments.clone(),
         per_group,
     }
+}
+
+/// The groups of a `layout`, for the checks of `thread` sets.
+pub fn groups(layout: &[(usize, usize)]) -> Vec<ThreadGroup> {
+    let count = layout.iter().map(|&(group, _)| group + 1).max();
+    let of_group = |group: usize| {
+        let mut threads = (0u32..).zip(layout).filter(|(_, at)| at.0 == group);
+        let base = threads.next().map_or(0, |(thread, _)| thread);
+        let count = layout.iter().filter(|at| at.0 == group).count() as u32;
+        ThreadGroup { base, count }
+    };
+    (0..count.unwrap_or(0)).map(of_group).collect()
 }
 
 impl Threads {

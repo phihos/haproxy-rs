@@ -30,13 +30,13 @@ pub(super) fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
     (parser, status, messages)
 }
 
-pub(super) fn accepted(config: &str) -> Proxies {
+pub(crate) fn accepted(config: &str) -> Proxies {
     let (parser, status, messages) = load(config);
     assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
     parser.proxies
 }
 
-pub(super) fn messages(config: &str) -> Vec<String> {
+pub(crate) fn messages(config: &str) -> Vec<String> {
     load(config).2
 }
 

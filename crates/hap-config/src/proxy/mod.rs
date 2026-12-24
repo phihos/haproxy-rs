@@ -21,7 +21,7 @@ pub mod tcp_rules;
 mod validate;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::Arc;
 

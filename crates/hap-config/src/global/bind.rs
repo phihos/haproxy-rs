@@ -1,7 +1,7 @@
 //! `stats socket` lines.
 //! C: cli.c: cli_parse_global()
 
-use crate::bind::{BindLine, Options, find_option, parse_listeners};
+use crate::bind::{BindLine, Error, Options, find_option, parse_listeners};
 use crate::parse::{Context, Statement};
 use crate::text::cat;
 
@@ -12,6 +12,9 @@ pub struct Stats {
     pub sockets: Vec<BindLine>,
     /// A `socket`, `timeout` or `maxconn` line declared the frontend.
     pub frontend: bool,
+    /// How many proxies were declared before the frontend, whose place among
+    /// them decides the order of messages.
+    pub declared_after: usize,
     pub client_timeout_ms: u32,
     pub max_conn: i32,
     pub calculate_max_counters: bool,
@@ -22,6 +25,7 @@ impl Default for Stats {
         Self {
             sockets: Vec::new(),
             frontend: false,
+            declared_after: 0,
             client_timeout_ms: 10_000,
             max_conn: 10,
             calculate_max_counters: true,
@@ -52,6 +56,7 @@ pub(super) fn parse_socket(
         line: context.line,
         argument: argument.to_vec(),
         listen,
+        shards: context.global.tune.default_shards.into(),
         ..BindLine::default()
     };
     let mut at = 3;
@@ -64,18 +69,23 @@ pub(super) fn parse_socket(
             }
             message
         })?;
-        let options = Options {
-            system: context.system,
-            others: &context.global.stats.sockets,
-            time_warning: Default::default(),
-        };
-        let applied = option.apply(&options, &mut bind, word, statement.arg(at + 1));
-        if let Some(warning) = options.time_warning.take() {
-            let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-            context.diag.warning(warning);
-        }
-        applied.map_err(|error| cat(&[b"'stats socket' : '", &error, b"'"]))?;
+        let mut options = Options::new(context, &context.global.stats.sockets);
+        let applied = option.apply(&mut options, &mut bind, word, statement.arg(at + 1));
+        options.effects().apply(context);
+        applied.map_err(|error| match error {
+            Error::Fatal(error) | Error::Alert(error) => {
+                cat(&[b"'stats socket' : '", &error, b"'"])
+            }
+            Error::Unexplained => cat(&[
+                b"'stats socket' : error encountered while processing '",
+                word,
+                b"'",
+            ]),
+        })?;
         at += 1 + option.values;
+    }
+    for setting in bind.unserved() {
+        context.not_served(setting.as_bytes());
     }
     Ok(bind)
 }

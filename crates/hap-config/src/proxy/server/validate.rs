@@ -7,8 +7,7 @@ use std::net::IpAddr;
 use hap_core::addr::{Address, ParsedAddr, SockType};
 
 use super::Server;
-use super::settings::{MuxMode, ProxyProtocol, TLS_VERSIONS, UseSource, Verify};
-use super::ssl::missing_certificate;
+use super::settings::{MuxMode, ProxyProtocol, UseSource, Verify};
 use super::target::{Prefix, lossy};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ServerVerify, System};
@@ -204,27 +203,18 @@ fn check_versions(
     if versions.max != 0 {
         disabled |= !((1u8 << versions.max) - 1);
     }
-    let (mut any, mut hole) = (false, None);
-    for (at, name) in TLS_VERSIONS.iter().enumerate() {
-        if disabled & (1 << at) != 0 {
-            if any {
-                hole = Some(name);
-            }
-            continue;
-        }
-        any = true;
-        if let Some(hole) = hole.take() {
-            let message = format!(
-                "{} '{}': SSL/TLS versions range not contiguous for server '{}'. Hole find for \
-                 {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
-                proxy.type_name(),
-                lossy(&proxy.name),
-                lossy(&server.name)
-            );
-            prefix.warning(diag, message.as_bytes());
-        }
+    let range = crate::tls::version_range(disabled);
+    for hole in range.holes {
+        let message = format!(
+            "{} '{}': SSL/TLS versions range not contiguous for server '{}'. Hole find for \
+             {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
+            proxy.type_name(),
+            lossy(&proxy.name),
+            lossy(&server.name)
+        );
+        prefix.warning(diag, message.as_bytes());
     }
-    if any {
+    if range.any {
         return 0;
     }
     let message = format!(
@@ -249,7 +239,7 @@ fn check_tls(
     let ssl = &server.settings.ssl;
     let mut errors = 0;
     if let Some(certificate) = &ssl.client_crt
-        && let Some(message) = missing_certificate(system, certificate)
+        && let Some(message) = crate::tls::missing_certificate(system, certificate)
     {
         prefix.alert(diag, message.as_bytes());
         errors += 1;

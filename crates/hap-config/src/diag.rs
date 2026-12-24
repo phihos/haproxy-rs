@@ -93,6 +93,8 @@ pub struct Diagnostics {
     /// What goes in front of the next message only (`usermsgs_ctx`).
     context: Option<Vec<u8>>,
     exec_path_shown: bool,
+    /// The message being written has no newline.
+    unterminated: bool,
     warned: bool,
     log: StartupLog,
 }
@@ -110,6 +112,7 @@ impl Diagnostics {
             prefix: None,
             context: None,
             exec_path_shown: false,
+            unterminated: false,
             warned: false,
             log: StartupLog::default(),
         }
@@ -155,6 +158,12 @@ impl Diagnostics {
 
     pub fn notice(&mut self, message: impl AsRef<[u8]>) {
         self.print("NOTICE", message.as_ref());
+    }
+
+    /// A notice after which the next output goes on the same line.
+    pub fn notice_unterminated(&mut self, message: impl AsRef<[u8]>) {
+        self.unterminated = true;
+        self.notice(message);
     }
 
     /// Emitted with `-dD` only, and counts as a warning.
@@ -231,8 +240,11 @@ impl Diagnostics {
         }
         line.extend_from_slice(message);
         self.log.push(line.clone());
+        let unterminated = std::mem::take(&mut self.unterminated);
         if !self.silent() {
-            line.push(b'\n');
+            if !unterminated {
+                line.push(b'\n');
+            }
             self.print_err(line);
         }
     }

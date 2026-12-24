@@ -257,6 +257,8 @@ fn finish(
         );
         return 1;
     }
+    global.thread_groups = threads::groups(&layout);
+    global.no_ipv6_reuseport = !process::ipv6_reuseport();
     let status = parser.check_validity(diag);
     let messages_load = default_messages_load(&parser.global, diag);
     if status.contains(ErrorCode::FATAL) || !messages_load {

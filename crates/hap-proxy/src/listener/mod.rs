@@ -209,7 +209,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     drop(slot);
                 });
             }
-            Owner::Frontend { proxy, .. } => {
+            Owner::Frontend { proxy, bind } => {
                 shared.states[proxy]
                     .accepted
                     .fetch_add(1, Ordering::Relaxed);
@@ -221,6 +221,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 let source = accepted.peer.inet();
                 let session = Session {
                     frontend: proxy,
+                    hardening: shared.proxies[proxy].binds[bind].hardening,
                     thread,
                     source,
                     destination: accepted

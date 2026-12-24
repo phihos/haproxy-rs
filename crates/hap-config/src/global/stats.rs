@@ -23,7 +23,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
             }
             let line = bind::parse_socket(context, statement).map_err(KeywordError::Alert)?;
             context.global.stats.sockets.push(line);
-            context.global.stats.frontend = true;
+            declare(context);
         }
         b"timeout" => {
             let timeout = time(context, value).map_err(|error| {
@@ -53,7 +53,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                 return Err(alert(&[b"'stats timeout' expects a positive value"]));
             }
             context.global.stats.client_timeout_ms = timeout;
-            context.global.stats.frontend = true;
+            declare(context);
         }
         b"maxconn" => {
             let maxconn = atol(value) as i32;
@@ -61,7 +61,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                 return Err(alert(&[b"'stats maxconn' expects a positive value"]));
             }
             context.global.stats.max_conn = maxconn;
-            context.global.stats.frontend = true;
+            declare(context);
         }
         b"calculate-max-counters" => {
             context.global.stats.calculate_max_counters = if value.eq_ignore_ascii_case(b"on") {
@@ -92,4 +92,12 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
         }
     }
     Ok(())
+}
+
+/// The first line that needs the CLI's frontend makes it.
+fn declare(context: &mut Context) {
+    if !context.global.stats.frontend {
+        context.global.stats.frontend = true;
+        context.global.stats.declared_after = context.proxies.list.len();
+    }
 }

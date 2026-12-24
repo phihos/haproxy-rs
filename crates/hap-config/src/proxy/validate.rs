@@ -19,6 +19,7 @@ use super::{
     Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections,
     errors, logging, misc, options, persistence,
 };
+use crate::bind;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::Sections;
@@ -91,6 +92,9 @@ struct Checks<'a> {
     http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
     /// What the checks found which does not end them.
     status: ErrorCode,
+    guids: &'a mut Vec<(Vec<u8>, Vec<u8>)>,
+    /// Something experimental was used.
+    experimental: &'a mut bool,
 }
 
 pub(crate) fn check(
@@ -127,12 +131,18 @@ pub(crate) fn check(
 
     status |= global.check_http_buffers(diag);
     assign_numbers(&mut proxies.list);
+    // The CLI's frontend is checked where it was declared.
+    let cli_at = global.stats.declared_after.min(proxies.list.len());
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
     // gives up at its first server.
     let mut fatal = status.contains(ErrorCode::FATAL);
-    for at in 0..proxies.list.len() {
-        if proxies.list[at].disabled {
+    let mut experimental = false;
+    for at in 0..=proxies.list.len() {
+        if at == cli_at && check_cli_binds(global, &mut proxies.guids, fatal, diag) > 0 {
+            return status | ErrorCode::ALERT_FATAL;
+        }
+        if proxies.list.get(at).is_none_or(|p| p.disabled) {
             continue;
         }
         let mut checks = Checks {
@@ -145,6 +155,8 @@ pub(crate) fn check(
             state: &mut proxies.sample,
             http_errors: &sections.http_errors,
             status: ErrorCode::empty(),
+            guids: &mut proxies.guids,
+            experimental: &mut experimental,
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
@@ -153,10 +165,12 @@ pub(crate) fn check(
         status |= checks.status;
         fatal |= status.contains(ErrorCode::FATAL);
     }
+    global.experimental_used |= experimental;
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
+    status |= prepare_binds(&proxies.list, system, diag);
     status |= init_tables(&proxies.list, diag);
     let client = global.httpclient.check_resolvers(diag);
     if client.contains(ErrorCode::FATAL) {
@@ -210,6 +224,54 @@ fn init_tables(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
         ];
         diag.alert([&head.concat()[..], &why, b"."].concat());
         status |= ErrorCode::ALERT_FATAL;
+    }
+    status
+}
+
+const CLI: bind::Frontend = bind::Frontend {
+    kind: "frontend",
+    name: b"GLOBAL",
+    mode: Mode::Tcp,
+    cli: true,
+};
+
+/// The `stats socket` lines are those of a frontend in TCP mode.
+fn check_cli_binds(
+    global: &mut Global,
+    guids: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    failed: bool,
+    diag: &mut Diagnostics,
+) -> usize {
+    let sockets = std::mem::take(&mut global.stats.sockets);
+    let mut errors = 0;
+    for line in &sockets {
+        let found = bind::finalize(CLI, line, global, guids, failed, diag);
+        errors += found.errors;
+        global.experimental_used |= found.experimental;
+        if found.stop {
+            break;
+        }
+    }
+    global.stats.sockets = sockets;
+    errors
+}
+
+/// The TLS contexts of all lines, which are made once every proxy has been
+/// checked, the disabled ones included.
+fn prepare_binds(proxies: &[Proxy], system: &dyn System, diag: &mut Diagnostics) -> ErrorCode {
+    let mut status = ErrorCode::empty();
+    for proxy in proxies {
+        let front = bind::Frontend {
+            kind: proxy.type_name(),
+            name: &proxy.name,
+            mode: proxy.mode,
+            cli: false,
+        };
+        for line in &proxy.binds {
+            if bind::prepare(front, line, system, diag) {
+                status |= ErrorCode::ALERT_FATAL;
+            }
+        }
     }
     status
 }
@@ -372,6 +434,23 @@ impl Checks<'_> {
     /// Returns the number of errors.
     fn finalize(&mut self, list: &mut [Proxy], at: usize) -> usize {
         let mut errors = 0;
+        // The `bind` lines come first.
+        let proxy = &list[at];
+        let front = bind::Frontend {
+            kind: proxy.type_name(),
+            name: &proxy.name,
+            mode: proxy.mode,
+            cli: false,
+        };
+        for line in &proxy.binds {
+            let found =
+                bind::finalize(front, line, self.global, self.guids, *self.fatal, self.diag);
+            errors += found.errors;
+            *self.experimental |= found.experimental;
+            if found.stop {
+                return errors;
+            }
+        }
         persistence::ignored_without_http(self.diag, &list[at]);
         balance::ignored_without_http(self.diag, &mut list[at]);
         logging::fall_back_to_tcp(self.diag, &mut list[at]);

@@ -32,7 +32,7 @@ pub(crate) use tests::FakeSystem;
 
 use hap_core::fingerprint::best_match;
 
-pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
+pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput, ThreadGroup};
 pub use bind::Stats;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
 pub use h2::{H2LogErrors, H2Side, H2Tune, RqLoad};

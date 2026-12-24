@@ -315,6 +315,11 @@ pub struct Global {
     pub experimental_used: bool,
     /// `tune.stick-counters`
     pub stick_counters: u32,
+    /// The system takes `SO_REUSEPORT` on no IPv6 socket, as without IPv6.
+    pub no_ipv6_reuseport: bool,
+    /// The thread groups of the process, which the binary maps before the
+    /// configuration is checked.
+    pub thread_groups: Vec<crate::bind::ThreadGroup>,
 
     pub daemon: bool,
     pub quiet: bool,
@@ -413,6 +418,8 @@ impl Default for Global {
             deprecated_allowed: false,
             experimental_used: false,
             stick_counters: 3,
+            no_ipv6_reuseport: false,
+            thread_groups: Vec::new(),
             daemon: false,
             quiet: false,
             zero_warning: false,

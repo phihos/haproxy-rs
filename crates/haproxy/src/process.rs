@@ -18,11 +18,23 @@ use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
 use nix::sys::prctl;
 use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
 use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
+use nix::sys::socket::{AddressFamily, SockFlag, SockType, setsockopt, socket, sockopt};
 use nix::sys::utsname::uname;
 use nix::sys::wait::{WaitStatus, waitpid};
 use nix::unistd::{ForkResult, Group, Pid, SysconfVar, User, fork, pipe, setsid, sysconf};
 
 use crate::limits::Descriptors;
+
+/// `_sock_supports_reuseport()` for IPv6 sockets.
+pub fn ipv6_reuseport() -> bool {
+    let socket = socket(
+        AddressFamily::Inet6,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
+    );
+    socket.is_ok_and(|s| setsockopt(&s, sockopt::ReusePort, &true).is_ok())
+}
 
 /// The system as configuration parsing sees it.
 pub struct Host;

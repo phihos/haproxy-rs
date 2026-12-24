@@ -2,13 +2,9 @@
 //! there: loading them belongs to the TLS implementation.
 //! C: cfgparse-ssl.c: srv_kws, cfgparse-quic.c: srv_parse_quic_cc_algo()
 
-use std::io::ErrorKind;
-
-use super::network::{path, read};
-use super::options::number;
-use super::settings::{Congestion, ProxyProtocol, TLS_VERSIONS, Verify};
+use super::settings::{ProxyProtocol, Verify};
 use super::target::{Problem, Target, fatal, lossy};
-use crate::text::os_error;
+use crate::tls::{self, CcError};
 
 fn missing<T>(t: &Target, what: &str) -> Result<T, Problem> {
     fatal(format!("'{}' : missing {what}", t.keyword()))
@@ -67,18 +63,11 @@ pub(super) fn verify_host(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// `ssl_store_load_locations_file()`: a CA or CRL file, or a directory of
-/// them.
+/// A CA or CRL file, which must be there.
 fn store(t: &mut Target, what: &str) -> Result<Vec<u8>, Problem> {
     let value = text(t, what)?;
-    if value == b"@system-ca" {
+    let Err(reason) = tls::check_store(t.context.system, &value) else {
         return Ok(value);
-    }
-    let reason = match read(t, &value) {
-        Ok(content) if pem_object(&content) => return Ok(value),
-        Ok(_) => "no certificate or crl found".to_string(),
-        Err(e) if e.kind() == ErrorKind::IsADirectory => return Ok(value),
-        Err(e) => os_error(&e),
     };
     t.alert(
         &[
@@ -90,13 +79,6 @@ fn store(t: &mut Target, what: &str) -> Result<Vec<u8>, Problem> {
     );
     let keyword = t.keyword();
     fatal(format!("'{keyword}' : unable to load {}", lossy(&value)))
-}
-
-/// Whether there is anything a certificate store would take.
-fn pem_object(content: &[u8]) -> bool {
-    content
-        .split(|&c| c == b'\n')
-        .any(|line| line.starts_with(b"-----BEGIN ") && line.ends_with(b"-----"))
 }
 
 pub(super) fn ca_file(t: &mut Target) -> Result<(), Problem> {
@@ -112,21 +94,6 @@ pub(super) fn crl_file(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn crt(t: &mut Target) -> Result<(), Problem> {
     t.settings.ssl.client_crt = Some(text(t, "certificate file path")?);
     Ok(())
-}
-
-/// `ssl_sock_load_srv_cert()`: why the client certificate cannot be had.
-pub(super) fn missing_certificate(
-    system: &dyn crate::global::System,
-    name: &[u8],
-) -> Option<String> {
-    match system.read_file(path(name).as_ref()) {
-        Err(e) if e.kind() != ErrorKind::IsADirectory => Some(format!(
-            "unable to stat SSL certificate from file '{}' : {}.",
-            lossy(name),
-            os_error(&e)
-        )),
-        _ => None,
-    }
 }
 
 pub(super) fn ciphers(t: &mut Target) -> Result<(), Problem> {
@@ -164,24 +131,6 @@ pub(super) fn check_sni(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The wire form of a list of protocols, `ssl_sock_parse_alpn()`.
-fn protocols(value: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    let mut out = Vec::with_capacity(value.len() + 1);
-    let mut names = value.split(|&c| c == b',').peekable();
-    while let Some(name) = names.next() {
-        // A final comma ends the list.
-        if name.is_empty() && names.peek().is_none() && !out.is_empty() {
-            break;
-        }
-        if name.len() > 255 {
-            return Err(name.to_vec());
-        }
-        out.push(name.len() as u8);
-        out.extend_from_slice(name);
-    }
-    Ok(out)
-}
-
 fn alpn_list(t: &mut Target) -> Result<Vec<u8>, Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
@@ -189,7 +138,7 @@ fn alpn_list(t: &mut Target) -> Result<Vec<u8>, Problem> {
             "'{keyword}' : missing the comma-delimited ALPN protocol suite"
         ));
     }
-    protocols(t.value()).or_else(|name| {
+    tls::protocols(t.value()).or_else(|name| {
         fatal(format!(
             "'{keyword}' : ALPN protocol name too long : '{}'",
             lossy(&name)
@@ -214,7 +163,7 @@ pub(super) fn npn(t: &mut Target) -> Result<(), Problem> {
             "'{keyword}' : missing the comma-delimited NPN protocol suite"
         ));
     }
-    let list = protocols(t.value()).or_else(|name| {
+    let list = tls::protocols(t.value()).or_else(|name| {
         fatal(format!(
             "'{keyword}' : NPN protocol name too long : '{}'",
             lossy(&name)
@@ -253,21 +202,9 @@ pub(super) fn ktls(t: &mut Target) -> Result<(), Problem> {
 
 /// `force-tlsv1x` and `no-tlsv1x`
 pub(super) fn tls_method(t: &mut Target) -> Result<(), Problem> {
-    let word = t.keyword();
-    let version = word
-        .split_once('-')
-        .and_then(|(_, v)| {
-            TLS_VERSIONS
-                .iter()
-                .position(|known| v == known.to_ascii_lowercase().replace('.', ""))
-        })
-        .map(|at| at as u8 + 1);
-    match version {
-        Some(v) if word.starts_with("no-") => t.settings.ssl.versions.disabled |= 1 << (v - 1),
-        Some(v) if word.starts_with("force-") => {
-            (t.settings.ssl.versions.min, t.settings.ssl.versions.max) = (v, v);
-        }
-        _ => return fatal(format!("'{word}' : option not implemented")),
+    let word = t.word().to_vec();
+    if !tls::version_option(&word, &mut t.settings.ssl.versions) {
+        return fatal(format!("'{}' : option not implemented", lossy(&word)));
     }
     Ok(())
 }
@@ -278,10 +215,9 @@ pub(super) fn tls_version(t: &mut Target) -> Result<(), Problem> {
     if t.value().is_empty() {
         return fatal(format!("'{keyword}' : missing the ssl/tls version"));
     }
-    let Some(at) = TLS_VERSIONS.iter().position(|v| v.as_bytes() == t.value()) else {
+    let Some(version) = tls::version(t.value()) else {
         return fatal(format!("'{}' : unknown ssl/tls version", lossy(t.value())));
     };
-    let version = at as u8 + 1;
     if keyword == "ssl-min-ver" {
         t.settings.ssl.versions.min = version;
     } else {
@@ -380,99 +316,18 @@ pub(super) fn no_send_proxy_cn(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The window of `quic-cc-algo name(window,)`.
-fn window(t: &Target, text: &[u8]) -> Result<(u64, usize), Problem> {
-    let keyword = t.keyword();
-    let (value, mut end) = number(text);
-    if end == 0 {
-        return fatal(format!(
-            "'{keyword}' : could not parse congestion window value"
-        ));
-    }
-    let mut size = value as u64;
-    let shift = match text.get(end) {
-        Some(b'k') => 10,
-        Some(b'm') => 20,
-        Some(b'g') => 30,
-        _ => 0,
-    };
-    if shift > 0 {
-        size = size.wrapping_shl(shift);
-        end += 1;
-    }
-    if !(10240..=4 << 30).contains(&size) {
-        return fatal(format!("'{keyword}' : should be between 10k and 4g"));
-    }
-    Ok((size, end))
-}
-
 pub(super) fn quic_cc_algo(t: &mut Target) -> Result<(), Problem> {
-    let keyword = t.keyword();
-    if t.value().is_empty() {
-        return fatal(format!(
-            "'{keyword}' : missing control congestion algorithm"
-        ));
-    }
-    let value = t.value().to_vec();
-    let name_len = value.iter().position(|&c| c == b'(').unwrap_or(value.len());
-    let algorithm = match &value[..name_len] {
-        b"newreno" => "newreno",
-        b"cubic" => "cubic",
-        b"bbr" => "bbr",
-        b"nocc" => {
-            if !t.context.global.experimental_allowed {
-                t.alert(
-                    &[
-                        b"'",
-                        &value[..],
-                        b"' algo is experimental, must be allowed via a global \
-                      'expose-experimental-directives'",
-                    ]
-                    .concat(),
-                );
-                return Err(Problem::Unexplained(t.word().to_vec()));
-            }
-            t.context.global.experimental_used = true;
-            "nocc"
+    let allowed = t.context.global.experimental_allowed;
+    match tls::congestion(&t.keyword(), t.value(), allowed) {
+        Ok((congestion, experimental)) => {
+            t.context.global.experimental_used |= experimental;
+            t.settings.quic_cc = Some(congestion);
+            Ok(())
         }
-        _ => {
-            return fatal(format!(
-                "'{}' : unknown control congestion algorithm",
-                lossy(&value)
-            ));
-        }
-    };
-    let mut max_window = None;
-    let mut at = name_len;
-    if value.get(at) == Some(&b'(') {
-        at += 1;
-        if value.get(at) != Some(&b')') {
-            let mut closed = false;
-            if value.get(at) != Some(&b',') {
-                let (size, used) = window(t, value.get(at..).unwrap_or_default())?;
-                max_window = Some(size);
-                at += used;
-                match value.get(at) {
-                    Some(b')') => closed = true,
-                    Some(b',') => {}
-                    _ => {
-                        return fatal(format!(
-                            "'{keyword}' : cannot parse max-window argument for '{algorithm}' \
-                             algorithm"
-                        ));
-                    }
-                }
-            }
-            if !closed && value.get(at + 1) != Some(&b')') {
-                return fatal(format!(
-                    "'{keyword}' : too many argument for '{algorithm}' algorithm"
-                ));
-            }
+        Err(CcError::Message(message)) => Err(Problem::Fatal(message)),
+        Err(CcError::Experimental(alert)) => {
+            t.alert(&alert);
+            Err(Problem::Unexplained(t.word().to_vec()))
         }
     }
-    t.settings.quic_cc = Some(Congestion {
-        algorithm,
-        max_window,
-    });
-    Ok(())
 }

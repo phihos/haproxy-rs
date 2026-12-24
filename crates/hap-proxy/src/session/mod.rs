@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use hap_http::h1::{Options, ParseError, Parser};
+use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::Transport;
 use hap_sample::vars::Vars;
@@ -21,6 +21,8 @@ use crate::stream::{Outcome, Stream};
 /// What a connection keeps from one stream to the next.
 pub struct Session {
     pub frontend: usize,
+    /// `http-hardening` of the `bind` line.
+    pub hardening: Option<Hardening>,
     pub thread: ThreadInfo,
     pub source: Option<SocketAddr>,
     pub destination: Option<SocketAddr>,
@@ -125,17 +127,24 @@ async fn read_request(shared: &Shared, front: &mut Front, frontend: usize, first
     }
 }
 
-fn parser_options(shared: &Shared, source: Option<SocketAddr>) -> Options {
+/// The line's profile, or the one for where the client comes from.
+fn parser_options(
+    shared: &Shared,
+    hardening: Option<Hardening>,
+    source: Option<SocketAddr>,
+) -> Options {
     let mut options = shared.client_parser;
-    if source.is_some_and(|a| is_untrusted(a.ip())) {
-        options.hardening = hap_http::h1::Hardening::UNTRUSTED;
+    if let Some(hardening) = hardening {
+        options.hardening = hardening;
+    } else if source.is_some_and(|a| is_untrusted(a.ip())) {
+        options.hardening = Hardening::UNTRUSTED;
     }
     options
 }
 
 /// Serves a connection accepted for the frontend of `session`.
 pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport) {
-    let options = parser_options(&shared, session.source);
+    let options = parser_options(&shared, session.hardening, session.source);
     let (read, writer) = tokio::io::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
