@@ -1,0 +1,326 @@
+//! A parsed head becomes a start line and header blocks, with the rules that
+//! depend on method, status and version.
+//! C: h1_htx.c: h1_process_req_vsn, h1_process_res_vsn, h1m_htx_sl_flags,
+//! h1_postparse_req_hdrs, h1_postparse_res_hdrs
+
+use super::head::Head;
+use super::options::{Hardening, Violations};
+use super::scan::Context;
+use super::state::{MsgFlags, State};
+use crate::header::remove_value;
+use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
+use crate::method::Method;
+
+/// The head cannot be turned into a message; the status is for a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Refused(pub u16);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Converted {
+    Added,
+    /// The output has no room left; try again once it is consumed.
+    NoRoom,
+}
+
+fn is_http_version(v: &[u8]) -> bool {
+    matches!(v, [b'H', b'T', b'T', b'P', b'/', major, b'.', minor]
+        if major.is_ascii_digit() && minor.is_ascii_digit())
+}
+
+/// Checks the version of the start line. An HTTP/0.9 request accepted as 1.0 gets
+/// its version here. `None` if the version is refused.
+pub(super) fn version<'a>(ctx: &mut Context, head: &Head, buf: &'a [u8]) -> Option<&'a [u8]> {
+    let line = &head.line;
+    let request = !ctx.flags.has(MsgFlags::RESP);
+    let v = &buf[if request {
+        line.third.clone()
+    } else {
+        line.first.clone()
+    }];
+    if !ctx.options.accept.allows(Violations::VERSION_STRING) {
+        let valid =
+            is_http_version(v) && (!request || (v[5] == b'1' && matches!(v[7], b'0' | b'1')));
+        if !valid {
+            return None;
+        }
+    } else if request && v.is_empty() {
+        // HTTP/0.9 had only GET, with a URI
+        let method = Method::from_bytes(&buf[line.first.clone()]);
+        return (method == Method::Get && !line.second.is_empty()).then_some(b"HTTP/1.0");
+    } else if !is_http_version(v) {
+        ctx.flags.set(MsgFlags::NOT_HTTP);
+        return Some(v);
+    }
+    if v.len() == 8 && (v[5] > b'1' || (v[5] == b'1' && v[7] >= b'1')) {
+        ctx.flags.set(MsgFlags::VER_11);
+    }
+    Some(v)
+}
+
+fn line_flags(flags: MsgFlags, body_len: u64) -> LineFlags {
+    let mut out = LineFlags::default();
+    for (from, to) in [
+        (MsgFlags::RESP, LineFlags::IS_RESP),
+        (MsgFlags::VER_11, LineFlags::VER_11),
+        (MsgFlags::NOT_HTTP, LineFlags::NOT_HTTP),
+        (MsgFlags::XFER_ENC, LineFlags::XFER_ENC),
+        (MsgFlags::CONN_UPG, LineFlags::CONN_UPG),
+        (MsgFlags::UPG_HDR, LineFlags::UPG_HDR),
+    ] {
+        if flags.has(from) {
+            out.set(to);
+        }
+    }
+    if flags.has(MsgFlags::XFER_LEN) {
+        out.set(LineFlags::XFER_LEN);
+        if flags.has(MsgFlags::CHNK) {
+            out.set(LineFlags::CHNK);
+        } else if flags.has(MsgFlags::CLEN) {
+            out.set(LineFlags::CLEN);
+            if body_len == 0 {
+                out.set(LineFlags::BODYLESS);
+            }
+        } else {
+            out.set(LineFlags::BODYLESS);
+        }
+    }
+    out
+}
+
+/// What the message will take, counted before anything is removed from it.
+pub(super) fn headers_size(head: &Head) -> usize {
+    let fields: usize = head
+        .fields
+        .iter()
+        .map(|f| 8 + f.name.len() + f.value.len())
+        .sum();
+    fields + 8 + 1
+}
+
+fn start_line_size(parts: [&[u8]; 3]) -> usize {
+    8 + 20 + parts.iter().map(|p| p.len()).sum::<usize>()
+}
+
+/// Notes that no body follows.
+fn no_body(ctx: &mut Context, done: &mut bool) {
+    ctx.curr_len = 0;
+    ctx.body_len = 0;
+    *done = true;
+}
+
+/// Whether the message ends with its headers, going by its framing.
+fn is_empty_body(ctx: &Context) -> bool {
+    let mask = MsgFlags::XFER_LEN | MsgFlags::CLEN | MsgFlags::CHNK;
+    (ctx.flags.has(MsgFlags::CLEN) && ctx.body_len == 0) || ctx.flags.0 & mask == MsgFlags::XFER_LEN
+}
+
+fn add_headers(out: &mut Message, fields: &[super::head::RawField]) -> Result<(), Refused> {
+    for f in fields {
+        let field = Field {
+            name: f.name.to_ascii_lowercase(),
+            value: f.value.clone(),
+        };
+        out.push(Block::Header(field)).map_err(|_| Refused(400))?;
+    }
+    out.push(Block::EndOfHeaders).map_err(|_| Refused(400))
+}
+
+fn is_name(field: &super::head::RawField, name: &str) -> bool {
+    field.name.eq_ignore_ascii_case(name.as_bytes())
+}
+
+pub(super) fn request(
+    ctx: &mut Context,
+    head: &mut Head,
+    done: &mut bool,
+    buf: &[u8],
+    version: &[u8],
+    out: &mut Message,
+    room: usize,
+) -> Result<Converted, Refused> {
+    let name = &buf[head.line.first.clone()];
+    let uri = &buf[head.line.second.clone()];
+    let method = Method::from_bytes(name);
+    if start_line_size([name, uri, version]) + headers_size(head) > room {
+        if out.is_empty() {
+            return Err(Refused(431));
+        }
+        return Ok(Converted::NoRoom);
+    }
+
+    // requests always have a known length
+    ctx.flags.set(MsgFlags::XFER_LEN);
+    let mut extra = 0;
+    if method == Method::Connect {
+        ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
+        no_body(ctx, done);
+    } else {
+        if method == Method::Head {
+            extra = LineFlags::BODYLESS_RESP;
+        }
+        *done |= is_empty_body(ctx);
+    }
+
+    let advanced = matches!(method, Method::Connect | Method::Trace)
+        || (method == Method::Other && name != b"PATCH" && name != b"QUERY");
+    if advanced && ctx.harden(Hardening::REJ_ADV_METH) {
+        return Err(Refused(405));
+    }
+    let no_payload_expected = matches!(
+        method,
+        Method::Get
+            | Method::Head
+            | Method::Delete
+            | Method::Options
+            | Method::Connect
+            | Method::Trace
+    );
+    if (ctx.flags.has(MsgFlags::CHNK)
+        || (no_payload_expected && ctx.flags.has(MsgFlags::CLEN) && ctx.body_len != 0))
+        && ctx.harden(Hardening::REJ_UNEXP_REQ_PLD)
+    {
+        return Err(Refused(400));
+    }
+
+    // Upgrade needs "Connection: upgrade" and the reverse
+    let upgrade = ctx.flags.0 & (MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
+    if upgrade == MsgFlags::UPG_HDR {
+        head.fields.retain(|f| !is_name(f, "upgrade"));
+        ctx.flags.clear(MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
+    } else if upgrade == MsgFlags::CONN_UPG {
+        head.fields.retain_mut(|f| {
+            if !is_name(f, "connection") {
+                return true;
+            }
+            let len = remove_value(&mut f.value, b"upgrade");
+            f.value.truncate(len);
+            len > 0
+        });
+        ctx.flags.clear(MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
+    }
+
+    let mut flags = line_flags(ctx.flags, ctx.body_len);
+    flags.set(extra);
+    let absolute = !uri.is_empty() && !matches!(uri[0], b'/' | b'*');
+    if method == Method::Connect {
+        flags.set(LineFlags::HAS_AUTHORITY);
+    } else if absolute {
+        flags.set(LineFlags::HAS_AUTHORITY | LineFlags::HAS_SCHM);
+        if uri.len() > 4 && uri[0] | 0x20 == b'h' {
+            flags.set(if uri[4] == b':' {
+                LineFlags::SCHM_HTTP
+            } else {
+                LineFlags::SCHM_HTTPS
+            });
+        }
+    }
+    out.push(Block::Request(RequestLine {
+        flags,
+        method,
+        name: name.to_vec(),
+        uri: uri.to_vec(),
+        version: version.to_vec(),
+    }))
+    .map_err(|_| Refused(400))?;
+    add_headers(out, &head.fields)?;
+    if method != Method::Connect && absolute {
+        // as C, a message without room keeps its form
+        let _ = out.normalize_scheme_based();
+    }
+    if *done {
+        out.set_eom();
+    }
+    Ok(Converted::Added)
+}
+
+pub(super) fn response(
+    ctx: &mut Context,
+    head: &mut Head,
+    done: &mut bool,
+    buf: &[u8],
+    version: &[u8],
+    out: &mut Message,
+    room: usize,
+) -> Result<Converted, Refused> {
+    let code_text = &buf[head.line.second.clone()];
+    let reason = &buf[head.line.third.clone()];
+    let status = head.line.status;
+    if !(100..=599).contains(&status) && ctx.harden(Hardening::REJ_OOR_STATUS) {
+        return Err(Refused(400));
+    }
+    if start_line_size([version, code_text, reason]) + headers_size(head) > room {
+        if out.is_empty() {
+            return Err(Refused(400));
+        }
+        return Ok(Converted::NoRoom);
+    }
+
+    if status != 101 {
+        ctx.flags
+            .clear(MsgFlags::CONN_UPG | MsgFlags::UPG_WEBSOCKET);
+    }
+    let drop_framing = |ctx: &Context, head: &mut Head| {
+        if ctx.flags.has(MsgFlags::XFER_ENC) {
+            head.fields.retain(|f| !is_name(f, "transfer-encoding"));
+        }
+        if ctx.flags.has(MsgFlags::CLEN) {
+            head.fields.retain(|f| !is_name(f, "content-length"));
+        }
+    };
+
+    let mut extra = 0;
+    let informational = (100..200).contains(&status);
+    if (ctx.flags.has(MsgFlags::METH_CONNECT) && (200..300).contains(&status)) || status == 101 {
+        drop_framing(ctx, head);
+        ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
+        ctx.flags.set(MsgFlags::XFER_LEN);
+        no_body(ctx, done);
+    } else if ctx.flags.has(MsgFlags::METH_HEAD) || informational || matches!(status, 204 | 304) {
+        if informational || status == 204 {
+            if (ctx.flags.has(MsgFlags::XFER_ENC)
+                || (ctx.flags.has(MsgFlags::CLEN) && ctx.body_len != 0))
+                && ctx.harden(Hardening::REJ_FORB_PAYLOAD)
+            {
+                return Err(Refused(400));
+            }
+            drop_framing(ctx, head);
+            ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
+        }
+        ctx.flags.set(MsgFlags::XFER_LEN);
+        if status >= 200 {
+            extra = LineFlags::BODYLESS_RESP;
+        }
+        no_body(ctx, done);
+    } else {
+        if ctx.flags.has(MsgFlags::CLEN | MsgFlags::CHNK) {
+            ctx.flags.set(MsgFlags::XFER_LEN);
+        }
+        *done |= is_empty_body(ctx);
+    }
+
+    let mut flags = line_flags(ctx.flags, ctx.body_len);
+    flags.set(extra);
+    out.push(Block::Response(StatusLine {
+        flags,
+        status,
+        version: version.to_vec(),
+        code: code_text.to_vec(),
+        reason: reason.to_vec(),
+    }))
+    .map_err(|_| Refused(400))?;
+    add_headers(out, &head.fields)?;
+    // interim responses do not end the message
+    if *done && (status >= 200 || status == 101) {
+        out.set_eom();
+    }
+    Ok(Converted::Added)
+}
+
+/// The state after the headers, before the conversion rules apply.
+pub(super) fn body_state(flags: MsgFlags) -> State {
+    if flags.has(MsgFlags::CHNK) {
+        State::ChunkSize
+    } else {
+        State::Data
+    }
+}

@@ -116,9 +116,7 @@ impl Block {
     fn payload_len(&self) -> usize {
         match self {
             Block::Request(l) => START_LINE_SIZE + l.name.len() + l.uri.len() + l.version.len(),
-            Block::Response(l) => {
-                START_LINE_SIZE + l.version.len() + l.code.len() + l.reason.len()
-            }
+            Block::Response(l) => START_LINE_SIZE + l.version.len() + l.code.len() + l.reason.len(),
             Block::Header(f) | Block::Trailer(f) => f.name.len() + f.value.len(),
             Block::EndOfHeaders | Block::EndOfTrailers => 1,
             Block::Data(d) | Block::Tunnel(d) => d.len(),
@@ -379,10 +377,7 @@ impl Message {
             .map_or(0, |i| i + 1);
         self.used += block.size();
         self.blocks.insert(at, block);
-        if update_authority
-            && name.eq_ignore_ascii_case(b"host")
-            && self.has_authority()
-        {
+        if update_authority && name.eq_ignore_ascii_case(b"host") && self.has_authority() {
             self.update_authority(value)?;
         }
         Ok(())
@@ -447,9 +442,7 @@ impl Message {
             pos.rescan = true;
             return true;
         }
-        if start > 0 {
-            start -= 1;
-        }
+        start = start.saturating_sub(1);
         len += 1;
         f.value.drain(start..start + len);
         self.used -= len;
@@ -566,7 +559,8 @@ mod tests {
         }))
         .expect("fits");
         for (n, v) in headers {
-            msg.add_header(n.as_bytes(), v.as_bytes(), false).expect("fits");
+            msg.add_header(n.as_bytes(), v.as_bytes(), false)
+                .expect("fits");
         }
         msg.push(Block::EndOfHeaders).expect("fits");
         msg
@@ -620,7 +614,8 @@ mod tests {
         let mut p = msg.find_header(b"a", None, false).expect("found");
         assert!(msg.remove_header_value(&mut p));
         let mut p = msg.find_header(b"a", Some(&p), false).expect("rescans");
-        msg.replace_header_value(&mut p, b"long", false).expect("fits");
+        msg.replace_header_value(&mut p, b"long", false)
+            .expect("fits");
         assert_eq!(values(&msg, "a", false), ["long", "z"]);
         assert_eq!(msg.used(), accounted(&msg));
     }
@@ -629,7 +624,8 @@ mod tests {
     fn host_changes_rewrite_the_authority() {
         let mut msg = request(b"http://u@a:81/p", &[("host", "a:81")]);
         let mut p = msg.find_header(b"host", None, true).expect("found");
-        msg.replace_header_value(&mut p, b"bbbb", true).expect("fits");
+        msg.replace_header_value(&mut p, b"bbbb", true)
+            .expect("fits");
         assert_eq!(msg.request_line().expect("line").uri, b"http://u@bbbb/p");
         msg.add_header(b"Host", b"c", true).expect("fits");
         assert_eq!(msg.request_line().expect("line").uri, b"http://u@c/p");

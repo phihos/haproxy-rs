@@ -2,7 +2,10 @@
 //! C: http.c: http_err_msgs, http_get_reason, http_get_status_idx
 
 /// Status codes that have a default error message.
-pub const ERROR_CODES: [u16; 22] = [200, 400, 401, 403, 404, 405, 407, 408, 410, 411, 413, 414, 421, 422, 425, 429, 431, 500, 501, 502, 503, 504];
+pub const ERROR_CODES: [u16; 22] = [
+    200, 400, 401, 403, 404, 405, 407, 408, 410, 411, 413, 414, 421, 422, 425, 429, 431, 500, 501,
+    502, 503, 504,
+];
 
 /// The default response sent for `status`; unknown codes get the 500 one.
 pub fn error_message(status: u16) -> &'static [u8] {
@@ -215,12 +218,14 @@ pub fn reason(status: u16) -> &'static str {
         510 => "Not extended",
         511 => "Network authentication required",
         520 => "Web server is returning an unknown error",
-        100..=199 => "Informational",
-        200..=299 => "Success",
-        300..=399 => "Redirection",
-        400..=499 => "Client Error",
-        500..=599 => "Server Error",
-        _ => "Other",
+        _ => match status {
+            100..=199 => "Informational",
+            200..=299 => "Success",
+            300..=399 => "Redirection",
+            400..=499 => "Client Error",
+            500..=599 => "Server Error",
+            _ => "Other",
+        },
     }
 }
 

@@ -105,9 +105,12 @@ pub fn remove_value(list: &mut [u8], value: &[u8]) -> usize {
     filter_list(list, |word| word.eq_ignore_ascii_case(value))
 }
 
-/// Why a `Content-Length` value is refused.
+/// A refused `Content-Length` value. `at` is where the digits of the last number
+/// accepted before the fault start, or 0.
 #[derive(Debug, PartialEq, Eq)]
-pub struct BadLength;
+pub struct BadLength {
+    pub at: usize,
+}
 
 /// How strictly `Content-Length` is read.
 #[derive(Debug, Clone, Copy, Default)]
@@ -126,9 +129,10 @@ pub fn parse_content_length(
 ) -> Result<(u64, Range<usize>), BadLength> {
     let mut previous = previous;
     let mut at = 0;
+    let mut accepted = 0;
     loop {
         // empty header or empty value
-        let c = *value.get(at).ok_or(BadLength)?;
+        let c = *value.get(at).ok_or(BadLength { at: accepted })?;
         if is_lws(c) {
             at += 1;
             continue;
@@ -139,36 +143,37 @@ pub fn parse_content_length(
         while let Some(&c) = value.get(n) {
             if !c.is_ascii_digit() {
                 if n == start {
-                    return Err(BadLength);
+                    return Err(BadLength { at: accepted });
                 }
                 break;
             }
             if length == 0 && n > start {
                 if rules.reject_leading_zero {
-                    return Err(BadLength);
+                    return Err(BadLength { at: accepted });
                 }
                 start = n;
             }
             length = length
                 .checked_mul(10)
                 .and_then(|l| l.checked_add(u64::from(c - b'0')))
-                .ok_or(BadLength)?;
+                .ok_or(BadLength { at: accepted })?;
             n += 1;
         }
         let digits = start..n;
         while let Some(&c) = value.get(n) {
             if !is_lws(c) {
                 if c != b',' {
-                    return Err(BadLength);
+                    return Err(BadLength { at: accepted });
                 }
                 break;
             }
             n += 1;
         }
         if previous.is_some_and(|p| p != length || rules.reject_duplicate) {
-            return Err(BadLength);
+            return Err(BadLength { at: accepted });
         }
         previous = Some(length);
+        accepted = digits.start;
         if n == value.len() {
             return Ok((length, digits));
         }
@@ -358,7 +363,10 @@ mod tests {
             (b"05", None, strict),
             (b"18446744073709551616", None, lax),
         ] {
-            assert!(parse_content_length(value, previous, rules).is_err(), "{value:?}");
+            assert!(
+                parse_content_length(value, previous, rules).is_err(),
+                "{value:?}"
+            );
         }
         assert!(parse_content_length(b"18446744073709551615", None, lax).is_ok());
     }

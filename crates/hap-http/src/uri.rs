@@ -123,7 +123,10 @@ pub fn authority_has_forbidden_char(authority: &[u8]) -> bool {
     let mut brackets = false;
     for (i, &c) in authority.iter().enumerate() {
         let suspicious = !(0x21..=0x7e).contains(&c)
-            || matches!(c, b',' | b'#' | b'/' | b'%' | b'?' | b'@' | b'[' | b'\\' | b']');
+            || matches!(
+                c,
+                b',' | b'#' | b'/' | b'%' | b'?' | b'@' | b'[' | b'\\' | b']'
+            );
         if !suspicious {
             continue;
         }
