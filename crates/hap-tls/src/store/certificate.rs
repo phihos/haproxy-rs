@@ -6,6 +6,7 @@
 use std::io::Read;
 
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
+use super::options::CertificateOptions;
 use super::{Environment, Report, Store, text};
 use crate::pem::{PemError, Reader};
 use crate::x509::Certificate;
@@ -59,9 +60,6 @@ pub(super) struct IssuerChain {
     path: Vec<u8>,
     chain: Vec<Certificate>,
 }
-
-/// Why a file gives no certificate.
-pub struct Failed(pub Vec<u8>);
 
 /// What a PEM file holds. All of it is optional: the key may be elsewhere,
 /// and OpenSSL can fail to read a certificate without saying so.
@@ -419,6 +417,74 @@ impl Store {
             data.ocsp_issuer = Some(issuer);
         }
         Ok(data)
+    }
+
+    /// `ckch_store_load_files()`: the parts a line names, each read from the
+    /// file given. Unlike the files that are found by themselves, the key is
+    /// not held against the certificate here.
+    pub(super) fn load_named(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        options: &CertificateOptions,
+        reports: &mut Vec<Report>,
+    ) -> Result<CertificateData, Vec<u8>> {
+        let file = options.certificate.as_deref().unwrap_or(path);
+        let unreadable = |mut said: Vec<u8>, file: &[u8]| {
+            said.extend(text(&[b" '", file, b"' cannot be read or parsed."]));
+            said
+        };
+        let mut said = Vec::new();
+        let mut pem = self
+            .load_pem(env, file, &mut said, reports)
+            .map_err(|why| unreadable(why, file))?;
+        let [key, ocsp, issuer, sctl] = &options.files;
+        if let Some(file) = key {
+            let found = self.load_key(env, file, reports);
+            pem.key = Some(found.map_err(|why| unreadable([&said[..], &why].concat(), file))?);
+        }
+        let mut ocsp_response = None;
+        if let Some(file) = ocsp {
+            let found = self.read_limited(env, file);
+            ocsp_response =
+                Some(found.map_err(|why| unreadable([&said[..], why.as_bytes()].concat(), file))?);
+        }
+        let mut ocsp_issuer = None;
+        if let Some(file) = issuer {
+            let content = self.read(env, file).unwrap_or_default();
+            let found = first_certificate(&content).map_err(|_| {
+                let why = text(&[&said, b"'", file, b"' cannot be read or parsed'.\n"]);
+                unreadable(why, file)
+            })?;
+            ocsp_issuer = Some(found);
+        }
+        let mut list = None;
+        if let Some(file) = sctl {
+            let found = self.read_limited(env, file).ok().filter(|s| valid_sctl(s));
+            list = Some(found.ok_or_else(|| unreadable(said.clone(), file))?);
+        }
+        // What OpenSSL says when the context is given no certificate or key.
+        let missing = |what: &str| {
+            text(&[
+                &said,
+                b"unable to load SSL ",
+                what.as_bytes(),
+                b" into SSL Context '",
+                path,
+                b"': passed a null parameter.\n",
+            ])
+        };
+        let key = pem.key.ok_or_else(|| missing("private key"))?;
+        let certificate = pem.certificate.ok_or_else(|| missing("certificate"))?;
+        Ok(CertificateData {
+            certificate,
+            key,
+            chain: pem.chain,
+            dh_parameters: pem.dh_parameters,
+            sctl: list,
+            ocsp_response,
+            ocsp_issuer,
+        })
     }
 
     /// Reads at most a buffer's worth, as C does for the DER files.

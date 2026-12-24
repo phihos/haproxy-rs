@@ -45,10 +45,11 @@ impl Environment for Files {
     }
 
     fn is_dir(&self, path: &[u8]) -> io::Result<bool> {
-        if self.files.contains_key(path) {
-            Ok(false)
-        } else if self.files.contains_key(&self.directory(path)) {
+        let end = path.iter().rposition(|&c| c != b'/').map_or(0, |at| at + 1);
+        if self.files.contains_key(&self.directory(&path[..end])) {
             Ok(true)
+        } else if self.files.contains_key(path) {
+            Ok(false)
         } else {
             Err(ErrorKind::NotFound.into())
         }
@@ -409,5 +410,251 @@ fn damaged_files() {
         pem.extend_from_slice(b"-----END PRIVATE KEY-----\n");
         let files = Files::new(&[("a", LEAF), ("a.key", &pem)]);
         let _ = server(&mut Store::default(), &files, "a");
+    }
+}
+
+/// Takes `alpn <list>` and `no-ca-names`, and refuses `verify maybe`.
+struct Bind;
+
+impl BindOptions for Bind {
+    type Settings = Vec<Vec<u8>>;
+
+    fn keyword(
+        &mut self,
+        args: &[&[u8]],
+        at: usize,
+        settings: &mut Self::Settings,
+    ) -> Option<Keyword> {
+        let skip = match args[at] {
+            b"alpn" => 1,
+            b"no-ca-names" => 0,
+            b"verify" => {
+                return Some(Keyword {
+                    skip: 1,
+                    message: Some(b"bad verify".to_vec()),
+                    fatal: true,
+                });
+            }
+            _ => return None,
+        };
+        settings.extend(args[at..=at + skip].iter().map(|a| a.to_vec()));
+        Some(Keyword {
+            skip,
+            message: None,
+            fatal: false,
+        })
+    }
+}
+
+fn list_files(list: &[u8]) -> Files {
+    let pem = join(&[LEAF, LEAF_KEY]);
+    let rsa = join(&[RSA, RSA_KEY]);
+    Files::new(&[
+        ("list", list),
+        ("a", &pem),
+        ("base/a", &pem),
+        ("b", RSA),
+        ("b.key", RSA_KEY),
+        ("bundle.rsa", &rsa),
+        ("bundle.ecdsa", &pem),
+        ("dir/", b""),
+        ("dir/two", &rsa),
+        ("dir/one", &pem),
+        ("dir/one.key", b"junk"),
+        ("dir/.hidden.pem", b"junk"),
+    ])
+}
+
+type List = Vec<Entry<Vec<Vec<u8>>>>;
+
+fn crt_list(list: &[u8]) -> Result<List, String> {
+    Store::default()
+        .crt_list(&list_files(list), b"list", None, &mut Bind, &mut Vec::new())
+        .map_err(|e| String::from_utf8_lossy(&e).into_owned())
+}
+
+#[test]
+fn crt_list_lines() {
+    let list = b"# a comment\n\na\nb [alpn h2 no-ca-names] *.example.com !no.example.com\n\
+                 bundle[alpn h2]x.test\n";
+    let entries = crt_list(list).expect("a list");
+    let shown: Vec<(u32, &[u8], usize)> = entries
+        .iter()
+        .map(|e| (e.line, &e.path[..], e.filters.len()))
+        .collect();
+    let expected: [(u32, &[u8], usize); 4] = [
+        (3, b"a", 0),
+        (4, b"b", 2),
+        (5, b"bundle.ecdsa", 1),
+        (8, b"bundle.rsa", 1),
+    ];
+    assert_eq!(shown, expected);
+    let settings = entries[1].settings.as_deref().expect("options");
+    assert_eq!(settings.len(), 3);
+    assert_eq!(entries[1].filters[1], b"!no.example.com");
+    assert!(entries[0].settings.is_none());
+}
+
+#[test]
+fn crt_list_errors() {
+    for (list, said) in [
+        (
+            &b"a [alpn h2] x\na ] x\n"[..],
+            "parsing [list:2]: missing '['",
+        ),
+        (b"[a]\n", "parsing [list:1]: file must start with a cert"),
+        (b"a [[\n", "parsing [list:1]: too many '['"),
+        (
+            b"a [bogus]\n",
+            "parsing [list:1]: unknown ssl keyword bogus",
+        ),
+        (b"a [verify maybe]\n", "bad verify"),
+        (
+            b"a [alpn]\n",
+            "parsing [list:1]: ssl args out of '[]' for alpn",
+        ),
+        (
+            b"none\n",
+            "unable to stat SSL certificate from file 'none' : No such file or directory.\n",
+        ),
+        (
+            b"a\nx\0y\nz\n",
+            "unable to stat SSL certificate from file 'x' : No such file or directory.\n",
+        ),
+        (
+            b"a",
+            "parsing [list:1]: Missing LF on last line, file might have been truncated at position 2.\n",
+        ),
+        (
+            b"a\0\na\n",
+            "parsing [list:1]: Stray NUL character at position 2.\n",
+        ),
+        (
+            b"a\na [key b.key]\n",
+            "'a' in crt-list 'list' line 2, is already defined with incompatible parameters:\n \
+             Can't use the certificate previously defined without any keyword with these keywords:\n\
+             - different parameter 'key' : previously '(null)' vs 'b.key'\n",
+        ),
+        (
+            b"bundle [jwt on]\n",
+            "Can't load 'bundle'. Using crt-store keyword is not compatible with multi certificates bundle.\n",
+        ),
+        (
+            b"b [key none]\n",
+            "unable to load private key from file 'none' (error:1E08010C:DECODER routines::unsupported).\n 'none' cannot be read or parsed.",
+        ),
+    ] {
+        let found = crt_list(list).err();
+        assert_eq!(found.as_deref(), Some(said), "{}", list.escape_ascii());
+    }
+}
+
+#[test]
+fn crt_base_and_named_files() {
+    let files = list_files(b"a [key b.key]\n");
+    let mut store = Store::default();
+    let mut reports = Vec::new();
+    // The key of another certificate is accepted here, as OpenSSL takes it.
+    let found = store.crt_list(&files, b"list", None, &mut Bind, &mut reports);
+    assert_eq!(found.map(|f| f.len()).ok(), Some(1));
+    let base = store.crt_list(
+        &list_files(b"a\n"),
+        b"list",
+        Some(b"base"),
+        &mut Bind,
+        &mut reports,
+    );
+    assert_eq!(
+        base.map(|f| f[0].path.clone()).ok(),
+        Some(b"base/a".to_vec())
+    );
+    let again = store.bind_certificates::<()>(&files, b"a", &mut reports);
+    let said = String::from_utf8_lossy(&again.expect_err("a clash")).into_owned();
+    assert!(
+        said.starts_with("Can't load 'a', is already defined with incompatible parameters:\n ")
+    );
+}
+
+#[test]
+fn directories_and_bundles() {
+    let files = list_files(b"");
+    let load = |path: &str| {
+        let mut store = Store::default();
+        let found = store.bind_certificates::<()>(&files, path.as_bytes(), &mut Vec::new());
+        found.map(|f| f.iter().map(|e| e.path.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        load("dir//").ok(),
+        Some(vec![b"dir/one".to_vec(), b"dir/two".to_vec()])
+    );
+    assert_eq!(
+        load("bundle").ok(),
+        Some(vec![b"bundle.ecdsa".to_vec(), b"bundle.rsa".to_vec()])
+    );
+    assert_eq!(
+        load("nothing").err().as_deref(),
+        Some(
+            &b"unable to stat SSL certificate from file 'nothing' : No such file or directory.\n"[..]
+        )
+    );
+}
+
+#[test]
+fn names_of_a_certificate() {
+    let data = load(&[("a", &join(&[LEAF, LEAF_KEY]))], "a").expect("loaded");
+    let names = certificate_names(&data.certificate);
+    let expected: [&[u8]; 3] = [b"www.example.com", b"*.Example.ORG", b"www.example.com"];
+    assert_eq!(names, expected);
+
+    let mut sni = SniNames::default();
+    assert!(sni.add(&1, &data.certificate, &[], true, b"a").is_empty());
+    // The repeated common name is entered once.
+    assert_eq!(sni.exact(b"www.example.com").len(), 1);
+    assert_eq!(sni.wildcard(b".example.org")[0].target, 1);
+    assert_eq!(sni.wildcard(b"")[0].target, 1);
+
+    let filters = [
+        b"!a.test".to_vec(),
+        b"!*.b.test".to_vec(),
+        b"B.test".to_vec(),
+    ];
+    let warnings = sni.add(&2, &data.certificate, &filters, false, b"a");
+    let said: Vec<_> = warnings
+        .iter()
+        .map(|w| String::from_utf8_lossy(w))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "crt-list: Unsupported exclusion (!) on a wildcard filter \"!*.b.test\"",
+            "crt-list: negative filters on crt-list line \"a\" without a positive wildcard \
+             filter won't do anything!",
+        ]
+    );
+    assert!(sni.exact(b"a.test")[0].negated);
+    assert_eq!(sni.exact(b"b.test")[0].order, 0);
+}
+
+#[test]
+fn damaged_lists() {
+    let seed = b"a [alpn h2 jwt on key b.key] *.a.test !b.test\nbundle\n";
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    for _ in 0..400 {
+        let mut list = seed.to_vec();
+        for _ in 0..1 + random(5) {
+            let at = random(list.len());
+            match random(3) {
+                0 => list[at] = b" []!*#\n\0\r\x80ab"[random(12)],
+                1 => list.insert(at, b" []\n"[random(4)]),
+                _ => list.truncate(at + 1),
+            }
+        }
+        let _ = crt_list(&list);
     }
 }

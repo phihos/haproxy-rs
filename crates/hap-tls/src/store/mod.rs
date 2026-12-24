@@ -7,8 +7,11 @@
 
 mod cafile;
 mod certificate;
+mod crtlist;
 mod decrypt;
 pub mod key;
+mod names;
+mod options;
 mod security;
 #[cfg(test)]
 mod tests;
@@ -18,7 +21,10 @@ use std::io::{self, Read};
 use std::sync::Arc;
 
 pub use cafile::{CaFile, CaKind};
-pub use certificate::{CertificateData, ExtraFiles, Failed};
+pub use certificate::{CertificateData, ExtraFiles};
+pub use crtlist::{BindOptions, Entry, Failed, Keyword};
+pub use names::{SniEntry, SniNames, certificate_names};
+pub use options::CertificateOptions;
 
 /// What the store needs from its caller.
 pub trait Environment {
@@ -96,6 +102,8 @@ impl Report {
 pub struct Store {
     pub options: Options,
     certificates: BTreeMap<Vec<u8>, Arc<CertificateData>>,
+    /// How those described by keywords were described.
+    stored: BTreeMap<Vec<u8>, options::Stored>,
     ca_files: BTreeMap<Vec<u8>, Arc<CaFile>>,
     issuers: Vec<certificate::IssuerChain>,
     /// The outputs of the pass phrase command, tried on further keys.
