@@ -1,5 +1,5 @@
 title = "Lua: loading scripts and registering actions, fetches, converters, services and tasks"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["lua-stdlib", "http-rules", "logging-core"]
 touches = ["crates/hap-lua/src/api/", "crates/hap-config/src/global/lua.rs", "crates/hap-proxy/src/lua/"]
