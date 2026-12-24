@@ -90,6 +90,14 @@ It ends with the messages the reference gave and how often: a check that is miss
 With `lines`, a fetch or converter we lack makes a case differ and, through inheritance, several more. Take such
 names out of the generator instead of reading those cases.
 
+## The strictness cases of an item
+
+```sh
+cargo build && python3 -B .claude/skills/compare-with-reference/scripts/item_groups.py <item> [more prefixes]
+```
+
+`strict.py` takes one prefix only; further ones are dropped without a word.
+
 ## Why strictness cases differ
 
 ```sh
@@ -143,6 +151,11 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
   load files then, `tune.bufsize 1` fails on the default error files, `cpu-map` warns about unmapped threads.
 - `-c` of the reference dies with a signal (status -11) on a disabled backend that has `use-server` rules: a
   generator of whole configurations finds it; there is nothing to match.
+- One fatal error anywhere (an unknown `errorfiles` section of a `defaults`) makes every later proxy give up at its
+  first server, and the message context of that server prefixes a later, unrelated warning.
+- Arguments of `balance hash` that are resolved late are reported at whatever `conf.args` holds by then: the last line
+  of the section, a `use_backend` rule's line, or `(null):0` once a log format has been compiled.
+- `guid` given twice renames without looking for another owner.
 - After a fatal error, "already specified" may come from a value C left uninitialised (`parse_size_err()`).
 
 For parsers, also generate a few thousand random cases from the syntax's special characters and compare those: a script of
