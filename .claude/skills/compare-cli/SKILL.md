@@ -34,10 +34,21 @@ with `raw(port, bytes, pause, "shut"|"reset")`. It is where to add a counter a s
 failure. Rows of `show stat` which differ are printed column by column (`-v` for all). Put a pause before a `"reset"`,
 and send nothing after `silent-drop`: both ends race otherwise, in the reference too.
 
+## Maps and ACLs
+
+The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written from `MAPS_FILES`): `-k maps`.
+`byref(listing, n, command)` names the n-th entry of a listing by its `#0x...`, `get(path)` shows what the rules
+look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
+an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
+
 ## Under traffic
 
 `python3 -B .claude/skills/compare-cli/scripts/load.py target/debug/haproxy` changes states under 24 clients,
-then leaves clients that do not read. Its header says what to expect.
+then leaves clients that do not read. Its header says what to expect. `maps_load.py <haproxy>` replaces a map of
+100000 lines under lookups (the reference runs under it too, for the factor).
+
+Two haproxy processes on the same TCP port both start (`SO_REUSEPORT`) and share its connections: give the
+reference and ours a port each when both run at once, or their side effects end up in one another.
 
 ## What the reference does that is easy to get wrong
 

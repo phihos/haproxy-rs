@@ -2,7 +2,7 @@
 //! over them and what `show map` says about it.
 //! C: pattern.c: pat_ref_*
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -74,7 +74,7 @@ impl Retired {
         true
     }
 
-    fn keep(&mut self, items: impl Iterator<Item = ()> + Send + 'static) {
+    pub(super) fn keep(&mut self, items: impl Iterator<Item = ()> + Send + 'static) {
         self.0.push(Box::new(items));
     }
 }
@@ -136,19 +136,11 @@ impl Contents {
 
     /// How many classes of index the first `count` indexes have.
     fn classes(&self, count: usize) -> u64 {
-        let classes: HashSet<_> = self.indexes[..count]
-            .iter()
-            .map(|i| {
-                let (method, flags, values) = i.kind.class();
-                (
-                    method,
-                    flags.ignore_case,
-                    flags.no_dns,
-                    values.map(|v| v as u8),
-                )
-            })
-            .collect();
-        classes.len() as u64
+        let first = |at: usize| {
+            let class = self.indexes[at].kind.class();
+            !self.indexes[..at].iter().any(|i| i.kind.class() == class)
+        };
+        (0..count).filter(|&at| first(at)).count() as u64
     }
 
     fn generation_of(&self, id: u64) -> Option<u32> {
@@ -267,8 +259,7 @@ impl Contents {
             self.freed += count;
             let place = self.place(n);
             for index in &self.indexes {
-                let tables: Tables = index.take(place);
-                retired.keep(tables.entries.into_values().map(drop));
+                index.take(place).retire(&mut retired);
             }
             retired.keep(generation.lines.into_values().map(drop));
             retired.keep(generation.by_key.into_values().map(drop));

@@ -9,7 +9,7 @@ use hap_core::ip;
 use hap_http::method::Method;
 
 use super::parse::{Listed, Parsed, Shape};
-use super::{Entry, IndexKind, Match};
+use super::{Entry, IndexKind, Match, Retired};
 use crate::sample::Data;
 
 #[derive(Debug, Default)]
@@ -90,6 +90,15 @@ impl Tables {
                 self.listed.remove(&id);
             }
         }
+    }
+
+    /// Hands over everything it holds, to be freed a part at a time.
+    pub(super) fn retire(self, retired: &mut Retired) {
+        retired.keep(self.entries.into_values().map(drop));
+        retired.keep(self.keys.into_iter().map(drop));
+        retired.keep(self.v4.into_iter().map(drop));
+        retired.keep(self.v6.into_iter().map(drop));
+        retired.keep(self.listed.into_iter().map(drop));
     }
 
     /// Gives an entry another value.
