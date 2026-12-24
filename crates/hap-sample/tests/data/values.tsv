@@ -655,16 +655,13 @@
 %[int(0),hex]0000000000000000
 %[int(0),add(txn.zz)]
 %[int(0),utime("%e|%k|%l|%p|%y|%C|%G|%V|%u|%U|%W|%D|%R|%h|%s",10)] 1| 0|12|AM|70|19|1970|01|4|00|00|01/01/70|00:00|Jan|10
-%[int(0),http_date(0,ms)]Sun, 00 Jan 1900 00:00:00.000 GMT
 %[int(0),crc32]1696784233
 %[int(1),base64]AAAAAAAAAAE=
 %[int(1),htonl,hex]00000001
 %[int(1),ms_utime(%T.%3N)]00:00:00.001
-%[int(1),http_date(60,us)]Sun, 00 Jan 1900 00:00:00.000061 GMT
 %[int(1),length]1
 %[int(-1),bool]1
 %[int(-1),ipmask(16)]255.255.0.0
-%[int(-1),us_utime(%F_%T.%6N_%N)]1900-01-00_00:00:00.184467_184467440
 %[int(-1),mul(3)]-3
 %[int(-1),json]-1
 %[int(42),neg]-42
@@ -700,20 +697,20 @@
 %[str(foo12),map_regm(mapr.txt)]12-foo
 %[int(15),map_int(mapi.txt,x)]x
 %[str(bar),map_str_int(mapv.txt,7)]7
-%[int(0),utime("%s|%F|%Y|%c")]-2209075200|1900-01-00|1900|Sun Jan  0 00:00:00 1900
-%[url]/dir/p%20;v?a=12&B=x&b=&c=1;d&a=3
-%[urlp(b,"?",i)]x
-%[base]h.example:81/dir/p%20;v
-%[req.ver]1.1
-%[req.hdr(x-list,1)]a
-%[req.fhdr(x-list)]
-%[req.hdr_cnt(nope)]0
-%[req.hdr_ip(x-ip,3)]::1
-%[http_auth_type]Basic
-%[http_auth_bearer(x-tok)]tk
-%[fe_name]fe
-%[always_false]0
-%[acl(HTTP_URL_ABS)]0
+%[env(FOO)]set by setenv
+%[pathq]/dir/p%20;v?a=12&B=x&b=&c=1;d&a=3
+%[url_param(b)]
+%[url_param]12
+%[method]GET
+%[req.hdr(x-list)]
+%[req.hdr(x-list,9)]
+%[req.fhdr_cnt(x-list)]3
+%[req.hdr_ip(x-ip,1)]
+%[req.hdr_names,hex]686F73742C782D6C6973742C782D6C6973742C782D6C6973742C782D69702C782D6E756D2C617574686F72697A6174696F6E2C782D746F6B
+%[http_auth_bearer]
+%[so_name]lst
+%[always_true]1
+%[acl(HTTP_1.1)]1
 %[str("a"),url_dec,hex]61
 %[str("Hello World"),url_dec,hex]48656C6C6F20576F726C64
 %[str("a,b,,c"),url_dec,hex]612C622C2C63
@@ -781,23 +778,23 @@
 %[str(foo),map_str_ip(mapa.txt,1.1.1.1)]9.8.7.6
 %[str(zzz),map_str_ip(mapa.txt,::1)]::1
 %[str(foobar),map_beg_key(map.txt)]foob
-%[url_param(b)]
+%[url]/dir/p%20;v?a=12&B=x&b=&c=1;d&a=3
+%[urlp(b,"?",i)]x
 %[urlp(c)]1
 %[urlp_val(a)]12
-%[url_param]12
+%[req.ver]1.1
 %[req.proto_http]1
-%[req.hdr(x-list)]
+%[req.hdr(x-list,1)]a
 %[req.hdr(x-list,2)]b
 %[req.hdr(x-list,-3)]e
-%[req.hdr(x-list,9)]
+%[req.fhdr(x-list)]
 %[req.fhdr(x-list,-1)]
 %[req.hdr_cnt(x-list)]6
-%[req.fhdr_cnt(x-list)]3
+%[req.hdr_cnt(nope)]0
 %[req.hdr_ip(x-ip)]2001:db8::1
-%[req.hdr_ip(x-ip,1)]
+%[req.hdr_ip(x-ip,3)]::1
 %[req.hdr_val(x-num)]-42
 %[req.hdr(nope,1),hex]
-%[req.hdr_names,hex]686F73742C782D6C6973742C782D6C6973742C782D6C6973742C782D69702C782D6E756D2C617574686F72697A6174696F6E2C782D746F6B
 %[str("{{?é+_A&}:#1"),http_date(5),hex]5468752C203031204A616E20313937302030303A30303A303520474D54
 %[str("-~"),strcmp(txn.v),base2,hex]31313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131303031313030
 %[str("].;=	:};&\\"),strcmp(txn.v),hex,url_dec(1),djb2,hex]00000000BF081D62
@@ -919,7 +916,6 @@
 %[int(574149867003),add_item(",/ ",,"="),mul(3),host_only,cut_crlf,hex]31373232343439363031303039
 %[str("true: e\"b\""),or(-9223372036854775808),date,base2,be_sort(4),hex]
 %[str("-&%,"),even,hex]0000000000000001
-%[str("?& b/,00;-~-~%"),language(fr,en),cpl,length,http_date(-5,us),hex]53756E2C203030204A616E20313930302030303A30303A30302E2D303030303320474D54
 %[str(" é+-B-]0,:#0"),strcmp(txn.v),concat("a;:",txn.no,"/b"),has_ctl(http),hex]0000000000000000
 %[str(""),iif(yes,no),hex]
 %[bin(d14609d25E0c9A49),crc32,url_enc,word(-3,"="),hex]

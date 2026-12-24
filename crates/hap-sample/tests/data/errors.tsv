@@ -45,8 +45,8 @@ lf%[str(a),param(a,0x41)]OK
 lf%[str(a),regsub]failed to parse sample expression <str(a),regsub]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
 lf%[str(a),regsub(a)]failed to parse sample expression <str(a),regsub(a)]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
 lf%[str(a),regsub(a,b,z)]failed to parse sample expression <str(a),regsub(a,b,z)]> : invalid args in converter 'regsub' : invalid regex flag 'z', only 'i' and 'g' are supported.
-lf%[str(a),regsub((,b)]parsing [/tmp/tmp66cab2n5/c47.cfg:10]: error in regex '(' in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe' : regex '(' is invalid (error=missing closing parenthesis, erroffset=1).
-lf%[str(a),regsub(,b)]parsing [/tmp/tmp66cab2n5/c48.cfg:10]: missing regex in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe'.
+lf%[str(a),regsub((,b)]parsing [/tmp/tmph_bfywq7/c47.cfg:11]: error in regex '(' in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe' : regex '(' is invalid (error=missing closing parenthesis, erroffset=1).
+lf%[str(a),regsub(,b)]parsing [/tmp/tmph_bfywq7/c48.cfg:11]: missing regex in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe'.
 lf%[str(a),bytes]OK
 lf%[str(a),bytes(-1)]failed to parse sample expression <str(a),bytes(-1)]> : invalid args in converter 'bytes' : expects a non-negative integer.
 lf%[str(a),bytes(1,0)]failed to parse sample expression <str(a),bytes(1,0)]> : invalid args in converter 'bytes' : expects a positive integer.

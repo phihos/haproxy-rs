@@ -3,7 +3,7 @@
 
 use crate::context::Context;
 use crate::expr::{Expr, ParseEnv, Words, keyword_len};
-use crate::pattern::{Match, MatchFlags, Set};
+use crate::pattern::{Index, IndexKind, Match, MatchFlags};
 use crate::registry;
 use crate::sample::{Sample, SmpType, flag, opt};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -75,7 +75,9 @@ pub struct AclExpr {
     pub method: Match,
     /// The type the value is converted to before matching.
     expect: SmpType,
-    sets: Vec<Set>,
+    /// One for each `-f` file and one for the inline patterns, which keep
+    /// them up to date.
+    indexes: Vec<Arc<Index>>,
 }
 
 impl AclExpr {
@@ -90,9 +92,7 @@ impl AclExpr {
         if self.method == Match::Bool {
             return data.sint() != 0;
         }
-        self.sets
-            .iter()
-            .any(|s| s.find(self.method, &data).is_some())
+        self.indexes.iter().any(|i| i.find(&data).is_some())
     }
 }
 
@@ -290,7 +290,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let mut flags = MatchFlags::default();
     let mut two_columns = false;
     let mut forced = false;
-    let mut sets: Vec<Set> = Vec::new();
+    let mut indexes: Vec<Arc<Index>> = Vec::new();
     let mut loaded = false;
     let need_method = || {
         format!(
@@ -312,7 +312,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             }
             b"-f" => {
                 let m = method.ok_or_else(need_method)?;
-                sets.push(load(env, argument, m, flags, two_columns)?);
+                indexes.push(load(env, argument, m, flags, two_columns)?);
                 loaded = true;
                 rest = rest.get(1..).unwrap_or_default();
             }
@@ -371,7 +371,13 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         }
     }
 
-    let mut set = Set::new(flags);
+    let file = env.patterns.inline();
+    let kind = IndexKind {
+        method,
+        flags,
+        values: None,
+    };
+    indexes.push(file.index(kind, env.parser()).map_err(|e| e.message)?);
     let mut op = "eq";
     for &word in rest {
         let mut pattern = std::borrow::Cow::Borrowed(word);
@@ -384,17 +390,16 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
                 pattern = apply_operator(op, word)?.into();
             }
         }
-        set.add(method, &pattern, None, env.bufsize, env.resolve)?;
+        file.add(&pattern, None, env.parser())?;
         check_pattern(env, &pattern);
     }
-    sets.push(set);
 
     Ok(AclExpr {
         expr,
         keyword: name,
         method,
         expect,
-        sets,
+        indexes,
     })
 }
 
@@ -422,19 +427,20 @@ fn check_pattern(env: &mut ParseEnv, word: &[u8]) {
 
 /// The patterns of a `-f` file.
 fn load(
-    env: &mut ParseEnv,
+    env: &mut ParseEnv<'_>,
     name: &[u8],
     method: Match,
     flags: MatchFlags,
     two_columns: bool,
-) -> Result<Set, String> {
-    let file = env.patterns.load(name, two_columns)?;
-    let mut set = Set::new(flags);
-    for line in &file.lines {
-        set.add(method, &line.key, None, env.bufsize, env.resolve)
-            .map_err(|e| format!("{e} at line {} of file '{}'", line.number, lossy(name)))?;
-    }
-    Ok(set)
+) -> Result<Arc<Index>, String> {
+    let file = env.patterns.load(name, two_columns, env.read_file)?;
+    let kind = IndexKind {
+        method,
+        flags,
+        values: None,
+    };
+    file.index(kind, env.parser())
+        .map_err(|e| format!("{} at line {} of file '{}'", e.message, e.line, lossy(name)))
 }
 
 /// Whether using `expr` in `acl` would make `acl` depend on itself.

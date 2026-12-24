@@ -336,7 +336,8 @@ fn base32(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         .filter(|p| p.first() == Some(&b'/'))
         .unwrap_or_default();
     let hash = host.iter().chain(path).fold(0u32, |h, &c| {
-        u32::from(c)
+        // C adds a `char`, which is signed.
+        (c as i8 as u32)
             .wrapping_add(h.wrapping_shl(6))
             .wrapping_add(h.wrapping_shl(16))
             .wrapping_sub(h)
@@ -451,21 +452,15 @@ fn url_param_val(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool 
     true
 }
 
-/// The host and port of an absolute target (`url2sa`).
+/// The IPv4 server of an absolute target (`url2sa`). Names are only looked up
+/// while starting, so none is here.
 fn url_target(smp: &mut Sample, ctx: &mut dyn Context) -> Option<(std::net::Ipv4Addr, u16)> {
     let line = request_line(smp, ctx)?;
-    let target = uri::split(&line.uri);
-    let default = match target.scheme? {
-        s if s.eq_ignore_ascii_case(b"http://") => 80,
-        s if s.eq_ignore_ascii_case(b"https://") => 443,
-        _ => return None,
-    };
-    let (host, port) = uri::split_host_port(target.authority);
-    let port = match port {
-        Some(p) if !p.is_empty() => u16::try_from(str2ui_unchecked(p)).ok()?,
-        _ => default,
-    };
-    Some((ip::parse_ipv4(host)?, port))
+    let target = ip::parse_url(&line.uri, |_| None)?;
+    match target.addr {
+        std::net::IpAddr::V4(addr) => Some((addr, target.port)),
+        std::net::IpAddr::V6(_) => None,
+    }
 }
 
 fn url_ip(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {

@@ -47,6 +47,11 @@ impl Context for Ctx {
         (direction == Direction::Request).then_some(&self.request)
     }
 
+    fn env_var(&self, name: &[u8]) -> Option<&[u8]> {
+        // what the recorder's `global` sets
+        (name == b"FOO").then_some(b"set by setenv")
+    }
+
     fn names(&self) -> Names<'_> {
         Names {
             frontend: Some((b"fe", 2)),
@@ -113,8 +118,19 @@ fn records(name: &str) -> (Vec<Vec<String>>, PathBuf) {
     (rows, files)
 }
 
-fn environment() -> ParseEnv {
-    let mut env = ParseEnv::default();
+fn environment() -> ParseEnv<'static> {
+    use std::os::unix::ffi::OsStrExt;
+    let resolve = &|name: &[u8]| {
+        use std::net::ToSocketAddrs;
+        let name = std::str::from_utf8(name).ok()?;
+        (name, 0u16).to_socket_addrs().ok()?.find_map(|a| match a {
+            std::net::SocketAddr::V4(a) => Some(*a.ip()),
+            std::net::SocketAddr::V6(_) => None,
+        })
+    };
+    let mut env = ParseEnv::new(resolve, &|path| {
+        std::fs::read(std::ffi::OsStr::from_bytes(path))
+    });
     env.context = ArgContext::Hrq;
     env
 }
@@ -235,6 +251,49 @@ fn values() {
         }
     }
     let _ = std::fs::remove_dir_all(files);
+    report(failures, rows.len());
+}
+
+/// The request as the proxy has it after parsing and scheme-based
+/// normalization.
+fn parsed(target: &str, host: &str) -> Ctx {
+    use hap_http::h1::{Options, Parser, Violations};
+    let host = if host.is_empty() {
+        String::new()
+    } else {
+        format!("Host: {host}\r\n")
+    };
+    let mut bytes = format!("GET {target} HTTP/1.1\r\n{host}\r\n").into_bytes();
+    let options = Options {
+        accept: Violations::ALL,
+        ..Options::default()
+    };
+    let mut msg = Message::new(16000);
+    Parser::request(options)
+        .parse(&mut bytes, &mut msg, 15000)
+        .expect("request");
+    msg.normalize_scheme_based().expect("room");
+    Ctx {
+        request: msg,
+        ..Ctx::default()
+    }
+}
+
+#[test]
+fn targets() {
+    let (rows, _) = records("targets.tsv");
+    let mut failures = Vec::new();
+    for row in &rows {
+        let [target, host, case, expected] = &row[..] else {
+            panic!("row {row:?}");
+        };
+        let mut ctx = parsed(target, host);
+        let format = compile(case, &mut environment()).expect("expression");
+        let said = String::from_utf8_lossy(&render(&format, &mut ctx)).into_owned();
+        if said != *expected {
+            failures.push(format!("{target} {case}: C {expected:?}, ours {said:?}"));
+        }
+    }
     report(failures, rows.len());
 }
 

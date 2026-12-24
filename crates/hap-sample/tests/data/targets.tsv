@@ -1,0 +1,72 @@
+http://01.2.3.4:81/x%[url_ip]1.2.3.4
+http://01.2.3.4:81/x%[url_port]81
+http://01.2.3.4:81/x%[base32,hex]000000003A1A5557
+http://01.2.3.4:81/x%[url_ip,hex]01020304
+http://1.2.3.4:99999/%[url_ip]1.2.3.4
+http://1.2.3.4:99999/%[url_port]34463
+http://1.2.3.4:99999/%[base32,hex]0000000002172D41
+http://1.2.3.4:99999/%[url_ip,hex]01020304
+http://1.2.3.4:81x/%[url_ip]1.2.3.4
+http://1.2.3.4:81x/%[url_port]81
+http://1.2.3.4:81x/%[base32,hex]00000000EBCCDBEB
+http://1.2.3.4:81x/%[url_ip,hex]01020304
+HTTP://u@1.2.3.4/%[url_ip]
+HTTP://u@1.2.3.4/%[url_port]
+HTTP://u@1.2.3.4/%[base32,hex]00000000321B80D7
+HTTP://u@1.2.3.4/%[url_ip,hex]
+http://1.2.3.4%[url_ip]1.2.3.4
+http://1.2.3.4%[url_port]80
+http://1.2.3.4%[base32,hex]00000000321B80D7
+http://1.2.3.4%[url_ip,hex]01020304
+https://1.2.3.4/a?b%[url_ip]1.2.3.4
+https://1.2.3.4/a?b%[url_port]443
+https://1.2.3.4/a?b%[base32,hex]000000001125084E
+https://1.2.3.4/a?b%[url_ip,hex]01020304
+https://10.0.0.1:8443%[url_ip]10.0.0.1
+https://10.0.0.1:8443%[url_port]8443
+https://10.0.0.1:8443%[base32,hex]000000006A0575DE
+https://10.0.0.1:8443%[url_ip,hex]0A000001
+http://[::1]:80/%[url_ip]
+http://[::1]:80/%[url_port]
+http://[::1]:80/%[base32,hex]0000000028A8D736
+http://[::1]:80/%[url_ip,hex]
+http://localhost/%[url_ip]
+http://localhost/%[url_port]
+http://localhost/%[base32,hex]0000000027045B2B
+http://localhost/%[url_ip,hex]
+ftp://1.2.3.4/%[url_ip]
+ftp://1.2.3.4/%[url_port]
+ftp://1.2.3.4/%[base32,hex]00000000321B80D7
+ftp://1.2.3.4/%[url_ip,hex]
+http://1.2.3/%[url_ip]
+http://1.2.3/%[url_port]
+http://1.2.3/%[base32,hex]00000000E329027F
+http://1.2.3/%[url_ip,hex]
+http://1.2.3.4.5/%[url_ip]
+http://1.2.3.4.5/%[url_port]
+http://1.2.3.4.5/%[base32,hex]000000000560784F
+http://1.2.3.4.5/%[url_ip,hex]
+http://256.1.1.1/%[url_ip]
+http://256.1.1.1/%[url_port]
+http://256.1.1.1/%[base32,hex]00000000BB01E76E
+http://256.1.1.1/%[url_ip,hex]
+http://1.2.3.4:/%[url_ip]1.2.3.4
+http://1.2.3.4:/%[url_port]80
+http://1.2.3.4:/%[base32,hex]00000000321B80D7
+http://1.2.3.4:/%[url_ip,hex]01020304
+http://1.2.3.4?q%[url_ip]1.2.3.4
+http://1.2.3.4?q%[url_port]80
+http://1.2.3.4?q%[base32,hex]00000000C290E693
+http://1.2.3.4?q%[url_ip,hex]01020304
+http://007.008.009.010:0/%[url_ip]7.8.9.10
+http://007.008.009.010:0/%[url_port]0
+http://007.008.009.010:0/%[base32,hex]00000000B8BF2CD7
+http://007.008.009.010:0/%[url_ip,hex]0708090A
+/plain/path?x%[url_ip]
+/plain/path?x%[url_port]
+/plain/path?x%[base32,hex]000000007A5C1D03
+/plain/path?x%[url_ip,hex]
+/é/ü?é%[url_ip]
+/é/ü?é%[url_port]
+/é/ü?é%[base32,hex]00000000C24086EF
+/é/ü?é%[url_ip,hex]

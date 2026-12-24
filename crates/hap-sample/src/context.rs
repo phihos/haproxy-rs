@@ -82,6 +82,12 @@ pub trait Context {
         0
     }
 
+    /// `getenv()` on the environment of the configuration, with what `setenv`
+    /// and its friends did to it.
+    fn env_var(&self, _name: &[u8]) -> Option<&[u8]> {
+        None
+    }
+
     fn hostname(&self) -> &[u8] {
         b""
     }

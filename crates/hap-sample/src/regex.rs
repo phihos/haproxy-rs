@@ -1,5 +1,5 @@
 //! Regular expressions as `regex_comp()` compiles them: leftmost-first, over
-//! bytes. PCRE syntax is used by the C build; the `regex` crate covers it except
+//! bytes, with ASCII classes and case folding. PCRE syntax is used by the C build; the `regex` crate covers it except
 //! for lookaround and backreferences, which `fancy-regex` adds.
 
 /// Capture groups that replacements can use (`MAX_MATCH`).
@@ -11,6 +11,7 @@ pub type Captures = [Option<(usize, usize)>; MAX_MATCH];
 #[derive(Debug, Clone)]
 enum Engine {
     Plain(::regex::bytes::Regex),
+    /// Works on text, so pattern and subject are given one character per byte.
     Fancy(Box<fancy_regex::Regex>),
 }
 
@@ -20,16 +21,87 @@ pub struct Regex {
     anchored: bool,
 }
 
+/// The character that stands for a byte in the text engine. Bytes above 127 go
+/// to the private use area: no letters, digits or spaces and without case, as
+/// PCRE sees them without UTF.
+fn stand_in(byte: u8) -> char {
+    if byte.is_ascii() {
+        char::from(byte)
+    } else {
+        char::from_u32(0xE000 + u32::from(byte)).unwrap_or_default()
+    }
+}
+
+/// The value of a `\x` escape that follows `\x`, and its length.
+fn hex_escape(rest: &[u8]) -> Option<(u8, usize)> {
+    let (digits, len) = match rest.first() {
+        Some(b'{') => {
+            let end = rest.iter().position(|&c| c == b'}')?;
+            (&rest[1..end], end + 1)
+        }
+        _ => {
+            let len = rest
+                .iter()
+                .take(2)
+                .take_while(|c| c.is_ascii_hexdigit())
+                .count();
+            (&rest[..len], len)
+        }
+    };
+    let value = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+    Some((value, len))
+}
+
+/// Rewrites a byte pattern as an ASCII one, with `high` naming bytes above 127.
+/// PCRE compiles without UTF: each byte of a character is one of its own.
+fn translate(source: &[u8], high: fn(u8) -> String) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(&c) = source.get(i) {
+        i += 1;
+        if !c.is_ascii() {
+            out.push_str(&high(c));
+            continue;
+        }
+        if c != b'\\' {
+            out.push(char::from(c));
+            continue;
+        }
+        match source.get(i) {
+            // an escaped byte that is not alphanumeric stands for itself
+            Some(&next) if !next.is_ascii() => {
+                out.push_str(&high(next));
+                i += 1;
+            }
+            Some(b'x') => match hex_escape(&source[i + 1..]) {
+                Some((value, len)) if !value.is_ascii() => {
+                    out.push_str(&high(value));
+                    i += 1 + len;
+                }
+                _ => {
+                    out.push_str("\\x");
+                    i += 1;
+                }
+            },
+            Some(&next) => {
+                out.push('\\');
+                out.push(char::from(next));
+                i += 1;
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 impl Regex {
     /// Compiles `source`. The error is a complete message.
     pub fn new(source: &[u8], ignore_case: bool) -> Result<Regex, String> {
-        let shown = String::from_utf8_lossy(source);
-        let text = std::str::from_utf8(source)
-            .map_err(|_| format!("regex '{shown}' is invalid (error=not UTF-8, erroffset=0)"))?;
-        let plain = ::regex::bytes::RegexBuilder::new(text)
-            .case_insensitive(ignore_case)
-            .unicode(false)
-            .build();
+        let plain =
+            ::regex::bytes::RegexBuilder::new(&translate(source, |b| format!("\\x{b:02X}")))
+                .case_insensitive(ignore_case)
+                .unicode(false)
+                .build();
         // a `^` that is not the negation of a class
         let anchored = source
             .iter()
@@ -40,7 +112,8 @@ impl Regex {
             Ok(r) => return Ok(with(Engine::Plain(r))),
             Err(e) => e,
         };
-        let mut fancy = fancy_regex::RegexBuilder::new(text);
+        let text = translate(source, |b| format!("\\x{{{:X}}}", u32::from(stand_in(b))));
+        let mut fancy = fancy_regex::RegexBuilder::new(&text);
         fancy.case_insensitive(ignore_case);
         match fancy.build() {
             Ok(r) => Ok(with(Engine::Fancy(Box::new(r)))),
@@ -49,7 +122,8 @@ impl Regex {
                 let why = why.lines().last().unwrap_or_default();
                 let why = why.strip_prefix("error: ").unwrap_or(why);
                 Err(format!(
-                    "regex '{shown}' is invalid (error={why}, erroffset=0)"
+                    "regex '{}' is invalid (error={why}, erroffset=0)",
+                    String::from_utf8_lossy(source)
                 ))
             }
         }
@@ -75,14 +149,18 @@ impl Regex {
                 }
             }
             Engine::Fancy(r) => {
-                // Works on text; anything else does not match.
-                let text = std::str::from_utf8(text).ok()?;
-                if !text.is_char_boundary(from) {
-                    return None;
+                let mut mapped = String::with_capacity(text.len());
+                // where each byte starts in the mapped text
+                let mut starts = Vec::with_capacity(text.len() + 1);
+                for &b in text {
+                    starts.push(mapped.len());
+                    mapped.push(stand_in(b));
                 }
-                let found = r.captures_from_pos(text, from).ok().flatten()?;
+                starts.push(mapped.len());
+                let found = r.captures_from_pos(&mapped, *starts.get(from)?).ok()??;
+                let back = |at: usize| starts.partition_point(|&s| s < at);
                 for (i, slot) in out.iter_mut().enumerate() {
-                    *slot = found.get(i).map(|m| (m.start(), m.end()));
+                    *slot = found.get(i).map(|m| (back(m.start()), back(m.end())));
                 }
             }
         }
@@ -157,5 +235,28 @@ mod tests {
                 .is_match(b"a")
         );
         assert!(Regex::new(b"(", false).is_err());
+    }
+
+    #[test]
+    fn bytes_above_127() {
+        let matches = |pattern: &[u8], text: &[u8]| {
+            let r = Regex::new(pattern, true).expect("regex");
+            r.captures_at(text, 0).and_then(|c| c[0])
+        };
+        // a raw byte, and a character that is two bytes
+        assert_eq!(matches(b"a\xe9", b"xA\xe9"), Some((1, 3)));
+        assert_eq!(
+            matches("[\u{e9}]x".as_bytes(), "\u{e9}x".as_bytes()),
+            Some((1, 3))
+        );
+        for prefix in ["", "(?=.)"] {
+            let pattern = |p: &str| [prefix.as_bytes(), p.as_bytes()].concat();
+            assert_eq!(matches(&pattern("\\xe9\\w"), b"\xc9a\xe9b"), Some((2, 4)));
+            assert_eq!(matches(&pattern("\\w|\\s"), b"\xc3\xa0\x85"), None);
+            assert_eq!(
+                matches(&pattern("[\\x80-\\xff]{2}"), b"a\xc3\xa9"),
+                Some((1, 3))
+            );
+        }
     }
 }

@@ -28,8 +28,19 @@ FILES = {
     'mapv.txt': 'foo 42\n',
     'mapa.txt': 'foo 9.8.7.6\n',
 }
-DEFAULTS = ['global', ' nbthread 1', 'defaults', ' mode http', ' timeout client 5s',
+DEFAULTS = ['global', ' nbthread 1', ' setenv FOO "set by setenv"', 'defaults', ' mode http', ' timeout client 5s',
             ' timeout server 5s', ' timeout connect 5s', 'frontend fe']
+
+
+# (request target, Host header or nothing)
+TARGETS = [
+    ('http://01.2.3.4:81/x', ''), ('http://1.2.3.4:99999/', ''), ('http://1.2.3.4:81x/', ''),
+    ('HTTP://u@1.2.3.4/', ''), ('http://1.2.3.4', ''), ('https://1.2.3.4/a?b', ''),
+    ('https://10.0.0.1:8443', ''), ('http://[::1]:80/', ''), ('http://localhost/', ''),
+    ('ftp://1.2.3.4/', ''), ('http://1.2.3/', ''), ('http://1.2.3.4.5/', ''), ('http://256.1.1.1/', ''),
+    ('http://1.2.3.4:/', ''), ('http://1.2.3.4?q', ''), ('http://007.008.009.010:0/', ''),
+    ('/plain/path?x', ''), ('/é/ü?é', ''), ('/é', 'é.example'), ('/a', 'hôte'), ('/\x7f\x80', 'h'),
+]
 
 
 def quote(word):
@@ -90,6 +101,8 @@ class Reference:
         finally:
             p.kill()
             p.wait()
+        if b' 400 ' in data.split(b'\r\n')[0]:
+            return None
         if b' 200 ' not in data.split(b'\r\n')[0]:
             raise SystemExit(f'bad answer {data[:300]!r} to {lines[-1][:300]}')
         got = {}
@@ -365,7 +378,7 @@ def value_cases():
         for c in ['hex','base64','bool','neg','add(txn.zz)','htonl,hex','ipmask(16)','utime(%Y-%m-%dT%H:%M:%S_%a%j)','utime("%e|%k|%l|%p|%y|%C|%G|%V|%u|%U|%W|%D|%R|%h|%s",10)','ms_utime(%T.%3N)','us_utime(%F_%T.%6N_%N)','http_date','http_date(0,ms)','http_date(60,us)','mul(3)','sub(5)','crc32','length','json']:
             cases.append(f'%[int({n}),{c}]')
     for e in ['ipv4(10.1.2.3),ipmask(16)','ipv4(10.1.2.3),hex','ipv6(2001:db8::1),ipmask(24,64)','ipv6(::ffff:10.1.2.3),ipmask(8)','ipv6(2001:db8:0:1::1),ipmask(24)','ipv6(::1),hex','ipv4(1.2.3.4),add(1)','ipv4(1.2.3.4),lower','bool(true),add(1)','bool(1),iif(y,n)','bool(0),iif(y,n)','meth(GET)','meth(FOO),lower','meth(PUT),hex','bin(48656c006c6f)','bin(48656c006c6f),upper','bin(48656c006c6f),length','bin(48656c006c6f),hex','bin(0102030405060708090a),be2dec(.,1)','bin(0102030405060708090a),be2dec(.,4,1)','bin(0102030405060708090a),le2dec(.,4)','bin(0900080001),be_sort(1),hex','bin(0d),has_ctl(http)','str(a),map_str(map.txt)','str(FOO),map_str(map.txt,dflt)','str(xfooy),map_sub(map.txt)','str(foobar),map_beg(map.txt)','str(barfoo),map_end(map.txt)','str(foo12),map_regm(mapr.txt)','str(foo12),map_reg(mapr.txt)','str(nomatch),map_regm(mapr.txt,no)','int(5),map_int(mapi.txt)','int(15),map_int(mapi.txt,x)','ipv4(10.1.2.3),map_ip(mapip.txt)','str(10.2.0.1),map_ip(mapip.txt,no)','str(foo),map_str_int(mapv.txt,7)','str(bar),map_str_int(mapv.txt,7)','str(foo),map_str_ip(mapa.txt,1.1.1.1)','str(zzz),map_str_ip(mapa.txt,::1)','str(foobar),map_beg_key(map.txt)',
-     'int(0),utime("%s|%F|%Y|%c")','int(0),http_date','path','pathq','url','query','query(with_qm)','url_param(b)','urlp(b,"?",i)','urlp(c)','urlp_val(a)','url_param','base','baseq','base32','method','req.ver','req.proto_http','http_first_req',
+     'env(FOO)','env(NOPE),hex','env(""),hex','path','pathq','url','query','query(with_qm)','url_param(b)','urlp(b,"?",i)','urlp(c)','urlp_val(a)','url_param','base','baseq','base32','method','req.ver','req.proto_http','http_first_req',
      'req.hdr(x-list)','req.hdr(x-list,1)','req.hdr(x-list,2)','req.hdr(x-list,-3)','req.hdr(x-list,9)','req.fhdr(x-list)','req.fhdr(x-list,-1)','req.hdr_cnt(x-list)','req.fhdr_cnt(x-list)','req.hdr_cnt(nope)','hdr(x-list)','req.hdr_ip(x-ip)','req.hdr_ip(x-ip,1)','req.hdr_ip(x-ip,3)','req.hdr_val(x-num)','req.hdr(nope,1),hex','req.hdr_names,hex','http_auth_type','http_auth_user','http_auth_pass','http_auth_bearer','http_auth_bearer(x-tok)','var(txn.none,dflt)','var(txn.none),hex','so_name','fe_name','nbproc','proc','always_true','always_false','acl(!FALSE,HTTP)','acl(METH_GET)','acl(HTTP_1.1)','acl(HTTP_URL_ABS)','acl(HTTP_URL_SLASH)']:
         cases.append(f'%[{e}]')
 
@@ -439,15 +452,18 @@ def random_cases(count):
 def match_cases(count):
     global vals
     words=['a','A','ab','/a','/a/b','a.b','www.example.com','example','.com','/','?','x:80','1','10','-3','5:9','10.0.0.1','10.0.0.0/8','10.0.0.1/255.0.0.255','::1','2001:db8::/32','::ffff:10.0.0.1','0.0.0.0/0','GET','get','PATCH','a+','^a','b$','61','6162','a b','']
-    vals=['a','AB','/a/b/c','/x/a?b','www.example.com','www.Example.com:80','x.a.b','7','10','-3','abc10','10.0.0.1','10.9.8.1','11.0.0.1','::1','2001:db8::5','::ffff:10.0.0.1','::10.0.0.1','a,b,ab','GET','PATCH','', 'aaa','1.0.0.1']
+    words += ['é','É','[é]x','^.{2}$','^.$','\\w+é','(?=é)..','(?=.)\\w+$','(?=x)x\\s','\\s','.é$','^\\W','[^a]{3}','\\bx','(.)\\1']
+    vals=['é','É','éx','xé','aéb','éé','AB','/a/b/c','/x/a?b','www.example.com','www.Example.com:80','x.a.b','7','10','-3','abc10','10.0.0.1','10.9.8.1','11.0.0.1','::1','2001:db8::5','::ffff:10.0.0.1','::10.0.0.1','a,b,ab','GET','PATCH','', 'aaa','1.0.0.1']
     cases=[]
     for i in range(count):
         v=random.choice(vals)
-        kind=random.choice(['str','hdr','int','ip','meth','bin'])
+        kind=random.choice(['str','reg','hdr','int','ip','meth','bin'])
         pats=[w for w in random.sample(words,random.randint(1,3)) if w]
         opts=[]
         if random.random()<0.3: opts.append('-i')
-        if kind=='str':
+        if kind=='reg':
+            subj='req.hdr(x-v)'; opts+=['-m','reg']
+        elif kind=='str':
             subj='req.hdr(x-v)'
             m=random.choice(['str','beg','end','sub','dir','dom','len','reg','found','bool',None,None])
             if m: opts+=['-m',m]
@@ -496,14 +512,31 @@ def chunks(items, size):
     return [items[i:i + size] for i in range(0, len(items), size)]
 
 
-def record_values(ref, cases):
-    """`%[...]` expressions evaluated by the proxy, twenty per request."""
+def record_values(ref, cases, warm=False):
+    """`%[...]` expressions evaluated by the proxy, twenty per request. `warm`
+    first turns over the four entries of the date caches."""
     rows = []
     setup = [' http-request set-var(txn.v) str(ab)', ' http-request set-var(txn.n) int(3)']
+    if warm:
+        setup += [f' http-request set-var(txn.warm) int({n}),{conv}(%Y)'
+                  for conv in ('utime', 'ltime') for n in range(1, 5)]
     for chunk in chunks(cases, 20):
         headers = ' '.join(f'hdr r{i} {quote(c)}' for i, c in enumerate(chunk))
         got = ref.answer(setup + [' http-request return status 200 ' + headers], (URI, HEADERS))
         rows += [(c, got.get(i, '')) for i, c in enumerate(chunk)]
+    return rows
+
+
+def record_targets(ref):
+    """Fetches that depend on the request target, one request per target."""
+    exprs = ['%[url_ip]', '%[url_port]', '%[base32,hex]', '%[url_ip,hex]']
+    lines = [' option accept-unsafe-violations-in-http-request']
+    lines.append(' http-request return status 200 ' + ' '.join(f'hdr r{i} "{e}"' for i, e in enumerate(exprs)))
+    rows = []
+    for target, host in TARGETS:
+        got = ref.answer(lines, (target, ['Host: ' + host] if host else []))
+        if got is not None:
+            rows += [(target, host, e, got.get(i, '')) for i, e in enumerate(exprs)]
     return rows
 
 
@@ -558,7 +591,13 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             fine = list(pool.map(lambda c: ref.refusal(c[0], lf_line(c[1])) == 'OK', enumerate(randoms)))
         values += [c for c, ok in zip(randoms, fine) if ok]
-        write('values.tsv', record_values(ref, list(dict.fromkeys(values))))
+        values = list(dict.fromkeys(values))
+        # C dates 0 as 1900 until a small cache has turned over, and as 1970 from
+        # then on. The port gives 1970; answers that depend on it are left out.
+        dated = [c for c in values if re.search('time|http_date', c)]
+        warm = dict(record_values(ref, dated, warm=True))
+        write('values.tsv', [(c, v) for c, v in record_values(ref, values) if warm.get(c, v) == v])
+        write('targets.tsv', record_targets(ref))
         write('matches.tsv', record_matches(ref, match_cases(args.random)))
 
 

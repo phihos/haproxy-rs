@@ -4,7 +4,7 @@
 use crate::args::{Arg, ArgType, Args, Spec};
 use crate::context::Context;
 use crate::expr::ParseEnv;
-use crate::pattern::{Map, Match, MatchFlags, Set};
+use crate::pattern::{IndexKind, Map, Match, MatchFlags};
 use crate::regex;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Data, Sample, SmpType as T, flag};
@@ -74,51 +74,31 @@ pub(super) const TABLE: &[Conv] = &[
     map!("map_ip_key", KEY, Ip, Addr, Str, key),
 ];
 
-/// The value of a map line as the output type needs it.
-fn parse_value(text: &[u8], output: T) -> Option<Data> {
-    match output {
-        T::Sint => {
-            let (value, used) = hap_core::number::read_i64(text);
-            (used >= text.len()).then_some(Data::Sint(value))
-        }
-        T::Addr => {
-            let mut data = Data::Str(text.to_vec());
-            data.convert(T::Addr).then_some(data)
-        }
-        _ => Some(Data::Str(text.to_vec())),
-    }
-}
-
 /// Reads the map file of the first argument (`sample_load_map`).
-fn load(args: &mut [Arg], env: &mut ParseEnv, method: Match, output: T) -> Result<(), String> {
+fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> Result<(), String> {
     let name = args.str_at(0).unwrap_or_default().to_vec();
-    let file = env.patterns.load(&name, true)?;
-    let mut set = Set::new(MatchFlags {
-        ignore_case: false,
-        no_dns: true,
-    });
-    for line in &file.lines {
-        let value = line.value.as_deref().unwrap_or_default();
-        let at_line = |e: String| {
-            format!(
-                "{e} at line {} of file '{}'",
-                line.number,
-                String::from_utf8_lossy(&name)
-            )
-        };
-        let data = parse_value(value, output).ok_or_else(|| {
-            at_line(format!(
-                "unable to parse '{}'",
-                String::from_utf8_lossy(value)
-            ))
-        })?;
-        set.add(method, &line.key, Some(data), env.bufsize, false)
-            .map_err(at_line)?;
-    }
+    let file = env.patterns.load(&name, true, env.read_file)?;
+    let kind = IndexKind {
+        method,
+        flags: MatchFlags {
+            ignore_case: false,
+            no_dns: true,
+        },
+        values: Some(output),
+    };
+    let index = file.index(kind, env.parser()).map_err(|e| {
+        format!(
+            "{} at line {} of file '{}'",
+            e.message,
+            e.line,
+            String::from_utf8_lossy(&name)
+        )
+    })?;
     if output == T::Addr
         && let Some(default) = args.str_at(1)
     {
-        args[1] = match parse_value(default, T::Addr) {
+        let mut data = Data::Str(default.to_vec());
+        args[1] = match data.convert(T::Addr).then_some(data) {
             Some(Data::Ipv4(a)) => Arg::Ipv4(a),
             Some(Data::Ipv6(a)) => Arg::Ipv6(a),
             _ => {
@@ -129,14 +109,14 @@ fn load(args: &mut [Arg], env: &mut ParseEnv, method: Match, output: T) -> Resul
             }
         };
     }
-    args[0] = Arg::Map(Arc::new(Map { method, set }));
+    args[0] = Arg::Map(Arc::new(Map { file, index }));
     Ok(())
 }
 
 /// The input in the type the matching method takes.
 fn input(map: &Map, smp: &Sample) -> Option<Data> {
     let mut data = smp.data.clone();
-    data.convert(map.method.expects()).then_some(data)
+    data.convert(map.index.method().expects()).then_some(data)
 }
 
 fn value(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
@@ -146,8 +126,8 @@ fn value(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let Some(wanted) = input(map, smp) else {
         return false;
     };
-    if map.method == Match::Regm {
-        if let Some((entry, found)) = map.set.find_captures(wanted.bytes()) {
+    if map.index.method() == Match::Regm {
+        if let Some((entry, found)) = map.index.find_captures(wanted.bytes()) {
             let with = entry.data.as_ref().map_or(&[][..], Data::bytes);
             let Some(out) = regex::replace(with, wanted.bytes(), &found, ctx.bufsize()) else {
                 return false;
@@ -155,7 +135,7 @@ fn value(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             smp.set_str(out);
             return true;
         }
-    } else if let Some(entry) = map.set.find(map.method, &wanted) {
+    } else if let Some(entry) = map.index.find(&wanted) {
         smp.data = entry.data.clone().unwrap_or(Data::Sint(1));
         smp.flags |= flag::CONST;
         return true;
@@ -179,7 +159,7 @@ fn key(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     let Some(wanted) = input(map, smp) else {
         return false;
     };
-    match map.set.find(map.method, &wanted) {
+    match map.index.find(&wanted) {
         Some(entry) => {
             smp.set_str(entry.key.clone());
             smp.flags |= flag::CONST;

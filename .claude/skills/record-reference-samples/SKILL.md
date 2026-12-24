@@ -19,6 +19,9 @@ Without options `record.py` rewrites the committed records next to it. For a new
   64 words, so about 20 per rule. An empty value may leave the header out. End chains with `,hex`.
 - ACL results: declare `acl x0 ...` and return `"%[acl(x0)]"`.
 - Response fetches need a server behind the proxy; the recorder only covers requests.
+- Fetches that depend on the request target get one request each (`TARGETS`); the proxy normalizes
+  absolute targets first (default or empty port, missing path), so replay through the H1 parser.
+- Regexes work on bytes: include non-ASCII values and patterns.
 
 ## Before believing a difference
 
@@ -26,5 +29,8 @@ Run the case alone. Results that change with the neighbours are C reusing memory
 
 - `has_ctl` without parentheses writes its mask into the shared empty argument list, after which every
   keyword used without arguments sees it (hashes turn on avalanche).
+- `utime`, `http_date` and the other date converters give the zeroed year 1900 for 0 until the thread's
+  four-entry cache has turned over, then 1970. A running proxy gives 1970, and so does the port; the recorder
+  drops the answers that change once the cache is warm.
 - `iif` leaves its string's size unset; `json` and `be2hex` after it then succeed or fail at random.
 - Real quirks that look like this and are reproduced: `le2dec` shifts an `int`, `-m len` compares unsigned.

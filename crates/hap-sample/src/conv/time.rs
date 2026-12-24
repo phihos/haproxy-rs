@@ -23,23 +23,10 @@ pub(super) const TABLE: &[Conv] = &[
 
 /// The UTC time of `seconds`.
 pub(crate) fn utc(seconds: i64) -> LocalTime {
-    // C: get_gmtime: the empty cache answers 0 with a zeroed time.
-    let tm = if seconds == 0 {
-        hap_core::time::Tm {
-            year: 1900,
-            ..Default::default()
-        }
-    } else {
-        hap_core::time::gmtime(seconds)
-    };
-    // C: `%s` is `mktime()` of the zeroed time.
-    let seconds = if seconds == 0 {
-        -2_209_075_200
-    } else {
-        seconds
-    };
+    // C answers 0 with a zeroed time (year 1900) until the small cache of
+    // `get_gmtime` has turned over; a running proxy gets 1970, as here.
     LocalTime {
-        tm,
+        tm: hap_core::time::gmtime(seconds),
         seconds,
         offset: 0,
         zone: "GMT".to_string(),

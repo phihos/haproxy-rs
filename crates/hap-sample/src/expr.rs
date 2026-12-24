@@ -4,7 +4,7 @@
 use crate::acl::AclSet;
 use crate::args::{self, Arg};
 use crate::context::Context;
-use crate::pattern::PatternStore;
+use crate::pattern::{Parser, PatternStore, Reader, Resolver};
 use crate::registry::{self, Conv, Fetch};
 use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::VarDesc;
@@ -120,15 +120,16 @@ impl BadRegex {
 }
 
 /// What parsing needs to know and what it leaves behind.
-#[derive(Debug)]
-pub struct ParseEnv {
+pub struct ParseEnv<'a> {
     pub file: String,
     pub line: u32,
     pub context: ArgContext,
     /// `tune.bufsize`.
     pub bufsize: usize,
-    /// Whether host names in address patterns may be resolved.
-    pub resolve: bool,
+    /// Looks up the names in address patterns.
+    pub resolve: Resolver<'a>,
+    /// Reads pattern and map files.
+    pub read_file: Reader<'a>,
     pub warnings: Vec<Warning>,
     pub bad_regexes: Vec<BadRegex>,
     pub patterns: PatternStore,
@@ -140,14 +141,16 @@ pub struct ParseEnv {
     keywords: (&'static str, &'static str),
 }
 
-impl Default for ParseEnv {
-    fn default() -> ParseEnv {
+impl<'a> ParseEnv<'a> {
+    /// An empty environment. All that touches the system is the caller's.
+    pub fn new(resolve: Resolver<'a>, read_file: Reader<'a>) -> ParseEnv<'a> {
         ParseEnv {
             file: String::new(),
             line: 0,
             context: ArgContext::default(),
             bufsize: 16384,
-            resolve: true,
+            resolve,
+            read_file,
             warnings: Vec::new(),
             bad_regexes: Vec::new(),
             patterns: PatternStore::default(),
@@ -156,9 +159,14 @@ impl Default for ParseEnv {
             keywords: ("", ""),
         }
     }
-}
 
-impl ParseEnv {
+    pub(crate) fn parser(&self) -> Parser<'a> {
+        Parser {
+            bufsize: self.bufsize,
+            resolve: self.resolve,
+        }
+    }
+
     pub(crate) fn warn(&mut self, message: String) {
         self.warnings.push(Warning {
             diag: false,

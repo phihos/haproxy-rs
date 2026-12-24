@@ -145,24 +145,17 @@ fn always_true(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn env(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+fn env(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let Some(name) = args.str_at(0) else {
         return false;
     };
     let name = name.split(|&c| c == 0).next().unwrap_or_default();
-    // `getenv` finds nothing under an empty name or one with `=`.
-    if name.is_empty() || name.contains(&b'=') {
+    let Some(value) = ctx.env_var(name).map(<[u8]>::to_vec) else {
         return false;
-    }
-    match std::env::var_os(std::ffi::OsStr::from_bytes(name)) {
-        Some(value) => {
-            smp.set_str(value.into_vec());
-            smp.flags = flag::CONST;
-            true
-        }
-        None => false,
-    }
+    };
+    smp.set_str(value);
+    smp.flags = flag::CONST;
+    true
 }
 
 fn date(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
