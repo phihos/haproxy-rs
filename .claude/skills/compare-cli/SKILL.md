@@ -1,0 +1,45 @@
+---
+name: compare-cli
+description: Send the same commands to the stats sockets of the reference haproxy and ours, after the same traffic, and diff the answers, the statistics and what each says on standard error. Use for every item that adds or changes a CLI command, a counter behind show stat or show info, or anything a command changes at run time.
+---
+
+# Comparing the command line interface
+
+```sh
+cargo build && python3 -B .claude/skills/compare-cli/scripts/cli_compare.py <reference dir> target/debug/haproxy [-k group] [-v]
+```
+
+Run it from the worktree. It takes about two minutes; `-k servers` runs one group in seconds.
+
+## Adding cases
+
+`CASES` maps a group to steps; each group runs in a fresh process of each binary.
+
+- `cli("cmd\n", "op", columns="pxname,status")`: one connection to the admin, operator (`op`) or user (`usr`)
+  socket, half-closed after sending. A list of strings is sent in pieces. `columns=` cuts `show stat` CSV to
+  what the step is about, `keep=` keeps the lines a regular expression matches (`show info`).
+- `("http", "fe", [requests])`: traffic, for counters and server states.
+- `("said",)`: the warnings and alerts since the last one (state changes print there).
+
+A new command needs nothing for `help`: the reference's lists are cut to the commands ours has. Suggestions for
+an unknown command are chosen among all commands, so only their frame is compared while ours lacks some.
+
+Mask only what depends on the moment (`VOLATILE_INFO`, `VOLATILE_COLUMNS`). A column that nobody feeds yet is in
+the mask with a comment; take it out when you feed it.
+
+## What the reference does that is easy to get wrong
+
+- A command line that ends in `\r\n` has one more, empty command: the `\r` becomes a second end.
+- Rows of CSV and typed `show stat` are built in a buffer of `tune.bufsize`; with `desc typed` they are cut,
+  and where depends on every value before. Compare those with `tune.bufsize 65536`, as the script does.
+- `set server ... addr` takes effect later in C: a second change on the same line still sees the old address.
+  Use a connection per change.
+- State changes are two flags, applied one at a time, and each says its own line: read `said` after each.
+- Predefined ACLs add to `PatternsAdded`.
+
+## Adding a command
+
+One `Command::new(&["show", "thing"], "<usage as in C, padded as in C>", handler)` in the `COMMANDS` table of a
+module of `crates/hap-proxy/src/cli/`; a new module is one line in `command::TABLES`. Copy the usage string from
+C's `cli_kw_list`: `help` sorts and prints it as it is. A handler returns `Reply`; `client.require(level)?`
+is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.

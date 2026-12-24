@@ -124,6 +124,23 @@ impl Proxying {
                 sockets.push((Owner::Frontend { proxy, bind }, receiver));
             }
         }
+        // The `stats socket` lines, which the tests only give paths to.
+        for (bind, line) in parser.global.stats.sockets.iter().enumerate() {
+            let endpoint = Endpoint {
+                address: line.listen[0].address.address.clone(),
+                port: 0,
+                mptcp: false,
+            };
+            let options = BindOptions {
+                backlog: 64,
+                ..BindOptions::default()
+            };
+            let (status, receiver) = bind_receiver(&endpoint, None, &options);
+            let receiver = receiver.unwrap_or_else(|| panic!("{status:?}"));
+            let (status, receiver) = receiver.listen(&options);
+            let receiver = receiver.unwrap_or_else(|| panic!("{status:?}"));
+            sockets.push((Owner::Cli { bind }, receiver));
+        }
         let mut setup = Setup {
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
@@ -490,4 +507,63 @@ fn streams_and_failed_sessions_are_logged() {
     let refused = line();
     assert!(refused.starts_with("400 0 0 PR li/<NOSRV> "), "{refused}");
     assert!(refused.ends_with("/0/0/0 \"<BADREQ>\"\n"), "{refused}");
+}
+
+/// What the command line at `path` answers to `commands`.
+fn command(path: &Path, commands: &str) -> String {
+    let mut client = std::os::unix::net::UnixStream::connect(path).expect("connect");
+    client.write_all(commands.as_bytes()).expect("send");
+    client
+        .shutdown(std::net::Shutdown::Write)
+        .expect("half-close");
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).expect("answer");
+    answer
+}
+
+#[test]
+fn the_command_line_changes_where_requests_go() {
+    let (one, _first) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1");
+    let (two, _second) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n2");
+    let port = free_port();
+    let path = std::env::temp_dir().join(format!("hap-cli-{}-{port}", std::process::id()));
+    let proxy = Proxying::start(&format!(
+        "global\n    stats socket {} level admin\ndefaults\n    mode http\n    \
+         timeout client 5s\n    timeout server 5s\n    timeout connect 5s\nlisten l\n    \
+         bind 127.0.0.1:{port}\n    balance roundrobin\n    server a 127.0.0.1:{one}\n    \
+         server b 127.0.0.1:{two} disabled\n",
+        path.display()
+    ));
+    let served = || {
+        let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        client
+            .write_all(b"GET / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")
+            .expect("send");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("response");
+        response.chars().last()
+    };
+    assert_eq!([served(), served()], [Some('1'), Some('1')]);
+    assert_eq!(
+        command(&path, "show cli level;echo done\n"),
+        "admin\n\ndone\n\n"
+    );
+    assert_eq!(
+        command(
+            &path,
+            "set server l/a state maint;set server l/b state ready\n"
+        ),
+        "\n\n"
+    );
+    assert_eq!([served(), served()], [Some('2'), Some('2')]);
+    let stats = command(&path, "show stat l 4 -1\n");
+    assert!(stats.contains("\nl,a,0,0,0,1,,2,"), "{stats}");
+    assert!(stats.contains(",MAINT,"), "{stats}");
+    let unknown = command(&path, "nonsense\n");
+    assert!(
+        unknown.starts_with("Unknown command: 'nonsense'"),
+        "{unknown}"
+    );
+    drop(proxy);
+    let _ = std::fs::remove_file(path);
 }

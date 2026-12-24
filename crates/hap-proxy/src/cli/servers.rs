@@ -10,7 +10,7 @@ use hap_core::addr::{Address, parse_ip};
 use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
 
-use super::command::{Answer, Args, Client, Command, Reply, Severity, error, info};
+use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use super::proxies::{announce, find};
 use crate::runtime::Status;
 use crate::server::state::{self, Change, Operational};
@@ -344,7 +344,7 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
         b"name" => {
             needs("set server <b>/<s> name requires a new name.\n")?;
             // Renaming is not there.
-            return Err(info(SET_SERVER));
+            return Err(error(SET_SERVER));
         }
         _ => return Err(error(SET_SERVER)),
     }
