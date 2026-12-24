@@ -5,7 +5,6 @@ use hap_core::fingerprint::best_match;
 use super::{Proxy, Timeouts, bind, http_rules, server, settings, switching};
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
-use crate::registry::SECTION_NAMES;
 
 /// Why a keyword did not simply succeed.
 pub(super) enum Failure {
@@ -231,6 +230,35 @@ const ORDER: &[&str] = &[
     "external-check",
 ];
 
+/// The names of all sections of the reference, which it also suggests.
+const SECTIONS: &[&str] = &[
+    "listen",
+    "frontend",
+    "backend",
+    "defaults",
+    "global",
+    "userlist",
+    "mailers",
+    "namespace_list",
+    "traces",
+    "cache",
+    "fcgi-app",
+    "spoe-agent",
+    "spoe-group",
+    "spoe-message",
+    "log-forward",
+    "log-profile",
+    "loggers",
+    "resolvers",
+    "http-hardening",
+    "http-errors",
+    "ring",
+    "healthcheck",
+    "crt-store",
+    "acme",
+    "peers",
+];
+
 pub(super) fn implemented() -> impl Iterator<Item = &'static str> {
     ORDER
         .iter()
@@ -276,7 +304,7 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
 
 fn unknown(context: &mut Context, name: &[u8], section: &str) {
     // A keyword we do not have yet is not suggested for itself.
-    let known = ORDER.iter().chain(SECTION_NAMES).copied();
+    let known = ORDER.iter().chain(SECTIONS).copied();
     let known = known.map(str::as_bytes).filter(|&k| k != name);
     let mut message = [
         b" : unknown keyword '",
