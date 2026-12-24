@@ -1,5 +1,5 @@
 title = "Load balancing: the remaining algorithms and hash types, server and backend fetches"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["server-connections"]
 touches = ["crates/hap-proxy/src/balance/", "crates/hap-sample/src/fetch/proxies.rs"]
