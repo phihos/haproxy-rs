@@ -10,7 +10,7 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
-use hap_http::h1::{Hardening, Parser, Violations};
+use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, KeepAlive, Transport};
@@ -534,8 +534,12 @@ async fn forward<C: Client>(
                     lease,
                 );
             } else if !progress.server_closed.get() {
-                // A connection a rule has closed is reset instead.
-                let _ = back.writer.shutdown().await;
+                // A connection a rule has closed is reset instead, and so is
+                // one which is not kept although the response said where it
+                // ends, or under `option nolinger` (`http_end_request`).
+                let reset = backend.options.on.contains(Flags::NOLINGER)
+                    || progress.request_done.get() && back.parser.flags().has(MsgFlags::XFER_LEN);
+                close_server(back.reader, back.writer, reset).await;
             }
             // What the server will not take, or the client is late with, is
             // still read off the connection.
@@ -571,10 +575,9 @@ async fn forward<C: Client>(
         }
         (Some(Err(error)), _) => {
             // A refused response leaves the server with a closed connection,
-            // not a reset one.
-            if matches!(error, ResponseError::Rule(_)) {
-                let _ = back.writer.shutdown().await;
-            }
+            // after other failures it is reset.
+            let reset = !matches!(error, ResponseError::Rule(_));
+            close_server(back.reader, back.writer, reset).await;
             response_failed(stream, client, &progress, error).await
         }
         (None, Some(Err(UploadError::Client(error)))) => {
@@ -593,6 +596,20 @@ async fn forward<C: Client>(
             }
         }
         (None, _) => Outcome::Close,
+    }
+}
+
+/// Closes a server connection which is not kept, with a reset if `reset`.
+async fn close_server(
+    reader: Reader<ReadHalf<Transport>>,
+    writer: WriteHalf<Transport>,
+    reset: bool,
+) {
+    let mut transport = reader.into_inner().unsplit(writer);
+    if reset {
+        transport.set_linger_risk(true);
+    } else {
+        let _ = transport.shutdown().await;
     }
 }
 

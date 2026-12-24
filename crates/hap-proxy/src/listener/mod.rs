@@ -2,6 +2,7 @@
 //! the process as backpressure: at a limit connections wait in the backlog.
 //! C: listener.c
 
+use hap_config::proxy::options::Flags;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -326,6 +327,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     .accepted
                     .fetch_add(1, Ordering::Relaxed);
                 accepted.transport.apply_client_options(&ClientOptions {
+                    nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
                     sndbuf: size(shared.global.tune.client_sndbuf),
                     rcvbuf: size(shared.global.tune.client_rcvbuf),
                     ..ClientOptions::default()

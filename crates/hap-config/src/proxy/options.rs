@@ -189,6 +189,7 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::ALLBACKUPS)
     // served by the streams
     .union(Flags::HTTP_BUFFER_REQUEST)
+    .union(Flags::NOLINGER)
     .union(Flags::HTTP_PRETEND_KEEPALIVE)
     .union(Flags::IDLE_CLOSE_ON_RESPONSE)
     .union(Flags::ACCEPT_UNSAFE_REQUEST)
