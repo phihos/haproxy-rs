@@ -1,0 +1,327 @@
+//! Argument lists of fetches and converters, such as `(1,",")`.
+//! C: arg.c
+
+use crate::regex::Regex;
+use crate::vars::VarDesc;
+use hap_core::ip;
+use hap_core::number::read_i64;
+use hap_core::units;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
+
+/// The type an argument is declared with (`ARGT_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgType {
+    Sint,
+    Str,
+    Ipv4,
+    Mask4,
+    Mask6,
+    Ipv6,
+    Time,
+    Size,
+    /// A regular expression, compiled when the proxy is finished.
+    Reg,
+}
+
+impl ArgType {
+    fn name(self) -> &'static str {
+        match self {
+            ArgType::Sint => "integer",
+            ArgType::Str => "string",
+            ArgType::Ipv4 => "IPv4 address",
+            ArgType::Mask4 => "IPv4 mask",
+            ArgType::Ipv6 => "IPv6 address",
+            ArgType::Mask6 => "IPv6 mask",
+            ArgType::Time => "delay",
+            ArgType::Size => "size",
+            ArgType::Reg => "regex",
+        }
+    }
+}
+
+/// What a keyword accepts: the types of its arguments, the first `min` of which
+/// are mandatory.
+#[derive(Debug, Clone, Copy)]
+pub struct Spec {
+    pub min: usize,
+    pub types: &'static [ArgType],
+}
+
+/// A keyword without arguments.
+pub const NONE: Spec = Spec { min: 0, types: &[] };
+
+/// A parsed argument, or what a keyword's check made of it.
+#[derive(Debug, Clone, Default)]
+pub enum Arg {
+    /// An optional argument that was left empty where the type has no value.
+    #[default]
+    Empty,
+    Sint(i64),
+    Str(Vec<u8>),
+    Ipv4(Ipv4Addr),
+    Ipv6(Ipv6Addr),
+    Var(VarDesc),
+    Regex(Arc<Regex>),
+    /// The text of a regex not compiled yet.
+    RegexSource(Vec<u8>),
+    Map(Arc<crate::pattern::Map>),
+    Acls(Arc<crate::acl::Condition>),
+    /// The table of the `tr` converter.
+    Table(Arc<[u8; 256]>),
+}
+
+/// Access to a list by position, with what C finds in the zeroed slots after it.
+pub trait Args {
+    fn str_at(&self, at: usize) -> Option<&[u8]>;
+    fn sint_at(&self, at: usize) -> Option<i64>;
+}
+
+impl Args for [Arg] {
+    fn str_at(&self, at: usize) -> Option<&[u8]> {
+        match self.get(at) {
+            Some(Arg::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn sint_at(&self, at: usize) -> Option<i64> {
+        match self.get(at) {
+            Some(Arg::Sint(v)) => Some(*v),
+            _ => None,
+        }
+    }
+}
+
+/// A list as parsed.
+#[derive(Debug)]
+pub struct Parsed {
+    pub args: Vec<Arg>,
+    /// Number of arguments, as C returns it.
+    pub count: usize,
+    /// Bytes consumed.
+    pub end: usize,
+    /// Whether C allocates a list, which is when a fetch's check runs.
+    pub allocated: bool,
+}
+
+/// Why a list was rejected.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArgError {
+    pub message: String,
+    /// Number of the arguments accepted before the fault.
+    pub at_arg: usize,
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Parses the arguments `spec` describes from `input`, which starts right after
+/// the keyword (`make_arg_list`). `max_len` is `tune.bufsize`.
+pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgError> {
+    let at = |i: usize| input.get(i).copied().unwrap_or(0);
+    let parens = at(0) == b'(';
+    let mut pos = usize::from(parens);
+    let mut out = Parsed {
+        args: Vec::new(),
+        count: 0,
+        end: 0,
+        allocated: false,
+    };
+    let nbarg = spec.types.len();
+    let max_len = max_len.saturating_sub(1);
+
+    if nbarg > 0 && (parens || spec.min > 0) {
+        out.allocated = true;
+        while out.count < nbarg {
+            let kind = spec.types[out.count];
+            let mut word = Vec::new();
+            let (mut single, mut double) = (false, false);
+            while parens && at(pos) != 0 && word.len() < max_len {
+                let c = at(pos);
+                if c == b'"' && !single {
+                    double = !double;
+                    pos += 1;
+                } else if c == b'\'' && !double {
+                    single = !single;
+                    pos += 1;
+                } else if c == b'\\' && !single {
+                    let next = at(pos + 1);
+                    if next == 0 {
+                        return Err(ArgError {
+                            message: format!(
+                                "failed to parse '{}' after '{}' as type '{}' at position {}",
+                                text(input.get(pos..).unwrap_or_default()),
+                                text(&word),
+                                kind.name(),
+                                out.count + 1
+                            ),
+                            at_arg: out.count,
+                        });
+                    }
+                    let (byte, used) = match next {
+                        b'\\' | b' ' | b'"' | b'\'' => (next, 2),
+                        b'r' => (b'\r', 2),
+                        b'n' => (b'\n', 2),
+                        b't' => (b'\t', 2),
+                        _ => (b'\\', 1),
+                    };
+                    word.push(byte);
+                    pos += used;
+                } else {
+                    if !single && !double && (c == b',' || c == b')') {
+                        break;
+                    }
+                    word.push(c);
+                    pos += 1;
+                }
+            }
+            if parens && !matches!(at(pos), 0 | b',' | b')') {
+                return Err(ArgError {
+                    message: format!(
+                        "too small buffer size to store decoded argument {}, increase bufsize ?",
+                        out.count + 1
+                    ),
+                    at_arg: out.count,
+                });
+            }
+
+            let empty = word.is_empty();
+            if empty && !matches!(kind, ArgType::Str | ArgType::Reg) {
+                // The slot already has its type, with a zero value.
+                if out.count > 0 {
+                    out.args.push(match kind {
+                        ArgType::Sint => Arg::Sint(0),
+                        ArgType::Ipv6 => Arg::Ipv6(Ipv6Addr::UNSPECIFIED),
+                        _ => Arg::Empty,
+                    });
+                } else {
+                    out.allocated = false;
+                }
+                if out.count >= spec.min {
+                    break;
+                }
+                return Err(ArgError {
+                    message: format!(
+                        "expected type '{}' at position {}, but got nothing",
+                        kind.name(),
+                        out.count + 1
+                    ),
+                    at_arg: out.count,
+                });
+            }
+
+            // What C parses stops at a NUL.
+            let value = match kind {
+                ArgType::Str => Some(Arg::Str(word.clone())),
+                ArgType::Reg => Some(Arg::RegexSource(word.clone())),
+                ArgType::Sint => {
+                    let (v, used) = read_i64(&word);
+                    (used >= word.len()).then_some(Arg::Sint(v))
+                }
+                ArgType::Ipv4 => ip::parse_ipv4(&word).map(Arg::Ipv4),
+                ArgType::Mask4 => ip::parse_mask4(&word).map(Arg::Ipv4),
+                ArgType::Ipv6 => ip::parse_ipv6(&word).map(Arg::Ipv6),
+                ArgType::Mask6 => ip::parse_mask6(&word).map(Arg::Ipv6),
+                ArgType::Time => units::parse_time(&word, units::TimeUnit::Millis)
+                    .value
+                    .ok()
+                    .map(|v| Arg::Sint(i64::from(v))),
+                ArgType::Size => units::parse_size_u32(&word)
+                    .ok()
+                    .map(|v| Arg::Sint(i64::from(v))),
+            };
+            let Some(value) = value else {
+                return Err(ArgError {
+                    message: format!(
+                        "failed to parse '{}' as type '{}' at position {}",
+                        text(&word),
+                        kind.name(),
+                        out.count + 1
+                    ),
+                    at_arg: out.count,
+                });
+            };
+            out.args.push(value);
+            out.count += 1;
+            if !parens || at(pos) == 0 || at(pos) == b')' || out.count >= nbarg {
+                break;
+            }
+            // skip the comma
+            pos += 1;
+        }
+    }
+
+    if out.count < spec.min {
+        let kind = spec
+            .types
+            .get(out.count)
+            .map_or("end of arguments", |k| k.name());
+        return Err(ArgError {
+            message: format!(
+                "missing arguments (got {}/{}), type '{kind}' expected",
+                out.count, spec.min
+            ),
+            at_arg: out.count,
+        });
+    }
+    if parens {
+        if at(pos) == b')' {
+            pos += 1;
+        } else {
+            let rest = input.get(pos..).unwrap_or_default();
+            let message = if rest.is_empty() {
+                "expected ')'".to_string()
+            } else {
+                format!("expected ')' before '{}'", text(rest))
+            };
+            let at_arg = if out.count > 1 {
+                out.count - 1
+            } else {
+                out.count
+            };
+            return Err(ArgError { message, at_arg });
+        }
+    }
+    out.end = pos;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INT_STR: Spec = Spec {
+        min: 1,
+        types: &[ArgType::Sint, ArgType::Str, ArgType::Sint],
+    };
+
+    fn error(input: &str, spec: Spec) -> String {
+        parse(input.as_bytes(), spec, 16384)
+            .expect_err("accepted")
+            .message
+    }
+
+    #[test]
+    fn lists() {
+        // a backslash does not protect the parenthesis
+        let p = parse(br#"(1,"a,b"\)',',x"#, INT_STR, 16384).expect("list");
+        assert_eq!(p.args.str_at(1), Some(&b"a,b\\"[..]));
+        let p = parse(br#"(-2,a\,7)x"#, INT_STR, 16384).expect("list");
+        assert_eq!(p.count, 3);
+        assert_eq!(p.args.str_at(1), Some(&b"a\\"[..]));
+        assert_eq!(
+            error("(a)", INT_STR),
+            "failed to parse 'a' as type 'integer' at position 1"
+        );
+        assert_eq!(
+            error("", INT_STR),
+            "expected type 'integer' at position 1, but got nothing"
+        );
+        assert_eq!(error("(1", INT_STR), "expected ')'");
+        assert_eq!(error("(x)", NONE), "expected ')' before 'x)'");
+        let p = parse(b"(1,a,)", INT_STR, 16384).expect("empty last");
+        assert_eq!((p.count, p.args.sint_at(2)), (2, Some(0)));
+    }
+}

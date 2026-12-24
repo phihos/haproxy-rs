@@ -1,0 +1,497 @@
+www.Example.com:80methodPATCHget0
+www.Example.com:80hdr_cnt(x-v)eq3lt00
+www.Example.com:80req.hdr_val(x-v)1:80
+www.Example.com:80hdr_beg(x-v)a.b.com2001:db8::/320
+www.Example.com:80req.hdr(x-v)-i-mip10.0.0.110.0.0.0/8::10
+www.Example.com:80req.hdr(x-v)-mbin61616141420
+www.Example.com:80req.hdr(x-v)-i-msubabx:800
+www.Example.com:80methodHEADGET1
+www.Example.com:80method-iHEADPOST0
+www.Example.com:80req.hdr(x-v)-i-mip10.0.0.0/32::/00
+www.Example.com:80req.hdr(x-v)-mip10.0.0.0/810.0.0.10.0.0.0/00
+www.Example.com:80req.hdr_val(x-v)ne10
+www.Example.com:80req.hdr_ip(x-v)1.0.0.0/255.0.0.00
+www.Example.com:80methodGETHEAD1
+www.Example.com:80req.hdr(x-v)-mstr10.0.0.1/255.0.0.2550
+www.Example.com:80req.hdr_val(x-v):51
+www.Example.com:80req.hdr(x-v)-mbin61626161610
+www.Example.com:80method-iPATCHPOST0
+www.Example.com:80methodGETPATCH1
+www.Example.com:80req.hdr(x-v)-mbeg^a0
+www.Example.com:80hdr(x-v)::ffff:10.0.0.1/0
+www.Example.com:80req.hdr_ip(x-v)10.0.0.0/80
+www.Example.com:80req.hdr_ip(x-v)::110.0.0.1/255.0.0.2550
+www.Example.com:80req.hdr_val(x-v)ne10
+::10.0.0.1req.hdr(x-v)-mip10.0.0.110.0.0.1/255.0.0.2551
+::10.0.0.1req.hdr_val(x-v)1:80
+::10.0.0.1req.hdr_val(x-v)-i:51
+::10.0.0.1methodGETPOST1
+::10.0.0.1req.hdr(x-v)-mend2001:db8::/32PATCH0
+::10.0.0.1methodHEADPOST0
+::10.0.0.1req.hdr_val(x-v)10
+::10.0.0.1req.hdr_val(x-v)lt81
+::10.0.0.1method-igetGET1
+::10.0.0.1methodGETPATCH1
+::10.0.0.1req.hdr_ip(x-v)-i10.0.0.0/81.0.0.0/255.0.0.01
+::10.0.0.1hdr_cnt(x-v)le31
+::10.0.0.1method-iGETPOST1
+::10.0.0.1req.hdr(x-v)-i-mbin616241420
+::10.0.0.1hdr_dir(x-v)-i10.0.0.0/86110.0.0.1/255.0.0.2550
+::10.0.0.1req.hdr_val(x-v)le101
+::10.0.0.1req.hdr(x-v)-i-mip10.0.0.0/32::110.0.0.1/255.0.0.2551
+::10.0.0.1req.hdr(x-v)-mbin61616161620
+::10.0.0.1hdr_sub(x-v)/a/b0
+::10.0.0.1req.hdr(x-v)-mbin6161620
+10methodPATCHGET1
+10req.hdr(x-v)-i10/1
+10methodPOSTPATCH0
+10req.hdr(x-v)-mbin61626161610
+10req.hdr(x-v)-mip2001:db8::/321.0.0.0/255.0.0.0::ffff:0:0/960
+10hdr_beg(x-v)a.b0
+10req.hdr(x-v)-mip2001:db8::/320
+10req.hdr(x-v)-msub10.0.0.0/80
+10req.hdr(x-v)-mbin37610
+10req.hdr(x-v)-mbeg::ffff:10.0.0.1/0
+10req.hdr(x-v)-mip10.0.0.0/80
+10methodgetPOST0
+10req.hdr_val(x-v)le101
+10req.hdr(x-v)-mbin4142370
+10req.hdr_ip(x-v)-i10.0.0.1/255.0.0.25510.0.0.0/810.0.0.0/320
+10req.hdr_val(x-v):50
+10req.hdr(x-v)-mbin37610
+10req.hdr(x-v)-mdir/aA/0
+10req.hdr_val(x-v)7101
+10req.hdr_ip(x-v)::ffff:0:0/960
+10req.hdr(x-v)-i-mbin616161370
+10req.hdr_val(x-v):50
+10req.hdr(x-v)-mdirx:80get0
+10method-iPATCHGET1
+10hdr_beg(x-v)-i5:9::ffff:10.0.0.110.0.0.0/80
+10req.hdr(x-v)-mlen5:90
+10hdr(x-v)b$PATCH610
+10req.hdr(x-v)-mbin376161610
+req.hdr_val(x-v)le101
+req.hdr_ip(x-v)0.0.0.0/0::ffff:0:0/960
+req.hdr(x-v)-i-mip::ffff:0:0/96::/00
+method-igetPATCH0
+req.hdr_val(x-v):51
+methodPOSTget0
+methodPATCHget0
+req.hdr(x-v)-i-mreg^a5:90
+req.hdr(x-v)-mreg610
+req.hdr(x-v)-i-mreg10
+req.hdr(x-v)-mbin616161610
+hdr_cnt(x-v)-i11
+req.hdr(x-v)-mip10.0.0.10
+req.hdr_ip(x-v)2001:db8::/32::/00
+req.hdr(x-v)-mip::110.0.0.11.0.0.0/255.0.0.00
+req.hdr(x-v)-mbin616161370
+req.hdr(x-v)::10
+methodPOSTHEAD0
+req.hdr(x-v)-mreg10.0.0.1/255.0.0.255ab0
+req.hdr_ip(x-v)10.0.0.0/82001:db8::/320
+hdr_sub(x-v)2001:db8::/320
+req.hdr_val(x-v)le101
+method-iPATCHHEAD0
+req.hdr(x-v)-mend10.0.0.1/255.0.0.2550
+req.hdr_ip(x-v)0.0.0.0/00
+amethod-iPOSTPATCH0
+areq.hdr_val(x-v)le101
+areq.hdr(x-v)-mbin414261620
+areq.hdr_ip(x-v)-i10.0.0.0/321.0.0.0/255.0.0.00.0.0.0/00
+areq.hdr_val(x-v)gt10
+areq.hdr(x-v)-mbin61616141420
+areq.hdr(x-v)-i-mstrexample0
+ahdr_dom(x-v)a+?0
+areq.hdr_val(x-v)ne10
+areq.hdr(x-v)-mbin6161621
+areq.hdr(x-v)-mstr10example0
+amethodPATCHPOST0
+amethodgetGET1
+amethodgetPOST0
+areq.hdr(x-v)-mlen70
+amethodgetPOST0
+areq.hdr(x-v)-mbin3741420
+areq.hdr_val(x-v)lt81
+amethodPOSTGET1
+amethodHEADGET1
+amethod-iGETPATCH1
+ahdr_dir(x-v)-iGET0
+ahdr_sub(x-v)get::15:90
+areq.hdr(x-v)-mip1.0.0.0/255.0.0.00
+areq.hdr_ip(x-v)::ffff:0:0/9610.0.0.1::/00
+ahdr(x-v)getb$0
+11.0.0.1method-igetHEAD0
+11.0.0.1methodPATCHHEAD0
+11.0.0.1req.hdr(x-v)-i-mbin61626161610
+11.0.0.1req.hdr(x-v)-i-mbin414261620
+11.0.0.1hdr_end(x-v)-i0
+11.0.0.1req.hdr_val(x-v)7100
+11.0.0.1method-igetGET1
+11.0.0.1hdr_end(x-v)5:9::ffff:10.0.0.10
+11.0.0.1methodgetGET1
+11.0.0.1req.hdr(x-v)-mreg1a611
+11.0.0.1methodHEADget0
+11.0.0.1req.hdr(x-v)get0
+11.0.0.1method-iPATCHHEAD0
+11.0.0.1req.hdr(x-v)-i-mdirA0
+11.0.0.1req.hdr_val(x-v)lt80
+11.0.0.1req.hdr(x-v)-mbin61370
+2001:db8::5req.hdr_val(x-v)-i:50
+2001:db8::5req.hdr_ip(x-v)10.0.0.1/255.0.0.2551.0.0.0/255.0.0.00
+2001:db8::5req.hdr(x-v)-mbool11
+2001:db8::5hdr_beg(x-v)b$10
+2001:db8::5req.hdr(x-v)-mbin41426161610
+2001:db8::5req.hdr(x-v)-mlen30
+2001:db8::5req.hdr(x-v)-i-mbin41426161610
+2001:db8::5req.hdr(x-v)-mlen30
+2001:db8::5req.hdr(x-v)^a/a0
+2001:db8::5req.hdr(x-v)-i-mbin37610
+2001:db8::5methodGETget1
+2001:db8::5req.hdr(x-v)-i-mstr/a100
+2001:db8::5hdr_sub(x-v)/a0
+2001:db8::5req.hdr(x-v)-i-mbin6162370
+2001:db8::5req.hdr(x-v)-mbin61616161620
+2001:db8::5req.hdr(x-v)-mbin616161370
+2001:db8::5req.hdr(x-v)-mip10.0.0.1/255.0.0.25510.0.0.10
+2001:db8::5req.hdr(x-v)-mip10.0.0.1/255.0.0.25510.0.0.10
+-3hdr_end(x-v)61620
+-3req.hdr(x-v)102001:db8::/32.com0
+-3req.hdr(x-v)a0
+-3method-iPOSTGET1
+-3req.hdr(x-v)-mip10.0.0.1/255.0.0.2550
+-3req.hdr(x-v)-mbool11
+-3req.hdr_val(x-v)lt81
+-3req.hdr(x-v)-mbin6162610
+-3hdr_reg(x-v).coma+get0
+-3req.hdr(x-v)-mbin414261620
+-3methodGETPATCH1
+-3req.hdr(x-v)-mip::/010.0.0.1/255.0.0.2550
+-3req.hdr_val(x-v)ne10
+-3methodPOSTGET1
+-3req.hdr(x-v)/a/ba+b$0
+-3hdr_cnt(x-v)5:90
+aaahdr_dom(x-v)61ab2001:db8::/320
+aaareq.hdr(x-v)61ab0
+aaamethodPOSTget0
+aaareq.hdr(x-v)-mip::/0::10
+aaamethodgetGET1
+aaareq.hdr(x-v)-mip::10
+aaareq.hdr(x-v)-i::ffff:10.0.0.1::10
+aaamethodHEADPATCH0
+aaamethodgetPOST0
+aaareq.hdr(x-v)-mbin61370
+aaareq.hdr_ip(x-v)-i10.0.0.11.0.0.0/255.0.0.00
+aaareq.hdr_ip(x-v)10.0.0.0/80.0.0.0/00
+aaareq.hdr(x-v)-mdirb$0
+aaareq.hdr(x-v)-i-mdir10.0.0.10
+aaareq.hdr(x-v)-mip2001:db8::/32::/00
+aaareq.hdr(x-v)-mip1.0.0.0/255.0.0.00
+aaareq.hdr_val(x-v)le101
+aaareq.hdr(x-v)-mend0
+aaareq.hdr(x-v)-mbin61626161611
+aaareq.hdr(x-v)-mbin6161620
+aaareq.hdr(x-v)-mbin3741420
+aaareq.hdr_val(x-v)ge-31
+aaareq.hdr(x-v)-mbin616161611
+aaamethodGETPOST1
+aaareq.hdr(x-v)-mbin616161371
+aaareq.hdr(x-v)-mend2001:db8::/32a+.com0
+aaamethodgetHEAD0
+1.0.0.1method-iPOSTget0
+1.0.0.1req.hdr(x-v)-mbool11
+1.0.0.1req.hdr(x-v)-mreg10.0.0.0/80
+1.0.0.1methodPOSTget0
+1.0.0.1hdr_sub(x-v)-ia+2001:db8::/320
+1.0.0.1req.hdr(x-v)-i-mbin616161610
+1.0.0.1req.hdr_val(x-v):51
+1.0.0.1methodGETHEAD1
+1.0.0.1hdr_sub(x-v)a+/0
+1.0.0.1req.hdr(x-v)-i-mip::/01.0.0.0/255.0.0.02001:db8::/321
+1.0.0.1req.hdr_ip(x-v)1.0.0.0/255.0.0.0::ffff:0:0/961
+1.0.0.1hdr_sub(x-v)-i610
+1.0.0.1req.hdr(x-v)-mreg10.0.0.1/255.0.0.2550
+1.0.0.1req.hdr(x-v)-i-mip10.0.0.1/255.0.0.2550
+1.0.0.1hdr_reg(x-v)-i10.0.0.0/8A.com0
+1.0.0.1methodPOSTHEAD0
+1.0.0.1req.hdr(x-v)-i-mip10.0.0.10
+10.0.0.1req.hdr(x-v)61622001:db8::/32example0
+10.0.0.1hdr_sub(x-v)x:800
+10.0.0.1req.hdr_val(x-v)gt11
+10.0.0.1req.hdr(x-v)-mdir/aGET0
+10.0.0.1req.hdr(x-v)-mip10.0.0.1/255.0.0.2551
+10.0.0.1req.hdr_val(x-v)-i1:80
+10.0.0.1hdr_dom(x-v)GETPATCHa.b0
+10.0.0.1req.hdr(x-v)-mbool11
+10.0.0.1req.hdr(x-v)-i-mbin61616161620
+10.0.0.1req.hdr_val(x-v)le101
+10.0.0.1req.hdr_ip(x-v)::10
+10.0.0.1req.hdr(x-v)-mip0.0.0.0/010.0.0.0/81
+10.0.0.1req.hdr(x-v)-mbool11
+10.0.0.1req.hdr(x-v)-i-mbin3761620
+10.0.0.1req.hdr(x-v)-mip::/010.0.0.0/810.0.0.0/321
+10.0.0.1req.hdr(x-v)-iab10.0.0.11
+10.0.0.1req.hdr_val(x-v)ge-30
+10.0.0.1req.hdr(x-v)-mbin61616141420
+10.0.0.1req.hdr_val(x-v):50
+10.0.0.1req.hdr(x-v)-mbin4142370
+7methodPOSTGET1
+7req.hdr_ip(x-v)1.0.0.0/255.0.0.010.0.0.1/255.0.0.255::/00
+7hdr_beg(x-v)a bb$::ffff:10.0.0.10
+7methodPATCHGET1
+7req.hdr(x-v)-i-mbin616161610
+7hdr_len(x-v)gt10
+7req.hdr_val(x-v)-i:50
+7hdr_sub(x-v)5:910
+7req.hdr(x-v)PATCH0
+7req.hdr(x-v)-mbin3741421
+7req.hdr_ip(x-v)10.0.0.12001:db8::/320
+7req.hdr_val(x-v)7:1
+7methodGETHEAD1
+7req.hdr_val(x-v)ne10
+7req.hdr(x-v)-mlen11
+7req.hdr(x-v)-mstr1102001:db8::/320
+7req.hdr_val(x-v)-i7101
+abc10hdr_len(x-v)170
+abc10hdr_dir(x-v)5:90
+abc10req.hdr(x-v)-mip0.0.0.0/00
+abc10req.hdr(x-v)-mbin376161610
+abc10methodgetHEAD0
+abc10req.hdr(x-v)-i-mbin616161610
+abc10req.hdr_ip(x-v)1.0.0.0/255.0.0.010.0.0.10
+abc10req.hdr(x-v)-mbin414261620
+abc10req.hdr(x-v)-mstr/0
+abc10req.hdr(x-v)-mbeg.com5:9a b0
+abc10hdr_beg(x-v)/.com0
+abc10methodPATCHHEAD0
+abc10req.hdr(x-v)-i-mip0.0.0.0/010.0.0.1/255.0.0.2550
+abc10req.hdr(x-v)-mbin61626161610
+abc10methodGETget1
+abc10req.hdr_ip(x-v)10.0.0.1/255.0.0.2550
+abc10method-igetPATCH0
+abc10req.hdr_val(x-v)le101
+abc10req.hdr(x-v)-mbin6141420
+abc10req.hdr_val(x-v)1:80
+abc10req.hdr(x-v)-mbin414261620
+abc10methodgetGET1
+x.a.breq.hdr(x-v)-mbin6162610
+x.a.bmethod-iHEADPATCH0
+x.a.breq.hdr(x-v)-mstr/ab$0
+x.a.breq.hdr(x-v)-mip1.0.0.0/255.0.0.00
+x.a.breq.hdr_val(x-v)1:80
+x.a.breq.hdr(x-v)-mdom10.0.0.10
+x.a.breq.hdr_val(x-v)-i10
+x.a.breq.hdr(x-v)-mip2001:db8::/320
+x.a.bhdr_sub(x-v)10.0.0.1610
+x.a.bmethodPOSTHEAD0
+x.a.breq.hdr(x-v)-mbin3761620
+x.a.bmethodPATCHHEAD0
+x.a.breq.hdr(x-v)::1x:800
+x.a.breq.hdr_val(x-v)-igt10
+x.a.breq.hdr_val(x-v)-i7100
+x.a.bmethod-igetHEAD0
+x.a.breq.hdr_val(x-v)lt81
+x.a.breq.hdr(x-v)-mbin4142610
+x.a.breq.hdr(x-v)-mip10.0.0.0/81.0.0.0/255.0.0.010.0.0.1/255.0.0.2550
+x.a.breq.hdr_val(x-v)lt81
+::1req.hdr(x-v)-i-mbin414261620
+::1req.hdr_val(x-v)-igt10
+::1req.hdr(x-v)-mip::ffff:0:0/962001:db8::/3210.0.0.0/80
+::1req.hdr_val(x-v)gt10
+::1req.hdr(x-v)-i-mend0.0.0.0/00
+::1req.hdr(x-v)-i-msubGET::10.0.0.0/01
+::1req.hdr(x-v)-mip2001:db8::/321.0.0.0/255.0.0.0::/01
+::1req.hdr(x-v)-i-mdirGET0
+::1req.hdr(x-v)-mbin61370
+::1req.hdr(x-v)-i-mend?0
+::1req.hdr(x-v)-i-mip10.0.0.0/320.0.0.0/01
+::1req.hdr(x-v)-i-mbin616241420
+::1req.hdr(x-v)-mbin4142610
+::1req.hdr(x-v)-mip2001:db8::/32::ffff:0:0/960
+::1methodgetHEAD0
+::1methodPOSTPATCH0
+::1req.hdr_val(x-v)7100
+::1req.hdr(x-v)-mip10.0.0.1/255.0.0.255::/01
+ABhdr_end(x-v)a b/aa+0
+ABreq.hdr(x-v)-mbin6161620
+ABreq.hdr_val(x-v):51
+ABreq.hdr(x-v)-i-mbin37610
+ABmethodgetPATCH0
+ABreq.hdr_val(x-v)-igt10
+ABmethodPATCHHEAD0
+ABreq.hdr_val(x-v)-i7:0
+ABhdr_dom(x-v)-iget/awww.example.com0
+ABreq.hdr_val(x-v)7100
+ABreq.hdr(x-v)-mbin616241421
+ABhdr(x-v)1061/0
+ABmethodHEADPOST0
+ABhdr_cnt(x-v)-ile31
+ABhdr_cnt(x-v)-i11
+ABmethodPATCHPOST0
+ABhdr_dom(x-v)::12001:db8::/32.com0
+ABmethodPOSTPATCH0
+ABhdr_sub(x-v)b$.com/a/b0
+a,b,abhdr(x-v)x:8061-30
+a,b,abreq.hdr(x-v)10www.example.comab1
+a,b,abreq.hdr(x-v)-mlen00
+a,b,abreq.hdr_val(x-v)ge-31
+a,b,abhdr_cnt(x-v)5:90
+a,b,abreq.hdr_val(x-v)-i5:90
+a,b,abreq.hdr_val(x-v)7:0
+a,b,abreq.hdr(x-v)-i-mfound10.0.0.1aba+1
+a,b,abreq.hdr(x-v)-mbool10
+a,b,abreq.hdr_val(x-v)lt81
+a,b,abhdr_dom(x-v)-i616162example0
+a,b,abreq.hdr_val(x-v)-i1:80
+a,b,abreq.hdr_ip(x-v)-i::/00
+a,b,abreq.hdr(x-v)^a61-30
+a,b,abreq.hdr_val(x-v)ne10
+a,b,abreq.hdr_val(x-v)ge-31
+a,b,abhdr_reg(x-v)a b/a/b0
+a,b,abmethodGETHEAD1
+a,b,abreq.hdr_val(x-v)gt10
+PATCHreq.hdr(x-v)-i-mbin6162370
+PATCHreq.hdr(x-v)-mlen10
+PATCHmethod-iPOSTPATCH0
+PATCHreq.hdr(x-v)-mbool10
+PATCHreq.hdr(x-v)-mbin61370
+PATCHreq.hdr(x-v)-i-mbin4142370
+PATCHmethodGETPOST1
+PATCHmethodgetPOST0
+PATCHhdr(x-v)100
+PATCHreq.hdr(x-v)-mbegPATCHx:801
+PATCHreq.hdr(x-v)-i.com100
+PATCHreq.hdr(x-v)-i-mbin6161620
+PATCHhdr_dir(x-v)aPATCH1
+PATCHhdr(x-v)a b0
+PATCHreq.hdr_ip(x-v)-i10.0.0.10
+PATCHhdr_beg(x-v)x:800
+PATCHreq.hdr(x-v)-i-mbin6161620
+PATCHhdr_end(x-v)-i2001:db8::/320
+PATCHreq.hdr(x-v)-mfound/a1
+PATCHmethodPATCHGET1
+PATCHreq.hdr_val(x-v)ne10
+PATCHreq.hdr(x-v)-mbin616161370
+PATCHhdr_sub(x-v).comGET0
+/a/b/creq.hdr_val(x-v)ge-31
+/a/b/cmethodgetGET1
+/a/b/chdr_cnt(x-v)-i11
+/a/b/chdr_reg(x-v)2001:db8::/320
+/a/b/creq.hdr_val(x-v)gt10
+/a/b/creq.hdr(x-v)b$610
+/a/b/creq.hdr(x-v)-mip10.0.0.1/255.0.0.2550
+/a/b/chdr_beg(x-v)-i1::ffff:10.0.0.10
+/a/b/creq.hdr_val(x-v)7:0
+/a/b/chdr_cnt(x-v)-i11
+/a/b/creq.hdr(x-v)-mbin41426161610
+/a/b/creq.hdr(x-v)-i-mip2001:db8::/320
+/a/b/creq.hdr_val(x-v)7:0
+/a/b/chdr_len(x-v)-ieq3lt01
+/a/b/creq.hdr_val(x-v)-ile101
+/a/b/cmethodgetPOST0
+/a/b/creq.hdr(x-v)-mbin61616161620
+::ffff:10.0.0.1req.hdr_val(x-v)le101
+::ffff:10.0.0.1methodGETPOST1
+::ffff:10.0.0.1hdr(x-v)10.0.0.1example/0
+::ffff:10.0.0.1hdr_dom(x-v)-i5:9ab$0
+::ffff:10.0.0.1req.hdr(x-v)-mbin376161610
+::ffff:10.0.0.1hdr_dom(x-v)11
+::ffff:10.0.0.1method-iPATCHHEAD0
+::ffff:10.0.0.1hdr_dom(x-v)-i2001:db8::/320
+::ffff:10.0.0.1req.hdr_val(x-v)7100
+::ffff:10.0.0.1methodHEADget0
+::ffff:10.0.0.1req.hdr(x-v)-mbin4142370
+::ffff:10.0.0.1methodGETPATCH1
+::ffff:10.0.0.1req.hdr(x-v)-mbin4142370
+::ffff:10.0.0.1req.hdr(x-v)-mip::110.0.0.1/255.0.0.2551
+::ffff:10.0.0.1req.hdr(x-v)-mbool10
+::ffff:10.0.0.1methodgetHEAD0
+::ffff:10.0.0.1req.hdr(x-v)-mbegGET.com0
+::ffff:10.0.0.1req.hdr(x-v)-mbin616241420
+GETreq.hdr(x-v)-i-mip0.0.0.0/01.0.0.0/255.0.0.00
+GETreq.hdr(x-v)-mip10.0.0.0/320
+GETreq.hdr(x-v)-mbin616241420
+GETreq.hdr_ip(x-v)-i0.0.0.0/00
+GETreq.hdr_val(x-v)7100
+GETreq.hdr(x-v)-i-mbin616241420
+GETreq.hdr_ip(x-v)10.0.0.1/255.0.0.25510.0.0.0/32::ffff:0:0/960
+GETreq.hdr(x-v)-mbin61616141420
+GETreq.hdr_val(x-v)ne10
+GETreq.hdr(x-v)-i-mbin616161610
+GETmethodPATCHHEAD0
+GETmethodPOSTPATCH0
+GETreq.hdr_val(x-v)1:80
+GETmethod-iPATCHHEAD0
+GETreq.hdr(x-v)-mbin6162370
+GETmethod-iGETPOST1
+GETreq.hdr(x-v)-mbin61616141420
+GETreq.hdr(x-v)-mlen31
+GETreq.hdr(x-v)-msub?-30
+GETreq.hdr(x-v)-mbin6162610
+GEThdr_dom(x-v).com0
+GETreq.hdr_val(x-v)-i-i10
+GETreq.hdr(x-v)-i-mbin61626161610
+GEThdr_sub(x-v)-i61620
+GETreq.hdr_val(x-v)ge-31
+www.example.comreq.hdr_val(x-v)lt81
+www.example.comreq.hdr(x-v)-mbin6141420
+www.example.comreq.hdr(x-v)-i-mip0.0.0.0/010.0.0.1::10
+www.example.comreq.hdr_ip(x-v)::1::/00
+www.example.commethod-igetPOST0
+www.example.comreq.hdr_val(x-v)-i:51
+www.example.comreq.hdr(x-v)-mdirget0
+www.example.comreq.hdr(x-v)-mstr10
+www.example.comreq.hdr(x-v)-mbool10
+www.example.comreq.hdr(x-v)-mbin616161610
+www.example.commethod-iHEADget0
+www.example.comreq.hdr_val(x-v)eq3lt00
+www.example.comhdr_reg(x-v)-i^a2001:db8::/320
+www.example.comreq.hdr_ip(x-v)-i::110.0.0.0/80
+www.example.comreq.hdr(x-v)-mbin6161620
+www.example.comhdr_cnt(x-v)11
+www.example.commethod-iPOSTget0
+www.example.comhdr_dom(x-v)ab0
+www.example.comreq.hdr_val(x-v):51
+www.example.comreq.hdr_ip(x-v)10.0.0.0/80.0.0.0/00
+www.example.comreq.hdr(x-v)-mbin414261620
+www.example.comreq.hdr(x-v)-mbin4142610
+/x/a?breq.hdr(x-v)-mfound/a/ba1
+/x/a?breq.hdr_ip(x-v)::ffff:0:0/960
+/x/a?breq.hdr(x-v)-mip::1::ffff:0:0/960
+/x/a?bhdr_sub(x-v)get0
+/x/a?breq.hdr(x-v)-mbin4142370
+/x/a?bmethod-iHEADPATCH0
+/x/a?bmethodPOSTHEAD0
+/x/a?bmethod-iHEADget0
+/x/a?breq.hdr(x-v)-i-mfound61621
+/x/a?breq.hdr_val(x-v)7:0
+/x/a?bmethod-iHEADget0
+/x/a?breq.hdr_val(x-v)ge-31
+/x/a?breq.hdr(x-v)-mbin37610
+/x/a?breq.hdr(x-v)-i-mbin37610
+/x/a?bmethodGETHEAD1
+/x/a?breq.hdr(x-v)-i-mdirPATCH0
+/x/a?bhdr_reg(x-v)a1
+/x/a?breq.hdr_val(x-v)le101
+/x/a?breq.hdr_ip(x-v)10.0.0.0/320
+/x/a?bmethodgetHEAD0
+/x/a?bmethodGETPOST1
+/x/a?breq.hdr(x-v)-mip::110.0.0.0/320
+/x/a?breq.hdr(x-v)-mbin6141420
+/x/a?breq.hdr_val(x-v)7:0
+10.9.8.1req.hdr_val(x-v)-ige-30
+10.9.8.1req.hdr(x-v)-mbegx:80GET0
+10.9.8.1req.hdr(x-v)-mdom::ffff:10.0.0.10
+10.9.8.1req.hdr(x-v)-mfound10b$PATCH1
+10.9.8.1hdr_reg(x-v)1/a/b0.0.0.0/01
+10.9.8.1method-iGETget1
+10.9.8.1req.hdr(x-v)-mfound10.0.0.1/255.0.0.255b$10.0.0.11
+10.9.8.1req.hdr_ip(x-v)10.0.0.0/81
+10.9.8.1req.hdr_val(x-v)-ine10
+10.9.8.1hdr_end(x-v)6162/0.0.0.0/00
+10.9.8.1method-iHEADPATCH0
+10.9.8.1req.hdr_val(x-v)ne10
+10.9.8.1hdr_len(x-v)-i10
+10.9.8.1req.hdr(x-v)-mbool11
+10.9.8.1req.hdr_val(x-v)7:1
+10.9.8.1hdr(x-v)A0

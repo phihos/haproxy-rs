@@ -1,0 +1,470 @@
+//! Sample expressions: a fetch and its converters.
+//! C: sample.c: sample_parse_expr, sample_parse_expr_cnv, sample_process
+
+use crate::acl::AclSet;
+use crate::args::{self, Arg};
+use crate::context::Context;
+use crate::pattern::PatternStore;
+use crate::registry::{self, Conv, Fetch};
+use crate::sample::{Cast, Sample, SmpType};
+use crate::vars::VarDesc;
+
+/// Where arguments are used (`ARGC_*`), which late error messages name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ArgContext {
+    #[default]
+    Acl,
+    Stk,
+    Trk,
+    Log,
+    LogSd,
+    Hrq,
+    Hrs,
+    Uif,
+    Rdr,
+    Cap,
+    Srv,
+    Spoe,
+    Ubk,
+    Usrv,
+    Herr,
+    Opt,
+    Tco,
+    Tse,
+    Trq,
+    Trs,
+    Tck,
+    Cfg,
+    Cli,
+    Otel,
+}
+
+impl ArgContext {
+    fn place(self) -> &'static str {
+        match self {
+            ArgContext::Acl => "in",
+            ArgContext::Stk => "in stick rule in",
+            ArgContext::Trk => "in tracking rule in",
+            ArgContext::Log => "in log-format string in",
+            ArgContext::LogSd => "in log-format-sd string in",
+            ArgContext::Hrq => "in http-request expression in",
+            ArgContext::Hrs => "in http-response response in",
+            ArgContext::Uif => "in unique-id-format string in",
+            ArgContext::Rdr => "in redirect format string in",
+            ArgContext::Cap => "in capture rule in",
+            ArgContext::Srv => "in server directive in",
+            ArgContext::Spoe => "in spoe-message directive in",
+            ArgContext::Ubk => "in use_backend expression in",
+            ArgContext::Usrv => "in use-server or balance expression in",
+            ArgContext::Herr => "in http-error directive in",
+            ArgContext::Opt => "in option directive in",
+            ArgContext::Tco => "in tcp-request connection expression in",
+            ArgContext::Tse => "in tcp-request session expression in",
+            ArgContext::Trq => "in tcp-request content expression in",
+            ArgContext::Trs => "in tcp-response content expression in",
+            ArgContext::Tck => "in tcp-check expression in",
+            ArgContext::Cfg => "in configuration expression in",
+            ArgContext::Cli => "in CLI expression in",
+            ArgContext::Otel => "in otel-scope directive in",
+        }
+    }
+}
+
+/// A warning for the configuration's diagnostics. `diag` ones are only shown in
+/// diagnostic mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warning {
+    pub diag: bool,
+    pub message: String,
+}
+
+/// A regular expression that did not compile. C only compiles them when the
+/// proxy is complete, so the message is due then.
+#[derive(Debug, Clone)]
+pub struct BadRegex {
+    context: ArgContext,
+    fetch: &'static str,
+    conv: &'static str,
+    file: String,
+    line: u32,
+    source: String,
+    arg: usize,
+    /// `None` if there is no regex at all.
+    error: Option<String>,
+}
+
+impl BadRegex {
+    /// The message for the proxy `proxy` (`smp_resolve_args`).
+    pub fn message(&self, proxy: &str) -> String {
+        let ctx = if self.context == ArgContext::Acl {
+            "ACL keyword"
+        } else {
+            "sample fetch keyword"
+        };
+        let tail = format!(
+            "in arg {} of conversion keyword '{}' for {ctx} '{}' {} proxy '{proxy}'",
+            self.arg + 1,
+            self.conv,
+            self.fetch,
+            self.context.place()
+        );
+        let (file, line) = (&self.file, self.line);
+        match &self.error {
+            Some(error) => format!(
+                "parsing [{file}:{line}]: error in regex '{}' {tail} : {error}.\n",
+                self.source
+            ),
+            None => format!("parsing [{file}:{line}]: missing regex {tail}.\n"),
+        }
+    }
+}
+
+/// What parsing needs to know and what it leaves behind.
+#[derive(Debug)]
+pub struct ParseEnv {
+    pub file: String,
+    pub line: u32,
+    pub context: ArgContext,
+    /// `tune.bufsize`.
+    pub bufsize: usize,
+    /// Whether host names in address patterns may be resolved.
+    pub resolve: bool,
+    pub warnings: Vec<Warning>,
+    pub bad_regexes: Vec<BadRegex>,
+    pub patterns: PatternStore,
+    /// `proc` variables that exist from the start.
+    pub proc_vars: Vec<VarDesc>,
+    /// The ACLs of the current proxy.
+    pub acls: AclSet,
+    /// The keywords being parsed, for late messages.
+    keywords: (&'static str, &'static str),
+}
+
+impl Default for ParseEnv {
+    fn default() -> ParseEnv {
+        ParseEnv {
+            file: String::new(),
+            line: 0,
+            context: ArgContext::default(),
+            bufsize: 16384,
+            resolve: true,
+            warnings: Vec::new(),
+            bad_regexes: Vec::new(),
+            patterns: PatternStore::default(),
+            proc_vars: Vec::new(),
+            acls: AclSet::default(),
+            keywords: ("", ""),
+        }
+    }
+}
+
+impl ParseEnv {
+    pub(crate) fn warn(&mut self, message: String) {
+        self.warnings.push(Warning {
+            diag: false,
+            message,
+        });
+    }
+
+    pub(crate) fn diag(&mut self, message: String) {
+        self.warnings.push(Warning {
+            diag: true,
+            message,
+        });
+    }
+
+    pub(crate) fn set_keywords(&mut self, fetch: &'static str, conv: &'static str) {
+        self.keywords = (fetch, conv);
+    }
+
+    /// Compiles the regex argument `at`, or keeps the error for later.
+    pub(crate) fn compile_regex(&mut self, args: &mut [Arg], at: usize, ignore_case: bool) {
+        let Some(Arg::RegexSource(source)) = args.get(at) else {
+            return;
+        };
+        let shown = String::from_utf8_lossy(source).into_owned();
+        let compiled = if source.is_empty() {
+            Err(None)
+        } else {
+            crate::regex::Regex::new(source, ignore_case).map_err(Some)
+        };
+        match compiled {
+            Ok(r) => args[at] = Arg::Regex(std::sync::Arc::new(r)),
+            Err(error) => self.bad_regexes.push(BadRegex {
+                context: self.context,
+                fetch: self.keywords.0,
+                conv: self.keywords.1,
+                file: self.file.clone(),
+                line: self.line,
+                source: shown,
+                arg: at,
+                error,
+            }),
+        }
+    }
+}
+
+/// `is_idchar()`: what keywords are made of.
+pub fn is_keyword_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'+' | b':')
+}
+
+pub(crate) fn keyword_len(text: &[u8]) -> usize {
+    text.iter().take_while(|&&c| is_keyword_char(c)).count()
+}
+
+fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(text)
+}
+
+#[derive(Debug, Clone)]
+pub struct Converter {
+    pub conv: &'static Conv,
+    pub args: Vec<Arg>,
+}
+
+/// A parsed expression.
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub fetch: &'static Fetch,
+    pub args: Vec<Arg>,
+    pub convs: Vec<Converter>,
+}
+
+impl std::fmt::Debug for Fetch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+impl std::fmt::Debug for Conv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+/// The words of a line and the one being parsed.
+pub(crate) struct Words<'w, 'a> {
+    pub words: &'w [&'a [u8]],
+    pub index: usize,
+    /// Converters may follow as further words (the old syntax).
+    pub spaced: bool,
+    /// Trailing text ends the expression instead of being an error.
+    pub partial: bool,
+}
+
+impl Expr {
+    /// Parses the expression starting at `words[*index]`. Further words that
+    /// name converters belong to it; `*index` is left at the last one looked at
+    /// as in C.
+    pub fn parse(words: &[&[u8]], index: &mut usize, env: &mut ParseEnv) -> Result<Expr, String> {
+        let mut w = Words {
+            words,
+            index: *index,
+            spaced: true,
+            partial: false,
+        };
+        let out = Expr::parse_words(&mut w, env);
+        *index = w.index;
+        out.map(|(e, _)| e)
+    }
+
+    /// Parses an expression at the start of `text` and returns how much of it
+    /// was used.
+    pub fn parse_prefix(text: &[u8], env: &mut ParseEnv) -> Result<(Expr, usize), String> {
+        let words = [text];
+        let mut w = Words {
+            words: &words,
+            index: 0,
+            spaced: true,
+            partial: true,
+        };
+        Expr::parse_words(&mut w, env)
+    }
+
+    fn parse_words(w: &mut Words<'_, '_>, env: &mut ParseEnv) -> Result<(Expr, usize), String> {
+        let text = w.words.get(w.index).copied().unwrap_or_default();
+        let len = keyword_len(text);
+        if len == 0 {
+            return Err("missing fetch method".to_string());
+        }
+        let name = &text[..len];
+        let Some(fetch) = registry::find_fetch(name) else {
+            return Err(format!("unknown fetch method '{}'", lossy(name)));
+        };
+        let (args, end) = Expr::fetch_args(fetch, &text[len..], env)
+            .map_err(|e| e.message(lossy(name).as_ref()))?;
+        let mut expr = Expr {
+            fetch,
+            args,
+            convs: Vec::new(),
+        };
+        let end = expr.parse_converters(w, len + end, env)?;
+        Ok((expr, end))
+    }
+
+    /// Parses and checks the arguments of a fetch.
+    pub(crate) fn fetch_args(
+        fetch: &'static Fetch,
+        text: &[u8],
+        env: &mut ParseEnv,
+    ) -> Result<(Vec<Arg>, usize), FetchArgError> {
+        env.set_keywords(fetch.name, "");
+        let parsed = args::parse(text, fetch.args, env.bufsize)
+            .map_err(|e| FetchArgError::Syntax(e.message))?;
+        let mut list = parsed.args;
+        if parsed.allocated
+            && let Some(check) = fetch.check
+        {
+            check(&mut list, env).map_err(FetchArgError::Check)?;
+        }
+        Ok((list, parsed.end))
+    }
+
+    /// Parses the converters that follow the fetch, from offset `pos` of the
+    /// current word (`sample_parse_expr_cnv`). Returns where it stopped.
+    pub(crate) fn parse_converters(
+        &mut self,
+        w: &mut Words<'_, '_>,
+        mut pos: usize,
+        env: &mut ParseEnv,
+    ) -> Result<usize, String> {
+        let mut previous = self.fetch.output;
+        let mut last: Option<&'static str> = None;
+        let mut text = w.words.get(w.index).copied().unwrap_or_default();
+        let at = |text: &[u8], i: usize| text.get(i).copied().unwrap_or(0);
+        loop {
+            if at(text, pos) != 0 && at(text, pos) != b',' {
+                if w.partial {
+                    break;
+                }
+                return Err(match last {
+                    Some(name) => format!("missing comma after converter '{name}'"),
+                    None => "missing comma after fetch keyword".to_string(),
+                });
+            }
+            while at(text, pos) == b',' {
+                pos += 1;
+            }
+            let mut new_word = false;
+            if at(text, pos) == 0 {
+                if !w.spaced {
+                    break;
+                }
+                w.index += 1;
+                match w.words.get(w.index) {
+                    Some(next) if !next.is_empty() => text = next,
+                    _ => break,
+                }
+                pos = 0;
+                new_word = true;
+            }
+            let len = keyword_len(text.get(pos..).unwrap_or_default());
+            let name = &text[pos..pos + len];
+            let Some(conv) = registry::find_conv(name) else {
+                // A word of its own that is no converter is not ours.
+                if w.spaced && (new_word || pos == 0) {
+                    break;
+                }
+                return Err(format!("unknown converter '{}'", lossy(name)));
+            };
+            last = Some(conv.name);
+            let cast = previous.cast_to(conv.input);
+            if cast == Cast::No {
+                return Err(format!("converter '{}' cannot be applied", conv.name));
+            }
+            if conv.output != SmpType::Same {
+                previous = conv.output;
+            } else if cast != Cast::Same {
+                previous = conv.input;
+            }
+            pos += len;
+            env.set_keywords(self.fetch.name, conv.name);
+            let parsed = args::parse(text.get(pos..).unwrap_or_default(), conv.args, env.bufsize)
+                .map_err(|e| {
+                format!(
+                    "invalid arg {} in converter '{}' : {}",
+                    e.at_arg + 1,
+                    conv.name,
+                    e.message
+                )
+            })?;
+            pos += parsed.end;
+            let mut list = parsed.args;
+            if let Some(check) = conv.check {
+                check(&mut list, env)
+                    .map_err(|e| format!("invalid args in converter '{}' : {e}", conv.name))?;
+            }
+            self.convs.push(Converter { conv, args: list });
+        }
+        Ok(pos)
+    }
+
+    /// The most accurate type of the result (`smp_expr_output_type`).
+    pub fn output_type(&self) -> SmpType {
+        let mut current = SmpType::Any;
+        let mut next = SmpType::Any;
+        let mut found = false;
+        for c in self.convs.iter().rev() {
+            if c.conv.output != SmpType::Same {
+                current = c.conv.output;
+                found = true;
+                break;
+            } else if current.cast_to(next) != Cast::Same {
+                return next;
+            }
+            next = c.conv.input;
+        }
+        if !found {
+            current = self.fetch.output;
+        }
+        if current.cast_to(next) != Cast::Same {
+            next
+        } else {
+            current
+        }
+    }
+
+    /// Runs the converters over a fetched sample (`sample_process_cnv`).
+    pub fn convert(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+        self.convs
+            .iter()
+            .all(|c| smp.data.convert(c.conv.input) && (c.conv.run)(&c.args, smp, ctx))
+    }
+
+    /// Fetches and converts into `smp`, whose options say how (`sample_process`).
+    /// On failure its flags still tell whether to try again later.
+    pub fn process(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+        (self.fetch.run)(&self.args, smp, ctx) && self.convert(smp, ctx)
+    }
+
+    /// The value as type `to` (`sample_fetch_as_type`). A result with
+    /// `MAY_CHANGE` set is only a hint to wait and has no usable value.
+    pub fn fetch_as(&self, opt: u32, to: SmpType, ctx: &mut dyn Context) -> Option<Sample> {
+        use crate::sample::{flag, opt as option};
+        let mut smp = Sample::new(opt);
+        if !self.process(&mut smp, ctx) {
+            let wait = smp.flags & flag::MAY_CHANGE != 0 && opt & option::FINAL == 0;
+            return wait.then_some(smp);
+        }
+        if !smp.data.convert(to) {
+            return None;
+        }
+        smp.flags &= !flag::MAY_CHANGE;
+        Some(smp)
+    }
+}
+
+pub(crate) enum FetchArgError {
+    Syntax(String),
+    Check(String),
+}
+
+impl FetchArgError {
+    fn message(self, name: &str) -> String {
+        match self {
+            FetchArgError::Syntax(e) => format!("fetch method '{name}' : {e}"),
+            FetchArgError::Check(e) => format!("invalid args in fetch method '{name}' : {e}"),
+        }
+    }
+}

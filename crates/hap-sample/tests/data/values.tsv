@@ -1,0 +1,1248 @@
+%[str(""),lower]
+%[str("/p/a/b"),lower]/p/a/b
+%[str("::ffff:1.2.3.4"),lower]::ffff:1.2.3.4
+%[str("99999999999999999999"),lower]99999999999999999999
+%[str("aGVsbG8"),lower]agvsbg8
+%[str("a.b.c."),lower]a.b.c.
+%[str(""),upper]
+%[str("/p/a/b"),upper]/P/A/B
+%[str("::ffff:1.2.3.4"),upper]::FFFF:1.2.3.4
+%[str("99999999999999999999"),upper]99999999999999999999
+%[str("aGVsbG8"),upper]AGVSBG8
+%[str("a.b.c."),upper]A.B.C.
+%[str(""),length]0
+%[str("/p/a/b"),length]6
+%[str("::ffff:1.2.3.4"),length]14
+%[str("99999999999999999999"),length]20
+%[str("aGVsbG8"),length]7
+%[str("a.b.c."),length]6
+%[str(""),reverse]
+%[str("/p/a/b"),reverse]b/a/p/
+%[str("::ffff:1.2.3.4"),reverse]4.3.2.1:ffff::
+%[str("99999999999999999999"),reverse]99999999999999999999
+%[str("aGVsbG8"),reverse]8GbsVGa
+%[str("a.b.c."),reverse].c.b.a
+%[str(""),reverse_dom]
+%[str("/p/a/b"),reverse_dom]/p/a/b
+%[str("::ffff:1.2.3.4"),reverse_dom]4.3.2.::ffff:1
+%[str("99999999999999999999"),reverse_dom]99999999999999999999
+%[str("aGVsbG8"),reverse_dom]aGVsbG8
+%[str("a.b.c."),reverse_dom]c.b.a
+%[str(""),hex]
+%[str("/p/a/b"),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),hex]61475673624738
+%[str("a.b.c."),hex]612E622E632E
+%[str(""),base2]
+%[str("/p/a/b"),base2]001011110111000000101111011000010010111101100010
+%[str("::ffff:1.2.3.4"),base2]0011101000111010011001100110011001100110011001100011101000110001001011100011001000101110001100110010111000110100
+%[str("99999999999999999999"),base2]0011100100111001001110010011100100111001001110010011100100111001001110010011100100111001001110010011100100111001001110010011100100111001001110010011100100111001
+%[str("aGVsbG8"),base2]01100001010001110101011001110011011000100100011100111000
+%[str("a.b.c."),base2]011000010010111001100010001011100110001100101110
+%[str(""),base64]
+%[str("/p/a/b"),base64]L3AvYS9i
+%[str("::ffff:1.2.3.4"),base64]OjpmZmZmOjEuMi4zLjQ=
+%[str("99999999999999999999"),base64]OTk5OTk5OTk5OTk5OTk5OTk5OTk=
+%[str("aGVsbG8"),base64]YUdWc2JHOA==
+%[str("a.b.c."),base64]YS5iLmMu
+%[str(""),ub64enc]
+%[str("/p/a/b"),ub64enc]L3AvYS9i
+%[str("::ffff:1.2.3.4"),ub64enc]OjpmZmZmOjEuMi4zLjQ
+%[str("99999999999999999999"),ub64enc]OTk5OTk5OTk5OTk5OTk5OTk5OTk
+%[str("aGVsbG8"),ub64enc]YUdWc2JHOA
+%[str("a.b.c."),ub64enc]YS5iLmMu
+%[str(""),b64dec,hex]
+%[str("/p/a/b"),b64dec,hex]
+%[str("::ffff:1.2.3.4"),b64dec,hex]
+%[str("99999999999999999999"),b64dec,hex]F7DF7DF7DF7DF7DF7DF7DF7DF7DF7D
+%[str("aGVsbG8"),b64dec,hex]
+%[str("a.b.c."),b64dec,hex]
+%[str(""),ub64dec,hex]
+%[str("/p/a/b"),ub64dec,hex]
+%[str("::ffff:1.2.3.4"),ub64dec,hex]
+%[str("99999999999999999999"),ub64dec,hex]F7DF7DF7DF7DF7DF7DF7DF7DF7DF7D
+%[str("aGVsbG8"),ub64dec,hex]68656C6C6F
+%[str("a.b.c."),ub64dec,hex]
+%[str(""),sha1,hex]DA39A3EE5E6B4B0D3255BFEF95601890AFD80709
+%[str("/p/a/b"),sha1,hex]D861FF82F649D21B32D37A2636738B053D57F728
+%[str("::ffff:1.2.3.4"),sha1,hex]ABC3377FB6A388CB0FD56EEFC5C5833264EFA79C
+%[str("99999999999999999999"),sha1,hex]5575F6EAC7F75A6ACC1CFA212344852879360C71
+%[str("aGVsbG8"),sha1,hex]8040A05C4A574D64D73FC9C18D93D89EFF5D9FCD
+%[str("a.b.c."),sha1,hex]FBBF113CB1A269F91900F2BF49447F1AFDB0402C
+%[str(""),crc32]0
+%[str("/p/a/b"),crc32]3188642025
+%[str("::ffff:1.2.3.4"),crc32]2849990085
+%[str("99999999999999999999"),crc32]895009039
+%[str("aGVsbG8"),crc32]2957044208
+%[str("a.b.c."),crc32]1029803504
+%[str(""),crc32(1)]2874071335
+%[str("/p/a/b"),crc32(1)]2897461679
+%[str("::ffff:1.2.3.4"),crc32(1)]2609568078
+%[str("99999999999999999999"),crc32(1)]1108212934
+%[str("aGVsbG8"),crc32(1)]3131781838
+%[str("a.b.c."),crc32(1)]2558873588
+%[str(""),crc32c]0
+%[str("/p/a/b"),crc32c]876879073
+%[str("::ffff:1.2.3.4"),crc32c]2712603932
+%[str("99999999999999999999"),crc32c]1097021880
+%[str("aGVsbG8"),crc32c]2504215334
+%[str("a.b.c."),crc32c]2394710678
+%[str(""),djb2]5381
+%[str("/p/a/b"),djb2]2106039205
+%[str("::ffff:1.2.3.4"),djb2]3488448543
+%[str("99999999999999999999"),djb2]3593246649
+%[str("aGVsbG8"),djb2]3666074711
+%[str("a.b.c."),djb2]3986316981
+%[str(""),djb2(1)]3719394183
+%[str("/p/a/b"),djb2(1)]3248805920
+%[str("::ffff:1.2.3.4"),djb2(1)]4079961151
+%[str("99999999999999999999"),djb2(1)]2047475775
+%[str("aGVsbG8"),djb2(1)]1252041151
+%[str("a.b.c."),djb2(1)]3847608800
+%[str(""),sdbm]0
+%[str("/p/a/b"),sdbm]2218961382
+%[str("::ffff:1.2.3.4"),sdbm]3430062470
+%[str("99999999999999999999"),sdbm]3482185344
+%[str("aGVsbG8"),sdbm]890505360
+%[str("a.b.c."),sdbm]2179970532
+%[str(""),wt6]4187620192
+%[str("/p/a/b"),wt6]2627142107
+%[str("::ffff:1.2.3.4"),wt6]4274695339
+%[str("99999999999999999999"),wt6]685087490
+%[str("aGVsbG8"),wt6]2393294522
+%[str("a.b.c."),wt6]4093342148
+%[str(""),xxh3]3244421341483603138
+%[str("/p/a/b"),xxh3]8995065913484896433
+%[str("::ffff:1.2.3.4"),xxh3]-1313234993069722755
+%[str("99999999999999999999"),xxh3]8203284787530287675
+%[str("aGVsbG8"),xxh3]251002666396326750
+%[str("a.b.c."),xxh3]-9069735800902159762
+%[str(""),xxh3(5)]4075412128446734485
+%[str("/p/a/b"),xxh3(5)]6713031292263462812
+%[str("::ffff:1.2.3.4"),xxh3(5)]-1904100444300055074
+%[str("99999999999999999999"),xxh3(5)]8007921778162439531
+%[str("aGVsbG8"),xxh3(5)]-6567481441351092469
+%[str("a.b.c."),xxh3(5)]6781409694862548142
+%[str(""),xxh32]46947589
+%[str("/p/a/b"),xxh32]3334052320
+%[str("::ffff:1.2.3.4"),xxh32]2742687097
+%[str("99999999999999999999"),xxh32]2842017873
+%[str("aGVsbG8"),xxh32]2232055210
+%[str("a.b.c."),xxh32]2971020941
+%[str(""),xxh32(7)]3618484216
+%[str("/p/a/b"),xxh32(7)]3055919569
+%[str("::ffff:1.2.3.4"),xxh32(7)]2418580123
+%[str("99999999999999999999"),xxh32(7)]4204406985
+%[str("aGVsbG8"),xxh32(7)]1011977262
+%[str("a.b.c."),xxh32(7)]1395942907
+%[str(""),xxh64]-1205034819632174695
+%[str("/p/a/b"),xxh64]-6132185414564358215
+%[str("::ffff:1.2.3.4"),xxh64]8406877197597255305
+%[str("99999999999999999999"),xxh64]8753195944591109809
+%[str("aGVsbG8"),xxh64]-8473365346990533983
+%[str("a.b.c."),xxh64]6757497173778525754
+%[str(""),xxh64(9)]-3036156307883471366
+%[str("/p/a/b"),xxh64(9)]-7493113439759481694
+%[str("::ffff:1.2.3.4"),xxh64(9)]7568735774009622609
+%[str("99999999999999999999"),xxh64(9)]-610259460358476183
+%[str("aGVsbG8"),xxh64(9)]-8005133527772121130
+%[str("a.b.c."),xxh64(9)]3841346417592070692
+%[str(""),field(1,/)]
+%[str("/p/a/b"),field(1,/)]
+%[str("::ffff:1.2.3.4"),field(1,/)]::ffff:1.2.3.4
+%[str("99999999999999999999"),field(1,/)]99999999999999999999
+%[str("aGVsbG8"),field(1,/)]aGVsbG8
+%[str("a.b.c."),field(1,/)]a.b.c.
+%[str(""),field(2,",")]
+%[str("/p/a/b"),field(2,",")]
+%[str("::ffff:1.2.3.4"),field(2,",")]
+%[str("99999999999999999999"),field(2,",")]
+%[str("aGVsbG8"),field(2,",")]
+%[str("a.b.c."),field(2,",")]
+%[str(""),field(-1,",")]
+%[str("/p/a/b"),field(-1,",")]/p/a/b
+%[str("::ffff:1.2.3.4"),field(-1,",")]::ffff:1.2.3.4
+%[str("99999999999999999999"),field(-1,",")]99999999999999999999
+%[str("aGVsbG8"),field(-1,",")]aGVsbG8
+%[str("a.b.c."),field(-1,",")]a.b.c.
+%[str(""),field(-2,",",2)]
+%[str("/p/a/b"),field(-2,",",2)]
+%[str("::ffff:1.2.3.4"),field(-2,",",2)]
+%[str("99999999999999999999"),field(-2,",",2)]
+%[str("aGVsbG8"),field(-2,",",2)]
+%[str("a.b.c."),field(-2,",",2)]
+%[str(""),field(1,",",2)]
+%[str("/p/a/b"),field(1,",",2)]/p/a/b
+%[str("::ffff:1.2.3.4"),field(1,",",2)]::ffff:1.2.3.4
+%[str("99999999999999999999"),field(1,",",2)]99999999999999999999
+%[str("aGVsbG8"),field(1,",",2)]aGVsbG8
+%[str("a.b.c."),field(1,",",2)]a.b.c.
+%[str(""),field(3,",")]
+%[str("/p/a/b"),field(3,",")]
+%[str("::ffff:1.2.3.4"),field(3,",")]
+%[str("99999999999999999999"),field(3,",")]
+%[str("aGVsbG8"),field(3,",")]
+%[str("a.b.c."),field(3,",")]
+%[str(""),word(1,/)]
+%[str("/p/a/b"),word(1,/)]p
+%[str("::ffff:1.2.3.4"),word(1,/)]::ffff:1.2.3.4
+%[str("99999999999999999999"),word(1,/)]99999999999999999999
+%[str("aGVsbG8"),word(1,/)]aGVsbG8
+%[str("a.b.c."),word(1,/)]a.b.c.
+%[str(""),word(2,",")]
+%[str("/p/a/b"),word(2,",")]
+%[str("::ffff:1.2.3.4"),word(2,",")]
+%[str("99999999999999999999"),word(2,",")]
+%[str("aGVsbG8"),word(2,",")]
+%[str("a.b.c."),word(2,",")]
+%[str(""),word(-1,",")]
+%[str("/p/a/b"),word(-1,",")]/p/a/b
+%[str("::ffff:1.2.3.4"),word(-1,",")]::ffff:1.2.3.4
+%[str("99999999999999999999"),word(-1,",")]99999999999999999999
+%[str("aGVsbG8"),word(-1,",")]aGVsbG8
+%[str("a.b.c."),word(-1,",")]a.b.c.
+%[str(""),word(2,",",2)]
+%[str("/p/a/b"),word(2,",",2)]
+%[str("::ffff:1.2.3.4"),word(2,",",2)]
+%[str("99999999999999999999"),word(2,",",2)]
+%[str("aGVsbG8"),word(2,",",2)]
+%[str("a.b.c."),word(2,",",2)]
+%[str(""),word(-1,/,2)]
+%[str("/p/a/b"),word(-1,/,2)]a/b
+%[str("::ffff:1.2.3.4"),word(-1,/,2)]::ffff:1.2.3.4
+%[str("99999999999999999999"),word(-1,/,2)]99999999999999999999
+%[str("aGVsbG8"),word(-1,/,2)]aGVsbG8
+%[str("a.b.c."),word(-1,/,2)]a.b.c.
+%[str(""),param(x)]
+%[str("/p/a/b"),param(x)]
+%[str("::ffff:1.2.3.4"),param(x)]
+%[str("99999999999999999999"),param(x)]
+%[str("aGVsbG8"),param(x)]
+%[str("a.b.c."),param(x)]
+%[str(""),param(y)]
+%[str("/p/a/b"),param(y)]
+%[str("::ffff:1.2.3.4"),param(y)]
+%[str("99999999999999999999"),param(y)]
+%[str("aGVsbG8"),param(y)]
+%[str("a.b.c."),param(y)]
+%[str(""),param(z)]
+%[str("/p/a/b"),param(z)]
+%[str("::ffff:1.2.3.4"),param(z)]
+%[str("99999999999999999999"),param(z)]
+%[str("aGVsbG8"),param(z)]
+%[str("a.b.c."),param(z)]
+%[str(""),param(x,0x26)]
+%[str("/p/a/b"),param(x,0x26)]
+%[str("::ffff:1.2.3.4"),param(x,0x26)]
+%[str("99999999999999999999"),param(x,0x26)]
+%[str("aGVsbG8"),param(x,0x26)]
+%[str("a.b.c."),param(x,0x26)]
+%[str(""),regsub(l,L)]
+%[str("/p/a/b"),regsub(l,L)]/p/a/b
+%[str("::ffff:1.2.3.4"),regsub(l,L)]::ffff:1.2.3.4
+%[str("99999999999999999999"),regsub(l,L)]99999999999999999999
+%[str("aGVsbG8"),regsub(l,L)]aGVsbG8
+%[str("a.b.c."),regsub(l,L)]a.b.c.
+%[str(""),regsub(l,L,g)]
+%[str("/p/a/b"),regsub(l,L,g)]/p/a/b
+%[str("::ffff:1.2.3.4"),regsub(l,L,g)]::ffff:1.2.3.4
+%[str("99999999999999999999"),regsub(l,L,g)]99999999999999999999
+%[str("aGVsbG8"),regsub(l,L,g)]aGVsbG8
+%[str("a.b.c."),regsub(l,L,g)]a.b.c.
+%[str(""),regsub(x*,-,g)]-
+%[str("/p/a/b"),regsub(x*,-,g)]-/-p-/-a-/-b-
+%[str("::ffff:1.2.3.4"),regsub(x*,-,g)]-:-:-f-f-f-f-:-1-.-2-.-3-.-4-
+%[str("99999999999999999999"),regsub(x*,-,g)]-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-9-
+%[str("aGVsbG8"),regsub(x*,-,g)]-a-G-V-s-b-G-8-
+%[str("a.b.c."),regsub(x*,-,g)]-a-.-b-.-c-.-
+%[str(""),regsub("(l+)(o)","\\2\\1",i)]
+%[str("/p/a/b"),regsub("(l+)(o)","\\2\\1",i)]/p/a/b
+%[str("::ffff:1.2.3.4"),regsub("(l+)(o)","\\2\\1",i)]::ffff:1.2.3.4
+%[str("99999999999999999999"),regsub("(l+)(o)","\\2\\1",i)]99999999999999999999
+%[str("aGVsbG8"),regsub("(l+)(o)","\\2\\1",i)]aGVsbG8
+%[str("a.b.c."),regsub("(l+)(o)","\\2\\1",i)]a.b.c.
+%[str(""),regsub(^a,z,g)]
+%[str("/p/a/b"),regsub(^a,z,g)]/p/a/b
+%[str("::ffff:1.2.3.4"),regsub(^a,z,g)]::ffff:1.2.3.4
+%[str("99999999999999999999"),regsub(^a,z,g)]99999999999999999999
+%[str("aGVsbG8"),regsub(^a,z,g)]zGVsbG8
+%[str("a.b.c."),regsub(^a,z,g)]z.b.c.
+%[str(""),regsub($,!)]!
+%[str("/p/a/b"),regsub($,!)]/p/a/b!
+%[str("::ffff:1.2.3.4"),regsub($,!)]::ffff:1.2.3.4!
+%[str("99999999999999999999"),regsub($,!)]99999999999999999999!
+%[str("aGVsbG8"),regsub($,!)]aGVsbG8!
+%[str("a.b.c."),regsub($,!)]a.b.c.!
+%[str(""),bytes(1),hex]
+%[str("/p/a/b"),bytes(1),hex]702F612F62
+%[str("::ffff:1.2.3.4"),bytes(1),hex]3A666666663A312E322E332E34
+%[str("99999999999999999999"),bytes(1),hex]39393939393939393939393939393939393939
+%[str("aGVsbG8"),bytes(1),hex]475673624738
+%[str("a.b.c."),bytes(1),hex]2E622E632E
+%[str(""),bytes(2,3),hex]
+%[str("/p/a/b"),bytes(2,3),hex]2F612F
+%[str("::ffff:1.2.3.4"),bytes(2,3),hex]666666
+%[str("99999999999999999999"),bytes(2,3),hex]393939
+%[str("aGVsbG8"),bytes(2,3),hex]567362
+%[str("a.b.c."),bytes(2,3),hex]622E63
+%[str(""),bytes(100),hex]
+%[str("/p/a/b"),bytes(100),hex]
+%[str("::ffff:1.2.3.4"),bytes(100),hex]
+%[str("99999999999999999999"),bytes(100),hex]
+%[str("aGVsbG8"),bytes(100),hex]
+%[str("a.b.c."),bytes(100),hex]
+%[str(""),be2dec(.,2),hex]
+%[str("/p/a/b"),be2dec(.,2),hex]31323134342E31323132392E3132313330
+%[str("::ffff:1.2.3.4"),be2dec(.,2),hex]31343930362E32363231342E32363231342E31343839372E31313832362E31313832372E3131383238
+%[str("99999999999999999999"),be2dec(.,2),hex]31343634392E31343634392E31343634392E31343634392E31343634392E31343634392E31343634392E31343634392E31343634392E3134363439
+%[str("aGVsbG8"),be2dec(.,2),hex]32343930332E32323133312E32353135392E3536
+%[str("a.b.c."),be2dec(.,2),hex]32343837382E32353133342E3235333930
+%[str(""),le2dec(:,3,1)]
+%[str("/p/a/b"),le2dec(:,3,1)]3108911:6434657
+%[str("::ffff:1.2.3.4"),le2dec(:,3,1)]6699578:6710886:3027258:3354162
+%[str("99999999999999999999"),le2dec(:,3,1)]3750201:3750201:3750201:3750201:3750201:3750201
+%[str("aGVsbG8"),le2dec(:,3,1)]5654369:4678259
+%[str("a.b.c."),le2dec(:,3,1)]6434401:3040046
+%[str(""),be2hex(:,2)]
+%[str("/p/a/b"),be2hex(:,2)]2F70:2F61:2F62
+%[str("::ffff:1.2.3.4"),be2hex(:,2)]3A3A:6666:6666:3A31:2E32:2E33:2E34
+%[str("99999999999999999999"),be2hex(:,2)]3939:3939:3939:3939:3939:3939:3939:3939:3939:3939
+%[str("aGVsbG8"),be2hex(:,2)]6147:5673:6247:38
+%[str("a.b.c."),be2hex(:,2)]612E:622E:632E
+%[str(""),be2hex(.,3,1)]
+%[str("/p/a/b"),be2hex(.,3,1)]2F702F.612F62
+%[str("::ffff:1.2.3.4"),be2hex(.,3,1)]3A3A66.666666.3A312E.322E33
+%[str("99999999999999999999"),be2hex(.,3,1)]393939.393939.393939.393939.393939.393939
+%[str("aGVsbG8"),be2hex(.,3,1)]614756.736247
+%[str("a.b.c."),be2hex(.,3,1)]612E62.2E632E
+%[str(""),be_sort(2),hex]
+%[str("/p/a/b"),be_sort(2),hex]2F612F622F70
+%[str("::ffff:1.2.3.4"),be_sort(2),hex]2E322E332E343A313A3A66666666
+%[str("99999999999999999999"),be_sort(2),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),be_sort(2),hex]
+%[str("a.b.c."),be_sort(2),hex]612E622E632E
+%[str(""),has_ctl]0
+%[str("/p/a/b"),has_ctl]0
+%[str("::ffff:1.2.3.4"),has_ctl]0
+%[str("99999999999999999999"),has_ctl]0
+%[str("aGVsbG8"),has_ctl]0
+%[str("a.b.c."),has_ctl]0
+%[str(""),has_ctl(any)]0
+%[str("/p/a/b"),has_ctl(any)]0
+%[str("::ffff:1.2.3.4"),has_ctl(any)]0
+%[str("99999999999999999999"),has_ctl(any)]0
+%[str("aGVsbG8"),has_ctl(any)]0
+%[str("a.b.c."),has_ctl(any)]0
+%[str(""),hex2i]0
+%[str("/p/a/b"),hex2i]
+%[str("::ffff:1.2.3.4"),hex2i]
+%[str("99999999999999999999"),hex2i]-7378697629483820647
+%[str("aGVsbG8"),hex2i]
+%[str("a.b.c."),hex2i]
+%[str(""),host_only]
+%[str("/p/a/b"),host_only]/p/a/b
+%[str("::ffff:1.2.3.4"),host_only]::ffff
+%[str("99999999999999999999"),host_only]99999999999999999999
+%[str("aGVsbG8"),host_only]agvsbg8
+%[str("a.b.c."),host_only]a.b.c.
+%[str(""),port_only]0
+%[str("/p/a/b"),port_only]0
+%[str("::ffff:1.2.3.4"),port_only]818284
+%[str("99999999999999999999"),port_only]0
+%[str("aGVsbG8"),port_only]0
+%[str("a.b.c."),port_only]0
+%[str(""),url_dec,hex]
+%[str("/p/a/b"),url_dec,hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),url_dec,hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),url_dec,hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),url_dec,hex]61475673624738
+%[str("a.b.c."),url_dec,hex]612E622E632E
+%[str(""),url_dec(1),hex]
+%[str("/p/a/b"),url_dec(1),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),url_dec(1),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),url_dec(1),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),url_dec(1),hex]61475673624738
+%[str("a.b.c."),url_dec(1),hex]612E622E632E
+%[str(""),url_enc]
+%[str("/p/a/b"),url_enc]%2Fp%2Fa%2Fb
+%[str("::ffff:1.2.3.4"),url_enc]%3A%3Affff%3A1.2.3.4
+%[str("99999999999999999999"),url_enc]99999999999999999999
+%[str("aGVsbG8"),url_enc]aGVsbG8
+%[str("a.b.c."),url_enc]a.b.c.
+%[str(""),json,hex]
+%[str("/p/a/b"),json,hex]5C2F705C2F615C2F62
+%[str("::ffff:1.2.3.4"),json,hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),json,hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),json,hex]61475673624738
+%[str("a.b.c."),json,hex]612E622E632E
+%[str(""),json(utf8),hex]
+%[str("/p/a/b"),json(utf8),hex]5C2F705C2F615C2F62
+%[str("::ffff:1.2.3.4"),json(utf8),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),json(utf8),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),json(utf8),hex]61475673624738
+%[str("a.b.c."),json(utf8),hex]612E622E632E
+%[str(""),json(utf8s),hex]
+%[str("/p/a/b"),json(utf8s),hex]5C2F705C2F615C2F62
+%[str("::ffff:1.2.3.4"),json(utf8s),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),json(utf8s),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),json(utf8s),hex]61475673624738
+%[str("a.b.c."),json(utf8s),hex]612E622E632E
+%[str(""),json(utf8ps),hex]
+%[str("/p/a/b"),json(utf8ps),hex]5C2F705C2F615C2F62
+%[str("::ffff:1.2.3.4"),json(utf8ps),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),json(utf8ps),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),json(utf8ps),hex]61475673624738
+%[str("a.b.c."),json(utf8ps),hex]612E622E632E
+%[str(""),json_query($.a.b[0])]
+%[str("/p/a/b"),json_query($.a.b[0])]
+%[str("::ffff:1.2.3.4"),json_query($.a.b[0])]
+%[str("99999999999999999999"),json_query($.a.b[0])]
+%[str("aGVsbG8"),json_query($.a.b[0])]
+%[str("a.b.c."),json_query($.a.b[0])]
+%[str(""),json_query($.a.b[1])]
+%[str("/p/a/b"),json_query($.a.b[1])]
+%[str("::ffff:1.2.3.4"),json_query($.a.b[1])]
+%[str("99999999999999999999"),json_query($.a.b[1])]
+%[str("aGVsbG8"),json_query($.a.b[1])]
+%[str("a.b.c."),json_query($.a.b[1])]
+%[str(""),json_query($.a.b[2])]
+%[str("/p/a/b"),json_query($.a.b[2])]
+%[str("::ffff:1.2.3.4"),json_query($.a.b[2])]
+%[str("99999999999999999999"),json_query($.a.b[2])]
+%[str("aGVsbG8"),json_query($.a.b[2])]
+%[str("a.b.c."),json_query($.a.b[2])]
+%[str(""),json_query($.a.b[3])]
+%[str("/p/a/b"),json_query($.a.b[3])]
+%[str("::ffff:1.2.3.4"),json_query($.a.b[3])]
+%[str("99999999999999999999"),json_query($.a.b[3])]
+%[str("aGVsbG8"),json_query($.a.b[3])]
+%[str("a.b.c."),json_query($.a.b[3])]
+%[str(""),json_query($.a.b),hex]
+%[str("/p/a/b"),json_query($.a.b),hex]
+%[str("::ffff:1.2.3.4"),json_query($.a.b),hex]
+%[str("99999999999999999999"),json_query($.a.b),hex]
+%[str("aGVsbG8"),json_query($.a.b),hex]
+%[str("a.b.c."),json_query($.a.b),hex]
+%[str(""),json_query($.n)]
+%[str("/p/a/b"),json_query($.n)]
+%[str("::ffff:1.2.3.4"),json_query($.n)]
+%[str("99999999999999999999"),json_query($.n)]
+%[str("aGVsbG8"),json_query($.n)]
+%[str("a.b.c."),json_query($.n)]
+%[str(""),json_query($.f)]
+%[str("/p/a/b"),json_query($.f)]
+%[str("::ffff:1.2.3.4"),json_query($.f)]
+%[str("99999999999999999999"),json_query($.f)]
+%[str("aGVsbG8"),json_query($.f)]
+%[str("a.b.c."),json_query($.f)]
+%[str(""),json_query($.n,int)]
+%[str("/p/a/b"),json_query($.n,int)]
+%[str("::ffff:1.2.3.4"),json_query($.n,int)]
+%[str("99999999999999999999"),json_query($.n,int)]
+%[str("aGVsbG8"),json_query($.n,int)]
+%[str("a.b.c."),json_query($.n,int)]
+%[str(""),json_query($.f,int)]
+%[str("/p/a/b"),json_query($.f,int)]
+%[str("::ffff:1.2.3.4"),json_query($.f,int)]
+%[str("99999999999999999999"),json_query($.f,int)]
+%[str("aGVsbG8"),json_query($.f,int)]
+%[str("a.b.c."),json_query($.f,int)]
+%[str(""),json_query($.a),hex]
+%[str("/p/a/b"),json_query($.a),hex]
+%[str("::ffff:1.2.3.4"),json_query($.a),hex]
+%[str("99999999999999999999"),json_query($.a),hex]
+%[str("aGVsbG8"),json_query($.a),hex]
+%[str("a.b.c."),json_query($.a),hex]
+%[str(""),cut_crlf,hex]
+%[str("/p/a/b"),cut_crlf,hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),cut_crlf,hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),cut_crlf,hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),cut_crlf,hex]61475673624738
+%[str("a.b.c."),cut_crlf,hex]612E622E632E
+%[str(""),ltrim(" ha"),hex]
+%[str("/p/a/b"),ltrim(" ha"),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),ltrim(" ha"),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),ltrim(" ha"),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),ltrim(" ha"),hex]475673624738
+%[str("a.b.c."),ltrim(" ha"),hex]2E622E632E
+%[str(""),rtrim(" do"),hex]
+%[str("/p/a/b"),rtrim(" do"),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),rtrim(" do"),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),rtrim(" do"),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),rtrim(" do"),hex]61475673624738
+%[str("a.b.c."),rtrim(" do"),hex]612E622E632E
+%[str(""),tr(a-z,A-Z),hex]
+%[str("/p/a/b"),tr(a-z,A-Z),hex]2F502F412F42
+%[str("::ffff:1.2.3.4"),tr(a-z,A-Z),hex]3A3A464646463A312E322E332E34
+%[str("99999999999999999999"),tr(a-z,A-Z),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),tr(a-z,A-Z),hex]41475653424738
+%[str("a.b.c."),tr(a-z,A-Z),hex]412E422E432E
+%[str(""),tr(-d,[:space:]),hex]
+%[str("/p/a/b"),tr(-d,[:space:]),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),tr(-d,[:space:]),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),tr(-d,[:space:]),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),tr(-d,[:space:]),hex]61475673624738
+%[str("a.b.c."),tr(-d,[:space:]),hex]612E622E632E
+%[str(""),tr(-cd,a-z),hex]
+%[str("/p/a/b"),tr(-cd,a-z),hex]706162
+%[str("::ffff:1.2.3.4"),tr(-cd,a-z),hex]66666666
+%[str("99999999999999999999"),tr(-cd,a-z),hex]
+%[str("aGVsbG8"),tr(-cd,a-z),hex]617362
+%[str("a.b.c."),tr(-cd,a-z),hex]616263
+%[str(""),tr(-c,a-z,_),hex]
+%[str("/p/a/b"),tr(-c,a-z,_),hex]5F705F615F62
+%[str("::ffff:1.2.3.4"),tr(-c,a-z,_),hex]5F5F666666665F5F5F5F5F5F5F5F
+%[str("99999999999999999999"),tr(-c,a-z,_),hex]5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F
+%[str("aGVsbG8"),tr(-c,a-z,_),hex]615F5F73625F5F
+%[str("a.b.c."),tr(-c,a-z,_),hex]615F625F635F
+%[str(""),tr(abc,x),hex]
+%[str("/p/a/b"),tr(abc,x),hex]2F702F782F78
+%[str("::ffff:1.2.3.4"),tr(abc,x),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),tr(abc,x),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),tr(abc,x),hex]78475673784738
+%[str("a.b.c."),tr(abc,x),hex]782E782E782E
+%[str(""),concat(<,txn.v,>),hex]3C61623E
+%[str("/p/a/b"),concat(<,txn.v,>),hex]2F702F612F623C61623E
+%[str("::ffff:1.2.3.4"),concat(<,txn.v,>),hex]3A3A666666663A312E322E332E343C61623E
+%[str("99999999999999999999"),concat(<,txn.v,>),hex]39393939393939393939393939393939393939393C61623E
+%[str("aGVsbG8"),concat(<,txn.v,>),hex]614756736247383C61623E
+%[str("a.b.c."),concat(<,txn.v,>),hex]612E622E632E3C61623E
+%[str(""),add_item(;,txn.v,end),hex]6162656E64
+%[str("/p/a/b"),add_item(;,txn.v,end),hex]2F702F612F623B6162656E64
+%[str("::ffff:1.2.3.4"),add_item(;,txn.v,end),hex]3A3A666666663A312E322E332E343B6162656E64
+%[str("99999999999999999999"),add_item(;,txn.v,end),hex]39393939393939393939393939393939393939393B6162656E64
+%[str("aGVsbG8"),add_item(;,txn.v,end),hex]614756736247383B6162656E64
+%[str("a.b.c."),add_item(;,txn.v,end),hex]612E622E632E3B6162656E64
+%[str(""),add_item(;,txn.u,),hex]
+%[str("/p/a/b"),add_item(;,txn.u,),hex]2F702F612F62
+%[str("::ffff:1.2.3.4"),add_item(;,txn.u,),hex]3A3A666666663A312E322E332E34
+%[str("99999999999999999999"),add_item(;,txn.u,),hex]3939393939393939393939393939393939393939
+%[str("aGVsbG8"),add_item(;,txn.u,),hex]61475673624738
+%[str("a.b.c."),add_item(;,txn.u,),hex]612E622E632E
+%[str(""),strcmp(txn.v)]-1
+%[str("/p/a/b"),strcmp(txn.v)]-50
+%[str("::ffff:1.2.3.4"),strcmp(txn.v)]-39
+%[str("99999999999999999999"),strcmp(txn.v)]-40
+%[str("aGVsbG8"),strcmp(txn.v)]-27
+%[str("a.b.c."),strcmp(txn.v)]-52
+%[str(""),date]
+%[str("/p/a/b"),date]
+%[str("::ffff:1.2.3.4"),date]
+%[str("99999999999999999999"),date]
+%[str("aGVsbG8"),date]
+%[str("a.b.c."),date]
+%[str(""),language(en;fr;de),hex]
+%[str("/p/a/b"),language(en;fr;de),hex]
+%[str("::ffff:1.2.3.4"),language(en;fr;de),hex]
+%[str("99999999999999999999"),language(en;fr;de),hex]
+%[str("aGVsbG8"),language(en;fr;de),hex]
+%[str("a.b.c."),language(en;fr;de),hex]
+%[str(""),language(es,def),hex]646566
+%[str("/p/a/b"),language(es,def),hex]646566
+%[str("::ffff:1.2.3.4"),language(es,def),hex]646566
+%[str("99999999999999999999"),language(es,def),hex]646566
+%[str("aGVsbG8"),language(es,def),hex]646566
+%[str("a.b.c."),language(es,def),hex]646566
+%[str(""),add(1)]
+%[str("/p/a/b"),add(1)]1
+%[str("::ffff:1.2.3.4"),add(1)]1
+%[str("99999999999999999999"),add(1)]9223372036854775807
+%[str("aGVsbG8"),add(1)]1
+%[str("a.b.c."),add(1)]1
+%[str(""),set-var(txn.q),concat(,txn.q),hex]
+%[str("/p/a/b"),set-var(txn.q),concat(,txn.q),hex]2F702F612F622F702F612F62
+%[str("::ffff:1.2.3.4"),set-var(txn.q),concat(,txn.q),hex]3A3A666666663A312E322E332E343A3A666666663A312E322E332E34
+%[str("99999999999999999999"),set-var(txn.q),concat(,txn.q),hex]39393939393939393939393939393939393939393939393939393939393939393939393939393939
+%[str("aGVsbG8"),set-var(txn.q),concat(,txn.q),hex]6147567362473861475673624738
+%[str("a.b.c."),set-var(txn.q),concat(,txn.q),hex]612E622E632E612E622E632E
+%[str(""),ipmask(24,ffff::)]
+%[str("/p/a/b"),ipmask(24,ffff::)]
+%[str("::ffff:1.2.3.4"),ipmask(24,ffff::)]1.2.3.0
+%[str("99999999999999999999"),ipmask(24,ffff::)]
+%[str("aGVsbG8"),ipmask(24,ffff::)]
+%[str("a.b.c."),ipmask(24,ffff::)]
+%[str(""),bool]
+%[str("/p/a/b"),bool]0
+%[str("::ffff:1.2.3.4"),bool]0
+%[str("99999999999999999999"),bool]1
+%[str("aGVsbG8"),bool]0
+%[str("a.b.c."),bool]0
+%[str(""),not]
+%[str("/p/a/b"),not]1
+%[str("::ffff:1.2.3.4"),not]1
+%[str("99999999999999999999"),not]0
+%[str("aGVsbG8"),not]1
+%[str("a.b.c."),not]1
+%[str(""),neg]
+%[str("/p/a/b"),neg]0
+%[str("::ffff:1.2.3.4"),neg]0
+%[str("99999999999999999999"),neg]-9223372036854775807
+%[str("aGVsbG8"),neg]0
+%[str("a.b.c."),neg]0
+%[str(""),odd]
+%[str("/p/a/b"),odd]0
+%[str("::ffff:1.2.3.4"),odd]0
+%[str("99999999999999999999"),odd]1
+%[str("aGVsbG8"),odd]0
+%[str("a.b.c."),odd]0
+%[str(""),cpl]
+%[str("/p/a/b"),cpl]-1
+%[str("::ffff:1.2.3.4"),cpl]-1
+%[str("99999999999999999999"),cpl]-9223372036854775808
+%[str("aGVsbG8"),cpl]-1
+%[str("a.b.c."),cpl]-1
+%[str(""),and(12)]
+%[str("/p/a/b"),and(12)]0
+%[str("::ffff:1.2.3.4"),and(12)]0
+%[str("99999999999999999999"),and(12)]12
+%[str("aGVsbG8"),and(12)]0
+%[str("a.b.c."),and(12)]0
+%[str(""),or(txn.n)]
+%[str("/p/a/b"),or(txn.n)]3
+%[str("::ffff:1.2.3.4"),or(txn.n)]3
+%[str("99999999999999999999"),or(txn.n)]9223372036854775807
+%[str("aGVsbG8"),or(txn.n)]3
+%[str("a.b.c."),or(txn.n)]3
+%[str(""),xor(-1)]
+%[str("/p/a/b"),xor(-1)]-1
+%[str("::ffff:1.2.3.4"),xor(-1)]-1
+%[str("99999999999999999999"),xor(-1)]-9223372036854775808
+%[str("aGVsbG8"),xor(-1)]-1
+%[str("a.b.c."),xor(-1)]-1
+%[str(""),sub(-9223372036854775808)]
+%[str("/p/a/b"),sub(-9223372036854775808)]9223372036854775807
+%[str("::ffff:1.2.3.4"),sub(-9223372036854775808)]9223372036854775807
+%[str("99999999999999999999"),sub(-9223372036854775808)]9223372036854775807
+%[str("aGVsbG8"),sub(-9223372036854775808)]9223372036854775807
+%[str("a.b.c."),sub(-9223372036854775808)]9223372036854775807
+%[str(""),mul(1000000000000)]
+%[str("/p/a/b"),mul(1000000000000)]0
+%[str("::ffff:1.2.3.4"),mul(1000000000000)]0
+%[str("99999999999999999999"),mul(1000000000000)]9223372036854775807
+%[str("aGVsbG8"),mul(1000000000000)]0
+%[str("a.b.c."),mul(1000000000000)]0
+%[str(""),div(0)]
+%[str("/p/a/b"),div(0)]9223372036854775807
+%[str("::ffff:1.2.3.4"),div(0)]9223372036854775807
+%[str("99999999999999999999"),div(0)]9223372036854775807
+%[str("aGVsbG8"),div(0)]9223372036854775807
+%[str("a.b.c."),div(0)]9223372036854775807
+%[str(""),div(-1)]
+%[str("/p/a/b"),div(-1)]0
+%[str("::ffff:1.2.3.4"),div(-1)]0
+%[str("99999999999999999999"),div(-1)]-9223372036854775807
+%[str("aGVsbG8"),div(-1)]0
+%[str("a.b.c."),div(-1)]0
+%[str(""),mod(7)]
+%[str("/p/a/b"),mod(7)]0
+%[str("::ffff:1.2.3.4"),mod(7)]0
+%[str("99999999999999999999"),mod(7)]0
+%[str("aGVsbG8"),mod(7)]0
+%[str("a.b.c."),mod(7)]0
+%[str(""),htonl,hex]
+%[str("/p/a/b"),htonl,hex]00000000
+%[str("::ffff:1.2.3.4"),htonl,hex]00000000
+%[str("99999999999999999999"),htonl,hex]FFFFFFFF
+%[str("aGVsbG8"),htonl,hex]00000000
+%[str("a.b.c."),htonl,hex]00000000
+%[str(""),mul(-1),add(-9223372036854775808)]
+%[str("/p/a/b"),mul(-1),add(-9223372036854775808)]-9223372036854775808
+%[str("::ffff:1.2.3.4"),mul(-1),add(-9223372036854775808)]-9223372036854775808
+%[str("99999999999999999999"),mul(-1),add(-9223372036854775808)]-9223372036854775808
+%[str("aGVsbG8"),mul(-1),add(-9223372036854775808)]-9223372036854775808
+%[str("a.b.c."),mul(-1),add(-9223372036854775808)]-9223372036854775808
+%[int(0),hex]0000000000000000
+%[int(0),add(txn.zz)]
+%[int(0),utime("%e|%k|%l|%p|%y|%C|%G|%V|%u|%U|%W|%D|%R|%h|%s",10)] 1| 0|12|AM|70|19|1970|01|4|00|00|01/01/70|00:00|Jan|10
+%[int(0),http_date(0,ms)]Sun, 00 Jan 1900 00:00:00.000 GMT
+%[int(0),crc32]1696784233
+%[int(1),base64]AAAAAAAAAAE=
+%[int(1),htonl,hex]00000001
+%[int(1),ms_utime(%T.%3N)]00:00:00.001
+%[int(1),http_date(60,us)]Sun, 00 Jan 1900 00:00:00.000061 GMT
+%[int(1),length]1
+%[int(-1),bool]1
+%[int(-1),ipmask(16)]255.255.0.0
+%[int(-1),us_utime(%F_%T.%6N_%N)]1900-01-00_00:00:00.184467_184467440
+%[int(-1),mul(3)]-3
+%[int(-1),json]-1
+%[int(42),neg]-42
+%[int(42),utime(%Y-%m-%dT%H:%M:%S_%a%j)]1970-01-01T00:00:42_Thu001
+%[int(42),http_date]Thu, 01 Jan 1970 00:00:42 GMT
+%[int(42),sub(5)]37
+%[int(2147483648),hex]0000000080000000
+%[int(2147483648),add(txn.zz)]
+%[int(2147483648),utime("%e|%k|%l|%p|%y|%C|%G|%V|%u|%U|%W|%D|%R|%h|%s",10)]19| 3| 3|AM|38|20|2038|03|2|03|03|01/19/38|03:14|Jan|2147483658
+%[int(2147483648),http_date(0,ms)]Sun, 25 Jan 1970 20:31:23.648 GMT
+%[int(2147483648),crc32]2289789266
+%[int(4294967297),base64]AAAAAQAAAAE=
+%[int(4294967297),htonl,hex]00000001
+%[int(4294967297),ms_utime(%T.%3N)]17:02:47.297
+%[int(4294967297),http_date(60,us)]Thu, 01 Jan 1970 01:11:34.967357 GMT
+%[int(4294967297),length]10
+%[int(-9223372036854775808),bool]1
+%[int(-9223372036854775808),ipmask(16)]0.0.0.0
+%[int(-9223372036854775808),us_utime(%F_%T.%6N_%N)]-290308-12-21_19:59:06.184467_184467440
+%[int(-9223372036854775808),mul(3)]-9223372036854775808
+%[int(-9223372036854775808),json]-9223372036854775808
+%[int(1700000000123456),neg]-1700000000123456
+%[int(1700000000123456),utime(%Y-%m-%dT%H:%M:%S_%a%j)]53872825-06-19T08:30:56_Thu170
+%[int(1700000000123456),http_date]Thu, 19 Jun 53872825 08:30:56 GMT
+%[int(1700000000123456),sub(5)]1700000000123451
+%[ipv4(10.1.2.3),ipmask(16)]10.1.0.0
+%[ipv6(2001:db8:0:1::1),ipmask(24)]
+%[bool(true),add(1)]2
+%[meth(FOO),lower]foo
+%[bin(48656c006c6f),length]3
+%[bin(0102030405060708090a),le2dec(.,4)]67305985.134678021.2569
+%[str(FOO),map_str(map.txt,dflt)]dflt
+%[str(foo12),map_regm(mapr.txt)]12-foo
+%[int(15),map_int(mapi.txt,x)]x
+%[str(bar),map_str_int(mapv.txt,7)]7
+%[int(0),utime("%s|%F|%Y|%c")]-2209075200|1900-01-00|1900|Sun Jan  0 00:00:00 1900
+%[url]/dir/p%20;v?a=12&B=x&b=&c=1;d&a=3
+%[urlp(b,"?",i)]x
+%[base]h.example:81/dir/p%20;v
+%[req.ver]1.1
+%[req.hdr(x-list,1)]a
+%[req.fhdr(x-list)]
+%[req.hdr_cnt(nope)]0
+%[req.hdr_ip(x-ip,3)]::1
+%[http_auth_type]Basic
+%[http_auth_bearer(x-tok)]tk
+%[fe_name]fe
+%[always_false]0
+%[acl(HTTP_URL_ABS)]0
+%[str("a"),url_dec,hex]61
+%[str("Hello World"),url_dec,hex]48656C6C6F20576F726C64
+%[str("a,b,,c"),url_dec,hex]612C622C2C63
+%[str("x=1&y=&z&x=2"),url_dec,hex]783D3126793D267A26783D32
+%[str("www.Example.COM:8080"),url_dec,hex]7777772E4578616D706C652E434F4D3A38303830
+%[str("[::1]:80"),url_dec,hex]5B3A3A315D3A3830
+%[str("1.2.3.4"),url_dec,hex]312E322E332E34
+%[str(" -12abc"),url_dec,hex]202D3132616263
+%[str("9223372036854775807"),url_dec,hex]39323233333732303336383534373735383037
+%[str("{\"a\":{\"b\":[1,2.5,\"s\\/t\",true,null]},\"n\":1234567890123,\"f\":1e300}"),url_dec,hex]7B2261223A7B2262223A5B312C322E352C22735C2F74222C747275652C6E756C6C5D7D2C226E223A313233343536373839303132332C2266223A31653330307D
+%[str("héllo\"\\ \t/"),url_dec,hex]68C3A96C6C6F225C20092F
+%[str("aGVsbG8="),url_dec,hex]614756736247383D
+%[str("Sun, 06 Nov 1994 08:49:37 GMT"),url_dec,hex]53756E2C203036204E6F7620313939342030383A34393A333720474D54
+%[str("Sunday, 06-Nov-94 08:49:37 GMT"),url_dec,hex]53756E6461792C2030362D4E6F762D39342030383A34393A333720474D54
+%[str("fr;q=0.8, en-GB, de;q=1.0"),url_dec,hex]66723B713D302E382C20656E2D47422C2064653B713D312E30
+%[str("deadBEEF"),url_dec,hex]6465616442454546
+%[str("%41%zz+?a+b"),url_dec,hex]
+%[str("  pad  "),url_dec,hex]20207061642020
+%[str("a"),url_dec(1),hex]61
+%[str("Hello World"),url_dec(1),hex]48656C6C6F20576F726C64
+%[str("a,b,,c"),url_dec(1),hex]612C622C2C63
+%[str("x=1&y=&z&x=2"),url_dec(1),hex]783D3126793D267A26783D32
+%[str("www.Example.COM:8080"),url_dec(1),hex]7777772E4578616D706C652E434F4D3A38303830
+%[str("[::1]:80"),url_dec(1),hex]5B3A3A315D3A3830
+%[str("1.2.3.4"),url_dec(1),hex]312E322E332E34
+%[str(" -12abc"),url_dec(1),hex]202D3132616263
+%[str("9223372036854775807"),url_dec(1),hex]39323233333732303336383534373735383037
+%[str("{\"a\":{\"b\":[1,2.5,\"s\\/t\",true,null]},\"n\":1234567890123,\"f\":1e300}"),url_dec(1),hex]7B2261223A7B2262223A5B312C322E352C22735C2F74222C747275652C6E756C6C5D7D2C226E223A313233343536373839303132332C2266223A31653330307D
+%[str("héllo\"\\ \t/"),url_dec(1),hex]68C3A96C6C6F225C20092F
+%[str("aGVsbG8="),url_dec(1),hex]614756736247383D
+%[str("Sun, 06 Nov 1994 08:49:37 GMT"),url_dec(1),hex]53756E2C203036204E6F7620313939342030383A34393A333720474D54
+%[str("Sunday, 06-Nov-94 08:49:37 GMT"),url_dec(1),hex]53756E6461792C2030362D4E6F762D39342030383A34393A333720474D54
+%[str("fr;q=0.8, en-GB, de;q=1.0"),url_dec(1),hex]66723B713D302E382C20656E2D47422C2064653B713D312E30
+%[str("deadBEEF"),url_dec(1),hex]6465616442454546
+%[str("%41%zz+?a+b"),url_dec(1),hex]
+%[str("  pad  "),url_dec(1),hex]20207061642020
+%[str("a"),url_enc]a
+%[str("Hello World"),url_enc]Hello%20World
+%[str("a,b,,c"),url_enc]a%2Cb%2C%2Cc
+%[str("x=1&y=&z&x=2"),url_enc]x%3D1%26y%3D%26z%26x%3D2
+%[str("www.Example.COM:8080"),url_enc]www.Example.COM%3A8080
+%[str("[::1]:80"),url_enc]%5B%3A%3A1%5D%3A80
+%[str("1.2.3.4"),url_enc]1.2.3.4
+%[str(" -12abc"),url_enc]%20-12abc
+%[str("9223372036854775807"),url_enc]9223372036854775807
+%[str("{\"a\":{\"b\":[1,2.5,\"s\\/t\",true,null]},\"n\":1234567890123,\"f\":1e300}"),url_enc]%7B%22a%22%3A%7B%22b%22%3A%5B1%2C2.5%2C%22s%5C%2Ft%22%2Ctrue%2Cnull%5D%7D%2C%22n%22%3A1234567890123%2C%22f%22%3A1e300%7D
+%[str("héllo\"\\ \t/"),url_enc]h%C3%A9llo%22%5C%20%09%2F
+%[str("aGVsbG8="),url_enc]aGVsbG8%3D
+%[str("Sun, 06 Nov 1994 08:49:37 GMT"),url_enc]Sun%2C%2006%20Nov%201994%2008%3A49%3A37%20GMT
+%[str("Sunday, 06-Nov-94 08:49:37 GMT"),url_enc]Sunday%2C%2006-Nov-94%2008%3A49%3A37%20GMT
+%[str("fr;q=0.8, en-GB, de;q=1.0"),url_enc]fr%3Bq%3D0.8%2C%20en-GB%2C%20de%3Bq%3D1.0
+%[str("deadBEEF"),url_enc]deadBEEF
+%[str("%41%zz+?a+b"),url_enc]%2541%25zz%2B%3Fa%2Bb
+%[str("  pad  "),url_enc]%20%20pad%20%20
+%[str(a),map_str(map.txt)]
+%[str(xfooy),map_sub(map.txt)]FOO-value
+%[str(foobar),map_beg(map.txt)]beg
+%[str(barfoo),map_end(map.txt)]FOO-value
+%[str(foo12),map_reg(mapr.txt)]\2-\1
+%[str(nomatch),map_regm(mapr.txt,no)]no
+%[int(5),map_int(mapi.txt)]mid
+%[ipv4(10.1.2.3),map_ip(mapip.txt)]tenone
+%[str(10.2.0.1),map_ip(mapip.txt,no)]ten
+%[str(foo),map_str_int(mapv.txt,7)]42
+%[str(foo),map_str_ip(mapa.txt,1.1.1.1)]9.8.7.6
+%[str(zzz),map_str_ip(mapa.txt,::1)]::1
+%[str(foobar),map_beg_key(map.txt)]foob
+%[url_param(b)]
+%[urlp(c)]1
+%[urlp_val(a)]12
+%[url_param]12
+%[req.proto_http]1
+%[req.hdr(x-list)]
+%[req.hdr(x-list,2)]b
+%[req.hdr(x-list,-3)]e
+%[req.hdr(x-list,9)]
+%[req.fhdr(x-list,-1)]
+%[req.hdr_cnt(x-list)]6
+%[req.fhdr_cnt(x-list)]3
+%[req.hdr_ip(x-ip)]2001:db8::1
+%[req.hdr_ip(x-ip,1)]
+%[req.hdr_val(x-num)]-42
+%[req.hdr(nope,1),hex]
+%[req.hdr_names,hex]686F73742C782D6C6973742C782D6C6973742C782D6C6973742C782D69702C782D6E756D2C617574686F72697A6174696F6E2C782D746F6B
+%[str("{{?é+_A&}:#1"),http_date(5),hex]5468752C203031204A616E20313937302030303A30303A303520474D54
+%[str("-~"),strcmp(txn.v),base2,hex]31313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131303031313030
+%[str("].;=	:};&\\"),strcmp(txn.v),hex,url_dec(1),djb2,hex]00000000BF081D62
+%[bool(0),crc32,hex]000000006522DF69
+%[str("\\[b1	}/b-B."),le2dec(",",8,1),lower,xxh32,regsub(".*","\\x41",i),hex]41
+%[bin(eC7ed14fbA9c2Cd4),sha1,hex]696864F65CC9DCF594A88B9960A6CC7834730D40
+%[str("{\"a\":\"s\",\"b\":2}"),host_only,json,hex]7B5C22615C223A5C22735C222C5C22625C22
+%[str("MTIz"),xxh32,hex]000000004ABED4F2
+%[ipv6(2001:db8::a:1),language(en;fr),hex]
+%[str("{\"a\":1e99,\"b\":falsetrue,}"),b64dec,hex]
+%[meth(PATCH),rtrim(","),hex]5041544348
+%[str("-%~="),mod(-9223372036854775808),hex]0000000000000000
+%[str("A ; //~"),base64,date,hex]
+%[str("[1:2]:3"),bool,iif(yes,no),hex2i,hex]
+%[str(".\"\"#"),be_sort(8),xxh32,xxh3,iif(yes,no),hex]
+%[str("-5"),or(1),concat(",",txn.n,"a/a"),reverse,hex]612F61332C352D
+%[str("&--}:&_"),host_only,be2hex(",",2,0),concat("=",,";b"),ub64enc,hex]4D6A5979524377795244644550547469
+%[str("}#\"	.-["),even,djb2,xor(4611686018427387904),hex]400000007BB34A06
+%[str("{\"a\":[1,2,{\"b\":3}],\"b\":2}"),param("y",","),port_only,iif(yes,no),sub(4611686018427387904),hex]
+%[str("/_&{b-%-0B"),add_item("/;&",," ;"),b64dec,base64,and(txn.n),hex]
+%[str(""),cut_crlf,json(utf8p),hex]
+%[str("] .%.1/\\"),language(fr,en),regsub("a+","<\\1>",gi),length,hex]0000000000000002
+%[str("fr, en;q=0.5"),rtrim(","),ipmask(24),ub64enc,hex]
+%[str("{\"a\":1e99,\"b\":2}"),be2dec(".; ",5,0),ltrim(","),hex2i,hex]
+%[str("{\"a\":1e99,\"b\":[]}"),cpl,djb2,le2dec(",",7,1),cpl,hex]FFFFFFFFFF110D1C
+%[str("/éAb##&0"),hex2i,hex]
+%[str("}"),not,xor(3),hex,hex]30303030303030303030303030303031
+%[str("%41+%"),not,add(1),cpl,hex]0000000000000001
+%[str("\\+]\\\""),rtrim(","),json(utf8ps),url_dec(0),hex]5C5C2B5D5C5C5C22
+%[str("1]]0"),odd,sub(-1),hex]0000000000000001
+%[str("0#="),url_enc,word(-1,"/",2),strcmp(txn.v),neg,hex]0000000000000031
+%[str("]#%#A-	[="),date,sub(0),le2dec(".",5,1),http_date(0,ms),hex]
+%[str(""),reverse_dom,hex]
+%[str("0{.b ~&;-.-#:"),bool,hex]0000000000000000
+%[str("B&?	;"),bool,sub(-1),hex]0000000000000001
+%[str("1.2.3.4"),lower,hex]312E322E332E34
+%[str("-#1?#\\a;_é[/-"),hex2i,xor(3),hex]
+%[str("1+a["),neg,b64dec,port_only,hex]
+%[str(".é]"),upper,even,b64dec,hex]
+%[str("-1,}[?Ba	 }:"),json(utf8),http_date,ub64enc,param("a"),hex]
+%[int(255),word(1,",",3),bool,hex]0000000000000001
+%[str(" ?=]+Baé=\"]a"),regsub("a{2}","X",g),cut_crlf,hex]203F3D5D2B4261C3A93D225D61
+%[str("{\"a\":1,\"b\":2}"),mul(txn.no),url_enc,be2hex("/",4,0),hex]
+%[bin(A3d6),be2dec("bbb",8,1),length,djb2,iif(yes,no),hex]796573
+%[ipv6(2002:0a01:0203::5),base2,odd,lower,hex]31
+%[str("/-+:,a-#	,[./"),div(txn.n),crc32,hex]000000006522DF69
+%[bool(0),not,add(1),hex]0000000000000001
+%[str("	-#B,[:bA,1 "),mul(txn.n),odd,hex]0000000000000000
+%[str("{?é~	}:/_:%é;"),ub64enc,and(txn.n),has_ctl(http),iif(yes,no),hex]796573
+%[str(".[%0A.,_."),word(1,":ab"),rtrim("."),json_query($,int),field(2,"/,"),hex]
+%[str("00&b?\\%\""),url_dec(1),upper,hex]
+%[bin(de3EBdd0),be_sort(1),hex]3EBDD0DE
+%[str("{\"a\":1e99,\"b\":[]}"),add_item(",",txn.no,":="),upper,ub64enc,hex]65794A42496A6F7852546B354C434A43496A7062585830734F6A30
+%[str("A&:]	0é?"),hex,cut_crlf,hex]343132363341354430393330433341393346
+%[str("#"),strcmp(txn.v),bytes(5,2),cut_crlf,ub64enc,hex]5F5F38
+%[int(255),add_item("b=",txn.n,"."),host_only,hex]323535623D332E
+%[int(255),le2dec(".b.",8,0),htonl,xxh32,be2dec(",",6,0),hex]313033312C3430353433
+%[meth(PATCH),xxh32,strcmp(txn.v),lower,hex]2D3436
+%[str("%=B"),hex,odd,field(-1,"b a",1),hex]31
+%[bool(0),neg,hex]0000000000000000
+%[str("{\"a\":.,\"\\u0041\",}\"a\"null,\"b\":.,\"\\u0041\",}\"a\"null}"),url_enc,date,hex]
+%[str(";=é/,/	&:"),length,host_only,hex,hex]33313330
+%[str("/{.:0\"b"),djb2,mod(1),add_item(" ;",txn.no,","),hex]30203B2C
+%[str("1.2.3.4"),be_sort(8),hex]
+%[str("x=1&y=2"),date,xxh3,ub64enc,bytes(1,3),hex]
+%[str(""),language(de;es,xx),add(3),hex]0000000000000003
+%[str("={__\";0# A"),add(txn.no),url_dec(1),be2hex("a,/",3,0),hex]
+%[str(".%{	]B_}é"),json(utf8p),url_dec(1),url_dec(0),hex]
+%[bin(dE),base64,sub(-9223372036854775808),hex2i,hex]3372036854775807
+%[str("1.2.3.4"),regsub(".*","",gi),strcmp(txn.v),ltrim("b"),add_item("a,:",txn.no,";"),hex]2D31612C3A3B
+%[str("{\"a\":1e99,\"b\":2}"),hex2i,port_only,hex]
+%[str("MTIz"),reverse,upper,ub64enc,xxh3,hex]E0D1640BF4EAB82E
+%[ipv4(192.168.1.77),div(txn.n),odd,hex]0000000000000001
+%[str("\\?}~+{:.#B#%%%"),base2,not,json_query($.a[0],int),hex]
+%[str("&-\\?\""),div(-9223372036854775808),hex]0000000000000000
+%[str("+,Ba:"),ltrim(","),odd,reverse,bool,hex]0000000000000000
+%[str("\"x\\n\"0-2.5e3\"b\"{-2.5e3\"\\u0041\",\"a\"\"a\":-2.5e3[1"),ipmask(24),ub64dec,date,word(-1,"./",3),hex]
+%[str("	a#0"),add_item("/ ",txn.n,"&.;"),http_date(-5,us),b64dec,hex]
+%[str("\\+]"),field(2,",",0),even,hex]
+%[str("\"a\":{ ::\"x\\n\"true}\"x\\n\"0.false"),and(1),hex]0000000000000000
+%[str("\",\\;B-/	0.]&.B"),ltrim(","),xxh3,hex]9E2174C942ACA8FB
+%[str("MTIz"),lower,hex]6D74697A
+%[str(""),reverse,bytes(1,1),hex]
+%[str("Aé:0: ?=?:["),url_enc,mod(txn.no),be2dec(",",4,0),hex]
+%[str("A%/"),xxh3,hex]318799597F72C133
+%[bin(e462d2),hex,base64,concat("/=",txn.no,",."),hex]525451324D6B51792F3D2C2E
+%[str("=.;éB]0 :\""),b64dec,tr(-c,"[:punct:]","123"),add_item("a,,",txn.no,"ba/"),concat(".;",txn.no,"&"),hex]
+%[str("{\"a\":[1,2,{\"b\":3}],\"b\":110}"),tr(-cd,"a-z"),ub64enc,url_dec(1),hex]59574A69
+%[int(801789929991),be2dec("/,",7,0),hex2i,hex]
+%[str("0=:[+\\"),htonl,hex]00000000
+%[str("{\"a\":123456789,\"b\":1{null.null,:01] }"),add_item(",",txn.n,"b"),url_enc,be_sort(4),field(-2,","),hex]
+%[str("%41+%"),json,hex]2534312B25
+%[str("fr, en;q=0.5"),xxh32,hex]0000000006599FC8
+%[str("{\"a\":true,\"b\":[]}"),odd,le2dec("/a",3,0),sub(txn.n),hex]FFFFFFFFFFFFFFFD
+%[str("]:A?\\"),le2dec("/:a",2,0),iif(yes,no),even,hex]0000000000000001
+%[str("aé\\:&,~:_?é"),be_sort(4),reverse_dom,url_dec(1),add(-1),hex]
+%[str("+,é_B,.:,~}"),port_only,cut_crlf,or(0),hex]00000000000001C9
+%[str("~{}&/\\.?AbB{."),port_only,le2dec(" .",7,1),hex]30
+%[str("é~ ,.A&=-"),iif(yes,no),not,djb2,hex]000000007BB34A06
+%[str("~}+~{"),param("ya"),mul(3),url_enc,hex]
+%[str("~?A"),length,hex]0000000000000003
+%[str("-"),htonl,length,hex]0000000000000000
+%[str("_\""),reverse_dom,neg,htonl,reverse,hex]
+%[str("-{0~a+=b"),url_enc,param("a"),ltrim(","),add_item(",",txn.no,","),hex]
+%[str("::1"),be2dec("=,&",8,1),bytes(1),hex]
+%[str("]~B/%	,}}="),iif(yes,no),or(4611686018427387904),odd,neg,hex]0000000000000000
+%[bin(72),has_ctl(),hex]0000000000000000
+%[str("{\"a\":true,\"b\":2}"),cpl,even,cut_crlf,port_only,hex]0000000000000000
+%[str("a\"]-}?00;=?."),djb2,hex]000000004E1750F3
+%[bin(B3207Ea76A5B),concat("a&",txn.v,","),djb2,rtrim("/"),strcmp(txn.v),hex]FFFFFFFFFFFFFFD2
+%[str("}#_-"),json_query($.b),hex]
+%[str(""),cpl,htonl,le2dec(":/ ",8,0),hex]
+%[int(7),upper,field(3,"a"),hex]
+%[str("{\"a\":\"s\",\"b\":-:}"),tr(-d,"a\\-z"),concat(",",txn.n,","),reverse,param("a"),hex]
+%[str("+/.:?,}_b%,]"),iif(yes,no),hex]6E6F
+%[int(9223372036854775807),even,cpl,hex]0000000000000001
+%[str("&B"),div(3),be2hex("a/b",3,0),xxh32,hex]00000000BD7FE49C
+%[str("MTIz"),or(txn.n),hex]0000000000000003
+%[int(574149867003),add_item(",/ ",,"="),mul(3),host_only,cut_crlf,hex]31373232343439363031303039
+%[str("true: e\"b\""),or(-9223372036854775808),date,base2,be_sort(4),hex]
+%[str("-&%,"),even,hex]0000000000000001
+%[str("?& b/,00;-~-~%"),language(fr,en),cpl,length,http_date(-5,us),hex]53756E2C203030204A616E20313930302030303A30303A30302E2D303030303320474D54
+%[str(" é+-B-]0,:#0"),strcmp(txn.v),concat("a;:",txn.no,"/b"),has_ctl(http),hex]0000000000000000
+%[str(""),iif(yes,no),hex]
+%[bin(d14609d25E0c9A49),crc32,url_enc,word(-3,"="),hex]
+%[str("{\"a\":\"s\",\"b\":falsenull}null[}"),json_query($.a[0]),djb2,hex]
+%[str(":[\\%{"),sha1,length,mul(txn.no),hex]
+%[str("A,./{#?#;]"),xor(-1),xxh3,hex]5111C7E47D784413
+%[str("/{"),upper,json(ascii),json(utf8),upper,hex]5C5C5C2F7B
+%[str("1.2.3.4"),crc32,cpl,concat(" /b",txn.no,"b;"),hex,hex]324433393336333133333331333433393331333832303246363236323342
+%[str("~#["),ub64dec,ub64enc,reverse,hex]
+%[str("\"#?	?+&,=1B,//"),bool,hex]0000000000000000
+%[str("-/#\"+.é/B]?0.;"),upper,base2,hex]303031303131303130303130313131313030313030303131303031303030313030303130313031313030313031313130313130303030313131303130313030313030313031313131303130303030313030313031313130313030313131313131303031313030303030303130313131303030313131303131
+%[int(1),odd,concat(" ;",txn.n,"b="),mod(3),hex]0000000000000001
+%[str("+A[?~1}&\"]0%Aa"),le2dec(" .",5,1),neg,be2dec(". b",6,0),add_item("b",txn.n,"=a,"),hex]3238313437343937363639343433362E2062343837363962333D612C
+%[str("}#?.}:{;\\:"),tr(-d,"[:space:]"),xxh3,length,ipmask(255.0.255.0,ffff::ffff),hex]00000000
+%[str("	]:-.%%"),sha1,hex]D686BE8B5D5C6D6AE5D46BDF900F5700A4D061F7
+%[str("\\+b/"),reverse_dom,strcmp(txn.v),hex]FFFFFFFFFFFFFFFB
+%[str("{\"a\":1e99,\"b\":2}"),date,strcmp(txn.v),bytes(5),crc32,hex]
+%[str("{		[0"),reverse,ipmask(0,0),hex]
+%[str(""),cut_crlf,date,base2,and(-9223372036854775808),hex]
+%[str("{\"a\":1e99,\"b\":{false.-2.5e3\"b\"null}"),xxh3,has_ctl(),host_only,even,hex]0000000000000000
+%[str("&}1_0; 0\""),odd,hex]0000000000000000
+%[str(":0/é}1"),field(3,",",1),xxh3,bytes(1),hex]
+%[str(""),tr(-c,"\\-a","x"),hex]
+%[str("[1:2]:3"),base64,djb2,hex]000000002FF2838E
+%[str("\"a\"\"\\u0041\"-,]null\"x\\n\"false"),or(txn.n),date,ub64enc,bool,hex]
+%[ipv6(::10.0.0.1),date,json,xxh3,strcmp(txn.v),hex]
+%[str("\\/~-0{]b;A0\\"),reverse_dom,and(-9223372036854775808),hex,odd,hex]0000000000000000
+%[str("-a.:?A:A1"),sub(1),hex]FFFFFFFFFFFFFFFF
+%[str("00ff"),or(0),tr(-d,"a\\-z"),hex]0000000000000000
+%[str("A#[B"),le2dec("&,&",3,1),hex]35393732383031
+%[str(".	A	-/b}~"),ltrim("&&;"),port_only,param("y="),hex]
+%[str(".+,;A.=B0,"),has_ctl(any),hex]0000000000000000
+%[str("}-+.[[+00"),bytes(3,2),json_query(a,int),length,host_only,hex]
+%[str("	?;é1_- "),reverse,upper,language(en;fr),port_only,hex]
+%[str("_?..1/-A+[[{"),strcmp(txn.v),djb2,add(3),iif(yes,no),hex]796573
+%[str("{\"a\":true,\"b\":[]}"),cut_crlf,hex]7B2261223A747275652C2262223A5B5D7D
+%[str("\\}"),concat("=",txn.v,"/,,"),url_enc,field(-2," :"),sub(txn.n),hex]
+%[str("::1"),reverse_dom,url_enc,htonl,field(-1,","),hex]
+%[str("00ff"),be_sort(1),hex,ltrim(",a"),hex]3330333036363636
+%[str("{\"a\":[1,2,{\"b\":3}],\"b\":[]}"),and(-1),has_ctl(),field(-1,"ab "),xxh3,hex]65CD25028F98F158
+%[int(0),crc32,has_ctl(0x200),host_only,upper,hex]30
+%[str("{\"a\":true,\"b\":-2.5e3[e} ,\"x\\n\":-2.5e3}-2.5e3--2.5e3}"),and(txn.n),ub64enc,xor(-1),and(3),hex]0000000000000003
+%[str("localhost."),json,hex]6C6F63616C686F73742E
+%[str("	"),http_date(-5,us),field(-1,","),param("a",","),sha1,hex]
+%[int(-9223372036854775808),base2,hex]31303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030
+%[str("] enull\"b\"e{0-etrue nulle"),upper,be_sort(8),xxh3,and(-1),hex]
+%[int(1),ub64enc,host_only,hex]6161616161616161616165
+%[int(-1),xxh3,language(de;es,xx),rtrim(";"),hex]7878
+%[str("[,/%b&?\"~%b1{="),url_dec(1),hex]
+%[str("\\"),tr("[:digit:]","[:upper:]"),hex]5C
+%[int(255),has_ctl(any),port_only,hex]0000000000000000
+%[str("-5"),not,sha1,be2hex(",",2,0),date,hex]
+%[str("~#Bb[ a[_ aé]"),xxh32,not,hex]0000000000000000
+%[int(9223372036854775807),mul(3),strcmp(txn.v),be_sort(4),b64dec,hex]
+%[int(2147483648),htonl,hex]80000000
+%[str("1a\\"),host_only,hex]31615C
+%[str("é{-1&	{,.:++#"),xxh3,reverse,hex]363439313034323637373736393931393037362D
+%[str("[	a+"),param("ba"),be2dec("=.",3,1),hex]
+%[str("_]é=\"{{"),upper,bytes(3,7),hex]A93D227B7B
+%[int(9223372036854775807),reverse_dom,hex]39323233333732303336383534373735383037
+%[str(".]} +"),not,hex]0000000000000001
+%[str("{\"a\":123456789,\"b\":2}"),rtrim("b"),length,be_sort(8),has_ctl(),hex]0000000000000001
+%[str("&%é,	_%1~#.}.-"),base64,bytes(6),hex]774A5879557866694D7566533474
+%[str("\"\\u0041\"\"b\"]:.0\"x\\n\""),base2,add(-9223372036854775808),host_only,hex]2D31
+%[int(-9223372036854775808),reverse,base2,hex,has_ctl(0x200),hex]0000000000000000
+%[int(9223372036854775807),add_item("==,",txn.v,"b"),be_sort(4),strcmp(txn.v),hex]
+%[str(":~11~/}B,	#]+"),neg,hex]0000000000000000
+%[str("	}"),hex2i,hex]
+%[str("\\  ]#&B;}}"),add_item("=/",txn.v,"b/"),regsub("a+","\\x41",i),hex]5C20205D2326423B7D7D3D2F4162622F
+%[str("=A;;0."),sha1,lower,or(4611686018427387904),hex]4000000000000000
+%[str("_0-~	[+ {~"),add_item(".b/",,",b,"),rtrim(";"),regsub(".*","<\\1>",g),hex]3C3E3C3E
+%[int(-423543326867),bool,hex]0000000000000001
+%[int(-9223372036854775808),ub64enc,add(1),hex]0000000000000001
+%[str("1.2.3.4"),cpl,date,div(0),hex]
+%[ipv6(2001:db8::a:1),length,and(-9223372036854775808),hex]0000000000000000
+%[str("	][b\\[~[_]\\#"),add(-1),crc32,hex]000000002144DF1C
+%[str("b{#,\\,-B	;"),sub(txn.n),hex]FFFFFFFFFFFFFFFD
+%[str("\"\":%]1&"),sha1,length,ipmask(0,0),regsub("A","X",gi),hex]302E302E302E30
+%[str(""),sub(-9223372036854775808),hex]
+%[str("	{[%?1"),be_sort(2),hex]097B3F315B25
+%[str("]#%a b}[="),json_query($),hex2i,hex]
+%[str("é,"),div(txn.n),hex]0000000000000000
+%[str(" -2.5e3.:"),be2dec(",",7,1),length,add_item(",",txn.n,": "),language(fr,en),hex]656E
+%[int(1),add(0),tr(-d,"a-z"),hex]0000000000000001
+%[str("\\%?%"),host_only,hex]5C253F25
+%[str("-2.5e3true]"),not,strcmp(txn.v),hex]FFFFFFFFFFFFFFCF
+%[str("{=:{#bB?#.b}"),rtrim(","),hex]7B3D3A7B2362423F232E627D
+%[str(""),mod(txn.no),ub64enc,bool,hex]
+%[str("A&:{}1_}"),param("a=","&"),odd,hex]
+%[int(0),json(ascii),language(de;es,xx),odd,add_item(";bb",txn.n,"&"),hex]303B62623326
+%[str("-5"),and(0),or(txn.no),port_only,hex]
+%[str("1&"),param("xb",";"),cut_crlf,hex]
+%[int(2147483648),even,djb2,hex]000000007BB34A06
+%[str("	a++%%,1]/bB"),odd,rtrim("a"),hex]30
+%[str(""),strcmp(txn.v),sub(0),hex]FFFFFFFFFFFFFFFF
+%[str("+b/bA::B"),mod(txn.n),http_date(5),be2hex("/&b",3,0),json_query($.a[2].b),hex]
+%[str("1	[&?&,"),word(-3,",",2),be2dec("/;",8,1),or(1),xxh32,hex]
+%[str(":~é#é"),date,hex]
+%[str(".];é__A"),field(2,"; "),hex]C3A95F5F41
+%[int(9223372036854775807),word(-1,"/"),hex]39323233333732303336383534373735383037
+%[str(":\"b\"]\"a\"]\"a\"\"b\"} true,"),xxh3,hex]16DED4E9ED259825
+%[int(0),url_dec(0),hex]30
+%[str("A=}[ "),div(1),hex]0000000000000000
+%[str("0:/:[\\"),has_ctl(http),ub64dec,add_item(";;",txn.no,"/"),hex]
+%[str("#;	\\:{"),ipmask(24),cut_crlf,reverse,hex]
+%[str("{\"a\":\"s\",\"b\":[]}"),regsub("\\b","<\\1>",gi),cut_crlf,hex]7B223C3E3C3E61223A223C3E3C3E73222C223C3E3C3E62223A5B5D7D
+%[str(".\\]~[é~-]:/??b"),mul(4611686018427387904),host_only,hex]30
+%[str("-/0.	"),rtrim(" &,"),regsub("\\b","\\0\\0",),base64,xxh3,hex]5C9DD848BA9E01EF
+%[int(2147483648),mod(-1),hex]0000000000000000
+%[str("\\A=b}%0A/a"),le2dec(",",1,0),sha1,hex]D1191143FC6539F152EAECC32FC4848846679301
+%[str("{}"),xxh3,strcmp(txn.v),neg,and(3),hex]0000000000000000
+%[str("?é0=].+bb\\b"),ub64enc,concat(".",txn.no,","),be2hex(",",4,1),hex,hex]33353330333333383334343633373330324333343434333433343333333133363334324333343433333633393337333433363339324333353339333634333337333833363339
+%[bin(3C951C3f483B2Fa4),xxh32,strcmp(txn.v),hex]FFFFFFFFFFFFFFD1
+%[str("{\"a\":true,\"b\":[]}"),xxh32,be2dec(":& ",2,1),hex]303A2620303A2620383533353A262037333339
+%[str("\"b\"0 null}"),mul(0),hex]0000000000000000
+%[str(":="),or(4611686018427387904),add(-9223372036854775808),mul(1),base2,hex]31313030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030
+%[bin(F2DD),json_query($.b),hex]
+%[str(".bé=.	&%#,?BA"),hex,hex]32453632433341393344324530393236323532333243334634323431
+%[str("]	\"?;1"),djb2,djb2,hex]000000007C30ED5F
+%[str(":A\\-?"),hex2i,hex,hex]
+%[str("a ,&;"),crc32,hex]0000000081C0D35A
+%[ipv4(192.168.1.77),sub(txn.no),url_dec(0),and(1),hex]
+%[str("-+,b/B~/}0é"),xor(-9223372036854775808),reverse_dom,hex]2D39323233333732303336383534373735383038
+%[str(""),be2hex(",",3,0),port_only,url_enc,ub64dec,hex]
+%[int(1),crc32,hex]000000001225EFFF
+%[str("]\"\\u0041\"falsenull:}[\"\\u0041\""),hex2i,json_query($[0],int),be_sort(8),param("xb","="),hex]
+%[str("localhost."),has_ctl(any),hex]0000000000000000
+%[str("{\"a\":true,\"b\":[]}"),sha1,json_query($.a,int),hex]
+%[int(255),neg,hex]FFFFFFFFFFFFFF01
+%[str("?bé+.B%-Ab]]"),odd,iif(yes,no),b64dec,hex]
+%[str("=,-b&1b/?"),json(utf8),hex]3D2C2D622631625C2F3F
+%[str("{\"a\":true,\"b\":2}"),b64dec,hex]
+%[str("+~+1Aa%"),bytes(4),date,reverse,hex]
+%[str("::1"),json(ascii),hex]3A3A31
+%[str(""),length,neg,or(txn.no),djb2,hex]
+%[str("a1?"),hex2i,reverse_dom,be2dec("&a",1,1),hex]
+%[str("{\"a\":1,\"b\":[]}"),strcmp(txn.v),hex]000000000000001A
+%[str("## 1_/AA_ "),add_item(",b:",txn.no,"/"),cpl,hex]FFFFFFFFFFFFFFFF
+%[int(-1),http_date,port_only,hex]000000000000DD32
+%[int(0),concat("a",txn.v,"=="),sha1,hex]BC44D9FF624D959652A75AC4F42753C92359F923
+%[str(";~\\\\}%[+-+."),lower,rtrim("a/&"),neg,hex]0000000000000000
+%[int(70721834006),and(4611686018427387904),even,hex]0000000000000001
+%[str("A/[&]=:;}A_0	~"),json_query(a,int),base64,reverse,hex]
+%[str("%B?B%\"+_~:.B;="),json_query($[0]),rtrim("a:"),language(fr,en),sha1,hex]
+%[str("\"x\\n\".[\"\\u0041\"true-]true"),ub64dec,hex]
+%[str("b1	~b"),rtrim("b"),hex]6231097E
+%[bin(BD7b4F2E),host_only,hex]BD7B6F2E
+%[int(2147483648),xor(0),sha1,hex]CAA6409AB1CD22FBA8D4F82DF837EC4D1095C944
+%[str("\\11,	?0[[+[+/"),sub(4611686018427387904),djb2,ub64dec,djb2,hex]00000000E5BD4B10
+%[str("MTIz"),cpl,b64dec,host_only,djb2,hex]
+%[str(""),and(-1),and(1),div(4611686018427387904),hex]
+%[int(9223372036854775807),sub(-1),http_date(-5,us),language(en;fr),hex]
+%[str("baa+ : ?b_b,"),upper,hex]4241412B203A203F425F422C
+%[str("falsee\"a\""),crc32,rtrim("/"),bool,hex]0000000000000001
+%[str("{\"a\":true,\"b\":2}"),bytes(1),hex]2261223A747275652C2262223A327D
+%[str("00ff"),be_sort(1),hex]30306666
+%[str("/b\"\""),add(-1),hex]FFFFFFFFFFFFFFFF
+%[str("{\"a\":1e99,\"b\":[]}"),tr(-cd,"[:digit:]"),hex]313939
+%[str("%& %?\\+b#0~é{["),concat("  ",txn.n,";: "),hex]252620253F5C2B6223307EC3A97B5B2020333B3A20
+%[str("00ff"),language(en;fr),http_date,has_ctl(),hex]
+%[str(";?+{1_\"%:.#_+#"),b64dec,base64,mul(txn.no),field(2,",",3),hex]
+%[str("_B.-,1+-:B?B"),base64,hex]583049754C5377784B793036516A3943
+%[str("."),cut_crlf,ltrim(","),port_only,hex]0000000000000000
+%[str("aA%=-\\[;b~+a\\"),add_item(";ab",,"a,a"),be2dec(",",2,0),bool,iif(yes,no),hex]796573
+%[bin(5e9d2AD6dafdEcFE),port_only,hex]0000000000000000
+%[str("1.2.3.4"),be2dec(",",3,1),upper,hex]333232333039302C33303237373538
+%[str(".1\\} "),word(-1,"a"),hex]2E315C7D20
+%[bin(AECF),add_item(";",txn.v," "),hex]AECF3B616220
+%[str("}true"),and(1),ltrim("."),hex2i,hex2i,hex]0000000000000000
+%[str("10:	~,~~-}#"),cpl,hex]FFFFFFFFFFFFFFF5
+%[ipv6(::10.0.0.1),ipmask(0,0),hex]00000000
+%[str("~~+	1_A},?0=1a"),concat("/",,";&"),language(de;es,xx),json_query(a,int),hex]
+%[str("{	b[\"+?%a\"./."),and(0),hex]0000000000000000
+%[str("=~& ,\\0A_~"),url_enc,base64,odd,hex,hex]30303030303030303030303030303030
+%[str("0,::"),djb2,neg,http_date,hex]4D6F6E2C2031312041707220313134313730393033312031373A32343A353920474D54
+%[str("	a, +#_-%%&/]1"),djb2,be2hex(",",4,1),be2dec(":=",1,0),ub64enc,hex]4E446736505451344F6A30304F446F394E446736505451344F6A30304F446F394E446736505451344F6A30304E446F394E545536505455774F6A30314D6A6F394E6A5936505459354F6A30314D6A6F394E6A553650545577
+%[str("a.example.com:443"),be_sort(1),hex]2E2E3334343A61616365656C6D6D6F7078
+%[str("+é%"),djb2,hex]000000007C77F741
+%[str("=="),not,xxh32,field(3,": b",0),hex]
+%[str("x=1&y=2"),bytes(2,8),has_ctl(),hex]0000000000000000
+%[str(",A]/]1?"),be2dec(",",8,1),sub(txn.no),json(ascii),sub(4611686018427387904),hex]
+%[str("%+.é{.A#+=b}{_"),word(2,"a ",3),lower,hex]
+%[bin(ca9fDA),crc32,hex]00000000F3A6679B
+%[str("{\"a\":{\"b\":[0,1]},\"b\":null}"),div(4611686018427387904),add_item("a",,"=//"),hex2i,hex]
+%[ipv6(2002:0a01:0203::5),base2,mul(0),hex]0000000000000000
+%[str("	\\.  é&#\\A"),add(-1),hex]FFFFFFFFFFFFFFFF
+%[int(7),field(1," "),bool,hex]0000000000000001
+%[str("true.{\"a\"[\"\\u0041\"\"x\\n\"[:1.{ "),lower,hex]747275652E7B2261225B225C75303034312222785C6E225B3A312E7B20
+%[str("Mon, 01 Jan 2024 00:00:00 GMT"),concat(".",txn.no,","),mod(4611686018427387904),bool,hex]0000000000000000
+%[str(";=é[\"%B"),tr("\\101","x"),word(2,"/"),hex]
+%[str("{\"a\":{\"b\":[0,1]},\"b\":2}"),url_enc,mul(0),xxh3,hex]C77B3ABB6F87ACD9
+%[str("{\"a\":1,\"b\":[]}"),strcmp(txn.v),be2hex(",",1,1),word(-3,"/"),hex]
+%[int(2147483648),bytes(3),ub64dec,word(3,",",2),has_ctl(http),hex]
+%[str("A1#a]aA?\\	}A"),b64dec,strcmp(txn.v),djb2,hex2i,hex]
+%[str("00ff"),le2dec(".",7,0),url_dec,hex]31373137393733303430
+%[str("00ff"),has_ctl(any),concat(".&",txn.n,":/="),xor(1),hex]0000000000000001
+%[str("a.example.com:443"),concat(".; ",txn.n,"b"),htonl,hex]00000000
+%[str("#	~&,~ +]Aa	0é"),has_ctl(http),hex]0000000000000000
+%[str("a..b"),add_item("b",txn.no,",=,"),base2,le2dec("/",7,1),hex2i,hex]
+%[str(" :=;+&.?_=1"),be_sort(8),length,hex]
+%[str(";"),mul(txn.n),le2dec("&:",7,0),hex]30263A30
+%[bin(5BC9fB5dbb),djb2,hex]000000000EE0269C
+%[int(-9223372036854775808),ub64dec,hex]FBDDB6DF7EF6D37EBCE78EFBE7CD3C
+%[str("-;  	Ba"),ltrim("/"),hex]2D3B2020094261
+%[str("x=1&y=2"),date,word(-3,",",3),host_only,hex]
+%[str("}}"),json_query($.a[2].b),hex]
+%[str(".#11\\%[1&_"),cut_crlf,param("=y",","),hex]
+%[str("{	"),http_date(-5,us),has_ctl(any),iif(yes,no),hex]6E6F
+%[str("A]	A_,B]/+"),xxh3,http_date(5),xor(-1),hex]FFFFFFFFFFFFFFFF
+%[str("]bB[b0?=#~/,1"),ub64enc,hex]58574A4357324977507A306A666938734D51
+%[str("\\~é0#b0]{0"),xxh32,date,concat("&",txn.no,"b&&"),mul(4611686018427387904),hex]
+%[str("1_b:~\"{é"),cut_crlf,hex]315F623A7E227BC3A9
+%[str("{\"a\":\"a\":-\"\\u0041\"\"b\",\"a\"}.true\"b\",\"b\":[]}"),xxh32,bytes(5),hex]5453DA
+%[str("\"bB]"),base64,length,hex]0000000000000008
+%[str("~-%;:bA ~1=]?"),not,even,add_item(":/",txn.n,"/."),hex]303A2F332F2E
+%[str(":-:#\"	"),strcmp(txn.v),lower,hex]2D3339
+%[str("a= {[	\""),hex2i,be2hex(".;/",1,1),upper,host_only,hex]
+%[str("/a]?a&"),odd,upper,add_item("/",txn.n,"/;"),hex]302F332F3B
+%[int(7),base2,hex]30303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030313131
+%[str(" "),has_ctl(0x200),hex]0000000000000000
+%[str(", B0[~.:_%;&"),or(txn.n),tr(-c,"[:space:]","123"),hex]3131313131313133
+%[str(""),hex2i,le2dec(",",8,0),date,hex]
+%[str("=A/{}0;;"),djb2,bytes(3,1),hex]00
+%[int(9223372036854775807),url_enc,iif(yes,no),date,add(-1),hex]
+%[str("~_:]a0\"\""),strcmp(txn.v),strcmp(txn.v),ltrim(","),hex]2D3437
+%[str("[1:2]:3"),length,hex]0000000000000007
+%[int(9223372036854775807),base2,mod(txn.n),hex]0000000000000001
+%[str("]é~"),div(-9223372036854775808),b64dec,ltrim("/"),hex]
+%[str("a.example.com:443"),not,hex]0000000000000001
+%[str("\",:%	}} é/1?"),json,bytes(1),host_only,hex,hex]32323243
+%[str("/éB%#/ #"),sub(0),hex]0000000000000000
+%[int(-9223372036854775808),mod(3),and(0),hex2i,xor(1),hex]0000000000000001
+%[str("=BB:~	+#::=\"\" "),host_only,word(-1,","),hex]3D62623A7E092B233A
+%[str("B%	"),bool,not,hex]0000000000000001
+%[str("Mon, 01 Jan 2024 00:00:00 GMT"),tr(-cd,"-a"),hex]61
+%[int(374229546305),hex,bool,djb2,hex]000000007BB34A06
+%[str("a.example.com:443"),not,add(4611686018427387904),hex]0000000000000001
+%[str("{:0\\?\\,];"),tr(-cd,"["),hex]
+%[str("			~/ba_	b&"),rtrim(".="),ub64enc,hex]43516B4A666939695956384A596959
+%[str("{\"a\":[1,2,{\"b\":3}],\"b\":2}"),even,length,json_query($[1],int),hex]
+%[str(";~ 0&,"),bytes(0),reverse,hex]2C2630207E3B
+%[int(-9223372036854775808),be2dec(",",4,0),field(-1,"ba"),xor(txn.no),hex]
+%[str("%B:"),http_date(-5,us),and(3),add_item("a.",txn.n,"=:&"),cut_crlf,hex]30612E333D3A26
+%[str("]BA\\:"),language(de;es,xx),hex]7878
+%[str("=}ba.+%."),mul(1),be2dec("/",6,0),hex]302F30
+%[str("[. &%=1}"),base64,json(ascii),hex2i,word(1,","),hex]
+%[str("+	:1#?:.{%0,%"),reverse_dom,rtrim(";b:"),crc32,hex]00000000296F47C6
+%[str("\\b=+00;\""),be2dec(",",2,0),htonl,hex]00005C62
+%[bin(2A89),base2,upper,be_sort(2),be_sort(1),hex]30303030303030303030313131313131
+%[bin(Eb),crc32,sha1,hex]C9F3AF00BBBFD83B02322BA8F2ABADEB554FBD1B
+%[str(" a"),add(4611686018427387904),hex]4000000000000000
+%[str("},0a\\?"),iif(yes,no),hex]6E6F
+%[str("_:};[~-?&,	#"),length,bool,b64dec,json(utf8s),hex]
+%[str("~"),url_dec(1),json,crc32,hex]0000000065BFB3B6
+%[str("}é"),url_dec,or(-1),field(-3,"b"),hex]
+%[int(255),json_query(a,int),hex]
+%[str("{\"a\":1e99,\"b\":true-2.5e31}"),ipmask(255.0.255.0,ffff::ffff),cut_crlf,json_query($[0]),hex]
+%[ipv6(2001:db8::a:1),add_item(",",,":"),rtrim("="),hex]323030313A6462383A3A613A312C3A
+%[str("_0:;{\\\\{1#"),url_enc,sub(-9223372036854775808),bytes(0),cut_crlf,hex]7FFFFFFFFFFFFFFF
+%[int(7),date,htonl,hex]
+%[str("fr, en;q=0.5"),tr(-d,"a-"),hex]66722C20656E3B713D302E35
+%[str("{\"a\":1e99,\"b\":-1]truetrue[\"x\\n\"}"),not,bool,even,word(2,"bb"),hex]
+%[str("fr, en;q=0.5"),be2dec(",",5,0),field(-3,",",1),strcmp(txn.v),be_sort(1),hex]D3FFFFFFFFFFFFFF
+%[str(""),div(4611686018427387904),le2dec("a",2,1),hex]
+%[bin(20Cbbc34D566),djb2,hex]000000006145977B
+%[str("aaB1b,"),xxh32,cut_crlf,sha1,url_dec(1),hex]500656B208F20CA53E24F843274FFAC07B19EB93
+%[str("{\"a\":\"s\",\"b\":-false\"a\"e}"),bytes(6,8),ub64enc,bool,hex]0000000000000000
+%[str(" "),upper,be2hex(" &/",2,0),rtrim(".b"),hex]3230
+%[ipv4(192.168.1.77),sha1,hex]0DBB26A8046F4887D7E40808B9A40FF992543854
+%[str("	0~"),ub64enc,json_query($.b),crc32,hex]
+%[str("%41+%"),ltrim("/"),div(4611686018427387904),hex]0000000000000000
+%[str("-5"),xxh32,odd,mod(-1),be_sort(2),hex]0000000000000000
+%[str("~+{=	=Bé#a1# "),ipmask(24),json(utf8),port_only,hex]
+%[int(-1),word(-2,";  "),language(en;fr),hex]
+%[str("a,0_~ -\"}.]"),djb2,even,strcmp(txn.v),upper,hex]2D3438
+%[str("B \"B"),json_query($.a[0],int),be2hex("& a",1,1),hex]
+%[str("==}b1]~{#0"),language(en;fr),add(-1),strcmp(txn.v),hex]
+%[str("é&1?bAb-~0#	0&"),url_enc,add_item(".,:",,";"),add_item(".",,"/a,"),hex]254333254139253236312533466241622D7E30253233253039302532362E2C3A3B2E2F612C
+%[str(".=\"/A"),add_item("=,:",,";/a"),length,hex]000000000000000B
+%[str("	\""),bool,xor(-1),reverse,hex]312D
+%[meth(PATCH),host_only,and(0),port_only,hex]0000000000000000
+%[str(":=+_B_\"[#=;é]"),crc32,be_sort(2),host_only,hex]
+%[str(""),reverse,reverse_dom,hex]
+%[str("{\"a\":1,\"b\":[]}"),host_only,djb2,hex]00000000434CB8F1
+%[str("{\"a\":1e99,\"b\":2}"),xxh32,crc32,hex]00000000E521986C
+%[str("\"\\u0041\"1:"),and(0),xxh32,url_enc,hex]33373336333131303539
+%[int(9223372036854775807),language(fr,en),ipmask(24),lower,hex]
+%[str("1.2.3.4"),add_item(",",txn.n,";"),date,be2hex(",",3,0),be_sort(1),hex]
+%[str("00ff"),sub(0),b64dec,hex]
+%[str("1}0;},[B:.Bb1"),iif(yes,no),cpl,hex]FFFFFFFFFFFFFFFF
+%[str("{\"a\":1,\"b\":2}"),reverse,hex]7D323A2262222C313A2261227B
+%[str("&\"a/+}_\""),url_enc,odd,add_item(";b=",txn.v,"/"),hex]303B623D61622F
+%[str("a..b"),crc32,mod(txn.n),bool,b64dec,hex]
+%[str("	éa#\\;[-,é0"),reverse_dom,bytes(6,1),hex]3B
+%[str("~~;1+&	?_1="),strcmp(txn.v),cut_crlf,hex]3239
+%[str("\\.},,]? "),be2hex(";/",3,0),le2dec("&",3,1),bool,hex]0000000000000001
+%[str("x=1&y=2"),sub(4611686018427387904),language(de;es,xx),json(utf8s),hex]7878
+%[str(" -2.5e3false,,-][--0["),lower,language(en;fr),cut_crlf,hex]
+%[str("{.?=	]éa%{-_"),xxh32,be2hex(",",2,1),hex]303030302C303030302C413630362C46414635
+%[str("]B:?/B&+/é-\"&?"),or(txn.no),div(txn.n),reverse_dom,hex]
+%[int(7),crc32,neg,hex]FFFFFFFF04B9B536
+%[str("\"a\"{\"\\u0041\"true\"\\u0041\" :0true\"b\"}"),ub64enc,cut_crlf,bytes(0,2),reverse_dom,hex]496D
+%[str(""),upper,hex]
+%[str(".]+é{A[=~;\"]"),xxh32,strcmp(txn.v),bytes(2),base2,hex]313131313131313131313131313131313131313131313131313131313131313131313131313131313131303130303131
+%[str("]?&=b[~~{;a"),or(4611686018427387904),http_date(0,ms),base2,base2,hex]3030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030303030313130303031303031313030303130303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303130303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303030303031313030303130303131303030313030313130303031303031313030303030303131303030303030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303031303031313030303030303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303130303131303030313030313130303031303031313030303030303131303030303030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303030303131303030303030313130303031303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303031303031313030303030303131303030313030313130303030303031313030303030303131303030313030313130303031303031313030303130303131303030303030313130303031303031313030303030303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303130303131303030303030313130303031303031313030303030303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303031303031313030303130303131303030313030313130303030303031313030303030303131303030313030313130303030303031313030303130303131303030313030313130303031303031313030303030303131303030303030313130303030303031313030303130303131303030313030313130303031303031313030303030303131303030303030313130303031303031313030303030303131303030303030313130303031303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303031303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303030303031313030303130303131303030303030313130303030303031313030303030303131303030303030313130303030303031313030303030303131303030313030313130303030303031313030303030303131303030303030313130303031303031313030303130303131303030313030313130303030303031313030303130303131303030303030313130303030303031313030303130303131303030313030313130303030303031313030303130303131303030303030313130303031303031313030303030303131303030313030313130303030303031313030303130303131303030303030313130303030
+%[str("/\"&-:=??&Aé"),crc32,hex]000000004E453B4F
+%[str("[1:2]:3"),url_enc,param("a","&"),base2,hex]
+%[int(-1),xxh32,hex]00000000C182C6D9
+%[str("~:;"),bool,hex]0000000000000000
+%[str("a\"1\"/ }.é[}.?b"),b64dec,hex]
+%[str(":a: _	é"),bytes(0,8),url_enc,reverse,hex]3941253343253930255F30322541332561413325
+%[str("~&&;"),reverse_dom,iif(yes,no),hex]6E6F
+%[str("1?:+é? =b/.a"),neg,ub64enc,sha1,rtrim("/;"),hex]6629FCF6B709EFC5F43FB96F78BE5BF5D7A1B2FC
+%[str("_+:_"),language(en;fr),or(4611686018427387904),xor(txn.n),hex]
+%[str("{\"a\":{\"b\":[0,1]},\"b\":[]}"),djb2,regsub(" ","X",),hex]393330393839383533
+%[str("]{%:é&_;"),and(0),hex]0000000000000000
+%[str("1}.\"b\"1}null\"a\"true"),odd,ltrim(" ;"),field(-1,"&&a"),hex]31
+%[str("\\?.a+&{b;1;b "),or(txn.n),regsub("^a","\\2",i),neg,hex]FFFFFFFFFFFFFFFD
+%[int(-1),url_enc,xxh32,url_enc,rtrim(","),hex]363032363238363136
+%[str(" "),base2,even,be2dec(",",4,0),hex]302C31
+%[str("~a++"),strcmp(txn.v),not,ub64enc,hex]4141414141414141414141
+%[str("{\"a\":1,\"b\":,true\"\\u0041\" {}"),b64dec,be2hex("=bb",4,1),ipmask(24),length,hex]
+%[bin(9AcEF14167Cc),djb2,sub(0),hex]000000007E2E7752
+%[bin(41),le2dec("&: ",1,0),hex,cpl,hex]FFFFFFFFFFFFF1CC
+%[str("&+#;}-,{\\, ??"),neg,hex]0000000000000000
+%[str("~.;"),has_ctl(),reverse,xor(4611686018427387904),djb2,hex]000000008C288245

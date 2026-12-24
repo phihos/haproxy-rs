@@ -1,0 +1,524 @@
+lf%[str(a)]OK
+lf%[str]OK
+lf%[str()]OK
+lf%[str(a,b)]failed to parse sample expression <str(a,b)]> : fetch method 'str' : expected ')' before ',b)]'.
+lf%[str(a)x]expected ']' after 'str(a)', but found 'x'.
+lf%[str(a) ]expected ']' after 'str(a)', but found ' '.
+lf%[str(a)missing ']' after 'str(a)'.
+lf%[failed to parse sample expression <> : missing fetch method.
+lf%[]failed to parse sample expression <]> : missing fetch method.
+lf%[foo]failed to parse sample expression <foo]> : unknown fetch method 'foo'.
+lf%[str(a),foo]failed to parse sample expression <str(a),foo]> : unknown converter 'foo'.
+lf%[str(a),]failed to parse sample expression <str(a),]> : unknown converter ''.
+lf%[str(a),,upper]OK
+lf%[str(a)upper]expected ']' after 'str(a)', but found 'u'.
+lf%[str(a),upper x]expected ']' after 'str(a),upper', but found ' '.
+lf%[int]failed to parse sample expression <int]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int()]failed to parse sample expression <int()]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int(a)]failed to parse sample expression <int(a)]> : fetch method 'int' : failed to parse 'a' as type 'integer' at position 1.
+lf%[int(1x)]failed to parse sample expression <int(1x)]> : fetch method 'int' : failed to parse '1x' as type 'integer' at position 1.
+lf%[int(1,2)]failed to parse sample expression <int(1,2)]> : fetch method 'int' : expected ')' before ',2)]'.
+lf%[int(1]failed to parse sample expression <int(1]> : fetch method 'int' : failed to parse '1]' as type 'integer' at position 1.
+lf%[int(1),add]OK
+lf%[int(1),add()]OK
+lf%[int(1),add(x)]failed to parse sample expression <int(1),add(x)]> : invalid args in converter 'add' : expects an integer or a variable name.
+lf%[int(1),add(txn.x)]OK
+lf%[int(1),add(1,2)]failed to parse sample expression <int(1),add(1,2)]> : invalid arg 2 in converter 'add' : expected ')' before ',2)]'.
+lf%[bool(yes)]failed to parse sample expression <bool(yes)]> : invalid args in fetch method 'bool' : Expects 'true', 'false', '0' or '1'.
+lf%[bin(123)]failed to parse sample expression <bin(123)]> : invalid args in fetch method 'bin' : an even number of hex digit is expected.
+lf%[bin(zz)]failed to parse sample expression <bin(zz)]> : invalid args in fetch method 'bin' : an hex digit is expected (found 'z').
+lf%[meth(a b)]failed to parse sample expression <meth(a b)]> : invalid args in fetch method 'meth' : expects valid method..
+lf%[meth(GET)]OK
+lf%[ipv4(1.2.3)]failed to parse sample expression <ipv4(1.2.3)]> : fetch method 'ipv4' : failed to parse '1.2.3' as type 'IPv4 address' at position 1.
+lf%[ipv4()]failed to parse sample expression <ipv4()]> : fetch method 'ipv4' : expected type 'IPv4 address' at position 1, but got nothing.
+lf%[ipv6(::g)]failed to parse sample expression <ipv6(::g)]> : fetch method 'ipv6' : failed to parse '::g' as type 'IPv6 address' at position 1.
+lf%[str(a),field]failed to parse sample expression <str(a),field]> : invalid arg 1 in converter 'field' : expected type 'integer' at position 1, but got nothing.
+lf%[str(a),field(0,/)]failed to parse sample expression <str(a),field(0,/)]> : invalid args in converter 'field' : Unexpected value 0 for index.
+lf%[str(a),field(1)]failed to parse sample expression <str(a),field(1)]> : invalid arg 2 in converter 'field' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),field(1,)]failed to parse sample expression <str(a),field(1,)]> : invalid args in converter 'field' : Empty separators list.
+lf%[str(a),field(x,/)]failed to parse sample expression <str(a),field(x,/)]> : invalid arg 1 in converter 'field' : failed to parse 'x' as type 'integer' at position 1.
+lf%[str(a),field(1,/,x)]failed to parse sample expression <str(a),field(1,/,x)]> : invalid arg 3 in converter 'field' : failed to parse 'x' as type 'integer' at position 3.
+lf%[str(a),word(0,/)]failed to parse sample expression <str(a),word(0,/)]> : invalid args in converter 'word' : Unexpected value 0 for index.
+lf%[str(a),param]OK
+lf%[str(a),param(a,xx)]failed to parse sample expression <str(a),param(a,xx)]> : invalid args in converter 'param' : Delimiter must be either exactly 1 character, or 0xHH for an ASCII code ..
+lf%[str(a),param(a,0x41)]OK
+lf%[str(a),regsub]failed to parse sample expression <str(a),regsub]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),regsub(a)]failed to parse sample expression <str(a),regsub(a)]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),regsub(a,b,z)]failed to parse sample expression <str(a),regsub(a,b,z)]> : invalid args in converter 'regsub' : invalid regex flag 'z', only 'i' and 'g' are supported.
+lf%[str(a),regsub((,b)]parsing [/tmp/tmp66cab2n5/c47.cfg:10]: error in regex '(' in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe' : regex '(' is invalid (error=missing closing parenthesis, erroffset=1).
+lf%[str(a),regsub(,b)]parsing [/tmp/tmp66cab2n5/c48.cfg:10]: missing regex in arg 1 of conversion keyword 'regsub' for sample fetch keyword 'str' in http-request expression in proxy 'fe'.
+lf%[str(a),bytes]OK
+lf%[str(a),bytes(-1)]failed to parse sample expression <str(a),bytes(-1)]> : invalid args in converter 'bytes' : expects a non-negative integer.
+lf%[str(a),bytes(1,0)]failed to parse sample expression <str(a),bytes(1,0)]> : invalid args in converter 'bytes' : expects a positive integer.
+lf%[str(a),bytes(x)]failed to parse sample expression <str(a),bytes(x)]> : invalid args in converter 'bytes' : expects an integer or a variable name.
+lf%[str(a),be2dec(.,9)]failed to parse sample expression <str(a),be2dec(.,9)]> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (9).
+lf%[str(a),be2dec(.,1,2)]failed to parse sample expression <str(a),be2dec(.,1,2)]> : invalid args in converter 'be2dec' : Unsupported truncate value (2).
+lf%[str(a),be2hex(.,0)]failed to parse sample expression <str(a),be2hex(.,0)]> : invalid args in converter 'be2hex' : chunk_size needs to be positive (0).
+lf%[str(a),be2hex(,0,1)]failed to parse sample expression <str(a),be2hex(,0,1)]> : invalid args in converter 'be2hex' : chunk_size needs to be positive (0).
+lf%[str(a),be_sort(3)]failed to parse sample expression <str(a),be_sort(3)]> : invalid args in converter 'be_sort' : element size must be 1, 2, 4 or 8 (got 3).
+lf%[str(a),has_ctl(zz)]failed to parse sample expression <str(a),has_ctl(zz)]> : invalid args in converter 'has_ctl' : cannot parse value 'zz', problem at position 0; expecting an integer value (decimal or hex with '0x' prefix).
+lf%[str(a),has_ctl(0x400000000)]failed to parse sample expression <str(a),has_ctl(0x400000000)]> : invalid args in converter 'has_ctl' : unsupported excess bits 0x400000000 in argument value 0x400000000.
+lf%[str(a),concat]OK
+lf%[str(a),concat(a,b.c,d)]failed to parse sample expression <str(a),concat(a,b.c,d)]> : invalid args in converter 'concat' : failed to register variable name 'b.c'.
+lf%[str(a),concat(a,txn.c,d,e)]failed to parse sample expression <str(a),concat(a,txn.c,d,e)]> : invalid arg 3 in converter 'concat' : expected ')' before ',e)]'.
+lf%[str(a),add_item(a)]failed to parse sample expression <str(a),add_item(a)]> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),add_item(a,)]failed to parse sample expression <str(a),add_item(a,)]> : invalid args in converter 'add_item' : one of the optional arguments has to be nonempty.
+lf%[str(a),add_item(a,,)]failed to parse sample expression <str(a),add_item(a,,)]> : invalid args in converter 'add_item' : one of the optional arguments has to be nonempty.
+lf%[str(a),add_item(a,foo)]failed to parse sample expression <str(a),add_item(a,foo)]> : invalid args in converter 'add_item' : failed to register variable name 'foo'.
+lf%[str(a),strcmp]failed to parse sample expression <str(a),strcmp]> : invalid args in converter 'strcmp' : missing variable name.
+lf%[str(a),strcmp(foo)]failed to parse sample expression <str(a),strcmp(foo)]> : invalid args in converter 'strcmp' : failed to register variable name 'foo'.
+lf%[str(a),json]OK
+lf%[str(a),json()]OK
+lf%[str(a),json(utf16)]failed to parse sample expression <str(a),json(utf16)]> : invalid args in converter 'json' : Unexpected input code type. Allowed value are 'ascii', 'utf8', 'utf8s', 'utf8p' and 'utf8ps'.
+lf%[str(a),json_query]failed to parse sample expression <str(a),json_query]> : invalid args in converter 'json_query' : json_path must not be empty.
+lf%[str(a),json_query()]failed to parse sample expression <str(a),json_query()]> : invalid args in converter 'json_query' : json_path must not be empty.
+lf%[str(a),json_query($.a,str)]failed to parse sample expression <str(a),json_query($.a,str)]> : invalid args in converter 'json_query' : output_type only supports "int" as argument.
+lf%[str(a),tr]failed to parse sample expression <str(a),tr]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),tr(a)]failed to parse sample expression <str(a),tr(a)]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),tr(a,)]failed to parse sample expression <str(a),tr(a,)]> : invalid args in converter 'tr' : a non-empty replacement set is required without flag 'd'.
+lf%[str(a),tr(-x,a,b)]failed to parse sample expression <str(a),tr(-x,a,b)]> : invalid args in converter 'tr' : invalid flag 'x' in '-x', only 'c' and 'd' are supported (a set starting with '-' must be written '\-...').
+lf%[str(a),tr(a,b,c)]failed to parse sample expression <str(a),tr(a,b,c)]> : invalid args in converter 'tr' : too many sets, flags must start with '-' (e.g. '-d').
+lf%[str(a),tr(-d,a,b)]failed to parse sample expression <str(a),tr(-d,a,b)]> : invalid args in converter 'tr' : a replacement set is not supported with flag 'd'.
+lf%[str(a),tr(z-a,b)]failed to parse sample expression <str(a),tr(z-a,b)]> : invalid args in converter 'tr' : range 'z-a' is in reverse order.
+lf%[str(a),tr([:foo:],b)]failed to parse sample expression <str(a),tr([:foo:],b)]> : invalid args in converter 'tr' : unknown character class '[:foo:]'.
+lf%[str(a),iif]failed to parse sample expression <str(a),iif]> : invalid arg 2 in converter 'iif' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),iif(a,b)]OK
+lf%[str(a),bool]OK
+lf%[bool(1),iif(a,b)]OK
+lf%[bool(1),iif(a)]failed to parse sample expression <bool(1),iif(a)]> : invalid arg 2 in converter 'iif' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),ipmask(24)]OK
+lf%[str(a),ipmask(24,ff::)]OK
+lf%[str(a),ipmask(x)]failed to parse sample expression <str(a),ipmask(x)]> : invalid arg 1 in converter 'ipmask' : failed to parse 'x' as type 'IPv4 mask' at position 1.
+lf%[str(a),ipmask(24,x)]failed to parse sample expression <str(a),ipmask(24,x)]> : invalid arg 2 in converter 'ipmask' : failed to parse 'x' as type 'IPv6 mask' at position 2.
+lf%[ipv4(1.2.3.4),field(1,.)]OK
+lf%[ipv4(1.2.3.4),ipmask(24)]OK
+lf%[meth(GET),add(1)]failed to parse sample expression <meth(GET),add(1)]> : converter 'add' cannot be applied.
+lf%[meth(GET),ipmask(1)]failed to parse sample expression <meth(GET),ipmask(1)]> : converter 'ipmask' cannot be applied.
+lf%[int(1),sha1]OK
+lf%[int(1),utime]OK
+lf%[int(1),utime(%Y,x)]failed to parse sample expression <int(1),utime(%Y,x)]> : invalid arg 2 in converter 'utime' : failed to parse 'x' as type 'integer' at position 2.
+lf%[str(a),utime(%Y)]OK
+lf%[int(1),http_date(1,m)]failed to parse sample expression <int(1),http_date(1,m)]> : invalid args in converter 'http_date' : expects 's', 'ms' or 'us', got 'm'.
+lf%[str(a),url_enc]OK
+lf%[str(a),url_enc(form)]failed to parse sample expression <str(a),url_enc(form)]> : invalid args in converter 'url_enc' : Unexpected encode type. Allowed value is 'query'.
+lf%[str(a),url_dec(x)]failed to parse sample expression <str(a),url_dec(x)]> : invalid arg 1 in converter 'url_dec' : failed to parse 'x' as type 'integer' at position 1.
+lf%[str(a),language]OK
+lf%[str(a),set-var]failed to parse sample expression <str(a),set-var]> : invalid args in converter 'set-var' : Empty variable name cannot be accepted.
+lf%[str(a),set-var(txn.a,foo)]failed to parse sample expression <str(a),set-var(txn.a,foo)]> : invalid args in converter 'set-var' : unknown condition "foo".
+lf%[str(a),set-var(txn.a,ifexists,iflt,bar)]failed to parse sample expression <str(a),set-var(txn.a,ifexists,iflt,bar)]> : invalid args in converter 'set-var' : unknown condition "bar".
+lf%[str(a),unset-var(x)]failed to parse sample expression <str(a),unset-var(x)]> : invalid args in converter 'unset-var' : (null).
+lf%[var]failed to parse sample expression <var]> : invalid args in fetch method 'var' : Empty variable name cannot be accepted.
+lf%[var()]failed to parse sample expression <var()]> : invalid args in fetch method 'var' : Empty variable name cannot be accepted.
+lf%[var(txn.)]failed to parse sample expression <var(txn.)]> : invalid args in fetch method 'var' : (null).
+lf%[var(txn.a b)]failed to parse sample expression <var(txn.a b)]> : invalid args in fetch method 'var' : Invalid character ' ' in variable name a b.
+lf%[var(psess.x,def)]OK
+lf%[date(x)]failed to parse sample expression <date(x)]> : fetch method 'date' : failed to parse 'x' as type 'integer' at position 1.
+lf%[date(1,h)]failed to parse sample expression <date(1,h)]> : invalid args in fetch method 'date' : expects 's', 'ms' or 'us', got 'h'.
+lf%[rand(a)]failed to parse sample expression <rand(a)]> : fetch method 'rand' : failed to parse 'a' as type 'integer' at position 1.
+lf%[env]OK
+lf%[env()]OK
+lf%[hdr(a,-11)]failed to parse sample expression <hdr(a,-11)]> : invalid args in fetch method 'hdr' : header occurrence must be >= -10.
+lf%[req.hdr(a,-11)]failed to parse sample expression <req.hdr(a,-11)]> : invalid args in fetch method 'req.hdr' : header occurrence must be >= -10.
+lf%[req.hdr(a,b)]failed to parse sample expression <req.hdr(a,b)]> : fetch method 'req.hdr' : failed to parse 'b' as type 'integer' at position 2.
+lf%[query(x)]failed to parse sample expression <query(x)]> : invalid args in fetch method 'query' : supported options are: 'with_qm'.
+lf%[query(with_qm)]OK
+lf%[res.hdr(a)]sample fetch <res.hdr> may not be reliably used here because it needs 'HTTP response headers' which is not available here.
+lf%[status]sample fetch <status> may not be reliably used here because it needs 'HTTP response' which is not available here.
+lf%[srv_name]sample fetch <srv_name> may not be reliably used here because it needs 'server' which is not available here.
+lf%[be_name]sample fetch <be_name> may not be reliably used here because it needs 'backend' which is not available here.
+lf%[so_name]OK
+lf%[acl]failed to parse sample expression <acl]> : invalid args in fetch method 'acl' : ACL '' not found.
+lf%[acl(foo)]failed to parse sample expression <acl(foo)]> : invalid args in fetch method 'acl' : ACL 'foo' not found.
+lf%[acl(TRUE)]OK
+lf%[acl(!FALSE,TRUE)]OK
+lf%[http_first_req(1)]failed to parse sample expression <http_first_req(1)]> : fetch method 'http_first_req' : expected ')' before '1)]'.
+lf%[src,ipmask(24),lower]OK
+lf%[str(a),lower(x)]failed to parse sample expression <str(a),lower(x)]> : invalid arg 1 in converter 'lower' : expected ')' before 'x)]'.
+lf%[str(a),lower()]OK
+lf%[str(a),map]failed to parse sample expression <str(a),map]> : invalid args in converter 'map' : failed to open pattern file <>.
+lf%[str(a),map(/nonexistent)]failed to parse sample expression <str(a),map(/nonexistent)]> : invalid args in converter 'map' : failed to open pattern file </nonexistent>.
+lf%(a)[str(a)]OK
+lf%(a:sint)[str(a)]OK
+lf%(a:foo)[str(a)]unexpected output type 'foo' at position 4 line : '%(a:foo)[str(a)]'. Supported types are: str, sint, bool, raw.
+lf%(a b)[str(a)]invalid character in custom name near ' ' at position 3 line : '%(a b)[str(a)]'.
+lf%{+Q}[str(a)]OK
+lf%{+Q[str(a)]truncated line after '+Q[str(a)]'.
+lf%{+Q}parse argument modifier without alias name near '%{+Q}'.
+lf%{+Q}%parse argument modifier without alias name near '%{+Q}'.
+lf%truncated line after '%'.
+lf% xunexpected alias name near ' ' at position 1 line : '% x'. Maybe you want to write a single '%', use the syntax '%%'.
+lf%5unexpected alias name near '5' at position 1 line : '%5'. Maybe you want to write a single '%', use the syntax '%%'.
+lf%%OK
+lf%zzno such format alias 'zz'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf%oOK
+lf%{+json}o %[str(a)]OK
+lf%(xinvalid character in custom name near '.
+lf%(x)truncated line after '%'.
+lf%{a}(x)parse argument modifier without alias name near '%{a}'.
+lf%.OK
+lfa%[str(a)]b%ci cOK
+lf OK
+lf %debug-X=no such format alias 'debug'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf utf8+json)24{_xwordOK
+lf"%[path,host_only(/msi1d),hex]failed to parse sample expression <path,host_only(/msi1d),hex]> : invalid arg 1 in converter 'host_only' : expected ')' before '/msi1d),hex]'.
+lf%truncated line after '%'.
+lf%%[int,field(1g"$.a0)]OK
+lf%%[int]OK
+lf%%[var(txn.a)]%truncated line after '%'.
+lf%+json+EjsonxOK
+lf%Y%[str(a)]%no such format alias 'Y'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf%Y(no such format alias 'Y'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf%Y,:int-X=no such format alias 'Y'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf%[bin(00)missing ']' after 'bin(00)'.
+lf%[bin(00),add_item( '\i)]%failed to parse sample expression <bin(00),add_item( '\i)]%> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[bin(00),and]failed to parse sample expression <bin(00),and]> : converter 'and' cannot be applied.
+lf%[bin(00),bytes(-1inttxn.b)] xfailed to parse sample expression <bin(00),bytes(-1inttxn.b)] x> : invalid args in converter 'bytes' : expects an integer or a variable name.
+lf%[bin(00),crc32()'expected ']' after 'bin(00),crc32()', but found '''.
+lf%[bin(00),host_only(),strcmp(a,ltrim]failed to parse sample expression <bin(00),host_only(),strcmp(a,ltrim]> : invalid arg 2 in converter 'strcmp' : expected ')' before ',ltrim]'.
+lf%[bin(00),http_date,date(x g),json_query]%failed to parse sample expression <bin(00),http_date,date(x g),json_query]%> : converter 'http_date' cannot be applied.
+lf%[bin(00),iif,xxh32failed to parse sample expression <bin(00),iif,xxh32> : converter 'iif' cannot be applied.
+lf%[bin(00),ipmask(."ms1,url_dec]failed to parse sample expression <bin(00),ipmask(."ms1,url_dec]> : converter 'ipmask' cannot be applied.
+lf%[bin(00),json(),url_enc]OK
+lf%[bin(00),language,set-var] xfailed to parse sample expression <bin(00),language,set-var] x> : invalid args in converter 'set-var' : Empty variable name cannot be accepted.
+lf%[bin(00),lower,wordfailed to parse sample expression <bin(00),lower,word> : invalid arg 1 in converter 'word' : expected type 'integer' at position 1, but got nothing.
+lf%[bin(00),regsub((i]failed to parse sample expression <bin(00),regsub((i]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[bin(00),set-var(0)utf8d)]failed to parse sample expression <bin(00),set-var(0)utf8d)]> : invalid args in converter 'set-var' : (null).
+lf%[bin(00),sha1( utf8)] xfailed to parse sample expression <bin(00),sha1( utf8)] x> : invalid arg 1 in converter 'sha1' : expected ')' before ' utf8)] x'.
+lf%[bin(00),strcmp,ltrim,http_date] xfailed to parse sample expression <bin(00),strcmp,ltrim,http_date] x> : invalid args in converter 'strcmp' : missing variable name.
+lf%[bin(00),tr(0x41-'"),bytes(,0x41/),iif]failed to parse sample expression <bin(00),tr(0x41-'"),bytes(,0x41/),iif]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[bin(00),url_dec(),ipmask('),json_query] xfailed to parse sample expression <bin(00),url_dec(),ipmask('),json_query] x> : invalid arg 1 in converter 'ipmask' : failed to parse '),json_query] x' as type 'IPv4 mask' at position 1.
+lf%[bin(00),url_enc($.a'ms"-1),concat( -10)]failed to parse sample expression <bin(00),url_enc($.a'ms"-1),concat( -10)]> : invalid arg 2 in converter 'url_enc' : expected ')'.
+lf%[bin(00),url_enc(d)(),utime]failed to parse sample expression <bin(00),url_enc(d)(),utime]> : invalid args in converter 'url_enc' : Unexpected encode type. Allowed value is 'query'.
+lf%[bin(00),word()]failed to parse sample expression <bin(00),word()]> : invalid arg 1 in converter 'word' : expected type 'integer' at position 1, but got nothing.
+lf%[bin(00)]OK
+lf%[bin(00)] xOK
+lf%[bool(1)missing ']' after 'bool(1)'.
+lf%[bool(1),and(),crc32,lower(query0,0x41]%failed to parse sample expression <bool(1),and(),crc32,lower(query0,0x41]%> : invalid arg 1 in converter 'lower' : expected ')' before 'query0,0x41]%'.
+lf%[bool(1),be2dec("),date()]failed to parse sample expression <bool(1),be2dec("),date()]> : invalid arg 2 in converter 'be2dec' : expected ')'.
+lf%[bool(1),be_sort,ipmask,addfailed to parse sample expression <bool(1),be_sort,ipmask,add> : invalid arg 1 in converter 'be_sort' : expected type 'integer' at position 1, but got nothing.
+lf%[bool(1),be_sort,ltrim()]%failed to parse sample expression <bool(1),be_sort,ltrim()]%> : invalid arg 1 in converter 'be_sort' : expected type 'integer' at position 1, but got nothing.
+lf%[bool(1),be_sort,set-varfailed to parse sample expression <bool(1),be_sort,set-var> : invalid arg 1 in converter 'be_sort' : expected type 'integer' at position 1, but got nothing.
+lf%[bool(1),crc32("\1a-1,add,json]failed to parse sample expression <bool(1),crc32("\1a-1,add,json]> : invalid arg 1 in converter 'crc32' : failed to parse '\1a-1,add,json]' as type 'integer' at position 1.
+lf%[bool(1),field(""),regsub( x-10)]failed to parse sample expression <bool(1),field(""),regsub( x-10)]> : invalid arg 1 in converter 'field' : expected type 'integer' at position 1, but got nothing.
+lf%[bool(1),field(ms)] xfailed to parse sample expression <bool(1),field(ms)] x> : invalid arg 1 in converter 'field' : failed to parse 'ms' as type 'integer' at position 1.
+lf%[bool(1),host_only]OK
+lf%[bool(1),ipmask()failed to parse sample expression <bool(1),ipmask()> : converter 'ipmask' cannot be applied.
+lf%[bool(1),json]%truncated line after '%'.
+lf%[bool(1),param(\utf8/ms)] xOK
+lf%[bool(1),set-var(a-utf8]failed to parse sample expression <bool(1),set-var(a-utf8]> : invalid arg 2 in converter 'set-var' : expected ')'.
+lf%[bool(1),sha1]%truncated line after '%'.
+lf%[bool(1)] xOK
+lf%[int(1)missing ']' after 'int(1)'.
+lf%[int(1),add,word(utf80txn.bint),set-var(failed to parse sample expression <int(1),add,word(utf80txn.bint),set-var(> : invalid arg 1 in converter 'word' : failed to parse 'utf80txn.bint' as type 'integer' at position 1.
+lf%[int(1),add_item,tr(),host_only()]%failed to parse sample expression <int(1),add_item,tr(),host_only()]%> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[int(1),host_only]%truncated line after '%'.
+lf%[int(1),ipmask,has_ctl(int(aaa)]failed to parse sample expression <int(1),ipmask,has_ctl(int(aaa)]> : invalid arg 1 in converter 'ipmask' : expected type 'IPv4 mask' at position 1, but got nothing.
+lf%[int(1),json]%truncated line after '%'.
+lf%[int(1),regsub(0-1\$.a),unset-var(xax/)failed to parse sample expression <int(1),regsub(0-1\$.a),unset-var(xax/)> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[int(1),regsub,json_query,length()failed to parse sample expression <int(1),regsub,json_query,length()> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[int(1),tr,hex(-("x)]failed to parse sample expression <int(1),tr,hex(-("x)]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[int(1),utime(i$.a,]failed to parse sample expression <int(1),utime(i$.a,]> : invalid arg 2 in converter 'utime' : failed to parse ']' as type 'integer' at position 2.
+lf%[int(1),utime,host_only("a0x41,),be2dec( 'query()]failed to parse sample expression <int(1),utime,host_only("a0x41,),be2dec( 'query()]> : invalid arg 1 in converter 'host_only' : expected ')' before '"a0x41,),be2dec( 'query()]'.
+lf%[int(1),xxh32()]OK
+lf%[int(1),xxh32(ms]failed to parse sample expression <int(1),xxh32(ms]> : invalid arg 1 in converter 'xxh32' : failed to parse 'ms]' as type 'integer' at position 1.
+lf%[int(1)]OK
+lf%[int(1)]%truncated line after '%'.
+lf%[int,add(11)\)]failed to parse sample expression <int,add(11)\)]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,add_item(,)]failed to parse sample expression <int,add_item(,)]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,add_item(txn.b),http_date,http_date]%failed to parse sample expression <int,add_item(txn.b),http_date,http_date]%> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,be2hex(1".$.a),be2dec(utf8d]failed to parse sample expression <int,be2hex(1".$.a),be2dec(utf8d]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,bytes(utf8i $.atxn.b,has_ctl()] xfailed to parse sample expression <int,bytes(utf8i $.atxn.b,has_ctl()] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,has_ctl,word(gmsms),xxh32()]failed to parse sample expression <int,has_ctl,word(gmsms),xxh32()]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,hex(.",),tr,word(i$.a.)] xfailed to parse sample expression <int,hex(.",),tr,word(i$.a.)] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,host_only(a)]%failed to parse sample expression <int,host_only(a)]%> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,host_only]failed to parse sample expression <int,host_only]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,http_date(-'-",),unset-var,ltrim(\)]%failed to parse sample expression <int,http_date(-'-",),unset-var,ltrim(\)]%> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,json] xfailed to parse sample expression <int,json] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,json_query('),add_item,tr]failed to parse sample expression <int,json_query('),add_item,tr]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,set-var,and,unset-var]%failed to parse sample expression <int,set-var,and,unset-var]%> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,strcmp(/),url_enc,unset-var(\)] xfailed to parse sample expression <int,strcmp(/),url_enc,unset-var(\)] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int,unset-var()failed to parse sample expression <int,unset-var()> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int]failed to parse sample expression <int]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int] xfailed to parse sample expression <int] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[int]%failed to parse sample expression <int]%> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf%[ipv4(1.2.3.4)missing ']' after 'ipv4(1.2.3.4)'.
+lf%[ipv4(1.2.3.4),field(g,,)failed to parse sample expression <ipv4(1.2.3.4),field(g,,)> : invalid arg 1 in converter 'field' : failed to parse 'g' as type 'integer' at position 1.
+lf%[ipv4(1.2.3.4),has_ctl(d,set-var()g $.a0x41),json(] xfailed to parse sample expression <ipv4(1.2.3.4),has_ctl(d,set-var()g $.a0x41),json(] x> : invalid arg 2 in converter 'has_ctl' : expected ')' before ',set-var()g $.a0x41),json(] x'.
+lf%[ipv4(1.2.3.4),has_ctl(intxtxn.b),json_query(-d1g1)failed to parse sample expression <ipv4(1.2.3.4),has_ctl(intxtxn.b),json_query(-d1g1)> : invalid args in converter 'has_ctl' : cannot parse value 'intxtxn.b', problem at position 0; expecting an integer value (decimal or hex with '0x' prefix).
+lf%[ipv4(1.2.3.4),json(a'.x0)] xfailed to parse sample expression <ipv4(1.2.3.4),json(a'.x0)] x> : invalid arg 2 in converter 'json' : expected ')'.
+lf%[ipv4(1.2.3.4),language,be2hex(a/),add_item]failed to parse sample expression <ipv4(1.2.3.4),language,be2hex(a/),add_item]> : invalid args in converter 'be2hex' : chunk_size needs to be positive (0).
+lf%[ipv4(1.2.3.4),lower(\.0),ipmask]failed to parse sample expression <ipv4(1.2.3.4),lower(\.0),ipmask]> : invalid arg 1 in converter 'lower' : expected ')' before '\.0),ipmask]'.
+lf%[ipv4(1.2.3.4),param(/0),has_ctl($.a$.a)]failed to parse sample expression <ipv4(1.2.3.4),param(/0),has_ctl($.a$.a)]> : invalid args in converter 'has_ctl' : cannot parse value '$.a$.a', problem at position 0; expecting an integer value (decimal or hex with '0x' prefix).
+lf%[ipv4(1.2.3.4),set-var(query00x41i,host_only((/.-1),url_decfailed to parse sample expression <ipv4(1.2.3.4),set-var(query00x41i,host_only((/.-1),url_dec> : invalid args in converter 'set-var' : (null).
+lf%[ipv4(1.2.3.4),tr,regsub($.ai'"),ltrim]%failed to parse sample expression <ipv4(1.2.3.4),tr,regsub($.ai'"),ltrim]%> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[ipv4(1.2.3.4),xxh32(0x41,utime,be_sort]%failed to parse sample expression <ipv4(1.2.3.4),xxh32(0x41,utime,be_sort]%> : invalid arg 1 in converter 'xxh32' : failed to parse '0x41' as type 'integer' at position 1.
+lf%[ipv4(1.2.3.4),xxh32(g ),param(1)]%failed to parse sample expression <ipv4(1.2.3.4),xxh32(g ),param(1)]%> : invalid arg 1 in converter 'xxh32' : failed to parse 'g ' as type 'integer' at position 1.
+lf%[ipv4(1.2.3.4),xxh32]OK
+lf%[ipv4(1.2.3.4)]OK
+lf%[ipv4(1.2.3.4)]%truncated line after '%'.
+lf%[meth(GET),be2dec(query),sha1(g$.a0)failed to parse sample expression <meth(GET),be2dec(query),sha1(g$.a0)> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (0).
+lf%[meth(GET),crc32(int(),tr(0x41utf80utf80),json_query]%failed to parse sample expression <meth(GET),crc32(int(),tr(0x41utf80utf80),json_query]%> : invalid arg 1 in converter 'crc32' : failed to parse 'int(' as type 'integer' at position 1.
+lf%[meth(GET),date(")]failed to parse sample expression <meth(GET),date(")]> : invalid arg 1 in converter 'date' : expected ')' before '")]'.
+lf%[meth(GET),date(),field( ,hex(utf8d)failed to parse sample expression <meth(GET),date(),field( ,hex(utf8d)> : invalid arg 1 in converter 'field' : failed to parse ' ' as type 'integer' at position 1.
+lf%[meth(GET),date,language(diix-)]OK
+lf%[meth(GET),http_date,param("--\-),sha1]failed to parse sample expression <meth(GET),http_date,param("--\-),sha1]> : converter 'http_date' cannot be applied.
+lf%[meth(GET),json_query,date()]%failed to parse sample expression <meth(GET),json_query,date()]%> : invalid args in converter 'json_query' : json_path must not be empty.
+lf%[meth(GET),language(,i ifailed to parse sample expression <meth(GET),language(,i i> : invalid arg 2 in converter 'language' : expected ')'.
+lf%[meth(GET),lower(),be_sort( ]%failed to parse sample expression <meth(GET),lower(),be_sort( ]%> : invalid arg 1 in converter 'be_sort' : failed to parse ' ]%' as type 'integer' at position 1.
+lf%[meth(GET),set-var('1),add(0x41-1d'x)]%failed to parse sample expression <meth(GET),set-var('1),add(0x41-1d'x)]%> : invalid args in converter 'set-var' : (null).
+lf%[meth(GET),sha1(.),sha1] xfailed to parse sample expression <meth(GET),sha1(.),sha1] x> : invalid arg 1 in converter 'sha1' : expected ')' before '.),sha1] x'.
+lf%[meth(GET),tr()] xfailed to parse sample expression <meth(GET),tr()] x> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[meth(GET),utime(int.),and(mstxn.b),host_onlyfailed to parse sample expression <meth(GET),utime(int.),and(mstxn.b),host_only> : converter 'utime' cannot be applied.
+lf%[meth(GET)]OK
+lf%[meth(GET)] xOK
+lf%[meth(GET)]%truncated line after '%'.
+lf%[pathmissing ']' after 'path'.
+lf%[path,crc32()int'ms)expected ']' after 'path,crc32()', but found 'i'.
+lf%[path,host_only(-1),has_ctl(a-"utf8/),url_enc(]failed to parse sample expression <path,host_only(-1),has_ctl(a-"utf8/),url_enc(]> : invalid arg 1 in converter 'host_only' : expected ')' before '-1),has_ctl(a-"utf8/),url_enc(]'.
+lf%[path,http_date(10()),be2hex,be2hex((/utf8)]failed to parse sample expression <path,http_date(10()),be2hex,be2hex((/utf8)]> : invalid arg 1 in converter 'http_date' : failed to parse '10(' as type 'integer' at position 1.
+lf%[path,iif($.a)]failed to parse sample expression <path,iif($.a)]> : invalid arg 2 in converter 'iif' : missing arguments (got 1/2), type 'string' expected.
+lf%[path,language]OK
+lf%[path,length(0x41-1g)]%failed to parse sample expression <path,length(0x41-1g)]%> : invalid arg 1 in converter 'length' : expected ')' before '0x41-1g)]%'.
+lf%[path,sha1,be_sort( .$.a]%failed to parse sample expression <path,sha1,be_sort( .$.a]%> : invalid arg 1 in converter 'be_sort' : failed to parse ' .$.a]%' as type 'integer' at position 1.
+lf%[path,unset-var,hex,concat]%failed to parse sample expression <path,unset-var,hex,concat]%> : invalid args in converter 'unset-var' : Empty variable name cannot be accepted.
+lf%[path,word]failed to parse sample expression <path,word]> : invalid arg 1 in converter 'word' : expected type 'integer' at position 1, but got nothing.
+lf%[path]OK
+lf%[path] xOK
+lf%[req.hdr,add_item( i0x41),date,utime(g)] xfailed to parse sample expression <req.hdr,add_item( i0x41),date,utime(g)] x> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[req.hdr,be2hex('adquery),sha1(1iitxn.b)] xfailed to parse sample expression <req.hdr,be2hex('adquery),sha1(1iitxn.b)] x> : invalid arg 2 in converter 'be2hex' : expected ')'.
+lf%[req.hdr,json(),be2hex('msms1),ltrim()]failed to parse sample expression <req.hdr,json(),be2hex('msms1),ltrim()]> : invalid arg 2 in converter 'be2hex' : expected ')'.
+lf%[req.hdr,languagemissing ']' after 'req.hdr,language'.
+lf%[req.hdr,length(-),add_item] xfailed to parse sample expression <req.hdr,length(-),add_item] x> : invalid arg 1 in converter 'length' : expected ')' before '-),add_item] x'.
+lf%[req.hdr,regsub,ltrimfailed to parse sample expression <req.hdr,regsub,ltrim> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[req.hdr,url_dec,tr(a'a)]failed to parse sample expression <req.hdr,url_dec,tr(a'a)]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[req.hdr,word]failed to parse sample expression <req.hdr,word]> : invalid arg 1 in converter 'word' : expected type 'integer' at position 1, but got nothing.
+lf%[req.hdr]OK
+lf%[strmissing ']' after 'str'.
+lf%[str(a),be_sort,be_sort(d0x41,strcmpfailed to parse sample expression <str(a),be_sort,be_sort(d0x41,strcmp> : invalid arg 1 in converter 'be_sort' : expected type 'integer' at position 1, but got nothing.
+lf%[str(a),date]OK
+lf%[str(a),http_date,add_item(1i")failed to parse sample expression <str(a),http_date,add_item(1i")> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),ltrim(msutf8 \),url_dec(xmsquery01]%failed to parse sample expression <str(a),ltrim(msutf8 \),url_dec(xmsquery01]%> : invalid arg 1 in converter 'url_dec' : failed to parse 'xmsquery01]%' as type 'integer' at position 1.
+lf%[str(a),regsub,tr(1-"),crc32]%failed to parse sample expression <str(a),regsub,tr(1-"),crc32]%> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),tr(-a-1query.)failed to parse sample expression <str(a),tr(-a-1query.)> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),tr]failed to parse sample expression <str(a),tr]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[str(a),utime,fieldfailed to parse sample expression <str(a),utime,field> : invalid arg 1 in converter 'field' : expected type 'integer' at position 1, but got nothing.
+lf%[str(a)]OK
+lf%[str(a)] xOK
+lf%[str,add_item(),add_item(intx.g/),json(failed to parse sample expression <str,add_item(),add_item(intx.g/),json(> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[str,and,and(0x410),ltrim(txn.butf8)]failed to parse sample expression <str,and,and(0x410),ltrim(txn.butf8)]> : invalid args in converter 'and' : expects an integer or a variable name.
+lf%[str,be2dec,http_date(d),be2dec] xfailed to parse sample expression <str,be2dec,http_date(d),be2dec] x> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (0).
+lf%[str,be2dec,ipmask]failed to parse sample expression <str,be2dec,ipmask]> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (0).
+lf%[str,crc32,concat()]OK
+lf%[str,hex('a'(),url_enc(,0x41'),be2dec(txn.bms\)failed to parse sample expression <str,hex('a'(),url_enc(,0x41'),be2dec(txn.bms\)> : invalid arg 1 in converter 'hex' : expected ')' before ''a'(),url_enc(,0x41'),be2dec(txn.bms\)'.
+lf%[str,ipmask]%failed to parse sample expression <str,ipmask]%> : invalid arg 1 in converter 'ipmask' : expected type 'IPv4 mask' at position 1, but got nothing.
+lf%[str,jsonmissing ']' after 'str,json'.
+lf%[str,ltrim(-10)]OK
+lf%[str,ltrim(ms\int$.a0),fieldfailed to parse sample expression <str,ltrim(ms\int$.a0),field> : invalid arg 1 in converter 'field' : expected type 'integer' at position 1, but got nothing.
+lf%[str,unset-var(txn.b0x41iutf8),utime(10/),tr('d\ /)]failed to parse sample expression <str,unset-var(txn.b0x41iutf8),utime(10/),tr('d\ /)]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf%[str,unset-var,host_only,and(-1xms)]%failed to parse sample expression <str,unset-var,host_only,and(-1xms)]%> : invalid args in converter 'unset-var' : Empty variable name cannot be accepted.
+lf%[str,utime,be_sort(query1-,be2hex()failed to parse sample expression <str,utime,be_sort(query1-,be2hex()> : invalid arg 1 in converter 'be_sort' : failed to parse 'query1-' as type 'integer' at position 1.
+lf%[str]OK
+lf%[str] xOK
+lf%[var(txn.a),add(utf8txn.bms\)]failed to parse sample expression <var(txn.a),add(utf8txn.bms\)]> : invalid args in converter 'add' : expects an integer or a variable name.
+lf%[var(txn.a),add_item( utf8),json_query(-1),field(0,)]failed to parse sample expression <var(txn.a),add_item( utf8),json_query(-1),field(0,)]> : invalid arg 2 in converter 'add_item' : missing arguments (got 1/2), type 'string' expected.
+lf%[var(txn.a),be_sort( ')]failed to parse sample expression <var(txn.a),be_sort( ')]> : invalid arg 1 in converter 'be_sort' : failed to parse ' )]' as type 'integer' at position 1.
+lf%[var(txn.a),date,host_only]OK
+lf%[var(txn.a),date]OK
+lf%[var(txn.a),ltrim(x1failed to parse sample expression <var(txn.a),ltrim(x1> : invalid arg 2 in converter 'ltrim' : expected ')'.
+lf%[var(txn.a),param()inttxn.b-1),paramexpected ']' after 'var(txn.a),param()', but found 'i'.
+lf%[var(txn.a),tr( .,field(itxn.bd)]OK
+lf%[var(txn.a),utime(/1)),url_enc(-1g.0x41)]expected ']' after 'var(txn.a),utime(/1)', but found ')'.
+lf%[var(txn.a)]OK
+lf%bytes-d+Qno such format alias 'bytes'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf(%[str,ipmask(),sha1] xfailed to parse sample expression <str,ipmask(),sha1] x> : invalid arg 1 in converter 'ipmask' : expected type 'IPv4 mask' at position 1, but got nothing.
+lf)%[int(1)] xOK
+lf)/regsubOK
+lf)add:utf8a-zvar.varOK
+lf)int,0x41[:alpha:]24debugreq.hdrOK
+lf+E%[meth(GET),unset-var,param,word(gxg)] xfailed to parse sample expression <meth(GET),unset-var,param,word(gxg)] x> : invalid args in converter 'unset-var' : Empty variable name cannot be accepted.
+lf+E_concatreq.hdrword/[_oOK
+lf+Eparama-z-1txn.afieldvar_rOK
+lf+Ereq.hdrtxn.avarreq.hdrOK
+lf+Q%Y_"intset-var%_)no such format alias 'Y'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf+Q%[ipv4(1.2.3.4),json(utf8i1,.)] xfailed to parse sample expression <ipv4(1.2.3.4),json(utf8i1,.)] x> : invalid arg 2 in converter 'json' : expected ')' before ',.)] x'.
+lf+Q+json]OK
+lf+Q,OK
+lf+bin-Xjson}1OK
+lf+bina-z.)str[OK
+lf+bina-zadd+EOK
+lf+jsonOK
+lf+json%[str,iif(xg1i/),lower]failed to parse sample expression <str,iif(xg1i/),lower]> : invalid arg 2 in converter 'iif' : missing arguments (got 1/2), type 'string' expected.
+lf+json,osintOK
+lf+jsona-z+Qhost_%Yxno such format alias 'Yx'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf+jsontxn.aintfieldOK
+lf,%[ipv4(1.2.3.4),json(intms$.a0x410]failed to parse sample expression <ipv4(1.2.3.4),json(intms$.a0x410]> : invalid arg 2 in converter 'json' : expected ')'.
+lf-1OK
+lf-1%[intfailed to parse sample expression <int> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf-1%[int(1),iif(txn.b,)]%truncated line after '%'.
+lf-X%[req.hdr,json_query(0x41i$.ai\)]%truncated line after '%'.
+lf-dOK
+lf-d%[path,json('x"ms),json]%failed to parse sample expression <path,json('x"ms),json]%> : invalid arg 2 in converter 'json' : expected ')'.
+lf-d(ovar]OK
+lf-d-d)wordOK
+lf.-1x{OK
+lf/%[meth(GET),tr]failed to parse sample expression <meth(GET),tr]> : invalid arg 2 in converter 'tr' : missing arguments (got 1/2), type 'string' expected.
+lf/addutime%Yci-X-Xno such format alias 'Yci'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf/var regsubvar+EOK
+lf0x410x41sint-dvarOK
+lf0x41ojson+bin24[%Yno such format alias 'Y'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf0x41{OK
+lf1%[req.hdr,ipmask(intint/),concat(\i \)]%failed to parse sample expression <req.hdr,ipmask(intint/),concat(\i \)]%> : invalid arg 1 in converter 'ipmask' : failed to parse 'intint/' as type 'IPv4 mask' at position 1.
+lf24%[req.hdr,regsub,field($.autf8]failed to parse sample expression <req.hdr,regsub,field($.autf8]> : invalid arg 2 in converter 'regsub' : missing arguments (got 1/2), type 'string' expected.
+lf24[:alpha:]-1OK
+lf:OK
+lf:[:alpha:]trconcat 24ciOK
+lf:xint-1%Yintno such format alias 'Yint'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lf[%[int]failed to parse sample expression <int]> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lf[-d"0x41x\debugOK
+lf[-dset-var+jsonOK
+lf[:alpha:]ipmask:OK
+lf\jsonutimeOK
+lf]%[int(1),lower,bytes(int)]failed to parse sample expression <int(1),lower,bytes(int)]> : invalid args in converter 'bytes' : expects an integer or a variable name.
+lf]param.OK
+lf_%[bin(00),word,field($.aint"'),language()] xfailed to parse sample expression <bin(00),word,field($.aint"'),language()] x> : invalid arg 1 in converter 'word' : expected type 'integer' at position 1, but got nothing.
+lf_ipmask-Xconcatconcat [a-zOK
+lf_lowerr$+QlowerwordOK
+lf_raw%tr"set-var+QOK
+lf_rawrtxn.a%truncated line after '%'.
+lfa-z%[ipv4(1.2.3.4),be_sort,addfailed to parse sample expression <ipv4(1.2.3.4),be_sort,add> : invalid arg 1 in converter 'be_sort' : expected type 'integer' at position 1, but got nothing.
+lfa-zfieldipmask +binlowervar{-XOK
+lfa-zparamxOK
+lfa-ztxn.aOK
+lfadd%[int,bytes(),add] xfailed to parse sample expression <int,bytes(),add] x> : fetch method 'int' : expected type 'integer' at position 1, but got nothing.
+lfbytesOK
+lfbytes%[bin(00),language,utime()]OK
+lfci%[var(txn.a),ipmask("queryint\1,bytes(\txn.b0x41(0x41,unset-var]%failed to parse sample expression <var(txn.a),ipmask("queryint\1,bytes(\txn.b0x41(0x41,unset-var]%> : invalid arg 1 in converter 'ipmask' : failed to parse 'queryint\1,bytes(	xn.b0x41(0x41,unset-var]%' as type 'IPv4 mask' at position 1.
+lfcistrOK
+lfciutf8bytes-ddebugutimereq.hdr,0x41OK
+lfciutf8txn.a+Q{regsubOK
+lfconcatOK
+lfdebug/+Qadddebug.]a-z"OK
+lfdebugci\req.hdr)paramOK
+lffield%[path,url_enc(/,be2dec('),be_sort] xfailed to parse sample expression <path,url_enc(/,be2dec('),be_sort] x> : invalid arg 2 in converter 'url_enc' : expected ')' before ',be2dec('),be_sort] x'.
+lffield/+binsinthostconcat=OK
+lffield0x41+Eint(intOK
+lfhost%[str(a)]%truncated line after '%'.
+lfint+binOK
+lfintlowerbytesset-var{utime-dOK
+lfipmasklowerhostci\OK
+lfjsona-zstr}OK
+lfjsonaddlower"json{trstrOK
+lfjsonfield  add-X+binOK
+lflower%[ipv4(1.2.3.4),field,iif(\i)]failed to parse sample expression <ipv4(1.2.3.4),field,iif(\i)]> : invalid arg 1 in converter 'field' : expected type 'integer' at position 1, but got nothing.
+lflower%[ipv4(1.2.3.4),lower,unset-var(a/')]failed to parse sample expression <ipv4(1.2.3.4),lower,unset-var(a/')]> : invalid arg 2 in converter 'unset-var' : expected ')'.
+lflower%[req.hdr,has_ctl('0x41ms,,host_only,sha1]failed to parse sample expression <req.hdr,has_ctl('0x41ms,,host_only,sha1]> : invalid arg 2 in converter 'has_ctl' : expected ')'.
+lflower[:alpha:]OK
+lflower[ohostOK
+lflowerbytesutime-124:add%rawno such format alias 'raw'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lfoOK
+lfo%[str,http_date(xaig)] xfailed to parse sample expression <str,http_date(xaig)] x> : invalid arg 1 in converter 'http_date' : failed to parse 'xaig' as type 'integer' at position 1.
+lfparam add]OK
+lfparam%truncated line after '%'.
+lfparam+Q=txn.asint"} )OK
+lfparamconcat+Eset-varstr,=utime%truncated line after '%'.
+lfparamo]+binipmasktr\lower+QOK
+lfrOK
+lfr%[bool(1)] xOK
+lfrawstrtxn.a%host-d{no such format alias 'host'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lfregsub%[var(txn.a)]OK
+lfregsubjsonOK
+lfregsubutime24utf8+jsonraw-dtr\OK
+lfreq.hdrutf8-d=txn.aoOK
+lfset-varOK
+lfsintOK
+lfstrOK
+lfstr%[path,url_enc(/inta),sha1] xfailed to parse sample expression <path,url_enc(/inta),sha1] x> : invalid args in converter 'url_enc' : Unexpected encode type. Allowed value is 'query'.
+lfstrlowerOK
+lftr%[str(a),param(0x41-int1)]OK
+lftxn.a%txn.a}no such format alias 'txn'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lfutf8$raw]wordstr-1OK
+lfutf80x41%intipmaskreq.hdrno such format alias 'intipmaskreq'. If you wanted to emit the '%' character verbatim, you need to use '%%'.
+lfutime%[bool(1),http_date,json,json_query] xfailed to parse sample expression <bool(1),http_date,json,json_query] x> : invalid args in converter 'json_query' : json_path must not be empty.
+lfutime%[str(a),be2dec]failed to parse sample expression <str(a),be2dec]> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (0).
+lfutime%[str,ltrim("txn.b.),url_enc(x),date]failed to parse sample expression <str,ltrim("txn.b.),url_enc(x),date]> : invalid arg 2 in converter 'ltrim' : expected ')'.
+lfutime+Q-dOK
+lfutime+Qtxn.a24host,word}trOK
+lfutimeparamOK
+lfutime}sint[OK
+lfvar+jsonconcathost{_"OK
+lfvarsintaddutf8 jsonOK
+lfword%[int(1),xxh32(txn.butf8),utime(-1txn.bg)]failed to parse sample expression <int(1),xxh32(txn.butf8),utime(-1txn.bg)]> : invalid arg 1 in converter 'xxh32' : failed to parse 'txn.butf8' as type 'integer' at position 1.
+lfwordrawOK
+lfx  paramOK
+lfx%[req.hdr,host_only(1g query'),length('0x41/.1]failed to parse sample expression <req.hdr,host_only(1g query'),length('0x41/.1]> : invalid arg 1 in converter 'host_only' : expected ')' before '1g query'),length('0x41/.1]'.
+lf{%[str] xOK
+lf{-1$[]OK
+lf{_[24-dstrOK
+lf}OK
+lf}%[path,be2dec()]failed to parse sample expression <path,be2dec()]> : invalid args in converter 'be2dec' : chunk_size out of [1..8] range (0).
+lf}txn.avarr{fieldOK
+aclsrc10.0.0.0/8::1OK
+aclsrcfoo_nonexistent.invalid'foo_nonexistent.invalid' is not a valid IPv4 or IPv6 address.
+aclsrc-nlocalhost'localhost' is not a valid IPv4 or IPv6 address.
+aclsrc1.2.3.4/33'1.2.3.4/33' is not a valid IPv4 or IPv6 address.
+aclpath-i/aOK
+aclpath-x/a'-x' is not a valid ACL option. Please use '--' before any pattern beginning with a '-'.
+aclpath-mfoo/aunknown matching method 'foo' when parsing ACL expression.
+aclpath-mint1OK
+aclpath-mbeg-mendaonly one explicit matching method can be defined with '-m' parameter. if migrating from an old version, just keep the last one.
+aclpath_beg-mendaOK
+aclpath-f/nonexistentfailed to open pattern file </nonexistent>.
+aclpath-fx-mstrfailed to open pattern file <x>.
+aclpath-uabcathe argument of -u must be an integer.
+aclpath-u1aOK
+aclhdr(host)aOK
+aclhdr(host,-12)ain argument to 'hdr', header occurrence must be >= -10.
+aclhdr(host,x)aACL keyword 'hdr' : failed to parse 'x' as type 'integer' at position 2.
+aclhdr_cnt(host)1OK
+aclreq.hdr_cnt(host)gtx'x' is neither a number nor a supported operator.
+aclreq.hdr_cnt(host)gt1OK
+aclreq.hdr_cnt(host)eq1OK
+aclreq.hdr_cnt(host)1:0'1:0' is not a valid number range.
+aclreq.hdr_cnt(host)a'a' is not a number.
+aclreq.hdr_cnt(host)-5'-5' is not a valid ACL option. Please use '--' before any pattern beginning with a '-'.
+aclreq.hdr_cnt(host)1:OK
+aclreq.hdr_cnt(host):':' is not a valid number range.
+aclreq.hdr_cnt(host)lt5.5OK
+aclreq.hdr_cnt(host)ge1.xOK
+aclfoounknown fetch method 'foo' in ACL expression 'foo'.
+aclstr(a)aOK
+aclstr(a),fooaunknown converter 'foo' in ACL expression 'str(a),foo'.
+aclstr(a),loweraOK
+aclint(1),add(1)2OK
+aclbin(00)-mbin0an even number of hex digit is expected.
+aclbin(00)-mbinzzan hex digit is expected (found 'z').
+aclbin(00)amatching method must be specified first (using '-m') when using a sample fetch of this type ('bin').
+aclbin(00)-mstraOK
+aclmeth(GET)amatching method must be specified first (using '-m') when using a sample fetch of this type ('meth').
+aclmeth(GET)-mstrGETOK
+aclmethodGETOK
+aclmethod-mstrGETOK
+aclmethod-mint1matching method 'int' cannot be used with fetch keyword 'method'.
+aclipv4(1.2.3.4)-mlen1OK
+aclstr(a)-mip1.2.3OK
+aclstr(a)-mfoundxOK
+aclbool(1)OK
+aclbool(1)-mstr1OK
+aclpath,field(1,/)aOK
+aclpath_beg,loweraOK
+aclhdr_beg(a),fooaACL keyword 'hdr_beg' : unknown converter 'foo'.
+aclpath(x)aACL keyword 'path' : expected ')' before 'x)'.
+aclurlp(a,b,c)aOK
+aclvar(txn.a)amatching method must be specified first (using '-m') when using a sample fetch of this type ('var').
+aclvar(txn.a)-mstraOK
+aclvarainvalid args in fetch method 'var' : Empty variable name cannot be accepted in ACL expression 'var'.
+aclpath---xOK
+aclalways_trueOK
+aclres.hdr(a)-mfoundOK
+aclurl_reg^aOK
+aclhttp_first_reqOK
+aclstatus200OK
+aclpath_lenlta'a' is neither a number nor a supported operator.
+aclpath_len-i5:3'5:3' is not a valid number range.
+aclsrc-mstraOK
+aclsrc-M-f/nonexistentfailed to open pattern file </nonexistent>.

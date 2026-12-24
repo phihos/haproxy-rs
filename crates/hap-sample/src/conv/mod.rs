@@ -1,0 +1,25 @@
+//! Converters.
+
+mod http;
+mod json;
+mod map;
+mod math;
+mod string;
+mod time;
+mod tr;
+mod var;
+
+use crate::registry::Conv;
+
+pub(crate) use http::check_date_unit;
+
+pub(crate) const TABLES: &[&[Conv]] = &[
+    string::TABLE,
+    tr::TABLE,
+    math::TABLE,
+    time::TABLE,
+    json::TABLE,
+    http::TABLE,
+    map::TABLE,
+    var::TABLE,
+];
