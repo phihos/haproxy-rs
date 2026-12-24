@@ -1,7 +1,7 @@
 title = "Lua: sockets, applets, filters, HTTP client, events, mailers"
 status = "ready"
 priority = 11
-depends_on = ["lua-load", "config-checks", "tcp-proxying"]
+depends_on = ["lua-fetches", "config-checks", "tcp-proxying"]
 touches = ["crates/hap-proxy/src/lua/"]
 subsystems = ["lua"]
 upstream = ["src/hlua.c: Socket, AppletTCP, AppletHTTP, filters, HTTPClient, event subscriptions, Queue, Patref", "src/hlua_fcn.c: Proxy, Server, Listener, StickTable classes", "examples/lua/mailers.lua"]

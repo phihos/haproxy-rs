@@ -1,0 +1,13 @@
+title = "Lua: fetches, converters, services, tasks and the classes of messages"
+status = "ready"
+priority = 7
+depends_on = ["lua-load"]
+touches = ["crates/hap-lua/src/api/", "crates/hap-proxy/src/lua/", "crates/hap-sample/src/registry.rs"]
+subsystems = []
+upstream = ["src/hlua.c: register_fetches, converters, service, task, cli; TXN.f, sf, c, sc, req, res, http; Map", "src/hlua_fcn.c: core.get_info, proxies, parse_addr, match_addr, dates, Regex, Queue, Patref"]
+vtc = []
+details = """
+Parts 3 and 4 of lua-load; its report says what is accepted and refused now. Names registered while loading must be known to later lines (`lua.<name>` fetches and converters are rejected at -c today, C accepts them).
+set_loglevel, marks, priorities, nice; core.log to syslog while parsing; `http-buffer-request` and bodies for scripts. The feature LUA is reported at the end, which lets 33 tests run: list what they then show.
+Before the start: choose the tests marked feature LUA whose needs are met.
+"""
