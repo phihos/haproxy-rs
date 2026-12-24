@@ -320,6 +320,9 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
                 shared.closing(session.frontend),
             );
         }
+        if front.parser.is_done() && !front.reader.buffer.is_empty() {
+            front.exchange.early_data();
+        }
         // The stream which was upgraded keeps what it had, its number too.
         let unused = AtomicU32::new(0);
         let numbers = match upgrade {

@@ -85,6 +85,8 @@ struct Progress {
     response_done: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
+    /// The client has sent more than its request.
+    client_sent: Cell<bool>,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
     /// What [`Request::hardening`] says, trailers included.
@@ -284,7 +286,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             &options,
             &mut stream.record,
             // abortonclose, which HTTP has unless told otherwise
-            request.gone(),
+            request.gone(None),
         )
         .await
     };
@@ -696,7 +698,7 @@ async fn send_request(
         return Ok(());
     }
     // abortonclose, which HTTP has unless told otherwise
-    client.gone().await;
+    client.gone(Some(&progress.client_sent)).await;
     Err(RequestError::Closed.into())
 }
 
@@ -963,6 +965,9 @@ async fn receive_response<'r>(
         if head_done && content.done() && rules.done {
             let more = announced(parser);
             progress.head_sent.set(true);
+            if progress.client_sent.get() {
+                client.early_data();
+            }
             stream.sent.res_out += log::payload(&stream.response);
             client
                 .send(&mut stream.response, more, client_timeout)

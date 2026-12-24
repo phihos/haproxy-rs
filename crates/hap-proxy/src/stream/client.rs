@@ -2,6 +2,7 @@
 //! messages in, messages out. Each mux implements these; HTTP/1 does in
 //! [`crate::h1`].
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use hap_http::h1::Hardening;
@@ -48,7 +49,8 @@ pub trait Request {
     fn body_size(&self) -> u64;
 
     /// Waits for the client to leave, keeping what it sends for later.
-    async fn gone(&mut self);
+    /// `sent` is set once there is something of it.
+    async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
     /// What follows the request belongs to another protocol.
     fn tunnel(&mut self);
@@ -76,6 +78,11 @@ pub trait Response {
 
     /// Whether `1xx` responses may be sent.
     fn takes_interim(&self) -> bool;
+
+    /// The client sent more than its request while the response was awaited.
+    /// After a `CONNECT` or an upgrade that belongs to the tunnel, so the
+    /// connection does not outlive a refusal (`h1s_is_tunnel_attempt`).
+    fn early_data(&mut self);
 
     /// Ends the sending direction.
     async fn finish(&mut self);

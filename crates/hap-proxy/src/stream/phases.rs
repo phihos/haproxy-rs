@@ -234,7 +234,7 @@ async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
     let (mut request, _) = client.split();
     tokio::select! {
         () = sleep(delay) => true,
-        () = request.gone() => false,
+        () = request.gone(None) => false,
     }
 }
 
@@ -569,7 +569,7 @@ async fn hold_request<'a, C: Client>(
             let (mut request, _) = client.split();
             tokio::select! {
                 () = sleep(delay) => Ok(()),
-                () = request.gone() => {
+                () = request.gone(None) => {
                     left(stream);
                     Err(gone)
                 }

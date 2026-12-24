@@ -1,6 +1,7 @@
 //! The client side of HTTP/1: a connection, and for each request a parser and
 //! the connection mode.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -154,8 +155,15 @@ impl Request for H1Request<'_> {
         self.parser.body_len()
     }
 
-    async fn gone(&mut self) {
-        while self.reader.fill().await.is_ok() {}
+    async fn gone(&mut self, sent: Option<&Cell<bool>>) {
+        loop {
+            if let Some(sent) = sent {
+                sent.set(!self.reader.buffer.is_empty());
+            }
+            if self.reader.fill().await.is_err() {
+                break;
+            }
+        }
     }
 
     fn tunnel(&mut self) {
@@ -210,6 +218,10 @@ impl Response for H1Response<'_> {
 
     fn takes_interim(&self) -> bool {
         self.exchange.request_flags & MsgFlags::VER_11 != 0
+    }
+
+    fn early_data(&mut self) {
+        self.exchange.early_data();
     }
 
     async fn finish(&mut self) {

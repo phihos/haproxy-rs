@@ -95,6 +95,15 @@ impl Exchange {
         self.stop_keeping(stopping);
     }
 
+    /// The client sent more than a request which asks for a tunnel.
+    pub fn early_data(&mut self) {
+        if (self.method == Method::Connect || has(self.request_flags, MsgFlags::CONN_UPG))
+            && self.want == Want::KeepAlive
+        {
+            self.want = Want::Close;
+        }
+    }
+
     fn tunnels(&self) -> bool {
         self.method == Method::Connect && (200..300).contains(&self.status) || self.status == 101
     }

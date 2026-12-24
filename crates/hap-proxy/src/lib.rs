@@ -55,7 +55,7 @@ use hap_config::proxy::{Caps, Proxy, Target};
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::serialize::CaseMap;
-use hap_http::h1::{Hardening, Options, Violations};
+use hap_http::h1::{Options, Violations};
 use hap_net::Receiver;
 use hap_sample::LocalTime;
 use hap_sample::pattern::File as PatternFile;

@@ -113,7 +113,7 @@ pub async fn inspect_request<C: Client>(
         if request.complete() || stream.request.free_data() <= reserve {
             tokio::select! {
                 () = &mut expiry => {}
-                () = request.gone() => failed = Some(Decision::ClientGone),
+                () = request.gone(None) => failed = Some(Decision::ClientGone),
             }
         } else {
             tokio::select! {
