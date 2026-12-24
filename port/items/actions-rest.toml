@@ -10,4 +10,5 @@ details = """
 What http-rules left: set-timeout, set-src, set-dst and their ports, marks and TOS, do-log, disable-l7-retry, set-vars-from-map, set-log-level, set-nice, set-retries, set-priority-*, wait-for-body with
 use-large-buffer, capture cookie, tune.max-rules-at-once, the counters of failed rewrites and denied requests, and the same actions in tcp rules. silent-drop on the wire (TCP_REPAIR, TTL) was
 never compared: capture the packets of both proxies.
+Remove the lines of crates/hap-sample/src/served.rs this implements: when(...) conditions (Context::condition) and the debug converter (debug_event, with the sinks that exist).
 """

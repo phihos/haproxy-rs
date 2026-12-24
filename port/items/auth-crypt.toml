@@ -11,4 +11,5 @@ Every method the reference's libxcrypt verifies: DES and its variants, MD5, SHA-
 config-small-sections recognises the settings and estimates the time for the warning "takes N milliseconds to verify"; replace the estimate by measuring the real computation as C does.
 Verification runs in the event loop in C; keep its caching if there is one, and compare in constant time. Then Context::check_user() and user_groups() of the runtime, http_auth and http_auth_group.
 Proof: libxcrypt through ctypes against ours for random settings and passwords (compare-with-c-internals), bytes above 127 and empty passwords included.
+Remove the lines of crates/hap-sample/src/served.rs this implements: http_auth, http_auth_group (check_user, user_groups).
 """

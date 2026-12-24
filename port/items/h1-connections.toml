@@ -13,4 +13,5 @@ Known from http-rules: `http-response set-status 100` makes the reference send t
 can use the waiting of wait-for-body.
 For one split of a request (content-length 15280, wait-for-body, seed 42 of random_rules.py's predecessor) C has 15222 bytes of the body in the buffer and ours 15214: a block less or more.
 Proof: the reg-tests of http-messaging that need nothing else, and byte comparison through both proxies.
+Remove the lines of crates/hap-sample/src/served.rs this implements: the *.hdng.found and *.hdng.fixed fetches (Context::hardening), req and res byte counts if logging-core has not.
 """

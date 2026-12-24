@@ -14,4 +14,5 @@ http-rules keeps one server connection per session for its next request (session
 avg_queue): configurations stop at them.
 Proof: reg-tests/connection/http_reuse_*.vtc and reg-tests/balance, and 1000 requests per algorithm through both proxies.
 Before the start: adapt `touches` to the modules runtime-http1 created. Settings served now leave the list of unserved ones.
+The queue fetches and the aliases %bq and %sq may stay 0 only while server maxconn is refused: serve both together.
 """
