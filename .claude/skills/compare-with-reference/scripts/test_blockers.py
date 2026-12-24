@@ -49,5 +49,5 @@ with cf.ThreadPoolExecutor(2) as ex:
         for x in o: c[x]+=1
         if len(o)==1: sole[next(iter(o))]+=1
 print(len(fs),'tests',len(free),'start and fail otherwise')
-for x,k in c.most_common(75): print(k,sole[x],x)
+for x,k in c.most_common(40): print(k,sole[x],x)
 print('\nstart, but fail:', *sorted(free))

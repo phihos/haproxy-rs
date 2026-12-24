@@ -1,15 +1,17 @@
 title = "Log targets, the log keyword and sending"
 status = "ready"
-priority = 10
+priority = 7
 depends_on = ["runtime-http1", "config-options-errors"]
-touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/stream/context.rs"]
+touches = ["crates/hap-config/src/global/log.rs", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/stream/context.rs"]
 subsystems = []
 upstream = ["src/log.c: parse_logger(), process_send_log(), the header formats, sess_log(), strm_log()", "src/cfgparse-global.c: log"]
-vtc = []
+vtc = ["reg-tests/log/log_uri.vtc", "reg-tests/log/load_balancing.vtc", "reg-tests/http-capture/multiple_headers.vtc"]
+strict = ["kw:global.log.", "kw:global.log-tag."]
 details = """
 `log` in global and proxies (addresses, len, format, sample, facility, levels, `global`, `no log`), targets over UDP, unix datagram, fd@, stdout and
 stderr, all header formats, default log formats, option httplog, tcplog, dontlognull, dontlog-normal, log-separate-errors, and the timers and
 termination states the runtime records. Rings, log backends, log-forward and log-profile are items of their own.
-The parsing of `log` and log-format lines comes from config-options-errors. Choose the tests from reg-tests/log whose other needs are met.
+The parsing of `log` and log-format lines in proxies is in crates/hap-config/src/proxy/logging.rs (parse_logger()). `log`, `log-tag` and log-send-hostname in `global` are missing and belong here: eight tests
+stop at nothing else. Choose more the tests from reg-tests/log whose other needs are met.
 Proof: the chosen tests, and the lines both proxies send for the same traffic.
 """
