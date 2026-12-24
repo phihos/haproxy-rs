@@ -22,6 +22,7 @@ this measures, records and merges.
                          loop and which skill now says so, or why nothing changes; rebase the item's branch, run the gates, fast-forward main
   lessons                recorded lessons, and what the gates refused most often
   parity                 run everything the reference passes and raise the ratchet
+  progress               history of these measurements
   release                tag main with the upstream version, once it is matched
   goal set SESSION TARGET [--hours H] [--items N] | goal stop
 """
@@ -38,6 +39,8 @@ import urllib.request
 from collections import Counter
 
 import configs
+import messages
+import strict
 import vtc
 from common import (BRANCH, CFG, GIT_DIR, LINE, MAIN, PORT, REFERENCE, UPSTREAM, VTEST, branch_policy, gates, git, items, load, locked,
                     ratchet, reference_tests, run_vtc, save, sh, top, write_ratchet)
@@ -127,12 +130,7 @@ def build_openssl(prefix: Path) -> None:
     sh(["make", "install_dev"], source)
 
 
-def build_reference(sha: str) -> None:
-    if not REFERENCE.exists():
-        git("clone", "-q", str(UPSTREAM), str(REFERENCE), cwd=REFERENCE.parent)
-    # The clone's remote branches, not only its local one, which never moves.
-    git("fetch", "-q", "--tags", "origin", "+refs/remotes/*:refs/upstream/*", cwd=REFERENCE)
-    git("checkout", "-q", "--detach", sha, cwd=REFERENCE)
+def make_options() -> list[str]:
     known = (REFERENCE / "Makefile").read_text()  # older versions lack some options
     options = [o for o in CFG["make"] if o.split("=")[0] in known]
     ssl = UPSTREAM.parent / CFG["openssl"]
@@ -142,11 +140,21 @@ def build_reference(sha: str) -> None:
         options += [f"SSL_INC={ssl}/include", f"SSL_LIB={ssl}/lib"]
     elif not any("QUIC_OPENSSL_COMPAT" in o for o in options):
         options = [o for o in options if "QUIC" not in o]  # this version only knows forks of OpenSSL for QUIC
-    sh(["make", "-j4", *options], REFERENCE)
+    return options
+
+
+def build_reference(sha: str) -> None:
+    if not REFERENCE.exists():
+        git("clone", "-q", str(UPSTREAM), str(REFERENCE), cwd=REFERENCE.parent)
+    # The clone's remote branches, not only its local one, which never moves.
+    git("fetch", "-q", "--tags", "origin", "+refs/remotes/*:refs/upstream/*", cwd=REFERENCE)
+    git("checkout", "-q", "--detach", sha, cwd=REFERENCE)
+    sh(["make", "-j4", *make_options()], REFERENCE)
     # The version is observable (-v, version_atleast(), stats), so it is mirrored too.
     version = re.search(r"version (\S+) (\d{4}/\d\d/\d\d)", sh([str(REFERENCE / "haproxy"), "-v"], REFERENCE).stdout)
     (MAIN / "crates/hap-core/VERSION").write_text(f"{version[1]}\n{version[2]}\n")
     results = run_vtc(vtc.discover(REFERENCE), REFERENCE / "haproxy")
+    strict.expected(REFERENCE, messages.build(REFERENCE, make_options()))
     save(PORT / "parity/reference.json", {t: r.status for t, r in results.items()})
     # Tests that upstream removed or that now need more must not hold the ratchet.
     write_ratchet("passing.txt", ratchet(MAIN, "passing.txt") & set(reference_tests()))
@@ -380,7 +388,7 @@ def merge(args) -> None:
             git("rebase", "--abort", cwd=tree, check=False)
             sys.exit(f"conflict with {BRANCH} in:\n{files}\nAsk the implementer to rebase onto {BRANCH} and resolve it.")
         # Gate the exact tree that will land.
-        if errors := branch_policy(tree) + gates(tree, item["vtc"]):
+        if errors := branch_policy(tree) + gates(tree, item["vtc"], item.get("strict", [])):
             sys.exit("NOT MERGED\n\n" + "\n\n".join(errors))
         branch = git("branch", "--show-current", cwd=tree)
         git("merge", "-q", "--ff-only", branch, cwd=MAIN)
@@ -420,7 +428,8 @@ def keywords(exe: Path) -> set[str]:
 
 def check(args) -> None:
     here = top(Path.cwd())
-    errors = gates(here, items(here)[args.item]["vtc"] if args.item else [])
+    item = items(here)[args.item] if args.item else {}
+    errors = gates(here, item.get("vtc", []), item.get("strict", []))
     if here != MAIN:
         errors += branch_policy(here)
     sys.exit("\n\n".join(errors)) if errors else print("all gates pass")
@@ -447,11 +456,38 @@ def parity(args) -> None:
     save(PORT / "parity/extra-keywords.json", sorted(extra))
     save(PORT / "parity/feature-differences.json", {
         "reference": sorted(features(REFERENCE / "haproxy") - features(exe)), "ours": sorted(features(exe) - features(REFERENCE / "haproxy"))})
+    strictness = strict.compare(None, REFERENCE, exe)
+    exact = {n for n, d in strictness.items() if not d}
+    write_ratchet("passing-strict.txt", (ratchet(MAIN, "passing-strict.txt") & strictness.keys()) | exact)
+    save(PORT / "parity/strictness-gaps.json", dict(Counter(strict.group(n) for n, d in strictness.items() if d).most_common()))
+    silent = messages.measure(MAIN, REFERENCE, sorted(strict.home_of(REFERENCE)[0].glob("coverage/*")), make_options())
+    save(PORT / "parity/uncompared-messages.json", silent)
+    real = [n for n in strictness if n.startswith("vtc")]
+    answers = strict.expected(REFERENCE)[1]
+    valid = {n for n in strictness if answers[n].startswith("exit=0\n")}
+    with (PORT / "parity/progress.jsonl").open("a") as history:
+        history.write(json.dumps({
+            "time": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime()), "commit": git("rev-parse", "--short", "HEAD", cwd=MAIN),
+            "configs": [len(exact), len(strictness)], "valid_configs": [len(exact & valid), len(valid)],
+            "test_suite_configs": [len(exact.intersection(real)), len(real)],
+            "tests": [len(good), len(results)], "uncompared_messages": len(silent), "missing_keywords": len(missing)}) + "\n")
     commit("Update parity")
+    print(f"parser strictness: {len(exact)}/{len(strictness)} configurations with the same messages and exit code")
+    print(f"messages of the reference that no comparison provokes: {len(silent)}")
     print(f"{len(missing)} registered keywords missing, {len(extra)} that this version does not have")
     print(f"tests {len(good)}/{len(results)} ({len(good - before)} new), config checks {len(same)}/{len(diffs)} identical")
     if lost := sorted(before - good):
         print("LOST: " + ", ".join(lost))
+
+
+def progress(args) -> None:
+    """The history of what `parity` measured."""
+    file = PORT / "parity/progress.jsonl"
+    print(f"{'time':<18} {'configs identical':<21} {'of the valid ones':<21} {'from the test suite':<21} {'tests':<15} messages not compared")
+    for line in file.read_text().splitlines() if file.exists() else []:
+        p = json.loads(line)
+        cell = {k: f"{p[k][0]}/{p[k][1]} ({p[k][0] * 100 / max(p[k][1], 1):.1f}%)" for k in ("configs", "valid_configs", "test_suite_configs", "tests")}
+        print(f"{p['time']}  {cell['configs']:<21} {cell['valid_configs']:<21} {cell['test_suite_configs']:<21} {cell['tests']:<15} {p['uncompared_messages']}")
 
 
 def remaining(target: str) -> list[str]:
@@ -475,6 +511,13 @@ def remaining(target: str) -> list[str]:
     cases = set(configs.cases(REFERENCE, MAIN))
     if missing := cases - ratchet(MAIN, "passing-configs.txt"):
         out.append(f"{len(missing)} of {len(cases)} config checks differ")
+    exact = strict.recorded(REFERENCE)
+    if not exact:
+        out.append("parser strictness was never recorded; run bootstrap")
+    if missing := exact - ratchet(MAIN, "passing-strict.txt"):
+        out.append(f"{len(missing)} of {len(exact)} strictness cases: other messages or exit code than the reference")
+    if silent := load(PORT / "parity/uncompared-messages.json", ["?"]):
+        out.append(f"{len(silent) if silent != ['?'] else 'unmeasured'} messages of the reference that no comparison provokes and no reason excuses")
     missing = load(PORT / "parity/missing-keywords.json", None)
     if missing is None or missing:
         out.append("parity was never measured" if missing is None else f"{len(missing)} registered keywords missing")
@@ -573,7 +616,7 @@ def cut(args) -> None:
     config.write_text(text)
     # Everything measured or planned belongs to the version it was measured for.
     for old in [*(tree / "port/items").glob("*.toml"), tree / "port/upstream.json", tree / "port/lessons.jsonl", tree / "docs/NOT-AFFECTED.md",
-                *(p for p in (tree / "port/parity").iterdir() if p.name not in ("passing.txt", "passing-configs.txt"))]:
+                *(p for p in (tree / "port/parity").iterdir() if p.name not in ("passing.txt", "passing-configs.txt", "passing-strict.txt"))]:
         old.unlink(missing_ok=True)
     (tree / "port/items").mkdir(exist_ok=True)
     git("add", "-A", cwd=tree)
@@ -630,7 +673,7 @@ def goal(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True, metavar="command")
-    for fn in (bootstrap, lines, where, ready, lessons, parity, decide, release):
+    for fn in (bootstrap, lines, where, ready, lessons, parity, progress, decide, release):
         sub.add_parser(fn.__name__).set_defaults(fn=fn)
     for fn in (status, advance, pending):
         p = sub.add_parser(fn.__name__)

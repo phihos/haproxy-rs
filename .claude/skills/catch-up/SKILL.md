@@ -21,7 +21,7 @@ rules are in `CLAUDE.md` and `docs/ARCHITECTURE.md`. Below, `port` means `python
    cherry-picking that branch.
 
 The goal is met when every upstream commit up to the target has a decision and is ported where needed, no item is open,
-every bug fix is transferred or documented as not occurring here, and tests, config checks, registered keywords and the
+every bug fix is transferred or documented as not occurring here, and tests, config checks, parser strictness, registered keywords and the
 feature list equal the reference, with nothing extra. A hook measures this whenever you stop, and sends
 you back while anything is left. Only the user ends it earlier. Do not ask whether to go on, do not summarise and wait.
 Ask the user only for what nobody else can provide, and continue with other work meanwhile.

@@ -26,6 +26,11 @@ write idiomatic Rust, do not transliterate C.
 - Four cores are shared by everyone. One comparison run takes about a minute, two clean seeds are enough, and nothing waits in a
   long sleep. Unit tests run in every item's gates: a crate's tests take seconds. A test that does not end is a bug to find, not a
   timeout to wait for.
+- Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more
+  lenient nor stricter. Run the groups you work on before you finish:
+  `python3 -B .claude/skills/catch-up/scripts/strict.py <reference dir> target/debug/haproxy kw:global.tune`
+  Then look up your C functions in `port/parity/uncompared-messages.json` and add a `port/configs/*.cfg` that provokes each
+  message (new files there are allowed; `# args: ...` as first line adds arguments).
 - No stubs that pretend to work. A keyword that is not implemented is rejected as the reference rejects an unknown one.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,

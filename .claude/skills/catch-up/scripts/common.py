@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path
 
 import configs
+import strict
 import vtc
 
 
@@ -97,7 +98,8 @@ def policy(tree: Path) -> list[str]:
 def branch_policy(tree: Path) -> list[str]:
     errors = []
     changed = git("diff", "--name-only", f"{BRANCH}...HEAD", cwd=tree).splitlines()
-    if touched := [f for f in changed if is_protected(f)]:
+    added = set(git("diff", "--name-only", "--diff-filter=A", f"{BRANCH}...HEAD", "--", "port/configs", cwd=tree).splitlines())
+    if touched := [f for f in changed if is_protected(f) and f not in added]:  # new comparison cases are welcome
         errors.append(f"protected files were changed, restore them: {', '.join(touched)}")
     if dirty := git("status", "--porcelain", cwd=tree):
         errors.append(f"uncommitted changes:\n{dirty[:800]}")
@@ -109,7 +111,7 @@ def run_vtc(tests, exe: Path, logs: Path | None = None, jobs: int = 0) -> dict[s
         return vtc.run(sorted(tests), REFERENCE, exe, VTEST, jobs=jobs or CFG["vtc_jobs"], logs=logs)
 
 
-def gates(tree: Path, acceptance: list[str]) -> list[str]:
+def gates(tree: Path, acceptance: list[str], strictness: list[str] = ()) -> list[str]:
     """Every problem found, as text an implementer can act on. Empty: accepted."""
     errors = policy(tree)
     if sh(["cargo", "fmt", "--all", "--check"], tree, check=False).returncode:
@@ -139,4 +141,10 @@ def gates(tree: Path, acceptance: list[str]) -> list[str]:
     for name, diff in configs.compare(known, REFERENCE / "haproxy", exe, REFERENCE, tree).items():
         if diff:
             errors.append(f"REGRESSION, `haproxy -c` output differs from the reference again: {name}\n{diff}")
+    if known := ratchet(tree, "passing-strict.txt") | {n for n in strict.expected(REFERENCE)[1] if n.startswith(tuple(strictness))}:
+        different = {n: d for n, d in strict.compare(known, REFERENCE, exe).items() if d}
+        for name, diff in list(different.items())[:5]:
+            errors.append(f"the configuration parser is not as strict as the reference: {name}\n{diff}")
+        if len(different) > 5:
+            errors.append(f"{len(different)} strictness cases differ in all: {' '.join(list(different)[5:60])}")
     return errors

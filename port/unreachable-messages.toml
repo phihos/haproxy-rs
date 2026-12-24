@@ -1,0 +1,4 @@
+# Messages of the C code that no configuration can provoke with `haproxy -c`, and why. port.py parity lists the candidates in
+# port/parity/uncompared-messages.json as `file: function: text`; keys here are patterns (* and ?) on that.
+# "Hard to provoke" is not a reason. A runtime, CLI or start-up message names the test or work item that compares it instead.
+[unreachable]

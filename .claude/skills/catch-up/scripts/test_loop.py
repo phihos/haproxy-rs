@@ -29,7 +29,7 @@ class LoopTest(unittest.TestCase):
             shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("worktrees", "__pycache__", "items"))
         (self.tmp / "upstream").symlink_to(ROOT.parent / "upstream")
         (self.repo / ".gitignore").write_text("/target\n__pycache__/\n/.claude/worktrees/\n")
-        for name in ("passing.txt", "passing-configs.txt"):
+        for name in ("passing.txt", "passing-configs.txt", "passing-strict.txt"):
             (self.repo / "port/parity" / name).write_text("")
         for crate in ("hap-core", "hap-http"):  # not the real crates, so the test stays fast
             src = self.repo / "crates" / crate / "src"

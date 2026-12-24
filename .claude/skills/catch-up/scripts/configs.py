@@ -5,6 +5,7 @@ port/configs/*.cfg; a `# args: ...` first line adds command-line arguments.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -22,12 +23,12 @@ def cases(upstream: Path, root: Path) -> dict[str, Path]:
     return out
 
 
-def observe(exe: Path, cfg: Path) -> str:
+def observe(exe: Path, cfg: Path, env: dict[str, str] | None = None) -> str:
     first = cfg.read_text(errors="replace").split("\n", 1)[0]
     extra = first.removeprefix("# args:").split() if first.startswith("# args:") else []
     try:
         p = subprocess.run([str(exe), "-c", *extra, "-f", cfg.name], cwd=cfg.parent, text=True, errors="replace",
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, env=os.environ | (env or {}))
         text, code = p.stdout, p.returncode
     except subprocess.TimeoutExpired:
         text, code = "timeout", -1

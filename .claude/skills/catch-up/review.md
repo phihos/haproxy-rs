@@ -7,6 +7,8 @@ The gates already passed; do not repeat them. Look for what they cannot see. In 
    split across packets, wrong argument counts.
    Where the item brought a random comparison, run it with a seed and values of your own; it takes a minute. Then read for what
    it cannot generate: bytes above 127, state kept between calls, the environment, limits, a function ported twice.
+   For configuration code, check every alert, warning and error text of the C functions, including argument-count checks and
+   the order of checks: is there one here that says the same under the same condition? Being too lenient counts as a finding.
 3. Check the report against the diff: is everything the item asks for there?
 
 Send back:

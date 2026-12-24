@@ -24,7 +24,7 @@ if len(names) != 1 or not names <= known.keys():
     refuse("Commit your work with the trailer line `Item: <id>`, naming your one item from port/items/. "
            f"Found: {sorted(names) or 'none'}")
 item = names.pop()
-if errors := branch_policy(tree) + gates(tree, known[item]["vtc"]):
+if errors := branch_policy(tree) + gates(tree, known[item]["vtc"], known[item].get("strict", [])):
     with (GIT_DIR / "port-refusals.jsonl").open("a") as f:
         f.write(json.dumps({"item": item, "kinds": sorted({re.split(r"[:;,\n(]", e)[0].strip() for e in errors})}) + "\n")
     refuse("Not finished, the gates fail:\n\n" + "\n\n".join(errors)[:20000] +

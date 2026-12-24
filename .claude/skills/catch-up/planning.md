@@ -11,6 +11,7 @@ touches = ["crates/hap-http/src/h1/"]
 subsystems = ["http1"]              # only those this item completes
 upstream = ["src/h1.c: h1_headers_to_hdr_list()"]   # defining C code, or shas from triage
 vtc = ["reg-tests/http-messaging/http_request_buffer.vtc"]
+strict = ["kw:global.tune", "mut:userlist"]   # optional: strictness cases that must all be identical at the end
 details = """
 What to build, and the contracts that are easy to get wrong: messages, defaults, limits, ordering.
 """
@@ -30,6 +31,11 @@ Work from evidence: `port status`, `port/parity/failing.json` (first diagnostic 
   the item leaves out into another item at once. Keywords of one section are registered by many C files.
 - `vtc`: open each test and check that this item and its dependencies cover everything it uses. Groundwork may have none;
   then `details` says which unit tests or comparisons with the reference prove it.
+- `strict`: every item that parses configuration names the groups it completes, as prefixes of case names. The groups are in
+  `port/parity/strictness-gaps.json` with the number of cases that still differ. Together the items must cover all of them.
+- `port/parity/uncompared-messages.json` lists messages of the C code that no comparison provokes yet. An item that implements
+  the function named there also adds the cases, as new files in `port/configs/`. Only what `-c` can never print goes into
+  `port/unreachable-messages.toml`, with the reason; read the C code before you claim that.
 - Behaviour that no upstream test covers (messages, limits, CLI output) gets a case in `port/configs/*.cfg`, or a precise check
   in `details`. Tests alone do not make it equal to HAProxy.
 

@@ -12,6 +12,11 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    and `socket2` are bindings to the system's libc and are fine. Checked against `Cargo.lock`.
 3. **Unknown is an error.** An unimplemented keyword is rejected exactly as C HAProxy rejects an unknown one.
    `-vv` and `feature()` list a feature only once it works.
+   **The parser is exactly as strict as C's.** The same configuration gives the same warnings and errors: same texts, order,
+   file and line, exit code, and the same decision to start or not. Being more lenient is as wrong as being stricter. This has
+   priority over convenience and structure. Where a setting is understood by C but cannot take effect here, it still parses
+   and complains as in C, and the missing effect is listed in `docs/DEVIATIONS.md`; a difference in messages is not acceptable
+   as a deviation without the owner's consent.
 4. **Untrusted input never panics** and never grows memory beyond the configured limits (`tune.*`).
 
 ## Version lines
