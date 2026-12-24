@@ -11,6 +11,13 @@ cargo build && python3 -B .claude/skills/compare-cli/scripts/cli_compare.py <ref
 
 Run it from the worktree. It takes about two minutes; `-k servers` runs one group in seconds.
 
+## Asking first
+
+`scripts/ask.py <config> <haproxy> [<haproxy>...] -- <command>...` starts each binary with a configuration of yours
+and prints what each command gets (`{dir}` is a scratch copy of the config's directory; admin socket `{dir}/s.sock`).
+Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
+elsewhere takes the default toolchain, not the project's, and builds everything again.
+
 ## Adding cases
 
 `CASES` maps a group to steps; each group runs in a fresh process of each binary.
