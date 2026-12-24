@@ -12,4 +12,8 @@ OpenSSL's list syntaxes decide which configurations are accepted ("unable to set
 rustls lacks is accepted as in C and noted for docs/DEVIATIONS.md, never refused by `-c`. config-server-options left these checks open for servers; do bind lines and the global keywords too.
 Also `ssl-min-ver`/`ssl-max-ver` with their `no-*`/`force-*` relatives, ssl-default-bind-options, and the message `ca-file: 0 CA were loaded from '<dir>'`.
 Proof: the lists `openssl ciphers -v` and the reference give for random list strings, `strict.py` for the groups.
+From tls-certificates: each certificate of a bind line is in BindTls::instances with its crt-list options in entry.settings; BindTls::contexts() gives the contexts in C's order; these errors belong in the same
+growing message as the "no CA file" check in bind/checks.rs. The global keywords crt-base, ca-base, key-base, ssl-load-extra-files, ssl-load-extra-del-ext, ssl-security-level, ssl-passphrase-cmd (with a
+process runner in crates/hap-config/src/certificates.rs) and issuers-chain-path are not parsed; Store::options and add_issuer_chain are ready for them.
+Hand in the keywords and lists first; tls-frontend waits.
 """
