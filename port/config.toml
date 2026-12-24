@@ -5,11 +5,14 @@ upstream        = "../upstream/haproxy"   # clone that follows upstream
 reference       = "../upstream/ref"       # C build at the pinned commit: the oracle
 vtest           = "../upstream/bin/vtest"
 make            = ["TARGET=linux-glibc", "USE_OPENSSL=1", "USE_QUIC=1", "USE_QUIC_OPENSSL_COMPAT=1", "USE_PCRE2=1", "USE_LUA=1", "LUA_INC=/usr/include/lua5.4"]
-vtc_jobs        = 8
+vtc_jobs        = 8                       # tests that must pass; no flakes at this rate on 4 cores
+vtc_jobs_failing = 32                     # tests expected to fail mostly sit in timeouts
 
 # Crates that wrap or build C. Checked against Cargo.lock, so transitive use counts.
 forbidden_crates = ["cc", "cmake", "bindgen", "pkg-config", "vcpkg", "ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys", "openssl", "openssl-sys", "mlua", "mlua-sys", "pcre2", "pcre2-sys", "libz-sys", "libz-ng-sys", "lua-src", "luajit-src"]
-# Implementers may not change these: they define what "correct" means.
-protected = [".claude/", "port/", "docs/", "CLAUDE.md"]
+# These define what "correct" means. While a goal is active no agent changes them; only the user does.
+gates = [".claude/hooks/", ".claude/settings.json", ".claude/skills/catch-up/scripts/", ".claude/skills/stop-catch-up/", "port/config.toml"]
+# Implementers additionally leave these to the coordinator. Other skills are theirs to improve.
+protected = [".claude/agents/", ".claude/skills/catch-up/", ".claude/skills/improve-loop/", "port/", "docs/", "CLAUDE.md"]
 # Subsystems that do not count towards the goal, see docs/ARCHITECTURE.md.
 not_ported = ["device-detection", "bench-tools", "buffers-memory", "containers", "event-loop", "connection-layer", "time-counters"]
