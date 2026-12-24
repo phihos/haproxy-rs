@@ -32,6 +32,10 @@ The first requests go through. Before the start, open each test above and check 
 - It plugs in at `RUNTIME` in crates/haproxy/src/main.rs (type startup::Serve), which gets the bound sockets. Only then does a start end the old processes (-sf, -st),
   detach and report readiness; those paths exist but have never run, so test them. In each thread forbid new privileges (insecure-setuid-wanted) and forks
   (insecure-fork-wanted), and bind it to its CPUs. `-V` and `-d` print the poller and filter lists.
+- Log-format rendering is LogFormat::check() then render(); the stream implements LogContext. Forced options: options::HTTP for HTTP rules, 0 for set-var-fmt. Port
+  http_fmt_req_line() with it. Once streams run, record %bi, %bp, %si, %sp, the timers and the termination states against the reference (record.py --lines).
+- With no `balance` line the algorithm is random (hap_config::proxy::Balance), so the runtime needs it besides roundrobin; C draws two servers.
+- The typed proxies are `parser.proxies.list`; rules of a named defaults section are in `rules_from` and run first.
 - SIGINT and SIGTERM kill the process by signal, SIGUSR1 stops softly. `stats socket` listeners must be accepted; the CLI is the next item.
   EPOLL becomes + in the feature table.
 Split hap-proxy into modules by concern from the beginning; most later items work in it in parallel.
