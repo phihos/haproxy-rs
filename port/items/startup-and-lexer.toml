@@ -1,5 +1,5 @@
 title = "Command line, version output, diagnostics, configuration lexer and conditions"
-status = "active"
+status = "done"
 priority = 1
 depends_on = []
 touches = ["crates/hap-core/", "crates/hap-config/", "crates/haproxy/"]
