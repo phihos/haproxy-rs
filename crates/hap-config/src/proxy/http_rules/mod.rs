@@ -31,6 +31,8 @@ pub struct HttpRule {
 /// What a rule does.
 #[derive(Debug, Clone)]
 pub enum Action {
+    /// The message goes on without further rules of its set.
+    Allow,
     Deny(Box<Reply>),
     Return(Box<Reply>),
     SetHeader {
@@ -58,7 +60,7 @@ pub enum Action {
 impl Action {
     /// Whether no later rule is reached once this one applies.
     fn is_final(&self) -> bool {
-        matches!(self, Action::Deny(_) | Action::Return(_))
+        matches!(self, Action::Allow | Action::Deny(_) | Action::Return(_))
     }
 }
 

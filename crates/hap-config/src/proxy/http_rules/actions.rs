@@ -16,6 +16,7 @@ use crate::proxy::sample::with_env;
 /// The actions that are implemented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    Allow,
     Deny,
     Return,
     SetHeader,
@@ -30,6 +31,7 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn of(set: Set, name: &str) -> Option<Kind> {
         Some(match name {
+            "allow" => Kind::Allow,
             "deny" => Kind::Deny,
             "return" => Kind::Return,
             "set-header" => Kind::SetHeader,
@@ -86,6 +88,7 @@ pub(super) fn parse(
 ) -> Parsed {
     let action = word(words, 0);
     match kind {
+        Kind::Allow => Ok((Action::Allow, None)),
         Kind::Deny => {
             reply::deny(context, proxy, set, words, at).map(|reply| (Action::Deny(reply), None))
         }

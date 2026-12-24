@@ -367,6 +367,7 @@ pub(super) fn removed(line: &mut Line) -> Outcome {
         ),
         b"grace" => ("2.5", None),
         b"redisp" | b"redispatch" => ("2.1", Some("Use 'option redispatch'.")),
+        b"reqipass" | b"reqpass" => ("2.1", None),
         b"reqadd" => ("2.1", Some("Use 'http-request add-header' instead.")),
         b"reqallow" | b"reqiallow" => ("2.1", Some("Use 'http-request allow' instead.")),
         b"reqdel" | b"reqidel" => ("2.1", Some("Use 'http-request del-header' instead.")),
