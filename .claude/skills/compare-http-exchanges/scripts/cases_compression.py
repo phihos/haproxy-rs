@@ -198,3 +198,10 @@ listen other from d
     bind 127.0.0.1:{dead}
 """))
 CASES.append(case("rate-limit-0", resp(), config=GZ + "global\n    maxcomprate 1000\n    maxzlibmem 1\n"))
+
+TRAILERS = CHUNKED + chunk(BODY) + b"0\r\nX-A: b\r\n\r\n"
+CASES.append(case("drop-response-trailers", TRAILERS, config=GZ + "    option http-drop-response-trailers\n"))
+CASES.append(case("drop-request-trailers", resp(), POST + b"Transfer-Encoding: chunked\r\n\r\n" + chunk(BODY) + b"0\r\nX-A: b\r\n\r\n",
+                  RQ + "    option http-drop-request-trailers\n"))
+CASES.append(case("refused-upgrade-early-data", [0.3, resp()], [req(b"Connection: upgrade\r\nUpgrade: foo\r\n"), 0.1, b"early"]))
+CASES.append(case("no-delay", [CHUNKED + chunk(BODY), 0.1, b"0\r\n\r\n"], config=GZ + "    option http-no-delay\n"))
