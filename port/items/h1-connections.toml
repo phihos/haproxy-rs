@@ -11,5 +11,6 @@ http-server-close, httpclose, http-pretend-keepalive, server keep-alive as far a
 responses, half-close and nolinger, http-ignore-probes, timeouts http-request and http-keep-alive, h1-case-adjust, accepted violations and hardening, the text of connection headers.
 Known from http-rules: `http-response set-status 100` makes the reference send the response head, ours nothing (h1/encode.rs); `auth` never gives the 407 of option http-use-proxy-header; `option http-buffer-request`
 can use the waiting of wait-for-body.
+For one split of a request (content-length 15280, wait-for-body, seed 42 of random_rules.py's predecessor) C has 15222 bytes of the body in the buffer and ours 15214: a block less or more.
 Proof: the reg-tests of http-messaging that need nothing else, and byte comparison through both proxies.
 """
