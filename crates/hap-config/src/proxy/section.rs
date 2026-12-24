@@ -234,7 +234,9 @@ fn open(
         let from = context.proxies.defaults[at].proxy.clone();
         inherited = inherited.map(|_| from.timeouts);
         proxy.inherit(&from);
-        if let Err(message) = share_rules(context, &mut proxy, at) {
+        let shared = share_rules(context, &mut proxy, at)
+            .and_then(|()| share_filters(context, &mut proxy, at));
+        if let Err(message) = shared {
             context.alert(&[b": ", message.as_bytes(), b"."]);
             status |= ErrorCode::ALERT | ErrorCode::ABORT;
         }
@@ -334,6 +336,37 @@ fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<()
     entry.shared_with = proxy.caps;
     entry.referenced = true;
     proxy.rules_from = Some(entry.proxy.clone());
+    Ok(())
+}
+
+/// Proxies take over the filter instances of their defaults section, which
+/// binds it to their kind as rules do (`proxy_ref_defaults()`).
+fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), String> {
+    let entry = &mut context.proxies.defaults[at];
+    let from = &entry.proxy;
+    if from.filters.has_directives() {
+        let declared = place(&from.file, from.line);
+        let refused = |what: &str| {
+            Err(format!(
+                "{what} from a defaults section defining filter directives (defaults section \
+                 at {declared})"
+            ))
+        };
+        if proxy.caps.contains(Caps::DEF) {
+            return refused("a defaults section cannot inherit");
+        }
+        if proxy.caps.contains(Caps::LISTEN) {
+            return refused("a listen section cannot inherit");
+        }
+        if entry.shared_with != Caps::LISTEN && entry.shared_with != proxy.caps {
+            return Err(format!(
+                "frontends and backends cannot inherit from the same defaults section if it \
+                 defines filter directives (defaults section at {declared})"
+            ));
+        }
+        entry.shared_with = proxy.caps;
+    }
+    proxy.filters.inherit(&from.filters);
     Ok(())
 }
 

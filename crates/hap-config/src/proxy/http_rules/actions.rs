@@ -9,6 +9,7 @@ use hap_sample::logformat::{self, LogFormat, options};
 use hap_sample::place::source_names;
 
 use super::{Action, RuleSet, headers, misc, redirect, reply, state};
+use crate::filters::bwlim;
 use crate::parse::Context;
 use crate::proxy::Proxy;
 use crate::proxy::sample::with_env;
@@ -64,6 +65,7 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "sc-add-gpc" => counters::add_gpc,
         "sc-inc-gpc" | "sc-inc-gpc0" | "sc-inc-gpc1" => counters::inc_gpc,
         "sc-set-gpt" | "sc-set-gpt0" => counters::set_gpt,
+        "set-bandwidth-limit" => bwlim::action,
         "set-bc-mark" | "set-fc-mark" | "set-mark" => misc::set_mark,
         "set-bc-tos" | "set-fc-tos" | "set-tos" => misc::set_tos,
         "set-dst" | "set-dst-port" | "set-src" | "set-src-port" => misc::set_address,

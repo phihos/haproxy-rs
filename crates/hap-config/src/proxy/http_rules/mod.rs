@@ -19,6 +19,7 @@ use hap_sample::place::{use_, val};
 use hap_sample::regex::Regex;
 use hap_sample::vars::{Scope, VarDesc};
 
+pub use crate::filters::bwlim::SetBandwidthLimit;
 pub use redirect::{Redirect, RedirectKind, RedirectText};
 pub use reply::{Body, Reply};
 
@@ -198,6 +199,7 @@ pub enum Action {
         name: Option<Box<Expr>>,
     },
     /// `track-sc<n>`
+    SetBandwidthLimit(Box<SetBandwidthLimit>),
     TrackSc {
         counter: u32,
         key: Box<Expr>,

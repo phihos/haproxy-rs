@@ -7,10 +7,11 @@ use super::{
     persistence, server, settings, stick, switching, tcp_rules,
 };
 use crate::diag::ErrorCode;
+use crate::filters;
 use crate::parse::{Context, Statement};
 
 /// Why a keyword did not simply succeed.
-pub(super) enum Failure {
+pub(crate) enum Failure {
     Alert(Vec<u8>),
     /// The keyword was applied all the same.
     Warning(Vec<u8>),
@@ -20,10 +21,10 @@ pub(super) enum Failure {
     Warned,
 }
 
-pub(super) type Outcome = Result<(), Failure>;
+pub(crate) type Outcome = Result<(), Failure>;
 
 /// What a keyword works on.
-pub(super) struct Line<'a, 'c> {
+pub(crate) struct Line<'a, 'c> {
     pub context: &'a mut Context<'c>,
     pub proxy: &'a mut Proxy,
     pub statement: &'a Statement,
@@ -84,7 +85,7 @@ impl Line<'_, '_> {
     }
 }
 
-pub(super) fn alert(parts: &[&[u8]]) -> Failure {
+pub(crate) fn alert(parts: &[&[u8]]) -> Failure {
     Failure::Alert(parts.concat())
 }
 
@@ -92,10 +93,10 @@ pub(super) fn warning(parts: &[&[u8]]) -> Failure {
     Failure::Warning(parts.concat())
 }
 
-pub(super) type Handler = fn(&mut Line) -> Outcome;
+pub(crate) type Handler = fn(&mut Line) -> Outcome;
 
 /// The keywords one module implements.
-pub(super) type Table = &'static [(&'static str, Handler)];
+pub(crate) type Table = &'static [(&'static str, Handler)];
 
 /// The tables of the keyword families: a new family adds its own.
 const FAMILIES: &[Table] = &[
@@ -103,6 +104,7 @@ const FAMILIES: &[Table] = &[
     bind::KEYWORDS,
     connections::KEYWORDS,
     errors::KEYWORDS,
+    filters::KEYWORDS,
     http_rules::KEYWORDS,
     logging::KEYWORDS,
     misc::KEYWORDS,

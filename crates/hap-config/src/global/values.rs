@@ -399,6 +399,32 @@ pub(super) fn unresolvable_fqdn(context: &mut Context, statement: &Statement) ->
     Ok(())
 }
 
+/// `filter-api default|downgrade-to-legacy`
+pub(super) fn filter_api(context: &mut Context, statement: &Statement) -> KeywordResult {
+    too_many(statement, 1)?;
+    context.global.filter_api_downgraded = match statement.arg(1) {
+        b"" => {
+            return Err(alert(&[
+                b"'",
+                statement.arg(0),
+                b"' : expects 'default' or 'downgrade-to-legacy' as argument.\n",
+            ]));
+        }
+        b"default" => false,
+        b"downgrade-to-legacy" => true,
+        other => {
+            return Err(alert(&[
+                b"'",
+                statement.arg(0),
+                b"' : unknown argument '",
+                other,
+                b"' (expects 'default' or 'downgrade-to-legacy')",
+            ]));
+        }
+    };
+    Ok(())
+}
+
 pub(super) fn unreliable_rules(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
     context.global.on_unreliable_rules = match statement.arg(1) {

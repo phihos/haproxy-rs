@@ -87,6 +87,12 @@ python3 -B .claude/skills/compare-with-reference/scripts/fuzz_generated.py /tmp/
 
 It ends with the messages the reference gave and how often: a check that is missing there was not reached.
 
+- Write two generators: one that also makes broken lines, for the parse messages, and one whose lines all parse, for
+  the checks after reading. In the first most cases stop at the first bad line.
+- `/tmp` is shared by all worktrees: keep generators and scripts in a directory of your own (`mktemp -d`), or another
+  agent's file of the same name runs instead of yours.
+- Do not rebuild while a comparison runs: the binary is gone for a moment and the run ends with `FileNotFoundError`.
+
 With `lines`, a fetch or converter we lack makes a case differ and, through inheritance, several more. Take such
 names out of the generator instead of reading those cases.
 

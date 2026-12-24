@@ -7,6 +7,7 @@ mod certificates;
 pub mod cond;
 pub mod diag;
 pub mod env;
+pub mod filters;
 pub mod global;
 pub mod lexer;
 pub mod load;

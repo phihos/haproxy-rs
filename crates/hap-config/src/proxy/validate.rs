@@ -23,6 +23,7 @@ use crate::bind;
 use crate::certificates::{self, Certificates, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
+use crate::filters::{self, FilterConfig, bwlim};
 use crate::global::{Global, System};
 use crate::sections::Sections;
 use crate::sections::userlist::Userlists;
@@ -110,6 +111,16 @@ pub(crate) fn check(
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
+    let surroundings = Surroundings {
+        system,
+        gai: global.getaddrinfo,
+        bufsize: global.tune.bufsize as usize,
+        file: b"",
+        line: 0,
+    };
+    if !filters::finalize(&mut proxies.list, &surroundings, &mut proxies.sample, diag) {
+        return ErrorCode::ALERT_FATAL;
+    }
     let declared = Declared::new(&proxies.list, &sections.userlists);
     // C has freed a defaults section nothing refers to if it has no name, or
     // none that still leads to it.
@@ -597,7 +608,10 @@ impl Checks<'_> {
             options::ignored_without_http(self.diag, &mut list[at]);
             connections::ignored_without_http(self.diag, &mut list[at]);
         }
-        errors + server::check_modes(&mut list[at], self.diag)
+        match server::check_modes(&mut list[at], self.diag) {
+            0 if list[at].filters.legacy => errors + check_filters(list, &list[at], self.diag),
+            modes => errors + modes,
+        }
     }
 
     /// `option external-check` needs the global keyword and a command.
@@ -859,6 +873,21 @@ impl Checks<'_> {
     }
 }
 
+/// `flt_check()` and `flt_check_instances()`: alerts about every filter that
+/// cannot work and returns how many.
+fn check_filters(list: &[Proxy], proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+    let mut errors = 0;
+    for filter in &proxy.filters.all {
+        if let FilterConfig::Bwlim(bwlim) = &filter.config
+            && let Err(message) = bwlim::check_filter(list, proxy, bwlim)
+        {
+            diag.alert(message);
+            errors += 1;
+        }
+    }
+    errors
+}
+
 /// `proxy_be_by_name()`
 fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
     if let Some(number) = name.strip_prefix(b"#") {
@@ -1028,13 +1057,23 @@ fn check_each(
     // rules all backends share.
     let mut default_rules = false;
     let mut status = ErrorCode::empty();
-    for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
+    for at in 0..proxies.list.len() {
+        if proxies.list[at].disabled {
+            continue;
+        }
+        let proxy = &mut proxies.list[at];
         let Some(sockets) = server::post_check(proxy, default_rules, diag) else {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
         default_rules |= proxy.caps.contains(Caps::BE) && proxy.options.check.is_none();
+        let proxy = &proxies.list[at];
+        if !proxy.filters.legacy && check_filters(&proxies.list, proxy, diag) > 0 {
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
+        }
+        let proxy = &mut proxies.list[at];
         let gai = global.getaddrinfo;
         let bufsize = global.tune.bufsize as usize;
         status |= options::check_headers(system, gai, bufsize, state, diag, proxy);

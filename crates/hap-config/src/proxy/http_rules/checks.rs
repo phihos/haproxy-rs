@@ -9,6 +9,7 @@ use hap_sample::Expr;
 
 use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use crate::diag::Diagnostics;
+use crate::filters::bwlim;
 use crate::global::Global;
 use crate::proxy::stick::find_table;
 use crate::proxy::{Caps, Mode, Proxy};
@@ -26,6 +27,7 @@ pub(crate) fn check(
     rule: &HttpRule,
 ) -> Result<(), Vec<u8>> {
     match &rule.action {
+        Action::SetBandwidthLimit(rule) => bwlim::check_rule(diag, proxy, caps, rule)?,
         Action::AttachSrv { server, name } => attach_server(list, proxy, server, name.is_some())?,
         Action::TrackSc {
             counter,

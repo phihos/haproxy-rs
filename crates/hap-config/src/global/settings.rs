@@ -371,6 +371,9 @@ pub struct Global {
     /// `unresolvable-server-fqdn warn`
     pub unresolvable_server_warns: bool,
     pub on_unreliable_rules: UnreliableRules,
+    /// `filter-api downgrade-to-legacy`: proxies without `filter` lines of
+    /// either kind run the filters that others imply as `filter` lines would.
+    pub filter_api_downgraded: bool,
     pub pp2_never_send_local: bool,
     pub http_err_codes: StatusCodes,
     pub http_fail_codes: StatusCodes,
@@ -466,6 +469,7 @@ impl Default for Global {
             max_reloads: 50,
             unresolvable_server_warns: false,
             on_unreliable_rules: UnreliableRules::default(),
+            filter_api_downgraded: false,
             pp2_never_send_local: false,
             http_err_codes: StatusCodes::client_errors(),
             http_fail_codes: StatusCodes::server_errors(),

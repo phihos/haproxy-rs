@@ -369,6 +369,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("worker-id", process::worker_id),
     keyword("user", process::uid_gid),
     discovery("zero-warning", process::mode),
+    keyword("filter-api", values::filter_api),
     keyword("tune.pt.zero-copy-forwarding", internals::zero_copy),
     keyword(
         "h1-do-not-close-on-insecure-transfer-encoding",

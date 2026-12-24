@@ -25,7 +25,7 @@ pub struct SampleState {
 }
 
 /// Runs `parse` with the ACLs of `proxy` and prints what it warned about.
-pub(super) fn with_env<T>(
+pub(crate) fn with_env<T>(
     context: &mut Context,
     proxy: &mut Proxy,
     arguments: ArgContext,
@@ -43,7 +43,7 @@ pub(super) fn with_env<T>(
 }
 
 /// What a [`ParseEnv`] is made from.
-pub(super) struct Surroundings<'a> {
+pub(crate) struct Surroundings<'a> {
     pub system: &'a dyn System,
     pub gai: bool,
     pub bufsize: usize,
@@ -52,7 +52,7 @@ pub(super) struct Surroundings<'a> {
 }
 
 impl Surroundings<'_> {
-    pub(super) fn run<T>(
+    pub(crate) fn run<T>(
         &self,
         state: &mut SampleState,
         diag: &mut Diagnostics,

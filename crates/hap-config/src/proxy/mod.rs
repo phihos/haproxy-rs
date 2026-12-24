@@ -6,12 +6,12 @@ mod bind;
 pub mod connections;
 pub mod errors;
 pub mod http_rules;
-mod keywords;
+pub(crate) mod keywords;
 pub mod logging;
 pub mod misc;
 pub mod options;
 pub mod persistence;
-mod sample;
+pub(crate) mod sample;
 mod section;
 pub mod server;
 mod settings;
@@ -43,6 +43,7 @@ pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
 
+use crate::filters;
 use crate::parse::{Context, Section};
 
 pub const LISTEN: Section = section("listen");
@@ -234,6 +235,7 @@ pub struct Proxy {
     pub connections: connections::Connections,
     pub monitor: misc::Monitor,
     pub server_state: misc::ServerState,
+    pub filters: filters::Filters,
     /// `be-unpublished`
     pub unpublished: bool,
     /// The last line of the section that was read, where C places arguments
@@ -293,6 +295,7 @@ impl Proxy {
             connections: connections::Connections::default(),
             monitor: misc::Monitor::default(),
             server_state: misc::ServerState::default(),
+            filters: filters::Filters::default(),
             unpublished: false,
             last_line: 0,
             rules_from: None,

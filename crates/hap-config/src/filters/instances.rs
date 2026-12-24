@@ -1,0 +1,473 @@
+//! What happens to filter instances once everything has been read: they are
+//! configured, switched on and off, and ordered.
+//! C: filters.c: flt_preinit_instances_all()
+
+use std::collections::HashMap;
+
+use hap_sample::expr::{ArgContext, Expr};
+
+use super::bwlim::{self, Direction};
+use super::{Filter, FilterClass, FilterConfig, Side, trace};
+use crate::diag::Diagnostics;
+use crate::proxy::Proxy;
+use crate::proxy::sample::{SampleState, Surroundings};
+
+/// A `filter-config` line.
+#[derive(Debug, Clone)]
+pub(crate) struct Instance {
+    pub class: FilterClass,
+    pub id: Vec<u8>,
+    pub enabled: bool,
+    /// From the `defaults` section, so that a later line may replace it.
+    pub inherited: bool,
+    pub args: Vec<Vec<u8>>,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
+
+impl Instance {
+    pub fn inherited(self) -> Instance {
+        Instance {
+            inherited: true,
+            ..self
+        }
+    }
+}
+
+/// An entry of `filter-enable` or `filter-disable`.
+#[derive(Debug, Clone)]
+pub(crate) struct Toggle {
+    pub class: FilterClass,
+    pub id: Option<Vec<u8>>,
+    pub enable: bool,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
+
+/// An entry of `filter-sequence`: the instance `class/id` moves before or after
+/// `anchor/anchor_id` in the order of `side`.
+#[derive(Debug, Clone)]
+pub(crate) struct Sequence {
+    pub side: Side,
+    pub before: bool,
+    pub class: Vec<u8>,
+    pub id: Option<Vec<u8>>,
+    pub anchor: Vec<u8>,
+    pub anchor_id: Option<Vec<u8>>,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
+
+/// `"config: <type> '<name>' : <rest> (from <file>:<line>).\n"`
+fn alert_from(diag: &mut Diagnostics, proxy: &Proxy, parts: &[&[u8]], file: &[u8], line: u32) {
+    let place = format!(":{line}).");
+    let mut message = head(proxy);
+    message.extend(parts.concat());
+    message.extend([b" (from ", file, place.as_bytes()].concat());
+    diag.alert(message);
+}
+
+fn head(proxy: &Proxy) -> Vec<u8> {
+    let kind = proxy.type_name().as_bytes();
+    [b"config: ", kind, b" '", &proxy.name, b"' : "].concat()
+}
+
+/// Turns the instances of all frontends and backends into filters. False ends
+/// the checks: the messages are out.
+pub(crate) fn finalize(
+    proxies: &mut [Proxy],
+    surroundings: &Surroundings,
+    state: &mut SampleState,
+    diag: &mut Diagnostics,
+) -> bool {
+    for proxy in proxies {
+        if proxy.disabled || !proxy.filters.has_directives() {
+            continue;
+        }
+        let Some(configs) = configure(proxy, surroundings, state, diag) else {
+            failed(diag, proxy, "parse the filter instances");
+            return false;
+        };
+        if !switch(proxy, diag) {
+            failed(
+                diag,
+                proxy,
+                "apply the filter-enable/filter-disable directives",
+            );
+            return false;
+        }
+        let Some(orders) = order(proxy, diag) else {
+            failed(diag, proxy, "apply the filter sequences");
+            return false;
+        };
+        flatten(proxy, configs, orders);
+    }
+    true
+}
+
+fn failed(diag: &mut Diagnostics, proxy: &Proxy, what: &str) {
+    let head = format!("Failed to {what} of proxy '");
+    diag.alert([head.as_bytes(), &proxy.name, b"'."].concat());
+}
+
+/// The configuration of every instance, or the messages about those in the
+/// global order of the classes.
+fn configure(
+    proxy: &mut Proxy,
+    surroundings: &Surroundings,
+    state: &mut SampleState,
+    diag: &mut Diagnostics,
+) -> Option<Vec<Option<FilterConfig>>> {
+    let instances = proxy.filters.instances.clone();
+    let mut configs: Vec<Option<FilterConfig>> = instances.iter().map(|_| None).collect();
+    let mut ok = true;
+    for &class in FilterClass::order(Side::Global) {
+        for (at, instance) in instances.iter().enumerate() {
+            if instance.class != class {
+                continue;
+            }
+            match configure_one(proxy, instance, &instances, surroundings, state, diag) {
+                Ok(config) => configs[at] = Some(config),
+                Err(error) => {
+                    ok = false;
+                    let from = format!(":{} : ", instance.line);
+                    let parts = [
+                        &head(proxy),
+                        &b"error in instance of filter class '"[..],
+                        class.name().as_bytes(),
+                        b"' from ",
+                        &instance.file,
+                        from.as_bytes(),
+                        &error,
+                        b".",
+                    ];
+                    diag.alert(parts.concat());
+                }
+            }
+        }
+    }
+    ok.then_some(configs)
+}
+
+fn configure_one(
+    proxy: &mut Proxy,
+    instance: &Instance,
+    instances: &[Instance],
+    surroundings: &Surroundings,
+    state: &mut SampleState,
+    diag: &mut Diagnostics,
+) -> Result<FilterConfig, Vec<u8>> {
+    let class = instance.class;
+    let args = instance.args.iter().map(Vec::as_slice);
+    let leftover = |word: &[u8]| {
+        let head = format!("'filter-config {}' : unknown keyword '", class.name());
+        [head.as_bytes(), word, b"'"].concat()
+    };
+    let (direction, other) = match class {
+        FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
+        FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
+        _ => {
+            // The id is the name of a `trace` filter.
+            let words: Vec<&[u8]> = [b"name", instance.id.as_slice()]
+                .into_iter()
+                .chain(args)
+                .collect();
+            let (filter, used) = trace::parse(&words)?;
+            return match words.get(used) {
+                Some(word) => Err(leftover(word)),
+                None => Ok(FilterConfig::Trace(filter)),
+            };
+        }
+    };
+    if instances
+        .iter()
+        .any(|i| i.class == other && i.id == instance.id)
+    {
+        let parts = [
+            b"bwlim filter '",
+            &instance.id[..],
+            b"' already declared for proxy '",
+            &proxy.name,
+            b"'\n",
+        ];
+        return Err(parts.concat());
+    }
+    let words: Vec<&[u8]> = [class.name().as_bytes(), instance.id.as_slice()]
+        .into_iter()
+        .chain(args)
+        .collect();
+    let proxy_name = proxy.name.clone();
+    let at = Surroundings {
+        file: &instance.file,
+        line: instance.line,
+        ..*surroundings
+    };
+    let mut expression = |words: &[&[u8]], index: &mut usize| {
+        at.run(state, diag, proxy, ArgContext::Acl, |env| {
+            Expr::parse(words, index, env)
+        })
+        .map(Box::new)
+        .map_err(String::into_bytes)
+    };
+    // Instances are told apart by their ids, so none is taken.
+    let mut warnings = Vec::new();
+    let parsed = bwlim::parse_filter(
+        direction,
+        &words,
+        &|_| false,
+        &proxy_name,
+        &mut expression,
+        &mut warnings,
+    );
+    for warning in warnings {
+        diag.warning(warning);
+    }
+    let (filter, used) = parsed?;
+    match words.get(used) {
+        Some(word) => Err(leftover(word)),
+        None => Ok(FilterConfig::Bwlim(Box::new(filter))),
+    }
+}
+
+/// `filter-enable` and `filter-disable`, in the order written.
+fn switch(proxy: &mut Proxy, diag: &mut Diagnostics) -> bool {
+    let toggles = std::mem::take(&mut proxy.filters.toggles);
+    let mut ok = true;
+    for toggle in &toggles {
+        let mut found = false;
+        let wanted = |i: &&mut Instance| {
+            i.class == toggle.class && toggle.id.as_ref().is_none_or(|id| *id == i.id)
+        };
+        for instance in proxy.filters.instances.iter_mut().filter(wanted) {
+            instance.enabled = toggle.enable;
+            found = true;
+        }
+        if !found {
+            ok = false;
+            let word = if toggle.enable { "enable" } else { "disable" };
+            let what = format!(
+                "'filter-{word}' : no instance of filter class '{}'",
+                toggle.class.name()
+            );
+            let id = toggle.id.as_ref();
+            let id = id.map_or_else(Vec::new, |id| [b" with id '", &id[..], b"'"].concat());
+            let parts = [what.as_bytes(), &id];
+            alert_from(diag, proxy, &parts, &toggle.file, toggle.line);
+        }
+    }
+    ok
+}
+
+/// Where instances stand in one order: a list of each class and lists of those
+/// moved before or after a class or an instance.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Place {
+    Before(Anchor),
+    Class(FilterClass),
+    After(Anchor),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Anchor {
+    Class(FilterClass),
+    Instance(usize),
+}
+
+struct Order {
+    lists: HashMap<Place, Vec<usize>>,
+    /// The list each instance of a class on this side is in.
+    place: Vec<Option<Place>>,
+}
+
+impl Order {
+    fn new(side: Side, instances: &[Instance]) -> Order {
+        let mut order = Order {
+            lists: HashMap::new(),
+            place: vec![None; instances.len()],
+        };
+        for (at, instance) in instances.iter().enumerate() {
+            if FilterClass::order(side).contains(&instance.class) {
+                let place = Place::Class(instance.class);
+                order.lists.entry(place).or_default().push(at);
+                order.place[at] = Some(place);
+            }
+        }
+        order
+    }
+
+    /// Moves `instance` to the end of `to`, unless that would cut it loose from
+    /// the classes in a loop.
+    fn shift(&mut self, instance: usize, to: Place) -> bool {
+        let mut next = to;
+        while let Place::Before(Anchor::Instance(up)) | Place::After(Anchor::Instance(up)) = next {
+            if up == instance {
+                return false;
+            }
+            match self.place[up] {
+                Some(place) => next = place,
+                None => break,
+            }
+        }
+        if let Some(from) = self.place[instance].replace(to)
+            && let Some(list) = self.lists.get_mut(&from)
+        {
+            list.retain(|&i| i != instance);
+        }
+        self.lists.entry(to).or_default().push(instance);
+        true
+    }
+
+    /// The instances in the order of `side`.
+    fn flat(&self, side: Side) -> Vec<usize> {
+        enum Step {
+            Take(Place),
+            Emit(usize),
+        }
+        let mut found = Vec::new();
+        let list = |place| self.lists.get(&place).map_or(&[][..], Vec::as_slice);
+        for &class in FilterClass::order(side) {
+            let anchor = Anchor::Class(class);
+            // A stack, last step first, however deep the sequences nest.
+            let mut steps = vec![
+                Step::Take(Place::After(anchor)),
+                Step::Take(Place::Class(class)),
+                Step::Take(Place::Before(anchor)),
+            ];
+            while let Some(step) = steps.pop() {
+                match step {
+                    Step::Emit(at) => found.push(at),
+                    Step::Take(place) => {
+                        for &at in list(place).iter().rev() {
+                            let anchor = Anchor::Instance(at);
+                            steps.push(Step::Take(Place::After(anchor)));
+                            steps.push(Step::Emit(at));
+                            steps.push(Step::Take(Place::Before(anchor)));
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
+/// `filter-sequence`, in the order written.
+fn order(proxy: &mut Proxy, diag: &mut Diagnostics) -> Option<[Vec<usize>; 3]> {
+    let sides = [Side::Global, Side::Request, Side::Response];
+    let sequences = std::mem::take(&mut proxy.filters.sequences);
+    let instances = &proxy.filters.instances;
+    let mut orders = sides.map(|side| Order::new(side, instances));
+    let mut ok = true;
+    for sequence in &sequences {
+        let matches = |class: FilterClass, id: &Option<Vec<u8>>| {
+            let mut found = instances.iter().enumerate();
+            let first =
+                found.find(|(_, i)| i.class == class && id.as_ref().is_none_or(|id| *id == i.id));
+            first.map(|(at, _)| at)
+        };
+        // An instance to move which does not exist is no error.
+        let Some(class) = FilterClass::find(&sequence.class) else {
+            continue;
+        };
+        let Some(moved) = matches(class, &sequence.id) else {
+            continue;
+        };
+        let mut say = |parts: &[&[u8]], diag: &mut Diagnostics| {
+            ok = false;
+            let mut all = vec![&b"'filter-sequence' : "[..]];
+            all.extend_from_slice(parts);
+            alert_from(diag, proxy, &all, &sequence.file, sequence.line);
+        };
+        let several = instances.iter().filter(|i| i.class == class).count() > 1;
+        if sequence.id.is_none() && several {
+            let what = [
+                b"several instances of filter class '",
+                &sequence.class[..],
+                b"', an id is required",
+            ];
+            say(&what, diag);
+            continue;
+        }
+        let side = sequence.side;
+        if !FilterClass::order(side).contains(&class) {
+            continue;
+        }
+        let Some(anchor) = FilterClass::find(&sequence.anchor) else {
+            let what = [b"unknown filter class '", &sequence.anchor[..], b"'"];
+            say(&what, diag);
+            continue;
+        };
+        if !FilterClass::order(side).contains(&anchor) {
+            let tail = format!("' has no {} side", side.name());
+            let what = [b"filter class '", &sequence.anchor[..], tail.as_bytes()];
+            say(&what, diag);
+            continue;
+        }
+        let anchor = match &sequence.anchor_id {
+            None => Anchor::Class(anchor),
+            Some(id) => match matches(anchor, &sequence.anchor_id) {
+                Some(at) => Anchor::Instance(at),
+                None => {
+                    let what = [
+                        b"no instance of filter class '",
+                        &sequence.anchor[..],
+                        b"' with id '",
+                        id,
+                        b"'",
+                    ];
+                    say(&what, diag);
+                    continue;
+                }
+            },
+        };
+        let to = if sequence.before {
+            Place::Before(anchor)
+        } else {
+            Place::After(anchor)
+        };
+        let at = sides.iter().position(|&s| s == side).unwrap_or_default();
+        if !orders[at].shift(moved, to) {
+            let instance = &instances[moved];
+            let what = [
+                b"a loop is detected around instance '",
+                class.name().as_bytes(),
+                b"/",
+                &instance.id,
+                b"'",
+            ];
+            say(&what, diag);
+        }
+    }
+    ok.then(|| {
+        let [global, request, response] = orders;
+        [
+            global.flat(Side::Global),
+            request.flat(Side::Request),
+            response.flat(Side::Response),
+        ]
+    })
+}
+
+fn flatten(proxy: &mut Proxy, mut configs: Vec<Option<FilterConfig>>, orders: [Vec<usize>; 3]) {
+    let [global, request, response] = orders;
+    let instances = std::mem::take(&mut proxy.filters.instances);
+    let mut position = vec![0; instances.len()];
+    for (at, &instance) in global.iter().enumerate() {
+        position[instance] = at;
+    }
+    let filters = &mut proxy.filters;
+    filters.all = global
+        .iter()
+        .filter_map(|&i| {
+            let instance = &instances[i];
+            Some(Filter {
+                config: configs[i].take()?,
+                enabled: instance.enabled,
+                file: instance.file.clone(),
+                line: instance.line,
+            })
+        })
+        .collect();
+    filters.request = request.iter().map(|&i| position[i]).collect();
+    filters.response = response.iter().map(|&i| position[i]).collect();
+}
