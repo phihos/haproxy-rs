@@ -1,0 +1,35 @@
+# bind and server lines with lists, versions, defaults and base directories.
+# Make the files first (SKILL.md).
+{"head": "global\n  crt-base /tmp/tls-spec\n  ca-base /tmp/tls-spec\n",
+ "sections": ["frontend <n>\n  bind :<port> <ssl> <bopt*4>", "backend <n>\n  server s 127.0.0.1:80 <sopt*5>",
+              "backend <n>\n  default-server <sopt*3>\n  server s 127.0.0.1:80 <sopt*3>", "global\n  <glob>",
+              "defaults\n  mode http", "listen <n>\n  bind :<port> <ssl> <bopt*3>\n  server s 127.0.0.1:80 <sopt*3>"],
+ "lines": ["mode http", "mode tcp"],
+ "pools": {
+  "n": ["a", "b", "c", "d"],
+  "port": ["8001", "8002", "8003"],
+  "ssl": ["ssl crt leaf.pem", "crt leaf.pem ssl", "ssl crt-list /tmp/tls-spec/l1", "ssl crt nope.pem", "ssl"],
+  "bopt": ["ciphers <list>", "ciphersuites <suites>", "curves <curves>", "ecdhe <curves>", "sigalgs <sigs>",
+           "client-sigalgs <sigs>", "ssl-min-ver <ver>", "ssl-max-ver <ver>", "no-tlsv12", "no-tlsv13", "force-tlsv13",
+           "verify required", "verify none", "ca-file ca.crt", "ca-file nope", "crl-file nope", "ca-sign-file ca.crt",
+           "generate-certificates", "prefer-client-ciphers", "strict-sni", "no-tls-tickets", "alpn h2", "ssl"],
+  "sopt": ["ssl", "check-ssl", "no-ssl", "no-check-ssl", "check", "verify none", "verify required", "ca-file ca.crt",
+           "ca-file nope", "crt leaf.pem", "crt nope", "ciphers <list>", "ciphersuites <suites>", "curves <curves>",
+           "sigalgs <sigs>", "client-sigalgs <sigs>", "ssl-min-ver <ver>", "ssl-max-ver <ver>", "no-tlsv12",
+           "force-tlsv12", "no-tls-tickets", "pha", "renegotiate", "sni str(a)"],
+  "glob": ["ssl-default-bind-ciphers <list>", "ssl-default-server-ciphers <list>", "ssl-default-bind-curves <curves>",
+           "ssl-default-server-curves <curves>", "ssl-default-bind-sigalgs <sigs>", "ssl-default-server-sigalgs <sigs>",
+           "ssl-default-bind-client-sigalgs <sigs>", "ssl-default-server-client-sigalgs <sigs>",
+           "ssl-default-bind-ciphersuites <suites>", "ssl-default-server-ciphersuites <suites>",
+           "ssl-default-bind-options <opt*3>", "ssl-default-server-options <opt*3>", "ssl-security-level <level>",
+           "ssl-server-verify none", "tune.ssl.default-dh-param 2048", "ssl-load-extra-files none", "tune.h2.fe.enabled off"],
+  "list": ["HIGH", "ALL:!aNULL", "ECDHE+AESGCM", "AES128-SHA", "@SECLEVEL=0:DEFAULT", "x", "SSLv3", "!ALL", "HIGH:@bad"],
+  "suites": ["TLS_AES_128_GCM_SHA256", "TLS_AES_128_CCM_SHA256", "x", "x:TLS_AES_256_GCM_SHA384"],
+  "curves": ["P-256", "X25519:P-384", "secp521r1", "?x", "x", "*DEFAULT", "a//b"],
+  "sigs": ["RSA+SHA256", "ECDSA+SHA256:ed25519", "x", "?x", "RSA+MD5"],
+  "ver": ["TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3", "SSLv3", "x"],
+  "level": ["0", "1", "2", "3", "4", "5"],
+  "opt": ["no-tls-tickets", "strict-sni", "ssl-min-ver TLSv1.3", "ssl-max-ver TLSv1.2", "ssl-max-ver TLSv1.0",
+          "no-tlsv12", "force-tlsv11", "prefer-client-ciphers", "no-renegotiate"]
+ }
+}

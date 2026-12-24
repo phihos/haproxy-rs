@@ -25,7 +25,7 @@ use crate::proxy::server::Mux;
 use crate::sections::hardening::Profiles;
 
 pub use certificates::Instance;
-pub(crate) use checks::{Frontend, finalize, finish_line, prepare};
+pub(crate) use checks::{EntryVersions, Frontend, finalize, finish_line, prepare};
 pub use ssl::{BindQuic, BindTls, ClientVerify, QuicSocket};
 pub use threads::{ThreadGroup, ThreadSet};
 

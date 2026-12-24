@@ -155,6 +155,8 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
     let mut named = None;
     let mut next = 1;
     if kind != Kind::Default {
+        // The settings are the proxy's `default-server`'s.
+        parsed.settings.ssl.inherited |= parsed.settings.ssl.enabled == 1;
         next = address_part(line, kind, &mut prefix, &at, &mut parsed)?;
     } else if statement.arg(1) == b"name" {
         let name = statement.arg(2);

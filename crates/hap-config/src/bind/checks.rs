@@ -3,6 +3,8 @@
 //! C: listener.c: bind_parse_args_list(), proxy.c: proxy_finalize(),
 //! ssl_sock.c: ssl_sock_prepare_bind_conf()
 
+use std::collections::HashMap;
+
 use hap_core::addr::{Address, Protocol, SockType};
 use hap_core::text::invalid_name_char;
 use hap_tls::algorithms;
@@ -13,7 +15,7 @@ use crate::diag::Diagnostics;
 use crate::global::{Global, System};
 use crate::parse::Context;
 use crate::proxy::Mode;
-use crate::proxy::server::{MUXES, Mux, MuxMode, TLS_VERSIONS, TlsVersions};
+use crate::proxy::server::{MUXES, Mux, MuxMode, TLS_VERSIONS};
 use crate::text::cat;
 use crate::tls;
 
@@ -383,6 +385,7 @@ pub(crate) fn prepare(
     front: Frontend,
     bind: &BindLine,
     system: &dyn System,
+    saved: &mut EntryVersions,
     diag: &mut Diagnostics,
 ) -> bool {
     let line = Line { front, bind };
@@ -422,13 +425,14 @@ pub(crate) fn prepare(
         ]));
         return true;
     }
-    let mut failed = check_versions(&line, diag);
+    let range = check_versions(&line, diag);
+    let mut failed = range == (0, 0);
 
     // One message for all that the contexts lack, the one the line starts
     // with and then each certificate's.
     let mut lacking = Vec::new();
     for entry in tls.contexts() {
-        if entry.is_some_and(|e| no_version_left(&tls.versions, &e.versions)) {
+        if entry.is_some_and(|e| no_version_left(range, e, saved)) {
             lacking.extend(line.message("all SSL/TLS versions are disabled for bind", ".\n"));
         }
         if tls.verification_lacks_ca(entry) {
@@ -522,17 +526,29 @@ fn refused_lists(line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
     .collect()
 }
 
-/// Whether the limits of a `crt-list` line and of its `bind` line leave no
-/// version, in `ssl_sock_prepare_ctx()`, which does not look at `no-tlsv1x`.
-fn no_version_left(bind: &TlsVersions, entry: &TlsVersions) -> bool {
-    let min = if entry.min > 0 { entry.min } else { bind.min };
-    let max = if entry.max > 0 { entry.max } else { bind.max };
+/// The limits each set of `crt-list` options was last left with. C writes
+/// them into the options, which all lines that use the list share.
+pub(crate) type EntryVersions = HashMap<*const BindTls, (u8, u8)>;
+
+/// Whether the limits of a `crt-list` line and those its `bind` line came to
+/// leave no version, in `ssl_sock_prepare_ctx()`, which does not look at
+/// `no-tlsv1x`.
+fn no_version_left(line: (u8, u8), entry: &BindTls, saved: &mut EntryVersions) -> bool {
+    let own = (entry.versions.min, entry.versions.max);
+    let limits = saved.entry(std::ptr::from_ref(entry)).or_insert(own);
+    let min = if limits.0 > 0 { limits.0 } else { line.0 };
+    let max = if limits.1 > 0 { limits.1 } else { line.1 };
     // TLSv1.0 is the second; SSLv3 is not there.
-    !(2..=TLS_VERSIONS.len() as u8).any(|v| (min == 0 || v >= min) && (max == 0 || v <= max))
+    let mut left = (2..=TLS_VERSIONS.len() as u8)
+        .filter(|&v| (min == 0 || v >= min) && (max == 0 || v <= max));
+    let lowest = left.next();
+    *limits = lowest.map_or((0, 0), |low| (low, left.next_back().unwrap_or(low)));
+    lowest.is_none()
 }
 
-/// The versions part of `ssl_initial_ctx()`. True if none is left.
-fn check_versions(line: &Line, diag: &mut Diagnostics) -> bool {
+/// The versions part of `ssl_initial_ctx()`: the lowest and highest version
+/// it leaves the line, both 0 for none.
+fn check_versions(line: &Line, diag: &mut Diagnostics) -> (u8, u8) {
     const TLS12: u8 = 4;
     const TLS13: u8 = 5;
     let versions = line.bind.tls.versions;
@@ -582,8 +598,11 @@ fn check_versions(line: &Line, diag: &mut Diagnostics) -> bool {
     }
     if !range.any {
         diag.alert(line.message("all SSL/TLS versions are disabled for bind", "."));
+        return (0, 0);
     }
-    !range.any
+    let mut left = (2..=TLS_VERSIONS.len() as u8).filter(|v| disabled & (1 << (v - 1)) == 0);
+    let low = left.next().unwrap_or(0);
+    (low, left.next_back().unwrap_or(low))
 }
 
 impl BindLine {

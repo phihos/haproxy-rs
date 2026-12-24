@@ -276,6 +276,7 @@ fn check_cli_binds(
 /// checked, the disabled ones included.
 fn prepare_binds(proxies: &[Proxy], system: &dyn System, diag: &mut Diagnostics) -> ErrorCode {
     let mut status = ErrorCode::empty();
+    let mut versions = bind::EntryVersions::default();
     for proxy in proxies {
         let front = bind::Frontend {
             kind: proxy.type_name(),
@@ -284,7 +285,7 @@ fn prepare_binds(proxies: &[Proxy], system: &dyn System, diag: &mut Diagnostics)
             cli: false,
         };
         for line in &proxy.binds {
-            if bind::prepare(front, line, system, diag) {
+            if bind::prepare(front, line, system, &mut versions, diag) {
                 status |= ErrorCode::ALERT_FATAL;
             }
         }
