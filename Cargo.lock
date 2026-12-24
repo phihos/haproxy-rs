@@ -327,6 +327,7 @@ version = "0.1.0"
 dependencies = [
  "hap-core",
  "hap-http",
+ "hap-sample",
 ]
 
 [[package]]

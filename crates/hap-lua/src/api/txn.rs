@@ -1,7 +1,9 @@
 //! The TXN class and the reply object of `txn:done` (`hlua_txn_*`).
 
+use hap_sample::Keywords;
+
 use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
-use super::{Reply, Scalar, Shared, c_bytes, lock, run::act};
+use super::{Reply, Scalar, Shared, c_bytes, http, lock, run::act, samples};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua, Ref};
@@ -10,6 +12,9 @@ use crate::vm::{Action, Lua, Ref};
 pub(crate) struct Classes {
     txn: Ref,
     reply: Ref,
+    pub(super) http: Ref,
+    fetches: Ref,
+    converters: Ref,
     /// The members which are not there yet, by name.
     missing: Vec<(&'static str, Ref)>,
 }
@@ -17,6 +22,9 @@ pub(crate) struct Classes {
 /// The tables of [`Classes`], while a txn is built.
 pub(crate) struct Values {
     txn: TableRef,
+    http: TableRef,
+    fetches: TableRef,
+    converters: TableRef,
     missing: Vec<(&'static str, TableRef)>,
 }
 
@@ -28,39 +36,79 @@ impl Classes {
         };
         Values {
             txn: table(&self.txn),
+            http: table(&self.http),
+            fetches: table(&self.fetches),
+            converters: table(&self.converters),
             missing: self.missing.iter().map(|(n, r)| (*n, table(r))).collect(),
         }
     }
 }
 
 /// Members of TXN which are other items' work; using one says so.
-const MISSING: [&str; 7] = ["f", "sf", "c", "sc", "req", "res", "http"];
+const MISSING: [&str; 2] = ["req", "res"];
+
+/// What a txn object, and `txn.http`, say of their stream.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stream {
+    pub http: bool,
+    /// The function runs for the rules of the response.
+    pub response: bool,
+    /// The function cannot end the stream (`HLUA_TXN_NOTERM`): a fetch.
+    pub noterm: bool,
+}
+
+/// A table of the class `class` which holds `stream`.
+fn holder(lua: &mut Lua, class: TableRef, stream: Stream) -> Result<TableRef, LuaError> {
+    let object = lua.create_table(1, 8)?;
+    let data = lua.create_userdata(stream, 0)?;
+    lua.raw_set(object, Value::Int(0), data)?;
+    lua.set_metatable(Value::Table(object), Some(class));
+    Ok(object)
+}
 
 /// A txn object for a stream.
-pub(crate) fn new(lua: &mut Lua, classes: &Values, http: bool) -> Result<Value, LuaError> {
-    let object = lua.create_table(1, 8)?;
-    let data = lua.create_userdata((), 0)?;
-    lua.raw_set(object, Value::Int(0), data)?;
-    for &(name, table) in &classes.missing {
-        if name != "http" || http {
-            lua.set_field(object, name, Value::Table(table))?;
-        }
+pub(crate) fn new(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
+    let object = holder(lua, classes.txn, stream)?;
+    for (name, as_string) in [("f", false), ("sf", true)] {
+        let value = samples::object(lua, classes.fetches, as_string, stream.response)?;
+        lua.set_field(object, name, value)?;
     }
-    lua.set_metatable(Value::Table(object), Some(classes.txn));
+    for (name, as_string) in [("c", false), ("sc", true)] {
+        let value = samples::object(lua, classes.converters, as_string, stream.response)?;
+        lua.set_field(object, name, value)?;
+    }
+    for &(name, table) in &classes.missing {
+        lua.set_field(object, name, Value::Table(table))?;
+    }
+    if stream.http {
+        let http = holder(lua, classes.http, stream)?;
+        lua.set_field(object, "http", Value::Table(http))?;
+    }
     Ok(Value::Table(object))
 }
 
-/// `hlua_checktxn`: argument 1 is a txn object.
-fn check_txn(lua: &mut Lua, data: &Shared) -> Result<(), LuaError> {
-    let class = lock(data).classes.as_ref().map(|c| lua.deref_ref(&c.txn));
+/// Argument 1 is an object of the class `class` picks.
+pub(super) fn check_stream(
+    lua: &mut Lua,
+    data: &Shared,
+    class: fn(&Classes) -> &Ref,
+) -> Result<Stream, LuaError> {
+    let class = lock(data).classes.as_ref().map(|c| lua.deref_ref(class(c)));
     let object = lua.arg(1);
     if let (Value::Table(table), Some(Value::Table(class))) = (object, class)
         && lua.metatable(object) == Some(class)
-        && matches!(lua.raw_get(table, Value::Int(0)), Value::UserData(_))
     {
-        return Ok(());
+        let data = lua.raw_get(table, Value::Int(0));
+        if let Some(stream) = lua.userdata::<Stream>(data) {
+            return Ok(*stream);
+        }
     }
     Err(lua.arg_error(1, "(null)"))
+}
+
+/// `hlua_checktxn`: argument 1 is a txn object.
+fn check_txn(lua: &mut Lua, data: &Shared) -> Result<Stream, LuaError> {
+    check_stream(lua, data, |classes| &classes.txn)
 }
 
 /// Why a method cannot reach its stream: the txn outlived it.
@@ -85,7 +133,9 @@ fn boolean(value: bool) -> Outcome {
 }
 
 /// Runs `f` on the stream of the call.
-fn on_txn(f: impl FnOnce(&mut Lua, &mut dyn super::Txn) -> Outcome + Send + 'static) -> Outcome {
+pub(super) fn on_txn(
+    f: impl FnOnce(&mut Lua, &mut dyn super::Txn) -> Outcome + Send + 'static,
+) -> Outcome {
     Ok(Action::Host(Box::new(move |lua, host| match host.txn() {
         Some(txn) => f(lua, txn),
         None => Err(lua.error_from_host(NO_STREAM)),
@@ -225,8 +275,11 @@ fn read_reply(lua: &mut Lua, table: TableRef) -> Result<Reply, LuaError> {
 }
 
 fn done(lua: &mut Lua, data: &Shared) -> Outcome {
-    check_txn(lua, data)?;
+    let stream = check_txn(lua, data)?;
     let data = data.clone();
+    if stream.noterm {
+        return Err(exit(lua, &data, act::CONTINUE));
+    }
     let reply = match lua.arg(2) {
         Value::Table(table) if lua.top() >= 2 => Some(read_reply(lua, table)?),
         _ => None,
@@ -513,7 +566,7 @@ fn missing(lua: &mut Lua, name: &'static str) -> Result<TableRef, LuaError> {
     Ok(table)
 }
 
-pub(crate) fn open(lua: &mut Lua, data: &Shared) -> Result<Classes, LuaError> {
+pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<Classes, LuaError> {
     let methods: [(&str, Method); 20] = [
         ("set_priv", set_priv),
         ("get_priv", get_priv),
@@ -546,6 +599,11 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared) -> Result<Classes, LuaError> {
     ];
     let reply = class(lua, data, &reply_methods)?;
     let reply = lua.create_ref(Value::Table(reply))?;
+    let http = class(lua, data, &http::METHODS)?;
+    let http = lua.create_ref(Value::Table(http))?;
+    let (fetches, converters) = samples::classes(lua, data, keywords)?;
+    let fetches = lua.create_ref(Value::Table(fetches))?;
+    let converters = lua.create_ref(Value::Table(converters))?;
     let mut members = Vec::new();
     for name in MISSING {
         let table = missing(lua, name)?;
@@ -554,6 +612,9 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared) -> Result<Classes, LuaError> {
     Ok(Classes {
         txn,
         reply,
+        http,
+        fetches,
+        converters,
         missing: members,
     })
 }

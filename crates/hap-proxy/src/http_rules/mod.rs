@@ -11,7 +11,7 @@
 mod maps;
 mod normalize;
 mod redirect;
-mod rewrite;
+pub(crate) mod rewrite;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -170,7 +170,7 @@ pub trait Target: LogContext {
 
 /// Why a rule could not be applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Error {
+pub(crate) enum Error {
     /// Counted as a failed rewrite; fatal in strict mode only.
     Rewrite,
     Invalid,
@@ -542,7 +542,7 @@ fn as_log(target: &mut dyn Target) -> &mut dyn LogContext {
     target
 }
 
-fn remove_headers(message: &mut Message, name: HeaderMatch<'_>) {
+pub(crate) fn remove_headers(message: &mut Message, name: HeaderMatch<'_>) {
     let mut after = None;
     while let Some(mut pos) = message.find_header_matching(name, after.as_ref(), true) {
         message.remove_header_value(&mut pos);

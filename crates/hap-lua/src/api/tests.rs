@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use hap_sample::args::Arg;
+use hap_sample::{Context, Data, Objects};
+
 use super::*;
 use crate::system::{File, SysError};
 
@@ -66,6 +69,20 @@ struct Stream {
     warnings: Vec<String>,
     vars: HashMap<Vec<u8>, Scalar>,
     done: Option<Option<Reply>>,
+    edits: Vec<String>,
+    context: Nothing,
+}
+
+/// A stream which knows nothing of itself.
+#[derive(Default)]
+struct Nothing;
+
+impl Context for Nothing {}
+
+impl Objects for Stream {
+    fn has_backend(&self, name: &[u8]) -> bool {
+        name == b"be"
+    }
 }
 
 impl Host for Stream {
@@ -104,6 +121,17 @@ impl Txn for Stream {
     }
     fn done(&mut self, reply: Option<Reply>) -> bool {
         self.done = Some(reply);
+        true
+    }
+    fn sample(&mut self) -> Option<&mut dyn Context> {
+        Some(&mut self.context)
+    }
+    fn headers(&mut self, _: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let line = |value: &str| (b"x-a".to_vec(), value.into());
+        vec![line("1"), line("2")]
+    }
+    fn edit(&mut self, response: bool, edit: Edit) -> bool {
+        self.edits.push(format!("{response} {edit:?}"));
         true
     }
 }
@@ -346,4 +374,104 @@ fn functions_must_be_in_all_threads() {
         panic!("accepted");
     };
     assert_eq!(failed.errors.len(), 1);
+}
+
+#[test]
+fn fetches_and_converters_of_the_transaction() {
+    let (outcomes, stream) = run(
+        &action(
+            "local function err(...) local ok, e = pcall(...) core.Info(tostring(e)) end
+             core.Info(txn.c:upper('ab') .. ',' .. txn.sc:add(2, '3') .. ',' .. txn.c:sdbm(true))
+             core.Info(tostring(txn.f:req_hdr_cnt()) .. '<' .. txn.sf:req_hdr('x') .. '>')
+             err(txn.c.ipmask, txn.c, '1.2.3.4', 'x')
+             err(txn.c.add, txn.c, 3, 4)
+             err(txn.c.map, txn.c, 'a', '/nowhere')
+             err(txn.f.be_conn, txn.f, 'no')
+             err(txn.f.ssl_fc, txn.f)
+             err(txn.f.path, txn.c)",
+        ),
+        Settings::default(),
+        true,
+    );
+    assert_eq!(outcomes, [done(act::CONTINUE)]);
+    let said: Vec<&str> = stream.logs.iter().map(|l| &l["false 6 ".len()..]).collect();
+    assert_eq!(said[0], "AB,5,1");
+    assert_eq!(said[1], "nil<>");
+    assert_eq!(said[2], "bad argument #3 to '?' (invalid IPv4 mask)");
+    assert_eq!(
+        said[3],
+        "bad argument #3 to '?' (unable to duplicate string arg)"
+    );
+    assert_eq!(
+        said[4],
+        "error in arguments: map: cannot load map at runtime"
+    );
+    assert_eq!(said[5], "bad argument #2 to '?' (backend doesn't exist)");
+    assert!(said[6].ends_with("ssl_fc is not served yet by this implementation"));
+    assert_eq!(said[7], "bad argument #1 to '?' ((null))");
+}
+
+#[test]
+fn http_edits_and_sides() {
+    let (outcomes, stream) = run(
+        &action(
+            "local h = txn.http
+             local all = h:req_get_headers()
+             core.Info(all['x-a'][0] .. all['x-a'][1])
+             h:req_set_header('a', 'b')
+             core.Info(tostring(h:req_set_path('/p')))
+             local ok, e = pcall(h.res_add_header, h, 'a', 'b') core.Info(tostring(e))
+             local ok, e = pcall(h.req_add_header, h, 'a', 'b\\n') core.Info(tostring(ok))",
+        ),
+        Settings::default(),
+        true,
+    );
+    assert_eq!(outcomes, [done(act::CONTINUE)]);
+    let said: Vec<&str> = stream.logs.iter().map(|l| &l["false 6 ".len()..]).collect();
+    // C raises what is on top of the stack, here the last argument.
+    assert_eq!(said, ["12", "true", "b", "false"]);
+    assert_eq!(stream.edits.len(), 3);
+    assert!(stream.edits[0].starts_with("false DelHeaders"));
+}
+
+#[test]
+fn registered_keywords_run_without_waiting() {
+    let script = "
+        core.register_fetches('f', function(txn, a) return a .. tostring(txn.http ~= nil) end)
+        core.register_fetches('end', function(txn) txn:done() return 'no' end)
+        core.register_fetches('nap', function(txn) core.msleep(5) return 1 end)
+        core.register_converters('c', function(v, a) return type(v) .. v .. tostring(a) end)
+    ";
+    let (loaded, mut stream, _) = load(script, Settings::default());
+    let states = loaded.expect("loaded");
+    let keywords = states.keywords();
+    assert!(keywords.find_fetch(b"lua.f").is_some());
+    assert!(keywords.find_conv(b"lua.c").is_some());
+    let mut states = states.post_init(1, &mut stream).expect("post init");
+    let mut context = StreamContext::default();
+    let mut call = |kind, name: &str, input: Option<Data>, args: &[Arg]| {
+        states[0].call_keyword(
+            (kind, name.as_bytes()),
+            input,
+            args,
+            (true, false),
+            &mut context,
+            &mut stream,
+        )
+    };
+    let text = |t: &str| Some(Data::Str(t.into()));
+    let fetch = KeywordKind::Fetch;
+    let conv = KeywordKind::Converter;
+    let word = [Arg::Str(b"w".to_vec())];
+    assert_eq!(call(fetch, "f", None, &word), Some(Ok(text("wtrue"))));
+    assert_eq!(call(fetch, "end", None, &[]), Some(Ok(Some(Data::Sint(0)))));
+    assert_eq!(
+        call(fetch, "nap", None, &[]),
+        Some(Err(Outcome::NotAllowed))
+    );
+    assert_eq!(
+        call(conv, "c", text("v"), &word),
+        Some(Ok(text("stringvw")))
+    );
+    assert_eq!(call(conv, "none", None, &[]), None);
 }

@@ -7,14 +7,20 @@
 mod action;
 mod host;
 
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hap_lua::api::{RuleKind, State, StreamContext};
-use parking_lot::Mutex;
+use hap_lua::api::{KeywordKind, Outcome, RuleKind, State, StreamContext};
+use hap_sample::args::Arg;
+use hap_sample::{Data, Sample, flag, opt};
+use parking_lot::{Mutex, MutexGuard};
 
 pub(crate) use action::{Pending, Step, run_action};
 pub use hap_lua::api::Wake;
+use host::StreamHost;
 
+use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
 use crate::runtime::Shared;
 
@@ -27,36 +33,209 @@ pub(crate) enum Refusal {
     NotAllowed,
 }
 
+/// One state and who has it.
+struct Slot {
+    state: Mutex<State>,
+    /// [`this_thread`] of the thread which has locked it, or 0.
+    owner: AtomicUsize,
+}
+
+/// A number no other running thread has, which is not 0.
+fn this_thread() -> usize {
+    thread_local!(static HERE: u8 = const { 0 });
+    HERE.with(|here| std::ptr::from_ref(here).addr())
+}
+
+/// A state while a function of it runs.
+struct Held<'a> {
+    state: MutexGuard<'a, State>,
+    owner: &'a AtomicUsize,
+}
+
+impl Deref for Held<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.owner.store(0, Ordering::Relaxed);
+    }
+}
+
 /// The states: the shared one first, then one per thread. Empty without Lua.
 #[derive(Default)]
 pub(crate) struct Engine {
-    states: Vec<Mutex<State>>,
+    states: Vec<Slot>,
 }
 
 impl Engine {
     pub fn new(states: Vec<State>) -> Engine {
+        let slot = |state| Slot {
+            state: Mutex::new(state),
+            owner: AtomicUsize::new(0),
+        };
         Engine {
-            states: states.into_iter().map(Mutex::new).collect(),
+            states: states.into_iter().map(slot).collect(),
         }
+    }
+
+    /// Locks the state `at`. A thread must not ask for the one it has ([`Engine::is_mine`]).
+    fn lock(&self, at: usize) -> Option<Held<'_>> {
+        let slot = self.states.get(at)?;
+        let state = slot.state.lock();
+        slot.owner.store(this_thread(), Ordering::Relaxed);
+        Some(Held {
+            state,
+            owner: &slot.owner,
+        })
+    }
+
+    /// Whether the calling thread has the state `at` locked.
+    fn is_mine(&self, at: usize) -> bool {
+        let slot = self.states.get(at);
+        // Only this thread can have written its own number.
+        slot.is_some_and(|s| s.owner.load(Ordering::Relaxed) == this_thread())
+    }
+
+    /// Which of the two states a stream of `thread` uses has what `has` looks for. A state the thread holds
+    /// already is the one: its functions are the ones which run.
+    fn find(&self, thread: usize, has: impl Fn(&State) -> bool) -> Option<usize> {
+        [0, thread + 1].into_iter().find(|&at| {
+            self.states
+                .get(at)
+                .is_some_and(|slot| self.is_mine(at) || has(&slot.state.lock()))
+        })
     }
 
     /// Which state has the action for a stream of `thread`.
     fn state_of(&self, kind: RuleKind, name: &[u8], thread: usize) -> Option<usize> {
-        [0, thread + 1].into_iter().find(|&at| {
-            self.states
-                .get(at)
-                .is_some_and(|state| state.lock().has_action(kind, name))
-        })
+        self.find(thread, |state| state.has_action(kind, name))
     }
 
     /// Lets the state forget what a stream kept.
     pub fn release(&self, thread: usize, contexts: &mut [StreamContext; 2]) {
         for (at, context) in [0, thread + 1].into_iter().zip(contexts) {
             if context.holds_value()
-                && let Some(state) = self.states.get(at)
+                && let Some(mut state) = self.lock(at)
             {
-                state.lock().release(std::mem::take(context));
+                state.release(std::mem::take(context));
             }
+        }
+    }
+}
+
+/// `hlua_sample_fetch_wrapper`: runs the fetch `lua.<name>` for the stream.
+pub(crate) fn run_fetch(
+    target: &mut dyn Target,
+    name: &[u8],
+    args: &[Arg],
+    sample: &mut Sample,
+) -> bool {
+    let response = sample.opt & opt::DIR == opt::DIR_RES;
+    let kind = (KeywordKind::Fetch, name);
+    match run_keyword(target, kind, None, args, response) {
+        Some(data) => {
+            sample.data = data;
+            // Whatever the function saw, it will not be asked again.
+            sample.flags &= !flag::MAY_CHANGE;
+            true
+        }
+        None => false,
+    }
+}
+
+/// `hlua_sample_conv_wrapper`
+pub(crate) fn run_conv(
+    target: &mut dyn Target,
+    name: &[u8],
+    args: &[Arg],
+    sample: &mut Sample,
+) -> bool {
+    let response = sample.opt & opt::DIR == opt::DIR_RES;
+    let input = std::mem::take(&mut sample.data);
+    let kind = (KeywordKind::Converter, name);
+    match run_keyword(target, kind, Some(input), args, response) {
+        Some(data) => {
+            sample.data = data;
+            sample.flags = 0;
+            true
+        }
+        None => false,
+    }
+}
+
+fn run_keyword(
+    target: &mut dyn Target,
+    (kind, name): (KeywordKind, &[u8]),
+    input: Option<Data>,
+    args: &[Arg],
+    response: bool,
+) -> Option<Data> {
+    let shared = target.shared().clone();
+    let thread = target.thread_index();
+    let proxy = target.backend_index();
+    let (what, waited): (&[u8], &[u8]) = match kind {
+        KeywordKind::Fetch => (b"Lua sample-fetch '", b"yield not allowed."),
+        KeywordKind::Converter => (
+            b"Lua converter '",
+            b"yield functions like core.tcp() or core.sleep() are not allowed.",
+        ),
+    };
+    let fail = |text: &[u8]| {
+        send_error(&shared, Some(proxy), &[what, name, b"': ", text]);
+    };
+    let engine = &shared.lua;
+    let Some(at) = engine.find(thread, |state| state.has_keyword(kind, name)) else {
+        fail(b"can't initialize Lua context.");
+        return None;
+    };
+    if engine.is_mine(at) {
+        // C: the coroutine of the stream is running and cannot be resumed again.
+        let message =
+            format!("[state-id {at}] runtime error: cannot resume non-suspended coroutine.");
+        fail(message.as_bytes());
+        return None;
+    }
+    let slot = usize::from(at != 0);
+    let mut context = std::mem::take(&mut target.lua_contexts()[slot]);
+    let http = target.is_http();
+    let mut host = StreamHost {
+        target,
+        rules: proxy,
+        done: None,
+    };
+    let result = engine.lock(at).and_then(|mut state| {
+        state.call_keyword(
+            (kind, name),
+            input,
+            args,
+            (http, response),
+            &mut context,
+            &mut host,
+        )
+    });
+    host.target.lua_contexts()[slot] = context;
+    match result? {
+        Ok(data) => data,
+        Err(outcome) => {
+            match outcome {
+                Outcome::Error(text) => fail(&[&text[..], b"."].concat()),
+                Outcome::Timeout => fail(b"execution timeout."),
+                Outcome::BurstTimeout => fail(b"burst timeout."),
+                Outcome::OutOfMemory => fail(b"out of memory error."),
+                _ => fail(waited),
+            }
+            None
         }
     }
 }

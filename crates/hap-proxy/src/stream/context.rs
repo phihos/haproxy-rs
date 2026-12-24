@@ -7,6 +7,8 @@ use hap_config::proxy::Mode;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
+use hap_sample::Sample;
+use hap_sample::args::Arg;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
@@ -22,6 +24,14 @@ use crate::tcp::pipe::Side;
 use crate::tcp::prefetch::Head;
 
 impl hap_sample::Context for Stream<'_> {
+    fn lua_fetch(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
+        crate::lua::run_fetch(self, name.as_bytes(), args, smp)
+    }
+
+    fn lua_conv(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
+        crate::lua::run_conv(self, name.as_bytes(), args, smp)
+    }
+
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
     }

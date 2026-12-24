@@ -2,16 +2,28 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hap_http::message::{Block, LineFlags, Message, StatusLine};
-use hap_lua::api::{Host, PatternError, PatternOp, Reply, Scalar, Txn};
+use hap_config::proxy::Caps;
+use hap_config::proxy::http_rules::LinePart;
+use hap_http::message::{Block, LineFlags, Message, NameMatch, StatusLine};
+use hap_lua::api::{Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar, Txn};
 use hap_sample::vars::{VarDesc, cond};
-use hap_sample::{Data, SmpType};
+use hap_sample::{Context, Data, Direction, Objects, SmpType};
 
-use super::send_line;
-use crate::http_rules::Target;
+use super::{send_error, send_line};
+use crate::http_rules::{Target, remove_headers, rewrite};
+
+fn direction(response: bool) -> Direction {
+    if response {
+        Direction::Response
+    } else {
+        Direction::Request
+    }
+}
 
 pub(super) struct StreamHost<'a> {
     pub target: &'a mut dyn Target,
+    /// The proxy whose rules run the function.
+    pub rules: usize,
     /// What `txn:done` has made: `Some(None)` closes without a response.
     pub done: Option<Option<Box<Message>>>,
 }
@@ -80,14 +92,108 @@ impl Host for StreamHost<'_> {
         hap_config::global::change_pattern(&shared.patterns, op, file, key, value, size)
     }
 
+    fn alert(&mut self, message: &[u8]) {
+        let shared = self.target.shared().clone();
+        let proxy = self.target.backend_index();
+        send_error(&shared, Some(proxy), &[message]);
+    }
+
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
+    }
+}
+
+/// What the arguments of a fetch may name.
+impl Objects for StreamHost<'_> {
+    fn has_frontend(&self, name: &[u8]) -> bool {
+        self.proxy_with(name, Caps::FE).is_some()
+    }
+
+    fn has_backend(&self, name: &[u8]) -> bool {
+        self.proxy_with(name, Caps::BE).is_some()
+    }
+
+    fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
+        self.proxy_with(backend, Caps::BE).is_some_and(|at| {
+            let servers = &self.target.shared().proxies[at].servers;
+            servers.iter().any(|s| s.name == server)
+        })
     }
 }
 
 impl Txn for StreamHost<'_> {
     fn is_http(&self) -> bool {
         self.target.is_http()
+    }
+
+    fn sample(&mut self) -> Option<&mut dyn Context> {
+        let context: &mut dyn Context = &mut *self.target;
+        Some(context)
+    }
+
+    fn proxy(&self) -> OwnProxy {
+        let proxy = &self.target.shared().proxies[self.rules];
+        OwnProxy {
+            name: proxy.name.clone(),
+            frontend: proxy.caps.contains(Caps::FE),
+            backend: proxy.caps.contains(Caps::BE),
+        }
+    }
+
+    fn headers(&mut self, response: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let message = self.target.message_mut(direction(response));
+        let headers = message.blocks().map_while(|block| match block {
+            Block::EndOfHeaders => None,
+            block => Some(block),
+        });
+        // HTX keeps the names in lower case.
+        headers
+            .filter_map(|block| match block {
+                Block::Header(field) => {
+                    Some((field.name.to_ascii_lowercase(), field.value.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn edit(&mut self, response: bool, edit: Edit) -> bool {
+        let size = self.target.shared().global.tune.bufsize as usize;
+        let rejects = self.target.rejects_ctl();
+        let message = self.target.message_mut(direction(response));
+        match edit {
+            Edit::DelHeaders(name) => {
+                remove_headers(message, NameMatch::Exact(&name));
+                true
+            }
+            Edit::AddHeader(name, value) => message.add_header(&name, &value, true).is_ok(),
+            Edit::ReplaceHeader {
+                name,
+                regex,
+                value,
+                whole,
+            } => rewrite::headers(message, &name, &regex, &value, whole, size, rejects).is_ok(),
+            Edit::Line(Part::Method, value) => message.replace_request_method(&value).is_ok(),
+            Edit::Line(part, value) => {
+                let (part, value) = match part {
+                    Part::Query if value.len() + 1 > size => return false,
+                    Part::Query => (LinePart::Query, [b"?", &value[..]].concat()),
+                    Part::Path => (LinePart::Path, value),
+                    _ => (LinePart::Uri, value),
+                };
+                rewrite::set_part(message, part, &value).is_ok()
+            }
+            Edit::Status(status, reason) => {
+                let reason = reason.unwrap_or_else(|| {
+                    let status = u16::try_from(status).unwrap_or(0);
+                    hap_http::status::reason(status).into()
+                });
+                let code = status.to_string();
+                message
+                    .replace_response_status(code.as_bytes(), Some(&reason))
+                    .is_ok()
+            }
+        }
     }
 
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {
@@ -141,6 +247,14 @@ impl Txn for StreamHost<'_> {
 }
 
 impl StreamHost<'_> {
+    /// The proxy of this name which has the side `caps`.
+    fn proxy_with(&self, name: &[u8], caps: Caps) -> Option<usize> {
+        let proxies = &self.target.shared().proxies;
+        proxies
+            .iter()
+            .position(|p| p.caps.contains(caps) && p.name == name)
+    }
+
     /// The message of a reply (`hlua_txn_forward_reply`); `None` if it does not fit in a buffer.
     fn response(&mut self, reply: &Reply) -> Option<Message> {
         let version_11 = self.target.client_is_11();

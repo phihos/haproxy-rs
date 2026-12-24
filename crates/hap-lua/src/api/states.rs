@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Host, LoadError, Platform, RuleKind, Settings, State, lock};
+use hap_sample::Keywords;
+
+use super::{Function, Host, LoadError, Platform, RuleKind, Settings, State, lock};
 
 /// What a state counts towards `tune.lua.maxmem`, which limits all states together.
 pub(crate) struct Memory {
@@ -34,6 +36,17 @@ impl State {
     }
 }
 
+/// Keeps the names the state has registered.
+fn note_keywords(keywords: &mut Keywords, state: &State) {
+    let data = lock(&state.data);
+    for fetch in &data.fetches {
+        keywords.add_lua_fetch(&fetch.name);
+    }
+    for converter in &data.converters {
+        keywords.add_lua_conv(&converter.name);
+    }
+}
+
 /// The states while the configuration is read.
 pub struct States {
     pub(crate) settings: Settings,
@@ -48,6 +61,8 @@ pub struct States {
     prepend: Vec<(&'static str, Vec<u8>)>,
     /// Whether a `lua-load` has been seen.
     pub(crate) loaded: bool,
+    /// The fetches and converters registered so far.
+    keywords: Keywords,
 }
 
 impl std::fmt::Debug for States {
@@ -68,12 +83,13 @@ fn new_state(
     settings: Settings,
     platform: &Arc<dyn Platform>,
     used: &Arc<AtomicUsize>,
+    keywords: &Keywords,
 ) -> Result<State, LoadError> {
     let memory = Memory {
         used: used.clone(),
         counted: 0,
     };
-    let mut state = State::new(id, settings, platform.clone(), memory)
+    let mut state = State::new(id, settings, platform.clone(), memory, keywords)
         .map_err(|_| LoadError::Message(b"Lua out of memory error".to_vec()))?;
     state.with_memory(|_| {});
     Ok(state)
@@ -83,8 +99,9 @@ impl States {
     /// `hlua_init()`: the two states that exist from the first Lua line on.
     pub fn new(settings: Settings, platform: Arc<dyn Platform>) -> Result<States, LoadError> {
         let used = Arc::new(AtomicUsize::new(0));
-        let shared = new_state(0, settings, &platform, &used)?;
-        let first = new_state(1, settings, &platform, &used)?;
+        let keywords = Keywords::default();
+        let shared = new_state(0, settings, &platform, &used, &keywords)?;
+        let first = new_state(1, settings, &platform, &used, &keywords)?;
         Ok(States {
             settings,
             platform,
@@ -94,6 +111,7 @@ impl States {
             per_thread: Vec::new(),
             prepend: Vec::new(),
             loaded: false,
+            keywords,
         })
     }
 
@@ -111,7 +129,9 @@ impl States {
     /// `lua-load <file> [args...]`
     pub fn load(&mut self, words: &[Vec<u8>], host: &mut dyn Host) -> Result<(), LoadError> {
         self.loaded = true;
-        self.shared.load(words, host)
+        let result = self.shared.load(words, host);
+        note_keywords(&mut self.keywords, &self.shared);
+        result
     }
 
     /// `lua-load-per-thread <file> [args...]`; the file name is already absolute.
@@ -122,7 +142,9 @@ impl States {
     ) -> Result<(), LoadError> {
         self.loaded = true;
         self.per_thread.push(words.to_vec());
-        self.first.load(words, host)
+        let result = self.first.load(words, host);
+        note_keywords(&mut self.keywords, &self.first);
+        result
     }
 
     /// `lua-prepend-path <path> [path|cpath]`
@@ -130,6 +152,11 @@ impl States {
         self.prepend.push((kind, path.to_vec()));
         self.shared.prepend_path(kind, path)?;
         self.first.prepend_path(kind, path)
+    }
+
+    /// The fetches and converters scripts have registered, which later lines may name.
+    pub fn keywords(&self) -> &Keywords {
+        &self.keywords
     }
 
     /// The number of arguments of the action `name` (without `lua.`) of `kind`, if a script registered it.
@@ -191,7 +218,13 @@ impl States {
         }
         let mut states = vec![self.first];
         for id in 2..=threads.max(1) as u32 {
-            let mut state = match new_state(id, self.settings, &self.platform, &self.used) {
+            let mut state = match new_state(
+                id,
+                self.settings,
+                &self.platform,
+                &self.used,
+                &self.keywords,
+            ) {
                 Ok(state) => state,
                 Err(error) => {
                     errors.push([b"Lua init: ", error.message()].concat());
@@ -232,17 +265,11 @@ impl States {
 
 /// Each function must be in the shared state alone, or in every thread's.
 fn check_references(states: &[State], errors: &mut Vec<Vec<u8>>) {
-    let registered: Vec<Vec<(RuleKind, Vec<u8>)>> = states
+    let registered: Vec<Vec<(Function, Vec<u8>)>> = states
         .iter()
-        .map(|state| {
-            let data = lock(&state.data);
-            data.actions
-                .iter()
-                .map(|a| (a.kind, a.name.clone()))
-                .collect()
-        })
+        .map(|state| lock(&state.data).functions.clone())
         .collect();
-    let mut all: Vec<&(RuleKind, Vec<u8>)> = Vec::new();
+    let mut all: Vec<&(Function, Vec<u8>)> = Vec::new();
     for function in registered.iter().flatten() {
         if !all.contains(&function) {
             all.push(function);

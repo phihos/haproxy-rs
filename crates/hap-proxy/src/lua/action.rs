@@ -5,8 +5,7 @@ use std::sync::Arc;
 use hap_http::message::Message;
 use hap_lua::api::{Call, Coroutine, Outcome, RuleKind, StreamContext, Wake, act};
 
-use super::host::StreamHost;
-use super::{Refusal, send_error, unable_to_yield};
+use super::{Refusal, StreamHost, send_error, unable_to_yield};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 
@@ -29,9 +28,9 @@ impl std::fmt::Debug for Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         if let Some(coroutine) = self.coroutine.take()
-            && let Some(state) = self.shared.lua.states.get(self.state)
+            && let Some(mut state) = self.shared.lua.lock(self.state)
         {
-            state.lock().finish(coroutine);
+            state.finish(coroutine);
         }
     }
 }
@@ -97,7 +96,12 @@ pub(crate) fn run_action(
     let at = usize::from(call.state != 0);
     let mut context = std::mem::take(&mut target.lua_contexts()[at]);
     let http = target.is_http();
-    let mut host = StreamHost { target, done: None };
+    let rules = logs.unwrap_or_else(|| target.backend_index());
+    let mut host = StreamHost {
+        target,
+        rules,
+        done: None,
+    };
     let words = Call {
         args: args.to_vec(),
         http,
@@ -120,8 +124,10 @@ pub(crate) fn run_action(
     };
     match outcome {
         Outcome::Done { action, wake } => {
-            if let Some(coroutine) = call.coroutine.take() {
-                shared.lua.states[call.state].lock().finish(coroutine);
+            if let Some(coroutine) = call.coroutine.take()
+                && let Some(mut state) = shared.lua.lock(call.state)
+            {
+                state.finish(coroutine);
             }
             match action {
                 act::STOP => Some(Step::Stop),
@@ -182,7 +188,7 @@ fn resume(
     host: &mut StreamHost<'_>,
     may_yield: bool,
 ) -> Option<Outcome> {
-    let mut state = shared.lua.states.get(call.state)?.lock();
+    let mut state = shared.lua.lock(call.state)?;
     if call.coroutine.is_none() {
         match state.start(kind, name, words)? {
             Ok(coroutine) => call.coroutine = Some(coroutine),

@@ -4,6 +4,10 @@ use std::sync::Arc;
 
 use super::trace::traceback;
 use super::txn;
+use hap_sample::Data;
+use hap_sample::args::Arg;
+
+use super::samples;
 use super::{Host, Platform, RuleKind, State, lock};
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{ThreadRef, Value};
@@ -75,6 +79,8 @@ pub struct Coroutine {
     anchor: Ref,
     /// The arguments of the rule, until the first resume.
     pending: Option<Call>,
+    /// Whether it runs for the rules of the response.
+    response: bool,
     /// CPU milliseconds used by the calls that are over.
     spent: u64,
 }
@@ -85,6 +91,25 @@ pub struct Call {
     pub args: Vec<Vec<u8>>,
     /// Whether the stream speaks HTTP.
     pub http: bool,
+}
+
+/// The two kinds of keywords scripts register.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeywordKind {
+    /// Gets a txn and the words of the line.
+    Fetch,
+    /// Gets the value, which it takes as a parameter, and the words.
+    Converter,
+}
+
+/// How a coroutine stopped.
+enum End {
+    /// With the last value it returned.
+    Returned(Option<Value>),
+    /// `done()`, with what it left with.
+    Exit(Value),
+    Again(Wake),
+    Failed(Outcome),
 }
 
 /// The state of the function that is running.
@@ -173,21 +198,33 @@ impl State {
                 thread,
                 anchor,
                 pending: Some(call),
+                response: matches!(
+                    kind,
+                    RuleKind::TcpResponse | RuleKind::HttpResponse | RuleKind::HttpAfterResponse
+                ),
                 spent: 0,
             })
         }))
     }
 
-    /// The values the first resume takes.
-    fn arguments(&mut self, call: &Call) -> Result<Vec<Value>, LuaError> {
-        let classes = lock(&self.data)
+    fn class_values(&self) -> Option<txn::Values> {
+        lock(&self.data)
             .classes
             .as_ref()
-            .map(|c| c.values(&self.lua));
-        let Some(classes) = classes else {
+            .map(|c| c.values(&self.lua))
+    }
+
+    /// The values the first resume takes.
+    fn arguments(&mut self, call: &Call, response: bool) -> Result<Vec<Value>, LuaError> {
+        let Some(classes) = self.class_values() else {
             return Ok(Vec::new());
         };
-        let mut args = vec![txn::new(&mut self.lua, &classes, call.http)?];
+        let stream = txn::Stream {
+            http: call.http,
+            response,
+            noterm: false,
+        };
+        let mut args = vec![txn::new(&mut self.lua, &classes, stream)?];
         for word in &call.args {
             args.push(self.lua.new_string(super::c_bytes(word))?);
         }
@@ -213,13 +250,49 @@ impl State {
         host: &mut dyn Host,
         may_yield: bool,
     ) -> Outcome {
-        let mut args = match coroutine.pending.take() {
-            Some(call) => match self.arguments(&call) {
+        let args = match coroutine.pending.take() {
+            Some(call) => match self.arguments(&call, coroutine.response) {
                 Ok(args) => args,
                 Err(_) => return Outcome::OutOfMemory,
             },
             None => Vec::new(),
         };
+        let (end, wake) = self.drive(coroutine, args, context, host, may_yield);
+        let outcome = match end {
+            End::Returned(value) => {
+                let action = match value {
+                    Some(value) => {
+                        let action = integer(self, value);
+                        context.returned = Some(action);
+                        action
+                    }
+                    None => context.returned.unwrap_or(act::CONTINUE),
+                };
+                Outcome::Done { action, wake }
+            }
+            End::Exit(value) => {
+                let action = integer(self, value);
+                context.returned = Some(action);
+                Outcome::Done { action, wake }
+            }
+            End::Again(wake) => Outcome::Again(wake),
+            End::Failed(outcome) => outcome,
+        };
+        if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_)) {
+            context.returned = None;
+        }
+        outcome
+    }
+
+    /// Resumes the coroutine until it stops; also gives what `act.wake_time` and its like asked for.
+    fn drive(
+        &mut self,
+        coroutine: &mut Coroutine,
+        mut args: Vec<Value>,
+        context: &mut StreamContext,
+        host: &mut dyn Host,
+        may_yield: bool,
+    ) -> (End, Option<u64>) {
         let count = match self.settings.forced_yield {
             0 if self.id == 0 => (10_000 / u64::from(self.threads.max(1))).max(500),
             0 => 10_000,
@@ -235,7 +308,7 @@ impl State {
             private: context.private.take(),
             ..Running::default()
         });
-        let outcome = loop {
+        let end = loop {
             self.lua
                 .set_hook(count, hook(self.platform.clone(), timers));
             if let Some(running) = &mut lock(&self.data).running {
@@ -249,51 +322,109 @@ impl State {
                 None => (false, false, None),
             };
             match resumed {
-                Resume::Done(values) => {
-                    let action = match values.last() {
-                        Some(&value) => {
-                            let action = integer(self, value);
-                            context.returned = Some(action);
-                            action
-                        }
-                        None => context.returned.unwrap_or(act::CONTINUE),
-                    };
-                    break Outcome::Done { action, wake };
-                }
+                Resume::Done(values) => break (End::Returned(values.last().copied()), wake),
                 Resume::Preempted | Resume::Yielded(_) => {
                     let forced = matches!(resumed, Resume::Preempted);
                     if let Some(expired) = timers.expired(self.platform.cpu_ms()) {
-                        break expired;
+                        break (End::Failed(expired), wake);
                     }
                     if !may_yield {
                         if forced || immediate {
                             continue;
                         }
-                        break Outcome::NotAllowed;
+                        break (End::Failed(Outcome::NotAllowed), wake);
                     }
-                    break Outcome::Again(match wake {
+                    let again = match wake {
                         _ if forced || immediate => Wake::Now,
                         Some(ms) => Wake::After(ms),
                         None => Wake::Event,
-                    });
+                    };
+                    break (End::Again(again), wake);
                 }
                 Resume::Error(error) => {
                     if exit {
-                        let action = integer(self, error.value);
-                        context.returned = Some(action);
-                        break Outcome::Done { action, wake };
+                        break (End::Exit(error.value), wake);
                     }
-                    break self.failure(coroutine.thread, error);
+                    break (End::Failed(self.failure(coroutine.thread, error)), wake);
                 }
             }
         };
         self.lua.clear_hook();
         coroutine.spent += self.platform.cpu_ms().saturating_sub(timers.started);
         context.private = lock(&self.data).running.take().and_then(|r| r.private);
-        if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_)) {
-            context.returned = None;
-        }
-        outcome
+        end
+    }
+
+    fn keyword(&self, kind: KeywordKind, name: &[u8]) -> Option<Value> {
+        let data = lock(&self.data);
+        let list = match kind {
+            KeywordKind::Fetch => &data.fetches,
+            KeywordKind::Converter => &data.converters,
+        };
+        let found = list.iter().find(|k| k.name == name)?;
+        Some(self.lua.deref_ref(&found.function))
+    }
+
+    /// Whether a script has registered this fetch or converter in this state.
+    pub fn has_keyword(&self, kind: KeywordKind, name: &[u8]) -> bool {
+        self.keyword(kind, name).is_some()
+    }
+
+    /// Runs a registered fetch or converter, which cannot wait. `input` is what a converter gets. `None` if this
+    /// state has none of that name; `Ok(None)` if there is no result.
+    pub fn call_keyword(
+        &mut self,
+        (kind, name): (KeywordKind, &[u8]),
+        input: Option<Data>,
+        args: &[Arg],
+        (http, response): (bool, bool),
+        context: &mut StreamContext,
+        host: &mut dyn Host,
+    ) -> Option<Result<Option<Data>, Outcome>> {
+        let function = self.keyword(kind, name)?;
+        Some(self.with_memory(|state| {
+            let out_of_memory = |_| Outcome::OutOfMemory;
+            let thread = state.lua.create_thread(function).map_err(out_of_memory)?;
+            let anchor = state
+                .lua
+                .create_ref(Value::Thread(thread))
+                .map_err(out_of_memory)?;
+            let mut coroutine = Coroutine {
+                thread,
+                anchor,
+                pending: None,
+                response,
+                spent: 0,
+            };
+            let values = match (kind, input, state.class_values()) {
+                (KeywordKind::Fetch, _, Some(classes)) => {
+                    let stream = txn::Stream {
+                        http,
+                        response,
+                        noterm: true,
+                    };
+                    samples::fetch_arguments(&mut state.lua, &classes, stream, args)
+                }
+                (KeywordKind::Converter, Some(input), _) => {
+                    let boolean = state.settings.bool_as_integer;
+                    samples::conv_arguments(&mut state.lua, boolean, input, args)
+                }
+                _ => Ok(Vec::new()),
+            };
+            let result = match values {
+                Ok(values) => match state.drive(&mut coroutine, values, context, host, false).0 {
+                    End::Returned(value) => {
+                        Ok(value.map(|value| samples::data_of(&state.lua, value)))
+                    }
+                    End::Exit(value) => Ok(Some(samples::data_of(&state.lua, value))),
+                    End::Again(_) => Err(Outcome::NotAllowed),
+                    End::Failed(outcome) => Err(outcome),
+                },
+                Err(_) => Err(Outcome::OutOfMemory),
+            };
+            state.lua.release(coroutine.anchor);
+            result
+        }))
     }
 
     fn failure(&mut self, thread: ThreadRef, error: LuaError) -> Outcome {

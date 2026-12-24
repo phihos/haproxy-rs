@@ -8,8 +8,10 @@
 
 mod concat;
 mod core;
+mod http;
 mod load;
 mod run;
+mod samples;
 mod states;
 mod trace;
 mod txn;
@@ -19,13 +21,16 @@ mod tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use hap_sample::regex::Regex;
+use hap_sample::{Context, Keywords, Objects};
+
 use crate::stdlib::Library;
 use crate::system::System;
 use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
 pub use load::LoadError;
-pub use run::{Call, Coroutine, Outcome, StreamContext, Wake, act};
+pub use run::{Call, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use states::{PostInit, States};
 
 /// What the states need of the process.
@@ -127,10 +132,61 @@ pub struct Reply {
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// The stream a function runs for.
-pub trait Txn {
+/// The proxy whose rules run a function.
+#[derive(Clone, Debug, Default)]
+pub struct OwnProxy {
+    pub name: Vec<u8>,
+    pub frontend: bool,
+    pub backend: bool,
+}
+
+/// A part of the request line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    Method,
+    Path,
+    /// The value comes without the `?`.
+    Query,
+    Uri,
+}
+
+/// A change `txn.http` makes to a message.
+#[derive(Debug)]
+pub enum Edit {
+    DelHeaders(Vec<u8>),
+    AddHeader(Vec<u8>, Vec<u8>),
+    /// `whole` rewrites header lines, otherwise each value of the list.
+    ReplaceHeader {
+        name: Vec<u8>,
+        regex: Box<Regex>,
+        value: Vec<u8>,
+        whole: bool,
+    },
+    Line(Part, Vec<u8>),
+    /// The status, and the reason if not the usual one.
+    Status(u32, Option<Vec<u8>>),
+}
+
+/// The stream a function runs for. As [`Objects`] it knows what the arguments of a fetch may name.
+pub trait Txn: Objects {
     /// Whether the stream speaks HTTP.
     fn is_http(&self) -> bool;
+    /// What fetches and converters read; `None` if this host cannot evaluate them.
+    fn sample(&mut self) -> Option<&mut dyn Context> {
+        None
+    }
+    /// The proxy of the rules.
+    fn proxy(&self) -> OwnProxy {
+        OwnProxy::default()
+    }
+    /// The header lines of the request or the response, in order.
+    fn headers(&mut self, _response: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
+        Vec::new()
+    }
+    /// False when it could not be done.
+    fn edit(&mut self, _response: bool, _edit: Edit) -> bool {
+        false
+    }
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar>;
     /// False when the variable is not set (bad name, no room, `ifexist`).
     fn set_var(&mut self, name: &[u8], value: Scalar, ifexist: bool) -> bool;
@@ -146,6 +202,10 @@ pub trait Host {
     fn log(&mut self, of_stream: bool, level: u8, message: &[u8]);
     /// A warning (`ha_warning`).
     fn warning(&mut self, message: &[u8]);
+    /// An error of a function run for a stream (`SEND_ERR`).
+    fn alert(&mut self, message: &[u8]) {
+        self.warning(message);
+    }
     /// Seconds since the epoch and microseconds.
     fn now(&mut self) -> (i64, u32);
     fn proc_var(&mut self, _name: &[u8]) -> Option<Scalar> {
@@ -186,11 +246,35 @@ pub(crate) struct Action {
     pub function: Ref,
 }
 
+/// A fetch or a converter a script has registered.
+#[derive(Debug)]
+pub(crate) struct Keyword {
+    /// Without `lua.`.
+    pub name: Vec<u8>,
+    pub function: Ref,
+}
+
+/// A function which every state of a thread must register if any does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Function {
+    Action(RuleKind),
+    Fetch,
+    Converter,
+}
+
 /// What the functions of the API share with their [`State`].
 #[derive(Default)]
 pub(crate) struct Data {
     /// In the order of registration.
     pub actions: Vec<Action>,
+    pub fetches: Vec<Keyword>,
+    pub converters: Vec<Keyword>,
+    /// Actions, fetches and converters by name, in the order of registration.
+    pub functions: Vec<(Function, Vec<u8>)>,
+    /// `core.thread`.
+    pub state: u32,
+    /// Booleans reach scripts as integers.
+    pub bool_as_integer: bool,
     /// `register_service`: whether it serves HTTP, and the name.
     pub services: Vec<(bool, Vec<u8>)>,
     /// What else `register_*` has named, to warn of a second time.
@@ -236,6 +320,7 @@ impl State {
         settings: Settings,
         platform: Arc<dyn Platform>,
         memory: states::Memory,
+        keywords: &Keywords,
     ) -> Result<State, crate::LuaError> {
         let mut lua = Lua::new();
         lua.set_system(PlatformSystem(platform.system()));
@@ -247,8 +332,13 @@ impl State {
             }
         }
         let data = Shared::default();
+        {
+            let mut shared = lock(&data);
+            shared.state = id;
+            shared.bool_as_integer = settings.bool_as_integer;
+        }
         core::open(&mut lua, &data, id)?;
-        let classes = txn::open(&mut lua, &data)?;
+        let classes = txn::open(&mut lua, &data, keywords)?;
         lock(&data).classes = Some(classes);
         Ok(State {
             lua,

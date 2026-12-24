@@ -2,8 +2,10 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
 
 use hap_core::addr::IpFamily;
+use hap_sample::Keywords;
 use hap_sample::expr::{ArgContext, Own, ParseEnv, Warning};
 use hap_sample::pattern::PatternStore;
 use hap_sample::vars::VarDesc;
@@ -18,6 +20,8 @@ use crate::unserved::Unserved;
 #[derive(Debug, Default)]
 pub struct SampleState {
     pub patterns: PatternStore,
+    /// The fetches and converters scripts have registered.
+    pub keywords: Arc<Keywords>,
     /// `proc` variables that rules declare.
     pub proc_vars: Vec<VarDesc>,
     /// The fetches and converters in use that the runtime cannot answer.
@@ -84,6 +88,7 @@ impl Surroundings<'_> {
         env.patterns = std::mem::take(&mut state.patterns);
         env.proc_vars = std::mem::take(&mut state.proc_vars);
         env.acls = std::mem::take(&mut proxy.acls);
+        env.keywords_of_scripts = state.keywords.clone();
 
         let result = parse(&mut env);
 

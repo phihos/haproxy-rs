@@ -73,7 +73,7 @@ fn forbidden(value: &[u8], rejects_ctl: bool) -> bool {
 }
 
 /// `replace-header` (`full`) and `replace-value`.
-pub(super) fn headers(
+pub(crate) fn headers(
     message: &mut Message,
     name: &[u8],
     regex: &Regex,
@@ -133,7 +133,7 @@ pub(super) fn line(
 }
 
 /// `http_req_replace_stline()`. A new query starts with its `?`.
-pub(super) fn set_part(message: &mut Message, part: LinePart, new: &[u8]) -> Result<(), Error> {
+pub(crate) fn set_part(message: &mut Message, part: LinePart, new: &[u8]) -> Result<(), Error> {
     match part {
         LinePart::Path => message.replace_request_path(new, false),
         LinePart::PathAndQuery => message.replace_request_path(new, true),

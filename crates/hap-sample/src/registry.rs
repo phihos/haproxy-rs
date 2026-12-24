@@ -2,10 +2,14 @@
 //! here.
 //! C: sample.c: sample_register_fetches, find_sample_fetch, find_sample_conv
 
+use hap_core::ip;
+
 use crate::args::{Arg, ArgType, Spec};
 use crate::context::Context;
 use crate::expr::ParseEnv;
+use crate::late::{Objects, Proxy};
 use crate::place::valid_places;
+use crate::regex::Regex;
 use crate::sample::{Sample, SmpType};
 
 /// A fetch or converter function: false means there is no result.
@@ -128,9 +132,331 @@ pub fn find_conv(name: &[u8]) -> Option<&'static Conv> {
     converters().find(|c| c.name.as_bytes() == name)
 }
 
+/// What names the keywords scripts register (`core.register_fetches`, `core.register_converters`).
+pub const LUA_PREFIX: &str = "lua.";
+
+/// The arguments of a registered keyword: twelve strings, none needed (`ARG12(0, STR, ...)`).
+const LUA_ARGS: Spec = Spec {
+    min: 0,
+    types: &[ArgType::Str; 12],
+};
+
+/// The keywords whose names are only known once the scripts are loaded. Each name is kept once for as long as
+/// the process runs, as C keeps what it registers.
+#[derive(Debug, Default, Clone)]
+pub struct Keywords {
+    fetches: Vec<&'static Fetch>,
+    convs: Vec<&'static Conv>,
+}
+
+/// `lua.<name>`, kept for good.
+fn lua_name(name: &[u8]) -> &'static str {
+    let name = String::from_utf8_lossy(name);
+    Box::leak(format!("{LUA_PREFIX}{name}").into_boxed_str())
+}
+
+impl Keywords {
+    pub fn fetches(&self) -> &[&'static Fetch] {
+        &self.fetches
+    }
+
+    pub fn converters(&self) -> &[&'static Conv] {
+        &self.convs
+    }
+
+    /// The fetch `name`, registered or built in.
+    pub fn find_fetch(&self, name: &[u8]) -> Option<&'static Fetch> {
+        find_fetch(name).or_else(|| {
+            let found = self.fetches.iter().find(|f| f.name.as_bytes() == name);
+            found.copied()
+        })
+    }
+
+    pub fn find_conv(&self, name: &[u8]) -> Option<&'static Conv> {
+        find_conv(name).or_else(|| {
+            let found = self.convs.iter().find(|c| c.name.as_bytes() == name);
+            found.copied()
+        })
+    }
+
+    /// The fetch a script registered as `name` (without `lua.`), which the context runs
+    /// ([`Context::lua_fetch`]).
+    pub fn add_lua_fetch(&mut self, name: &[u8]) {
+        let found = |f: &&Fetch| f.name.as_bytes().strip_prefix(b"lua.") == Some(name);
+        if self.fetches.iter().any(found) {
+            return;
+        }
+        // C: it says HTTP, though it serves TCP rules too.
+        let fetch = new_fetch(
+            lua_name(name),
+            LUA_ARGS,
+            None,
+            SmpType::Str,
+            crate::place::use_::HTTP_ANY,
+            not_served,
+        );
+        self.fetches.push(Box::leak(Box::new(fetch)));
+    }
+
+    pub fn add_lua_conv(&mut self, name: &[u8]) {
+        let found = |c: &&Conv| c.name.as_bytes().strip_prefix(b"lua.") == Some(name);
+        if self.convs.iter().any(found) {
+            return;
+        }
+        let conv = new_conv(
+            lua_name(name),
+            LUA_ARGS,
+            None,
+            SmpType::Str,
+            SmpType::Str,
+            not_served,
+        );
+        self.convs.push(Box::leak(Box::new(conv)));
+    }
+}
+
+/// Why the runtime cannot answer `keyword`, if it cannot.
+pub fn unanswered(keyword: &str) -> Option<&'static str> {
+    crate::served::unanswered(keyword)
+}
+
+/// What is wrong with one of the values given to a keyword.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArgFault {
+    /// Counted from 0.
+    pub at: usize,
+    pub message: String,
+}
+
+/// The type of a value as a script gives it.
+fn given_name(value: &Arg) -> &'static str {
+    match value {
+        Arg::Sint(_) => "integer",
+        _ => "string",
+    }
+}
+
+fn len_to_mask4(len: i64) -> std::net::Ipv4Addr {
+    let bits = match len {
+        ..=0 => 0,
+        32.. => u32::MAX,
+        len => u32::MAX << (32 - len),
+    };
+    bits.into()
+}
+
+fn len_to_mask6(len: i64) -> std::net::Ipv6Addr {
+    let bits = match len {
+        ..=0 => 0,
+        128.. => u128::MAX,
+        len => u128::MAX << (128 - len),
+    };
+    bits.into()
+}
+
+/// The argument list of a keyword called by a script, from the integers and strings it gave
+/// (`hlua_lua2arg_check`). `own` is the proxy of the rules, which `objects` knows like the others; a server is
+/// written `backend/server` in the result.
+pub fn args_from_values(
+    spec: Spec,
+    given: Vec<Arg>,
+    own: Proxy<'_>,
+    objects: &dyn Objects,
+) -> Result<Vec<Arg>, ArgFault> {
+    let mut given = given.into_iter();
+    let mut out: Vec<Arg> = Vec::new();
+    loop {
+        let at = out.len();
+        let fault = |message: &str| {
+            Err(ArgFault {
+                at,
+                message: message.to_string(),
+            })
+        };
+        let kind = spec.types.get(at).copied();
+        let Some(value) = given.next() else {
+            if at >= spec.min {
+                return Ok(out);
+            }
+            // Only the first may be left out: it then means the proxy of the rules.
+            let own_name = || Arg::Str(own.name.as_bytes().to_vec());
+            match (at, kind) {
+                (0, Some(ArgType::Fe)) if own.frontend => out.push(own_name()),
+                (0, Some(ArgType::Be)) if own.backend => out.push(own_name()),
+                (0, Some(ArgType::Tab)) if objects.has_table(own.name.as_bytes()) => {
+                    out.push(own_name());
+                }
+                _ => return fault("Mandatory argument expected"),
+            }
+            return Ok(out);
+        };
+        let Some(kind) = kind else {
+            return fault("Last argument expected");
+        };
+        let text = match &value {
+            Arg::Str(text) => {
+                let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+                Some(text[..end].to_vec())
+            }
+            _ => None,
+        };
+        let value = match (kind, text) {
+            (ArgType::Sint | ArgType::Time | ArgType::Size, None) => value,
+            (ArgType::Sint | ArgType::Time | ArgType::Size, Some(_)) => {
+                return fault("integer expected");
+            }
+            (ArgType::Mask4, None) => Arg::Ipv4(len_to_mask4(value_of(&value))),
+            (ArgType::Mask4, Some(text)) => match ip::parse_mask4(&text) {
+                Some(mask) => Arg::Ipv4(mask),
+                None => return fault("invalid IPv4 mask"),
+            },
+            (ArgType::Mask6, None) => Arg::Ipv6(len_to_mask6(value_of(&value))),
+            (ArgType::Mask6, Some(text)) => match ip::parse_mask6(&text) {
+                Some(mask) => Arg::Ipv6(mask),
+                None => return fault("invalid IPv6 mask"),
+            },
+            // C refuses the addresses which are valid, and keeps what it has of the others.
+            (ArgType::Ipv4, Some(text)) => match ip::parse_ipv4(&text) {
+                Some(_) => return fault("invalid IPv4 address"),
+                None => Arg::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
+            },
+            (ArgType::Ipv6, Some(text)) => match ip::parse_ipv6(&text) {
+                Some(_) => return fault("invalid IPv6 address"),
+                None => Arg::Ipv6(std::net::Ipv6Addr::UNSPECIFIED),
+            },
+            (ArgType::Str, None) => return fault("unable to duplicate string arg"),
+            (
+                ArgType::Fe
+                | ArgType::Be
+                | ArgType::Tab
+                | ArgType::Srv
+                | ArgType::Usr
+                | ArgType::Reg
+                | ArgType::Ipv4
+                | ArgType::Ipv6,
+                None,
+            ) => return fault("string expected"),
+            (ArgType::Str, Some(text)) => Arg::Str(text),
+            (ArgType::Fe, Some(name)) if objects.has_frontend(&name) => Arg::Str(name),
+            (ArgType::Fe, Some(_)) => return fault("frontend doesn't exist"),
+            (ArgType::Be, Some(name)) if objects.has_backend(&name) => Arg::Str(name),
+            (ArgType::Be, Some(_)) => return fault("backend doesn't exist"),
+            (ArgType::Tab, Some(name)) if objects.has_table(&name) => Arg::Str(name),
+            (ArgType::Tab, Some(_)) => return fault("table doesn't exist"),
+            (ArgType::Srv, Some(name)) => {
+                let (backend, server) = match name.iter().rposition(|&c| c == b'/') {
+                    Some(slash) => {
+                        let backend = &name[..slash];
+                        if !objects.has_backend(backend) {
+                            return fault("backend doesn't exist");
+                        }
+                        (backend, &name[slash + 1..])
+                    }
+                    None => (own.name.as_bytes(), &name[..]),
+                };
+                if !objects.has_server(backend, server) {
+                    return fault("server doesn't exist");
+                }
+                Arg::Str([backend, b"/", server].concat())
+            }
+            (ArgType::Usr, Some(name)) if objects.has_userlist(&name) => Arg::Str(name),
+            (ArgType::Usr, Some(name)) => {
+                let name = String::from_utf8_lossy(&name);
+                return fault(&format!("unable to find userlist '{name}'"));
+            }
+            // Flags are only known once the keyword's own check has run.
+            (ArgType::Reg, Some(source)) => match Regex::new(&source, false) {
+                Ok(regex) => Arg::Regex(std::sync::Arc::new(regex)),
+                Err(error) => {
+                    let source = String::from_utf8_lossy(&source);
+                    return fault(&format!("error compiling regex '{source}' : '{error}'"));
+                }
+            },
+            (ArgType::Id | ArgType::PbufFnum, _) => {
+                let wanted = if kind == ArgType::Id {
+                    "identifier"
+                } else {
+                    "Protocol buffers field number"
+                };
+                let got = given_name(&value);
+                return fault(&format!("'{wanted}' expected, got '{got}'"));
+            }
+        };
+        out.push(value);
+    }
+}
+
+fn value_of(value: &Arg) -> i64 {
+    match value {
+        Arg::Sint(value) => *value,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct OneBackend;
+
+    impl Objects for OneBackend {
+        fn has_backend(&self, name: &[u8]) -> bool {
+            name == b"be"
+        }
+        fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
+            backend == b"be" && server == b"s1"
+        }
+    }
+
+    fn convert(spec: Spec, given: &[Arg]) -> Result<Vec<Arg>, ArgFault> {
+        let own = Proxy {
+            name: "be",
+            defaults: false,
+            frontend: false,
+            backend: true,
+        };
+        args_from_values(spec, given.to_vec(), own, &OneBackend)
+    }
+
+    #[test]
+    fn values_of_scripts() {
+        let spec = find_conv(b"ipmask").expect("ipmask").args;
+        let fault = |given: &[Arg]| match convert(spec, given) {
+            Ok(_) => String::new(),
+            Err(e) => format!("{} {}", e.at, e.message),
+        };
+        assert_eq!(fault(&[]), "0 Mandatory argument expected");
+        assert_eq!(fault(&[Arg::Str(b"x".to_vec())]), "0 invalid IPv4 mask");
+        let three = [Arg::Sint(1), Arg::Sint(2), Arg::Sint(3)];
+        assert_eq!(fault(&three), "2 Last argument expected");
+        assert!(matches!(
+            convert(spec, &[Arg::Sint(24)]).as_deref(),
+            Ok([Arg::Ipv4(mask)]) if mask.octets() == [255, 255, 255, 0]
+        ));
+
+        let spec = find_fetch(b"srv_conn").expect("srv_conn").args;
+        for name in [&b"s1"[..], b"be/s1"] {
+            let list = convert(spec, &[Arg::Str(name.to_vec())]).expect("server");
+            assert!(matches!(&list[..], [Arg::Str(full)] if full == b"be/s1"));
+        }
+        let spec = find_fetch(b"be_conn").expect("be_conn").args;
+        assert!(matches!(convert(spec, &[]).as_deref(), Ok([Arg::Str(n)]) if n == b"be"));
+        let spec = find_fetch(b"fe_conn").expect("fe_conn").args;
+        assert!(convert(spec, &[]).is_err());
+    }
+
+    #[test]
+    fn registered_names() {
+        let mut keywords = Keywords::default();
+        keywords.add_lua_fetch(b"x");
+        keywords.add_lua_fetch(b"x");
+        keywords.add_lua_conv(b"x");
+        assert_eq!(keywords.fetches().len(), 1);
+        assert!(keywords.find_fetch(b"lua.x").is_some());
+        assert!(keywords.find_fetch(b"path").is_some());
+        assert!(keywords.find_conv(b"lua.x").is_some());
+        assert!(keywords.find_fetch(b"lua.y").is_none());
+    }
 
     #[test]
     fn names_are_unique() {

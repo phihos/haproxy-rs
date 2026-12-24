@@ -6,9 +6,10 @@ use crate::args::{self, Arg, ArgType, Spec};
 use crate::context::Context;
 use crate::late::Late;
 use crate::pattern::{Parser, PatternStore, Reader, Resolver};
-use crate::registry::{self, Conv, Fetch};
+use crate::registry::{Conv, Fetch, Keywords, LUA_PREFIX};
 use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::VarDesc;
+use std::sync::Arc;
 
 pub use crate::late::BadRegex;
 
@@ -116,6 +117,8 @@ pub struct ParseEnv<'a> {
     pub acls: AclSet,
     /// The keywords used that the runtime cannot answer yet (see `served`).
     pub unanswered: Vec<&'static str>,
+    /// The keywords scripts have registered so far.
+    pub keywords_of_scripts: Arc<Keywords>,
     /// The keywords being parsed, for late messages.
     keywords: (&'static str, &'static str),
 }
@@ -138,6 +141,7 @@ impl<'a> ParseEnv<'a> {
             proc_vars: Vec::new(),
             acls: AclSet::default(),
             unanswered: Vec::new(),
+            keywords_of_scripts: Arc::default(),
             keywords: ("", ""),
         }
     }
@@ -341,7 +345,7 @@ impl Expr {
             return Err("missing fetch method".to_string());
         }
         let name = &text[..len];
-        let Some(fetch) = registry::find_fetch(name) else {
+        let Some(fetch) = env.keywords_of_scripts.find_fetch(name) else {
             return Err(format!("unknown fetch method '{}'", lossy(name)));
         };
         let (args, end) = Expr::fetch_args(fetch, &text[len..], env)
@@ -425,7 +429,7 @@ impl Expr {
             }
             let len = keyword_len(text.get(pos..).unwrap_or_default());
             let name = &text[pos..pos + len];
-            let Some(conv) = registry::find_conv(name) else {
+            let Some(conv) = env.keywords_of_scripts.find_conv(name) else {
                 // A word of its own that is no converter is not ours.
                 if w.spaced && (new_word || pos == 0) {
                     break;
@@ -500,15 +504,23 @@ impl Expr {
 
     /// Runs the converters over a fetched sample (`sample_process_cnv`).
     pub fn convert(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-        self.convs
-            .iter()
-            .all(|c| smp.data.convert(c.conv.input) && (c.conv.run)(&c.args, smp, ctx))
+        self.convs.iter().all(|c| {
+            smp.data.convert(c.conv.input)
+                && match c.conv.name.strip_prefix(LUA_PREFIX) {
+                    Some(name) => ctx.lua_conv(name, &c.args, smp),
+                    None => (c.conv.run)(&c.args, smp, ctx),
+                }
+        })
     }
 
     /// Fetches and converts into `smp`, whose options say how (`sample_process`).
     /// On failure its flags still tell whether to try again later.
     pub fn process(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-        (self.fetch.run)(&self.args, smp, ctx) && self.convert(smp, ctx)
+        let fetched = match self.fetch.name.strip_prefix(LUA_PREFIX) {
+            Some(name) => ctx.lua_fetch(name, &self.args, smp),
+            None => (self.fetch.run)(&self.args, smp, ctx),
+        };
+        fetched && self.convert(smp, ctx)
     }
 
     /// The value as type `to` (`sample_fetch_as_type`). A result with

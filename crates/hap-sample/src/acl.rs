@@ -536,7 +536,7 @@ fn check_pattern(env: &mut ParseEnv, word: &[u8]) {
         "looks like a failed attempt at commenting an end of line"
     } else if find_keyword(word).is_some() {
         "suspiciously looks like a known acl keyword"
-    } else if len > 0 && registry::find_fetch(&word[..len]).is_some() {
+    } else if len > 0 && env.keywords_of_scripts.find_fetch(&word[..len]).is_some() {
         "suspiciously looks like a known sample fetch keyword"
     } else {
         return;

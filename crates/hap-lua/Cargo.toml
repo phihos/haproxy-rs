@@ -10,3 +10,4 @@ workspace = true
 [dependencies]
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
+hap-sample = { path = "../hap-sample" }

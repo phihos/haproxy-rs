@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    Action as Registered, PatternError, PatternOp, RuleKind, Scalar, Shared, c_bytes, concat, lock,
-    run::act,
+    Action as Registered, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar, Shared,
+    c_bytes, concat, lock, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -406,12 +406,17 @@ fn register_action(lua: &mut Lua, data: &Shared) -> Outcome {
                     .concat(),
                 );
             }
-            None => registry.actions.push(Registered {
-                kind,
-                name: name.clone(),
-                nargs,
-                function,
-            }),
+            None => {
+                registry
+                    .functions
+                    .push((Function::Action(kind), name.clone()));
+                registry.actions.push(Registered {
+                    kind,
+                    name: name.clone(),
+                    nargs,
+                    function,
+                });
+            }
         }
     }
     warn_all(warnings)
@@ -473,40 +478,51 @@ fn register_name(data: &Shared, what: &str, name: &[u8]) -> Option<Vec<u8>> {
     Some([head.as_bytes(), name, tail].concat())
 }
 
-fn register_named(
-    lua: &mut Lua,
-    data: &Shared,
-    what: &'static str,
-    name: &str,
-    kind: &str,
-) -> Outcome {
+/// `register_fetches` and `register_converters`.
+fn register_keyword(lua: &mut Lua, data: &Shared, kind: Function) -> Outcome {
+    let (name, what) = match kind {
+        Function::Fetch => ("register_fetches", "sample-fetch"),
+        _ => ("register_converters", "converter"),
+    };
     check_args(lua, 2, name)?;
     body_only(lua, data, name)?;
     let registered = c_string(lua, 1)?;
-    check_function(lua, 2)?;
-    let again = register_name(data, kind, &registered);
-    unserved(data, what)?;
-    warn_all(again.into_iter().collect())
+    let function = check_function(lua, 2)?;
+    let function = lua.create_ref(function)?;
+    let mut registry = lock(data);
+    let registry = &mut *registry;
+    let list = match kind {
+        Function::Fetch => &mut registry.fetches,
+        _ => &mut registry.converters,
+    };
+    match list.iter_mut().find(|k| k.name == registered) {
+        Some(keyword) => {
+            lua.release(std::mem::replace(&mut keyword.function, function));
+            let warning = [
+                format!("Trying to register {what} 'lua.").as_bytes(),
+                &registered,
+                b"' more than once. This will become a hard error in version 2.5.",
+            ]
+            .concat();
+            warn_all(vec![warning])
+        }
+        None => {
+            registry.functions.push((kind, registered.clone()));
+            list.push(Keyword {
+                name: registered,
+                function,
+            });
+            nothing()
+        }
+    }
 }
 
 fn register_fetches(lua: &mut Lua, data: &Shared) -> Outcome {
-    register_named(
-        lua,
-        data,
-        "core.register_fetches",
-        "register_fetches",
-        "sample-fetch",
-    )
+    register_keyword(lua, data, Function::Fetch)
 }
 
 fn register_converters(lua: &mut Lua, data: &Shared) -> Outcome {
-    register_named(
-        lua,
-        data,
-        "core.register_converters",
-        "register_converters",
-        "converter",
-    )
+    register_keyword(lua, data, Function::Converter)
 }
 
 fn register_cli(lua: &mut Lua, data: &Shared) -> Outcome {

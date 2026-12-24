@@ -34,4 +34,5 @@ pub use context::{
 pub use expr::{Expr, Own, ParseEnv};
 pub use fetch::{TooShort, find_cookie as find_rdp_cookie};
 pub use late::{BadRegex, LateArg, Objects, Proxy};
+pub use registry::Keywords;
 pub use sample::{Cast, Data, Meth, Sample, SmpType, flag, opt};
