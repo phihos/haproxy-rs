@@ -46,3 +46,8 @@ left (TLS, then QUIC), at least two on what the proxy does, at most two on confi
   in `details`. Tests alone do not make it equal to HAProxy.
 
 `port ready` validates the files.
+
+Before a test goes into `vtc`, read its configuration for what it needs, and its `REGTEST_TYPE`: tests marked `broken` fail on the reference too.
+
+Start an implementer from the main checkout (`cd` there first): its worktree begins at the commit of the directory the shell is in, and one that begins
+on another item's branch blocks that item's merge.
