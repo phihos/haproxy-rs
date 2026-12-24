@@ -1174,6 +1174,17 @@ mod tests {
     }
 
     #[test]
+    fn the_check_option_decides_which_mux_checks_may_use() {
+        let server = "server s 127.0.0.1:80 check check-proto h1";
+        let text = messages(&format!(
+            "backend b\n mode http\n option httpchk\n {server}\n"
+        ));
+        assert!(!text.iter().any(|m| m.contains("MUX")), "{text:?}");
+        let text = messages(&format!("backend b\n mode http\n {server}\n"));
+        assert!(text.iter().any(|m| m.contains("MUX")), "{text:?}");
+    }
+
+    #[test]
     fn http_options_are_dropped_in_tcp_mode() {
         let text = messages(
             "listen l\n bind :1\n timeout client 1s\n option forwardfor\n option \

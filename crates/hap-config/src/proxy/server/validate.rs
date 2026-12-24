@@ -464,14 +464,16 @@ fn post_check_servers(
             sockets += 1;
             continue;
         }
-        // The mux of a check must speak what the option asks for, TCP without one.
-        let wanted = match proxy.options.check {
-            Some(Check::Http { .. }) => MuxMode::Http,
-            Some(Check::Spop) => MuxMode::Spop,
-            _ => MuxMode::Tcp,
-        };
+        // C: init_srv_check(): HTTP and SPOP muxes serve their own checks
+        // only, and the TCP one all but HTTP checks.
+        let http = matches!(proxy.options.check, Some(Check::Http { .. }));
+        let spop = matches!(proxy.options.check, Some(Check::Spop));
         let mux = server.settings.check.mux;
-        if mux.is_some_and(|m| m.mode != wanted) {
+        if mux.is_some_and(|m| match m.mode {
+            MuxMode::Http => !http,
+            MuxMode::Spop => !spop,
+            MuxMode::Tcp => http,
+        }) {
             diag.alert(format!(
                 "{about}{}' uses an incompatible MUX protocol for the selected check type",
                 lossy(&server.name)
