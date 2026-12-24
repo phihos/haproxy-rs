@@ -1,0 +1,19 @@
+title = "TLS algorithms beyond what graviola has"
+status = "ready"
+priority = 14
+depends_on = ["tls-frontend", "tls-backend"]
+touches = ["crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/crypto/"]
+subsystems = []
+upstream = ["OpenSSL 3.5: the algorithms the reference offers by default", "docs/DEVIATIONS.md"]
+vtc = []
+details = """
+The entries on TLS in docs/DEVIATIONS.md, one by one. rustls 0.23 takes algorithms from outside: SupportedKxGroup, KeyProvider and SigningKey, WebPkiSupportedAlgorithms, Tls12AeadAlgorithm, KeyExchangeAlgorithm::DHE.
+Deviate only where it is not possible otherwise: that a library lacks something is no reason if it takes it from outside. Conditions for each addition: no C, a maintained released crate (no pre-release),
+operations with secret keys in constant time, no open RustSec advisory that concerns the use (the rsa crate had one about timing: look). Never the features ring or aws-lc-rs of rustls. What fails a condition
+stays a deviation with that reason in one sentence. Until something works a start refuses and names it, as today.
+Expected to be possible: P-521 (keys, signatures of CAs, group secp521r1), SHA-224 signatures, RSA-PSS keys, the CCM suites of both versions, DHE in TLS 1.2 with ssl-dh-param-file and tune.ssl.default-dh-param.
+To be examined: secp256k1, brainpool, P-224, Ed448, DSA, ML-DSA, RSA below 2048 and above 8192 bits.
+Expected to be impossible: SSLv3, TLS 1.0 and 1.1, static RSA, CBC, PSK, SRP, NULL, engines. Verify it in the source of rustls and give the reason.
+First hand in the table (possible, crate, version, advisory, constant time, or the reason against), then build in the order of what users have: P-521, RSA-PSS, DHE, the rest.
+Proof: compare-tls-handshakes with each addition against the reference and openssl s_client, both directions; known-answer tests; compare-tls-lists for what a list selects.
+"""

@@ -1,0 +1,16 @@
+title = "Encrypted private keys and certificate checks which need no TLS library"
+status = "ready"
+priority = 13
+depends_on = ["tls-frontend"]
+touches = ["crates/hap-tls/src/store/decrypt.rs", "crates/hap-tls/src/server/chain.rs"]
+subsystems = []
+upstream = ["OpenSSL 3.5: crypto/pkcs12, crypto/asn1/p5_pbe.c, crypto/x509/v3_addr.c, v3_asid.c, v3_ncons.c"]
+vtc = []
+details = """
+Deviate only where it is not possible otherwise: that a library lacks something is no reason if it takes it from outside. Conditions for each addition: no C, a maintained released crate (no pre-release),
+operations with secret keys in constant time, no open RustSec advisory that concerns the use (the rsa crate had one about timing: look). Never the features ring or aws-lc-rs of rustls. What fails a condition
+stays a deviation with that reason in one sentence. Until something works a start refuses and names it, as today.
+Private keys encrypted with PBES1, PKCS#12 PBE (RC2, RC4, 3DES), DES, Camellia and ARIA, also the old PEM form with DEK-Info. Reading a key at the start handles no attacker's input in time, but the result is a secret.
+Chains with the extensions of RFC 3779, name constraints on xn-- mail addresses, revocation lists with an extension that cannot be read: do what C does. See the last report of tls-frontend for what is missing.
+Proof: keys made by openssl with every algorithm it lists, compare-certificates, the certificate cases of compare-tls-handshakes.
+"""
