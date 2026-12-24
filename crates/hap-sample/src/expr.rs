@@ -2,12 +2,15 @@
 //! C: sample.c: sample_parse_expr, sample_parse_expr_cnv, sample_process
 
 use crate::acl::AclSet;
-use crate::args::{self, Arg};
+use crate::args::{self, Arg, ArgType, Spec};
 use crate::context::Context;
+use crate::late::Late;
 use crate::pattern::{Parser, PatternStore, Reader, Resolver};
 use crate::registry::{self, Conv, Fetch};
 use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::VarDesc;
+
+pub use crate::late::BadRegex;
 
 /// Where arguments are used (`ARGC_*`), which late error messages name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,7 +43,7 @@ pub enum ArgContext {
 }
 
 impl ArgContext {
-    fn place(self) -> &'static str {
+    pub(crate) fn place(self) -> &'static str {
         match self {
             ArgContext::Acl => "in",
             ArgContext::Stk => "in stick rule in",
@@ -78,47 +81,6 @@ pub struct Warning {
     pub message: String,
 }
 
-/// A regular expression that did not compile. C only compiles them when the
-/// proxy is complete, so the message is due then.
-#[derive(Debug, Clone)]
-pub struct BadRegex {
-    context: ArgContext,
-    fetch: &'static str,
-    conv: &'static str,
-    file: String,
-    line: u32,
-    source: String,
-    arg: usize,
-    /// `None` if there is no regex at all.
-    error: Option<String>,
-}
-
-impl BadRegex {
-    /// The message for the proxy `proxy` (`smp_resolve_args`).
-    pub fn message(&self, proxy: &str) -> String {
-        let ctx = if self.context == ArgContext::Acl {
-            "ACL keyword"
-        } else {
-            "sample fetch keyword"
-        };
-        let tail = format!(
-            "in arg {} of conversion keyword '{}' for {ctx} '{}' {} proxy '{proxy}'",
-            self.arg + 1,
-            self.conv,
-            self.fetch,
-            self.context.place()
-        );
-        let (file, line) = (&self.file, self.line);
-        match &self.error {
-            Some(error) => format!(
-                "parsing [{file}:{line}]: error in regex '{}' {tail} : {error}.\n",
-                self.source
-            ),
-            None => format!("parsing [{file}:{line}]: missing regex {tail}.\n"),
-        }
-    }
-}
-
 /// What parsing needs to know and what it leaves behind.
 pub struct ParseEnv<'a> {
     pub file: String,
@@ -131,6 +93,8 @@ pub struct ParseEnv<'a> {
     /// Reads pattern and map files.
     pub read_file: Reader<'a>,
     pub warnings: Vec<Warning>,
+    /// The arguments to resolve when everything is read, in C's order: names,
+    /// and the regular expressions that did not compile.
     pub bad_regexes: Vec<BadRegex>,
     pub patterns: PatternStore,
     /// `proc` variables that exist from the start.
@@ -181,6 +145,14 @@ impl<'a> ParseEnv<'a> {
         });
     }
 
+    /// Names the keyword in the late messages of the arguments recorded since
+    /// there were `from` of them (an ACL keyword instead of its fetch).
+    pub(crate) fn rename_late(&mut self, from: usize, fetch: &'static str) {
+        for late in self.bad_regexes.iter_mut().skip(from) {
+            late.set_fetch(fetch);
+        }
+    }
+
     pub(crate) fn set_keywords(&mut self, fetch: &'static str, conv: &'static str) {
         self.keywords = (fetch, conv);
     }
@@ -198,16 +170,43 @@ impl<'a> ParseEnv<'a> {
         };
         match compiled {
             Ok(r) => args[at] = Arg::Regex(std::sync::Arc::new(r)),
-            Err(error) => self.bad_regexes.push(BadRegex {
-                context: self.context,
-                fetch: self.keywords.0,
-                conv: self.keywords.1,
-                file: self.file.clone(),
-                line: self.line,
-                source: shown,
-                arg: at,
-                error,
-            }),
+            Err(error) => self.late(
+                at,
+                Late::Regex {
+                    source: shown,
+                    error,
+                },
+            ),
+        }
+    }
+
+    /// Remembers an argument of the keyword being parsed for later.
+    fn late(&mut self, at: usize, what: Late) {
+        self.bad_regexes.push(BadRegex::new(
+            self.context,
+            self.keywords,
+            (self.file.clone(), self.line),
+            at,
+            what,
+        ));
+    }
+
+    /// Remembers the names among `args`, which are looked up when the
+    /// configuration is complete.
+    fn names(&mut self, spec: Spec, args: &[Arg]) {
+        for (at, (arg, &kind)) in args.iter().zip(spec.types).enumerate() {
+            if let Arg::Str(name) = arg
+                && kind.is_name()
+                && kind != ArgType::Id
+            {
+                self.late(
+                    at,
+                    Late::Name {
+                        kind,
+                        name: name.clone(),
+                    },
+                );
+            }
         }
     }
 }
@@ -321,6 +320,7 @@ impl Expr {
         let parsed = args::parse(text, fetch.args, env.bufsize)
             .map_err(|e| FetchArgError::Syntax(e.message))?;
         let mut list = parsed.args;
+        env.names(fetch.args, &list);
         if parsed.allocated
             && let Some(check) = fetch.check
         {
@@ -399,6 +399,7 @@ impl Expr {
             })?;
             pos += parsed.end;
             let mut list = parsed.args;
+            env.names(conv.args, &list);
             if let Some(check) = conv.check {
                 check(&mut list, env)
                     .map_err(|e| format!("invalid args in converter '{}' : {e}", conv.name))?;

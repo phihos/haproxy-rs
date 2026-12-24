@@ -22,6 +22,17 @@ pub enum ArgType {
     Size,
     /// A regular expression, compiled when the proxy is finished.
     Reg,
+    /// The name of a frontend, looked up when everything is read, as are the
+    /// other names below.
+    Fe,
+    Be,
+    Tab,
+    Srv,
+    Usr,
+    /// An identifier somebody else gives a meaning.
+    Id,
+    /// A protocol buffers field number, such as `1.2`.
+    PbufFnum,
 }
 
 impl ArgType {
@@ -36,7 +47,23 @@ impl ArgType {
             ArgType::Time => "delay",
             ArgType::Size => "size",
             ArgType::Reg => "regex",
+            ArgType::Fe => "frontend",
+            ArgType::Be => "backend",
+            ArgType::Tab => "table",
+            ArgType::Srv => "server",
+            ArgType::Usr => "user list",
+            ArgType::Id => "identifier",
+            ArgType::PbufFnum => "Protocol buffers field number",
         }
+    }
+
+    /// Whether the argument is a name to be resolved later. Such a name may be
+    /// empty.
+    pub(crate) fn is_name(self) -> bool {
+        matches!(
+            self,
+            ArgType::Fe | ArgType::Be | ArgType::Tab | ArgType::Srv | ArgType::Usr | ArgType::Id
+        )
     }
 }
 
@@ -67,6 +94,8 @@ pub enum Arg {
     RegexSource(Vec<u8>),
     Map(Arc<crate::pattern::Map>),
     Acls(Arc<crate::acl::Condition>),
+    /// The field numbers of `protobuf` and `ungrpc`.
+    Fields(Arc<[u32]>),
     /// The table of the `tr` converter.
     Table(Arc<[u8; 256]>),
 }
@@ -115,6 +144,27 @@ pub struct ArgError {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// `parse_dotted_uints()`: numbers separated by dots, as far as a NUL.
+fn dotted_uints(text: &[u8]) -> Option<Vec<u32>> {
+    let text = text.split(|&c| c == 0).next().unwrap_or_default();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let mut value = 0u32;
+        while let Some(d) = text.get(at).filter(|c| c.is_ascii_digit()) {
+            value = value.wrapping_mul(10).wrapping_add(u32::from(d - b'0'));
+            at += 1;
+        }
+        match text.get(at) {
+            None => {}
+            Some(b'.') if at + 1 < text.len() => at += 1,
+            Some(_) => return None,
+        }
+        out.push(value);
+    }
+    Some(out)
 }
 
 /// Parses the arguments `spec` describes from `input`, which starts right after
@@ -188,7 +238,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
             }
 
             let empty = word.is_empty();
-            if empty && !matches!(kind, ArgType::Str | ArgType::Reg) {
+            if empty && !kind.is_name() && !matches!(kind, ArgType::Str | ArgType::Reg) {
                 // The slot already has its type, with a zero value.
                 if out.count > 0 {
                     out.args.push(match kind {
@@ -214,7 +264,14 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
 
             // What C parses stops at a NUL.
             let value = match kind {
-                ArgType::Str => Some(Arg::Str(word.clone())),
+                ArgType::Str
+                | ArgType::Fe
+                | ArgType::Be
+                | ArgType::Tab
+                | ArgType::Srv
+                | ArgType::Usr
+                | ArgType::Id => Some(Arg::Str(word.clone())),
+                ArgType::PbufFnum => dotted_uints(&word).map(|v| Arg::Fields(v.into())),
                 ArgType::Reg => Some(Arg::RegexSource(word.clone())),
                 ArgType::Sint => {
                     let (v, used) = read_i64(&word);

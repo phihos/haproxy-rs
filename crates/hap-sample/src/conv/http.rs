@@ -2,13 +2,37 @@
 //! C: http_conv.c
 
 use crate::args::{Arg, ArgType, Args, NONE, Spec};
-use crate::context::Context;
+use crate::context::{Context, Direction};
 use crate::expr::ParseEnv;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Sample, SmpType as T, flag};
 use crate::strftime::strftime;
 use hap_core::time::{parse_http_date, timegm};
 use hap_http::header::{language_range_matches, parse_qvalue};
+
+const INDEX: Spec = Spec {
+    min: 1,
+    types: &[ArgType::Sint],
+};
+
+/// The hardening rules that reject a message, by their bit
+/// (`http_hardening_kws`).
+const REJECTING: &[(u32, &str)] = &[
+    (0x1, "reject-duplicate-host-header"),
+    (0x2, "reject-lowercase-method"),
+    (0x4, "reject-underscore-in-header-name"),
+    (0x8, "reject-underscore-in-trailer-name"),
+    (0x200, "reject-header-trailer-folding"),
+    (0x400, "reject-ctl-in-header-trailer"),
+    (0x800, "reject-content-length-with-te"),
+    (0x1000, "reject-content-length-leading-zero"),
+    (0x2000, "reject-duplicate-content-length"),
+    (0x4000, "reject-forbidden-payload"),
+    (0x8000, "reject-out-of-range-status"),
+    (0x10000, "reject-advanced-methods"),
+    (0x20000, "reject-unexpected-request-payload"),
+    (0x40000, "reject-unexpected-request-upgrade"),
+];
 
 pub(super) const TABLE: &[Conv] = &[
     conv(
@@ -23,6 +47,9 @@ pub(super) const TABLE: &[Conv] = &[
         http_date,
     ),
     conv("date", NONE, None, T::Str, T::Sint, date),
+    conv("hdng_rej_name", NONE, None, T::Sint, T::Str, hdng_rej_name),
+    conv("capture-req", INDEX, None, T::Str, T::Str, capture_req),
+    conv("capture-res", INDEX, None, T::Str, T::Str, capture_res),
     conv(
         "language",
         Spec {
@@ -57,6 +84,36 @@ pub(super) const TABLE: &[Conv] = &[
         url_enc,
     ),
 ];
+
+/// The name of the lowest rejecting rule in a mask of hardening conditions.
+fn hdng_rej_name(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+    let mask = smp.data.sint() as u32;
+    let Some((_, name)) = REJECTING
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .min_by_key(|(bit, _)| *bit)
+    else {
+        return false;
+    };
+    smp.set_str(*name);
+    smp.flags |= flag::CONST;
+    true
+}
+
+fn capture(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context, side: Direction) -> bool {
+    let Some(Ok(index)) = args.sint_at(0).map(usize::try_from) else {
+        return false;
+    };
+    ctx.set_capture(side, index, smp.data.bytes())
+}
+
+fn capture_req(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    capture(args, smp, ctx, Direction::Request)
+}
+
+fn capture_res(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    capture(args, smp, ctx, Direction::Response)
+}
 
 /// The time units of `date` and `http_date`, as fractions of a second.
 pub(crate) fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {

@@ -1,5 +1,6 @@
 //! Converters.
 
+mod control;
 mod http;
 mod json;
 mod map;
@@ -20,6 +21,7 @@ pub(crate) const TABLES: &[&[Conv]] = &[
     time::TABLE,
     json::TABLE,
     http::TABLE,
+    control::TABLE,
     map::TABLE,
     var::TABLE,
 ];

@@ -547,6 +547,16 @@ pub struct Index {
 }
 
 impl Index {
+    /// The patterns, in the order they were declared.
+    pub fn patterns(&self) -> Vec<Vec<u8>> {
+        let tables = self.read();
+        let mut ids: Vec<&u64> = tables.entries.keys().collect();
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| tables.entries.get(id).map(|(e, _)| e.key.clone()))
+            .collect()
+    }
+
     pub fn method(&self) -> Match {
         self.kind.method
     }

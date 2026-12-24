@@ -261,6 +261,8 @@ pub mod flag {
     /// The text is a constant of the configuration or of the message, which
     /// some converters treat differently.
     pub const CONST: u32 = 1 << 7;
+    /// Every `VOL_*` flag.
+    pub const VOLATILE: u32 = VOL_TEST | VOL_1ST | VOL_HDR | VOL_TXN | VOL_SESS;
 }
 
 /// Fetch options (`SMP_OPT_*`).
@@ -280,8 +282,13 @@ pub enum Cursor {
     #[default]
     None,
     Header(HeaderPos),
-    /// Offset in the request target.
+    /// Offset in the request target or in the body.
     Offset(usize),
+    /// A header holding cookies and how far it has been read.
+    Cookie {
+        header: HeaderPos,
+        at: usize,
+    },
 }
 
 /// A value being fetched and converted.

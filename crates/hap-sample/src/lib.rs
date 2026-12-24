@@ -16,6 +16,7 @@ mod context;
 mod conv;
 pub mod expr;
 mod fetch;
+mod late;
 pub mod logformat;
 pub mod pattern;
 pub mod place;
@@ -25,6 +26,7 @@ mod sample;
 mod strftime;
 pub mod vars;
 
-pub use context::{Addresses, Context, Direction, LocalTime, Names};
+pub use context::{Addresses, Buffer, Condition, Context, Direction, LocalTime, Measure, Names};
 pub use expr::{Expr, ParseEnv};
+pub use late::{BadRegex, LateArg, Objects, Proxy};
 pub use sample::{Data, Meth, Sample, SmpType, flag, opt};

@@ -70,10 +70,6 @@ pub(super) const TABLE: &[Fetch] = &[
     header("hdr_cnt", NAME, T::Sint, RQ, sided!(hdr_cnt, Q)),
     header("hdr_ip", HDR, T::Addr, RQ, sided!(hdr_ip, Q)),
     header("hdr_val", HDR, T::Sint, RQ, sided!(hdr_val, Q)),
-    fetch("http_auth_type", NONE, None, T::Str, RQ, auth_type),
-    fetch("http_auth_user", NONE, None, T::Str, RQ, auth_user),
-    fetch("http_auth_pass", NONE, None, T::Str, RQ, auth_pass),
-    fetch("http_auth_bearer", NAME, None, T::Str, RQ, auth_bearer),
     fetch(
         "http_first_req",
         NONE,
@@ -133,6 +129,8 @@ pub(super) const TABLE: &[Fetch] = &[
     header("shdr_val", HDR, T::Sint, RS, sided!(hdr_val, S)),
     fetch("status", NONE, None, T::Sint, use_::HRSHP, status),
     fetch("url", NONE, None, T::Str, ALIAS, url),
+    fetch("url32", NONE, None, T::Sint, ALIAS, url32),
+    fetch("url32+src", NONE, None, T::Bin, ALIAS, url32_src),
     fetch("url_ip", NONE, None, T::Ipv4, RQ, url_ip),
     fetch("url_port", NONE, None, T::Sint, RQ, url_port),
     fetch("url_param", PARAM, None, T::Str, ALIAS, url_param),
@@ -150,7 +148,11 @@ fn check_occurrence(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String>
 
 /// The message of `side` if it is being processed and its start line is in
 /// (`smp_prefetch_htx`).
-fn message<'c>(smp: &mut Sample, ctx: &'c dyn Context, side: Direction) -> Option<&'c Message> {
+pub(super) fn message<'c>(
+    smp: &mut Sample,
+    ctx: &'c dyn Context,
+    side: Direction,
+) -> Option<&'c Message> {
     if Direction::of(smp.opt) != side {
         return None;
     }
@@ -170,7 +172,7 @@ fn request_line<'c>(smp: &mut Sample, ctx: &'c dyn Context) -> Option<&'c Reques
     message(smp, ctx, Q)?.request_line()
 }
 
-fn set_const(smp: &mut Sample, value: Vec<u8>, flags: u32) -> bool {
+pub(super) fn set_const(smp: &mut Sample, value: Vec<u8>, flags: u32) -> bool {
     smp.set_str(value);
     smp.flags = flags | flag::CONST;
     true
@@ -322,12 +324,11 @@ fn baseq(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     host_and_path(smp, ctx, true)
 }
 
-fn base32(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let Some(msg) = message(smp, ctx, Q) else {
-        return false;
-    };
+/// The hash of the first `Host` header and of the path, as `base32` and
+/// `url32` compute it.
+fn host_path_hash(msg: &Message, full: bool) -> u32 {
     let host = msg
-        .find_header(b"host", None, false)
+        .find_header(b"host", None, full)
         .map(|p| msg.header_value(&p))
         .unwrap_or_default();
     let path = msg
@@ -342,16 +343,32 @@ fn base32(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             .wrapping_add(h.wrapping_shl(16))
             .wrapping_sub(h)
     });
-    smp.set_sint(full_hash(hash).into());
+    full_hash(hash)
+}
+
+fn hashed(smp: &mut Sample, ctx: &mut dyn Context, full: bool) -> bool {
+    let Some(msg) = message(smp, ctx, Q) else {
+        return false;
+    };
+    smp.set_sint(host_path_hash(msg, full).into());
     smp.flags = flag::VOL_1ST;
     true
 }
 
-fn base32_src(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+fn base32(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    hashed(smp, ctx, false)
+}
+
+fn url32(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    hashed(smp, ctx, true)
+}
+
+/// The hash followed by the client's address.
+fn with_source(smp: &mut Sample, ctx: &mut dyn Context, full: bool) -> bool {
     let Some(source) = ctx.client().source else {
         return false;
     };
-    if !base32(args, smp, ctx) {
+    if !hashed(smp, ctx, full) {
         return false;
     }
     let mut out = (smp.data.sint() as u32).to_be_bytes().to_vec();
@@ -361,6 +378,14 @@ fn base32_src(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     }
     smp.data = Data::Bin(out);
     true
+}
+
+fn base32_src(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with_source(smp, ctx, false)
+}
+
+fn url32_src(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with_source(smp, ctx, true)
 }
 
 fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
@@ -409,7 +434,7 @@ fn url_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         let _ = message(smp, ctx, Q);
         return false;
     };
-    let mut at = match start {
+    let at = match start {
         Some(at) => at,
         None => {
             if message(smp, ctx, Q).is_none() {
@@ -421,14 +446,26 @@ fn url_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             }
         }
     };
-    let target = &line.uri;
+    next_param(smp, &line.uri, at, name, delim, insensitive)
+}
+
+/// The next value of the parameter `name` of `list` from offset `at`, with the
+/// cursor left behind it (`smp_fetch_param`).
+pub(super) fn next_param(
+    smp: &mut Sample,
+    list: &[u8],
+    mut at: usize,
+    name: &[u8],
+    delim: u8,
+    insensitive: bool,
+) -> bool {
     loop {
         let Some((value, rest)) =
-            params::next_value(&target[at.min(target.len())..], name, delim, insensitive)
+            params::next_value(&list[at.min(list.len())..], name, delim, insensitive)
         else {
             return false;
         };
-        at = target.len() - rest.len();
+        at = list.len() - rest.len();
         // a string cannot hold a NUL
         if value.contains(&0) {
             continue;
@@ -436,7 +473,7 @@ fn url_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         smp.set_str(value);
         smp.flags = flag::VOL_1ST | flag::CONST;
         smp.cursor = Cursor::Offset(at);
-        if at < target.len() {
+        if at < list.len() {
             smp.flags |= flag::NOT_LAST;
         }
         return true;
@@ -631,90 +668,4 @@ fn hdr_names(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context, side: Direct
     smp.set_str(out);
     smp.flags = flag::VOL_HDR;
     true
-}
-
-/// The scheme and the credentials of the request's `Authorization` header.
-fn authorization<'c>(ctx: &'c dyn Context, msg: &'c Message) -> Option<(&'c [u8], &'c [u8])> {
-    let name: &[u8] = if ctx.proxy_connection() {
-        b"proxy-authorization"
-    } else {
-        b"authorization"
-    };
-    let pos = msg.find_header(name, None, false)?;
-    let value = msg.header_value(&pos);
-    let space = value.iter().position(|&c| c == b' ').filter(|&i| i > 0)?;
-    let rest = &value[space..];
-    let spaces = rest.iter().take_while(|&&c| c == b' ').count();
-    Some((&value[..space], &rest[spaces..]))
-}
-
-/// The user and password of `Basic` authentication.
-fn basic(smp: &mut Sample, ctx: &mut dyn Context) -> Option<(Vec<u8>, Vec<u8>)> {
-    let msg = message(smp, ctx, Q)?;
-    let (scheme, data) = authorization(ctx, msg)?;
-    if !scheme.eq_ignore_ascii_case(b"basic") {
-        return None;
-    }
-    let decoded = hap_core::base64::decode(data).ok()?;
-    let text = decoded.split(|&c| c == 0).next().unwrap_or_default();
-    let colon = text.iter().position(|&c| c == b':')?;
-    Some((text[..colon].to_vec(), text[colon + 1..].to_vec()))
-}
-
-fn auth_type(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let is_basic = basic(smp, ctx).is_some();
-    let kind: &[u8] = if is_basic {
-        b"Basic"
-    } else {
-        let bearer = message(smp, ctx, Q)
-            .and_then(|m| authorization(ctx, m))
-            .is_some_and(|(s, _)| s.eq_ignore_ascii_case(b"bearer"));
-        if !bearer {
-            return false;
-        }
-        b"Bearer"
-    };
-    smp.set_str(kind);
-    smp.flags = flag::CONST;
-    true
-}
-
-fn auth_user(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    match basic(smp, ctx) {
-        Some((user, _)) => set_const(smp, user, 0),
-        None => false,
-    }
-}
-
-fn auth_pass(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    match basic(smp, ctx) {
-        Some((_, pass)) => set_const(smp, pass, 0),
-        None => false,
-    }
-}
-
-fn auth_bearer(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let Some(msg) = message(smp, ctx, Q) else {
-        return false;
-    };
-    let token = match args.str_at(0) {
-        // any header, read as `Bearer <token>`
-        Some(name) => msg.find_header(name, None, false).and_then(|pos| {
-            let value = msg.header_value(&pos);
-            let space = value.iter().position(|&c| c == b' ').filter(|&i| i > 0)?;
-            if !value[..space].eq_ignore_ascii_case(b"bearer") {
-                return None;
-            }
-            let rest = &value[space + 1..];
-            let spaces = rest.iter().take_while(|&&c| c == b' ').count();
-            Some(&rest[spaces..])
-        }),
-        None => authorization(ctx, msg)
-            .filter(|(s, _)| s.eq_ignore_ascii_case(b"bearer"))
-            .map(|(_, data)| data),
-    };
-    match token.map(<[u8]>::to_vec) {
-        Some(token) => set_const(smp, token, 0),
-        None => false,
-    }
 }

@@ -44,15 +44,26 @@ const fn keyword(name: &'static str, fetch: &'static str, method: Match) -> Keyw
 
 const FAMILIES: &[[Keyword; 8]] = &[
     family!("base", "base"),
+    family!("cook", "req.cook"),
     family!("hdr", "req.hdr"),
     family!("path", "path"),
+    family!("scook", "res.cook"),
     family!("shdr", "res.hdr"),
     family!("url", "url"),
     family!("urlp", "urlp"),
 ];
 
 const OTHERS: &[Keyword] = &[
+    keyword("http_auth_group", "http_auth_group", Match::Str),
     keyword("method", "method", Match::Meth),
+    keyword("payload", "req.payload", Match::Bin),
+    keyword("payload_lv", "req.payload_lv", Match::Bin),
+    keyword("req_rdp_cookie", "req.rdp_cookie", Match::Str),
+    keyword("req_rdp_cookie_cnt", "req.rdp_cookie_cnt", Match::Int),
+    keyword("req_ssl_sni", "req.ssl_sni", Match::Str),
+    // these two read their patterns as versions
+    keyword("req_ssl_ver", "req.ssl_ver", Match::Int),
+    keyword("req.ssl_ver", "req.ssl_ver", Match::Int),
     keyword("req_ver", "req.ver", Match::Str),
     keyword("resp_ver", "res.ver", Match::Str),
 ];
@@ -78,10 +89,26 @@ pub struct AclExpr {
     /// One for each `-f` file and one for the inline patterns, which keep
     /// them up to date.
     indexes: Vec<Arc<Index>>,
+    /// The patterns are groups, one of which the user the value names must
+    /// belong to (`pat_match_auth`).
+    groups: bool,
 }
 
 impl AclExpr {
-    fn matches(&self, smp: &Sample) -> bool {
+    /// The userlist an `http_auth_group` expression looks its users up in,
+    /// with the groups it wants. Every group must exist in the list
+    /// (`acl_find_targets`).
+    pub fn userlist_groups(&self) -> Option<(&[u8], Vec<Vec<u8>>)> {
+        use crate::args::Args;
+        if self.keyword != "http_auth_group" {
+            return None;
+        }
+        let list = self.expr.args.str_at(0).unwrap_or_default();
+        let groups = self.indexes.iter().flat_map(|i| i.patterns()).collect();
+        Some((list, groups))
+    }
+
+    fn matches(&self, smp: &Sample, ctx: &dyn Context) -> bool {
         if self.method == Match::Found {
             return true;
         }
@@ -91,6 +118,17 @@ impl AclExpr {
         }
         if self.method == Match::Bool {
             return data.sint() != 0;
+        }
+        if self.groups {
+            use crate::args::Args;
+            let list = self.expr.args.str_at(0).unwrap_or_default();
+            return ctx
+                .user_groups(list, data.bytes())
+                .into_iter()
+                .any(|group| {
+                    let group = crate::sample::Data::Str(group);
+                    self.indexes.iter().any(|i| i.find(&group).is_some())
+                });
         }
         self.indexes.iter().any(|i| i.find(&data).is_some())
     }
@@ -174,7 +212,6 @@ const DEFAULTS: &[(&str, &[&str])] = &[
     ("HTTP_URL_SLASH", &["url_beg", "/"]),
     ("HTTP_URL_STAR", &["url", "*"]),
     ("HTTP_CONTENT", &["req.hdr_val(content-length)", "gt", "0"]),
-    // these need fetches that do not exist yet
     ("RDP_COOKIE", &["req.rdp_cookie_cnt", "gt", "0"]),
     ("REQ_CONTENT", &["req.len", "gt", "0"]),
     ("WAIT_END", &["wait_end"]),
@@ -211,6 +248,60 @@ fn apply_operator(op: &str, word: &[u8]) -> Result<Vec<u8>, String> {
     .into_bytes())
 }
 
+/// A version such as `3.1` or a range of them, as a range of integers
+/// (`pat_parse_dotted_ver`).
+fn dotted_version(word: &[u8]) -> Result<Vec<u8>, String> {
+    /// `strl2llrc()`, which takes bytes below `0` for negative digits.
+    fn number(text: &[u8]) -> Option<i64> {
+        let (negative, digits) = match text.split_first()? {
+            (b'-', rest) if !rest.is_empty() => (true, rest),
+            (b'-', _) => return None,
+            _ => (false, text),
+        };
+        digits.iter().try_fold(0i64, |v, &c| {
+            let digit = i64::from(c as i8) - i64::from(b'0');
+            if digit > 9 {
+                return None;
+            }
+            let v = v.checked_mul(10)?;
+            if negative {
+                v.checked_sub(digit)
+            } else {
+                v.checked_add(digit)
+            }
+        })
+    }
+    fn version(text: &[u8]) -> Option<i64> {
+        let dot = text.iter().position(|&c| c == b'.');
+        let major = number(&text[..dot.unwrap_or(text.len())])?;
+        let minor = match dot {
+            Some(dot) => number(&text[dot + 1..])?,
+            None => 0,
+        };
+        (major < 65536 && minor < 65536).then_some(major << 16 | (minor & 0xffff))
+    }
+    let bad = |what: &str| format!("'{}' is not {what}", lossy(word));
+    let range = || bad("a valid dotted number range");
+    let text = match word.iter().position(|&c| c == b':' || c == b'-') {
+        None => version(word)
+            .ok_or_else(|| bad("a dotted number"))?
+            .to_string(),
+        Some(0) if word.len() > 1 => format!(":{}", version(&word[1..]).ok_or_else(range)?),
+        Some(at) if at == word.len() - 1 => {
+            format!("{}:", version(&word[..at]).ok_or_else(range)?)
+        }
+        Some(at) => {
+            let low = version(&word[..at]).ok_or_else(range)?;
+            let high = version(&word[at + 1..]).ok_or_else(range)?;
+            if low > high {
+                return Err(range());
+            }
+            format!("{low}:{high}")
+        }
+    };
+    Ok(text.into_bytes())
+}
+
 /// Parses `<subject> [<options>] [<pattern>...]` (`parse_acl_expr`). The words
 /// end at the first empty one.
 pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String> {
@@ -226,6 +317,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let fetch = keyword.and_then(|k| registry::find_fetch(k.fetch.as_bytes()));
     let (expr, converted) = if let (Some(keyword), Some(fetch)) = (keyword, fetch) {
         let len = keyword_len(subject);
+        let late = env.bad_regexes.len();
         let (args, used) = Expr::fetch_args(fetch, &subject[len..], env).map_err(|e| match e {
             crate::expr::FetchArgError::Syntax(e) => {
                 format!("ACL keyword '{}' : {e}", keyword.name)
@@ -234,6 +326,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
                 format!("in argument to '{}', {e}", keyword.name)
             }
         })?;
+        env.rename_late(late, keyword.name);
         let mut expr = Expr {
             fetch,
             args,
@@ -351,6 +444,8 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         }
     }
     let method = method.ok_or_else(need_method)?;
+    // `-m` replaces the keyword's own matching
+    let groups = name == "http_auth_group" && !forced;
 
     if let Some(k) = keyword {
         let positional = matches!(
@@ -374,14 +469,24 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let file = env.patterns.inline();
     let kind = IndexKind {
         method,
-        flags,
+        flags: if groups {
+            MatchFlags {
+                ignore_case: false,
+                ..flags
+            }
+        } else {
+            flags
+        },
         values: None,
     };
     indexes.push(file.index(kind, env.parser()).map_err(|e| e.message)?);
     let mut op = "eq";
     for &word in rest {
         let mut pattern = std::borrow::Cow::Borrowed(word);
-        if matches!(method, Match::Int | Match::Len) {
+        let versions = matches!(name, "req_ssl_ver" | "req.ssl_ver") && !forced;
+        if versions {
+            pattern = dotted_version(word)?.into();
+        } else if matches!(method, Match::Int | Match::Len) {
             if let Some(found) = operator(word) {
                 op = found;
                 continue;
@@ -400,6 +505,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         method,
         expect,
         indexes,
+        groups,
     })
 }
 
@@ -743,7 +849,7 @@ fn test_acl(acl: &Acl, opt_bits: u32, ctx: &mut dyn Context) -> Test {
                 }
                 break;
             }
-            if e.matches(&smp) {
+            if e.matches(&smp, ctx) {
                 return Test::Pass;
             }
             if smp.flags & flag::NOT_LAST == 0 {

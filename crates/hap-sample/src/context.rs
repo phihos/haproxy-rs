@@ -2,10 +2,11 @@
 //! default for "not there", so a context only implements what exists at its
 //! point of processing.
 
+use crate::logformat::LogContext;
 use crate::sample::opt;
 use crate::vars::{VarLimits, VarScopes};
 use hap_core::time::Tm;
-use hap_http::message::Message;
+use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use std::net::SocketAddr;
 
 /// The half of a transaction a fetch reads.
@@ -35,6 +36,25 @@ pub struct LocalTime {
     pub offset: i32,
     /// The abbreviation of the zone.
     pub zone: String,
+}
+
+/// What the payload fetches see of a channel.
+#[derive(Debug, Clone, Copy)]
+pub enum Buffer<'a> {
+    /// An HTTP stream, whose buffer holds a parsed message of `used` bytes of
+    /// payload (`htx->data`). Only its length can be asked for.
+    Http { used: usize },
+    /// The bytes received in TCP mode.
+    Raw {
+        data: &'a [u8],
+        /// The size of the buffer, which nothing can exceed.
+        size: usize,
+        /// How much may be in the buffer at once while receiving
+        /// (`channel_recv_limit`).
+        limit: usize,
+        /// Whether more bytes may still arrive.
+        open: bool,
+    },
 }
 
 /// Source and destination of a connection.
@@ -144,4 +164,133 @@ pub trait Context {
     /// Gives `f` the variables reachable from here. Does nothing if there are
     /// none.
     fn with_vars(&mut self, _f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {}
+
+    /// This context as something that can be logged, which is where the
+    /// fetches find timers, counters, captures, the request line of the logs
+    /// and the unique id.
+    fn as_log(&mut self) -> Option<&mut dyn LogContext> {
+        None
+    }
+
+    /// Whether more of the body may still arrive and fit, so that a fetch of
+    /// the body should wait: the message has not ended and its buffer has room.
+    fn more_body_expected(&self, direction: Direction) -> bool {
+        self.message(direction)
+            .is_some_and(|m| !m.eom() && m.free_data() > 0)
+    }
+
+    /// The advertised length of the body, or of the chunks announced so far
+    /// (`sedesc->kip`).
+    fn body_size(&self, direction: Direction) -> u64 {
+        self.message(direction).map_or(0, |m| {
+            m.blocks()
+                .map(|b| match b {
+                    Block::Data(d) => d.len() as u64,
+                    _ => 0,
+                })
+                .sum()
+        })
+    }
+
+    /// `txn->status`: the status of the response sent to the client, if
+    /// already decided. The status of the response message is used otherwise.
+    fn txn_status(&self) -> Option<u16> {
+        None
+    }
+
+    /// `txn->server_status`: the status the server sent.
+    fn server_status(&self) -> Option<u16> {
+        None
+    }
+
+    /// The channel of `direction`; `None` without a stream.
+    fn buffer(&self, direction: Direction) -> Option<Buffer<'_>> {
+        let message = self.message(direction)?;
+        Some(Buffer::Http {
+            used: message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum(),
+        })
+    }
+
+    /// Stores `value` in the capture slot `index` of the frontend, cut to the
+    /// length the slot was declared with. False if there is no such slot.
+    fn set_capture(&mut self, _direction: Direction, _index: usize, _value: &[u8]) -> bool {
+        false
+    }
+
+    /// Whether the password of `user` of the userlist `list` is `password`
+    /// (`check_user`).
+    fn check_user(&mut self, _list: &[u8], _user: &[u8], _password: &[u8]) -> bool {
+        false
+    }
+
+    /// The groups `user` of the userlist `list` belongs to.
+    fn user_groups(&self, _list: &[u8], _user: &[u8]) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
+    /// The HTTP hardening conditions met on the client's or the server's
+    /// stream, or with `fixed` the rules enforced; `None` if the protocol does
+    /// not say (`MUX_SCTL_GET_HDNG_*`).
+    fn hardening(&self, _client: bool, _fixed: bool) -> Option<u32> {
+        None
+    }
+
+    /// `worker_id`, or with `master` `master_id`: the identifiers of the
+    /// master-worker mode.
+    fn process_uuid(&self, _master: bool) -> Option<&[u8]> {
+        None
+    }
+
+    /// What has happened to the stream, for the `when` converter.
+    fn condition(&self, _what: Condition) -> bool {
+        false
+    }
+
+    /// Writes a line of the `debug` converter to the sink `sink`.
+    fn debug_event(&mut self, _sink: &[u8], _line: &[u8]) {}
+
+    /// Figures about the process and this stream's task.
+    fn measure(&self, _what: Measure) -> Option<i64> {
+        None
+    }
+}
+
+/// The states of a stream `when` can ask about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Condition {
+    /// It was redispatched, failed beyond the proxy's own doing, needed
+    /// retries, or answers with a status of 500 and more in HTTP mode.
+    Error,
+    /// It is connected to a server.
+    Forwarded,
+    /// It is handled by an applet.
+    Applet,
+}
+
+/// What [`Context::measure`] is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// `act_conn`
+    Connections,
+    /// `cpu_calls`
+    CpuCalls,
+    /// `cpu_ns_avg`, `cpu_ns_tot`
+    CpuTime,
+    /// `lat_ns_avg`, `lat_ns_tot`
+    Latency,
+    /// `cpu_usage_thr`
+    CpuUsageThread,
+    /// `cpu_usage_grp`
+    CpuUsageGroup,
+    /// `cpu_usage_proc`
+    CpuUsageProcess,
+    /// `req.bytes_in` (`logs->req_in`), and likewise the other three.
+    RequestBytesIn,
+    RequestBytesOut,
+    ResponseBytesIn,
+    ResponseBytesOut,
+    /// Whether `tune.h2.fe` and the QUIC listeners are on: 1 if nothing says
+    /// otherwise.
+    H2Enabled,
+    QuicEnabled,
 }
