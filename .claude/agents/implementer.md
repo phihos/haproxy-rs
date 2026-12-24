@@ -30,5 +30,11 @@ write idiomatic Rust, do not transliterate C.
 When the coordinator sends review findings, fix the causes, or say why a finding is wrong. If asked to rebase, run
 `git rebase main` and keep the behaviour of both sides.
 
-Final message: the commit, what works now, what in the item is still missing (be exact, do not round up), and behaviour
+Leave the way of working better than you found it. Whatever cost you time and will cost the next implementer time too
+(how to provoke a behaviour in the reference, a debugging recipe, a helper script, a convention that emerged) belongs in a
+skill: create or change one in `.claude/skills/` on your branch, as the improve-loop skill describes. Check the existing
+skills before you start; they hold what others learned.
+
+Final message, with one line starting `Improvement:` (the skill you changed, a proposal for files you may not change, or why
+nothing is needed): the commit, what works now, what in the item is still missing (be exact, do not round up), and behaviour
 that differs from C only because Rust-only dependencies leave no alternative.

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import _lib  # noqa: F401
-from common import CFG, GIT_DIR, MAIN, load, top
+from common import GIT_DIR, MAIN, is_gate, is_protected, load, top
 
 event = json.load(sys.stdin)
 tool, args = event["tool_name"], event["tool_input"]
@@ -33,8 +33,12 @@ if implementer:
     if not file.resolve().is_relative_to(tree):
         deny(f"{file} is outside your worktree {tree}.")
     rel = str(file.resolve().relative_to(tree))
-    if any(rel == p or rel.startswith(p) for p in CFG["protected"]):
-        deny(f"{rel} is protected: it defines what counts as correct. Change the implementation, or report the problem.")
+    if is_protected(rel):
+        deny(f"{rel} is not yours to change. Change the implementation, add or improve another skill, or put a proposal "
+             "in your report under `Improvement:`.")
 elif load(GIT_DIR / "port-goal.json", {}).get("session") == event["session_id"]:
+    if file.resolve().is_relative_to(MAIN) and is_gate(str(file.resolve().relative_to(MAIN))):
+        deny("Gates, hooks and measuring scripts decide what is correct, so they do not change while a goal runs. Improve the "
+             "instructions, or add a helper in a skill of its own. If a gate is wrong, prove it and tell the user.")
     if file.resolve().is_relative_to(MAIN / "crates"):
         deny("While a catch-up goal is active, implementers write the code and you review it. Send this to an implementer.")

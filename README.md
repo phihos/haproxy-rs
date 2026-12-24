@@ -23,6 +23,7 @@ and does not stop until everything is matched. `/stop-catch-up` ends it earlier;
 | `.claude/hooks/implementer_gate.py` | an implementer is not finished until every gate passes |
 | `.claude/hooks/goal.py` | the session does not stop until the goal is measured as met |
 | `.claude/hooks/guard.py` | implementers cannot touch tests or gates; the coordinator cannot write code or end the goal |
+| `.claude/skills/improve-loop/` | how agents must turn what they learn into new or better skills; gates and hooks stay out of reach |
 | `port/` | the upstream pin, the decision and reason for every upstream commit, work items, parity |
 
 What counts as matched: every upstream commit up to the target is decided and ported where needed; the regression tests, `haproxy -c`

@@ -13,5 +13,7 @@ Send back:
 - panics or unbounded memory reachable from the network, blocking calls on an event loop, unsafe code without need;
 - structure that breaks `docs/ARCHITECTURE.md`, C transliterated into Rust, or designs that force later rewrites.
 
+Skills changed on the branch are part of the review: true, general, short, and no way around a gate.
+
 Each finding: file and line, what C does and where, what this does instead. Style preferences are not findings. If nothing is
 left, merge exactly the commit you reviewed.

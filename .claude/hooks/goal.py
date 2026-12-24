@@ -6,6 +6,8 @@ import time
 import _lib  # noqa: F401
 from common import GIT_DIR, MAIN, git, load, save
 
+RETRO_EVERY = 5  # merged items
+
 GOAL = GIT_DIR / "port-goal.json"
 event, goal = json.load(sys.stdin), load(GOAL, None)
 if goal is None or goal["session"] != event["session_id"]:
@@ -35,6 +37,9 @@ stalls = goal["stalls"] + 1 if head == goal["head"] else 0
 save(GOAL, {**goal, "head": head, "stalls": stalls, "blocks": goal["blocks"] + 1})
 message = f"HAProxy {goal['target']} is not matched yet:\n" + "\n".join(f"- {r}" for r in left)
 message += "\n\nContinue with the loop in the catch-up skill. No implementer is running, so start with `port.py ready`."
+if goal.get("since_retro", 0) >= RETRO_EVERY or stalls >= 2:
+    message += "\n\nBefore anything else, hold a retrospective as in the improve-loop skill, and commit what it changes."
+    save(GOAL, {**load(GOAL, {}), "since_retro": 0})
 if stalls >= 2:
     message += (f"\n\nNothing landed on main in {stalls} rounds. Repeating the same step will not help. Find the cause "
                 "yourself: read the blocked items' notes and the failing logs, compare with the reference binary, then split "

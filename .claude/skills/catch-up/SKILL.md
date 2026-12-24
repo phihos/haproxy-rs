@@ -35,11 +35,14 @@ Ask the user only for what nobody else can provide, and continue with other work
 4. **Review** every finished item as in [review.md](review.md). Send findings back with SendMessage so the implementer
    keeps its context; repeat until they are resolved. There is no limit on rounds, but if the third brings the same
    problem, the item is wrong: split it or do its groundwork first.
-5. **Merge** with `port merge <id> <reviewed sha>`. It rebases, runs all gates again on the result, and lands it. If it refuses,
+5. **Merge** with `port merge <id> <reviewed sha> --lesson "..."`. It rebases, runs all gates again on the result, and lands it. If it refuses,
    the implementer fixes it.
 6. **Follow through.** Turn each gap the report or your review named into an item now, or it is lost. Append unavoidable
    deviations to `docs/DEVIATIONS.md` and commit.
-7. After every few merges `port parity`, which finds tests that pass as a side effect. Then go on with step 1.
+7. **Improve the loop.** This is part of every item, not extra work. Judge the report's `Improvement:` line and what the reviews
+   and refusals showed, apply it with the improve-loop skill, and record it as the merge's `--lesson`. Hold a
+   retrospective after every five merges, and whenever progress stalls.
+8. After every few merges `port parity`, which finds tests that pass as a side effect. Then go on with step 1.
 
 A `BLOCKED:` report is information, not an end. Read the evidence yourself, `port block <id> <reason>`, plan something
 different, and `port supersede <id> <new ids>`. An open blocked item keeps the goal open.

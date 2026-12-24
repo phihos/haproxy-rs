@@ -71,6 +71,14 @@ def write_ratchet(name: str, values: set[str]) -> None:
     (PORT / "parity" / name).write_text("".join(f"{v}\n" for v in sorted(values)))
 
 
+def is_gate(rel: str) -> bool:
+    return any(rel == p or rel.startswith(p) for p in CFG["gates"])
+
+
+def is_protected(rel: str) -> bool:
+    return is_gate(rel) or any(rel == p or rel.startswith(p) for p in CFG["protected"])
+
+
 # --- gates -----------------------------------------------------------------
 
 def policy(tree: Path) -> list[str]:
@@ -88,16 +96,16 @@ def policy(tree: Path) -> list[str]:
 def branch_policy(tree: Path) -> list[str]:
     errors = []
     changed = git("diff", "--name-only", "main...HEAD", cwd=tree).splitlines()
-    if touched := [f for f in changed if any(f == p or f.startswith(p) for p in CFG["protected"])]:
+    if touched := [f for f in changed if is_protected(f)]:
         errors.append(f"protected files were changed, restore them: {', '.join(touched)}")
     if dirty := git("status", "--porcelain", cwd=tree):
         errors.append(f"uncommitted changes:\n{dirty[:800]}")
     return errors
 
 
-def run_vtc(tests, exe: Path, logs: Path | None = None) -> dict[str, vtc.Result]:
+def run_vtc(tests, exe: Path, logs: Path | None = None, jobs: int = 0) -> dict[str, vtc.Result]:
     with locked("vtc"):  # timing-sensitive tests must not compete with another suite
-        return vtc.run(sorted(tests), REFERENCE, exe, VTEST, jobs=CFG["vtc_jobs"], logs=logs)
+        return vtc.run(sorted(tests), REFERENCE, exe, VTEST, jobs=jobs or CFG["vtc_jobs"], logs=logs)
 
 
 def gates(tree: Path, acceptance: list[str]) -> list[str]:

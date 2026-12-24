@@ -14,7 +14,10 @@ this measures, records and merges.
   block ITEM REASON      it failed; the reason must lead to a different plan
   supersede ITEM BY...   other items cover it now
   check [ITEM]           all gates on the current checkout
-  merge ITEM SHA         SHA is the commit you reviewed; rebase the item's branch, run the gates, fast-forward main
+  merge ITEM SHA --lesson TEXT
+                         SHA is the commit you reviewed; TEXT is what this item taught the
+                         loop and which skill now says so, or why nothing changes; rebase the item's branch, run the gates, fast-forward main
+  lessons                recorded lessons, and what the gates refused most often
   parity                 run everything the reference passes and raise the ratchet
   release                tag main with the upstream version, once it is matched
   goal set SESSION TARGET [--hours H] [--items N] | goal stop
@@ -221,12 +224,31 @@ def set_status(name: str, status: str, note: str = "") -> None:
     file.write_text(re.sub(r"^status\s*=.*$", lambda _: line, text, count=1, flags=re.M))
 
 
+def refusals(item: str | None = None) -> dict[str, int]:
+    """How often the implementer gate refused, by kind of problem."""
+    file = GIT_DIR / "port-refusals.jsonl"
+    rows = [json.loads(l) for l in file.read_text().splitlines()] if file.exists() else []
+    return dict(Counter(k for r in rows if item in (None, r["item"]) for k in r["kinds"]).most_common())
+
+
+def lessons(args) -> None:
+    file = PORT / "lessons.jsonl"
+    rows = [json.loads(l) for l in file.read_text().splitlines()] if file.exists() else []
+    for r in rows[-15:]:
+        print(f"- {r['item']} (refused {sum(r['refusals'].values())}x): {r['lesson']}")
+    print("refusals by kind:", refusals())
+    skills = git("log", "-8", "--format=%h %s", "--", ".claude/skills", ".claude/agents", cwd=MAIN)
+    print(f"latest changes to skills and agents:\n{skills}")
+
+
 def merge(args) -> None:
     item = items().get(args.item) or sys.exit("no such item")
     tree = next((Path(t) for t in re.findall(r"^worktree (.+)$", git("worktree", "list", "--porcelain", cwd=MAIN), re.M)
                  if Path(t) != MAIN and f"Item: {args.item}" in git("log", "--format=%B", "main..HEAD", cwd=Path(t)).splitlines()), None)
     if tree is None:
         sys.exit(f"no worktree has commits with the trailer `Item: {args.item}`")
+    if len(args.lesson.split()) < 4:
+        sys.exit("--lesson: say what the item taught the loop and which skill changed, or why nothing needs to")
     head = git("rev-parse", "HEAD", cwd=tree)
     if not head.startswith(args.sha) or len(args.sha) < 7:
         sys.exit(f"the branch is at {head[:12]}, not at the commit you reviewed; review the difference first")
@@ -244,10 +266,12 @@ def merge(args) -> None:
         git("merge", "-q", "--ff-only", branch, cwd=MAIN)
         write_ratchet("passing.txt", ratchet(MAIN, "passing.txt") | set(item["vtc"]))
         set_status(args.item, "done")
+        with (PORT / "lessons.jsonl").open("a") as f:
+            f.write(json.dumps({"item": args.item, "refusals": refusals(args.item), "lesson": args.lesson}) + "\n")
         commit(f"Mark {args.item} as done")
         if GOAL.exists():
             goal = load(GOAL, {})
-            save(GOAL, {**goal, "merged": goal.get("merged", 0) + 1})
+            save(GOAL, {**goal, "merged": goal.get("merged", 0) + 1, "since_retro": goal.get("since_retro", 0) + 1})
         git("worktree", "remove", "--force", "--force", str(tree), cwd=MAIN)
         git("branch", "-D", branch, cwd=MAIN)
     print(f"merged {args.item}")
@@ -277,7 +301,11 @@ def check(args) -> None:
 def parity(args) -> None:
     sh(["cargo", "build", "--workspace", "--quiet"], MAIN)
     exe, before = MAIN / "target/debug/haproxy", ratchet(MAIN, "passing.txt")
-    results = run_vtc(reference_tests(), exe)
+    if sh([str(exe), "-vv"], MAIN, check=False).returncode:
+        results = {t: vtc.Result(t, "fail", 0, "the binary does not even run -vv") for t in reference_tests()}
+    else:
+        results = run_vtc(before, exe)
+        results |= run_vtc(set(reference_tests()) - before, exe, jobs=CFG["vtc_jobs_failing"])
     good = {t for t, r in results.items() if r.status == "pass"}
     diffs = configs.compare(None, REFERENCE / "haproxy", exe, REFERENCE, MAIN)
     same = {n for n, d in diffs.items() if not d}
@@ -364,7 +392,7 @@ def goal(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True, metavar="command")
-    for fn in (bootstrap, where, ready, parity, decide, release):
+    for fn in (bootstrap, where, ready, lessons, parity, decide, release):
         sub.add_parser(fn.__name__).set_defaults(fn=fn)
     for fn in (status, advance, pending):
         p = sub.add_parser(fn.__name__)
@@ -378,6 +406,7 @@ def main() -> None:
     p = sub.add_parser("merge")
     p.add_argument("item")
     p.add_argument("sha")
+    p.add_argument("--lesson", required=True)
     p.set_defaults(fn=merge)
     for name in ("start", "requeue", "block", "supersede"):
         p = sub.add_parser(name)
