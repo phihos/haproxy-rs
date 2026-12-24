@@ -1,5 +1,7 @@
 //! The keyword tables. Each module declares its own; they are collected here.
 
+use std::borrow::Cow;
+
 use crate::global;
 use crate::parse::Section;
 use crate::proxy;
@@ -25,7 +27,11 @@ pub fn sections() -> &'static [Section] {
 /// A section of the `-dKcfg` output.
 pub struct KeywordList {
     pub heading: &'static str,
-    pub names: Vec<&'static str>,
+    pub names: Vec<Cow<'static, str>>,
+}
+
+fn borrowed(names: impl Iterator<Item = &'static str>) -> Vec<Cow<'static, str>> {
+    names.map(Cow::Borrowed).collect()
 }
 
 /// Configuration keywords as `-dK` lists them.
@@ -43,15 +49,20 @@ pub fn configuration_keywords() -> Vec<KeywordList> {
     ]
     .into_iter()
     .map(|heading| {
-        let mut names: Vec<&str> = match heading {
-            "global" => global::KEYWORDS.iter().map(|k| k.name).collect(),
-            "listen" => proxy::keyword_names().collect(),
-            "userlist" => sections::userlist::KEYWORDS.to_vec(),
-            "traces" => sections::traces::KEYWORDS.to_vec(),
-            "http-hardening" => sections::hardening::keyword_names().collect(),
+        let mut names: Vec<Cow<'static, str>> = match heading {
+            "global" => borrowed(global::KEYWORDS.iter().map(|k| k.name)),
+            "listen" => borrowed(proxy::keyword_names()),
+            "userlist" => borrowed(sections::userlist::KEYWORDS.iter().copied()),
+            "traces" => borrowed(sections::traces::KEYWORDS.iter().copied()),
+            "http-hardening" => sections::hardening::keyword_names()
+                .map(Cow::Owned)
+                .collect(),
             _ => Vec::new(),
         };
-        names.sort_unstable();
+        // C prints the hardening table as it is.
+        if heading != "http-hardening" {
+            names.sort_unstable();
+        }
         KeywordList { heading, names }
     })
     .collect()

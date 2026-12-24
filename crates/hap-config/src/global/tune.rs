@@ -292,6 +292,32 @@ pub(super) fn idle_timer(context: &mut Context, statement: &Statement) -> Keywor
     Ok(())
 }
 
+/// A time, with the messages of the keywords that quote the argument.
+pub(super) fn quoted_time(
+    context: &mut Context,
+    keyword: &[u8],
+    value: &[u8],
+) -> Result<u32, KeywordError> {
+    time(context, value).map_err(|error| {
+        let (kind, limit) = match error {
+            TimeError::Overflow => ("overflow", "maximum value is 2147483647 ms or ~24.8 days"),
+            TimeError::Underflow => ("underflow", "minimum non-null value is 1 ms"),
+            TimeError::Invalid(at) => {
+                let c = [value.get(at).copied().unwrap_or(0)];
+                let message = cat(&[b"unexpected character '", &c, b"' in '", keyword, b"'"]);
+                return KeywordError::Alert(c_str(&message).to_vec());
+            }
+        };
+        alert(&[
+            format!("timer {kind} in argument '").as_bytes(),
+            value,
+            b"' to '",
+            keyword,
+            format!("' ({limit})").as_bytes(),
+        ])
+    })
+}
+
 /// The messages of the keywords that name the argument between brackets.
 pub(super) fn time_error(error: TimeError, keyword: &[u8], value: &[u8]) -> KeywordError {
     let (kind, limit): (&str, &str) = match error {

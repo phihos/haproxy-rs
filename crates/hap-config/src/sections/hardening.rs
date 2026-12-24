@@ -51,9 +51,13 @@ fn keywords() -> impl Iterator<Item = (&'static str, Hardening)> {
     single.chain(GROUPS)
 }
 
-/// The names of the keywords, as `-dKcfg` lists them.
-pub fn keyword_names() -> impl Iterator<Item = &'static str> {
-    keywords().map(|(name, _)| name)
+/// The keywords as `-dKcfg` lists them: in this order, and a single check with
+/// its position, from 1.
+pub fn keyword_names() -> impl Iterator<Item = String> {
+    keywords().map(|(name, checks)| match checks.0.count_ones() {
+        1 => format!("{name} ({})", checks.0.trailing_zeros() + 1),
+        _ => name.to_string(),
+    })
 }
 
 /// The preset of a profile that need not be declared.

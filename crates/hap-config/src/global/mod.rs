@@ -4,15 +4,20 @@ mod bind;
 mod buffers;
 mod cpu;
 mod env_vars;
+mod h2;
 mod http;
 mod internals;
 mod limits;
+mod lua;
 mod network;
 mod path;
 mod process;
+mod quic;
+mod services;
 mod settings;
 mod stats;
 mod stopping;
+mod suggestions;
 mod system;
 mod threads;
 mod tune;
@@ -30,8 +35,12 @@ use hap_core::fingerprint::best_match;
 pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
 pub use bind::Stats;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
+pub use h2::{H2LogErrors, H2Side, H2Tune, RqLoad};
 pub use http::StatusCodes;
+pub use lua::{LUA_LIBRARIES, LuaBoolConversion, LuaStderr, LuaTune};
 pub use path::{DefaultPath, Mode as DefaultPathMode};
+pub use quic::{QuicSide, QuicTune};
+pub use services::{AddressFamily, DnsFamilies, HttpClientTune, Profiling, TaskProfiling};
 pub use settings::{
     CpuMap, EpollEvents, ExternalCheck, Global, H1, ListenerQueue, NoEffect, Purge, ServerVerify,
     Shards, Startup, Takeover, Tune, UnixBind, UnreliableRules,
@@ -46,7 +55,6 @@ pub use vars::VarLimits;
 
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Section, Statement};
-use crate::registry;
 use crate::text::cat;
 
 pub const SECTION: Section = Section {
@@ -62,6 +70,8 @@ pub struct Keyword {
     pub discovery: bool,
     /// Needs `expose-experimental-directives`.
     pub experimental: bool,
+    /// Sets something that nothing serves yet (see [`crate::unserved`]).
+    pub unserved: bool,
     pub parse: fn(&mut Context, &Statement) -> KeywordResult,
 }
 
@@ -81,7 +91,18 @@ const fn keyword(
         name,
         discovery: false,
         experimental: false,
+        unserved: false,
         parse,
+    }
+}
+
+const fn unserved(
+    name: &'static str,
+    parse: fn(&mut Context, &Statement) -> KeywordResult,
+) -> Keyword {
+    Keyword {
+        unserved: true,
+        ..keyword(name, parse)
     }
 }
 
@@ -107,10 +128,73 @@ const fn experimental(
 
 /// In C's registration order, which decides between equally good suggestions.
 pub const KEYWORDS: &[Keyword] = &[
+    unserved("tune.h2.be.glitches-threshold", h2::glitches_threshold),
+    unserved("tune.h2.be.initial-window-size", h2::initial_window_size),
+    unserved("tune.h2.be.max-concurrent-streams", h2::max_concurrent_streams),
+    unserved("tune.h2.be.max-frames-at-once", h2::max_frames_at_once),
+    unserved("tune.h2.be.rxbuf", h2::rxbuf),
+    unserved("tune.h2.fe.glitches-threshold", h2::glitches_threshold),
+    unserved("tune.h2.fe.initial-window-size", h2::initial_window_size),
+    unserved("tune.h2.fe.max-concurrent-streams", h2::max_concurrent_streams),
+    unserved("tune.h2.fe.max-frames-at-once", h2::max_frames_at_once),
+    unserved("tune.h2.fe.max-rst-at-once", h2::max_frames_at_once),
+    unserved("tune.h2.fe.max-total-streams", h2::max_total_streams),
+    unserved("tune.h2.fe.rxbuf", h2::rxbuf),
+    unserved("tune.h2.header-table-size", h2::header_table_size),
+    unserved("tune.h2.initial-window-size", h2::initial_window_size),
+    unserved("tune.h2.log-errors", h2::log_errors),
+    unserved("tune.h2.max-concurrent-streams", h2::max_concurrent_streams),
+    unserved("tune.h2.max-frame-size", h2::max_frame_size),
+    keyword("tune.h2.zero-copy-fwd-send", internals::zero_copy),
     keyword("tune.epoll.mask-events", internals::epoll_mask),
     keyword("cpu-policy", cpu::cpu_policy),
     keyword("cpu-set", cpu::cpu_set_keyword),
     keyword("cpu-affinity", cpu::cpu_affinity),
+    unserved("acme.scheduler", services::acme_scheduler),
+    unserved("tune.quic.interop", quic::interop),
+    unserved("tune.quic.listen", quic::on_off),
+    unserved("tune.quic.mem.tx-max", quic::number),
+    unserved("tune.quic.sec.stateless-reset-rate", quic::number),
+    keyword("tune.quic.zero-copy-fwd-send", quic::on_off),
+    unserved("tune.quic.fe.cc.cubic-min-losses", quic::number),
+    unserved("tune.quic.fe.cc.hystart", quic::on_off),
+    unserved("tune.quic.fe.cc.initial-rtt", quic::time),
+    unserved("tune.quic.fe.cc.max-frame-loss", quic::number),
+    unserved("tune.quic.fe.cc.max-win-size", quic::number),
+    unserved("tune.quic.fe.cc.reorder-ratio", quic::number),
+    unserved("tune.quic.fe.max-idle-timeout", quic::time),
+    unserved("tune.quic.fe.sec.glitches-threshold", quic::number),
+    unserved("tune.quic.fe.sec.retry-threshold", quic::number),
+    unserved("tune.quic.fe.sock-per-conn", quic::sock_per_conn),
+    unserved("tune.quic.fe.stream.data-ratio", quic::number),
+    unserved("tune.quic.fe.stream.max-concurrent", quic::number),
+    unserved("tune.quic.fe.stream.max-total", quic::number),
+    unserved("tune.quic.fe.stream.rxbuf", quic::number),
+    unserved("tune.quic.fe.tx.pacing", quic::on_off),
+    unserved("tune.quic.fe.tx.udp-gso", quic::on_off),
+    unserved("tune.quic.be.cc.cubic-min-losses", quic::number),
+    unserved("tune.quic.be.cc.hystart", quic::on_off),
+    unserved("tune.quic.be.cc.initial-rtt", quic::time),
+    unserved("tune.quic.be.cc.max-frame-loss", quic::number),
+    unserved("tune.quic.be.cc.max-win-size", quic::number),
+    unserved("tune.quic.be.cc.reorder-ratio", quic::number),
+    unserved("tune.quic.be.max-idle-timeout", quic::time),
+    unserved("tune.quic.be.sec.glitches-threshold", quic::number),
+    unserved("tune.quic.be.stream.data-ratio", quic::number),
+    unserved("tune.quic.be.stream.max-concurrent", quic::number),
+    unserved("tune.quic.be.stream.rxbuf", quic::number),
+    unserved("tune.quic.be.tx.pacing", quic::on_off),
+    unserved("tune.quic.be.tx.udp-gso", quic::on_off),
+    keyword("tune.lua.session-timeout", lua::timeout),
+    keyword("tune.lua.task-timeout", lua::timeout),
+    keyword("tune.lua.service-timeout", lua::timeout),
+    keyword("tune.lua.burst-timeout", lua::timeout),
+    keyword("tune.lua.forced-yield", lua::forced_yield),
+    keyword("tune.lua.maxmem", lua::max_memory),
+    keyword("tune.lua.log.loggers", lua::log_loggers),
+    keyword("tune.lua.log.stderr", lua::log_stderr),
+    keyword("tune.lua.bool-sample-conversion", lua::bool_conversion),
+    keyword("tune.lua.openlibs", lua::openlibs),
     keyword(
         "h1-accept-payload-with-any-method",
         http::payload_with_any_method,
@@ -125,15 +209,26 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("tune.pool-high-fd-ratio", network::pool_fd_ratio),
     keyword("tune.pool-low-fd-ratio", network::pool_fd_ratio),
     keyword("unresolvable-server-fqdn", values::unresolvable_fqdn),
+    unserved("profiling.tasks", services::profiling_tasks),
     keyword("default-path", values::default_path),
+    unserved("tune.peers.max-updates-at-once", services::max_updates_at_once),
     keyword("stats", stats::stats),
     keyword("pp2-never-send-local", network::pp2_never_send_local),
+    unserved("dns-accept-family", services::dns_accept_family),
     keyword("grace", stopping::grace),
     keyword("hard-stop-after", stopping::hard_stop_after),
     keyword("close-spread-time", stopping::close_spread_time),
+    unserved("tune.max-checks-per-thread", services::max_checks_per_thread),
     keyword("tune.listener.default-shards", network::default_shards),
     keyword("tune.listener.multi-queue", network::multi_queue),
     keyword("tune.applet.zero-copy-forwarding", internals::zero_copy),
+    unserved("httpclient.resolvers.disabled", services::resolvers_disabled),
+    unserved("httpclient.resolvers.id", services::resolvers_id),
+    unserved("httpclient.resolvers.prefer", services::resolvers_prefer),
+    unserved("httpclient.retries", services::retries),
+    unserved("httpclient.timeout.connect", services::connect_timeout),
+    unserved("httpclient.ssl.verify", services::ssl_verify),
+    unserved("httpclient.ssl.ca-file", services::ca_file),
     keyword("tune.vars.global-max-size", vars::limit),
     keyword("tune.vars.proc-max-size", vars::limit),
     keyword("tune.vars.sess-max-size", vars::limit),
@@ -254,6 +349,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("worker-id", process::worker_id),
     keyword("user", process::uid_gid),
     discovery("zero-warning", process::mode),
+    keyword("tune.pt.zero-copy-forwarding", internals::zero_copy),
     keyword(
         "h1-do-not-close-on-insecure-transfer-encoding",
         http::keep_insecure_transfer_encoding,
@@ -318,7 +414,11 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
             }
             context.global.experimental_used = true;
         }
-        return match (keyword.parse)(context, statement) {
+        let result = (keyword.parse)(context, statement);
+        if keyword.unserved && !matches!(result, Err(KeywordError::Alert(_))) {
+            context.not_served(keyword.name.as_bytes());
+        }
+        return match result {
             Ok(()) => ErrorCode::empty(),
             Err(KeywordError::Alert(message)) => {
                 context.alert(&[b" : ", &message]);
@@ -334,8 +434,11 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     if context.discovery {
         return ErrorCode::empty();
     }
-    let keywords = KEYWORDS.iter().map(|k| k.name.as_bytes());
-    let sections = registry::sections().iter().map(|s| s.name.as_bytes());
+    // What C has, whether it is implemented here or not: a shorter list would
+    // suggest something else.
+    let keywords = suggestions::KEYWORDS.iter().map(|k| k.as_bytes());
+    let keywords = keywords.filter(|&k| k != name);
+    let sections = suggestions::SECTIONS.iter().map(|s| s.as_bytes());
     match best_match(name, keywords.chain(sections)) {
         Some(best) => context.alert(&[
             b" : unknown keyword '",

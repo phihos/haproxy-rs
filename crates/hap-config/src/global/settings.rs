@@ -8,8 +8,12 @@ use hap_http::h1::Violations;
 
 use super::bind::Stats;
 use super::cpu::CpuConfig;
+use super::h2::H2Tune;
 use super::http::{self, StatusCodes};
+use super::lua::LuaTune;
 use super::path::DefaultPath;
+use super::quic::QuicTune;
+use super::services::{DnsFamilies, HttpClientTune, Profiling};
 use super::threads::Threads;
 use super::vars::VarLimits;
 use crate::diag::{Diagnostics, ErrorCode};
@@ -146,6 +150,9 @@ pub struct NoEffect {
     pub applet_zero_copy: bool,
     pub h1_zero_copy_recv: bool,
     pub h1_zero_copy_send: bool,
+    pub h2_zero_copy_send: bool,
+    pub quic_zero_copy_send: bool,
+    pub pt_zero_copy: bool,
     pub listener_queue: ListenerQueue,
     pub buffer_limit: u32,
     pub reserved_buffers: u32,
@@ -176,6 +183,9 @@ impl Default for NoEffect {
             applet_zero_copy: true,
             h1_zero_copy_recv: true,
             h1_zero_copy_send: true,
+            h2_zero_copy_send: true,
+            quic_zero_copy_send: true,
+            pt_zero_copy: true,
             listener_queue: ListenerQueue::default(),
             buffer_limit: 0,
             reserved_buffers: 4,
@@ -241,6 +251,9 @@ pub struct Tune {
     pub pool_low_fd_ratio: u8,
     pub pool_high_fd_ratio: u8,
     pub vars: VarLimits,
+    pub peers_max_updates_at_once: u32,
+    /// 0 is no limit.
+    pub max_checks_per_thread: u32,
 }
 
 impl Default for Tune {
@@ -284,6 +297,8 @@ impl Default for Tune {
             pool_low_fd_ratio: 20,
             pool_high_fd_ratio: 25,
             vars: VarLimits::default(),
+            peers_max_updates_at_once: 200,
+            max_checks_per_thread: 0,
         }
     }
 }
@@ -375,6 +390,14 @@ pub struct Global {
     pub collect_libs: bool,
 
     pub tune: Tune,
+    pub h2: H2Tune,
+    pub quic: QuicTune,
+    pub lua: LuaTune,
+    pub httpclient: HttpClientTune,
+    /// `acme.scheduler auto`
+    pub acme_scheduler: bool,
+    pub dns_families: DnsFamilies,
+    pub profiling: Profiling,
     pub no_effect: NoEffect,
     /// `stats socket`, `stats timeout` and `stats maxconn`.
     pub stats: Stats,
@@ -450,6 +473,13 @@ impl Default for Global {
             set_dumpable: false,
             collect_libs: false,
             tune: Tune::default(),
+            h2: H2Tune::default(),
+            quic: QuicTune::default(),
+            lua: LuaTune::default(),
+            httpclient: HttpClientTune::default(),
+            acme_scheduler: true,
+            dns_families: DnsFamilies::default(),
+            profiling: Profiling::default(),
             no_effect: NoEffect::default(),
             stats: Stats::default(),
         }

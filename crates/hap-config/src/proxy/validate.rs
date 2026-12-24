@@ -121,6 +121,10 @@ pub(crate) fn check(
         status |= ErrorCode::ALERT_FATAL;
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
+    let client = global.httpclient.check_resolvers(diag);
+    if client.contains(ErrorCode::FATAL) {
+        return status | client;
+    }
 
     let max_rewrite = usize::try_from(global.tune.max_rewrite).unwrap_or_default();
     for warning in proxies.messages.rewrite_warnings(max_rewrite) {

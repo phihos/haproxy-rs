@@ -12,7 +12,7 @@ use super::{KeywordError, KeywordResult, alert, too_many};
 use crate::parse::{Context, Statement};
 
 /// `on` or `off`, and nothing else.
-fn switch(statement: &Statement, tell_got: bool) -> Result<bool, KeywordError> {
+pub(super) fn switch(statement: &Statement, tell_got: bool) -> Result<bool, KeywordError> {
     too_many(statement, 1)?;
     let (keyword, value) = (statement.arg(0), statement.arg(1));
     match value {
@@ -29,13 +29,16 @@ fn switch(statement: &Statement, tell_got: bool) -> Result<bool, KeywordError> {
     }
 }
 
-/// `tune.applet.zero-copy-forwarding` and `tune.h1.zero-copy-fwd-*`.
+/// `tune.applet.zero-copy-forwarding` and the `zero-copy` keywords of the
+/// multiplexers.
 pub(super) fn zero_copy(context: &mut Context, statement: &Statement) -> KeywordResult {
     let on = switch(statement, false)?;
     let no_effect = &mut context.global.no_effect;
     match statement.arg(0) {
         b"tune.h1.zero-copy-fwd-recv" => no_effect.h1_zero_copy_recv = on,
         b"tune.h1.zero-copy-fwd-send" => no_effect.h1_zero_copy_send = on,
+        b"tune.h2.zero-copy-fwd-send" => no_effect.h2_zero_copy_send = on,
+        b"tune.pt.zero-copy-forwarding" => no_effect.pt_zero_copy = on,
         _ => no_effect.applet_zero_copy = on,
     }
     Ok(())
