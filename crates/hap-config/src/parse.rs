@@ -11,6 +11,7 @@ use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::proxy::{self, Proxies};
 use crate::registry;
 use crate::text::{c_str, cat};
+use crate::unserved::Unserved;
 
 /// Initial size of the line buffer (`LINESIZE`), doubled as needed.
 pub(crate) const LINE_SIZE: usize = 2048;
@@ -81,11 +82,20 @@ pub struct Context<'a> {
     pub system: &'a dyn System,
     /// The `defaults`, `frontend`, `backend` and `listen` sections.
     pub proxies: &'a mut Proxies,
+    pub unserved: &'a mut Unserved,
     /// A section other than `global` has been opened.
     pub after_other_section: bool,
 }
 
 impl Context<'_> {
+    /// Notes that `keyword` on this line has no effect yet (see
+    /// [`crate::unserved`]).
+    pub fn not_served(&mut self, keyword: &[u8]) {
+        if !self.discovery {
+            self.unserved.add(keyword, self.file, self.line);
+        }
+    }
+
     /// `parsing [file:line]` followed by `rest`.
     pub fn located(&self, rest: &[&[u8]]) -> Vec<u8> {
         let line = self.line.to_string();
@@ -116,6 +126,8 @@ pub struct Parser {
     /// What the `global` sections read so far have configured.
     pub global: Global,
     pub proxies: Proxies,
+    /// What was accepted and has no effect yet.
+    pub unserved: Unserved,
     system: Box<dyn System>,
 }
 
@@ -179,6 +191,7 @@ impl Parser {
             non_global_section_seen: false,
             global: Global::default(),
             proxies: Proxies::default(),
+            unserved: Unserved::default(),
             system,
         }
     }
@@ -231,6 +244,7 @@ impl Parser {
                 facts: &mut self.facts,
                 system: self.system.as_ref(),
                 proxies: &mut self.proxies,
+                unserved: &mut self.unserved,
                 after_other_section: false,
             },
             errors: ErrorCode::empty(),

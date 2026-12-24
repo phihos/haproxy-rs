@@ -7,6 +7,7 @@ use hap_config::diag::Diagnostics;
 use hap_config::global::Global;
 use hap_config::proxy::Proxies;
 use hap_config::text::os_error;
+use hap_config::unserved::Unserved;
 use nix::unistd::Uid;
 
 use crate::cli::Options;
@@ -31,6 +32,7 @@ pub struct Start<'a> {
     pub options: &'a Options,
     pub global: &'a Global,
     pub proxies: &'a Proxies,
+    pub unserved: &'a Unserved,
     pub threads: usize,
     /// In daemon mode.
     pub readiness: Option<Readiness>,
@@ -44,12 +46,18 @@ pub fn run(start: Start, serve: Option<Serve>, diag: &mut Diagnostics) -> u8 {
         options,
         global,
         proxies,
+        unserved,
         threads,
         readiness,
     } = start;
     let main = |text: &str| [&b"["[..], invoked, b".main()] ", text.as_bytes()].concat();
     if options.master_worker {
         diag.alert("master-worker mode (-W, -Ws) is not implemented yet");
+        return 1;
+    }
+
+    // Before anything outside this process is touched.
+    if unserved.refuse(diag) {
         return 1;
     }
 

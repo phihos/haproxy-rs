@@ -293,6 +293,7 @@ fn finish(
         options,
         global,
         proxies: &parser.proxies,
+        unserved: &parser.unserved,
         threads: threads.count,
         readiness,
     };

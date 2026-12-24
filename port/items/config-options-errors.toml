@@ -13,7 +13,7 @@ log, log-format, log-tag and the other logging keywords, balance and hash-type, 
 tcpka. Hand in after each two or three families rather than at the end; what is left becomes the next item. Filters, compression, stats, email-alert, checks and FastCGI belong to
 their subsystems.
 A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.
-The first of the config-* items to need it creates the list; it is small, so take it from main if another one has landed it.
+Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
 Shared places are one line in FAMILIES of proxy/keywords.rs, fields and inherit() in proxy/mod.rs, checks in proxy/validate.rs. Keep changes there small.
 Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
 port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.

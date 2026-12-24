@@ -2,7 +2,7 @@ title = "Runtime: the first HTTP/1 request through the proxy"
 status = "ready"
 priority = 6
 depends_on = ["proxy-sections", "net-sockets", "process-modes", "global-core-tuning", "logformat-output"]
-touches = ["crates/hap-proxy/", "crates/haproxy/", "crates/hap-config/src/unserved.rs"]
+touches = ["crates/hap-proxy/", "crates/haproxy/"]
 subsystems = []
 upstream = ["src/listener.c", "src/session.c", "src/stream.c: process_stream()", "src/stconn.c", "src/mux_h1.c", "src/http_ana.c", "src/http_act.c: the actions of proxy-sections", "src/backend.c: connect_server()", "src/lb_fwrr.c", "src/lb_ss.c and random in src/backend.c", "src/haproxy.c: run_poll_loop() and stopping"]
 vtc = [
@@ -39,9 +39,8 @@ Behaviour
 - The typed proxies are `parser.proxies.list`; rules of a named defaults section are in `rules_from` and run first.
 - SIGINT and SIGTERM kill the process by signal, SIGUSR1 stops softly. `stats socket` listeners must be accepted; the CLI is the next item.
   EPOLL becomes + in the feature table.
-- Create the list of unserved settings (docs/ARCHITECTURE.md, rule 3) in hap-config: a parser adds (keyword, file, line), a start with an entry refuses and names
-  all of them. Put on it what proxy-sections parses and this item does not serve. crates/hap-config/src/ is shared with the config-* items, so land it as a small first commit
-  and tell the coordinator, who merges it ahead.
+- Settings without a runtime are refused at the start through Context::not_served() (crates/hap-config/src/unserved.rs). Add the call for everything proxy-sections parses that
+  this item does not serve; those lines in crates/hap-config are the only ones to touch there, config-* items work in the same crate.
 - Stats sockets are accepted and answer that the CLI does not exist yet. EPOLL becomes + in the feature table.
 Proof: the tests above, and raw byte comparison with the reference through both proxies for a few dozen exchanges, split and malformed ones included.
 """
