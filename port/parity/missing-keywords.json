@@ -1994,5 +1994,6 @@
  "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y ] uptime: sint",
  "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y ] uuid([integer]): str",
  "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y ] var(string[,string]): any",
- "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y ] worker_id: str"
+ "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y ] worker_id: str",
+ "service names: prometheus-exporter"
 ]
