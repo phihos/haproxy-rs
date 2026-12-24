@@ -2,6 +2,7 @@
 
 pub mod algorithms;
 pub mod pem;
+pub mod quic;
 pub mod server;
 pub mod store;
 pub mod x509;

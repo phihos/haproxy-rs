@@ -105,6 +105,16 @@ temporary `#[test] #[ignore]` that reads cases from a file in `/tmp` and writes 
 rules (length limits of the output buffer) that reading libxcrypt's source had missed. The source of the library's
 version is at `raw.githubusercontent.com/besser82/libxcrypt/v4.4.36/lib/`.
 
+## Crypto and protocol vectors (`quic_tls.c` and the like)
+
+- Functions that only call OpenSSL link and run with no init calls at all. `crates/hap-tls/src/quic/testdata/record.py`
+  documents the line protocol of such a harness; the Rust test reads another case file from an environment variable, so
+  the same test replays the committed cases and hundreds of thousands of fresh ones.
+- Keys that rustls derives stay private: take the traffic secrets from a `KeyLog` in a temporary test and give them to
+  the C derivation; for random keys without a handshake, derive QUIC Initial keys from random connection IDs.
+- RFC texts download from `https://www.rfc-editor.org/rfc/rfcNNNN.txt`: extract long test vectors with a script, never by
+  hand or from memory.
+
 ## Tables of names the reference prints
 
 Where the reference lists what it knows when asked (`traces` section: `trace X event`, `lock`, `verbosity`), generate
