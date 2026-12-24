@@ -137,7 +137,8 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
     loop {
         stream.status = status;
         stream.response = message?;
-        if !rules || phases::after_response(stream) {
+        // Nothing is not a response: no rules see an empty error file.
+        if !rules || stream.response.status_line().is_none() || phases::after_response(stream) {
             let empty = Message::new(stream.shared.message_capacity());
             return Some(std::mem::replace(&mut stream.response, empty));
         }
@@ -163,7 +164,9 @@ pub(super) async fn answer<C: Client>(
     let Some(mut message) = finished_message(stream, local) else {
         return Outcome::Close;
     };
-    if stream.client_left {
+    // An empty error file answers by closing, at once and whatever is left of
+    // the request (`http_reply_and_close`).
+    if stream.client_left || message.status_line().is_none() {
         return Outcome::Close;
     }
     let shared = stream.shared.clone();
