@@ -1,0 +1,2 @@
+reg-tests/spoe/wrong_init.vtc
+reg-tests/startup/check_condition.vtc
