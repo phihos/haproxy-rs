@@ -17,6 +17,7 @@ Gaps left by startup-and-lexer, in the binary:
 - `Global` (hap-config) now has daemon, pid_file, chroot, uid, gid, the limits, tune.renice_runtime and cpu_maps; none has an effect yet. That includes
   the warnings `-c` gives about cpu-map lines with unmapped or overcommitted threads.
 - Run the validation of a start with a stats socket as far as it goes; serving it is the runtime item.
+- Replace Host::socket and its inspect() in process.rs by hap_net::socket_info(). It reports an abstract socket as a UNIX one with an empty path, as C does.
 -W, -Ws, -S and -x belong to the master-worker item, not here.
 Proof: compare-with-reference over command lines, and strace-free checks of pid file, exit codes and signals against the reference.
 """

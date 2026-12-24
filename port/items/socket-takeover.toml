@@ -1,0 +1,15 @@
+title = "Listeners that pause, resume and move between processes and threads"
+status = "ready"
+priority = 16
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-net/", "crates/hap-proxy/src/listener/"]
+subsystems = ["sockets-protocols"]
+upstream = ["src/sock.c: sock_get_old_sockets(), sock_find_compatible_fd(), sock_drain(), my_socketat()", "src/proto_tcp.c: tcp_suspend_receiver(), tcp_resume_receiver()", "src/proto_uxst.c: uxst_suspend_receiver()", "src/proto_uxdg.c", "src/listener.c: states, shards", "src/namespace.c"]
+vtc = []
+details = """
+What net-sockets left out: sockets taken over from an old process with -x and matched by address, interface and namespace; suspend and resume for SIGTTOU and
+SIGTTIN; duplicated receivers for `shards`; sock_drain() before a close; network namespaces; UNIX datagram sockets for logs.
+The server side of the takeover (`_getsocks`) belongs to the CLI, the re-execution to master-worker.
+Before the start: adapt `touches` to the modules runtime-http1 created.
+Proof: a second process of ours takes the listeners of a C process and the other way round, without a refused connection under load.
+"""

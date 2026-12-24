@@ -27,6 +27,8 @@ The first requests go through. Before the start, open each test above and check 
 - Retries and redispatch on connect failure; idle server connections can follow in an item of their own, http-reuse is then not advertised.
 - At start and with -c the reference loads the default error messages, so `tune.bufsize 1` or `tune.http.maxhdr 1` fail there; ours accepts them so far.
 - hap_sample::Context is what expressions ask: implement it on the stream, with real local time, the configuration's environment and host name.
+- hap-net has bind_receiver(), Receiver::listen(), Listener, connect() and Transport. The runtime prefixes bind errors with `Binding [file:line] for frontend x: protocol
+  tcpv4: `, computes listener_backlog(), passes maxsock as max_fd, retries while the errors are retryable, and creates one InheritedFds.
 - SIGINT and SIGTERM kill the process by signal, SIGUSR1 stops softly. `stats socket` listeners must be accepted; the CLI is the next item.
   EPOLL becomes + in the feature table.
 Split hap-proxy into modules by concern from the beginning; most later items work in it in parallel.
