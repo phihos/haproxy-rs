@@ -11,9 +11,10 @@ use std::sync::Arc;
 use crate::compiler;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
-use crate::table::Table;
+use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
 pub use call::{Action, CallStatus, Continuation, ProtectedBy};
+use thread::THREAD_BYTES;
 pub(crate) use thread::Thread;
 
 /// A function implemented by the host. It finds its arguments with [`Lua::arg`] and says what to do next.
@@ -85,6 +86,9 @@ pub struct Lua {
     /// The loaded libraries by name, as `package.loaded`.
     pub(crate) loaded: TableRef,
     pub(crate) refs: Vec<Value>,
+    /// Values the collector keeps although no Lua value reaches them yet: what the host has just made, and what an
+    /// operation holds while it allocates. Emptied when instructions run again.
+    pub(crate) pinned: Vec<Value>,
     free_refs: Vec<usize>,
     pub(crate) type_metatables: [Option<TableRef>; Type::COUNT],
     pub(crate) event_names: Vec<Value>,
@@ -120,6 +124,7 @@ impl Lua {
             ..Heap::default()
         };
         // Without a limit set, the first allocations cannot fail.
+        heap.total = THREAD_BYTES + 2 * Table::size_for(0, 0);
         let main = ThreadRef(heap.threads.insert(Thread::default()));
         let globals = TableRef(heap.tables.insert(Table::default()));
         let loaded = TableRef(heap.tables.insert(Table::default()));
@@ -143,6 +148,7 @@ impl Lua {
             globals,
             loaded,
             refs: Vec::new(),
+            pinned: Vec::new(),
             free_refs: Vec::new(),
             type_metatables: [None; Type::COUNT],
             event_names,
@@ -188,6 +194,7 @@ impl Lua {
     /// Limits the bytes in use (`tune.lua.maxmem`); 0 removes the limit.
     pub fn set_memory_limit(&mut self, bytes: usize) {
         self.heap.limit = bytes;
+        self.heap.floor = self.heap.total;
         self.set_threshold();
     }
 
@@ -207,13 +214,36 @@ impl Lua {
         self.globals
     }
 
+    // ---- memory ----
+
+    /// Makes sure `bytes` more fit under the limit, collecting once if they do not. `keep` holds the values the
+    /// caller needs that nothing else may reach.
+    pub(crate) fn make_room(&mut self, bytes: usize, keep: &[Value]) -> Result<(), LuaError> {
+        if bytes <= self.heap.room() {
+            return Ok(());
+        }
+        let kept = self.pinned.len();
+        self.pinned.extend_from_slice(keep);
+        self.collect_garbage();
+        self.pinned.truncate(kept);
+        if bytes <= self.heap.room() {
+            Ok(())
+        } else {
+            Err(self.memory_error())
+        }
+    }
+
+    /// Keeps a value the host has just been given until instructions run.
+    fn pin(&mut self, value: Value) -> Value {
+        self.pinned.push(value);
+        value
+    }
+
     // ---- values ----
 
     pub fn new_string(&mut self, bytes: impl AsRef<[u8]>) -> Result<Value, LuaError> {
-        self.heap
-            .intern(bytes.as_ref())
-            .map(Value::Str)
-            .map_err(|OutOfMemory| self.memory_error())
+        let value = self.intern_collecting(bytes.as_ref())?;
+        Ok(self.pin(value))
     }
 
     /// The bytes of a string value.
@@ -225,9 +255,13 @@ impl Lua {
     }
 
     pub fn create_table(&mut self, array: usize, hash: usize) -> Result<TableRef, LuaError> {
-        self.heap
+        self.make_room(Table::size_for(array, hash), &[])?;
+        let table = self
+            .heap
             .new_table(Table::with_capacity(array, hash))
-            .map_err(|OutOfMemory| self.memory_error())
+            .map_err(|OutOfMemory| self.memory_error())?;
+        self.pin(Value::Table(table));
+        Ok(table)
     }
 
     pub fn raw_get(&self, table: TableRef, key: Value) -> Value {
@@ -235,13 +269,16 @@ impl Lua {
     }
 
     pub fn raw_set(&mut self, table: TableRef, key: Value, value: Value) -> Result<(), LuaError> {
-        self.heap
-            .raw_set(table, key, value)
-            .map_err(|e| self.key_error(e))?;
-        if self.heap.limit != 0 && self.heap.total > self.heap.limit {
-            return Err(self.memory_error());
+        match self.heap.raw_set(table, key, value) {
+            Ok(()) => Ok(()),
+            Err(KeyError::Memory(bytes)) => {
+                self.make_room(bytes, &[Value::Table(table), key, value])?;
+                self.heap
+                    .raw_set(table, key, value)
+                    .map_err(|e| self.key_error(e))
+            }
+            Err(e) => Err(self.key_error(e)),
         }
-        Ok(())
     }
 
     /// `#t` without metamethods.
@@ -333,7 +370,9 @@ impl Lua {
         data: T,
         size: usize,
     ) -> Result<Value, LuaError> {
-        self.heap
+        self.make_room(size.saturating_add(40), &[])?;
+        let userdata = self
+            .heap
             .new_userdata(crate::heap::UserData {
                 data: Box::new(data),
                 metatable: None,
@@ -341,8 +380,8 @@ impl Lua {
                 size,
                 finalizable: false,
             })
-            .map(Value::UserData)
-            .map_err(|OutOfMemory| self.memory_error())
+            .map_err(|OutOfMemory| self.memory_error())?;
+        Ok(self.pin(Value::UserData(userdata)))
     }
 
     pub fn userdata<T: std::any::Any>(&self, value: Value) -> Option<&T> {
@@ -359,15 +398,46 @@ impl Lua {
         self.heap.userdata.get_mut(u.index())?.data.downcast_mut()
     }
 
-    /// The values a userdata keeps alive.
-    pub fn user_values(&mut self, value: Value) -> Option<&mut Vec<Value>> {
-        let Value::UserData(u) = value else {
-            return None;
+    /// The `index`th (from 0) of the values a userdata keeps alive; nil when there is none.
+    pub fn user_value(&self, userdata: Value, index: usize) -> Value {
+        let Value::UserData(u) = userdata else {
+            return Value::Nil;
         };
-        self.heap
+        let userdata = self.heap.userdata.get(u.index());
+        userdata
+            .and_then(|u| u.user_values.get(index).copied())
+            .unwrap_or_default()
+    }
+
+    /// Stores a value that lives as long as the userdata.
+    pub fn set_user_value(
+        &mut self,
+        userdata: Value,
+        index: usize,
+        value: Value,
+    ) -> Result<(), LuaError> {
+        let Value::UserData(u) = userdata else {
+            return Ok(());
+        };
+        let have = self
+            .heap
             .userdata
-            .get_mut(u.index())
-            .map(|u| &mut u.user_values)
+            .get(u.index())
+            .map_or(0, |u| u.user_values.len());
+        if index >= have {
+            let bytes = (index - have).saturating_add(1).saturating_mul(16);
+            self.make_room(bytes, &[userdata, value])?;
+            self.heap
+                .charge(bytes)
+                .map_err(|OutOfMemory| self.memory_error())?;
+        }
+        if let Some(u) = self.heap.userdata.get_mut(u.index()) {
+            if index >= u.user_values.len() {
+                u.user_values.resize(index + 1, Value::Nil);
+            }
+            u.user_values[index] = value;
+        }
+        Ok(())
     }
 
     /// A host function with upvalues, read by [`Lua::upvalue`].
@@ -376,24 +446,29 @@ impl Lua {
         upvalues: Vec<Value>,
         f: impl Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync + 'static,
     ) -> Result<Value, LuaError> {
-        self.heap
+        self.make_room(32 + 16 * upvalues.len(), &upvalues)?;
+        let function = self
+            .heap
             .new_function(Function::Host {
                 f: Arc::new(f),
                 upvalues,
             })
-            .map(Value::Function)
-            .map_err(|OutOfMemory| self.memory_error())
+            .map_err(|OutOfMemory| self.memory_error())?;
+        Ok(self.pin(Value::Function(function)))
     }
 
     /// Keeps a value alive until [`Lua::release`].
-    pub fn create_ref(&mut self, value: Value) -> Ref {
+    pub fn create_ref(&mut self, value: Value) -> Result<Ref, LuaError> {
         if let Some(i) = self.free_refs.pop() {
             self.refs[i] = value;
-            Ref(i)
-        } else {
-            self.refs.push(value);
-            Ref(self.refs.len() - 1)
+            return Ok(Ref(i));
         }
+        self.make_room(16, &[value])?;
+        self.heap
+            .charge(16)
+            .map_err(|OutOfMemory| self.memory_error())?;
+        self.refs.push(value);
+        Ok(Ref(self.refs.len() - 1))
     }
 
     pub fn deref_ref(&self, reference: &Ref) -> Value {
@@ -412,6 +487,8 @@ impl Lua {
     /// Compiles a chunk into a function. `name` is as for `lua_load`: `@file`, `=label` or the source itself.
     /// Binary chunks are not accepted.
     pub fn load(&mut self, source: &[u8], name: &[u8]) -> Result<Value, LuaError> {
+        // A host that loads a chunk is done building values: they are on a stack, in a table or referenced.
+        self.pinned.clear();
         let globals = Value::Table(self.globals);
         self.load_with_env(source, name, globals)
     }
@@ -439,18 +516,15 @@ impl Lua {
     ) -> Result<Value, LuaError> {
         match self.try_load(source, name, env) {
             Err(e) if e.kind == ErrorKind::Memory => {
-                self.collect_keeping(env);
+                let kept = self.pinned.len();
+                self.pinned.push(env);
+                self.collect_garbage();
+                self.pinned.truncate(kept);
                 self.try_load(source, name, env)
             }
             done => done,
         }
-    }
-
-    /// A collection that also keeps a value only the caller holds.
-    fn collect_keeping(&mut self, value: Value) {
-        let anchor = self.create_ref(value);
-        self.collect_garbage();
-        self.release(anchor);
+        .map(|function| self.pin(function))
     }
 
     fn try_load(&mut self, source: &[u8], name: &[u8], env: Value) -> Result<Value, LuaError> {
@@ -485,13 +559,13 @@ impl Lua {
         let mut thread = Thread::default();
         thread.stack.push(function);
         thread.top = 1;
-        if self.heap.charge(thread.size_bytes()).is_err() {
-            self.collect_keeping(function);
-            self.heap
-                .charge(thread.size_bytes())
-                .map_err(|OutOfMemory| self.memory_error())?;
-        }
-        Ok(ThreadRef(self.heap.threads.insert(thread)))
+        self.make_room(thread.size_bytes(), &[function])?;
+        self.heap
+            .charge(thread.size_bytes())
+            .map_err(|OutOfMemory| self.memory_error())?;
+        let thread = ThreadRef(self.heap.threads.insert(thread));
+        self.pin(Value::Thread(thread));
+        Ok(thread)
     }
 
     /// The running coroutine.
@@ -512,7 +586,7 @@ impl Lua {
         if let Some(t) = self.heap.threads.get_mut(thread.index()) {
             t.main = true;
         }
-        let anchor = self.create_ref(Value::Thread(thread));
+        let anchor = self.create_ref(Value::Thread(thread))?;
         let mut outcome = self.run_thread(thread, args);
         while outcome == Resume::Preempted {
             outcome = self.run_thread(thread, &[]);

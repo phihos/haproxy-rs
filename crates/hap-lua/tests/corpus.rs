@@ -24,7 +24,7 @@ fn run(source: &[u8]) -> Vec<u8> {
         Err(e) => Some([b"syntax: ".to_vec(), message(&lua, e)].concat()),
         Ok(function) => {
             let thread = lua.create_thread(function).unwrap();
-            lua.create_ref(Value::Thread(thread));
+            lua.create_ref(Value::Thread(thread)).unwrap();
             match lua.resume(thread, &[]) {
                 Resume::Done(_) => None,
                 Resume::Yielded(values) => Some(format!("yielded {}", values.len()).into_bytes()),

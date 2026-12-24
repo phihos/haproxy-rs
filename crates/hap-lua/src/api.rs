@@ -44,11 +44,12 @@ impl Lua {
     }
 
     /// Cuts the stack to `n` values, or pads it with nils.
-    pub fn set_top(&mut self, n: usize) {
+    pub fn set_top(&mut self, n: usize) -> Result<(), LuaError> {
         while self.top() < n {
-            self.push(Value::Nil);
+            self.push(Value::Nil)?;
         }
         self.thread.top = self.frame_base() + n;
+        Ok(())
     }
 
     pub fn pop(&mut self) -> Value {
@@ -60,10 +61,11 @@ impl Lua {
     }
 
     /// Inserts `value` below the top `n` values.
-    pub fn insert_below(&mut self, n: usize, value: Value) {
-        self.push(value);
+    pub fn insert_below(&mut self, n: usize, value: Value) -> Result<(), LuaError> {
+        self.push(value)?;
         let top = self.thread.top;
         self.thread.stack[top - n - 1..top].rotate_right(1);
+        Ok(())
     }
 
     /// The `index`th upvalue (from 1) of the running host function.
@@ -252,8 +254,8 @@ impl Lua {
             };
             return then(self, text);
         }
-        self.push(handler);
-        self.push(value);
+        self.push(handler)?;
+        self.push(value)?;
         Ok(Action::Call {
             args: 1,
             results: Some(1),
@@ -303,9 +305,9 @@ impl Lua {
                 handler
             };
             if handler.is_function() {
-                self.push(handler);
-                self.push(object);
-                self.push(key);
+                self.push(handler)?;
+                self.push(object)?;
+                self.push(key)?;
                 return Ok(Action::Call {
                     args: 2,
                     results: Some(1),

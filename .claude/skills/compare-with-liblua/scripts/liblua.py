@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run Lua with the system's liblua5.4, to get what hap-lua has to reproduce.
 
-  liblua.py run FILE                  run one script, print what it prints and how it ended
+  liblua.py run FILE [LIMIT]          run one script, print what it prints and how it ended; with LIMIT, the state's
+                                      allocator refuses to go past that many bytes (tune.lua.maxmem)
   liblua.py record DATA.lua...        write DATA.out from the cases in each DATA.lua
 
 A case file holds scripts, each introduced by a line `--- name`. The libraries opened are those in LIBS; extend it
@@ -17,7 +18,35 @@ LIBS = [("_G", "luaopen_base"), ("coroutine", "luaopen_coroutine")]
 LIMIT = 60
 
 
-def run(source):
+def limited_state(lib, limit):
+    """A state whose allocator fails requests that would pass `limit` bytes, as hlua_alloc() does."""
+    libc = C.CDLL(None)
+    libc.realloc.restype, libc.realloc.argtypes = C.c_void_p, [C.c_void_p, C.c_size_t]
+    libc.free.argtypes = [C.c_void_p]
+    alloc_type = C.CFUNCTYPE(C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t, C.c_size_t)
+    used = [0]
+
+    def alloc(_, pointer, old, new):
+        old = old if pointer else 0
+        if new == 0:
+            libc.free(pointer)
+            used[0] -= old
+            return None
+        if new > old and used[0] + new - old > limit:
+            return None
+        result = libc.realloc(pointer, new)
+        if result:
+            used[0] += new - old
+        return result
+
+    callback = alloc_type(alloc)
+    lib.lua_newstate.restype, lib.lua_newstate.argtypes = C.c_void_p, [alloc_type, C.c_void_p]
+    # The callback must live as long as the state.
+    limited_state.callback = callback
+    return lib.lua_newstate(callback, None)
+
+
+def run(source, limit=0):
     lib = C.CDLL("liblua5.4.so.0")
     libc = C.CDLL(None)
     P, I, Z = C.c_void_p, C.c_int, C.c_size_t
@@ -29,7 +58,7 @@ def run(source):
     ]:
         f = getattr(lib, name)
         f.restype, f.argtypes = res, args
-    state = lib.luaL_newstate()
+    state = limited_state(lib, limit) if limit else lib.luaL_newstate()
     for name, opener in LIBS:
         lib.luaL_requiref(state, name.encode(), C.cast(getattr(lib, opener), P), 1)
         lib.lua_settop(state, -2)
@@ -73,8 +102,8 @@ def cases(path):
     return out
 
 
-def output(source):
-    done = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "one"], input=source,
+def output(source, limit=0):
+    done = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "one", str(limit)], input=source,
                           capture_output=True, timeout=LIMIT)
     out = done.stdout
     if done.returncode != 0:
@@ -85,9 +114,10 @@ def output(source):
 def main():
     command, args = sys.argv[1], sys.argv[2:]
     if command == "one":
-        run(sys.stdin.buffer.read())
+        run(sys.stdin.buffer.read(), int(args[0]))
     elif command == "run":
-        os.write(1, output(open(args[0], "rb").read()))
+        limit = int(args[1]) if len(args) > 1 else 0
+        os.write(1, output(open(args[0], "rb").read(), limit))
     elif command == "record":
         for path in args:
             found = cases(path)

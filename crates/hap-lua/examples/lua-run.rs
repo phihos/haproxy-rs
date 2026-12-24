@@ -1,4 +1,5 @@
-//! Runs one script as `.claude/skills/compare-with-liblua/scripts/liblua.py run` runs it with liblua.
+//! Runs one script as `.claude/skills/compare-with-liblua/scripts/liblua.py run` runs it with liblua:
+//! `lua-run FILE [LIMIT]`, the limit in bytes being `tune.lua.maxmem`.
 
 use std::io::Write as _;
 
@@ -21,7 +22,7 @@ fn say(text: &[u8]) {
 
 fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
-        eprintln!("usage: lua-run FILE");
+        eprintln!("usage: lua-run FILE [LIMIT]");
         std::process::exit(2);
     };
     let source = match std::fs::read(&path) {
@@ -33,7 +34,8 @@ fn main() {
     };
     let mut lua = Lua::new();
     lua.set_print(say);
-    lua.set_memory_limit(256 << 20);
+    let limit = std::env::args().nth(2).and_then(|l| l.parse().ok());
+    lua.set_memory_limit(limit.unwrap_or(256 << 20));
     // Stop scripts that loop.
     let mut left = 2000;
     lua.set_hook(100_000, move |_| {
@@ -49,7 +51,9 @@ fn main() {
         Ok(function) => match lua.create_thread(function) {
             Err(e) => Some(message(&lua, e)),
             Ok(thread) => {
-                lua.create_ref(Value::Thread(thread));
+                if let Err(e) = lua.create_ref(Value::Thread(thread)) {
+                    say(&message(&lua, e));
+                }
                 match lua.resume(thread, &[]) {
                     Resume::Done(_) | Resume::Preempted => None,
                     Resume::Yielded(values) => {

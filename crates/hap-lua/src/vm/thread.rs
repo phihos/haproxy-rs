@@ -12,6 +12,12 @@ use crate::value::{FuncRef, ThreadRef, UpvalRef, Value};
 pub(crate) const MAX_STACK: usize = 1_000_000;
 /// Nesting of calls that C makes through its own stack (`LUAI_MAXCCALLS`).
 pub(crate) const MAX_C_DEPTH: usize = 200;
+/// Slots a host function and a continuation can push without the stack growing (`LUA_MINSTACK`).
+pub(crate) const HEADROOM: usize = 20;
+/// What a thread counts for in the memory limit, besides its stack and frames.
+pub(crate) const THREAD_BYTES: usize = 200;
+pub(crate) const SLOT_BYTES: usize = 16;
+pub(crate) const FRAME_BYTES: usize = 64;
 
 /// What to do with the first result of a metamethod called by an instruction.
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +113,8 @@ pub(crate) struct Thread {
     /// One past the last value in use.
     pub top: usize,
     pub frames: Vec<Frame>,
+    /// Frames accounted for.
+    pub frame_room: usize,
     /// Open upvalues with their slots, in ascending order.
     pub open: Vec<(usize, UpvalRef)>,
     /// Slots holding to-be-closed values, in ascending order.
@@ -131,6 +139,7 @@ impl Default for Thread {
             stack: Vec::new(),
             top: 0,
             frames: Vec::new(),
+            frame_room: 0,
             open: Vec::new(),
             to_close: Vec::new(),
             state: ThreadState::Start,
@@ -173,6 +182,32 @@ impl Thread {
     }
 
     pub fn size_bytes(&self) -> usize {
-        200 + self.stack.len() * 16 + self.frames.len() * 64
+        THREAD_BYTES + self.stack.len() * SLOT_BYTES + self.frame_room * FRAME_BYTES
+    }
+
+    /// The slots that must exist: all that a frame or an open variable can still name.
+    fn slots_in_use(&self) -> usize {
+        let frames = self.frames.iter().map(|f| match &f.kind {
+            FrameKind::Lua(f) => f.top,
+            FrameKind::Host(f) => f.protect.as_ref().map_or(f.base, |p| p.level.max(f.base)),
+        });
+        frames
+            .chain(self.to_close.last().map(|&s| s + 1))
+            .chain(self.open.last().map(|&(s, _)| s + 1))
+            .fold(self.live_top(), usize::max)
+    }
+
+    /// Gives back stack and frames that recursion left behind (`luaD_shrinkstack`).
+    pub fn shrink(&mut self) {
+        let used = self.slots_in_use() + HEADROOM;
+        if self.stack.len() > 3 * used {
+            self.stack.truncate(2 * used);
+            self.stack.shrink_to_fit();
+        }
+        let frames = self.frames.len() + 8;
+        if self.frame_room > 3 * frames {
+            self.frame_room = 2 * frames;
+            self.frames.shrink_to(self.frame_room);
+        }
     }
 }

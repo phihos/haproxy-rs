@@ -9,7 +9,7 @@ use crate::vm::{Action, CallStatus, Event, Lua, ProtectedBy};
 type Outcome = Result<Action, LuaError>;
 
 fn give(lua: &mut Lua, value: Value) -> Outcome {
-    lua.push(value);
+    lua.push(value)?;
     Ok(Action::Return(1))
 }
 
@@ -115,7 +115,7 @@ fn raise_with_level(lua: &mut Lua, level: i64) -> LuaError {
 
 fn error(lua: &mut Lua) -> Outcome {
     let level = lua.opt_integer(2, 1)?;
-    lua.set_top(1);
+    lua.set_top(1)?;
     Err(raise_with_level(lua, level))
 }
 
@@ -129,7 +129,7 @@ fn assert(lua: &mut Lua) -> Outcome {
     } else {
         lua.new_string("assertion failed!")?
     };
-    lua.set_top(1);
+    lua.set_top(1)?;
     lua.set_arg(1, message);
     Err(raise_with_level(lua, 1))
 }
@@ -205,11 +205,8 @@ fn rawset(lua: &mut Lua) -> Outcome {
     let table = check_table(lua)?;
     let key = lua.check_any(2)?;
     let value = lua.check_any(3)?;
-    if let Err(e) = lua.heap.raw_set(table, key, value) {
-        // Raised by the table, not by the function: no position.
-        let message = lua.new_string(e.message())?;
-        return Err(lua.raise(message));
-    }
+    // An error here has no position: the running function is not a Lua function.
+    lua.raw_set(table, key, value)?;
     give(lua, Value::Table(table))
 }
 
@@ -218,8 +215,8 @@ fn next(lua: &mut Lua) -> Outcome {
     let key = lua.arg(2);
     match lua.next_entry(table, key)? {
         Some((k, v)) => {
-            lua.push(k);
-            lua.push(v);
+            lua.push(k)?;
+            lua.push(v)?;
             Ok(Action::Return(2))
         }
         None => give(lua, Value::Nil),
@@ -232,13 +229,13 @@ fn pairs(lua: &mut Lua) -> Outcome {
     let handler = lua.metamethod(value, Event::Pairs);
     if handler.is_nil() {
         let next = lua.upvalue(1);
-        lua.push(next);
-        lua.push(value);
-        lua.push(Value::Nil);
+        lua.push(next)?;
+        lua.push(value)?;
+        lua.push(Value::Nil)?;
         return Ok(Action::Return(3));
     }
-    lua.push(handler);
-    lua.push(value);
+    lua.push(handler)?;
+    lua.push(value)?;
     Ok(Action::Call {
         args: 1,
         results: Some(3),
@@ -252,8 +249,8 @@ fn ipairs_step(lua: &mut Lua) -> Outcome {
     let i = lua.check_integer(2)?.wrapping_add(1);
     let object = lua.arg(1);
     lua.with_index(object, Value::Int(i), move |lua, value| {
-        lua.push(Value::Int(i));
-        lua.push(value);
+        lua.push(Value::Int(i))?;
+        lua.push(value)?;
         Ok(Action::Return(if value.is_nil() { 1 } else { 2 }))
     })
 }
@@ -262,9 +259,9 @@ fn ipairs_step(lua: &mut Lua) -> Outcome {
 fn ipairs(lua: &mut Lua) -> Outcome {
     let value = lua.check_any(1)?;
     let step = lua.upvalue(1);
-    lua.push(step);
-    lua.push(value);
-    lua.push(Value::Int(0));
+    lua.push(step)?;
+    lua.push(value)?;
+    lua.push(Value::Int(0))?;
     Ok(Action::Return(3))
 }
 
@@ -291,7 +288,7 @@ fn select(lua: &mut Lua) -> Outcome {
 fn pcall(lua: &mut Lua) -> Outcome {
     lua.check_any(1)?;
     let args = lua.top() - 1;
-    lua.insert_below(args + 1, Value::Bool(true));
+    lua.insert_below(args + 1, Value::Bool(true))?;
     Ok(Action::Call {
         args,
         results: None,
@@ -315,8 +312,8 @@ fn xpcall(lua: &mut Lua) -> Outcome {
     lua.check_type(2, Type::Function)?;
     let function = lua.arg(1);
     let args = n - 2;
-    lua.insert_below(args, Value::Bool(true));
-    lua.insert_below(args, function);
+    lua.insert_below(args, Value::Bool(true))?;
+    lua.insert_below(args, function)?;
     Ok(Action::Call {
         args,
         results: None,
@@ -363,8 +360,8 @@ fn load_source(
     match loaded {
         Ok(function) => give(lua, function),
         Err(message) => {
-            lua.push(Value::Nil);
-            lua.push(message);
+            lua.push(Value::Nil)?;
+            lua.push(message)?;
             Ok(Action::Return(2))
         }
     }
@@ -373,7 +370,7 @@ fn load_source(
 /// Collects the pieces a reader function returns. The arguments stay at the bottom of the stack.
 fn read_chunk(lua: &mut Lua, mut source: Vec<u8>, args: usize) -> Outcome {
     let reader = lua.arg(1);
-    lua.push(reader);
+    lua.push(reader)?;
     Ok(Action::Call {
         args: 0,
         results: Some(1),
@@ -382,8 +379,8 @@ fn read_chunk(lua: &mut Lua, mut source: Vec<u8>, args: usize) -> Outcome {
         then: Box::new(move |lua, status| {
             let piece = lua.pop();
             let failed = |lua: &mut Lua, message: Value| {
-                lua.push(Value::Nil);
-                lua.push(message);
+                lua.push(Value::Nil)?;
+                lua.push(message)?;
                 Ok(Action::Return(2))
             };
             if let CallStatus::Error(_) = status {
@@ -446,8 +443,8 @@ fn run_finalizers(lua: &mut Lua) -> Outcome {
         if !finalizer.is_function() {
             continue;
         }
-        lua.push(finalizer);
-        lua.push(object);
+        lua.push(finalizer)?;
+        lua.push(object)?;
         lua.finalizing += 1;
         return Ok(Action::Call {
             args: 1,
@@ -501,7 +498,7 @@ fn collectgarbage(lua: &mut Lua) -> Outcome {
         b"step" => {
             lua.opt_integer(2, 0)?;
             lua.collect_garbage();
-            lua.push(Value::Bool(true));
+            lua.push(Value::Bool(true))?;
             Ok(Action::Return(1))
         }
         b"isrunning" => {

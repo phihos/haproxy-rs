@@ -103,6 +103,12 @@ pub(crate) struct UserData {
     pub finalizable: bool,
 }
 
+impl UserData {
+    pub fn size_bytes(&self) -> usize {
+        40 + self.size + 16 * self.user_values.len()
+    }
+}
+
 /// The allocation would pass the memory limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfMemory;
@@ -120,6 +126,8 @@ pub(crate) struct Heap {
     pub total: usize,
     /// Largest `total` allowed; 0 for no limit.
     pub limit: usize,
+    /// Bytes in use when the limit was set, which may be above it.
+    pub floor: usize,
     /// Collect when `total` passes this.
     pub threshold: usize,
     /// Counts collections, to mark shared prototypes once each.
@@ -131,6 +139,24 @@ pub(crate) struct Heap {
 }
 
 impl Heap {
+    /// Bytes that can still be allocated.
+    pub fn room(&self) -> usize {
+        match self.limit {
+            0 => usize::MAX,
+            limit => limit.saturating_sub(self.total),
+        }
+    }
+
+    /// The limit holds after every operation. `floor` is what was in use when a lower limit was set.
+    pub fn check_limit(&self) {
+        debug_assert!(
+            self.limit == 0 || self.total <= self.limit.max(self.floor),
+            "{} bytes in use, limit {}",
+            self.total,
+            self.limit
+        );
+    }
+
     /// Accounts `bytes` more, unless that passes the limit.
     pub fn charge(&mut self, bytes: usize) -> Result<(), OutOfMemory> {
         let total = self.total.saturating_add(bytes);
@@ -178,6 +204,7 @@ impl Heap {
         let result = change(table);
         let after = table.size_bytes();
         self.total = (self.total + after).saturating_sub(before);
+        self.check_limit();
         Some(result)
     }
 
@@ -185,9 +212,10 @@ impl Heap {
         self.table(t).map_or(Value::Nil, |t| t.get(key))
     }
 
-    /// `t[key] = value` without metamethods.
+    /// `t[key] = value` without metamethods. Fails with the table unchanged when its growth does not fit.
     pub fn raw_set(&mut self, t: TableRef, key: Value, value: Value) -> Result<(), KeyError> {
-        self.update_table(t, |t| t.set(key, value))
+        let room = self.room();
+        self.update_table(t, |t| t.set(key, value, room))
             .unwrap_or(Ok(()))
     }
 

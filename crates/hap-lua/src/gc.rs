@@ -3,10 +3,10 @@
 use std::sync::atomic::Ordering;
 
 use crate::bytecode::Proto;
-use crate::heap::{Arena, Function, Heap, Upvalue};
+use crate::heap::{Arena, Function, Heap, Upvalue, UserData};
 use crate::table::Table;
 use crate::value::{TableRef, ThreadRef, Value};
-use crate::vm::thread::{FrameKind, Thread};
+use crate::vm::thread::{FrameKind, THREAD_BYTES, Thread};
 use crate::vm::{Event, Lua};
 
 /// Smallest size at which a collection starts.
@@ -92,6 +92,7 @@ impl Marker<'_> {
             .collect_top
             .take()
             .unwrap_or_else(|| thread.live_top());
+        thread.shrink();
         let top = top.min(thread.stack.len());
         for &v in &thread.stack[..top] {
             self.mark(v);
@@ -344,6 +345,7 @@ impl Lua {
         );
         roots.extend(self.event_names.iter().copied());
         roots.extend(self.heap.to_finalize.iter().copied());
+        roots.extend(self.pinned.iter().copied());
         let mut marker = Marker {
             heap: &mut self.heap,
             gray: Vec::new(),
@@ -419,12 +421,13 @@ impl Lua {
                 thread.open.retain(|&(_, u)| upvalues.marked(u.index()));
             }
         }
-        let mut total = protos + self.thread.size_bytes();
+        // The slot of the running thread holds an empty placeholder.
+        let mut total = protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
         let heap = &mut self.heap;
         total += sweep(&mut heap.tables, Table::size_bytes, drop);
         total += sweep(&mut heap.functions, Function::size_bytes, drop);
         total += sweep(&mut heap.upvalues, |_| 40, drop);
-        total += sweep(&mut heap.userdata, |u| 40 + u.size, drop);
+        total += sweep(&mut heap.userdata, UserData::size_bytes, drop);
         total += sweep(&mut heap.threads, Thread::size_bytes, drop);
         let interned = &mut heap.interned;
         total += sweep(
@@ -435,6 +438,7 @@ impl Lua {
             },
         );
         self.heap.total = total;
+        self.heap.check_limit();
         self.set_threshold();
     }
 

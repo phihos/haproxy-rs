@@ -10,7 +10,7 @@ use hap_lua::{
 fn thread_of(lua: &mut Lua, source: &str) -> ThreadRef {
     let function = lua.load(source.as_bytes(), b"=host").unwrap();
     let thread = lua.create_thread(function).unwrap();
-    lua.create_ref(Value::Thread(thread));
+    lua.create_ref(Value::Thread(thread)).unwrap();
     thread
 }
 
@@ -35,13 +35,13 @@ fn global_function(
 
 /// A host function that waits for two wakeups, keeping its count on the Lua stack.
 fn wait(lua: &mut Lua) -> Result<Action, LuaError> {
-    lua.push(Value::Int(1));
+    lua.push(Value::Int(1))?;
     Ok(Action::Yield {
         values: 1,
         then: Some(Box::new(|lua, status| {
             assert_eq!(status, CallStatus::Resumed(1));
             let first = lua.pop();
-            lua.push(Value::Int(2));
+            lua.push(Value::Int(2))?;
             Ok(Action::Yield {
                 values: 1,
                 then: Some(Box::new(move |lua, _| {
@@ -50,7 +50,7 @@ fn wait(lua: &mut Lua) -> Result<Action, LuaError> {
                     let Value::Int(m) = second else {
                         unreachable!()
                     };
-                    lua.push(Value::Int(n * 10 + m));
+                    lua.push(Value::Int(n * 10 + m))?;
                     Ok(Action::Return(1))
                 })),
             })
@@ -233,9 +233,9 @@ fn a_dead_coroutine_keeps_its_frames() {
 fn references_and_userdata_keep_values_alive() {
     let mut lua = Lua::new();
     let data = lua.create_userdata(41u32, 4).unwrap();
-    let reference = lua.create_ref(data);
+    let reference = lua.create_ref(data).unwrap();
     let table = lua.create_table(0, 0).unwrap();
-    lua.user_values(data).unwrap().push(Value::Table(table));
+    lua.set_user_value(data, 0, Value::Table(table)).unwrap();
     lua.set_field(table, "n", Value::Int(1)).unwrap();
     run(&mut lua, "collectgarbage() collectgarbage()").unwrap();
     assert_eq!(lua.userdata::<u32>(lua.deref_ref(&reference)), Some(&41));
@@ -293,4 +293,107 @@ fn reference() -> Option<std::path::PathBuf> {
         .ancestors()
         .map(|d| d.join("upstream/ref"))
         .find(|p| p.join("reg-tests").is_dir())
+}
+
+/// Runs `source` under a memory limit; it has to get there, survive it and go on.
+fn survives(limit: usize, source: &str) {
+    let mut lua = Lua::new();
+    lua.set_memory_limit(limit);
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let sink = out.clone();
+    lua.set_print(move |s| sink.lock().unwrap().extend_from_slice(s));
+    // A script at its limit gets the error; it must not spin on collections that free nothing.
+    lua.set_hook(3_000_000, |_| Hook::Abort(b"spinning".to_vec()));
+    let thread = thread_of(&mut lua, source);
+    let outcome = lua.resume(thread, &[]);
+    let printed = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+    match outcome {
+        Resume::Done(_) => {}
+        Resume::Error(e) => panic!("{source}: {} after {printed:?}", text(&lua, e.value)),
+        other => panic!("{source}: {other:?}"),
+    }
+    assert_eq!(
+        printed, "false\tnot enough memory\nalive\t1000\n",
+        "{source}"
+    );
+    assert!(lua.memory_used() <= limit, "{source}");
+}
+
+#[test]
+fn a_script_goes_on_after_the_memory_limit() {
+    // Each fills memory in another way, drops it and uses the state again.
+    let fill = [
+        "local t = {} print(pcall(function() for i = 1, 1e9 do t[i] = i end end)) t = nil",
+        "local t = {} print(pcall(function() for i = 1, 1e9 do t['k' .. i] = {} end end)) t = nil",
+        "local t = {} print(pcall(function() for i = 1, 1e9 do t[i * 7] = true end end)) t = nil",
+        "local t = {} print(pcall(function() while true do t[#t+1] = {1, 2, 3, x = 4} end end)) t = nil",
+        "local s = 'x' print(pcall(function() while true do s = s .. s end end)) s = nil",
+        "local t = {} print(pcall(function() for i = 1, 1e9 do t[i] = tostring(i) .. 'y' end end)) t = nil",
+        "local t = {} print(pcall(function() while true do local n = #t t[n+1] = function() return n, t end end end)) t = nil",
+        "local t = {} print(pcall(function() while true do t[#t+1] = coroutine.wrap(function() end) end end)) t = nil",
+        "local t = {} print(pcall(function() while true do local c = coroutine.create(function(a) coroutine.yield(a) end) coroutine.resume(c, 1) t[#t+1] = c end end)) t = nil",
+        "print(pcall(function() local function f() local a, b, c, d = 1, 2, 3, 4 f() return a end f() end))",
+        "print(pcall(function() local function f(...) return (f(1, ...)) end f() end))",
+        "print(pcall(coroutine.wrap(function() local t = {} while true do t = {t} end end)))",
+        "local co = coroutine.create(function() local t = {} while true do t[#t+1] = {} end end)
+         local ok, e = coroutine.resume(co) co = nil print(ok, e)",
+        "local t = {} print(pcall(function() while true do local f, e = load('return ' .. #t) if not f then error(e, 0) end t[#t+1] = f end end)) t = nil",
+    ];
+    for limit in [96 << 10, 160 << 10, 384 << 10] {
+        for filler in fill {
+            let source = format!(
+                "{filler}
+                 collectgarbage()
+                 local u = {{}} for i = 1, 1000 do u[i] = tostring(i) end
+                 print('alive', #u)"
+            );
+            survives(limit, &source);
+        }
+    }
+}
+
+#[test]
+fn a_refused_table_keeps_its_size() {
+    let mut lua = Lua::new();
+    lua.set_memory_limit(1 << 20);
+    let values = run(
+        &mut lua,
+        "local t = {} local ok = pcall(function() for i = 1, 1e9 do t[i] = i end end)
+         local n = #t
+         local ok2 = pcall(function() t[n + 1] = 1 end)
+         return ok, n, ok2, #t, pcall(function() local u = {} for i = 1, 100 do u[i] = {} end end)",
+    )
+    .unwrap();
+    let n = values[1];
+    assert_eq!(values[..1], [Value::Bool(false)]);
+    assert_eq!(values[2..], [Value::Bool(false), n, Value::Bool(true)]);
+}
+
+#[test]
+fn what_the_host_builds_is_refused_or_kept() {
+    let mut lua = Lua::new();
+    lua.set_memory_limit(128 << 10);
+    let table = lua.create_table(0, 0).unwrap();
+    let anchor = lua.create_ref(Value::Table(table)).unwrap();
+    let mut i = 0;
+    let error = loop {
+        // A string and a table that nothing reaches until they are stored.
+        let made = lua.new_string(format!("value {i}")).and_then(|name| {
+            let entry = Value::Table(lua.create_table(0, 1)?);
+            lua.raw_set(table, name, entry)
+        });
+        match made {
+            Ok(()) => i += 1,
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(error.kind, ErrorKind::Memory);
+    assert!(i > 100 && lua.memory_used() <= 128 << 10);
+    assert!(lua.create_userdata((), 1 << 20).is_err());
+    assert!(lua.create_table(1 << 20, 0).is_err());
+    lua.release(anchor);
+    lua.load(b"collectgarbage()", b"=x")
+        .and_then(|f| lua.call(f, &[]))
+        .unwrap();
+    assert!(lua.create_userdata(1u8, 1).is_ok());
 }

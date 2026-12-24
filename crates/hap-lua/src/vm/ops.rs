@@ -7,7 +7,7 @@ use crate::bytecode::ArithOp;
 use crate::error::LuaError;
 use crate::number::{float_to_int, float_to_string, in_int_range, str_to_number};
 use crate::table::KeyError;
-use crate::value::{TableRef, Value};
+use crate::value::Value;
 
 /// Steps of an `__index` or `__newindex` chain before it counts as a loop.
 const MAX_TAG_LOOP: usize = 2000;
@@ -252,18 +252,6 @@ impl Lua {
         Err(self.error("'__index' chain too long; possible loop"))
     }
 
-    fn set_raw(&mut self, table: TableRef, key: Value, value: Value) -> Result<(), LuaError> {
-        let set = |lua: &mut Lua| lua.heap.raw_set(table, key, value);
-        set(self).map_err(|e| self.key_error(e))?;
-        if self.heap.limit != 0 && self.heap.total > self.heap.limit {
-            self.collect_garbage();
-            if self.heap.total > self.heap.limit {
-                return Err(self.memory_error());
-            }
-        }
-        Ok(())
-    }
-
     /// `t[key] = value` for the running instruction.
     pub(crate) fn assign(
         &mut self,
@@ -283,7 +271,7 @@ impl Lua {
                     Value::Nil
                 };
                 if handler.is_nil() {
-                    self.set_raw(table, key, value)?;
+                    self.raw_set(table, key, value)?;
                     return Ok(Step::Run);
                 }
             } else {
@@ -421,13 +409,14 @@ impl Lua {
 
     /// Interns, collecting first if that is what it takes to stay under the limit.
     pub(crate) fn intern_collecting(&mut self, bytes: &[u8]) -> Result<Value, LuaError> {
-        match self.heap.intern(bytes) {
-            Ok(s) => Ok(Value::Str(s)),
-            Err(_) => {
-                self.collect_garbage();
-                self.new_string(bytes)
-            }
+        if let Ok(s) = self.heap.intern(bytes) {
+            return Ok(Value::Str(s));
         }
+        self.make_room(25 + bytes.len(), &[])?;
+        self.heap
+            .intern(bytes)
+            .map(Value::Str)
+            .map_err(|_| self.memory_error())
     }
 
     /// Concatenates the `n` values from slot `a` into slot `a`.

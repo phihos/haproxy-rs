@@ -36,6 +36,8 @@ pub enum KeyError {
     Nil,
     NaN,
     Overflow,
+    /// The table would grow by more bytes than allowed; it is unchanged.
+    Memory(usize),
 }
 
 impl KeyError {
@@ -44,6 +46,7 @@ impl KeyError {
             KeyError::Nil => "table index is nil",
             KeyError::NaN => "table index is NaN",
             KeyError::Overflow => "table overflow",
+            KeyError::Memory(_) => "not enough memory",
         }
     }
 }
@@ -122,6 +125,15 @@ impl Table {
     /// Bytes this table accounts for.
     pub fn size_bytes(&self) -> usize {
         56 + self.array.len() * 16 + self.nodes.len() * 24
+    }
+
+    /// Bytes a table made by `with_capacity` accounts for.
+    pub fn size_for(array: usize, hash: usize) -> usize {
+        let nodes = match hash {
+            0 => 0,
+            n => n.min(MAX_NODES).next_power_of_two(),
+        };
+        array.saturating_mul(16).saturating_add(nodes * 24 + 56)
     }
 
     fn main_position(&self, key: Value) -> usize {
@@ -210,7 +222,8 @@ impl Table {
         }
     }
 
-    pub fn set(&mut self, key: Value, value: Value) -> Result<(), KeyError> {
+    /// Stores `value`, growing the table by at most `room` bytes.
+    pub fn set(&mut self, key: Value, value: Value, room: usize) -> Result<(), KeyError> {
         let key = normalise(key);
         match key {
             Value::Nil => return Err(KeyError::Nil),
@@ -218,7 +231,7 @@ impl Table {
             _ => {}
         }
         if !self.set_existing(key, value) && !value.is_nil() {
-            self.insert(key, value)?;
+            self.insert(key, value, room)?;
         }
         Ok(())
     }
@@ -234,14 +247,14 @@ impl Table {
     }
 
     /// Adds a key that is not in the table.
-    fn insert(&mut self, key: Value, value: Value) -> Result<(), KeyError> {
+    fn insert(&mut self, key: Value, value: Value, room: usize) -> Result<(), KeyError> {
         if self.nodes.is_empty() {
-            return self.rehash(key, value);
+            return self.rehash(key, value, room);
         }
         let mut mp = self.main_position(key);
         if !self.nodes[mp].value.is_nil() {
             let Some(free) = self.free_position() else {
-                return self.rehash(key, value);
+                return self.rehash(key, value, room);
             };
             let mut other = self.main_position(self.nodes[mp].key);
             if other != mp {
@@ -286,9 +299,13 @@ impl Table {
     }
 
     /// Resizes both parts and puts every entry where it now belongs.
-    pub fn resize(&mut self, array: usize, hash: usize) -> Result<(), KeyError> {
+    fn resize(&mut self, array: usize, hash: usize, room: usize) -> Result<(), KeyError> {
         if hash > MAX_NODES {
             return Err(KeyError::Overflow);
+        }
+        let growth = Table::size_for(array, hash).saturating_sub(self.size_bytes());
+        if growth > room {
+            return Err(KeyError::Memory(growth));
         }
         let old_nodes = std::mem::take(&mut self.nodes);
         self.set_node_count(hash);
@@ -298,7 +315,7 @@ impl Table {
             self.limit.set(array);
             for (offset, value) in vanishing.into_iter().enumerate() {
                 if !value.is_nil() {
-                    self.set(Value::Int((array + offset + 1) as i64), value)?;
+                    self.set(Value::Int((array + offset + 1) as i64), value, usize::MAX)?;
                 }
             }
         } else {
@@ -307,22 +324,22 @@ impl Table {
         }
         for node in old_nodes {
             if !node.value.is_nil() {
-                self.set(node.key, node.value)?;
+                self.set(node.key, node.value, usize::MAX)?;
             }
         }
         Ok(())
     }
 
     /// Grows the array part to `size`, as a table constructor does.
-    pub fn reserve_array(&mut self, size: usize) -> Result<(), KeyError> {
+    pub fn reserve_array(&mut self, size: usize, room: usize) -> Result<(), KeyError> {
         if size > self.array.len() {
-            self.resize(size, self.nodes.len())?;
+            self.resize(size, self.nodes.len(), room)?;
         }
         Ok(())
     }
 
     /// Finds the best sizes for the current keys plus `key`, resizes and inserts.
-    fn rehash(&mut self, key: Value, value: Value) -> Result<(), KeyError> {
+    fn rehash(&mut self, key: Value, value: Value, room: usize) -> Result<(), KeyError> {
         // counts[i] is the number of integer keys in (2^(i-1), 2^i].
         let mut counts = [0usize; 33];
         let mut integers = 0;
@@ -366,8 +383,8 @@ impl Table {
                 in_array = below;
             }
         }
-        self.resize(array, total - in_array)?;
-        self.set(key, value)
+        self.resize(array, total - in_array, room)?;
+        self.set(key, value, usize::MAX)
     }
 
     fn binary_search(&self, mut i: usize, mut j: usize) -> usize {
@@ -511,7 +528,7 @@ mod tests {
     fn sequence_lives_in_the_array_part() {
         let mut t = Table::default();
         for i in 1..=100 {
-            t.set(int(i), int(i * 2)).unwrap();
+            t.set(int(i), int(i * 2), usize::MAX).unwrap();
         }
         assert_eq!(t.length(), 100);
         assert_eq!(t.array.len(), 128);
@@ -528,22 +545,37 @@ mod tests {
     #[test]
     fn float_keys_become_integers_and_bad_keys_are_refused() {
         let mut t = Table::default();
-        t.set(Value::Float(2.0), int(1)).unwrap();
+        t.set(Value::Float(2.0), int(1), usize::MAX).unwrap();
         assert_eq!(t.get(int(2)), int(1));
-        assert_eq!(t.set(Value::Nil, int(1)), Err(KeyError::Nil));
-        assert_eq!(t.set(Value::Float(f64::NAN), int(1)), Err(KeyError::NaN));
+        assert_eq!(t.set(Value::Nil, int(1), usize::MAX), Err(KeyError::Nil));
+        assert_eq!(
+            t.set(Value::Float(f64::NAN), int(1), usize::MAX),
+            Err(KeyError::NaN)
+        );
+    }
+
+    #[test]
+    fn a_refused_growth_leaves_the_table_unchanged() {
+        let mut t = Table::default();
+        for i in 1..=4 {
+            t.set(int(i), int(i), usize::MAX).unwrap();
+        }
+        let size = t.size_bytes();
+        assert_eq!(t.set(int(5), int(5), 8), Err(KeyError::Memory(64)));
+        assert_eq!((t.size_bytes(), t.length()), (size, 4));
+        assert_eq!(t.get(int(5)), Value::Nil);
     }
 
     #[test]
     fn traversal_survives_clearing() {
         let mut t = Table::default();
         for i in 1..=50 {
-            t.set(int(i * 1000), int(i)).unwrap();
+            t.set(int(i * 1000), int(i), usize::MAX).unwrap();
         }
         let mut key = Value::Nil;
         let mut n = 0;
         while let Some((k, _)) = t.next(key).unwrap() {
-            t.set(k, Value::Nil).unwrap();
+            t.set(k, Value::Nil, usize::MAX).unwrap();
             key = k;
             n += 1;
         }

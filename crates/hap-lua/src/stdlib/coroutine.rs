@@ -9,7 +9,7 @@ use crate::vm::{Action, CallStatus, Lua};
 type Outcome = Result<Action, LuaError>;
 
 fn give(lua: &mut Lua, value: Value) -> Outcome {
-    lua.push(value);
+    lua.push(value)?;
     Ok(Action::Return(1))
 }
 
@@ -37,11 +37,11 @@ fn resume(lua: &mut Lua) -> Outcome {
         args: lua.top() - 1,
         then: Box::new(|lua, status| match status {
             CallStatus::Ok(n) | CallStatus::Resumed(n) => {
-                lua.insert_below(n, Value::Bool(true));
+                lua.insert_below(n, Value::Bool(true))?;
                 Ok(Action::Return(n + 1))
             }
             CallStatus::Error(_) => {
-                lua.insert_below(1, Value::Bool(false));
+                lua.insert_below(1, Value::Bool(false))?;
                 Ok(Action::Return(2))
             }
         }),
@@ -96,7 +96,7 @@ fn wrapped(lua: &mut Lua) -> Outcome {
 
 fn wrap(lua: &mut Lua) -> Outcome {
     let thread = new_thread(lua)?;
-    lua.push(thread);
+    lua.push(thread)?;
     let function = lua.create_function(vec![thread], wrapped)?;
     give(lua, function)
 }
@@ -142,8 +142,8 @@ fn isyieldable(lua: &mut Lua) -> Outcome {
 fn running(lua: &mut Lua) -> Outcome {
     let thread = lua.current_thread();
     let main = lua.thread.main;
-    lua.push(Value::Thread(thread));
-    lua.push(Value::Bool(main));
+    lua.push(Value::Thread(thread))?;
+    lua.push(Value::Bool(main))?;
     Ok(Action::Return(2))
 }
 
@@ -157,10 +157,10 @@ fn close(lua: &mut Lua) -> Outcome {
         thread,
         then: Box::new(|lua, status| {
             if let CallStatus::Error(_) = status {
-                lua.insert_below(1, Value::Bool(false));
+                lua.insert_below(1, Value::Bool(false))?;
                 return Ok(Action::Return(2));
             }
-            lua.push(Value::Bool(true));
+            lua.push(Value::Bool(true))?;
             Ok(Action::Return(1))
         }),
     })

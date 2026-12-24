@@ -8,7 +8,7 @@ use super::thread::{FrameKind, LuaFrame, Then, ThreadState};
 use super::{Event, Hook, Lua, Resume};
 use crate::bytecode::{ArithOp, Op, Proto, Rk};
 use crate::error::LuaError;
-use crate::heap::{Function, OutOfMemory, Upvalue};
+use crate::heap::{Function, Upvalue};
 use crate::number::float_to_int;
 use crate::table::Table;
 use crate::value::{TableRef, UpvalRef, Value};
@@ -81,20 +81,6 @@ impl Lua {
         }
     }
 
-    /// Allocates, collecting once if the limit is in the way.
-    fn allocate<T>(
-        &mut self,
-        make: impl Fn(&mut Lua) -> Result<T, OutOfMemory>,
-    ) -> Result<T, LuaError> {
-        match make(self) {
-            Ok(v) => Ok(v),
-            Err(_) => {
-                self.collect_garbage();
-                make(self).map_err(|_| self.memory_error())
-            }
-        }
-    }
-
     /// The open upvalue for a stack slot of the running thread.
     fn find_upvalue(&mut self, slot: usize) -> Result<UpvalRef, LuaError> {
         match self.thread.open.binary_search_by_key(&slot, |&(s, _)| s) {
@@ -150,9 +136,9 @@ impl Lua {
         let handler = self.metamethod(object, Event::Close);
         let at = self.thread.live_top();
         self.thread.top = at;
-        self.push(handler);
-        self.push(object);
-        self.push(Value::Nil);
+        if let Err(e) = self.push_all(&[handler, object, Value::Nil]) {
+            return Some(Err(e));
+        }
         let then = Then::Close { top };
         Some(self.call_frame(at, at, then, true, false, false))
     }
@@ -270,6 +256,8 @@ impl Lua {
 
     /// Runs instructions of the top frame until something else has to happen.
     pub(super) fn execute(&mut self) -> Stepped {
+        // Everything an operation was holding is on a stack by now.
+        self.pinned.clear();
         let Some(frame) = self.lua_frame() else {
             return Ok(Step::Exit(Resume::Done(Vec::new())));
         };
@@ -412,12 +400,11 @@ impl Lua {
                 }
                 Op::NewTable { a, array, hash } => {
                     let (array, hash) = (array as usize, hash as usize);
-                    let bytes = 56 + array * 16 + hash * 24;
-                    if self.heap.limit != 0 && bytes > self.heap.limit {
-                        return Err(self.memory_error());
-                    }
-                    let table: TableRef =
-                        self.allocate(|l| l.heap.new_table(Table::with_capacity(array, hash)))?;
+                    self.make_room(Table::size_for(array, hash), &[])?;
+                    let table: TableRef = self
+                        .heap
+                        .new_table(Table::with_capacity(array, hash))
+                        .map_err(|_| self.memory_error())?;
                     set!(a, Value::Table(table));
                 }
                 Op::Method { a, t, key } => {
@@ -581,26 +568,32 @@ impl Lua {
                     let Value::Table(table) = get(self, a) else {
                         return Err(self.error("attempt to fill a value that is not a table"));
                     };
-                    let values = reg(a) + 1..reg(a) + 1 + count;
-                    let stack = &self.thread.stack[values];
                     let first = first as usize;
+                    let grown = Table::size_for(first + count, 0);
+                    let size = self
+                        .heap
+                        .table(table)
+                        .map_or(0, |t| t.array.len() * 16 + 56);
+                    self.make_room(grown.saturating_sub(size), &[])?;
+                    let room = self.heap.room();
+                    let stack = &self.thread.stack[reg(a) + 1..reg(a) + 1 + count];
                     let filled = self.heap.update_table(table, |t| {
-                        t.reserve_array(first + count)?;
+                        t.reserve_array(first + count, room)?;
                         t.array[first..first + count].copy_from_slice(stack);
                         Ok::<_, crate::table::KeyError>(())
                     });
                     if let Some(Err(e)) = filled {
                         return Err(self.key_error(e));
                     }
-                    if self.heap.limit != 0 && self.heap.total > self.heap.limit {
-                        return Err(self.memory_error());
-                    }
                     self.thread.top = frame_top;
                 }
                 Op::Closure { a, proto: index } => {
-                    if self.heap.limit != 0 && self.heap.total + 64 > self.heap.limit {
-                        self.collect_garbage();
-                    }
+                    // Room for the function and its upvalues at once: `closure` cannot collect half way.
+                    let upvalues = proto
+                        .protos
+                        .get(index as usize)
+                        .map_or(0, |p| p.upvalues.len());
+                    self.make_room(32 + 48 * upvalues, &[])?;
                     let function = self.closure(&proto, index)?;
                     set!(a, function);
                 }
