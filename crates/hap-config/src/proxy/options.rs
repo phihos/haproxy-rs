@@ -719,6 +719,7 @@ fn set_log_format(line: &mut Line, format: Format, keyword: &str) {
         format,
         file: line.context.file.to_vec(),
         line: line.context.line,
+        compiled: None,
     });
 }
 

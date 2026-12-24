@@ -2,7 +2,10 @@
 
 use hap_core::fingerprint::best_match;
 
-use super::{Proxy, Timeouts, bind, errors, http_rules, options, server, settings, switching};
+use super::{
+    Proxy, Timeouts, bind, errors, http_rules, logging, misc, options, persistence, server,
+    settings, switching,
+};
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
 
@@ -99,7 +102,10 @@ const FAMILIES: &[Table] = &[
     bind::KEYWORDS,
     errors::KEYWORDS,
     http_rules::KEYWORDS,
+    logging::KEYWORDS,
+    misc::KEYWORDS,
     options::KEYWORDS,
+    persistence::KEYWORDS,
     server::KEYWORDS,
     settings::KEYWORDS,
     switching::KEYWORDS,

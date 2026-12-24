@@ -1,7 +1,111 @@
-//! What a proxy logs.
+//! What a proxy logs: `log`, the log-format keywords and their companions.
+//! C: log.c: parse_logger(), cfgparse-listen.c: proxy_parse_logformat(),
+//! proxy_parse_log_opts()
 
-use super::{Caps, Mode, Proxy};
-use crate::diag::Diagnostics;
+use std::os::unix::ffi::OsStrExt;
+
+use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
+use hap_core::number::{atol, read_uint};
+use hap_sample::expr::ArgContext;
+use hap_sample::logformat::{self, LogFormat, LogProxy, Node, options};
+use hap_sample::place::val;
+
+use super::keywords::{Failure, Line, Outcome, Table, alert, warning};
+use super::sample::{Surroundings, print};
+use super::{Caps, Mode, Proxy, SampleState};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::global::{Global, ParserEnv, System};
+use crate::parse::{Context, Modifier};
+
+pub(super) const KEYWORDS: Table = &[
+    ("log-steps", log_steps),
+    ("error-log-format", log_format),
+    ("log", log),
+    ("log-format", log_format),
+    ("log-format-sd", log_format),
+    ("log-tag", log_tag),
+    ("unique-id-format", log_format),
+    ("unique-id-header", unique_id_header),
+];
+
+/// The names of the facilities, in the order of their numbers.
+const FACILITIES: [&str; 24] = [
+    "kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "auth2",
+    "ftp", "ntp", "audit", "alert", "cron2", "local0", "local1", "local2", "local3", "local4",
+    "local5", "local6", "local7",
+];
+
+const LEVELS: [&str; 8] = [
+    "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug",
+];
+
+/// The steps `log-steps` knows, those of the transaction first.
+const STEPS: &[&str] = &[
+    "accept",
+    "request",
+    "connect",
+    "response",
+    "close",
+    "quic-init",
+    "http-req",
+    "http-res",
+    "http-after-res",
+    "tcp-req-conn",
+    "tcp-req-sess",
+    "tcp-req-cont",
+    "tcp-res-cont",
+];
+
+/// How a `log` line wants its messages written.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum WireFormat {
+    #[default]
+    Unset,
+    Local,
+    Rfc3164,
+    Rfc5424,
+    Priority,
+    Short,
+    Timed,
+    Iso,
+    Raw,
+}
+
+/// Where a `log` line sends to.
+#[derive(Debug, Clone)]
+pub enum LogTarget {
+    /// `ring@<name>`
+    Ring(Vec<u8>),
+    /// `backend@<name>`
+    Backend(Vec<u8>),
+    /// Datagrams, or a file descriptor.
+    Address(Box<ParsedAddr>),
+    /// A stream, which gets a ring of its own.
+    Stream(Box<ParsedAddr>),
+}
+
+/// `sample <ranges>:<size>`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sampling {
+    /// First and last of each range, in order.
+    pub ranges: Vec<(u32, u32)>,
+    pub size: u32,
+}
+
+/// One `log` line (`struct logger`).
+#[derive(Debug, Clone)]
+pub struct Logger {
+    pub target: LogTarget,
+    pub max_len: u32,
+    pub format: WireFormat,
+    pub sampling: Option<Sampling>,
+    pub profile: Option<Vec<u8>>,
+    pub facility: u8,
+    pub level: u8,
+    pub min_level: u8,
+    pub file: Vec<u8>,
+    pub line: u32,
+}
 
 /// The formats `option httplog` and `option tcplog` stand for, and the others
 /// which are built in.
@@ -55,12 +159,31 @@ pub struct FormatLine {
     pub format: Format,
     pub file: Vec<u8>,
     pub line: u32,
+    /// Made of the text once everything has been read.
+    pub compiled: Option<Box<LogFormat>>,
 }
+
+/// The format of the structured data of RFC 5424 messages.
+const RFC5424_SD_FORMAT: &str = "- ";
 
 /// The logging settings of a section.
 #[derive(Debug, Default, Clone)]
 pub struct LogSettings {
+    pub loggers: Vec<Logger>,
+    /// `log-format`, or an `option` that stands for one.
     pub format: Option<FormatLine>,
+    /// `log-format-sd`
+    pub structured: Option<FormatLine>,
+    /// `error-log-format`
+    pub error: Option<FormatLine>,
+    /// `unique-id-format`
+    pub unique_id: Option<FormatLine>,
+    /// `unique-id-header`
+    pub unique_id_header: Option<Vec<u8>>,
+    /// `log-tag`
+    pub tag: Option<Vec<u8>>,
+    /// `log-steps`, a bit per entry of the step names; all for `all`.
+    pub steps: Option<u64>,
     /// `option httplog clf` was given.
     pub clf: bool,
 }
@@ -68,10 +191,370 @@ pub struct LogSettings {
 impl LogSettings {
     pub(super) fn inherit(&mut self, from: &LogSettings, caps: Caps) {
         self.clf = from.clf;
+        self.loggers.extend_from_slice(&from.loggers);
+        self.unique_id.clone_from(&from.unique_id);
+        self.unique_id_header.clone_from(&from.unique_id_header);
+        self.tag.clone_from(&from.tag);
         if caps.contains(Caps::FE) {
             self.format.clone_from(&from.format);
+            self.structured.clone_from(&from.structured);
+            self.error.clone_from(&from.error);
         }
     }
+}
+
+/// The sample ranges of `sample`, without the size.
+fn ranges(mut text: &[u8]) -> Result<Vec<(u32, u32)>, Vec<u8>> {
+    let mut all: Vec<(u32, u32)> = Vec::new();
+    while !text.is_empty() {
+        let end = text.iter().position(|&c| c == b',').unwrap_or(text.len());
+        let wrong = || [b"wrong sample range '", text, b"'"].concat();
+        let part = &text[..end];
+        let (low, used) = read_uint(part);
+        if low == 0 || (used < part.len() && part[used] != b'-') {
+            return Err(wrong());
+        }
+        let mut high = low;
+        if used < part.len() {
+            let rest = &part[used + 1..];
+            let (last, used) = read_uint(rest);
+            if last == 0 || last <= low || used != rest.len() {
+                return Err(wrong());
+            }
+            high = last;
+        }
+        // A range around another one passes.
+        let inside = |at: u32| all.iter().any(|&(l, h)| at >= l && at <= h);
+        if inside(low) || inside(high) {
+            return Err(b"ranges are overlapping".to_vec());
+        }
+        all.push((low, high));
+        text = text.get(end + 1..).unwrap_or_default();
+    }
+    if all.is_empty() {
+        return Err(b"no sampling ranges given".to_vec());
+    }
+    all.sort_unstable();
+    Ok(all)
+}
+
+fn sampling(word: &[u8]) -> Result<Sampling, Vec<u8>> {
+    let Some(colon) = word.iter().position(|&c| c == b':') else {
+        return Err(b"Missing sample size".to_vec());
+    };
+    let (range_text, size_text) = (&word[..colon], &word[colon + 1..]);
+    let ranges = ranges(range_text)?;
+    let highest = ranges.iter().map(|r| r.1).max().unwrap_or_default();
+    let (size, used) = read_uint(size_text);
+    if size == 0 || used != size_text.len() {
+        return Err([
+            b"wrong sample size '",
+            size_text,
+            b"' for sample range '",
+            range_text,
+            b"'",
+        ]
+        .concat());
+    }
+    if size < highest {
+        return Err(format!(
+            "sample size {size} should be greater or equal to {highest} the maximum of the high \
+             ranges limits"
+        )
+        .into_bytes());
+    }
+    Ok(Sampling { ranges, size })
+}
+
+/// `parse_log_target()`
+fn target(context: &mut Context, text: &[u8]) -> Result<LogTarget, Vec<u8>> {
+    if let Some(name) = text.strip_prefix(b"ring@") {
+        return Ok(LogTarget::Ring(name.to_vec()));
+    }
+    if let Some(name) = text.strip_prefix(b"backend@") {
+        return Ok(LogTarget::Backend(name.to_vec()));
+    }
+    let request = AddrRequest {
+        opts: AddrOpts::RESOLVE
+            | AddrOpts::PORT_OK
+            | AddrOpts::RAW_FD
+            | AddrOpts::DGRAM
+            | AddrOpts::STREAM
+            | AddrOpts::DEFAULT_DGRAM,
+        want_protocol: true,
+        experimental: context.global.experimental_allowed,
+        ..AddrRequest::default()
+    };
+    let env = ParserEnv {
+        env: context.env,
+        system: context.system,
+        gai: context.global.getaddrinfo,
+    };
+    let mut parsed = parse_address(text, &request, &env)?;
+    context.global.experimental_used |= parsed.used_experimental;
+    if parsed.port == 0 && matches!(parsed.address, Address::V4(_) | Address::V6(_)) {
+        (parsed.port, parsed.port_low, parsed.port_high) = (514, 514, 514);
+    }
+    let stream = parsed.protocol.is_some() && parsed.transport == SockType::Stream;
+    Ok(if stream {
+        LogTarget::Stream(Box::new(parsed))
+    } else {
+        LogTarget::Address(Box::new(parsed))
+    })
+}
+
+/// The words of a `log` line that names an address.
+fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
+    let word = |i: usize| words.get(i).copied().unwrap_or_default();
+    let address: &[u8] = match word(1) {
+        b"stdout" => b"fd@1",
+        b"stderr" => b"fd@2",
+        other => other,
+    };
+    let mut at = 2;
+    let mut max_len = 1024;
+    if word(at) == b"len" {
+        let len = atol(word(at + 1)) as i32;
+        if !(80..=65535).contains(&len) {
+            return Err([
+                b"invalid log length '",
+                word(at + 1),
+                b"', must be between 80 and 65535",
+            ]
+            .concat());
+        }
+        max_len = len as u32;
+        at += 2;
+    }
+    let mut format = WireFormat::Unset;
+    if word(at) == b"format" {
+        format = match word(at + 1) {
+            b"local" => WireFormat::Local,
+            b"rfc3164" => WireFormat::Rfc3164,
+            b"rfc5424" => WireFormat::Rfc5424,
+            b"priority" => WireFormat::Priority,
+            b"short" => WireFormat::Short,
+            b"timed" => WireFormat::Timed,
+            b"iso" => WireFormat::Iso,
+            b"raw" => WireFormat::Raw,
+            other => return Err([b"unknown log format '", other, b"'"].concat()),
+        };
+        at += 2;
+    }
+    let mut sample = None;
+    if word(at) == b"sample" {
+        sample = Some(sampling(word(at + 1))?);
+        at += 2;
+    }
+    let mut profile = None;
+    if word(at) == b"profile" {
+        profile = Some(word(at + 1).to_vec());
+        at += 2;
+    }
+    let number = |names: &[&str], word: &[u8]| {
+        let found = names.iter().position(|n| n.as_bytes() == word);
+        found.map(|n| n as u8)
+    };
+    let facility = number(&FACILITIES, word(at))
+        .ok_or_else(|| [b"unknown log facility '", word(at), b"'"].concat())?;
+    at += 1;
+    let mut level = 7;
+    let mut min_level = 0;
+    for (value, what) in [
+        (&mut level, "optional log level"),
+        (&mut min_level, "optional minimum log level"),
+    ] {
+        if !word(at).is_empty() {
+            *value = number(&LEVELS, word(at)).ok_or_else(|| {
+                let head = format!("unknown {what} '");
+                [head.as_bytes(), word(at), b"'"].concat()
+            })?;
+            at += 1;
+        }
+    }
+    if !word(at).is_empty() {
+        return Err([b"cannot handle unexpected argument '", word(at), b"'"].concat());
+    }
+    Ok(Logger {
+        target: target(context, address)?,
+        max_len,
+        format,
+        sampling: sample,
+        profile,
+        facility,
+        level,
+        min_level,
+        file: context.file.to_vec(),
+        line: context.line,
+    })
+}
+
+/// `parse_logger()`: a `log` line, `delete` for `no log`. `global` is what
+/// `log global` copies, `None` in the `global` section itself. The line is
+/// words from `log` on. There are no `loggers` sections yet for `log to`.
+pub(crate) fn parse_logger(
+    context: &mut Context,
+    words: &[&[u8]],
+    loggers: &mut Vec<Logger>,
+    delete: bool,
+    global: Option<&[Logger]>,
+) -> Result<(), Vec<u8>> {
+    let word = |i: usize| words.get(i).copied().unwrap_or_default();
+    if delete {
+        if !word(1).is_empty() {
+            return Err(b"'no log' does not expect arguments".to_vec());
+        }
+        loggers.clear();
+        return Ok(());
+    }
+    if word(1) == b"to" && !word(2).is_empty() {
+        if !word(3).is_empty() {
+            return Err(
+                b"invalid arguments, a list of loggers names separated by commas.".to_vec(),
+            );
+        }
+        let first = word(2).split(|&c| c == b',').next().unwrap_or_default();
+        return Err([
+            b"no valid loggers section with '",
+            first,
+            b"' name found.\n",
+        ]
+        .concat());
+    }
+    if word(1) == b"global" && word(2).is_empty() {
+        let Some(global) = global else {
+            return Err(b"'global' is not supported for a global syslog server".to_vec());
+        };
+        // There is no global `log` line yet, so nothing to copy.
+        loggers.extend_from_slice(global);
+        return Ok(());
+    }
+    if word(1).is_empty() || word(2).is_empty() {
+        let or = if global.is_some() { "or global" } else { "" };
+        return Err(format!("expects <address> and <facility> {or} as arguments").into_bytes());
+    }
+    let logger = logger(context, words)?;
+    loggers.push(logger);
+    Ok(())
+}
+
+/// `log`
+fn log(line: &mut Line) -> Outcome {
+    let words: Vec<&[u8]> = line.statement.args_from(0).collect();
+    let delete = line.statement.modifier == Modifier::No;
+    let loggers = &mut line.proxy.logging.loggers;
+    parse_logger(line.context, &words, loggers, delete, Some(&[]))
+        .map_err(|error| alert(&[words[0], b" : ", &error]))?;
+    if !delete {
+        line.context.not_served(b"log");
+    }
+    Ok(())
+}
+
+fn log_tag(line: &mut Line) -> Outcome {
+    let value = line.statement.arg(1);
+    if value.is_empty() {
+        return Err(alert(&[
+            b"'",
+            line.arg(0),
+            b"' expects a tag for use in syslog.",
+        ]));
+    }
+    line.proxy.logging.tag = Some(value.to_vec());
+    line.context.not_served(b"log-tag");
+    Ok(())
+}
+
+fn unique_id_header(line: &mut Line) -> Outcome {
+    let value = line.statement.arg(1);
+    if value.is_empty() {
+        return Err(alert(&[line.arg(0), b" expects an argument."]));
+    }
+    line.proxy.logging.unique_id_header = Some(value.to_vec());
+    line.context.not_served(b"unique-id-header");
+    Ok(())
+}
+
+/// `log-format`, `log-format-sd`, `error-log-format` and `unique-id-format`
+fn log_format(line: &mut Line) -> Outcome {
+    let keyword = line.statement.arg(0);
+    let value = line.statement.arg(1);
+    if value.is_empty() {
+        return Err(alert(&[keyword, b" expects an argument."]));
+    }
+    if !line.arg(2).is_empty() {
+        return Err(alert(&[
+            keyword,
+            b" expects only one argument, don't forget to escape spaces!",
+        ]));
+    }
+    let new = FormatLine {
+        format: Format::Text(value.to_vec()),
+        file: line.context.file.to_vec(),
+        line: line.context.line,
+        compiled: None,
+    };
+    let caps = line.proxy.caps;
+    let logging = &mut line.proxy.logging;
+    let slot = match keyword {
+        b"log-format" => &mut logging.format,
+        b"log-format-sd" => &mut logging.structured,
+        b"error-log-format" => &mut logging.error,
+        _ => &mut logging.unique_id,
+    };
+    let previous = slot.replace(new);
+    if let Some(previous) = previous.filter(|_| caps.contains(Caps::DEF)) {
+        let origin = match keyword {
+            b"log-format" => Some(previous.format.origin()),
+            b"error-log-format" => Some("error-log-format"),
+            _ => None,
+        };
+        if let Some(origin) = origin {
+            let tail = format!("' overrides previous '{origin}' in 'defaults' section.");
+            line.context.warning(&[b": '", keyword, tail.as_bytes()]);
+        }
+    }
+    if keyword != b"unique-id-format" && !caps.intersects(Caps::DEF | Caps::FE) {
+        let tail = b"' directive is ignored in backends.";
+        line.context
+            .warning(&[b" : backend '", &line.proxy.name, b"' : '", keyword, tail]);
+    }
+    line.context.not_served(line.statement.arg(0));
+    Ok(())
+}
+
+/// `log-steps <all|step[,step]...>`
+fn log_steps(line: &mut Line) -> Outcome {
+    if !line.proxy.caps.contains(Caps::FE) {
+        let tail = format!(
+            " will be ignored because {} '{}' has no frontend capability",
+            line.proxy.type_name(),
+            String::from_utf8_lossy(&line.proxy.name)
+        );
+        return Err(warning(&[line.arg(0), tail.as_bytes()]));
+    }
+    let value = line.statement.arg(1);
+    let mut steps = 0;
+    if value == b"all" {
+        steps = u64::MAX;
+    } else {
+        let mut rest = value;
+        while !rest.is_empty() {
+            let end = rest.iter().position(|&c| c == b',').unwrap_or(rest.len());
+            let step = &rest[..end];
+            let Some(at) = STEPS.iter().position(|s| s.as_bytes() == step) else {
+                let expected = format!("). Expected values are: {}", STEPS.join(", "));
+                return Err(Failure::Alert(
+                    [b"invalid log step name (", step, expected.as_bytes()].concat(),
+                ));
+            };
+            steps |= 1 << at;
+            rest = rest.get(end + 1..).unwrap_or_default();
+        }
+    }
+    line.proxy.logging.steps = Some(steps);
+    line.context.not_served(b"log-steps");
+    Ok(())
 }
 
 /// Replaces the formats that need HTTP in a proxy of another mode.
@@ -101,14 +584,191 @@ pub(super) fn fall_back_to_tcp(diag: &mut Diagnostics, proxy: &mut Proxy) {
     line.format = replacement;
 }
 
+/// Compiles the formats of a proxy and returns how many are wrong.
+/// C: proxy.c: proxy_finalize()
+pub(super) fn compile(
+    global: &Global,
+    system: &dyn System,
+    state: &mut SampleState,
+    diag: &mut Diagnostics,
+    proxy: &mut Proxy,
+) -> usize {
+    let logging = &mut proxy.logging;
+    let wants_sd = logging
+        .loggers
+        .iter()
+        .any(|l| l.format == WireFormat::Rfc5424);
+    if wants_sd && logging.structured.is_none() {
+        logging.structured = Some(FormatLine {
+            format: Format::Text(RFC5424_SD_FORMAT.into()),
+            file: Vec::new(),
+            line: 0,
+            compiled: None,
+        });
+    }
+    if !proxy.caps.contains(Caps::FE) {
+        logging.format = None;
+        logging.structured = None;
+    }
+    let both = options::MANDATORY | options::MERGE_SPACES;
+    let mut header_places = 0;
+    if proxy.caps.contains(Caps::FE) {
+        header_places |= val::FE_HRQ_HDR;
+    }
+    if proxy.caps.contains(Caps::BE) {
+        header_places |= val::BE_HRQ_HDR;
+    }
+    let log = (ArgContext::Log, both, val::FE_LOG_END);
+    let formats = [
+        ("log-format", log),
+        ("log-format-sd", (ArgContext::LogSd, both, val::FE_LOG_END)),
+        (
+            "unique-id",
+            (
+                ArgContext::Uif,
+                options::HTTP | options::MERGE_SPACES,
+                header_places,
+            ),
+        ),
+        ("error-log-format", log),
+    ];
+    let mut errors = 0;
+    for (what, (context, forced, places)) in formats {
+        let logging = &mut proxy.logging;
+        let slot = match what {
+            "log-format" => &mut logging.format,
+            "log-format-sd" => &mut logging.structured,
+            "unique-id" => &mut logging.unique_id,
+            _ => &mut logging.error,
+        };
+        let Some(mut line) = slot.take() else {
+            continue;
+        };
+        let surroundings = Surroundings {
+            system,
+            gai: global.getaddrinfo,
+            bufsize: global.tune.bufsize as usize,
+            file: &line.file,
+            line: line.line,
+        };
+        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+        let described = LogProxy {
+            http: proxy.mode == Mode::Http || proxy.http_upgrade,
+            defaults: false,
+            kind: proxy.type_name(),
+            id: &name,
+        };
+        let text = line.format.text().to_vec();
+        let compiled = surroundings.run(state, diag, proxy, context, |env| {
+            let mut format = logformat::compile(&text, env, forced, places)?;
+            if what == "log-format-sd" {
+                format.nodes.push(Node::Separator);
+            }
+            format.check(described, env);
+            Ok::<_, String>((format, std::mem::take(&mut env.warnings)))
+        });
+        match compiled {
+            Ok((format, warnings)) => {
+                print(diag, warnings);
+                line.compiled = Some(Box::new(format));
+            }
+            // A built-in format cannot be wrong: `httpslog` names TLS
+            // samples which are not there yet.
+            Err(_) if !matches!(line.format, Format::Text(_)) => {}
+            Err(error) => {
+                diag.alert(format!(
+                    "Parsing [{}:{}]: failed to parse {what} : {error}.",
+                    std::ffi::OsStr::from_bytes(&line.file).to_string_lossy(),
+                    line.line
+                ));
+                errors += 1;
+                // C keeps nothing of a format that failed.
+                continue;
+            }
+        }
+        let logging = &mut proxy.logging;
+        match what {
+            "log-format" => logging.format = Some(line),
+            "log-format-sd" => logging.structured = Some(line),
+            "unique-id" => logging.unique_id = Some(line),
+            _ => logging.error = Some(line),
+        }
+    }
+    errors
+}
+
 /// A format is of no use without a `log` line.
-pub(super) fn report_unused(diag: &mut Diagnostics, proxy: &Proxy) {
+pub(super) fn report_unused(diag: &mut Diagnostics, proxy: &Proxy) -> ErrorCode {
+    let logging = &proxy.logging;
     let applies = matches!(proxy.mode, Mode::Tcp | Mode::Http) && proxy.caps.contains(Caps::FE);
-    if applies && proxy.logging.format.is_some() {
+    let used = [&logging.format, &logging.structured]
+        .into_iter()
+        .flatten()
+        .any(|l| l.compiled.as_ref().is_none_or(|f| !f.is_empty()));
+    if applies && logging.loggers.is_empty() && used {
         diag.warning(format!(
             "log format ignored for {} '{}' since it has no log address.",
             proxy.type_name(),
             String::from_utf8_lossy(&proxy.name)
         ));
+        return ErrorCode::WARN;
+    }
+    ErrorCode::empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::tests::{accepted, messages};
+
+    #[test]
+    fn loggers_and_formats_are_inherited() {
+        let proxies = accepted(
+            "defaults\n mode http\n timeout client 1s\n log stdout format raw local1 info\n \
+             option httplog\n log-tag t\n\
+             frontend f\n bind :1\n log 127.0.0.1 sample 3,1:9 local0\n\
+             frontend g\n bind :2\n no log\n log 10.0.0.1:99 daemon\n",
+        );
+        let [f, g] = proxies.list.as_slice() else {
+            panic!("two proxies");
+        };
+        assert_eq!(f.logging.loggers.len(), 2);
+        let first = &f.logging.loggers[0];
+        assert_eq!(
+            (first.facility, first.level, first.format),
+            (17, 6, WireFormat::Raw)
+        );
+        let sampling = f.logging.loggers[1].sampling.as_ref().unwrap();
+        assert_eq!(
+            (sampling.ranges.clone(), sampling.size),
+            (vec![(1, 1), (3, 3)], 9)
+        );
+        assert!(matches!(&f.logging.loggers[1].target, LogTarget::Address(a) if a.port == 514));
+        assert_eq!(g.logging.loggers.len(), 1);
+        assert_eq!(g.logging.tag.as_deref(), Some(&b"t"[..]));
+        let format = g.logging.format.as_ref().unwrap();
+        assert_eq!(format.format, Format::HttpLog);
+        assert!(format.compiled.is_some());
+    }
+
+    #[test]
+    fn formats_that_need_http_fall_back() {
+        let text = messages("listen l\n bind :1\n timeout client 1s\n option httplog clf\n");
+        assert_eq!(
+            text,
+            [
+                "parsing [t.cfg:4] : 'option httplog clf' not usable with proxy 'l' (needs 'mode \
+                 http'). Falling back to 'option tcplog clf'.",
+                "log format ignored for proxy 'l' since it has no log address.",
+            ]
+        );
+    }
+
+    #[test]
+    fn sample_ranges() {
+        assert_eq!(ranges(b"4-5,1-2,"), Ok(vec![(1, 2), (4, 5)]));
+        assert_eq!(ranges(b"2-3,1-9"), Ok(vec![(1, 9), (2, 3)]));
+        assert_eq!(ranges(b"1-9,2"), Err(b"ranges are overlapping".to_vec()));
+        assert_eq!(ranges(b""), Err(b"no sampling ranges given".to_vec()));
     }
 }

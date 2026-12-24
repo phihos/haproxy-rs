@@ -14,7 +14,9 @@ use hap_sample::place::{use_, val};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
-use super::{Caps, HttpReply, Mode, Proxies, Proxy, SampleState, Target, errors, logging, options};
+use super::{
+    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, Target, errors, logging, misc, options,
+};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::Sections;
@@ -285,6 +287,8 @@ impl Checks<'_> {
         errors += self.switching_rules(list, at);
 
         errors += check_rules(self.global, self.http_errors, self.diag, &list[at]);
+        let (global, system) = (self.global, self.system);
+        errors += logging::compile(global, system, self.state, self.diag, &mut list[at]);
         let proxy = &mut list[at];
         errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
 
@@ -310,6 +314,7 @@ impl Checks<'_> {
             proxy.timeouts.queue = proxy.timeouts.connect;
         }
         proxy.number_servers();
+        self.status |= misc::truncate_cookie(self.global, self.diag, proxy);
         let outcome =
             server::check_servers(list, at, self.global, self.system, self.diag, self.fatal);
         errors += outcome.errors;
@@ -318,10 +323,11 @@ impl Checks<'_> {
         }
         let proxy = &list[at];
         let kind = proxy.type_name();
-        logging::report_unused(self.diag, proxy);
+        self.status |= logging::report_unused(self.diag, proxy);
         self.status |= errors::check(self.diag, self.http_errors, proxy);
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
+            misc::ignored_without_http(self.diag, proxy);
             for (rules, keyword) in [
                 (&proxy.http_request, "http-request"),
                 (&proxy.http_response, "http-response"),

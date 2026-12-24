@@ -6,7 +6,9 @@ pub mod errors;
 pub mod http_rules;
 mod keywords;
 pub mod logging;
+pub mod misc;
 pub mod options;
+pub mod persistence;
 mod sample;
 mod section;
 pub mod server;
@@ -198,6 +200,8 @@ pub struct Proxy {
     pub options: options::Options,
     pub errors: errors::Errors,
     pub logging: logging::LogSettings,
+    pub persistence: persistence::Persistence,
+    pub captures: misc::Captures,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
     /// Regular expressions that did not compile; reported at the end.
@@ -240,6 +244,8 @@ impl Proxy {
             options: options::Options::default(),
             errors: errors::Errors::default(),
             logging: logging::LogSettings::default(),
+            persistence: persistence::Persistence::default(),
+            captures: misc::Captures::default(),
             rules_from: None,
             bad_regexes: Vec::new(),
             http_upgrade: false,
@@ -255,6 +261,7 @@ impl Proxy {
         self.options.inherit(&from.options, self.caps);
         self.logging.inherit(&from.logging, self.caps);
         self.errors.inherit(&from.errors);
+        self.persistence = from.persistence;
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;

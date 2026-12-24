@@ -118,6 +118,11 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 - `-cc` tokenizes its argument in place: a variable longer than its `$NAME` overwrites unread input ("Unmatched quote").
 - A `${NAME-default}` on the first line that needs the word buffer is parsed twice and reports an unmatched brace.
 - Test each new message on a line that is not the first of its file for that reason.
+- `-c` ends before `post_check_list`: what C says there (error files leaving no room for headers, unknown `ring@` of a
+  `log` line, `post_check_errors`, `REGISTER_POST_CHECK`) is only said on the way to a start. Put it in
+  `Parser::post_check`, not in the validity checks.
+- A `defaults` section without a name is destroyed unless a proxy refers to it for its rules or health check, so its
+  checks after reading never run; a named one is checked even when nothing uses it.
 - `-c` also runs a good part of start-up: a `global stats socket` makes it exit 0 (the listener counts), some keywords
   load files then, `tune.bufsize 1` fails on the default error files, `cpu-map` warns about unmapped threads.
 - After a fatal error, "already specified" may come from a value C left uninitialised (`parse_size_err()`).
