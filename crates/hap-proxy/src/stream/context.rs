@@ -87,6 +87,10 @@ impl hap_sample::Context for Stream<'_> {
         Some(self)
     }
 
+    fn body_size(&self, direction: Direction) -> u64 {
+        self.body_sizes[usize::from(direction == Direction::Response)]
+    }
+
     fn set_capture(&mut self, direction: Direction, index: usize, value: &[u8]) -> bool {
         let frontend = &self.shared.proxies[self.session.frontend];
         self.captured.set(frontend, direction, index, value)

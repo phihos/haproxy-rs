@@ -608,6 +608,8 @@ pub struct Line {
 #[derive(Debug, Default)]
 struct Contents {
     lines: BTreeMap<u64, Line>,
+    /// The ids of the lines with each key, in order.
+    by_key: HashMap<Vec<u8>, Vec<u64>>,
     next_id: u64,
     indexes: Vec<Arc<Index>>,
 }
@@ -631,7 +633,12 @@ pub struct File {
 
 impl File {
     fn new(name: &[u8], two_columns: bool, lines: Vec<Line>) -> File {
+        let mut by_key: HashMap<Vec<u8>, Vec<u64>> = HashMap::new();
+        for (id, line) in (0..).zip(&lines) {
+            by_key.entry(line.key.clone()).or_default().push(id);
+        }
         let contents = Contents {
+            by_key,
             next_id: lines.len() as u64,
             lines: (0..).zip(lines).collect(),
             indexes: Vec::new(),
@@ -654,17 +661,6 @@ impl File {
             .lines
             .iter()
             .map(|(&id, line)| (id, line.clone()))
-            .collect()
-    }
-
-    /// The ids of the entries whose key is `key` as written, in order.
-    pub fn ids_of(&self, key: &[u8]) -> Vec<u64> {
-        let contents = self.lock();
-        contents
-            .lines
-            .iter()
-            .filter(|(_, line)| line.key == key)
-            .map(|(&id, _)| id)
             .collect()
     }
 
@@ -710,43 +706,107 @@ impl File {
             tables.remove(id);
             tables.insert(id, parsed);
         }
+        // A stored entry never changes its key.
+        let ids = contents.by_key.entry(line.key.clone()).or_default();
+        if let Err(at) = ids.binary_search(&id) {
+            ids.insert(at, id);
+        }
         contents.lines.insert(id, line);
         Ok(())
     }
 
     /// Appends an entry and returns its id.
     pub fn add(&self, key: &[u8], value: Option<&[u8]>, parser: Parser<'_>) -> Result<u64, String> {
-        let mut contents = self.lock();
+        File::append(&mut self.lock(), key, value, parser)
+    }
+
+    fn append(
+        contents: &mut Contents,
+        key: &[u8],
+        value: Option<&[u8]>,
+        parser: Parser<'_>,
+    ) -> Result<u64, String> {
         let id = contents.next_id;
         let line = Line {
             key: key.to_vec(),
             value: value.map(<[u8]>::to_vec),
             number: 0,
         };
-        File::store(&mut contents, id, line, parser)?;
+        File::store(contents, id, line, parser)?;
         contents.next_id += 1;
         Ok(id)
+    }
+
+    /// Appends an entry unless one has this key as written (`add-acl`).
+    pub fn add_new(&self, key: &[u8], parser: Parser<'_>) -> Result<(), String> {
+        let mut contents = self.lock();
+        if contents.by_key.contains_key(key) {
+            return Ok(());
+        }
+        File::append(&mut contents, key, None, parser).map(drop)
     }
 
     /// Changes the value of an entry, which keeps its place. False if there is
     /// no such entry.
     pub fn set_value(&self, id: u64, value: &[u8], parser: Parser<'_>) -> Result<bool, String> {
-        let mut contents = self.lock();
+        File::change(&mut self.lock(), id, value, parser)
+    }
+
+    fn change(
+        contents: &mut Contents,
+        id: u64,
+        value: &[u8],
+        parser: Parser<'_>,
+    ) -> Result<bool, String> {
         let Some(mut line) = contents.lines.get(&id).cloned() else {
             return Ok(false);
         };
         line.value = Some(value.to_vec());
-        File::store(&mut contents, id, line, parser)?;
+        File::store(contents, id, line, parser)?;
         Ok(true)
+    }
+
+    /// Gives every entry with this key the value, or appends one (`set-map`).
+    pub fn set_key(&self, key: &[u8], value: &[u8], parser: Parser<'_>) -> Result<(), String> {
+        let mut contents = self.lock();
+        let Some(ids) = contents.by_key.get(key).cloned() else {
+            return File::append(&mut contents, key, Some(value), parser).map(drop);
+        };
+        for id in ids {
+            File::change(&mut contents, id, value, parser)?;
+        }
+        Ok(())
     }
 
     /// Removes an entry. False if there is no such entry.
     pub fn delete(&self, id: u64) -> bool {
-        let mut contents = self.lock();
+        File::remove(&mut self.lock(), id)
+    }
+
+    fn remove(contents: &mut Contents, id: u64) -> bool {
         for index in &contents.indexes {
             index.write().remove(id);
         }
-        contents.lines.remove(&id).is_some()
+        let Some(line) = contents.lines.remove(&id) else {
+            return false;
+        };
+        if let Some(ids) = contents.by_key.get_mut(&line.key) {
+            ids.retain(|&other| other != id);
+            if ids.is_empty() {
+                contents.by_key.remove(&line.key);
+            }
+        }
+        true
+    }
+
+    /// Removes the entries with this key (`del-acl`, `del-map`).
+    pub fn delete_key(&self, key: &[u8]) {
+        let mut contents = self.lock();
+        let ids = contents.by_key.remove(key).unwrap_or_default();
+        // The last first, which an index finds soonest.
+        for id in ids.into_iter().rev() {
+            File::remove(&mut contents, id);
+        }
     }
 }
 
@@ -941,6 +1001,31 @@ mod tests {
         index
             .find(&value)
             .map(|e| String::from_utf8_lossy(&e.key).into_owned())
+    }
+
+    #[test]
+    fn entries_are_found_by_their_key() {
+        let file = PatternStore::default().inline();
+        for key in [&b"a"[..], b"b", b"a"] {
+            file.add(key, Some(b"1"), PARSER).expect("stored");
+        }
+        file.add_new(b"b", PARSER).expect("there already");
+        file.set_key(b"a", b"2", PARSER).expect("stored");
+        file.set_key(b"c", b"3", PARSER).expect("stored");
+        file.delete_key(b"b");
+        file.delete_key(b"none");
+        let entries: Vec<_> = file
+            .entries()
+            .into_iter()
+            .map(|(id, line)| (id, line.key, line.value.unwrap_or_default()))
+            .collect();
+        let entry = |id, key: &str, value: &str| (id, key.into(), value.into());
+        assert_eq!(
+            entries,
+            [entry(0, "a", "2"), entry(2, "a", "2"), entry(3, "c", "3")]
+        );
+        file.delete_key(b"a");
+        assert_eq!(file.entries().len(), 1);
     }
 
     #[test]

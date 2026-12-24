@@ -11,6 +11,7 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
     .claude/skills/compare-http-exchanges/scripts/cases_rules.py       # rule actions, maps aside
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
+python3 -B .claude/skills/compare-http-exchanges/scripts/random_rules.py 1   # waits, sizes, rewrites
 python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 60 1   # server order
 python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
@@ -20,6 +21,9 @@ Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py`
 
 Write new cases next to `cases_h1.py`'s form (the header of `exchange.py` describes it): rules go in `config`, which is
 appended to a `listen` section, and may open further sections. About 50 cases take a minute.
+
+`exchange.py` sends small messages in few pieces. Anything that fills a message over several reads (waits,
+size fetches, limits) needs long bodies cut into random packets: `random_rules.py`, two seeds.
 
 Keep a case's `wait` below `timeout client` (2s): at it, whether the client is seen closed is chance.
 

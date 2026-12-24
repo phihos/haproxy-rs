@@ -106,7 +106,12 @@ impl Request for H1Request<'_> {
             if !self.reader.buffer.is_empty() {
                 let parsed = self
                     .parser
-                    .parse(&mut self.reader.buffer, message, self.limit)
+                    // What is left of the room the message may fill.
+                    .parse(
+                        &mut self.reader.buffer,
+                        message,
+                        self.limit.saturating_sub(message.used()),
+                    )
                     .map_err(|error| RequestError::Invalid(error.status))?;
                 self.reader.buffer.drain(..parsed.consumed);
                 if parsed.consumed != 0 {
@@ -130,6 +135,10 @@ impl Request for H1Request<'_> {
 
     fn announced(&self) -> u64 {
         announced(self.parser)
+    }
+
+    fn body_size(&self) -> u64 {
+        self.parser.body_len()
     }
 
     async fn gone(&mut self) {

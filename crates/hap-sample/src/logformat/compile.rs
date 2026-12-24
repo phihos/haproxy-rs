@@ -48,6 +48,8 @@ pub enum Node {
 /// A compiled log-format string.
 #[derive(Debug, Clone, Default)]
 pub struct LogFormat {
+    /// The string as written.
+    pub source: Vec<u8>,
     pub nodes: Vec<Node>,
     /// The options `%o` sets for all of it.
     pub options: u32,
@@ -169,6 +171,7 @@ pub fn compile(
 ) -> Result<LogFormat, String> {
     let fmt = fmt.split(|&c| c == 0).next().unwrap_or_default();
     let mut out = LogFormat {
+        source: fmt.to_vec(),
         file: env.file.clone(),
         line: env.line,
         ..LogFormat::default()

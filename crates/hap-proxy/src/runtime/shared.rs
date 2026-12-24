@@ -77,8 +77,6 @@ pub struct Shared {
     pub seed: u64,
     /// The pattern files, which `add-acl` and `set-map` change.
     pub patterns: Vec<Arc<File>>,
-    /// Held while a rule looks an entry up and changes it.
-    pub pattern_updates: Mutex<()>,
     /// The `http-errors` sections.
     pub http_errors: HttpErrors,
 }
@@ -91,6 +89,12 @@ impl Shared {
     /// The room of a message: a buffer less its header.
     pub fn message_capacity(&self) -> usize {
         (self.global.tune.bufsize as usize).saturating_sub(BUFFER_HEADER_SIZE)
+    }
+
+    /// What one read takes while a message head is awaited.
+    pub fn head_read_limit(&self) -> usize {
+        (self.global.tune.bufsize as usize)
+            .saturating_sub(self.global.tune.max_rewrite.max(0) as usize)
     }
 
     /// What parsing may add to a message, which leaves rules

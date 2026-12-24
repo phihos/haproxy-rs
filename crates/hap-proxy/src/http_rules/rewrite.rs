@@ -7,7 +7,7 @@ use hap_config::proxy::http_rules::{LinePart, NameMatch};
 use hap_core::number::decode_varint;
 use hap_http::message::{Message, NameMatch as HeaderMatch};
 use hap_http::uri;
-use hap_sample::logformat::{LogFormat, Node};
+use hap_sample::logformat::LogFormat;
 use hap_sample::regex::{Captures, Regex};
 
 use super::{Error, remove_headers};
@@ -28,15 +28,8 @@ fn count_backrefs(text: &[u8]) -> usize {
 /// Back-references must come from the configuration only, never from the
 /// sample values put into the format.
 pub(super) fn check_backrefs(format: &LogFormat, rendered: &[u8]) -> Result<(), Error> {
-    let written: usize = format
-        .nodes
-        .iter()
-        .map(|node| match node {
-            Node::Text(text) => count_backrefs(text),
-            _ => 0,
-        })
-        .sum();
-    if count_backrefs(rendered) == written {
+    // C counts over the format as written, `%[...]` arguments included.
+    if count_backrefs(rendered) == count_backrefs(&format.source) {
         Ok(())
     } else {
         Err(Error::Rewrite)
@@ -312,6 +305,16 @@ mod tests {
             Err(Error::Rewrite)
         );
         assert_eq!(count_backrefs(b"\\\\1 \\x \\2\0\\3"), 2);
+    }
+
+    #[test]
+    fn back_references_are_counted_over_the_format_as_written() {
+        let format = LogFormat {
+            source: b"\\2%[req.hdr(x),regsub(q,\\1)]".to_vec(),
+            ..LogFormat::default()
+        };
+        assert_eq!(check_backrefs(&format, b"\\2x\\1"), Ok(()));
+        assert_eq!(check_backrefs(&format, b"\\2x"), Err(Error::Rewrite));
     }
 
     #[test]

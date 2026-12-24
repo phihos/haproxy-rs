@@ -42,6 +42,10 @@ pub trait Request {
     /// one piece.
     fn announced(&self) -> u64;
 
+    /// The length of the body as announced so far: `content-length`, or the
+    /// chunks begun (`sedesc->kip`).
+    fn body_size(&self) -> u64;
+
     /// Waits for the client to leave, keeping what it sends for later.
     async fn gone(&mut self);
 

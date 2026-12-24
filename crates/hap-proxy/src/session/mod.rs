@@ -147,7 +147,9 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
     let mut first = true;
     loop {
         front.reset(Parser::request(options));
+        front.reader.read_at_most(shared.head_read_limit());
         let request = read_request(&shared, &mut front, session.frontend, first).await;
+        front.reader.read_at_most(usize::MAX);
         let message = match request {
             Request::Head(message) => message,
             Request::Gone => break,

@@ -578,14 +578,16 @@ async fn receive_response<'r>(
     let mut head_done = false;
     let mut rules = ResponseRules::default();
     loop {
+        let used = stream.response.used();
         let parsed = parser
             .parse(
                 &mut reader.buffer,
                 &mut stream.response,
-                shared.payload_limit(),
+                shared.payload_limit().saturating_sub(used),
             )
             .map_err(|_| ResponseError::Invalid)?;
         reader.buffer.drain(..parsed.consumed);
+        stream.body_sizes[1] = parser.body_len();
         if closed
             && parsed.consumed == 0
             && rules.waiting.is_none()
@@ -672,6 +674,11 @@ async fn receive_response<'r>(
         // The server's time runs once it has the whole request.
         let timeout = server_timeout.filter(|_| progress.request_done.get());
         let waiting = !progress.request_done.get();
+        reader.read_at_most(if head_done {
+            usize::MAX
+        } else {
+            shared.head_read_limit()
+        });
         let deadline = rules.waiting.and_then(|wait| wait.deadline);
         let read = tokio::select! {
             read = reader.fill_before(timeout, deadline) => Some(read),

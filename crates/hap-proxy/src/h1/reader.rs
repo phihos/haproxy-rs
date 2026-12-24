@@ -21,6 +21,8 @@ pub struct Reader<R> {
     io: R,
     pub buffer: Vec<u8>,
     capacity: usize,
+    /// The most one read takes.
+    most: usize,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -29,7 +31,14 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             io,
             buffer: Vec::new(),
             capacity,
+            most: capacity,
         }
+    }
+
+    /// Limits what one read takes: while a head is awaited C leaves
+    /// `tune.maxrewrite` of the buffer out of each (`h1_recv`).
+    pub fn read_at_most(&mut self, most: usize) {
+        self.most = most.max(1);
     }
 
     /// The source of the bytes, dropping what is not parsed yet.
@@ -40,7 +49,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
-        let room = self.capacity.saturating_sub(self.buffer.len());
+        let room = self
+            .capacity
+            .saturating_sub(self.buffer.len())
+            .min(self.most);
         if room == 0 {
             // The parser refuses a full buffer it cannot use; wait for ever
             // rather than spin.

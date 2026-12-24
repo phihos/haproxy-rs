@@ -58,6 +58,8 @@ pub struct Stream<'a> {
     /// `req` and then `res` variables.
     pub message_vars: Vars,
     pub captured: Captured,
+    /// The announced length of the request's body and of the response's.
+    pub body_sizes: [u64; 2],
     /// Whether `message_vars` holds `res` variables.
     response_scope: bool,
     /// Whether this is the first request of the connection.
@@ -93,6 +95,7 @@ impl<'a> Stream<'a> {
             message_vars: Vars::default(),
             response_scope: false,
             captured: Captured::default(),
+            body_sizes: [0; 2],
             first,
             uri,
             status: 0,

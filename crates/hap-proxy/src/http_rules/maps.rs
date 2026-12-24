@@ -39,27 +39,13 @@ pub(super) fn update(
         resolve: &resolve,
     };
     // A value the matching method cannot read is dropped without a word.
-    let _one_at_a_time = shared.pattern_updates.lock();
-    let ids = file.ids_of(&key);
     match op {
-        MapOp::DelAcl | MapOp::DelMap => {
-            for id in ids {
-                file.delete(id);
-            }
-        }
+        MapOp::DelAcl | MapOp::DelMap => file.delete_key(&key),
         MapOp::AddAcl => {
-            if ids.is_empty() {
-                let _ = file.add(&key, None, parser);
-            }
+            let _ = file.add_new(&key, parser);
         }
         MapOp::SetMap => {
-            let value = value.unwrap_or_default();
-            if ids.is_empty() {
-                let _ = file.add(&key, Some(&value), parser);
-            }
-            for id in ids {
-                let _ = file.set_value(id, &value, parser);
-            }
+            let _ = file.set_key(&key, &value.unwrap_or_default(), parser);
         }
     }
 }

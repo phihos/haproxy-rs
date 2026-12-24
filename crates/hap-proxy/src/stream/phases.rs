@@ -64,6 +64,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
 
     // filters start (FE): filters
     // tcp-request content (FE): tcp-rules
+    stream.body_sizes[0] = client.split().0.body_size();
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
     }
@@ -317,6 +318,7 @@ async fn hold_request<'a, C: Client>(
                     received = request.receive(&mut stream.request, timeout) => received,
                     () = expired => Err(RequestError::TimedOut),
                 };
+                stream.body_sizes[0] = request.body_size();
                 match received {
                     Ok(()) => {}
                     Err(RequestError::TimedOut) if no_fail => break,

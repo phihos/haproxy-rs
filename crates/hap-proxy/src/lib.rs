@@ -171,7 +171,6 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         started: Instant::now(),
         seed: setup.seed,
         patterns: std::mem::take(&mut setup.patterns),
-        pattern_updates: Mutex::new(()),
         http_errors: std::mem::take(&mut setup.http_errors),
         global,
     }
