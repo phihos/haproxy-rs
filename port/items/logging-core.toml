@@ -1,0 +1,15 @@
+title = "Log targets, the log keyword and sending"
+status = "ready"
+priority = 10
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-config/src/log/", "crates/hap-proxy/src/log/"]
+subsystems = []
+upstream = ["src/log.c: parse_logger(), process_send_log(), the header formats, sess_log(), strm_log()", "src/cfgparse-global.c: log"]
+vtc = []
+details = """
+`log` in global and proxies (addresses, len, format, sample, facility, levels, `global`, `no log`), targets over UDP, unix datagram, fd@, stdout and
+stderr, all header formats, default log formats, option httplog, tcplog, dontlognull, dontlog-normal, log-separate-errors, and the timers and
+termination states the runtime records. Rings, log backends, log-forward and log-profile are items of their own.
+Before the start: adapt `touches` to the modules that exist, and choose the tests from reg-tests/log whose other needs are met.
+Proof: the chosen tests, and the lines both proxies send for the same traffic.
+"""

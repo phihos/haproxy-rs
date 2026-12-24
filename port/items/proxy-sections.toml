@@ -10,6 +10,8 @@ details = """
 Proxies as typed configuration: naming, defaults inheritance with `from`, mode, bind and server lines with the basic options, timeouts, maxconn,
 balance roundrobin, use_backend and default_backend, options of the first tests, http-request/http-response rule lists with return, deny,
 set-header, add-header, del-header, set-var. Then check_config_validity() in C's order: ids, missing timeouts warning, unknown backends.
+Bind lines: global/bind.rs parses those of `stats socket` with few keywords. Move it where both can use it and extend it; proxies apply `unix_bind`.
+Host::socket in crates/haproxy/src/process.rs is a stopgap for what hap-net offers after net-sockets.
 errorfile, errorloc, errorloc302, errorloc303, errorfiles and the http-errors section use hap_http::error_file, which has the loading, texts and warnings but no keywords;
 the caller reads the files. `http-request return` and deny need http_parse_http_reply() and http_check_http_reply() (src/http_htx.c): arguments, log-format
 bodies, files, and the warning about payloads that leave no room for rewriting.

@@ -1,0 +1,23 @@
+title = "Global keywords of the other core files: threads, buffers, stopping, HTTP and scheduling"
+status = "ready"
+priority = 5
+depends_on = ["global-section"]
+touches = ["crates/hap-config/src/global/"]
+subsystems = []
+upstream = [
+  "src/thread.c: cfg_parse_nbthread(), cfg_parse_thread_group(), cfg_parse_thread_groups() and the keywords next to them", "src/cpu_topo.c: cpu-policy, cpu-set, cpu-affinity: parsing",
+  "src/proxy.c: grace, hard-stop-after, close-spread-time", "src/dynbuf.c", "src/listener.c: tune.listener.*", "src/dgram.c", "src/applet.c", "src/connection.c: pp2-never-send-local",
+  "src/http.c: http-err-codes, http-fail-codes, acceptable-http-*", "src/h1.c and src/mux_h1.c: global keywords", "src/server.c: tune.idle-pool.shared, tune.pool-*-fd-ratio",
+  "src/vars.c: tune.vars.*", "src/fd.c, src/ev_epoll.c, src/task.c, src/twork.c, src/wdt.c, src/pool.c, src/event_hdl.c, src/mworker.c: global keywords",
+]
+vtc = []
+details = """
+Nearly every reference test sets `thread-groups 1`, many `nbthread` or a tune keyword of these files, so the first tests cannot pass without them.
+Parse and validate as C does into the typed `Global`; keywords about C internals go to `NoEffect`, as in global-section. Register them in
+C's order: the order of the object files at link time decides ties between suggestions, see `haproxy -dKall` of the reference.
+A keyword whose effect belongs to a feature that does not exist yet and that a user would miss (not a mere tuning value) stays unknown; say which.
+tune.cli.*, set-var, tune.stick-counters and the keywords of ssl, quic, h2, lua, peers, resolvers, httpclient, jwt, ocsp and acme
+belong to their subsystems.
+Checks after parsing that need the whole configuration are proposed in the report; process-modes counts the threads.
+Proof: fuzz_config.py of compare-with-reference over all of them, with and without a section before `global`; port/configs cases in the report.
+"""

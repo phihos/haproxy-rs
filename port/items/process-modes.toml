@@ -14,6 +14,9 @@ Gaps left by startup-and-lexer, in the binary:
 - -D (launcher waits for readiness), -p, chroot, uid/gid, capabilities, -sf/-st signals to old pids. Fork before any thread or runtime.
 - -vv lists epoll as poller although no event loop exists yet and EPOLL is off in the feature table. List a poller only when it works, from that
   same table; the runtime item turns it on.
+- `Global` (hap-config) now has daemon, pid_file, chroot, uid, gid, the limits, tune.renice_runtime and cpu_maps; none has an effect yet. That includes
+  the warnings `-c` gives about cpu-map lines with unmapped or overcommitted threads.
+- Run the validation of a start with a stats socket as far as it goes; serving it is the runtime item.
 -W, -Ws, -S and -x belong to the master-worker item, not here.
 Proof: compare-with-reference over command lines, and strace-free checks of pid file, exit codes and signals against the reference.
 """
