@@ -58,6 +58,16 @@ Give `fuzz_config.py` a second spec whose `lines` hardly ever fail while parsing
 C, look at what the caller does with the code: the `server` keywords drop `ERR_ALERT`, `ERR_WARN` and even `ERR_ABORT`
 without `ERR_FATAL`.
 
+Do not put a difference on the ignore list because it looks like a bug of C. Two that did were wanted by review:
+
+- A message with a strange `[file:line] : 'server x/y' :` in front of it, on a warning about something else: C left the
+  context of the messages behind with a `goto out`, and the next message uses it up (`Diagnostics::set_context`).
+- With `-dD`, `cfgdiag.c` adds diagnostics after all checks (shared cookies, `check-reuse-pool`), far from the code of
+  the keyword concerned.
+
+`err_code` accumulates over the proxies of `check_config_validity()`: a fatal error that does not stop the checks still
+changes what every later proxy does. Put two proxies with servers behind the failing one into a case.
+
 `ignore` in the spec is a regex of output lines that may differ (thread counts depend on parts not built yet:
 `usable CPUs detected|Created .* threads`). Sections we do not have yet make every case differ: do not use them in `head`.
 3000 cases take about 4 minutes; keep a run under the 10 minute limit of a command.
