@@ -87,7 +87,7 @@ impl Host for StreamHost<'_> {
 
 impl Txn for StreamHost<'_> {
     fn is_http(&self) -> bool {
-        true
+        self.target.is_http()
     }
 
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {

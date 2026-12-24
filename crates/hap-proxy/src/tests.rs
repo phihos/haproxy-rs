@@ -18,6 +18,7 @@ use hap_config::load::ConfigFile;
 use hap_config::parse::Parser;
 use hap_config::read;
 use hap_core::addr::{Address, IpFamily, SocketInfo};
+use hap_lua::api::Platform;
 use hap_net::{BindOptions, Endpoint, bind_receiver};
 
 use super::*;
@@ -54,6 +55,48 @@ impl System for TestSystem {
     }
     fn niceness(&self) -> io::Result<i32> {
         Ok(0)
+    }
+    fn lua_platform(&self) -> Arc<dyn Platform> {
+        Arc::new(TestPlatform)
+    }
+}
+
+/// Lua states which read their scripts from real files.
+struct TestPlatform;
+
+struct ScriptFile(std::fs::File);
+
+impl hap_lua::File for ScriptFile {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, hap_lua::SysError> {
+        Ok(self.0.read(buffer).unwrap_or(0))
+    }
+    fn write(&mut self, _: &[u8]) -> Result<(), hap_lua::SysError> {
+        Err(hap_lua::SysError::unsupported())
+    }
+    fn seek(&mut self, _: io::SeekFrom) -> Result<u64, hap_lua::SysError> {
+        Err(hap_lua::SysError::unsupported())
+    }
+}
+
+struct Scripts;
+
+impl hap_lua::System for Scripts {
+    fn open(&mut self, path: &[u8], _: &[u8]) -> Result<Box<dyn hap_lua::File>, hap_lua::SysError> {
+        let file = std::fs::File::open(String::from_utf8_lossy(path).as_ref());
+        match file {
+            Ok(file) => Ok(Box::new(ScriptFile(file))),
+            Err(_) => Err(hap_lua::SysError::unsupported()),
+        }
+    }
+}
+
+impl Platform for TestPlatform {
+    fn system(&self) -> Box<dyn hap_lua::System> {
+        Box::new(Scripts)
+    }
+    fn print(&self, _: &[u8]) {}
+    fn cpu_ms(&self) -> u64 {
+        0
     }
 }
 
@@ -141,8 +184,13 @@ impl Proxying {
             let receiver = receiver.unwrap_or_else(|| panic!("{status:?}"));
             sockets.push((Owner::Cli { bind }, receiver));
         }
+        let lua = parser.lua.take().map_or_else(Vec::new, |states| {
+            let mut host =
+                hap_config::global::Loader::new(&mut diag, &TestSystem, &parser.global, &[]);
+            states.post_init(threads, &mut host).expect("Lua post-init")
+        });
         let mut setup = Setup {
-            lua: Vec::new(),
+            lua,
             quiet: false,
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
@@ -602,4 +650,54 @@ fn a_stopped_frontend_closes_the_connections_it_keeps() {
     assert_eq!(client.read(&mut [0; 1]).expect("end"), 0);
     drop(proxy);
     let _ = std::fs::remove_file(path);
+}
+
+/// A request and a response rule which wait: for the client's body, and for a time.
+#[test]
+fn lua_actions_wait_and_go_on() {
+    let script = std::env::temp_dir().join(format!("hap-proxy-wait-{}.lua", std::process::id()));
+    std::fs::write(
+        &script,
+        "core.register_action('body', {'http-req'}, function(txn)\n\
+           txn:set_var('txn.n', (txn:get_var('txn.n') or 0) + 1)\n\
+           if txn:get_var('txn.n') < 2 then return act.YIELD end\n\
+           -- A function which returns nothing would leave the `YIELD` of before.\n\
+           return act.CONTINUE\n\
+         end)\n\
+         core.register_action('nap', {'http-res'}, function(txn) core.msleep(30) end)\n",
+    )
+    .expect("script");
+    let (server_port, _seen) = server(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi");
+    let port = free_port();
+    let proxying = Proxying::start(&format!(
+        "global\n tune.lua.bool-sample-conversion normal\n lua-load {}\n\
+         defaults\n mode http\n timeout client 5s\n timeout server 5s\n timeout connect 1s\n\
+         listen l\n bind 127.0.0.1:{port}\n http-request lua.body\n http-response lua.nap\n\
+         server s 127.0.0.1:{server_port}\n",
+        script.display()
+    ));
+    let _ = std::fs::remove_file(&script);
+    // The action returns `act.YIELD` until more of the body has come.
+    let mut client = connect(port);
+    client
+        .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n")
+        .expect("head");
+    assert!(silent(&mut client));
+    let started = std::time::Instant::now();
+    client.write_all(b"ab").expect("body");
+    let response = read_to(&mut client, "hi");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(started.elapsed() >= Duration::from_millis(30));
+    // A client which leaves a waiting action ends the stream.
+    let mut client = connect(port);
+    client
+        .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n")
+        .expect("head");
+    client
+        .shutdown(std::net::Shutdown::Write)
+        .expect("half-close");
+    let mut rest = Vec::new();
+    client.read_to_end(&mut rest).expect("closed");
+    assert!(rest.is_empty(), "{rest:?}");
+    drop(proxying);
 }

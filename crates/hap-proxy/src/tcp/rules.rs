@@ -9,10 +9,12 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use hap_config::proxy::http_rules::{Action, AddressPart, CaptureSlot, HttpRule, VarValue};
+use hap_lua::api::RuleKind;
 use hap_sample::expr::Expr;
 use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 
 use crate::http_rules::Target;
+use crate::lua::{Refusal, Step, Wake, run_action};
 use crate::stream::Stream;
 
 /// What the rules decided.
@@ -30,15 +32,27 @@ pub enum Verdict {
     SwitchToHttp,
     /// `tcp-response content close`
     CloseServer,
+    /// A Lua action's `act.ABORT` alone: it goes on, and nothing more looks at it.
+    Abandon,
+    /// A Lua action's `txn:done`; `stream.script_reply` holds the reply, if there is one.
+    Scripted,
+    /// A Lua action failed (`act.ERROR`) or found the data wrong (`act.INVALID`).
+    Broken { internal: bool },
 }
 
 /// Where the next run goes on.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 pub struct Position {
     list: usize,
     /// The rule of the list to go on with: that of an action that waits.
     rule: usize,
     resume: bool,
+    /// The Lua function which waits.
+    lua: Option<Box<crate::lua::Pending>>,
+    /// What it waits for; `None` when the wait is not a function's.
+    pub wake: Option<Wake>,
+    /// A Lua function has run, which another look at the rules would run again.
+    pub ran_script: bool,
 }
 
 /// What the connection rules ask of the handshake.
@@ -82,6 +96,7 @@ pub fn run(
         Direction::Response => opt::DIR_RES,
     };
     let partial = if finality.conditions { opt::FINAL } else { 0 };
+    at.wake = None;
     while let Some(rules) = lists.get(at.list) {
         while let Some(rule) = rules.get(at.rule) {
             if !std::mem::take(&mut at.resume)
@@ -100,6 +115,33 @@ pub fn run(
                 }
             }
             match &rule.action {
+                Action::Lua { name, args } => {
+                    let kind = match direction {
+                        Direction::Request => RuleKind::TcpRequest,
+                        Direction::Response => RuleKind::TcpResponse,
+                    };
+                    let refusal = finality.actions.then_some(Refusal::Unable);
+                    let action = (name.as_slice(), args.as_slice());
+                    at.ran_script = true;
+                    match run_action(kind, action, proxy, stream, &mut at.lua, refusal) {
+                        None => {}
+                        Some(Step::Wait(wake)) => {
+                            at.resume = true;
+                            at.wake = Some(wake);
+                            return Verdict::Wait;
+                        }
+                        Some(Step::Stop | Step::Done) => return Verdict::Accept,
+                        Some(Step::Deny) => return Verdict::Reject,
+                        Some(Step::Failed) => return Verdict::Broken { internal: true },
+                        Some(Step::Invalid) => return Verdict::Broken { internal: false },
+                        Some(Step::Abandon) => return Verdict::Abandon,
+                        Some(Step::Answer(message)) => {
+                            stream.script_reply = Some(message);
+                            return Verdict::Scripted;
+                        }
+                        Some(Step::Quit) => return Verdict::Scripted,
+                    }
+                }
                 Action::Allow => return Verdict::Accept,
                 Action::Reject => return Verdict::Reject,
                 Action::Close => return Verdict::CloseServer,
@@ -163,6 +205,7 @@ pub fn run(
         }
         *at = Position {
             list: at.list + 1,
+            ran_script: at.ran_script,
             ..Position::default()
         };
     }

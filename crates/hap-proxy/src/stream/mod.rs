@@ -107,6 +107,10 @@ pub struct Stream<'a> {
     client_is_11: bool,
     /// `txn:done` closed without a response, which logs show as status 0.
     no_status: bool,
+    /// `act.ABORT` alone has ended the request rules, or the response rules.
+    pub(crate) abandoned: [bool; 2],
+    /// What `txn:done` of a `tcp-request` or `tcp-response` rule has to say: a response, or nothing.
+    pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
     lua: [StreamContext; 2],
     /// What has been passed on, to the server and to the client.
@@ -117,7 +121,7 @@ pub struct Stream<'a> {
     server_private: bool,
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
-    unlogged: bool,
+    pub(crate) unlogged: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -184,6 +188,8 @@ impl<'a> Stream<'a> {
             assigned: false,
             client_is_11,
             no_status: false,
+            abandoned: [false; 2],
+            script_reply: None,
             lua: Default::default(),
             sent: counters::Bytes::default(),
             connected: false,

@@ -1,12 +1,13 @@
-//! `http-request lua.<name>` and `http-response lua.<name>` (`hlua_action`).
+//! `lua.<name>` rules of the HTTP and TCP rule sets (`hlua_action`).
 
 use std::sync::Arc;
 
+use hap_http::message::Message;
 use hap_lua::api::{Call, Coroutine, Outcome, RuleKind, StreamContext, Wake, act};
 
 use super::host::StreamHost;
-use super::{send_error, unable_to_yield};
-use crate::http_rules::{Phase, Target, Verdict, Wait};
+use super::{Refusal, send_error, unable_to_yield};
+use crate::http_rules::Target;
 use crate::runtime::Shared;
 
 /// A call which waits.
@@ -15,8 +16,6 @@ pub(crate) struct Pending {
     state: usize,
     /// `None` when the function returned `act.YIELD` and is to be called again.
     coroutine: Option<Coroutine>,
-    /// The client has left: the function gets one more turn and may not wait.
-    pub last: bool,
 }
 
 impl std::fmt::Debug for Pending {
@@ -37,34 +36,53 @@ impl Drop for Pending {
     }
 }
 
-fn kind_of(phase: Phase) -> RuleKind {
-    match phase {
-        Phase::Request => RuleKind::HttpRequest,
-        Phase::Response => RuleKind::HttpResponse,
-        Phase::AfterResponse => RuleKind::HttpAfterResponse,
-    }
+/// What an action makes the rules do, other than going on.
+#[derive(Debug)]
+pub(crate) enum Step {
+    /// `act.STOP`
+    Stop,
+    /// `act.DONE`
+    Done,
+    /// `act.ERROR`
+    Failed,
+    /// `act.DENY`
+    Deny,
+    /// `act.INVALID`
+    Invalid,
+    /// `txn:done(reply)`
+    Answer(Box<Message>),
+    /// `txn:done()`: closed without a response.
+    Quit,
+    /// `act.ABORT` alone: nothing more looks at the request or the response.
+    Abandon,
+    /// The function waits.
+    Wait(Wake),
 }
 
-/// Runs the action for one turn. `Ok(None)` goes on with the next rule; `pending` is left where the function
-/// has to be resumed. `proxy` is the name of the proxy of the rules.
-pub(crate) fn run_action<'a>(
-    name: &[u8],
-    args: &[Vec<u8>],
+/// Runs the action for one turn. `None` goes on with the next rule; `pending` is left where the function has
+/// to be resumed. `proxy` is the name of the proxy of the rules.
+pub(crate) fn run_action(
+    kind: RuleKind,
+    (name, args): (&[u8], &[Vec<u8>]),
     proxy: &[u8],
-    phase: Phase,
     target: &mut dyn Target,
     pending: &mut Option<Box<Pending>>,
-) -> Option<Verdict<'a>> {
+    refusal: Option<Refusal>,
+) -> Option<Step> {
     let shared = target.shared().clone();
     let thread = target.thread_index();
     let logs = shared.proxy_named(proxy);
     let fail = |text: &[u8]| {
         send_error(&shared, logs, &[b"Lua function '", name, text]);
     };
+    let refused = || match refusal {
+        Some(Refusal::NotAllowed) => fail(b"': yield not allowed."),
+        _ => unable_to_yield(&shared, logs, name),
+    };
     let mut call = match pending.take() {
         Some(call) => call,
         None => {
-            let state = shared.lua.state_of(kind_of(phase), name, thread);
+            let state = shared.lua.state_of(kind, name, thread);
             let Some(state) = state else {
                 fail(b"': can't initialize Lua context.");
                 return None;
@@ -73,32 +91,32 @@ pub(crate) fn run_action<'a>(
                 shared: shared.clone(),
                 state,
                 coroutine: None,
-                last: false,
             })
         }
     };
-    let last = call.last;
     let at = usize::from(call.state != 0);
     let mut context = std::mem::take(&mut target.lua_contexts()[at]);
+    let http = target.is_http();
     let mut host = StreamHost { target, done: None };
+    let words = Call {
+        args: args.to_vec(),
+        http,
+    };
+    let may_yield = refusal.is_none();
     let outcome = resume(
         &shared,
         &mut call,
-        kind_of(phase),
-        name,
-        args,
+        (kind, name),
+        words,
         &mut context,
         &mut host,
-        !last,
+        may_yield,
     );
     let done = host.done.take();
     target.lua_contexts()[at] = context;
-    let outcome = match outcome {
-        Some(outcome) => outcome,
-        None => {
-            fail(b"': can't initialize Lua context.");
-            return None;
-        }
+    let Some(outcome) = outcome else {
+        fail(b"': can't initialize Lua context.");
+        return None;
     };
     match outcome {
         Outcome::Done { action, wake } => {
@@ -106,30 +124,30 @@ pub(crate) fn run_action<'a>(
                 shared.lua.states[call.state].lock().finish(coroutine);
             }
             match action {
-                act::STOP => Some(Verdict::Stop),
-                act::DONE => Some(Verdict::Done),
-                act::ERROR => Some(Verdict::Failed),
-                act::DENY => Some(Verdict::Forbid),
-                act::INVALID => Some(Verdict::Invalid),
+                act::STOP => Some(Step::Stop),
+                act::DONE => Some(Step::Done),
+                act::ERROR => Some(Step::Failed),
+                act::DENY => Some(Step::Deny),
+                act::INVALID => Some(Step::Invalid),
                 act::ABORT => Some(match done {
-                    Some(Some(message)) => Verdict::Answer(message),
-                    _ => Verdict::Quit,
+                    Some(Some(message)) => Step::Answer(message),
+                    Some(None) => Step::Quit,
+                    None => Step::Abandon,
                 }),
-                act::YIELD if last => {
-                    unable_to_yield(&shared, logs, name);
+                act::YIELD if !may_yield => {
+                    refused();
                     None
                 }
                 act::YIELD => {
                     *pending = Some(call);
-                    let wake = wake.map_or(Wake::Event, Wake::After);
-                    Some(Verdict::Wait(Wait::Lua(wake)))
+                    Some(Step::Wait(wake.map_or(Wake::Event, Wake::After)))
                 }
                 _ => None,
             }
         }
         Outcome::Again(wake) => {
             *pending = Some(call);
-            Some(Verdict::Wait(Wait::Lua(wake)))
+            Some(Step::Wait(wake))
         }
         Outcome::Error(text) => {
             fail(&[b"': ", &text[..], b"."].concat());
@@ -148,30 +166,24 @@ pub(crate) fn run_action<'a>(
             None
         }
         Outcome::NotAllowed => {
-            unable_to_yield(&shared, logs, name);
+            refused();
             None
         }
     }
 }
 
 /// Starts the coroutine if there is none, and resumes it with the lock of its state.
-#[allow(clippy::too_many_arguments)]
 fn resume(
     shared: &Shared,
     call: &mut Pending,
-    kind: RuleKind,
-    name: &[u8],
-    args: &[Vec<u8>],
+    (kind, name): (RuleKind, &[u8]),
+    words: Call,
     context: &mut StreamContext,
     host: &mut StreamHost<'_>,
     may_yield: bool,
 ) -> Option<Outcome> {
     let mut state = shared.lua.states.get(call.state)?.lock();
     if call.coroutine.is_none() {
-        let words = Call {
-            args: args.to_vec(),
-            http: true,
-        };
         match state.start(kind, name, words)? {
             Ok(coroutine) => call.coroutine = Some(coroutine),
             Err(outcome) => return Some(outcome),

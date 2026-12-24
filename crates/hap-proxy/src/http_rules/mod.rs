@@ -20,11 +20,13 @@ use hap_config::proxy::http_rules::{
     Action, CaptureSlot, Delay, HttpRule, LinePart, NameMatch, Reply, VarValue,
 };
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
+use hap_lua::api::RuleKind;
 use hap_sample::logformat::LogContext;
 use hap_sample::{Data, Direction, Sample, SmpType, opt};
 
 pub use redirect::{redirect, server_redirect};
 
+use crate::lua::{Refusal, Step};
 use crate::runtime::Shared;
 use crate::tcp;
 
@@ -63,6 +65,8 @@ pub enum Verdict<'a> {
     Answer(Box<Message>),
     /// `txn:done` without a reply: closed without a response.
     Quit,
+    /// `act.ABORT` alone: it goes on, and nothing more looks at it.
+    Abandon,
 }
 
 /// What a rule waits for.
@@ -118,13 +122,21 @@ pub struct Position {
     hint: Option<Box<Message>>,
     /// The Lua function which waits, the one of the rule before `rule`.
     lua: Option<Box<crate::lua::Pending>>,
+    /// Why Lua functions may not wait, if they may not.
+    refusal: Option<Refusal>,
 }
 
 impl Position {
-    /// The client has left: a waiting Lua function gets one more turn.
-    pub fn last_turn(&mut self) {
-        if let Some(lua) = &mut self.lua {
-            lua.last = true;
+    /// No Lua function of the rules to come may wait, a waiting one gets one more turn.
+    pub fn refuse(&mut self, why: Refusal) {
+        self.refusal = Some(why);
+    }
+
+    /// The position at the start of the rules of the next proxy.
+    pub fn next_proxy(&self) -> Position {
+        Position {
+            refusal: self.refusal,
+            ..Position::default()
         }
     }
 }
@@ -145,6 +157,8 @@ pub trait Target: LogContext {
     fn thread_index(&self) -> usize;
     /// The index of the backend of the stream, or of its frontend before one is chosen.
     fn backend_index(&self) -> usize;
+    /// Whether the stream handles HTTP messages.
+    fn is_http(&self) -> bool;
     /// Whether the request came as HTTP/1.1.
     fn client_is_11(&self) -> bool;
     /// What the Lua functions of the stream keep: in the shared state and in the thread's.
@@ -192,7 +206,7 @@ pub fn run<'a>(
         }
         *at = Position {
             set: at.set + 1,
-            ..Position::default()
+            ..at.next_proxy()
         };
     }
     Verdict::Continue
@@ -218,11 +232,28 @@ fn apply<'a>(
     let size = target.shared().global.tune.bufsize as usize;
     match action {
         Action::Lua { name, args } => {
-            let verdict = crate::lua::run_action(name, args, proxy, phase, target, &mut at.lua);
+            let kind = match phase {
+                Phase::Request => RuleKind::HttpRequest,
+                Phase::Response => RuleKind::HttpResponse,
+                Phase::AfterResponse => RuleKind::HttpAfterResponse,
+            };
+            let refusal = at.refusal;
+            let step =
+                crate::lua::run_action(kind, (name, args), proxy, target, &mut at.lua, refusal);
             if at.lua.is_some() {
                 at.stay();
             }
-            return Ok(verdict);
+            return Ok(step.map(|step| match step {
+                Step::Stop => Verdict::Stop,
+                Step::Done => Verdict::Done,
+                Step::Failed => Verdict::Failed,
+                Step::Deny => Verdict::Forbid,
+                Step::Invalid => Verdict::Invalid,
+                Step::Answer(message) => Verdict::Answer(message),
+                Step::Quit => Verdict::Quit,
+                Step::Abandon => Verdict::Abandon,
+                Step::Wait(wake) => Verdict::Wait(Wait::Lua(wake)),
+            }));
         }
         Action::Allow => return Ok(Some(Verdict::Stop)),
         Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),

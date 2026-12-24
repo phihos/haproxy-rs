@@ -299,6 +299,10 @@ impl Target for Stream<'_> {
         self.backend
     }
 
+    fn is_http(&self) -> bool {
+        self.pipe.is_none() || self.http_seen.get()
+    }
+
     fn client_is_11(&self) -> bool {
         self.client_is_11
     }

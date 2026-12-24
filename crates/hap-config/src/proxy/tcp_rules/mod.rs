@@ -460,6 +460,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SilentDrop { .. }
             | Action::Capture { .. }
             | Action::SwitchToHttp { proto: None }
+            | Action::Lua { .. }
     )
 }
 

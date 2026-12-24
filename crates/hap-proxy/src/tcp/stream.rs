@@ -5,6 +5,7 @@
 //! backend.c: connect_server, back_handle_st_con
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
@@ -24,7 +25,9 @@ use super::prefetch;
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
 use crate::balance::Served;
 use crate::h1::write_all;
+use crate::http_rules::Phase;
 use crate::log::{self, Record};
+use crate::lua::Wake;
 use crate::runtime::Shared;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::{self, millis};
@@ -101,6 +104,22 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
         match verdict {
             Verdict::Accept | Verdict::CloseServer => return Next::Go,
             Verdict::SwitchToHttp => return Next::ToHttp,
+            Verdict::Abandon => {
+                stream.count_abandoned(Phase::Request);
+                stream.end(b"PR");
+                return Next::Go;
+            }
+            Verdict::Scripted => {
+                client.abort();
+                stream.close_without_status();
+                end(stream, b'L', b'R');
+                return Next::End;
+            }
+            Verdict::Broken { internal } => {
+                client.abort();
+                end(stream, if internal { b'I' } else { b'P' }, b'R');
+                return Next::End;
+            }
             Verdict::Reject => {
                 client.abort();
                 stream.count_content_refusal(false);
@@ -122,9 +141,43 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                 if deadline.is_none() {
                     deadline = delay.map(|d| Instant::now() + d);
                 }
-                client.step(deadline).await;
+                match woken_at(&at) {
+                    // A function which only gives up its turn.
+                    Some(None) => {
+                        yield_now().await;
+                        client.sync_receive(Side::Client);
+                    }
+                    until => {
+                        let function = at.wake.is_some();
+                        let until = deadline.into_iter().chain(until.flatten()).min();
+                        wait_on(client, Side::Client, until, function).await;
+                    }
+                }
             }
         }
+    }
+}
+
+/// Lets bytes move until something happens. A Lua function is woken by its own side, `from`: by what that
+/// sends and its end, not by the other side taking or sending bytes.
+async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: bool) {
+    let state = |pipe: &Pipe| (pipe.total(from), pipe.ended(from), pipe.closed(from));
+    let before = state(pipe);
+    loop {
+        let due = pipe.step(until).await;
+        if !function || due || state(pipe) != before || pipe.closed(Side::Client) {
+            return;
+        }
+    }
+}
+
+/// What a waiting Lua function of the rules wants: its turn at once (`Some(None)`), or a time. `None` when
+/// only the data can wake it.
+fn woken_at(at: &Position) -> Option<Option<Instant>> {
+    match at.wake? {
+        Wake::Now => Some(None),
+        Wake::After(millis) => Some(Some(Instant::now() + Duration::from_millis(millis))),
+        Wake::Event => None,
     }
 }
 
@@ -174,6 +227,22 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
         };
         match verdict {
             Verdict::Accept | Verdict::SwitchToHttp => return Next::Go,
+            Verdict::Abandon => {
+                stream.count_abandoned(Phase::Response);
+                stream.end(b"PD");
+                return Next::Go;
+            }
+            Verdict::Scripted => {
+                server.abort();
+                stream.close_without_status();
+                end(stream, b'L', b'D');
+                return Next::End;
+            }
+            Verdict::Broken { internal } => {
+                server.abort();
+                end(stream, if internal { b'I' } else { b'P' }, b'D');
+                return Next::End;
+            }
             Verdict::CloseServer => {
                 server.close_server();
                 return Next::Go;
@@ -194,7 +263,17 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                 if deadline.is_none() {
                     deadline = delay.map(|d| Instant::now() + d);
                 }
-                server.step(deadline).await;
+                match woken_at(&at) {
+                    Some(None) => {
+                        yield_now().await;
+                        server.sync_receive(Side::Server);
+                    }
+                    until => {
+                        let function = at.wake.is_some();
+                        let until = deadline.into_iter().chain(until.flatten()).min();
+                        wait_on(server, Side::Server, until, function).await;
+                    }
+                }
             }
         }
     }
@@ -324,16 +403,18 @@ async fn serve<'s>(
         Next::Go => {}
         next => return next,
     }
-    // The `use_backend` rules may look at the request.
+    // The `use_backend` rules may look at the request. `act.ABORT` leaves the frontend as the backend.
     prefetch::request(stream);
-    switching(stream, frontend);
+    if !stream.abandoned[0] {
+        switching(stream, frontend);
+    }
     let backend = &shared.proxies[stream.backend];
     // The upgrade comes with the choice of an HTTP backend, before its rules.
     if backend.mode == Mode::Http {
         return Next::ToHttp;
     }
     stream.assign_backend();
-    if stream.backend != stream.session.frontend {
+    if stream.backend != stream.session.frontend && !stream.abandoned[0] {
         let lists = content_lists(backend, Some(frontend));
         match inspect_request(stream, lists, backend).await {
             Next::Go => {}

@@ -67,6 +67,16 @@ impl Stream<'_> {
         });
     }
 
+    /// Makes the log show a status of 0, as a script's `txn:done` without a reply does.
+    pub(crate) fn close_without_status(&mut self) {
+        self.no_status = true;
+    }
+
+    /// Notes that `act.ABORT` alone ended the rules of `phase`, rather than `act.DONE`.
+    pub(crate) fn count_abandoned(&mut self, phase: Phase) {
+        self.abandoned[usize::from(phase != Phase::Request)] = true;
+    }
+
     /// What a rule that ends the processing counts.
     pub(super) fn count_verdict(&mut self, verdict: &Verdict<'_>, phase: Phase) {
         let request = phase == Phase::Request;

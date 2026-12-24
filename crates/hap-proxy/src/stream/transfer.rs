@@ -25,6 +25,7 @@ use super::{Outcome, Stream, tunnel};
 use crate::balance;
 use crate::h1::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
 use crate::log;
+use crate::lua::Wake;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::reuse::{self, Demand};
 use crate::server::{self, millis};
@@ -86,6 +87,10 @@ struct Progress {
     received: Cell<u64>,
     /// `tcp-response content close` has run.
     server_closed: Cell<bool>,
+    /// A Lua function of the response rules waits: it is told when the client fails, and has one more turn.
+    script_waits: Cell<bool>,
+    /// Why the client's side ended while a function waited: `C` or `c`.
+    client_left: Cell<Option<u8>>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
     changed: Notify,
@@ -403,6 +408,19 @@ async fn forward<C: Client>(
                 biased;
                 result = &mut response => break Some(result),
                 result = &mut request, if request_result.is_none() => {
+                    let cause = match result {
+                        Err(UploadError::Client(RequestError::Closed)) => Some(b'C'),
+                        Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
+                        _ => None,
+                    };
+                    if let Some(cause) = cause
+                        && progress.script_waits.get()
+                    {
+                        progress.client_left.set(Some(cause));
+                        progress.changed.notify_one();
+                        request_result = Some(result);
+                        continue;
+                    }
                     let failed = result.is_err();
                     request_result = Some(result);
                     if failed {
@@ -428,6 +446,18 @@ async fn forward<C: Client>(
     }
     drop((client_request, client_response));
     match (response_result, request_result) {
+        // `act.ABORT` alone: nothing ends the transaction but the client.
+        (Some(Ok(())), _) if stream.abandoned != [false; 2] => {
+            if stream.abandoned[1] {
+                stream.end(b"PH");
+            } else {
+                stream.unlogged = true;
+            }
+            client.split().0.gone().await;
+            // Closed, not reset, as far as this side still can.
+            let _ = back.writer.shutdown().await;
+            Outcome::Close
+        }
         (Some(Ok(())), upload) => {
             // Kept if both messages are through and the server does not close.
             let reusable = !matches!(upload, Some(Err(_)))
@@ -711,6 +741,12 @@ async fn receive_response<'r>(
     let mut head_done = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
+    // Whether what a waiting function waits for has happened, and whether it was the server's time running
+    // out.
+    let mut woken = false;
+    let mut late = false;
+    let mut server_since = Instant::now();
+    let mut request_sent = false;
     let mut content = ResponseContent::new(backend);
     let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
     if !content.done() {
@@ -734,6 +770,7 @@ async fn receive_response<'r>(
         if closed
             && parsed.consumed == 0
             && rules.waiting.is_none()
+            && rules.lua.is_none()
             && !parser.end_of_input(&mut stream.response)
         {
             return Err(ResponseError::ServerClosed);
@@ -791,6 +828,20 @@ async fn receive_response<'r>(
                 stream.count_response_refusal(true);
                 return Err(ResponseError::Rule(Intercept::Drop(ttl)));
             }
+            Look::Scripted => {
+                let end = match stream.script_reply.take() {
+                    Some(message) => Intercept::Made(message, *b"LH"),
+                    None => {
+                        stream.close_without_status();
+                        Intercept::Abort(*b"LH")
+                    }
+                };
+                return Err(ResponseError::Rule(end));
+            }
+            Look::Broken { internal } => {
+                let cause = if internal { *b"ID" } else { *b"PD" };
+                return Err(ResponseError::Rule(Intercept::Abort(cause)));
+            }
             Look::CloseServer => {
                 closed = true;
                 back.want = Want::Close;
@@ -806,6 +857,11 @@ async fn receive_response<'r>(
         {
             stream.count_answer(status);
         }
+        // `act.ABORT` of a content rule: no response rule looks at it.
+        if stream.abandoned[1] && head_done && !rules.done {
+            rules.done = true;
+            log::response_read(stream);
+        }
         // The response rules may wait for more of the body.
         while head_done && content.done() && !rules.done {
             if let Some(wait) = &rules.waiting {
@@ -814,16 +870,40 @@ async fn receive_response<'r>(
                 }
                 rules.waiting = None;
             }
-            phases::response_rules(shared, stream, &mut rules)
-                .await
-                .map_err(ResponseError::Rule)?;
+            if rules.lua.is_some() {
+                if !std::mem::take(&mut woken) {
+                    break;
+                }
+                rules.lua = None;
+            }
+            // A server which failed lets no function wait.
+            if closed && !parser.is_done() && !parser.end_of_input(&mut stream.response) {
+                rules.refuse();
+            }
+            match progress.client_left.get() {
+                // Not even a last turn for a client which is late.
+                Some(b'c') => {
+                    return Err(ResponseError::Rule(Intercept::Abort(*b"cH")));
+                }
+                Some(_) => rules.refuse(),
+                None => {}
+            }
+            let result = phases::response_rules(shared, stream, &mut rules).await;
+            progress.script_waits.set(rules.lua.is_some());
+            if progress.client_left.get().is_some() {
+                return Err(ResponseError::Rule(Intercept::Abort(*b"CL")));
+            }
+            result.map_err(ResponseError::Rule)?;
+            if late {
+                return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
+            }
             if rules.done {
                 stream.captured.cookie(
                     &shared.proxies[stream.session.frontend],
                     Direction::Response,
                     &stream.response,
                 );
-                if !phases::after_response(stream) {
+                if !stream.abandoned[1] && !phases::after_response(stream) {
                     let failed = Intercept::Error(500, *b"PH");
                     return Err(ResponseError::Rule(failed));
                 }
@@ -848,6 +928,58 @@ async fn receive_response<'r>(
         if parsed.consumed != 0 && !reader.buffer.is_empty() {
             continue;
         }
+        // A function waits: for the server's data or end, the client's end, its time or `timeout server`.
+        if let Some(wake) = rules.lua.filter(|_| !rules.done) {
+            if progress.client_left.get().is_some() {
+                woken = true;
+                continue;
+            }
+            let until = match wake {
+                Wake::Now => {
+                    yield_now().await;
+                    woken = true;
+                    continue;
+                }
+                Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
+                Wake::Event => None,
+            };
+            // The server's time starts over once it has the whole request.
+            if !std::mem::replace(&mut request_sent, progress.request_done.get()) {
+                server_since = Instant::now();
+            }
+            let reads = !closed && !parser.is_done() && stream.response.free_data() > max_rewrite;
+            let left = server_timeout
+                .filter(|_| progress.request_done.get())
+                .map(|limit| limit.saturating_sub(server_since.elapsed()));
+            if reads {
+                reader.read_at_most(usize::MAX);
+            }
+            let timer = async {
+                match until {
+                    Some(until) => sleep_until(until).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                read = reader.fill_before(left, None), if reads => match read {
+                    Ok(_) => {
+                        server_since = Instant::now();
+                        woken = true;
+                    }
+                    Err(ReadError::TimedOut) => {
+                        woken = true;
+                        late = true;
+                    }
+                    Err(_) => {
+                        closed = true;
+                        woken = true;
+                    }
+                },
+                () = progress.changed.notified() => {}
+                () = timer => woken = true,
+            }
+            continue;
+        }
         if closed {
             if parser.end_of_input(&mut stream.response) {
                 continue;
@@ -864,14 +996,20 @@ async fn receive_response<'r>(
         });
         let waits = rules.waiting.and_then(|wait| wait.deadline);
         let content_waits = content.deadline.filter(|_| !content.done());
-        let deadline = waits.into_iter().chain(content_waits).min();
+        let deadline = waits
+            .into_iter()
+            .chain(content_waits)
+            .chain(content.wake())
+            .min();
         let read = tokio::select! {
             read = reader.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
         };
         match read {
-            None | Some(Ok(_)) => {}
-            Some(Err(ReadError::TimedOut)) if content.expired() => {}
+            Some(Ok(_)) => server_since = Instant::now(),
+            None => {}
+            Some(Err(ReadError::TimedOut))
+                if content.expired() || content.wake().is_some_and(|at| at <= Instant::now()) => {}
             Some(Err(ReadError::TimedOut)) => match rules.waiting {
                 Some(wait) if wait.no_fail => rules.waiting = None,
                 Some(_) => {

@@ -6,10 +6,12 @@ use std::time::Duration;
 
 use hap_config::proxy::Proxy;
 use hap_sample::Direction;
+use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
 use super::handshake::lists;
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
+use crate::lua::Wake;
 use crate::server::millis;
 use crate::stream::Stream;
 use crate::stream::client::{Client, Request, RequestError};
@@ -25,6 +27,14 @@ pub enum Decision {
     /// The client failed or ran out of time while the rules waited.
     ClientGone,
     ClientTimeout,
+    /// A Lua action's `act.ABORT` alone.
+    Abandon,
+    /// A Lua action's `txn:done`.
+    Scripted,
+    /// A Lua action failed or found the request wrong.
+    Broken {
+        internal: bool,
+    },
 }
 
 /// Runs the rules of `lists` for `proxy` over the request of `stream`.
@@ -49,7 +59,8 @@ pub async fn inspect_request<C: Client>(
         let last = delay.is_none() || expired;
         let finality = Finality {
             conditions: last || failed.is_some() || stream.request.free_data() <= reserve,
-            actions: last,
+            // A client which failed lets no function wait.
+            actions: last || matches!(failed, Some(Decision::ClientGone)),
         };
         let verdict = rules::run(
             lists,
@@ -63,6 +74,9 @@ pub async fn inspect_request<C: Client>(
         match verdict {
             Verdict::Reject => return Decision::Reject,
             Verdict::Drop(ttl) => return Decision::Drop(ttl),
+            Verdict::Abandon => return Decision::Abandon,
+            Verdict::Scripted => return Decision::Scripted,
+            Verdict::Broken { internal } => return Decision::Broken { internal },
             Verdict::Wait => {}
             // The stream is HTTP already.
             Verdict::Accept | Verdict::SwitchToHttp | Verdict::CloseServer => {
@@ -76,8 +90,21 @@ pub async fn inspect_request<C: Client>(
             deadline = delay.map(|d| Instant::now() + d);
         }
         let (mut request, _) = client.split();
+        let woken = match at.wake {
+            Some(Wake::Now) => {
+                tokio::select! {
+                    biased;
+                    () = request.gone() => failed = Some(Decision::ClientGone),
+                    () = yield_now() => {}
+                }
+                continue;
+            }
+            Some(Wake::After(millis)) => Some(Instant::now() + Duration::from_millis(millis)),
+            _ => None,
+        };
+        let until = deadline.into_iter().chain(woken).min();
         let expiry = async {
-            match deadline {
+            match until {
                 Some(at) => sleep_until(at).await,
                 None => std::future::pending().await,
             }
@@ -109,6 +136,12 @@ pub enum Look {
     Reject,
     Drop(u8),
     CloseServer,
+    /// A Lua action's `txn:done`.
+    Scripted,
+    /// A Lua action failed or found the response wrong.
+    Broken {
+        internal: bool,
+    },
 }
 
 /// Where the `tcp-response content` rules of an HTTP stream stand. They run
@@ -121,6 +154,10 @@ pub struct ResponseContent<'a> {
     pub deadline: Option<Instant>,
     at: Position,
     done: bool,
+    /// When a Lua function which waits for a time is to go on.
+    wake: Option<Instant>,
+    /// What had come from the server when the rules last looked.
+    seen: (u64, usize, bool),
 }
 
 impl<'a> ResponseContent<'a> {
@@ -133,12 +170,19 @@ impl<'a> ResponseContent<'a> {
             delay: millis(proxy.tcp.response_inspect_delay),
             deadline: None,
             at: Position::default(),
+            wake: None,
+            seen: Default::default(),
         }
     }
 
     /// Whether the rules are through, so that the response may go on.
     pub fn done(&self) -> bool {
         self.done
+    }
+
+    /// When the rules want another look without anything having come.
+    pub fn wake(&self) -> Option<Instant> {
+        self.wake.filter(|_| !self.done)
     }
 
     pub fn expired(&self) -> bool {
@@ -151,6 +195,16 @@ impl<'a> ResponseContent<'a> {
         if self.done {
             return Look::Go;
         }
+        let seen = (stream.record.bytes_out, stream.response.used(), finished);
+        // A waiting function is woken by the server and by its time, not by what the client does.
+        if self.at.wake.is_some()
+            && seen == self.seen
+            && !self.expired()
+            && !self.wake.is_some_and(|at| at <= Instant::now())
+        {
+            return Look::Go;
+        }
+        self.seen = seen;
         let last = self.delay.is_none() || self.expired();
         let finality = Finality {
             conditions: last || finished,
@@ -168,6 +222,15 @@ impl<'a> ResponseContent<'a> {
         match verdict {
             Verdict::Reject => Look::Reject,
             Verdict::Drop(ttl) => Look::Drop(ttl),
+            Verdict::Scripted => Look::Scripted,
+            Verdict::Broken { internal } => Look::Broken { internal },
+            Verdict::Abandon => {
+                self.done = true;
+                stream.abandoned[1] = true;
+                // C does not come to log such a stream.
+                stream.unlogged = true;
+                Look::Go
+            }
             Verdict::CloseServer => {
                 self.done = true;
                 Look::CloseServer
@@ -175,7 +238,8 @@ impl<'a> ResponseContent<'a> {
             Verdict::Accept | Verdict::SwitchToHttp => {
                 // Without a head the fetches do not know yet that they are
                 // early, so the rules have another look once it is there.
-                if last || finished || stream.response.status_line().is_some() {
+                if last || finished || self.at.ran_script || stream.response.status_line().is_some()
+                {
                     self.done = true;
                 } else {
                     self.at = Position::default();
@@ -185,6 +249,13 @@ impl<'a> ResponseContent<'a> {
             }
             Verdict::Wait => {
                 self.wait();
+                self.wake = match self.at.wake {
+                    Some(Wake::Now) => Some(Instant::now()),
+                    Some(Wake::After(millis)) => {
+                        Some(Instant::now() + Duration::from_millis(millis))
+                    }
+                    _ => None,
+                };
                 Look::Go
             }
         }

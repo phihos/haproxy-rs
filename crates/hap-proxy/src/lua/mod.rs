@@ -7,17 +7,25 @@
 mod action;
 mod host;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{RuleKind, State, StreamContext};
 use parking_lot::Mutex;
 
-pub(crate) use action::{Pending, run_action};
+pub(crate) use action::{Pending, Step, run_action};
 pub use hap_lua::api::Wake;
 
 use crate::log::{ERR, WARNING};
 use crate::runtime::Shared;
-use crate::stream::client::Request;
+
+/// Why a function may not wait any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The stream is ending or its delay is over (`ACT_OPT_FINAL_EARLY`): a warning.
+    Unable,
+    /// The rules never wait (`http-after-response`): an error.
+    NotAllowed,
+}
 
 /// The states: the shared one first, then one per thread. Empty without Lua.
 #[derive(Default)]
@@ -151,25 +159,4 @@ fn unable_to_yield(shared: &Shared, proxy: Option<usize>, name: &[u8]) {
     ]
     .concat();
     send_line(shared, proxy, WARNING, &message);
-}
-
-/// Waits as a suspended function asks. False when the client has left, which ends the stream as under
-/// `abortonclose`.
-pub(crate) async fn wait(wake: Wake, request: &mut impl Request) -> bool {
-    match wake {
-        Wake::Now => {
-            tokio::task::yield_now().await;
-            true
-        }
-        Wake::After(millis) => {
-            tokio::select! {
-                () = tokio::time::sleep(Duration::from_millis(millis)) => true,
-                () = request.gone() => false,
-            }
-        }
-        Wake::Event => {
-            request.gone().await;
-            false
-        }
-    }
 }

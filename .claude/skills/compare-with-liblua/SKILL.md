@@ -78,3 +78,9 @@ answers and standard output.
 - Load: `nbthread 4`, the script both with `lua-load` and `lua-load-per-thread` (pass a suffix as argument for the
   names), a small `tune.lua.maxmem`, and loops, allocations, errors and yields at once, then plain requests again.
   A state which broke only shows in the requests that follow.
+- What wakes a suspended action: log a call counter and the time from `act.YIELD` and after each `core.wait()`,
+  then, one event per connection, send body bytes, half-close, reset, pipeline, do nothing, and make a scripted
+  server drip, close, reset and stall. In C only the side of the rules wakes them (client data in request rules,
+  server data in response rules), plus timeouts, ends and the wake time.
+- `capture.req.uri` is empty in C unless a `log` line and a `log-format` with `%r` make the proxy keep the request
+  line: a response rule conditioned on it silently never runs.

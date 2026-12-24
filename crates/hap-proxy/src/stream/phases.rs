@@ -13,6 +13,7 @@ use hap_config::proxy::{Balance, Caps, Mode, Proxy, Target};
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
+use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
@@ -20,10 +21,14 @@ use super::transfer::{self, Local};
 use super::{Outcome, Stream};
 use crate::http_rules::{self, Phase, Position, Verdict, Wait};
 use crate::log;
+use crate::lua::{Refusal, Wake};
 use crate::runtime::Shared;
 use crate::server::millis;
 use crate::tcp::content::{self, Decision};
 use crate::tcp::handshake;
+
+/// What stands for a timeout which is not set.
+const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// How processing ends other than by forwarding. The two bytes are the
 /// termination state.
@@ -47,7 +52,9 @@ pub(super) enum Intercept<'a> {
 fn intercept(verdict: Verdict<'_>, phase: Phase) -> Option<Intercept<'_>> {
     let state = if phase == Phase::Request { b'R' } else { b'H' };
     Some(match verdict {
-        Verdict::Continue | Verdict::Stop | Verdict::Done | Verdict::Wait(_) => return None,
+        Verdict::Continue | Verdict::Stop | Verdict::Done | Verdict::Abandon | Verdict::Wait(_) => {
+            return None;
+        }
         Verdict::Forbid => Intercept::Error(403, [b'P', state]),
         Verdict::Answer(message) => Intercept::Made(message, [b'L', state]),
         Verdict::Quit => Intercept::Abort([b'L', state]),
@@ -83,8 +90,14 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         .headers(frontend, Direction::Request, &stream.request);
     log::request_read(stream);
     // wait for the body: `option http-buffer-request`
-    if let Err(intercept) = http_process(stream, client, frontend).await {
+    if !stream.abandoned[0]
+        && let Err(intercept) = http_process(stream, client, frontend).await
+    {
         return answer(stream, client, intercept).await;
+    }
+    // `act.ABORT` alone: not even a backend is chosen.
+    if stream.abandoned[0] {
+        return forward_abandoned(stream, client).await;
     }
     if !stream.backend_chosen {
         switching(stream, frontend);
@@ -101,9 +114,14 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         if let Err(intercept) = content_rules(stream, client, backend, Some(frontend)).await {
             return answer(stream, client, intercept).await;
         }
-        if let Err(intercept) = http_process(stream, client, backend).await {
+        if !stream.abandoned[0]
+            && let Err(intercept) = http_process(stream, client, backend).await
+        {
             return answer(stream, client, intercept).await;
         }
+    }
+    if stream.abandoned[0] {
+        return transfer::run(stream, client).await;
     }
     client_cookie(stream);
     stream.record.request = stream.elapsed();
@@ -169,6 +187,25 @@ pub(super) async fn answer<C: Client>(
     transfer::answer(stream, client, local).await
 }
 
+/// The request of a stream whose frontend rules ended with `act.ABORT`: nothing chooses a backend, and what
+/// the frontend cannot serve itself is refused once the client has waited.
+async fn forward_abandoned<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
+    let shared = stream.shared.clone();
+    stream.assign_backend();
+    if !shared.proxies[stream.backend].servers.is_empty() {
+        return transfer::run(stream, client).await;
+    }
+    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    {
+        let (mut request, _) = client.split();
+        tokio::select! {
+            () = sleep(timeout.unwrap_or(FOREVER)) => {}
+            () = request.gone() => return Outcome::Close,
+        }
+    }
+    answer(stream, client, Intercept::Error(503, *b"PR")).await
+}
+
 /// Holds a request for `timeout tarpit`. False if the client has left.
 async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
     let timeouts = &stream.shared.proxies[stream.backend].timeouts;
@@ -204,6 +241,25 @@ async fn content_rules<'a, C: Client>(
         }
         Decision::ClientGone => Err(Intercept::Abort(*b"CR")),
         Decision::ClientTimeout => Err(Intercept::Abort(*b"cR")),
+        Decision::Abandon => {
+            stream.count_abandoned(Phase::Request);
+            Ok(())
+        }
+        Decision::Scripted => {
+            if stream.backend == stream.session.frontend {
+                stream.front(|c| c.intercepted += 1);
+            }
+            Err(match stream.script_reply.take() {
+                Some(message) => Intercept::Made(message, *b"LR"),
+                None => {
+                    stream.close_without_status();
+                    Intercept::Abort(*b"LR")
+                }
+            })
+        }
+        Decision::Broken { internal } => {
+            Err(Intercept::Abort(if internal { *b"IR" } else { *b"PR" }))
+        }
     }
 }
 
@@ -277,26 +333,36 @@ async fn http_process<'a, C: Client>(
 ) -> Result<(), Intercept<'a>> {
     let sets = sets(proxy, None, |p| &p.http_request);
     let mut at = Position::default();
+    // When the client has been silent for `timeout client`, while a function waits for it.
+    let mut client_deadline = None;
     loop {
         match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
             Verdict::Wait(Wait::Lua(wake)) => {
-                let (mut request, _) = client.split();
-                if !crate::lua::wait(wake, &mut request).await {
-                    // The function ends, whatever it says, and so does the stream.
-                    at.last_turn();
-                    drop(http_rules::run(
-                        &sets,
-                        &proxy.name,
-                        Phase::Request,
-                        stream,
-                        &mut at,
-                    ));
-                    stream.record.request = stream.elapsed();
-                    return Err(Intercept::Abort(*b"CR"));
+                let woken = lua_wait(stream, client, wake, &mut client_deadline).await?;
+                let termination = match woken {
+                    Woken::Turn => continue,
+                    Woken::Gone => {
+                        at.refuse(Refusal::Unable);
+                        *b"CR"
+                    }
+                    // The function has one more turn, and may still say what happens.
+                    Woken::Late => *b"cR",
+                };
+                let verdict = http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at);
+                if woken == Woken::Late
+                    && let Some(end) = intercept(verdict, Phase::Request)
+                {
+                    return Err(end);
                 }
+                stream.record.request = stream.elapsed();
+                return Err(Intercept::Abort(termination));
             }
             Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
             Verdict::Done => return Ok(()),
+            Verdict::Abandon => {
+                stream.count_abandoned(Phase::Request);
+                return Ok(());
+            }
             verdict => {
                 stream.count_verdict(&verdict, Phase::Request);
                 match intercept(verdict, Phase::Request) {
@@ -331,6 +397,71 @@ async fn http_process<'a, C: Client>(
         }
     }
     Ok(())
+}
+
+/// What ended the wait of a suspended function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Woken {
+    /// Something the function may look at, or its time.
+    Turn,
+    /// The client has left.
+    Gone,
+    /// `timeout client` of an unfinished request.
+    Late,
+}
+
+/// Holds a request for a Lua function, until what C wakes the stream for: data from the client, its leaving,
+/// its timeout, or the time the function asked for.
+async fn lua_wait<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    wake: Wake,
+    client_deadline: &mut Option<Instant>,
+) -> Result<Woken, Intercept<'a>> {
+    let shared = stream.shared.clone();
+    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let (mut request, _) = client.split();
+    let until = match wake {
+        Wake::Now => {
+            return Ok(tokio::select! {
+                biased;
+                () = request.gone() => Woken::Gone,
+                () = yield_now() => Woken::Turn,
+            });
+        }
+        Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
+        Wake::Event => None,
+    };
+    let timer = async {
+        match until {
+            Some(until) => sleep_until(until).await,
+            None => std::future::pending().await,
+        }
+    };
+    if request.complete() || stream.request.free_data() <= max_rewrite(&shared) {
+        return Ok(tokio::select! {
+            () = timer => Woken::Turn,
+            () = request.gone() => Woken::Gone,
+        });
+    }
+    let deadline =
+        client_deadline.get_or_insert_with(|| Instant::now() + timeout.unwrap_or(FOREVER));
+    let held = log::payload(&stream.request);
+    let received = tokio::select! {
+        received = request.receive(&mut stream.request, Some(*deadline - Instant::now())) => received,
+        () = timer => return Ok(Woken::Turn),
+    };
+    stream.body_sizes[0] = request.body_size();
+    stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+    match received {
+        Ok(()) => {
+            *client_deadline = None;
+            Ok(Woken::Turn)
+        }
+        Err(RequestError::Closed) => Ok(Woken::Gone),
+        Err(RequestError::TimedOut) => Ok(Woken::Late),
+        Err(RequestError::Invalid(status)) => Err(Intercept::Error(status, *b"PR")),
+    }
 }
 
 /// `capture cookie` takes it of requests that go on, are denied or are held
@@ -512,6 +643,8 @@ fn continue_message(capacity: usize) -> Option<Message> {
 pub(super) struct ResponseRules {
     proxy: usize,
     at: Position,
+    /// A Lua function which waits, for the caller to wake.
+    pub lua: Option<Wake>,
     /// A `wait-for-body` the caller has to see through.
     pub waiting: Option<BodyWait>,
     pub done: bool,
@@ -529,6 +662,13 @@ impl BodyWait {
     /// Whether the rules can go on.
     pub fn over(&self, stream: &Stream<'_>) -> bool {
         body_arrived(&stream.response, self.at_least, max_rewrite(&stream.shared))
+    }
+}
+
+impl ResponseRules {
+    /// No Lua function of the response rules may wait from now on.
+    pub fn refuse(&mut self) {
+        self.at.refuse(Refusal::Unable);
     }
 }
 
@@ -581,19 +721,15 @@ pub(super) async fn response_rules<'r>(
             }
             // No response rule sends an interim response.
             Verdict::Wait(Wait::Interim(_)) => continue,
-            // The client is not watched while the response is held.
             Verdict::Wait(Wait::Lua(wake)) => {
-                match wake {
-                    crate::lua::Wake::Now => tokio::task::yield_now().await,
-                    crate::lua::Wake::After(millis) => {
-                        sleep(Duration::from_millis(millis)).await;
-                    }
-                    // Nothing else would wake it: it goes on as if something had.
-                    crate::lua::Wake::Event => sleep(Duration::from_millis(1)).await,
-                }
-                continue;
+                rules.lua = Some(wake);
+                return Ok(());
             }
             Verdict::Done => break,
+            Verdict::Abandon => {
+                stream.count_abandoned(Phase::Response);
+                break;
+            }
             verdict => {
                 stream.count_verdict(&verdict, Phase::Response);
                 if let Some(end) = intercept(verdict, Phase::Response) {
@@ -602,7 +738,7 @@ pub(super) async fn response_rules<'r>(
             }
         }
         rules.proxy += 1;
-        rules.at = Position::default();
+        rules.at = rules.at.next_proxy();
     }
     rules.done = true;
     Ok(())
@@ -616,13 +752,8 @@ pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
     for (proxy, ran) in response_proxies(&shared, stream).into_iter().flatten() {
         let sets = sets(proxy, ran, |p| &p.http_after_response);
         let mut at = Position::default();
-        let verdict = loop {
-            match http_rules::run(&sets, &proxy.name, Phase::AfterResponse, stream, &mut at) {
-                // These rules cannot wait: the function gets its last turn.
-                Verdict::Wait(Wait::Lua(_)) => at.last_turn(),
-                verdict => break verdict,
-            }
-        };
+        at.refuse(Refusal::NotAllowed);
+        let verdict = http_rules::run(&sets, &proxy.name, Phase::AfterResponse, stream, &mut at);
         match verdict {
             Verdict::Continue | Verdict::Stop => {}
             Verdict::Done => break,
