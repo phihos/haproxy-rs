@@ -14,4 +14,6 @@ Proof: record-reference-samples and exchange.py with every fetch in requests, re
 The method fetch: C remembers txn->meth, so in response rules `method` is GET where ours is empty, and after set-method it is the original. capture.req.uri is there in C only with %r in the log.
 When the server resets while `tcp-response content` rules still hold its data, C drops the data and ours forwards it. A POST answered before its end whose client then leaves is logged `CL` by C, `--` by ours. A request with
 `Connection: upgrade` and early bytes in the same write keeps the connection in C, ours closes it.
+cur_queue_timeout, set-timeout queue. After the queues: %ac and %fc are higher than C's when several queued streams wake at once; a `100 Continue` followed by a close under retry-on empty-response logs %ST -1, C 0; srv_conn is
+sometimes 1 in http-response rules where C has 0.
 """

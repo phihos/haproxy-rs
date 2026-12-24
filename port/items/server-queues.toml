@@ -5,7 +5,7 @@ depends_on = ["server-connections", "tcp-proxying", "balance-algorithms"]
 touches = ["crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-proxy/src/server/queue.rs", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/server/state.rs", "crates/hap-proxy/src/server/tests.rs", "crates/hap-proxy/src/stream/queue.rs"]
 subsystems = []
 upstream = ["src/queue.c", "src/backend.c: assign_server_and_queue(), back_handle_st_*()", "src/stream.c, src/http_ana.c: L7 retries, do_l7_retry()"]
-vtc = ["reg-tests/balance/balance-hash-maxconn.vtc"]
+vtc = ["reg-tests/balance/balance-hash-maxconn.vtc", "reg-tests/proxy/retry_on.vtc", "reg-tests/stream/set-retries.vtc"]
 details = """
 maxconn, minconn, fullconn, maxqueue and timeout queue; pendconn order with priority classes and offsets (set-priority-*); retries and redispatch with C's intervals, retry-on with replayed requests, L7 retries on a
 reused connection; strict-maxconn with killing of idle connections; on-marked-down and on-marked-up; redistribution of the queue after a state change. hash-preserve-affinity (balance-hash-maxqueue.vtc is marked broken upstream and fails on the reference too: compare its
