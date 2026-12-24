@@ -1,1 +1,14 @@
-//! Configuration language, typed configuration and diagnostics.
+//! The configuration language: the tokenizer, `.if` conditions, the
+//! environment configurations see, keyword tables, the line-by-line parser and
+//! the diagnostics everything reports through.
+
+pub mod cond;
+pub mod diag;
+pub mod env;
+pub mod global;
+pub mod lexer;
+pub mod load;
+pub mod parse;
+pub mod read;
+pub mod registry;
+pub mod text;

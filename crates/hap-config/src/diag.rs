@@ -1,0 +1,264 @@
+//! All diagnostics of start-up, in C's format. Nothing else reports problems.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io::Write;
+use std::rc::Rc;
+
+bitflags::bitflags! {
+    /// What parsing a part of the configuration resulted in.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub struct ErrorCode: u32 {
+        const WARN = 1;
+        const ALERT = 2;
+        /// Parsing may go on, the process will not start.
+        const FATAL = 4;
+        /// Stop as soon as possible.
+        const ABORT = 8;
+    }
+}
+
+impl ErrorCode {
+    pub const ALERT_FATAL: Self = Self::ALERT.union(Self::FATAL);
+}
+
+/// C's `STARTUP_LOG_SIZE`.
+const STARTUP_LOG_SIZE: usize = 65536;
+
+/// The messages emitted while starting, kept for `show startup-logs`. The
+/// oldest are dropped when full.
+#[derive(Debug, Default)]
+pub struct StartupLog {
+    messages: VecDeque<Vec<u8>>,
+    bytes: usize,
+}
+
+impl StartupLog {
+    fn push(&mut self, message: Vec<u8>) {
+        if message.len() > STARTUP_LOG_SIZE {
+            return;
+        }
+        self.bytes += message.len();
+        self.messages.push_back(message);
+        while self.bytes > STARTUP_LOG_SIZE {
+            let Some(old) = self.messages.pop_front() else {
+                break;
+            };
+            self.bytes -= old.len();
+        }
+    }
+
+    pub fn messages(&self) -> impl Iterator<Item = &[u8]> {
+        self.messages.iter().map(Vec::as_slice)
+    }
+}
+
+/// A buffer to write diagnostics to in place of a terminal.
+#[derive(Clone, Default)]
+pub struct Capture(Rc<RefCell<Vec<u8>>>);
+
+impl Capture {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.borrow()).into_owned()
+    }
+}
+
+impl Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The message writer and the modes of the command line that affect it.
+pub struct Diagnostics {
+    stdout: Box<dyn Write>,
+    stderr: Box<dyn Write>,
+    pid: u32,
+    /// Path of the executable, named once before the first problem.
+    exec_path: Option<Vec<u8>>,
+    /// `-q`
+    pub quiet: bool,
+    /// `-V`
+    pub verbose: bool,
+    /// `-dD`
+    pub diag: bool,
+    /// `-dW`
+    pub zero_warning: bool,
+    /// Put before messages while the configuration is read.
+    pub prefix: Option<&'static str>,
+    exec_path_shown: bool,
+    warned: bool,
+    log: StartupLog,
+}
+
+impl Diagnostics {
+    pub fn new(stdout: Box<dyn Write>, stderr: Box<dyn Write>, exec_path: Option<Vec<u8>>) -> Self {
+        Self {
+            stdout,
+            stderr,
+            pid: std::process::id(),
+            exec_path,
+            quiet: false,
+            verbose: false,
+            diag: false,
+            zero_warning: false,
+            prefix: None,
+            exec_path_shown: false,
+            warned: false,
+            log: StartupLog::default(),
+        }
+    }
+
+    /// One writing into buffers, and those buffers: stdout, then stderr.
+    pub fn captured() -> (Self, Capture, Capture) {
+        let (out, err) = (Capture::default(), Capture::default());
+        let diag = Self::new(Box::new(out.clone()), Box::new(err.clone()), None);
+        (diag, out, err)
+    }
+
+    /// Whether any warning or diagnostic warning was emitted.
+    pub fn warned(&self) -> bool {
+        self.warned
+    }
+
+    pub fn startup_log(&self) -> &StartupLog {
+        &self.log
+    }
+
+    fn silent(&self) -> bool {
+        self.quiet && !self.verbose
+    }
+
+    /// C's `ha_alert()`. Messages are passed without their final newline.
+    pub fn alert(&mut self, message: impl AsRef<[u8]>) {
+        self.show_exec_path();
+        self.print("ALERT", message.as_ref());
+    }
+
+    pub fn warning(&mut self, message: impl AsRef<[u8]>) {
+        self.warned = true;
+        self.show_exec_path();
+        self.print("WARNING", message.as_ref());
+    }
+
+    pub fn notice(&mut self, message: impl AsRef<[u8]>) {
+        self.print("NOTICE", message.as_ref());
+    }
+
+    /// Emitted with `-dD` only, and counts as a warning.
+    pub fn diag_warning(&mut self, message: impl AsRef<[u8]>) {
+        if self.diag {
+            self.warned = true;
+            self.show_exec_path();
+            self.print("DIAG", message.as_ref());
+        }
+    }
+
+    /// Emitted with `-dD` only.
+    pub fn diag_notice(&mut self, message: impl AsRef<[u8]>) {
+        if self.diag {
+            self.print("DIAG", message.as_ref());
+        }
+    }
+
+    /// C's `qfprintf()` to standard output: dropped in quiet mode.
+    pub fn say(&mut self, text: impl AsRef<[u8]>) {
+        if !self.silent() {
+            self.print_out(text);
+        }
+    }
+
+    /// Plain output to standard output, such as keyword lists.
+    pub fn print_out(&mut self, text: impl AsRef<[u8]>) {
+        // A closed pipe is no reason to stop.
+        let _ = self.stdout.write_all(text.as_ref());
+        let _ = self.stdout.flush();
+    }
+
+    /// Plain output to standard error, such as the usage text.
+    pub fn print_err(&mut self, text: impl AsRef<[u8]>) {
+        let _ = self.stderr.write_all(text.as_ref());
+        let _ = self.stderr.flush();
+    }
+
+    fn show_exec_path(&mut self) {
+        if self.exec_path_shown {
+            return;
+        }
+        self.exec_path_shown = true;
+        let version = format!("haproxy version is {}", hap_core::version::version());
+        self.print_bare("NOTICE", version.as_bytes());
+        if let Some(path) = &self.exec_path {
+            let message = [&b"path to executable is "[..], path].concat();
+            self.print_bare("NOTICE", &message);
+        }
+    }
+
+    fn print(&mut self, label: &str, message: &[u8]) {
+        self.emit(label, self.prefix, message);
+    }
+
+    fn print_bare(&mut self, label: &str, message: &[u8]) {
+        self.emit(label, None, message);
+    }
+
+    fn emit(&mut self, label: &str, prefix: Option<&str>, message: &[u8]) {
+        let tag = format!("[{label}]");
+        let mut line = format!("{tag:<10} ({}) : ", self.pid).into_bytes();
+        if let Some(prefix) = prefix {
+            line.extend_from_slice(prefix.as_bytes());
+            line.extend_from_slice(b" : ");
+        }
+        line.extend_from_slice(message);
+        self.log.push(line.clone());
+        if !self.silent() {
+            line.push(b'\n');
+            self.print_err(line);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_and_version_notice() {
+        let (mut diag, _, err) = Diagnostics::captured();
+        diag.prefix = Some("config");
+        diag.notice("n");
+        diag.alert("a");
+        diag.warning("w");
+        let pid = std::process::id();
+        let version = hap_core::version::version();
+        assert_eq!(
+            err.text(),
+            format!(
+                "[NOTICE]   ({pid}) : config : n\n\
+                 [NOTICE]   ({pid}) : haproxy version is {version}\n\
+                 [ALERT]    ({pid}) : config : a\n\
+                 [WARNING]  ({pid}) : config : w\n"
+            )
+        );
+        assert!(diag.warned());
+        assert_eq!(diag.startup_log().messages().count(), 4);
+    }
+
+    #[test]
+    fn quiet_keeps_the_log() {
+        let (mut diag, out, err) = Diagnostics::captured();
+        diag.quiet = true;
+        diag.alert("a");
+        diag.say("x");
+        assert_eq!((out.text(), err.text()), (String::new(), String::new()));
+        assert_eq!(diag.startup_log().messages().count(), 2);
+        diag.verbose = true;
+        diag.say("x");
+        assert_eq!(out.text(), "x");
+    }
+}

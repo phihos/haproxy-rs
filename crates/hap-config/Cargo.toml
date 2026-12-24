@@ -6,3 +6,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+hap-core = { path = "../hap-core" }
+bitflags = "2"
