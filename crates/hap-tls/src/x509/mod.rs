@@ -3,11 +3,16 @@
 //! What OpenSSL's decoder lets pass, such as odd dates or strings, passes here.
 
 pub mod der;
+mod format;
 mod tables;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
 use der::{Der, DerError, Value, context};
+
+pub use format::*;
 
 /// `id-ce-*` of the extensions looked at.
 const SUBJECT_KEY_ID: &str = "2.5.29.14";
@@ -36,6 +41,14 @@ impl Attribute {
             .iter()
             .find(|(known, _)| *known == oid)
             .map_or(oid, |(_, name)| (*name).to_string())
+    }
+
+    /// What OpenSSL holds as the string: a BIT STRING without its first byte.
+    pub fn data(&self) -> &[u8] {
+        match self.tag {
+            der::BIT_STRING => self.value.get(1..).unwrap_or_default(),
+            _ => &self.value,
+        }
     }
 
     pub fn is_common_name(&self) -> bool {
@@ -81,12 +94,32 @@ impl Name {
                 let mut pair = members.enter(der::SEQUENCE)?;
                 let oid = pair.expect(der::OID)?.content.to_vec();
                 let value = pair.any()?;
-                attributes.push(Attribute {
+                // The types of `ASN1_PRINTABLE`, unknown ones included.
+                if matches!(value.tag, 1 | 2 | 4..=6 | 10 | 17 | 21 | 23..=27 | 0x31) {
+                    return Err(DerError::OtherType);
+                }
+                match value.tag {
+                    der::BMP_STRING if !value.content.len().is_multiple_of(2) => {
+                        return Err(DerError::BmpLength);
+                    }
+                    der::UNIVERSAL_STRING if !value.content.len().is_multiple_of(4) => {
+                        return Err(DerError::UniversalLength);
+                    }
+                    _ => {}
+                }
+                let attribute = Attribute {
                     oid,
                     tag: value.tag,
                     value: value.content.to_vec(),
                     set,
-                });
+                };
+                // OpenSSL converts the strings of a name to compare them.
+                if matches!(value.tag, der::BMP_STRING | der::UNIVERSAL_STRING)
+                    && attribute.utf8().is_none()
+                {
+                    return Err(DerError::Characters);
+                }
+                attributes.push(attribute);
             }
             set += 1;
         }
@@ -465,8 +498,15 @@ impl Certificate {
 
 fn time(validity: &mut Der) -> Result<Time, DerError> {
     let value = validity.any()?;
-    if value.tag != der::UTC_TIME && value.tag != der::GENERALIZED_TIME {
-        return Err(DerError::WrongTag);
+    // OpenSSL looks at the length here, and at the digits only when the date
+    // is used.
+    match value.tag {
+        der::UTC_TIME if value.content.len() < 13 => return Err(DerError::ShortUtcTime),
+        der::GENERALIZED_TIME if value.content.len() < 15 => {
+            return Err(DerError::ShortGeneralizedTime);
+        }
+        der::UTC_TIME | der::GENERALIZED_TIME => {}
+        _ => return Err(DerError::OtherType),
     }
     Ok(Time {
         tag: value.tag,

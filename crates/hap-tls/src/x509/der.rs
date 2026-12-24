@@ -9,6 +9,13 @@ pub enum DerError {
     TooLong,
     WrongTag,
     MissingEoc,
+    /// A date or a name value of a type that may not stand there.
+    OtherType,
+    ShortUtcTime,
+    ShortGeneralizedTime,
+    BmpLength,
+    UniversalLength,
+    Characters,
 }
 
 impl DerError {
@@ -19,6 +26,12 @@ impl DerError {
             Self::TooLong => "too long",
             Self::WrongTag => "wrong tag",
             Self::MissingEoc => "missing eoc",
+            Self::OtherType => "mstring wrong tag",
+            Self::ShortUtcTime => "utctime is too short",
+            Self::ShortGeneralizedTime => "generalizedtime is too short",
+            Self::BmpLength => "bmpstring is wrong length",
+            Self::UniversalLength => "universalstring is wrong length",
+            Self::Characters => "illegal characters",
         }
     }
 }

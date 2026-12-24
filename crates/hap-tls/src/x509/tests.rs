@@ -1,0 +1,74 @@
+//! Replays what the C functions of `ssl_utils.c` answered for certificates
+//! with unusual names, dates and serials (`testdata/c_results.txt`, made by
+//! `testdata/record.py`).
+
+use std::fmt::Write;
+
+use super::*;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
+        .collect()
+}
+
+fn or_dash(value: Option<Vec<u8>>) -> String {
+    value.map_or_else(|| "-".to_string(), |v| hex(&v))
+}
+
+/// The line the harness prints for a certificate.
+fn dump(der: &[u8]) -> String {
+    let Ok(certificate) = Certificate::parse(der) else {
+        return "bad".to_string();
+    };
+    let subject = &certificate.subject;
+    let mut out = format!("one {}", or_dash(dn_oneline(subject, 20000)));
+    let keys = ["CN", "O", "serialNumber", "2.5.4.200", "cn", "emailAddress"];
+    for (k, key) in keys.iter().enumerate() {
+        for (p, position) in [1, 2, -1, -2, 0, 3].into_iter().enumerate() {
+            if let Some(value) = dn_entry(subject, key.as_bytes(), position) {
+                let _ = write!(out, " e{k}.{p}={}", hex(value));
+            }
+        }
+    }
+    let _ = write!(out, " rfc {}", or_dash(dn_rfc2253(subject)));
+    let _ = write!(out, " serial {}", hex(&serial(&certificate)));
+    let before = &certificate.not_before;
+    let _ = write!(out, " nb {}", or_dash(date(before).map(<[u8]>::to_vec)));
+    let _ = write!(out, " text {}", date_text(before).as_deref().unwrap_or("-"));
+    let _ = write!(out, " unix {}", unix_time(before).unwrap_or(-1));
+    let algorithm = key_algorithm(&certificate).map(String::into_bytes);
+    let _ = write!(out, " algo {}", or_dash(algorithm));
+    out
+}
+
+#[test]
+fn c_results() {
+    for case in include_str!("testdata/c_results.txt").lines() {
+        let (der, expected) = case.split_once(' ').unwrap_or_default();
+        assert_eq!(dump(&unhex(der)), expected, "{der}");
+    }
+}
+
+#[test]
+fn numbers() {
+    assert_eq!(curve_group(b"P-256"), Some(23));
+    assert_eq!(curve_group(b"prime256v1"), Some(23));
+    assert_eq!(curve_name(29), Some("x25519"));
+    assert_eq!(curve_group(b"SecP256r1MLKEM512"), None);
+    assert_eq!(signature_scheme_name(0x0804), Some("rsa_pss_rsae_sha256"));
+    assert_eq!(verify_error_code(b"X509_V_ERR_CERT_REVOKED"), Some(23));
+    assert_eq!(verify_error_name(10), Some("X509_V_ERR_CERT_HAS_EXPIRED"));
+    assert_eq!(
+        without_grease(b"\x1a\x1a\x00\x1d\xfa\xfa\x00\x17x", 10),
+        b"\x00\x1d\x00\x17x"
+    );
+    assert_eq!(without_grease(b"\x00\x1d\x00\x17", 3), b"\x00\x1d\x00");
+}
