@@ -10,6 +10,8 @@ use crate::registry::{Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Cursor, Data, Sample, SmpType as T, flag};
 use hap_core::number::encode_varint;
 use hap_http::message::{Block, Message};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 const PARAM: Spec = Spec {
     min: 0,
@@ -55,31 +57,44 @@ pub(super) const TABLE: &[Fetch] = &[
     plain("res.hdrs_bin", T::Bin, RS, sided!(headers_bin, S)),
 ];
 
-/// The data received so far, and whether the trailers follow it.
-fn data_of(msg: &Message) -> (Vec<u8>, bool) {
-    let mut data = Vec::new();
-    for block in msg.blocks() {
-        match block {
-            Block::Trailer(_) | Block::EndOfTrailers => return (data, true),
-            Block::Data(d) => data.extend_from_slice(d),
-            _ => {}
+/// The data blocks received so far, and whether the trailers follow them.
+fn data_of(msg: &Message) -> (impl Iterator<Item = &[u8]>, bool) {
+    let trailers = |b: &Block| matches!(b, Block::Trailer(_) | Block::EndOfTrailers);
+    let data = msg
+        .blocks()
+        .take_while(move |&b| !trailers(b))
+        .filter_map(|b| match b {
+            Block::Data(d) => Some(&d[..]),
+            _ => None,
+        });
+    (data, msg.blocks().any(trailers))
+}
+
+/// The data as one piece, copied only if it is in several.
+fn joined(msg: &Message) -> Cow<'_, [u8]> {
+    let (mut data, _) = data_of(msg);
+    let first = data.next().unwrap_or_default();
+    match data.next() {
+        None => Cow::Borrowed(first),
+        Some(second) => {
+            let mut all = [first, second].concat();
+            data.for_each(|d| all.extend_from_slice(d));
+            Cow::Owned(all)
         }
     }
-    (data, false)
 }
 
 fn body(smp: &mut Sample, ctx: &mut dyn Context, side: Direction) -> bool {
     let Some(msg) = message(smp, ctx, side) else {
         return false;
     };
-    let chunks = msg.blocks().filter(|b| matches!(b, Block::Data(_))).count();
-    let (data, finished) = data_of(msg);
-    match chunks {
+    let (chunks, finished) = data_of(msg);
+    match chunks.count() {
         0 => {}
         1 => smp.flags |= flag::CONST,
         _ => smp.flags &= !flag::CONST,
     }
-    smp.data = Data::Bin(data);
+    smp.data = Data::Bin(joined(msg).into_owned());
     smp.flags |= flag::VOL_TEST;
     if !finished && ctx.more_body_expected(side) {
         smp.flags |= flag::MAY_CHANGE;
@@ -91,7 +106,7 @@ fn body_len(smp: &mut Sample, ctx: &mut dyn Context, side: Direction) -> bool {
     let Some(msg) = message(smp, ctx, side) else {
         return false;
     };
-    let len = data_of(msg).0.len();
+    let len: usize = data_of(msg).0.map(<[u8]>::len).sum();
     smp.set_sint(len as i64);
     smp.flags = flag::VOL_TEST;
     true
@@ -107,13 +122,14 @@ fn body_size(smp: &mut Sample, ctx: &mut dyn Context, side: Direction) -> bool {
     true
 }
 
-/// The values of a URL-encoded body, one per call when iterating.
+/// The values of a URL-encoded body, one per call when iterating. The body may
+/// be long and hold many of them, so it is not copied for each.
 fn body_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let name = args.str_at(0).unwrap_or_default();
     let insensitive = args.str_at(1).and_then(|d| d.first().copied()) == Some(b'i');
-    let start = match smp.cursor {
-        Cursor::Offset(at) => Some(at),
-        _ => None,
+    let (mut copy, start) = match std::mem::take(&mut smp.cursor) {
+        Cursor::Body { copy, at } => (copy, Some(at)),
+        _ => (None, None),
     };
     if start.is_none() && message(smp, ctx, Q).is_none() {
         return false;
@@ -121,8 +137,21 @@ fn body_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let Some(msg) = ctx.message(Q) else {
         return false;
     };
-    let body = data_of(msg).0;
-    super::http::next_param(smp, &body, start.unwrap_or(0), name, b'&', insensitive)
+    let body = match &copy {
+        Some(body) => Cow::Borrowed(&body[..]),
+        None => joined(msg),
+    };
+    let at = start.unwrap_or(0);
+    if !super::http::next_param(smp, &body, at, name, b'&', insensitive) {
+        return false;
+    }
+    if let Cow::Owned(body) = body {
+        copy = Some(Arc::new(body));
+    }
+    if let Cursor::Offset(at) = smp.cursor {
+        smp.cursor = Cursor::Body { copy, at };
+    }
+    true
 }
 
 /// The headers as HTTP/1 writes them, with the empty line.
@@ -188,4 +217,49 @@ fn headers_bin(smp: &mut Sample, ctx: &mut dyn Context, side: Direction) -> bool
     }
     smp.data = Data::Bin(out);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Context;
+    use hap_http::message::{Field, LineFlags, RequestLine};
+    use hap_http::method::Method;
+
+    struct Ctx(Message);
+
+    impl Context for Ctx {
+        fn message(&self, _: Direction) -> Option<&Message> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn parameters_of_a_body_in_pieces() {
+        let mut msg = Message::new(16000);
+        let line = RequestLine {
+            flags: LineFlags::default(),
+            method: Method::Post,
+            name: b"POST".to_vec(),
+            uri: b"/".to_vec(),
+            version: b"HTTP/1.1".to_vec(),
+        };
+        msg.push(Block::Request(line)).expect("room");
+        msg.push(Block::EndOfHeaders).expect("room");
+        msg.push(Block::Data(b"p=1&p".to_vec())).expect("room");
+        msg.push(Block::Data(b"=2&q=3".to_vec())).expect("room");
+        let trailer = Field {
+            name: b"x".to_vec(),
+            value: b"y".to_vec(),
+        };
+        msg.push(Block::Trailer(trailer)).expect("room");
+        let mut ctx = Ctx(msg);
+        let args = [Arg::Str(b"p".to_vec())];
+        let mut smp = Sample::new(0);
+        for expected in [b"1", b"2"] {
+            assert!(body_param(&args, &mut smp, &mut ctx));
+            assert_eq!(smp.data.bytes(), expected);
+        }
+        assert!(!body_param(&args, &mut smp, &mut ctx));
+    }
 }

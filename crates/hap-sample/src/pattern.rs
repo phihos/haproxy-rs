@@ -557,6 +557,11 @@ impl Index {
             .collect()
     }
 
+    /// Whether `key` is one of the patterns as written, whatever the flags.
+    pub fn has_pattern(&self, key: &[u8]) -> bool {
+        self.read().entries.values().any(|(e, _)| e.key == key)
+    }
+
     pub fn method(&self) -> Match {
         self.kind.method
     }

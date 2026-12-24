@@ -6,6 +6,7 @@ use hap_core::number::read_i64;
 use hap_http::message::HeaderPos;
 use hap_http::method::Method;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 /// The sample types, in the order of `SMP_T_*`. `Any`, `Same` and `Addr` are
 /// only used to declare keywords; no value has them.
@@ -282,8 +283,13 @@ pub enum Cursor {
     #[default]
     None,
     Header(HeaderPos),
-    /// Offset in the request target or in the body.
+    /// Offset in the request target.
     Offset(usize),
+    /// Offset in the body, with a joined copy of it if it came in pieces.
+    Body {
+        copy: Option<Arc<Vec<u8>>>,
+        at: usize,
+    },
     /// A header holding cookies and how far it has been read.
     Cookie {
         header: HeaderPos,

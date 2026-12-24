@@ -77,6 +77,9 @@ fn find_keyword(word: &[u8]) -> Option<&'static Keyword> {
         .find(|k| k.name.as_bytes() == name)
 }
 
+/// The patterns of each list of an expression.
+pub type PatternLists = Vec<Vec<Vec<u8>>>;
+
 /// One `acl` line: an expression and the patterns its value is matched against.
 #[derive(Debug)]
 pub struct AclExpr {
@@ -96,16 +99,25 @@ pub struct AclExpr {
 
 impl AclExpr {
     /// The userlist an `http_auth_group` expression looks its users up in,
-    /// with the groups it wants. Every group must exist in the list
-    /// (`acl_find_targets`).
-    pub fn userlist_groups(&self) -> Option<(&[u8], Vec<Vec<u8>>)> {
+    /// and the groups of each of its pattern lists, all of which must exist
+    /// (`acl_find_targets`). The lists are in C's order: one a `-f` file, then
+    /// the inline one, which is there even when empty. C says "no groups
+    /// specified" for each empty list.
+    pub fn userlist_groups(&self) -> Option<(&[u8], PatternLists)> {
         use crate::args::Args;
         if self.keyword != "http_auth_group" {
             return None;
         }
         let list = self.expr.args.str_at(0).unwrap_or_default();
-        let groups = self.indexes.iter().flat_map(|i| i.patterns()).collect();
-        Some((list, groups))
+        let mut lists: Vec<(&Arc<Index>, Vec<Vec<u8>>)> = Vec::new();
+        for index in &self.indexes {
+            // a file named again is loaded again into its list
+            match lists.iter_mut().find(|(i, _)| Arc::ptr_eq(i, index)) {
+                Some((_, groups)) => groups.extend(index.patterns()),
+                None => lists.push((index, index.patterns())),
+            }
+        }
+        Some((list, lists.into_iter().map(|(_, groups)| groups).collect()))
     }
 
     fn matches(&self, smp: &Sample, ctx: &dyn Context) -> bool {
@@ -444,8 +456,9 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         }
     }
     let method = method.ok_or_else(need_method)?;
-    // `-m` replaces the keyword's own matching
-    let groups = name == "http_auth_group" && !forced;
+    // `-m` and converters replace the keyword's own matching
+    let own = keyword.is_some_and(|k| k.name == "http_auth_group");
+    let groups = own && !forced && !converted;
 
     if let Some(k) = keyword {
         let positional = matches!(
@@ -458,7 +471,13 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
                 | Match::Reg
                 | Match::Sub
         );
-        if (positional || k.method == Match::Meth) && method != k.method {
+        // these two have a matching function of their own
+        let replaced = match k.name {
+            "http_auth_group" => !groups,
+            "method" => method != k.method,
+            _ => positional && method != k.method,
+        };
+        if replaced {
             env.warn(format!(
                 "parsing [{}:{}] : original matching method '{}' was overwritten and will not be applied as expected.\n",
                 env.file, env.line, k.name
@@ -469,14 +488,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let file = env.patterns.inline();
     let kind = IndexKind {
         method,
-        flags: if groups {
-            MatchFlags {
-                ignore_case: false,
-                ..flags
-            }
-        } else {
-            flags
-        },
+        flags,
         values: None,
     };
     indexes.push(file.index(kind, env.parser()).map_err(|e| e.message)?);
@@ -861,4 +873,23 @@ fn test_acl(acl: &Acl, opt_bits: u32, ctx: &mut dyn Context) -> Test {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_lists() {
+        let resolve = &|_: &[u8]| None;
+        let read = &|_: &[u8]| Ok(b"a\nb\n".to_vec());
+        let mut env = ParseEnv::new(resolve, &read);
+        let words: [&[u8]; 5] = [b"http_auth_group(l)", b"-f", b"g", b"-f", b"g"];
+        let expr = parse_expr(&words, &mut env).expect("acl");
+        let (list, groups) = expr.userlist_groups().expect("groups");
+        assert_eq!(list, b"l");
+        // the file twice in one list, and the empty inline list
+        let file: Vec<Vec<u8>> = [b"a", b"b", b"a", b"b"].map(|g| g.to_vec()).into();
+        assert_eq!(groups, [file, Vec::new()]);
+    }
 }
