@@ -23,6 +23,8 @@ use hap_net::{BindOptions, Endpoint, bind_receiver};
 
 use super::*;
 
+mod connections;
+
 pub(crate) struct TestSystem;
 
 impl System for TestSystem {
@@ -41,8 +43,11 @@ impl System for TestSystem {
     fn socket(&self, _: i32) -> Result<SocketInfo, String> {
         Err("none".to_string())
     }
-    fn read_file(&self, _: &Path) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::NotFound.into())
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match path == Path::new("/dev/null") {
+            true => Ok(Vec::new()),
+            false => Err(io::ErrorKind::NotFound.into()),
+        }
     }
     fn current_dir(&self) -> io::Result<PathBuf> {
         Ok(PathBuf::from("/"))
