@@ -9,7 +9,7 @@ use hap_core::number::strtol;
 use hap_core::units::TimeError;
 use hap_lua::api::{Host, LoadError, PatternError, PatternOp, Settings, States};
 use hap_sample::SmpType;
-use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore};
+use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage};
 
 use super::internals::switch;
 use super::tune::time;
@@ -185,10 +185,20 @@ impl Host for Loader<'_> {
         )
     }
 
-    fn load_map(&mut self, name: &[u8], method: Match) -> Result<Arc<Map>, String> {
+    fn load_map(
+        &mut self,
+        name: &[u8],
+        method: Match,
+        (script, line): (&str, u32),
+    ) -> Result<Arc<Map>, String> {
         let system = self.system;
         let read = |path: &[u8]| system.read_file(OsStr::from_bytes(path).as_ref());
         let file = self.patterns.load(name, true, &read)?;
+        let usage = Usage {
+            map: true,
+            acl: false,
+        };
+        file.used_by(usage, name, script, line);
         let resolve = |_: &[u8]| -> Option<Ipv4Addr> { None };
         let parser = Parser {
             bufsize: self.buffer_size,

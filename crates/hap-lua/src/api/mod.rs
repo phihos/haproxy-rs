@@ -270,7 +270,12 @@ pub trait Host {
     }
     /// `Map.new`: the file, loaded once, and its index for `method`. Files are only read while the
     /// configuration is.
-    fn load_map(&mut self, _file: &[u8], _method: Match) -> Result<Arc<Map>, String> {
+    fn load_map(
+        &mut self,
+        _file: &[u8],
+        _method: Match,
+        _used_at: (&str, u32),
+    ) -> Result<Arc<Map>, String> {
         Err("map: cannot load map at runtime".to_string())
     }
 }

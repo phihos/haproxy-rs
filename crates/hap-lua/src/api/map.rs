@@ -46,9 +46,10 @@ fn new(lua: &mut Lua, _: &Shared, class: TableRef) -> Outcome {
     let Some(method) = method(number) else {
         return Err(lua.error_from_host("'new' doesn't support this match mode."));
     };
+    let (script, line) = caller(lua);
     Ok(Action::Host(Box::new(move |lua, host| {
         let map = host
-            .load_map(&file, method)
+            .load_map(&file, method, (&script, line))
             .map_err(|e| lua.error_from_host(format!("'new': {e}.")))?;
         let object = lua.create_table(1, 0)?;
         let data = lua.create_userdata(map, 0)?;
@@ -57,6 +58,16 @@ fn new(lua: &mut Lua, _: &Shared, class: TableRef) -> Outcome {
         lua.push(Value::Table(object))?;
         Ok(Action::Return(1))
     })))
+}
+
+/// The script and line which call, as `show map` names them; nothing and 0 without them.
+fn caller(lua: &Lua) -> (String, u32) {
+    let position = lua.position(1);
+    let text = String::from_utf8_lossy(&position);
+    text.strip_suffix(": ")
+        .and_then(|at| at.rsplit_once(':'))
+        .and_then(|(script, line)| Some((script.to_string(), line.parse().ok()?)))
+        .unwrap_or_default()
 }
 
 fn check_map(lua: &mut Lua, class: TableRef) -> Result<Arc<Map>, LuaError> {
