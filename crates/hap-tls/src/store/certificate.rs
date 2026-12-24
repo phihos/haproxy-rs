@@ -500,6 +500,17 @@ impl Store {
         Ok(content)
     }
 
+    /// Whether `ca-sign-file` holds a certificate with its key, loaded as any
+    /// certificate is and not kept: `ssl_sock_gencert_load_ca()`.
+    pub fn check_signing_ca(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<(), Vec<u8>> {
+        self.load_files(env, path, reports).map(drop)
+    }
+
     /// Forgets the chains of an earlier `issuers-chain-path`.
     pub fn clear_issuer_chains(&mut self) {
         self.issuers.clear();

@@ -11,6 +11,7 @@ use hap_tls::algorithms;
 
 use super::threads::{self, ThreadGroup};
 use super::{BindLine, BindShards, BindTls};
+use crate::certificates::{self, Certificates, Files};
 use crate::diag::Diagnostics;
 use crate::global::{Global, System};
 use crate::parse::Context;
@@ -385,10 +386,18 @@ pub(crate) fn prepare(
     front: Frontend,
     bind: &BindLine,
     system: &dyn System,
+    certificates: &mut Certificates,
     saved: &mut EntryVersions,
     diag: &mut Diagnostics,
 ) -> bool {
     let line = Line { front, bind };
+    let env = certificates.env.clone();
+    let files = Files {
+        system,
+        // Only `@system-ca` asks, and CA files are loaded already.
+        ca_dir: certificates::CA_DIR,
+        env: &env,
+    };
     if !bind.tls.enabled {
         // C only prepares the lines whose transport is TLS, so its warning
         // about certificates without `ssl` is never seen.
@@ -462,24 +471,36 @@ pub(crate) fn prepare(
                 ]));
                 failed = true;
             }
-            Some(file) if tls::read(system, file).is_err() => {
-                let at = format!(
-                    "' at [{}:{}]. Chain loading failed: cannot open the file '",
-                    String::from_utf8_lossy(&bind.file),
-                    bind.line
-                );
-                diag.alert(cat(&[
-                    b"Proxy '",
-                    front.name,
-                    b"': Failed to read CA certificate file '",
-                    file,
-                    at.as_bytes(),
-                    file,
-                    b"'.\n",
-                ]));
-                failed = true;
+            Some(file) => {
+                let mut reports = Vec::new();
+                let loaded = certificates
+                    .store
+                    .check_signing_ca(&files, file, &mut reports);
+                for report in reports {
+                    let message = certificates::message(&report.message);
+                    if report.alert {
+                        diag.alert(message);
+                    } else {
+                        diag.warning(message);
+                    }
+                }
+                if let Err(why) = loaded {
+                    let at = format!(
+                        "' at [{}:{}]. Chain loading failed: ",
+                        String::from_utf8_lossy(&bind.file),
+                        bind.line
+                    );
+                    diag.alert(cat(&[
+                        b"Proxy '",
+                        front.name,
+                        b"': Failed to read CA certificate file '",
+                        file,
+                        at.as_bytes(),
+                        &why,
+                    ]));
+                    failed = true;
+                }
             }
-            Some(_) => {}
         }
     }
     failed

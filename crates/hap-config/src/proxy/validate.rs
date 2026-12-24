@@ -20,7 +20,7 @@ use super::{
     errors, logging, misc, options, persistence,
 };
 use crate::bind;
-use crate::certificates::{self, Files};
+use crate::certificates::{self, Certificates, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::global::{Global, System};
@@ -186,7 +186,7 @@ pub(crate) fn check(
         status |= ErrorCode::ALERT_FATAL;
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
-    status |= prepare_binds(&proxies.list, system, diag);
+    status |= prepare_binds(&proxies.list, system, &mut global.tls, diag);
     status |= init_tables(&proxies.list, diag);
     let client = global.httpclient.check_resolvers(diag);
     if client.contains(ErrorCode::FATAL) {
@@ -274,7 +274,12 @@ fn check_cli_binds(
 
 /// The TLS contexts of all lines, which are made once every proxy has been
 /// checked, the disabled ones included.
-fn prepare_binds(proxies: &[Proxy], system: &dyn System, diag: &mut Diagnostics) -> ErrorCode {
+fn prepare_binds(
+    proxies: &[Proxy],
+    system: &dyn System,
+    loaded: &mut Certificates,
+    diag: &mut Diagnostics,
+) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let mut versions = bind::EntryVersions::default();
     for proxy in proxies {
@@ -285,7 +290,7 @@ fn prepare_binds(proxies: &[Proxy], system: &dyn System, diag: &mut Diagnostics)
             cli: false,
         };
         for line in &proxy.binds {
-            if bind::prepare(front, line, system, &mut versions, diag) {
+            if bind::prepare(front, line, system, loaded, &mut versions, diag) {
                 status |= ErrorCode::ALERT_FATAL;
             }
         }
