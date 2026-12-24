@@ -28,6 +28,10 @@ const ANSWERED: &[(&str, &str)] = &[
         "src src_port dst dst_port base32+src url32+src",
     ),
     (
+        "the connection's own addresses and what its PROXY protocol header carried",
+        "fc_src fc_src_port fc_dst fc_dst_port fc_pp_authority fc_pp_tlv fc_pp_unique_id",
+    ),
+    (
         "the names and ids of the stream; so_id is the listener's",
         "so_id fe_id fe_name be_id be_name srv_id srv_name",
     ),
@@ -53,8 +57,7 @@ const ANSWERED: &[(&str, &str)] = &[
          req.timer.hdr req.timer.queue res.timer.data res.timer.hdr",
     ),
     (
-        "the bytes of a TCP stream, which C does not give in HTTP mode either; a start refuses \
-         mode tcp",
+        "the bytes of a TCP stream, which C does not give in HTTP mode either",
         "distcc_body distcc_param payload payload_lv rdp_cookie rdp_cookie_cnt req_len req.len \
          req.payload req.payload_lv req.rdp_cookie req.rdp_cookie_cnt res.len res.payload \
          res.payload_lv rep_ssl_hello_type req_ssl_hello_type req_ssl_sni req_ssl_ver \
@@ -185,10 +188,6 @@ impl Context for Nothing {
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
         // the master's identifier is missing in C too
         if master { None } else { self.ask() }
-    }
-
-    fn pp_unique_id(&self) -> Option<&[u8]> {
-        self.ask()
     }
 
     fn condition(&self, _: Condition) -> bool {

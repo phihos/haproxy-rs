@@ -312,18 +312,22 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     rcvbuf: size(shared.global.tune.client_rcvbuf),
                     ..ClientOptions::default()
                 });
-                let source = accepted.peer.inet();
-                let session = Session {
-                    frontend: proxy,
-                    hardening: shared.proxies[proxy].binds[bind].hardening,
-                    thread,
-                    source,
+                let addresses = hap_sample::Addresses {
+                    source: accepted.peer.inet(),
                     destination: accepted
                         .transport
                         .local_address()
                         .ok()
                         .and_then(|a| a.inet())
                         .or(destination),
+                };
+                let session = Session {
+                    frontend: proxy,
+                    hardening: shared.proxies[proxy].binds[bind].hardening,
+                    thread,
+                    source: addresses.source,
+                    destination: addresses.destination,
+                    connection: addresses,
                     accepted: (0, 0),
                     accepted_at: Instant::now(),
                     handshake: 0,
@@ -333,10 +337,11 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     vars: Vars::default(),
                     private: Default::default(),
                     prefer_last: false,
+                    tlvs: Vec::new(),
                 };
                 let shared = shared.clone();
                 spawn_local(async move {
-                    session::run(shared, session, accepted.transport).await;
+                    session::run(shared, session, bind, accepted.transport).await;
                     drop(slot);
                 });
             }

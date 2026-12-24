@@ -1,0 +1,664 @@
+//! Bytes between a client and a server: two connections, what each has sent
+//! and the other has not taken yet, the two half-closes and the timeouts.
+//! C: stream.c: process_stream, stream_handle_timeouts; stconn.c: sc_abort,
+//! sc_shutdown, sc_conn_eos
+//!
+//! A [`Pipe`] starts with the client alone, so that rules can look at what it
+//! sends before there is a server. Everything that happens to the two
+//! connections happens in [`Pipe::step`]; the caller looks at the result and
+//! steps again.
+
+use std::future::poll_fn;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use hap_net::Transport;
+use tokio::io::{AsyncRead, ReadBuf};
+use tokio::time::{Instant, sleep_until};
+
+/// One of the two connections, which is also the direction of what it sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Client,
+    Server,
+}
+
+impl Side {
+    fn other(self) -> Side {
+        match self {
+            Side::Client => Side::Server,
+            Side::Server => Side::Client,
+        }
+    }
+}
+
+/// The inactivity timeouts of one connection.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Timeouts {
+    /// `timeout client` or `server`.
+    pub idle: Option<Duration>,
+    /// `timeout client-fin` or `server-fin`: once one direction is closed.
+    pub fin: Option<Duration>,
+    /// `option independent-streams`: what is sent does not count as activity
+    /// of the connection.
+    pub independent: bool,
+}
+
+/// What a connection has sent and the other has not taken.
+#[derive(Debug, Default)]
+struct Buffer {
+    bytes: Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+impl Buffer {
+    fn data(&self) -> &[u8] {
+        &self.bytes[self.start..self.end]
+    }
+
+    fn len(&self) -> usize {
+        self.end - self.start
+    }
+
+    fn is_empty(&self) -> bool {
+        self.start == self.end
+    }
+
+    /// The free room, at most `limit` minus what is held.
+    fn room(&mut self, limit: usize) -> &mut [u8] {
+        let room = limit.saturating_sub(self.len());
+        if self.bytes.len() - self.end < room {
+            self.bytes.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+            if self.bytes.len() - self.end < room {
+                self.bytes.resize(self.end + room, 0);
+            }
+        }
+        &mut self.bytes[self.end..self.end + room]
+    }
+
+    fn filled(&mut self, n: usize) {
+        self.end += n;
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.start += n;
+        if self.start == self.end {
+            self.start = 0;
+            self.end = 0;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.start = 0;
+        self.end = 0;
+    }
+}
+
+#[derive(Debug, Default)]
+struct End {
+    io: Option<Transport>,
+    received: Buffer,
+    /// All that has been read from it, and written to it.
+    total: u64,
+    written: u64,
+    timeouts: Timeouts,
+    /// The peer has closed its sending side.
+    eos: bool,
+    /// Nothing more is read, although the peer has not closed.
+    aborted: bool,
+    /// The sending side is to be closed once all is out.
+    shut_wanted: bool,
+    /// The sending side is closed.
+    shut: bool,
+    no_linger: bool,
+    /// The connection is closed.
+    closed: bool,
+    /// The last time it was active.
+    last_read: Option<Instant>,
+    /// Since when it has not taken all there is to send.
+    blocked: Option<Instant>,
+}
+
+impl End {
+    fn ended(&self) -> bool {
+        self.eos || self.aborted
+    }
+
+    fn close(&mut self) {
+        if let Some(io) = self.io.take()
+            && !self.no_linger
+            && !self.eos
+        {
+            let _ = io.shutdown_write();
+        }
+        self.closed = true;
+        self.shut = true;
+        self.shut_wanted = false;
+        self.aborted |= !self.eos;
+    }
+}
+
+/// Which timeout ran out.
+#[derive(Debug, Clone, Copy, Default)]
+struct Expired {
+    client_read: bool,
+    client_write: bool,
+    server_read: bool,
+    server_write: bool,
+}
+
+#[derive(Debug)]
+pub struct Pipe {
+    client: End,
+    server: End,
+    /// `tune.bufsize`
+    bufsize: usize,
+    /// What the rules which are still to run want free
+    /// (`tune.maxrewrite`).
+    reserve: usize,
+    /// Rules still look at the request.
+    request_held: bool,
+    /// Rules still look at the response.
+    response_held: bool,
+    tunnel: Option<Duration>,
+    /// Who ended it first, as the first letter of a termination state: `C`
+    /// and `S` for the connection of the client or server failing, `c` and `s`
+    /// for a timeout of theirs.
+    cause: Option<u8>,
+}
+
+impl Pipe {
+    /// A pipe with a client only, which is held for the rules. `received` is
+    /// what has been read from it already.
+    pub fn new(
+        client: Transport,
+        received: &[u8],
+        timeouts: Timeouts,
+        bufsize: usize,
+        reserve: usize,
+    ) -> Pipe {
+        let mut end = End {
+            io: Some(client),
+            timeouts,
+            last_read: Some(Instant::now()),
+            ..End::default()
+        };
+        let room = end.received.room(received.len());
+        room.copy_from_slice(received);
+        end.received.filled(received.len());
+        end.total = received.len() as u64;
+        Pipe {
+            client: end,
+            server: End::default(),
+            bufsize,
+            reserve: reserve.min(bufsize),
+            request_held: true,
+            response_held: false,
+            tunnel: None,
+            cause: None,
+        }
+    }
+
+    fn end(&self, side: Side) -> &End {
+        match side {
+            Side::Client => &self.client,
+            Side::Server => &self.server,
+        }
+    }
+
+    fn end_mut(&mut self, side: Side) -> &mut End {
+        match side {
+            Side::Client => &mut self.client,
+            Side::Server => &mut self.server,
+        }
+    }
+
+    fn ends(&mut self, side: Side) -> (&mut End, &mut End) {
+        match side {
+            Side::Client => (&mut self.client, &mut self.server),
+            Side::Server => (&mut self.server, &mut self.client),
+        }
+    }
+
+    /// What `side` has sent and is not forwarded yet.
+    pub fn received(&self, side: Side) -> &[u8] {
+        self.end(side).received.data()
+    }
+
+    /// How many bytes `side` has sent.
+    pub fn total(&self, side: Side) -> u64 {
+        self.end(side).total
+    }
+
+    /// How many bytes `side` has been sent.
+    pub fn written(&self, side: Side) -> u64 {
+        self.end(side).written
+    }
+
+    /// Whether `side` will not send anything more.
+    pub fn ended(&self, side: Side) -> bool {
+        self.end(side).ended()
+    }
+
+    pub fn closed(&self, side: Side) -> bool {
+        self.end(side).closed
+    }
+
+    pub fn connected(&self) -> bool {
+        self.server.io.is_some() || self.server.closed
+    }
+
+    /// Nothing is left to do.
+    pub fn finished(&self) -> bool {
+        self.client.closed && (self.server.closed || !self.connected())
+    }
+
+    /// See [`Pipe::cause`].
+    pub fn cause(&self) -> Option<u8> {
+        self.cause
+    }
+
+    fn note(&mut self, cause: u8) {
+        self.cause.get_or_insert(cause);
+    }
+
+    /// The most that may be held of what one side sends.
+    pub fn limit(&self, side: Side) -> usize {
+        let held = match side {
+            Side::Client => self.request_held || !self.connected(),
+            Side::Server => self.response_held,
+        };
+        if held {
+            self.bufsize - self.reserve
+        } else {
+            self.bufsize
+        }
+    }
+
+    /// Whether no more of what `side` sends can be taken in (`channel_full`).
+    pub fn full(&self, side: Side) -> bool {
+        self.end(side).received.len() >= self.bufsize - self.reserve
+    }
+
+    /// The rules are done with what the client sends.
+    pub fn release_request(&mut self) {
+        self.request_held = false;
+        self.settle();
+    }
+
+    /// Keeps what the server sends until [`Pipe::release_response`].
+    pub fn hold_response(&mut self) {
+        self.response_held = true;
+    }
+
+    pub fn release_response(&mut self) {
+        self.response_held = false;
+        self.settle();
+    }
+
+    /// `timeout tunnel`, for when no rules are left.
+    pub fn set_tunnel(&mut self, timeout: Option<Duration>) {
+        self.tunnel = timeout;
+    }
+
+    /// The connection to the server is there.
+    pub fn connect(&mut self, server: Transport, timeouts: Timeouts) {
+        self.server.io = Some(server);
+        self.server.timeouts = timeouts;
+        self.server.last_read = Some(Instant::now());
+        // What waits for it goes out at once, before any rule looks at what it
+        // says.
+        let mut cx = Context::from_waker(Waker::noop());
+        self.poll_forward(Side::Server, &mut cx);
+        self.settle();
+    }
+
+    /// Takes the client's connection back, with what it has sent.
+    pub fn into_client(self) -> (Option<Transport>, Vec<u8>) {
+        let received = self.client.received.data().to_vec();
+        (self.client.io, received)
+    }
+
+    /// Closes the server's connection at once (`tcp-response content close`);
+    /// what it has sent is lost.
+    pub fn close_server(&mut self) {
+        self.server.received.clear();
+        self.server.no_linger = true;
+        self.server.aborted |= !self.server.eos;
+        self.server.close();
+        self.settle();
+    }
+
+    /// Drops everything, closing both connections as a refused stream does.
+    pub fn abort(&mut self) {
+        self.client.close();
+        self.server.close();
+        self.client.received.clear();
+        self.server.received.clear();
+    }
+
+    fn idle_timeout(&self, side: Side) -> Option<Duration> {
+        let end = self.end(side);
+        let Timeouts { idle, fin, .. } = end.timeouts;
+        let tunnel = self
+            .tunnel
+            .filter(|_| !self.request_held && !self.response_held && self.connected());
+        match tunnel {
+            Some(tunnel) if end.ended() || end.shut => fin.or(Some(tunnel)),
+            Some(tunnel) => Some(tunnel),
+            None if end.shut => fin.or(idle),
+            None => idle,
+        }
+    }
+
+    fn read_deadline(&self, side: Side) -> Option<Instant> {
+        let end = self.end(side);
+        let waiting = end.io.is_some() && !end.ended() && end.received.len() < self.limit(side);
+        let since = end.last_read.filter(|_| waiting)?;
+        Some(since + self.idle_timeout(side)?)
+    }
+
+    fn write_deadline(&self, side: Side) -> Option<Instant> {
+        let end = self.end(side);
+        let since = end.blocked.filter(|_| end.io.is_some() && !end.shut)?;
+        Some(since + self.idle_timeout(side)?)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        [Side::Client, Side::Server]
+            .into_iter()
+            .flat_map(|s| [self.read_deadline(s), self.write_deadline(s)])
+            .flatten()
+            .min()
+    }
+
+    /// The connection of `side` failed.
+    fn error(&mut self, side: Side) {
+        self.note(if side == Side::Client { b'C' } else { b'S' });
+        let (end, other) = self.ends(side);
+        end.aborted = true;
+        end.no_linger = true;
+        end.close();
+        other.received.clear();
+        if side == Side::Client {
+            other.no_linger = true;
+        }
+    }
+
+    /// The peer of `side` has closed its sending side.
+    fn eos(&mut self, side: Side) {
+        let end = self.end_mut(side);
+        if end.ended() {
+            return;
+        }
+        end.eos = true;
+        end.last_read = Some(Instant::now());
+        if end.shut {
+            end.close();
+        }
+    }
+
+    /// Stops reading from `side` (`sc_abort`).
+    fn stop_reading(&mut self, side: Side) {
+        let end = self.end_mut(side);
+        if end.ended() {
+            return;
+        }
+        end.aborted = true;
+        if end.shut {
+            end.close();
+        }
+    }
+
+    /// Closes the sending side of `side` (`sc_shutdown`).
+    fn shut(&mut self, side: Side) {
+        let end = self.end_mut(side);
+        end.shut_wanted = false;
+        if end.shut {
+            return;
+        }
+        end.shut = true;
+        end.blocked = None;
+        match &end.io {
+            Some(io) if !end.no_linger && !end.ended() => {
+                let _ = io.shutdown_write();
+            }
+            _ => end.close(),
+        }
+    }
+
+    /// Passes on what one side's state means for the other, until nothing
+    /// changes.
+    fn settle(&mut self) {
+        if !self.connected() {
+            return;
+        }
+        loop {
+            let before = self.state();
+            for side in [Side::Client, Side::Server] {
+                let other = side.other();
+                let held = match side {
+                    Side::Client => self.request_held,
+                    Side::Server => self.response_held,
+                };
+                let (end, peer) = self.ends(side);
+                // The end of one direction is passed on once all of it is out.
+                if !held && end.ended() && !peer.shut {
+                    peer.shut_wanted = true;
+                }
+                if peer.shut_wanted && !peer.shut && end.received.is_empty() {
+                    self.shut(other);
+                }
+                // Nothing more can be written to `side`, so what the other one
+                // sends has nowhere to go.
+                if self.end(side).shut && !self.request_held && !self.response_held {
+                    self.stop_reading(other);
+                }
+                if self.end(side).closed {
+                    self.end_mut(other).received.clear();
+                }
+            }
+            if before == self.state() {
+                return;
+            }
+        }
+    }
+
+    /// The flags of both ends, to tell whether anything changed.
+    fn state(&self) -> [[bool; 5]; 2] {
+        [&self.client, &self.server].map(|e| [e.eos, e.aborted, e.shut_wanted, e.shut, e.closed])
+    }
+
+    /// Reads what `side` has sent, as far as there is room.
+    fn poll_receive(&mut self, side: Side, cx: &mut Context<'_>) -> bool {
+        let mut progressed = false;
+        loop {
+            let limit = self.limit(side);
+            let end = self.end_mut(side);
+            if end.ended() || end.received.len() >= limit {
+                return progressed;
+            }
+            let Some(io) = &mut end.io else {
+                return progressed;
+            };
+            let mut space = ReadBuf::new(end.received.room(limit));
+            match Pin::new(io).poll_read(cx, &mut space) {
+                Poll::Pending => return progressed,
+                Poll::Ready(Ok(())) => {
+                    let n = space.filled().len();
+                    if n == 0 {
+                        self.eos(side);
+                        return true;
+                    }
+                    end.total += n as u64;
+                    end.received.filled(n);
+                    end.last_read = Some(Instant::now());
+                    progressed = true;
+                }
+                Poll::Ready(Err(_)) => {
+                    self.error(side);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// Takes in what has arrived from `side` without waiting, as a stream
+    /// does before it first looks (`sc_sync_recv`).
+    pub fn sync_receive(&mut self, side: Side) {
+        loop {
+            let limit = self.limit(side);
+            let end = self.end_mut(side);
+            if end.ended() || end.received.len() >= limit {
+                return;
+            }
+            let Some(io) = &mut end.io else {
+                return;
+            };
+            match io.try_read(end.received.room(limit)) {
+                Ok(0) => self.eos(side),
+                Ok(n) => {
+                    end.total += n as u64;
+                    end.received.filled(n);
+                    end.last_read = Some(Instant::now());
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                Err(_) => self.error(side),
+            }
+        }
+    }
+
+    /// Writes to `side` what the other one has sent.
+    fn poll_forward(&mut self, side: Side, cx: &mut Context<'_>) -> bool {
+        let held = match side {
+            Side::Client => self.response_held,
+            Side::Server => self.request_held,
+        };
+        let mut progressed = false;
+        loop {
+            let (end, peer) = self.ends(side);
+            if held || end.shut || peer.received.is_empty() {
+                return progressed;
+            }
+            let Some(io) = &end.io else {
+                return progressed;
+            };
+            match io.poll_send(cx, peer.received.data(), false) {
+                Poll::Pending => {
+                    end.blocked.get_or_insert_with(Instant::now);
+                    return progressed;
+                }
+                Poll::Ready(Ok(n)) if n > 0 => {
+                    end.written += n as u64;
+                    peer.received.consume(n);
+                    end.blocked = (!peer.received.is_empty()).then(Instant::now);
+                    if !end.timeouts.independent {
+                        end.last_read = Some(Instant::now());
+                    }
+                    progressed = true;
+                }
+                Poll::Ready(result) => {
+                    if result.map_err(|e| e.kind()) != Err(io::ErrorKind::Interrupted) {
+                        self.error(side);
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn poll_io(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut progressed = false;
+        for side in [Side::Client, Side::Server] {
+            progressed |= self.poll_receive(side, cx);
+            progressed |= self.poll_forward(side.other(), cx);
+        }
+        if progressed {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+
+    /// `stream_handle_timeouts()`
+    fn expire(&mut self, now: Instant) {
+        let due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
+        let expired = Expired {
+            client_read: due(self.read_deadline(Side::Client)),
+            client_write: due(self.write_deadline(Side::Client)),
+            server_read: due(self.read_deadline(Side::Server)),
+            server_write: due(self.write_deadline(Side::Server)),
+        };
+        if expired.client_read {
+            self.note(b'c');
+        }
+        if expired.server_write || expired.server_read {
+            self.note(b's');
+        }
+        if expired.client_write {
+            self.note(b'c');
+        }
+        if expired.server_write {
+            self.server.no_linger = true;
+            self.shut(Side::Server);
+        }
+        if expired.client_read {
+            self.stop_reading(Side::Client);
+        }
+        if expired.client_write {
+            self.client.no_linger = true;
+            self.shut(Side::Client);
+        }
+        if expired.server_read {
+            self.stop_reading(Side::Server);
+        }
+    }
+
+    /// Waits until something happens to one of the connections, or until
+    /// `until`, and deals with it. True if `until` has come.
+    pub async fn step(&mut self, until: Option<Instant>) -> bool {
+        let deadline = self.next_deadline().into_iter().chain(until).min();
+        let expired = async {
+            match deadline {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = poll_fn(|cx| self.poll_io(cx)) => {}
+            () = expired => self.expire(Instant::now()),
+        }
+        self.settle();
+        until.is_some_and(|at| at <= Instant::now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Buffer;
+
+    #[test]
+    fn a_buffer_moves_what_is_left_to_make_room() {
+        let mut buffer = Buffer::default();
+        let room = buffer.room(8);
+        room[..6].copy_from_slice(b"abcdef");
+        buffer.filled(6);
+        buffer.consume(4);
+        assert_eq!(buffer.data(), b"ef");
+        let room = buffer.room(8);
+        assert_eq!(room.len(), 6);
+        room[..6].copy_from_slice(b"ghijkl");
+        buffer.filled(6);
+        assert_eq!(buffer.data(), b"efghijkl");
+        assert!(buffer.room(8).is_empty());
+        buffer.consume(8);
+        assert!(buffer.is_empty());
+        assert_eq!(buffer.room(3).len(), 3);
+    }
+}

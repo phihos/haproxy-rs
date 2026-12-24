@@ -18,12 +18,11 @@
 //! - [`log`]: the `log` lines and the logging of streams.
 //! - [`cli`]: `stats socket`: the command line interface, `show stat` and
 //!   `show info`.
+//! - [`tcp`]: `mode tcp`, `tcp-request` and `tcp-response` rules, and what a
+//!   connection goes through before it is a session.
 //!
 //! Parts to come, and where they plug in:
 //!
-//! - `tcp`: `tcp-request` and `tcp-response` rules and `mode tcp`; called
-//!   from the empty phases of `stream::phases`, forwarding with
-//!   `stream::tunnel`.
 //! - `stats`: counters and the statistics page; `runtime::ProxyState` holds
 //!   the counters, the page intercepts in `stream::phases`.
 //! - `check`: health checks; they change what `balance` may choose.
@@ -40,6 +39,7 @@ mod runtime;
 mod server;
 mod session;
 mod stream;
+mod tcp;
 #[cfg(test)]
 mod tests;
 

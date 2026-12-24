@@ -5,15 +5,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::Mode;
 use hap_core::time::Tm;
-use hap_http::message::Message;
+use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
-use hap_sample::{Addresses, Direction, LocalTime, Names};
+use hap_sample::{Addresses, Buffer, Direction, LocalTime, Names};
 
 use super::Stream;
 use crate::http_rules::Target;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
+use crate::tcp::pipe::Side;
+use crate::tcp::prefetch::Head;
 
 impl hap_sample::Context for Stream<'_> {
     fn bufsize(&self) -> usize {
@@ -52,9 +54,35 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn message(&self, direction: Direction) -> Option<&Message> {
+        if self.pipe.is_some() {
+            if direction == Direction::Request {
+                self.http_seen.set(true);
+            }
+            // Only requests are parsed, and nothing of an invalid one is seen.
+            let parsed = self.head != Head::Invalid && direction == Direction::Request;
+            return parsed.then_some(&self.request);
+        }
         Some(match direction {
             Direction::Request => &self.request,
             Direction::Response => &self.response,
+        })
+    }
+
+    fn buffer(&self, direction: Direction) -> Option<Buffer<'_>> {
+        let Some(pipe) = &self.pipe else {
+            let message = self.message(direction)?;
+            let used = message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum();
+            return Some(Buffer::Http { used });
+        };
+        let side = match direction {
+            Direction::Request => Side::Client,
+            Direction::Response => Side::Server,
+        };
+        Some(Buffer::Raw {
+            data: pipe.received(side),
+            size: self.shared.global.tune.bufsize as usize,
+            limit: pipe.limit(side),
+            open: !pipe.ended(side),
         })
     }
 
@@ -71,10 +99,17 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn client(&self) -> Addresses {
-        Addresses {
-            source: self.session.source,
-            destination: self.session.destination,
-        }
+        self.client
+    }
+
+    fn connection(&self) -> Addresses {
+        self.session.connection
+    }
+
+    fn pp_tlv(&self, kind: u8, from: usize) -> Option<(usize, &[u8])> {
+        let mut tlvs = self.session.tlvs.iter().enumerate().skip(from);
+        tlvs.find(|(_, tlv)| tlv.kind == kind)
+            .map(|(at, tlv)| (at, tlv.value.as_slice()))
     }
 
     fn names(&self) -> Names<'_> {
@@ -170,8 +205,9 @@ impl LogContext for Stream<'_> {
     }
 
     fn status(&self) -> i64 {
-        // Nothing is decided yet.
-        if self.status == 0 {
+        // Nothing is decided yet, which a `mode tcp` stream without a
+        // transaction says with a 0.
+        if self.status == 0 && (self.pipe.is_none() || self.http_seen.get()) {
             -1
         } else {
             self.status.into()
@@ -219,6 +255,10 @@ impl Target for Stream<'_> {
             Direction::Request => &mut self.request,
             Direction::Response => &mut self.response,
         }
+    }
+
+    fn client_mut(&mut self) -> &mut Addresses {
+        &mut self.client
     }
 
     fn error_message(&mut self, status: u16) -> Option<Message> {

@@ -16,6 +16,7 @@ use hap_net::{ConnectOptions, KeepAlive, Transport};
 use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
+use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
@@ -27,6 +28,8 @@ use crate::log;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::reuse::{self, Demand};
 use crate::server::{self, millis};
+use crate::tcp::content::{Look, ResponseContent};
+use crate::tcp::header;
 use crate::{errors, runtime::Shared};
 
 /// A response made by the proxy.
@@ -81,6 +84,8 @@ struct Progress {
     head_sent: Cell<bool>,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
+    /// `tcp-response content close` has run.
+    server_closed: Cell<bool>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
     changed: Notify,
@@ -178,7 +183,7 @@ async fn drain_request(
     read
 }
 
-fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
+pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
     let tune = &stream.shared.global.tune;
     let size = |value: u32| (value != 0).then_some(value as i32);
     ConnectOptions {
@@ -220,7 +225,11 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return phases::answer(stream, client, redirect).await;
     }
 
-    let (address, port) = server::destination(&settings, stream.session.destination);
+    let Some(header) = header::build(&backend.servers[server], stream) else {
+        stream.end(b"SC");
+        return answer(stream, client, Local::Error(503)).await;
+    };
+    let (address, port) = server::destination(&settings, stream.client.destination);
     let name = backend.servers[server]
         .pool_conn_name
         .as_ref()
@@ -230,6 +239,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         address,
         port,
         name,
+        // What the server is told of the client is part of what the
+        // connection is.
+        proxy: header,
     };
     let place = Place {
         backend: stream.backend,
@@ -259,7 +271,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         server::open(
             backend,
             &settings,
-            stream.session.destination,
+            stream.client.destination,
             &options,
             &mut stream.record,
             // abortonclose, which HTTP has unless told otherwise
@@ -267,7 +279,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         )
         .await
     };
-    let transport = match opened {
+    let mut transport = match opened {
         Ok(transport) => {
             stream.record.connect = stream.elapsed();
             transport
@@ -285,6 +297,16 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, Local::Error(503)).await;
         }
     };
+    if !lease.key.proxy.is_empty() {
+        let limit = millis(backend.timeouts.connect);
+        if write_all(&mut transport, &lease.key.proxy, limit)
+            .await
+            .is_err()
+        {
+            stream.end(b"SC");
+            return answer(stream, client, Local::Error(503)).await;
+        }
+    }
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
     forward(stream, client, transport, lease, false).await
 }
@@ -440,7 +462,8 @@ async fn forward<C: Client>(
                     transport,
                     lease,
                 );
-            } else {
+            } else if !progress.server_closed.get() {
+                // A connection a rule has closed is reset instead.
                 let _ = back.writer.shutdown().await;
             }
             // What the server will not take, or the client is late with, is
@@ -475,7 +498,14 @@ async fn forward<C: Client>(
             stream.unlogged = true;
             Outcome::Close
         }
-        (Some(Err(error)), _) => response_failed(stream, client, &progress, error).await,
+        (Some(Err(error)), _) => {
+            // A refused response leaves the server with a closed connection,
+            // not a reset one.
+            if matches!(error, ResponseError::Rule(_)) {
+                let _ = back.writer.shutdown().await;
+            }
+            response_failed(stream, client, &progress, error).await
+        }
         (None, Some(Err(UploadError::Client(error)))) => {
             request_failed(stream, client, &progress, error).await
         }
@@ -688,7 +718,15 @@ async fn receive_response<'r>(
     let client_timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let mut closed = false;
     let mut head_done = false;
+    let mut counted = false;
     let mut rules = ResponseRules::default();
+    let mut content = ResponseContent::new(backend);
+    let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
+    if !content.done() {
+        stream.enter_response_scope();
+        // The request goes out before the rules look at the server.
+        yield_now().await;
+    }
     loop {
         let used = stream.response.used();
         let held = log::payload(&stream.response);
@@ -744,7 +782,6 @@ async fn receive_response<'r>(
             stream.record.server_status = Some(status);
             back.server_response(status, parser.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();
-            stream.count_answer(status);
             stream.enter_response_scope();
             stream.captured.headers(
                 &shared.proxies[stream.session.frontend],
@@ -752,8 +789,34 @@ async fn receive_response<'r>(
                 &stream.response,
             );
         }
+        let finished = closed || head_done && stream.response.free_data() <= max_rewrite;
+        match content.look(stream, finished) {
+            Look::Go => {}
+            Look::Reject => {
+                stream.count_response_refusal(false);
+                return Err(ResponseError::Rule(Intercept::Abort(*b"PD")));
+            }
+            Look::Drop(ttl) => {
+                stream.count_response_refusal(true);
+                return Err(ResponseError::Rule(Intercept::Drop(ttl)));
+            }
+            Look::CloseServer => {
+                closed = true;
+                back.want = Want::Close;
+                progress.server_closed.set(true);
+            }
+        }
+        // A response the content rules refuse is not one the server is
+        // credited with.
+        if head_done
+            && content.done()
+            && !std::mem::replace(&mut counted, true)
+            && let Some(status) = stream.record.server_status
+        {
+            stream.count_answer(status);
+        }
         // The response rules may wait for more of the body.
-        while head_done && !rules.done {
+        while head_done && content.done() && !rules.done {
             if let Some(wait) = &rules.waiting {
                 if !closed && !wait.over(stream) {
                     break;
@@ -779,7 +842,7 @@ async fn receive_response<'r>(
                 log::response_read(stream);
             }
         }
-        if head_done && rules.done {
+        if head_done && content.done() && rules.done {
             let more = announced(parser);
             progress.head_sent.set(true);
             stream.sent.res_out += log::payload(&stream.response);
@@ -808,13 +871,16 @@ async fn receive_response<'r>(
         } else {
             shared.head_read_limit()
         });
-        let deadline = rules.waiting.and_then(|wait| wait.deadline);
+        let waits = rules.waiting.and_then(|wait| wait.deadline);
+        let content_waits = content.deadline.filter(|_| !content.done());
+        let deadline = waits.into_iter().chain(content_waits).min();
         let read = tokio::select! {
             read = reader.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
         };
         match read {
             None | Some(Ok(_)) => {}
+            Some(Err(ReadError::TimedOut)) if content.expired() => {}
             Some(Err(ReadError::TimedOut)) => match rules.waiting {
                 Some(wait) if wait.no_fail => rules.waiting = None,
                 Some(_) => {

@@ -29,6 +29,11 @@ an unknown command are chosen among all commands, so only their frame is compare
 Mask only what depends on the moment (`VOLATILE_INFO`, `VOLATILE_COLUMNS`). A column that nobody feeds yet is in
 the mask with a comment; take it out when you feed it.
 
+The group `tcp` has its own configuration (`TCP_CONFIG`): one `listen` per way a `mode tcp` connection can end, driven
+with `raw(port, bytes, pause, "shut"|"reset")`. It is where to add a counter a stream of either mode feeds on refusal or
+failure. Rows of `show stat` which differ are printed column by column (`-v` for all). Put a pause before a `"reset"`,
+and send nothing after `silent-drop`: both ends race otherwise, in the reference too.
+
 ## Under traffic
 
 `python3 -B .claude/skills/compare-cli/scripts/load.py target/debug/haproxy` changes states under 24 clients,

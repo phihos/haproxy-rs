@@ -549,8 +549,6 @@ impl BindLine {
             .iter()
             .any(|l| l.address.address == Address::Rhttp);
         let settings = [
-            (self.accept_proxy, "bind accept-proxy"),
-            (self.netscaler_cip.is_some(), "bind accept-netscaler-cip"),
             (self.quic_transport, "bind quic4@"),
             (reverse, "bind rhttp@"),
             (self.tls.enabled, "bind ssl"),

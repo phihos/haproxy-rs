@@ -1,0 +1,448 @@
+//! A stream of a `mode tcp` frontend: the content rules look at what the
+//! client sends, a backend is chosen, a server connected, and bytes pass both
+//! ways until both sides have closed.
+//! C: stream.c: process_stream, process_switching_rules;
+//! backend.c: connect_server, back_handle_st_con
+
+use std::sync::Arc;
+
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::persistence::Reuse;
+use hap_config::proxy::{Mode, Proxy};
+use hap_http::message::Message;
+use hap_net::Transport;
+use hap_sample::Direction;
+use hap_sample::vars::Vars;
+use tokio::sync::Notify;
+use tokio::task::yield_now;
+use tokio::time::Instant;
+
+use super::handshake::{content_lists, lists};
+use super::header;
+use super::pipe::{Pipe, Side, Timeouts};
+use super::prefetch;
+use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
+use crate::balance::Served;
+use crate::h1::write_all;
+use crate::log::{self, Record};
+use crate::runtime::Shared;
+use crate::server::idle::{Key, Lease, Place};
+use crate::server::{self, millis};
+use crate::session::Session;
+use crate::stream::{Captured, Stream, connect_options, switching};
+
+/// What goes on as HTTP (`stream_set_http_mode`): the connection, what it has
+/// sent, and what the stream has so far.
+pub(crate) struct Upgrade {
+    pub client: Transport,
+    pub received: Vec<u8>,
+    /// The backend, if it has been chosen.
+    pub backend: Option<usize>,
+    pub vars: Vars,
+    pub message_vars: Vars,
+    pub record: Record,
+    pub captured: Captured,
+}
+
+/// What the server counts of the stream while it lasts.
+struct Held<'s> {
+    _served: Served<'s>,
+    _connection: Lease,
+}
+
+/// How the stream goes on after some rules.
+enum Next {
+    Go,
+    ToHttp,
+    End,
+}
+
+fn pipe<'s>(stream: &'s mut Stream<'_>) -> Option<&'s mut Pipe> {
+    stream.pipe.as_deref_mut()
+}
+
+/// Ends the stream in `phase`: `R` before the server, `C` while it is being
+/// connected and `D` afterwards.
+fn end(stream: &mut Stream<'_>, cause: u8, phase: u8) {
+    stream.end(&[cause, phase]);
+}
+
+/// The `tcp-request content` rules of `proxy` (`tcp_inspect_request`).
+async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Proxy) -> Next {
+    if lists.iter().all(|rules| rules.is_empty()) {
+        return Next::Go;
+    }
+    let delay = millis(proxy.tcp.request_inspect_delay);
+    let mut deadline = None;
+    let mut at = Position::default();
+    loop {
+        let expired = deadline.is_some_and(|d| d <= Instant::now());
+        let last = delay.is_none() || expired;
+        prefetch::request(stream);
+        let Some(client) = pipe(stream) else {
+            return Next::End;
+        };
+        let finality = Finality {
+            conditions: client.ended(Side::Client) || client.full(Side::Client) || last,
+            actions: client.closed(Side::Client) || last,
+        };
+        let verdict = rules::run(
+            lists,
+            &proxy.name,
+            Direction::Request,
+            finality,
+            stream,
+            &mut Expect::default(),
+            &mut at,
+        );
+        let Some(client) = pipe(stream) else {
+            return Next::End;
+        };
+        match verdict {
+            Verdict::Accept | Verdict::CloseServer => return Next::Go,
+            Verdict::SwitchToHttp => return Next::ToHttp,
+            Verdict::Reject => {
+                client.abort();
+                stream.count_content_refusal(false);
+                end(stream, b'P', b'R');
+                return Next::End;
+            }
+            Verdict::Drop(ttl) => {
+                stream.count_content_refusal(true);
+                silent_drop(stream, ttl);
+                end(stream, b'P', b'R');
+                return Next::End;
+            }
+            Verdict::Wait => {
+                // The rules have had their last look at a client which failed
+                // or ran out of time.
+                if client.cause().is_some() || client.closed(Side::Client) {
+                    return Next::Go;
+                }
+                if deadline.is_none() {
+                    deadline = delay.map(|d| Instant::now() + d);
+                }
+                client.step(deadline).await;
+            }
+        }
+    }
+}
+
+fn silent_drop(stream: &mut Stream<'_>, ttl: u8) {
+    if let Some(pipe) = stream.pipe.take() {
+        stream.record.bytes_in = pipe.total(Side::Client);
+        stream.record.bytes_out = pipe.total(Side::Server);
+        stream.sent.req_out = pipe.written(Side::Server);
+        stream.sent.res_out = pipe.written(Side::Client);
+        if let (Some(client), _) = pipe.into_client() {
+            client.silent_drop(ttl);
+        }
+    }
+}
+
+/// The `tcp-response content` rules (`tcp_inspect_response`). The server is
+/// connected and what it sends is held.
+async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Proxy) -> Next {
+    let delay = millis(proxy.tcp.response_inspect_delay);
+    let mut deadline = None;
+    let mut at = Position::default();
+    loop {
+        let expired = deadline.is_some_and(|d| d <= Instant::now());
+        let Some(server) = pipe(stream) else {
+            return Next::End;
+        };
+        // A client which failed takes the response with it.
+        if server.closed(Side::Client) {
+            return Next::Go;
+        }
+        let last = delay.is_none() || expired;
+        let finality = Finality {
+            conditions: server.ended(Side::Server) || server.full(Side::Server) || last,
+            actions: server.closed(Side::Server) || last,
+        };
+        let verdict = rules::run(
+            lists,
+            &proxy.name,
+            Direction::Response,
+            finality,
+            stream,
+            &mut Expect::default(),
+            &mut at,
+        );
+        let Some(server) = pipe(stream) else {
+            return Next::End;
+        };
+        match verdict {
+            Verdict::Accept | Verdict::SwitchToHttp => return Next::Go,
+            Verdict::CloseServer => {
+                server.close_server();
+                return Next::Go;
+            }
+            Verdict::Reject => {
+                server.abort();
+                stream.count_response_refusal(false);
+                end(stream, b'P', b'D');
+                return Next::End;
+            }
+            Verdict::Drop(ttl) => {
+                stream.count_response_refusal(true);
+                silent_drop(stream, ttl);
+                end(stream, b'P', b'D');
+                return Next::End;
+            }
+            Verdict::Wait => {
+                if deadline.is_none() {
+                    deadline = delay.map(|d| Instant::now() + d);
+                }
+                server.step(deadline).await;
+            }
+        }
+    }
+}
+
+/// Picks a server and connects to it, while the client is watched. `served`
+/// keeps the server's count of the stream.
+async fn connect<'s>(
+    stream: &mut Stream<'_>,
+    shared: &'s Arc<Shared>,
+    held: &mut Option<Held<'s>>,
+) -> Next {
+    let backend = &shared.proxies[stream.backend];
+    let state = &shared.states[stream.backend];
+    let mut random = crate::runtime::random;
+    let group = stream.session.thread.group;
+    let Some(server) = state.balancer.pick(group, b"", &mut random) else {
+        end(stream, b'S', b'C');
+        stream.count_no_server();
+        return Next::End;
+    };
+    stream.server = Some(server);
+    stream.record.queue = stream.elapsed();
+    stream.count_chosen(true);
+    let served = state.balancer.serve(server);
+    let line = &backend.servers[server];
+    let Some(header) = header::build(line, stream) else {
+        end(stream, b'S', b'C');
+        return Next::End;
+    };
+    let options = connect_options(stream);
+    let settings = state.servers[server].settings();
+    stream.count_connection(false);
+    let destination = stream.client.destination;
+    // A connection of a TCP stream is never taken again, but it counts among
+    // the server's.
+    let (address, port) = server::destination(&settings, destination);
+    let key = Key {
+        address,
+        port,
+        name: None,
+        proxy: header,
+    };
+    let place = Place {
+        backend: stream.backend,
+        server,
+    };
+    let private = backend.persistence.reuse == Reuse::Never;
+    let lease = Lease::new(shared, place, key, private);
+    // Told once the client will send nothing and there is nothing to send:
+    // then no attempt is repeated.
+    let abandoned = Notify::new();
+    let opened = {
+        let Stream { record, pipe, .. } = &mut *stream;
+        let open = server::open(
+            backend,
+            &settings,
+            destination,
+            &options,
+            record,
+            abandoned.notified(),
+        );
+        tokio::pin!(open);
+        let Some(client) = pipe.as_deref_mut() else {
+            return Next::End;
+        };
+        loop {
+            // A client which failed is noticed at any time.
+            if client.closed(Side::Client) {
+                break Err(server::Failure::Aborted);
+            }
+            if client.ended(Side::Client) && client.received(Side::Client).is_empty() {
+                abandoned.notify_one();
+            }
+            tokio::select! {
+                biased;
+                opened = &mut open => break opened,
+                _ = client.step(None) => {}
+            }
+        }
+    };
+    let mut transport = match opened {
+        Ok(transport) => transport,
+        Err(failure) => {
+            let (cause, phase) = match failure {
+                server::Failure::Timeout => (b's', b'C'),
+                server::Failure::Refused => (b'S', b'C'),
+                server::Failure::Aborted => (b'C', b'C'),
+            };
+            end(stream, cause, phase);
+            return Next::End;
+        }
+    };
+    let header = &lease.key.proxy;
+    if !header.is_empty() {
+        let limit = millis(backend.timeouts.connect);
+        if write_all(&mut transport, header, limit).await.is_err() {
+            end(stream, b'S', b'C');
+            return Next::End;
+        }
+    }
+    let timeouts = Timeouts {
+        idle: millis(backend.timeouts.server),
+        fin: millis(backend.timeouts.server_fin),
+        independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
+    };
+    let Some(pipe) = pipe(stream) else {
+        return Next::End;
+    };
+    pipe.set_tunnel(millis(backend.timeouts.tunnel));
+    pipe.connect(transport, timeouts);
+    stream.record.connect = stream.elapsed();
+    *held = Some(Held {
+        _served: served,
+        _connection: lease,
+    });
+    Next::Go
+}
+
+/// The stream from the accepted connection to its end.
+async fn serve<'s>(
+    stream: &mut Stream<'_>,
+    shared: &'s Arc<Shared>,
+    held: &mut Option<Held<'s>>,
+) -> Next {
+    let frontend = &shared.proxies[stream.session.frontend];
+    match inspect_request(stream, content_lists(frontend, None), frontend).await {
+        Next::Go => {}
+        next => return next,
+    }
+    // The `use_backend` rules may look at the request.
+    prefetch::request(stream);
+    switching(stream, frontend);
+    let backend = &shared.proxies[stream.backend];
+    // The upgrade comes with the choice of an HTTP backend, before its rules.
+    if backend.mode == Mode::Http {
+        return Next::ToHttp;
+    }
+    stream.assign_backend();
+    if stream.backend != stream.session.frontend {
+        let lists = content_lists(backend, Some(frontend));
+        match inspect_request(stream, lists, backend).await {
+            Next::Go => {}
+            next => return next,
+        }
+    }
+    let Some(client) = pipe(stream) else {
+        return Next::End;
+    };
+    if let Some(cause) = client.cause() {
+        end(stream, cause, b'R');
+        return Next::End;
+    }
+    // The `req` variables are gone once the server is looked for.
+    stream.enter_response_scope();
+    let response = lists(backend, |p| &p.tcp.response);
+    let Some(client) = pipe(stream) else {
+        return Next::End;
+    };
+    client.release_request();
+    let inspects = response.iter().any(|rules| !rules.is_empty());
+    if inspects {
+        client.hold_response();
+    }
+    match connect(stream, shared, held).await {
+        Next::Go => {}
+        next => return next,
+    }
+    // Those which wait for the response are logged at the end anyway.
+    log::server_connected(stream);
+    if inspects {
+        if let Some(server) = pipe(stream) {
+            server.sync_receive(Side::Server);
+        }
+        match inspect_response(stream, response, backend).await {
+            Next::Go => {}
+            next => return next,
+        }
+        if let Some(server) = pipe(stream) {
+            server.release_response();
+        }
+    }
+    if let Some(pipe) = pipe(stream) {
+        while !pipe.finished() {
+            pipe.step(None).await;
+        }
+        if let Some(cause) = pipe.cause() {
+            end(stream, cause, b'D');
+        }
+    }
+    Next::End
+}
+
+/// Serves a connection of a `mode tcp` frontend. Returns what goes on as HTTP.
+pub(crate) async fn run(
+    shared: Arc<Shared>,
+    session: &mut Session,
+    client: Transport,
+) -> Option<Upgrade> {
+    let frontend = &shared.proxies[session.frontend];
+    let bufsize = shared.global.tune.bufsize as usize;
+    let reserve = shared.global.tune.max_rewrite.max(0) as usize;
+    let timeouts = Timeouts {
+        idle: millis(frontend.timeouts.client),
+        fin: millis(frontend.timeouts.client_fin),
+        independent: frontend.options.on.contains(Flags::INDEPENDENT_STREAMS),
+    };
+    let mut pipe = Pipe::new(client, &[], timeouts, bufsize, reserve);
+    // C runs a new stream as a task of its own, after the events which have
+    // come in: what the client sent along with its connection is seen by the
+    // first look of the rules.
+    yield_now().await;
+    pipe.sync_receive(Side::Client);
+    let mut stream = Stream::new(shared.clone(), session, Message::new(0), true);
+    stream.pipe = Some(Box::new(pipe));
+    stream.count_stream(true);
+    log::accepted(&stream);
+    let mut held = None;
+    let next = serve(&mut stream, &shared, &mut held).await;
+    if !matches!(next, Next::ToHttp) {
+        if let Some(pipe) = &mut stream.pipe {
+            pipe.abort();
+            stream.record.bytes_in = pipe.total(Side::Client);
+            stream.record.bytes_out = pipe.total(Side::Server);
+            stream.sent.req_out = pipe.written(Side::Server);
+            stream.sent.res_out = pipe.written(Side::Client);
+        }
+        stream.count_end();
+        stream.release_backend();
+        drop(held);
+        log::stream_ended(&mut stream);
+        stream.count_stream(false);
+        return None;
+    }
+    let pipe = stream.pipe.take()?;
+    let chosen = (stream.backend != stream.session.frontend).then_some(stream.backend);
+    let vars = std::mem::take(&mut stream.vars);
+    let message_vars = std::mem::take(&mut stream.message_vars);
+    let captured = stream.captured;
+    let record = stream.record;
+    let (client, received) = pipe.into_client();
+    Some(Upgrade {
+        client: client?,
+        received,
+        backend: chosen,
+        vars,
+        message_vars,
+        record,
+        captured,
+    })
+}

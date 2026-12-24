@@ -8,7 +8,9 @@ use std::sync::atomic::Ordering;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_core::ip::format_ip;
+use hap_core::time::log_date_millis;
 use hap_http::message::{Block, Message, RequestLine};
+use hap_net::ErrorCode;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Context, LocalTime, Names};
@@ -127,9 +129,27 @@ pub(crate) fn response_read(stream: &mut Stream<'_>) {
     }
 }
 
+/// A `mode tcp` stream has its server: the log of a format which does not wait
+/// for the end.
+pub(crate) fn server_connected(stream: &mut Stream<'_>) {
+    let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
+    if !needs.contains(Needs::BYTES) {
+        stream.record.close = stream.record.connect;
+        log(stream, "txn_connect");
+    }
+}
+
 /// The end of the stream.
 pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
-    if stream.record.pending {
+    // A TCP client which sent nothing is not worth a line with
+    // `option dontlognull`.
+    let null = stream.pipe.is_some()
+        && stream.record.bytes_in == 0
+        && stream.shared.proxies[stream.session.frontend]
+            .options
+            .on
+            .contains(Flags::DONTLOGNULL);
+    if stream.record.pending && !null {
         stream.record.close = stream.elapsed();
         log(stream, "txn_close");
     }
@@ -269,6 +289,67 @@ pub(crate) fn session_error(
         &structured,
         shared.local_time,
     );
+}
+
+/// A connection which ends before it is a session: on a header it had to start
+/// with, or refused by a `tcp-request session` rule after one, which C has no
+/// error code for (`sess_log_embryonic`). `listener` is the name of the `bind`
+/// line.
+pub(crate) fn handshake_error(
+    shared: &Shared,
+    session: &mut Session,
+    code: ErrorCode,
+    listener: Option<&[u8]>,
+) {
+    let at = session.frontend;
+    let proxy = &shared.proxies[at];
+    // Nothing was sent, or nothing is wrong: that is what `dontlognull` is
+    // about.
+    let null = matches!(
+        code,
+        ErrorCode::None
+            | ErrorCode::ProxyEmpty
+            | ErrorCode::ProxyAbort
+            | ErrorCode::CipEmpty
+            | ErrorCode::CipAbort
+    );
+    if null && proxy.options.on.contains(Flags::DONTLOGNULL) || !shared.logs.has_targets(at) {
+        return;
+    }
+    if compiled(&proxy.logging.error).is_some() {
+        session_error(shared, session, 0, *b"PR", true);
+        return;
+    }
+    let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
+        ERR
+    } else {
+        INFO
+    };
+    let (seconds, micros) = session.accepted;
+    let local = (shared.local_time)(seconds);
+    let date = log_date_millis(&local.tm, micros).unwrap_or_default();
+    let peer = match session.source {
+        Some(from) => format!("{}:{}", format_ip(from.ip()), from.port()),
+        None => format!("unix:{}", session.listener),
+    };
+    let listener = match listener {
+        Some(name) => name.to_vec(),
+        None => session.listener.to_string().into_bytes(),
+    };
+    let head = format!("{peer} [{date}] ");
+    let tail = format!(": {}\n", code.text());
+    let line = [
+        head.as_bytes(),
+        &proxy.name,
+        b"/",
+        &listener,
+        tail.as_bytes(),
+    ]
+    .concat();
+    shared.logs.proxies[at]
+        .count
+        .fetch_add(1, Ordering::Relaxed);
+    say(shared, at, level, &line);
 }
 
 /// A session without a stream, as its line sees it.

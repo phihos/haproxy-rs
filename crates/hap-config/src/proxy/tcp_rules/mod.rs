@@ -228,8 +228,6 @@ fn inspect_delay(line: &mut Line, response: bool) -> Outcome {
         ]));
     }
     *delay = value;
-    let name = [first, b" ", what].concat();
-    line.context.not_served(&name);
     Ok(())
 }
 
@@ -430,14 +428,35 @@ fn parse(
     };
 
     let built = condition_of(context, proxy, statement, words, at)?;
-    let served = [&head[..], b" ", name.as_bytes()].concat();
-    context.not_served(&served);
+    if !is_served(&action_parsed) {
+        let served = [&head[..], b" ", name.as_bytes()].concat();
+        context.not_served(&served);
+    }
     Ok(HttpRule {
         action: action_parsed,
         condition: built,
         file: context.file.to_vec(),
         line: context.line,
     })
+}
+
+/// Whether the runtime does what the action of a `tcp-request` or
+/// `tcp-response` rule says.
+fn is_served(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Allow
+            | Action::Reject
+            | Action::Close
+            | Action::ExpectProxy
+            | Action::ExpectNetscalerCip
+            | Action::SetVar { .. }
+            | Action::UnsetVar(_)
+            | Action::SetAddress { .. }
+            | Action::SilentDrop { .. }
+            | Action::Capture { .. }
+            | Action::SwitchToHttp { proto: None }
+    )
 }
 
 /// The condition which may end a rule at word `at`.

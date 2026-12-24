@@ -288,10 +288,11 @@ fn refuse_modes(proxies: &Proxies, diag: &mut Diagnostics) -> bool {
     let mut refused = Unserved::default();
     for proxy in &proxies.list {
         if !proxy.disabled
-            && proxy.mode != Mode::Http
+            && !matches!(proxy.mode, Mode::Tcp | Mode::Http)
             && proxy.binds.iter().any(|b| !b.listen.is_empty())
         {
-            refused.add(b"mode tcp", &proxy.file, proxy.line);
+            let mode = format!("mode {}", proxy.mode.name());
+            refused.add(mode.as_bytes(), &proxy.file, proxy.line);
         }
     }
     refused.refuse(diag)

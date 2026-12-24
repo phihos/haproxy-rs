@@ -148,6 +148,8 @@ fn front_counter(at: usize, c: &Frontend, now: u64, http: bool) -> Option<Field>
         px::RES_OUT => count(c.bytes.res_out),
         px::DREQ => count(c.denied_requests),
         px::DRESP => count(c.denied_responses),
+        px::DCON => count(c.denied_connections),
+        px::DSES => count(c.denied_sessions),
         px::EREQ => count(c.failed_requests),
         px::RATE => current_rate(c.session_rate.now.read(now)),
         px::REQ_RATE => current_rate(c.request_rate.now.read(now)),
@@ -251,6 +253,11 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
     let mut line = Line::new(proxy, TYPE_FE, 0);
     let http = proxy.mode == Mode::Http;
     line.counters(FE, |column| front_counter(column, &c, now, http));
+    // The total of requests is shown for a `mode tcp` frontend too, unlike for
+    // its listeners (`me_generate_field`).
+    if !http && let Some(total) = count(c.requests.iter().sum()) {
+        line.set(px::REQ_TOT, total);
+    }
     let current = state.connections.load(Ordering::Relaxed);
     line.set(px::SVNAME, Field::str(NAME, "FRONTEND"));
     line.set(px::SCUR, Field::u32(GAUGE, current.into()));

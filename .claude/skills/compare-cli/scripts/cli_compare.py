@@ -52,6 +52,135 @@ listen li
 """
 
 
+# The `tcp` group's own: one section per way a `mode tcp` connection can go.
+TCP_CONFIG = """
+global
+    stats socket {dir}/adm.sock level admin
+    stats socket {dir}/op.sock
+    stats socket {dir}/usr.sock level user severity-output number
+    tune.bufsize {bufsize}
+
+defaults
+    mode tcp
+    timeout client 3s
+    timeout server 3s
+    timeout connect 500ms
+
+frontend fe
+    bind 127.0.0.1:{fe}
+    default_backend be
+
+backend be
+    server s1 127.0.0.1:{s1}
+
+listen creject
+    bind 127.0.0.1:{creject}
+    tcp-request connection reject
+    server x 127.0.0.1:{s1}
+
+listen sreject
+    bind 127.0.0.1:{sreject}
+    tcp-request session reject
+    server x 127.0.0.1:{s1}
+
+listen cdrop
+    bind 127.0.0.1:{cdrop}
+    tcp-request connection silent-drop
+    server x 127.0.0.1:{s1}
+
+listen content
+    bind 127.0.0.1:{content}
+    tcp-request inspect-delay 200ms
+    tcp-request content reject if {{ req.payload(0,1) -m str x }}
+    tcp-request content silent-drop if {{ req.payload(0,1) -m str y }}
+    tcp-request content accept
+    server x 127.0.0.1:{s1}
+
+listen response
+    bind 127.0.0.1:{response}
+    tcp-response inspect-delay 1s
+    tcp-response content reject if {{ res.len gt 0 }}
+    server x 127.0.0.1:{s1}
+
+listen dead
+    bind 127.0.0.1:{dead}
+    retries 2
+    server x 127.0.0.1:1
+
+listen none
+    bind 127.0.0.1:{none}
+
+listen header
+    bind 127.0.0.1:{header} accept-proxy
+    server x 127.0.0.1:{s1} send-proxy
+
+listen waiting
+    bind 127.0.0.1:{waiting}
+    timeout client 300ms
+    tcp-request inspect-delay 1s
+    tcp-request content accept if {{ req.len ge 100 }}
+    server x 127.0.0.1:{s1}
+
+listen idle
+    bind 127.0.0.1:{idle}
+    timeout client 300ms
+    server x 127.0.0.1:{s1}
+
+listen silent
+    bind 127.0.0.1:{silent}
+    timeout server 300ms
+    server x 127.0.0.1:{s1}
+
+listen reset
+    bind 127.0.0.1:{reset}
+    server x 127.0.0.1:{rst}
+
+listen upgrade
+    bind 127.0.0.1:{upgrade}
+    tcp-request inspect-delay 1s
+    tcp-request content switch-mode http if HTTP
+    default_backend web
+
+listen hreject
+    mode http
+    bind 127.0.0.1:{hreject}
+    tcp-request content reject
+    server x 127.0.0.1:{s1}
+
+listen hresponse
+    mode http
+    bind 127.0.0.1:{hresponse}
+    tcp-response inspect-delay 1s
+    tcp-response content reject if {{ status 200 }}
+    server x 127.0.0.1:{s1}
+
+backend web
+    mode http
+    server s1 127.0.0.1:{s1}
+"""
+TCP_PORTS = "creject sreject cdrop content response dead none header waiting idle silent reset upgrade hreject hresponse".split()
+
+
+def resetting():
+    """A server which answers the first bytes with a few of its own and then
+    resets."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(50)
+
+    def loop():
+        while True:
+            c, _ = s.accept()
+            c.recv(100)
+            c.sendall(b"some")
+            time.sleep(0.1)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+            c.close()
+
+    threading.Thread(target=loop, daemon=True).start()
+    return s.getsockname()[1]
+
+
 def free_ports(count):
     sockets = [socket.socket() for _ in range(count)]
     for s in sockets:
@@ -95,10 +224,10 @@ def backend(name=b"s1"):
 
 
 class Run:
-    def __init__(self, binary, ports, bufsize):
+    def __init__(self, binary, ports, bufsize, config=CONFIG):
         self.dir = tempfile.mkdtemp(prefix="clic")
         self.ports = ports
-        config = CONFIG.format(dir=self.dir, bufsize=bufsize, **ports)
+        config = config.format(dir=self.dir, bufsize=bufsize, **ports)
         with open(self.dir + "/a.cfg", "w") as f:
             f.write(config)
         self.log = open(self.dir + "/log", "w+b")
@@ -168,6 +297,38 @@ class Run:
         time.sleep(0.3)
         return b"\n".join(out)
 
+    def raw(self, port, steps):
+        """One connection to `port`: bytes are sent, "shut" half-closes,
+        "reset" aborts, a number is a pause; then everything is read."""
+        out = b""
+        s = socket.socket()
+        s.settimeout(2)
+        try:
+            s.connect(("127.0.0.1", self.ports[port]))
+            for step in steps:
+                if step == "shut":
+                    s.shutdown(socket.SHUT_WR)
+                elif step == "reset":
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+                    break
+                elif isinstance(step, float):
+                    time.sleep(step)
+                else:
+                    s.sendall(step)
+            else:
+                while True:
+                    more = s.recv(65536)
+                    if not more:
+                        break
+                    out += more
+        except OSError as e:
+            out += b"<%s>" % type(e).__name__.encode()
+        s.close()
+        time.sleep(0.3)
+        # What a PROXY line says of the ports differs, and a reset for an end.
+        out = re.sub(rb"\d{4,5}", b"N", out).replace(b"<ConnectionResetError>", b"")
+        return out.split(b"\r\n")[0]
+
     def keep(self, name, port, path):
         """A request on the connection `name`, opened when first used: the
         status, the `connection: close` and server of the answer, and whether
@@ -227,6 +388,10 @@ TRAFFIC = [
     ("http", "fe", [b"GET /redir HTTP/1.1\r\nhost: a\r\n\r\n"]),
     ("http", "fe", [b"GET / HTTP/1.1\r\nbad header\x01: x\r\n\r\n"]),
 ]
+
+
+def raw(port, *steps):
+    return ("raw", port, steps)
 
 
 def cli(text, who="adm", **options):
@@ -468,6 +633,44 @@ CASES = {
     ],
 }
 
+REQUEST = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
+TCP_TRAFFIC = [
+    raw("fe", REQUEST, 0.2, "shut"),
+    raw("fe", REQUEST, 0.2, REQUEST, 0.2, "shut"),
+    raw("fe", REQUEST, 0.2, "reset"),
+    raw("creject", b"a"),
+    raw("sreject", b"a"),
+    raw("cdrop"),
+    raw("content", b"xx"),
+    raw("content", b"yy"),
+    raw("content", REQUEST, 0.3, "shut"),
+    raw("response", REQUEST),
+    raw("dead", b"a"),
+    raw("none", b"a"),
+    raw("header", b"PROXY TCP4 1.2.3.4 5.6.7.8 1 2\r\n" + REQUEST, 0.2, "shut"),
+    raw("header", b"GET nothing\r\n"),
+    raw("waiting", b"abc"),
+    raw("waiting", b"abc", 0.1, "reset"),
+    raw("idle", REQUEST),
+    raw("silent", b"abc"),
+    raw("reset", b"abc"),
+    raw("upgrade", REQUEST, 0.2, "shut"),
+    raw("hreject", REQUEST),
+    raw("hresponse", REQUEST),
+]
+CASES["tcp"] = TCP_TRAFFIC + [
+    cli("show stat\n"),
+    cli("show info\n"),
+    cli("disable frontend fe\n"),
+    raw("fe", REQUEST, 0.2, "shut"),
+    cli("show stat fe 1 -1\n", columns="pxname,status"),
+    cli("enable frontend fe\n"),
+    raw("fe", REQUEST, 0.2, "shut"),
+    cli("shutdown frontend fe\n"),
+    raw("fe", REQUEST, 0.2, "shut"),
+    cli("show stat fe 1 -1\n", columns="pxname,status"),
+]
+
 # What depends on the moment or on the machine.
 VOLATILE_INFO = (
     "Pid|Uptime|Uptime_sec|uptime|PoolAlloc_MB|PoolUsed_MB|PoolAlloc_bytes|PoolUsed_bytes|"
@@ -554,8 +757,8 @@ def cut_help(reference, ours, known):
     return "\n".join(out), ours
 
 
-def run_group(binary, ports, steps, bufsize=16384):
-    run = Run(binary, ports, bufsize)
+def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
+    run = Run(binary, ports, bufsize, config)
     results, known = [], set()
     try:
         known = commands(run.talk("adm", [b"expert-mode on;help\n"]).decode("latin1"))
@@ -569,6 +772,9 @@ def run_group(binary, ports, steps, bufsize=16384):
             elif step[0] == "http":
                 out = run.http(step[1], step[2]).decode("latin1")
                 label = f"http {step[1]} {step[2][0][:60]!r}"
+            elif step[0] == "raw":
+                out = run.raw(step[1], step[2]).decode("latin1")
+                label = f"raw {step[1]} {str(step[2])[:80]}"
             elif step[0] == "keep":
                 out = run.keep(*step[1:])
                 label = " ".join(step)
@@ -621,22 +827,26 @@ def main():
     if len(args) != 2:
         sys.exit(__doc__)
     reference, ours = args[0] + "/haproxy", os.path.abspath(args[1])
-    servers = {"s1": backend(), "s2": backend(b"s2")}
+    servers = {"s1": backend(), "s2": backend(b"s2"), "rst": resetting()}
     total = differ = 0
     for name, steps in list(CASES.items()) + [("concurrent", None)]:
         if wanted and wanted not in name:
             continue
         fe, li = free_ports(2)
         ports = dict(servers, fe=fe, li=li)
+        config = CONFIG
+        if name == "tcp":
+            ports.update(zip(TCP_PORTS, free_ports(len(TCP_PORTS))))
+            config = TCP_CONFIG
         if steps is None:
             theirs, mine = concurrent(reference, ports), concurrent(ours, ports)
             known = set()
         else:
             # Rows of typed output with descriptions are cut to the buffer,
             # and where depends on values which are masked.
-            size = 65536 if name in ("stat", "info") else 16384
-            theirs, _ = run_group(reference, ports, steps, size)
-            mine, known = run_group(ours, ports, steps, size)
+            size = 65536 if name in ("stat", "info", "tcp") else 16384
+            theirs, _ = run_group(reference, ports, steps, size, config)
+            mine, known = run_group(ours, ports, steps, size, config)
         for (label, r), (_, o) in zip(theirs, mine):
             total += 1
             r, o = cut_help(r, o, known)
@@ -648,8 +858,33 @@ def main():
     sys.exit(differ != 0)
 
 
+def columns_that_differ(reference, ours):
+    """For CSV of `show stat`: each row with the columns which differ, by
+    name; None if the two are not the same rows."""
+    a, b = reference.split("\n"), ours.split("\n")
+    if len(a) != len(b) or not a[0].startswith("# pxname,svname,"):
+        return None
+    names = a[0][2:].split(",")
+    out = []
+    for r, o in zip(a[1:], b[1:]):
+        x, y = r.split(","), o.split(",")
+        if x[:2] != y[:2] or len(x) != len(y):
+            return None
+        wrong = [f"{n} {i!r}->{j!r}" for n, i, j in zip(names, x, y) if i != j]
+        if wrong:
+            out.append(f"{x[0]}/{x[1]}: " + ", ".join(wrong))
+    return out
+
+
 def show_difference(reference, ours, verbose):
     import difflib
+
+    rows = columns_that_differ(reference, ours)
+    if rows is not None:
+        print("  (reference->ours)")
+        for row in rows if verbose else rows[:14]:
+            print("  " + row)
+        return
 
     lines = list(
         difflib.unified_diff(reference.split("\n"), ours.split("\n"), "reference", "ours", n=0, lineterm="")

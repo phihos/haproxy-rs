@@ -26,6 +26,7 @@ use hap_sample::{Data, Direction, Sample, SmpType, opt};
 pub use redirect::{redirect, server_redirect};
 
 use crate::runtime::Shared;
+use crate::tcp;
 
 /// What the rules decided (`HTTP_RULE_RES_*`).
 #[derive(Debug)]
@@ -110,6 +111,8 @@ pub struct Position {
 /// What rules work on: the stream, which also answers their expressions.
 pub trait Target: LogContext {
     fn message_mut(&mut self, direction: Direction) -> &mut Message;
+    /// The addresses `src` and `dst` see, which rules may change.
+    fn client_mut(&mut self) -> &mut hap_sample::Addresses;
     /// The proxy's error message of `status` (`http_error_message`).
     fn error_message(&mut self, status: u16) -> Option<Message>;
     fn shared(&self) -> &Arc<Shared>;
@@ -345,6 +348,9 @@ fn apply<'a>(
         Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
             scopes.unset(var, limits);
         }),
+        Action::SetAddress { part, value } => {
+            tcp::rules::set_address_from(target, *part, value, phase.options());
+        }
         // The configuration refuses to start with any other action
         // (`is_served`); one that slips through fails the request.
         _ => return Err(Error::Internal),

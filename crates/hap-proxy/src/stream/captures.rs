@@ -41,9 +41,11 @@ fn length(frontend: &Proxy, direction: Direction, index: usize) -> Option<u32> {
     if direction != Direction::Request {
         return None;
     }
-    let inherited = frontend.rules_from.iter().flat_map(|d| &d.http_request);
+    let inherited = frontend.rules_from.iter();
+    let inherited = inherited.flat_map(|d| d.http_request.iter().chain(&d.tcp.content));
     inherited
         .chain(&frontend.http_request)
+        .chain(&frontend.tcp.content)
         .find_map(|rule| match rule.action {
             Action::Capture {
                 slot: CaptureSlot::New { index: i, length },

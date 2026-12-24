@@ -102,3 +102,60 @@ for name, rule, send in [("pause", "http-request pause 1s", b"GET /p HTTP/1.1\r\
         ("tarpit", "timeout tarpit 1s\n    http-request tarpit", b"GET /p HTTP/1.1\r\nHost: a\r\n\r\n")]:
     CASES.append({"name": "leaves-" + name, "config": "    " + rule + "\n    log-format \"TR=%TR Tw=%Tw Ta=%Ta %ST %ts\"\n",
                   "send": [send, 0.2, SHUT], "wait": 1.5})
+# `mode tcp` streams and the headers a connection starts with.
+T = "    mode tcp\n    option tcplog\n"
+PRX = b"PROXY TCP4 10.1.2.3 10.4.5.6 1111 2222\r\n"
+BACK = "    default_backend d\nbackend d\n    mode tcp\n"
+
+
+def tcp(name, config="", send=G, **more):
+    CASES.append(dict(name="tcp-" + name, config=T + config, send=send, **more))
+
+
+tcp("get")
+tcp("shut", send=[G, SHUT])
+tcp("server-close", serve=[REQ, OK, CLOSE])
+tcp("nothing", send=[SHUT], serve=[CLOSE])
+tcp("nothing-null", "    option dontlognull\n", send=[SHUT], serve=[CLOSE])
+tcp("client-reset", send=[G, 0.2, "RESET"], serve=[REQ, 1.0])
+tcp("server-reset", serve=[REQ, 0.1, CLOSE], send=[G, b"more"])
+tcp("client-timeout", "    timeout client 300ms\n    timeout server 5s\n", serve=[REQ], wait=1.0)
+tcp("server-timeout", "    timeout client 5s\n    timeout server 300ms\n", serve=[REQ], wait=1.0)
+tcp("refused", "    retries 2\n" + BACK + "    server x 127.0.0.1:{dead}\n", wait=3.0)
+tcp("connect-timeout", "    retries 0\n" + BACK + "    server x 10.255.255.2:81\n", wait=1.5)
+tcp("no-server", BACK)
+tcp("content-reject", "    tcp-request content reject\n")
+tcp("content-reject-wait", "    tcp-request inspect-delay 200ms\n    tcp-request content reject if WAIT_END\n", wait=0.6)
+tcp("content-timeout", "    timeout client 300ms\n    tcp-request inspect-delay 2s\n    tcp-request content accept if { req.len ge 999 }\n", wait=1.0)
+tcp("content-shut", "    tcp-request inspect-delay 2s\n    tcp-request content reject if { req.len ge 999 }\n", send=[G, SHUT])
+tcp("content-reset", "    tcp-request inspect-delay 2s\n    tcp-request content accept if { req.len ge 999 }\n", send=[G, 0.1, "RESET"])
+tcp("resp-reject", "    tcp-response inspect-delay 500ms\n    tcp-response content reject if { res.len gt 0 }\n")
+tcp("connection-reject", "    tcp-request connection reject\n")
+tcp("session-reject", "    tcp-request session reject\n")
+tcp("vars", "    log-format \"%ci %fi %f %b %s %U %B %ts %Tw/%Tc/%Tt %[req.len] %[res.len]\"\n")
+tcp("early", "    log-format \"%ci %b %s %Tc %ST\"\n", send=[G], wait=0.6)
+tcp("logasap", "    option logasap\n", wait=0.6)
+tcp("capture", "    tcp-request inspect-delay 1s\n    tcp-request content capture req.hdr(host) len 10\n")
+tcp("bytes", serve=[REQ, b"x" * 100000, CLOSE])
+tcp("upgrade", "    tcp-request inspect-delay 1s\n    tcp-request content switch-mode http if HTTP\n    log-format \"%ST %B %U %r %ts\"\n")
+tcp("to-http-backend", "    option httplog\n    default_backend h\nbackend h\n    mode http\n    server x 127.0.0.1:{s1}\n")
+for name, send in [("garbage", [b"GET / HTTP/1.1\r\n\r\n"]), ("truncated", [b"PROXY TCP4 1.2"]), ("empty", [SHUT]),
+                   ("bad", [b"PROXY TCP4 x\r\n"]), ("timeout", b""), ("good", [PRX + G])]:
+    CASES.append({"name": "proxy-" + name, "config": T + "    tcp-request connection expect-proxy layer4\n    timeout client-hs 300ms\n", "send": send, "wait": 0.8})
+# Rules which run before there is a stream use up no number, and an upgraded stream keeps its own.
+tcp("numbers-rules", "    log-format \"%rt\"\n    tcp-request connection accept\n    tcp-request session accept\n")
+tcp("numbers-upgrade", "    tcp-request inspect-delay 1s\n    tcp-request content switch-mode http if HTTP\n    default_backend h\n    log-format \"%rt %ST\"\nbackend h\n    mode http\n    server x 127.0.0.1:{s1}\n", serve=[REQ, OK, REQ, OK], send=[G, 0.3, G])
+# A session rule which refuses after a header: the connection was not a session yet (`session_kill_embryonic`).
+for name, extra in [("", ""), ("-null", "    option dontlognull\n"), ("-format", "    error-log-format \"E %ci %ft %ts\"\n")]:
+    CASES.append({"name": "tcp-session-reject-handshake" + name, "config": T + extra + "    tcp-request connection expect-proxy layer4\n    tcp-request session reject\n", "send": PRX + G})
+tcp("session-drop-handshake", "    tcp-request connection expect-proxy layer4\n    tcp-request session silent-drop\n", send=PRX + G)
+CASES.append({"name": "http-session-reject-handshake", "config": "    tcp-request connection expect-proxy layer4\n    tcp-request session reject\n", "send": PRX + G})
+# `%ST` once an HTTP fetch has looked at the bytes of a TCP stream.
+ST = "    log-format \"%ST %ts\"\n    tcp-request inspect-delay 1s\n"
+for name, rule, send in [
+        ("fetch", "tcp-request content accept if { req.hdr(host) -m found }", G), ("proto", "tcp-request content accept if HTTP", G),
+        ("fetch-reject", "tcp-request content reject if { path -m found }", G), ("not-http", "tcp-request content accept if { req.hdr(host) -m found }", b"hello\r\n\r\n"),
+        ("partial", "tcp-request content accept if { req.hdr(host) -m found }", [b"GET /a", 0.1, SHUT]), ("meth", "tcp-request content accept if METH_GET", G),
+        ("payload", "tcp-request content accept if { req.len gt 0 }", G), ("use-backend", "use_backend d if { req.hdr(host) -m found }\nbackend d\n    mode tcp\n    server x 127.0.0.1:{s1}", G)]:
+    tcp("status-" + name, ST + "    " + rule + "\n", send=send, wait=0.5)
+CASES.append({"name": "tcp-proxy-bad-format", "config": T + "    error-log-format \"E %ci %ft %ts\"\n    tcp-request connection expect-proxy layer4\n", "send": b"GET / HTTP/1.1\r\n\r\n"})

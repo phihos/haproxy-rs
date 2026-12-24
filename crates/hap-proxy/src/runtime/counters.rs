@@ -186,6 +186,9 @@ pub struct Frontend {
     pub bytes: Bytes,
     pub denied_requests: u64,
     pub denied_responses: u64,
+    /// Refused by `tcp-request connection` and by `tcp-request session`.
+    pub denied_connections: u64,
+    pub denied_sessions: u64,
     pub failed_requests: u64,
     pub intercepted: u64,
     pub failed_rewrites: u64,

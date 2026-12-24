@@ -22,6 +22,8 @@ use crate::http_rules::{self, Phase, Position, Verdict, Wait};
 use crate::log;
 use crate::runtime::Shared;
 use crate::server::millis;
+use crate::tcp::content::{self, Decision};
+use crate::tcp::handshake;
 
 /// How processing ends other than by forwarding. The two bytes are the
 /// termination state.
@@ -63,8 +65,12 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let frontend = &shared.proxies[stream.session.frontend];
 
     // filters start (FE): filters
-    // tcp-request content (FE): tcp-rules
     stream.body_sizes[0] = client.split().0.body_size();
+    if !stream.upgraded
+        && let Err(intercept) = content_rules(stream, client, frontend, None).await
+    {
+        return answer(stream, client, intercept).await;
+    }
     stream.count_request();
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
@@ -77,14 +83,24 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if let Err(intercept) = http_process(stream, client, frontend).await {
         return answer(stream, client, intercept).await;
     }
-    switching(stream, frontend);
+    if !stream.backend_chosen {
+        switching(stream, frontend);
+    }
     let backend = &shared.proxies[stream.backend];
+    // A stream upgraded to HTTP cannot be given to a `mode tcp` proxy
+    // (`stream_set_backend`).
+    if backend.mode != Mode::Http {
+        return answer(stream, client, Intercept::Error(500, *b"IR")).await;
+    }
     stream.assign_backend();
-    // filters start (BE), tcp-request content (BE): filters, tcp-rules
-    if stream.backend != stream.session.frontend
-        && let Err(intercept) = http_process(stream, client, backend).await
-    {
-        return answer(stream, client, intercept).await;
+    // filters start (BE): filters
+    if stream.backend != stream.session.frontend {
+        if let Err(intercept) = content_rules(stream, client, backend, Some(frontend)).await {
+            return answer(stream, client, intercept).await;
+        }
+        if let Err(intercept) = http_process(stream, client, backend).await {
+            return answer(stream, client, intercept).await;
+        }
     }
     client_cookie(stream);
     stream.record.request = stream.elapsed();
@@ -143,6 +159,31 @@ async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
     tokio::select! {
         () = sleep(delay) => true,
         () = request.gone() => false,
+    }
+}
+
+/// The `tcp-request content` rules of `proxy`.
+async fn content_rules<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    proxy: &Proxy,
+    ran: Option<&Proxy>,
+) -> Result<(), Intercept<'a>> {
+    let lists = handshake::content_lists(proxy, ran);
+    match content::inspect_request(stream, client, lists, proxy).await {
+        Decision::Accept => Ok(()),
+        Decision::Reject => {
+            stream.count_content_refusal(false);
+            // No status was decided, which counts as one of no class.
+            stream.front(|c| c.responses[0] += 1);
+            Err(Intercept::Abort(*b"PR"))
+        }
+        Decision::Drop(ttl) => {
+            stream.count_content_refusal(true);
+            Err(Intercept::Drop(ttl))
+        }
+        Decision::ClientGone => Err(Intercept::Abort(*b"CR")),
+        Decision::ClientTimeout => Err(Intercept::Abort(*b"cR")),
     }
 }
 
@@ -207,15 +248,13 @@ fn sets<'a>(
 }
 
 /// The `http-request` rules of `proxy` and its `redirect` rules
-/// (`http_process_req_common`).
+/// (`http_process_req_common`). A `mode tcp` frontend has its own run too, on
+/// the streams which were upgraded to HTTP.
 async fn http_process<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     proxy: &'a Proxy,
 ) -> Result<(), Intercept<'a>> {
-    if proxy.mode != Mode::Http {
-        return Ok(());
-    }
     let sets = sets(proxy, None, |p| &p.http_request);
     let mut at = Position::default();
     loop {
@@ -478,37 +517,35 @@ pub(super) async fn response_rules<'r>(
         let Some((proxy, ran)) = *entry else {
             break;
         };
-        if proxy.mode == Mode::Http {
-            let sets = sets(proxy, ran, |p| &p.http_response);
-            match http_rules::run(&sets, &proxy.name, Phase::Response, stream, &mut rules.at) {
-                Verdict::Wait(Wait::Pause(delay)) => {
-                    sleep(delay).await;
-                    continue;
+        let sets = sets(proxy, ran, |p| &p.http_response);
+        match http_rules::run(&sets, &proxy.name, Phase::Response, stream, &mut rules.at) {
+            Verdict::Wait(Wait::Pause(delay)) => {
+                sleep(delay).await;
+                continue;
+            }
+            Verdict::Wait(Wait::Body {
+                time,
+                at_least,
+                no_fail,
+            }) => {
+                let request = stream.request.request_line();
+                let connect = request.is_some_and(|line| line.method == Method::Connect);
+                if !bodyless(&stream.response, connect) {
+                    rules.waiting = Some(BodyWait {
+                        deadline: millis(time).map(|t| Instant::now() + t),
+                        no_fail,
+                        at_least,
+                    });
+                    return Ok(());
                 }
-                Verdict::Wait(Wait::Body {
-                    time,
-                    at_least,
-                    no_fail,
-                }) => {
-                    let request = stream.request.request_line();
-                    let connect = request.is_some_and(|line| line.method == Method::Connect);
-                    if !bodyless(&stream.response, connect) {
-                        rules.waiting = Some(BodyWait {
-                            deadline: millis(time).map(|t| Instant::now() + t),
-                            no_fail,
-                            at_least,
-                        });
-                        return Ok(());
-                    }
-                    continue;
-                }
-                // No response rule sends an interim response.
-                Verdict::Wait(Wait::Interim(_)) => continue,
-                verdict => {
-                    stream.count_verdict(&verdict, Phase::Response);
-                    if let Some(end) = intercept(verdict, Phase::Response) {
-                        return Err(end);
-                    }
+                continue;
+            }
+            // No response rule sends an interim response.
+            Verdict::Wait(Wait::Interim(_)) => continue,
+            verdict => {
+                stream.count_verdict(&verdict, Phase::Response);
+                if let Some(end) = intercept(verdict, Phase::Response) {
+                    return Err(end);
                 }
             }
         }
@@ -537,7 +574,7 @@ pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
 
 /// Picks the backend: the first `use_backend` rule that applies, else
 /// `default_backend`, else the frontend itself.
-fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
+pub(crate) fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
     if !frontend.caps.contains(Caps::FE) {
         return;
     }

@@ -152,8 +152,15 @@ pub trait Context {
         Addresses::default()
     }
 
-    /// The unique id the client's PROXY protocol header carried.
-    fn pp_unique_id(&self) -> Option<&[u8]> {
+    /// The addresses of the connection itself, whatever a PROXY protocol
+    /// header or a rule made of those the client has.
+    fn connection(&self) -> Addresses {
+        self.client()
+    }
+
+    /// The first TLV of type `kind` at position `from` or later in the PROXY
+    /// protocol header of the client, with its position.
+    fn pp_tlv(&self, _kind: u8, _from: usize) -> Option<(usize, &[u8])> {
         None
     }
 

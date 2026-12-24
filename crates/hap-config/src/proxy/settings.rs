@@ -274,11 +274,6 @@ pub(super) fn timeout(line: &mut Line) -> Outcome {
         }
     };
 
-    // Half-closed connections do not have a time of their own yet.
-    if matches!(what, b"client-fin" | b"server-fin") {
-        line.context.not_served(&[b"timeout ", what].concat());
-    }
-
     // The last complaint wins, and the value is taken all the same.
     let proxy_name = line.proxy.name.clone();
     let kind = line.proxy.caps.type_name();

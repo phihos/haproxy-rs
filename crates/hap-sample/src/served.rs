@@ -14,7 +14,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Context::check_user, Context::user_groups", &["http_auth", "http_auth_group"]),
     ("Context::hardening", &["bs.hdng.fixed", "bs.hdng.found", "fs.hdng.fixed", "fs.hdng.found"]),
     ("Context::process_uuid for the worker", &["worker_id"]),
-    ("Context::pp_unique_id", &["fc_pp_unique_id"]),
     ("Names::listener with the name of the bind line", &["so_name"]),
     ("Context::condition", &["when(normal)", "when(error)", "when(forwarded)", "when(toapplet)", "when(processed)"]),
     ("Context::debug_event", &["debug"]),

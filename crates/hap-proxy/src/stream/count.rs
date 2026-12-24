@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use hap_config::proxy::Mode;
+use hap_config::proxy::{Caps, Mode};
 
 use super::Stream;
 use crate::http_rules::{Phase, Verdict};
@@ -20,13 +20,13 @@ pub(crate) fn class(status: u16) -> usize {
 }
 
 impl Stream<'_> {
-    pub(super) fn front(&self, change: impl Fn(&mut counters::Frontend)) {
+    pub(crate) fn front(&self, change: impl Fn(&mut counters::Frontend)) {
         let shared = &self.shared;
         change(&mut shared.states[self.session.frontend].front.lock());
         change(&mut shared.listeners[self.session.socket].counters.lock());
     }
 
-    fn back(&self, change: impl FnOnce(&mut counters::Backend)) {
+    pub(crate) fn back(&self, change: impl FnOnce(&mut counters::Backend)) {
         change(&mut self.shared.states[self.backend].back.lock());
     }
 
@@ -42,13 +42,13 @@ impl Stream<'_> {
     }
 
     /// Changes the counters of the backend and of the server alike.
-    fn both(&self, change: impl Fn(&mut counters::Backend)) {
+    pub(crate) fn both(&self, change: impl Fn(&mut counters::Backend)) {
         self.back(&change);
         self.server_counters(&change);
     }
 
     /// A stream starts and ends (`stream_new`, `stream_free`).
-    pub(super) fn count_stream(&self, begins: bool) {
+    pub(crate) fn count_stream(&self, begins: bool) {
         let mut totals = self.shared.totals.lock();
         if begins {
             totals.current_streams += 1;
@@ -114,6 +114,25 @@ impl Stream<'_> {
         }
     }
 
+    /// What a `tcp-request content` rule which refuses counts: the backend
+    /// only with `silent-drop` (`tcp_exec_action_silent_drop`).
+    pub(crate) fn count_content_refusal(&self, dropped: bool) {
+        self.front(|c| c.denied_requests += 1);
+        if dropped && self.assigned {
+            self.back(|c| c.denied_requests += 1);
+        }
+    }
+
+    /// And a `tcp-response content` rule.
+    pub(crate) fn count_response_refusal(&self, dropped: bool) {
+        if dropped {
+            self.count_content_refusal(true);
+        } else {
+            self.front(|c| c.denied_responses += 1);
+            self.both(|c| c.denied_responses += 1);
+        }
+    }
+
     /// The backend counts the stream from now on (`stream_set_backend`).
     pub(super) fn count_backend(&self) {
         let now = self.shared.clock.now();
@@ -127,12 +146,12 @@ impl Stream<'_> {
     }
 
     /// There is no server to choose.
-    pub(super) fn count_no_server(&self) {
+    pub(crate) fn count_no_server(&self) {
         self.back(|c| c.failed_connections += 1);
     }
 
     /// A server is chosen, by load balancing or not (`assign_server`).
-    pub(super) fn count_chosen(&self, balanced: bool) {
+    pub(crate) fn count_chosen(&self, balanced: bool) {
         if balanced {
             self.both(|c| c.balanced += 1);
         }
@@ -140,7 +159,7 @@ impl Stream<'_> {
     }
 
     /// A connection to the server is about to be used (`connect_server`).
-    pub(super) fn count_connection(&mut self, reused: bool) {
+    pub(crate) fn count_connection(&mut self, reused: bool) {
         self.both(|c| {
             if reused {
                 c.reuses += 1;
@@ -172,7 +191,7 @@ impl Stream<'_> {
     }
 
     /// The end of the stream: status, bytes, times and how it went wrong.
-    pub(super) fn count_end(&mut self) {
+    pub(crate) fn count_end(&mut self) {
         let shared = self.shared.clone();
         let assigned = self.assigned;
         let http = |proxy: usize| shared.proxies[proxy].mode == Mode::Http;
@@ -196,6 +215,11 @@ impl Stream<'_> {
         self.front(|c| c.bytes += bytes);
         if assigned {
             self.both(|c| c.bytes += bytes);
+        } else if self.backend == self.session.frontend
+            && shared.proxies[self.backend].caps.contains(Caps::BE)
+        {
+            // A stream belongs to a `listen` section's backend from the start.
+            self.back(|c| c.bytes += bytes);
         }
         self.count_failure();
         self.count_times();
@@ -212,9 +236,30 @@ impl Stream<'_> {
     fn count_failure(&self) {
         let [cause, state] = self.termination;
         let started = state != b'R';
+        let shared_caps_backend = self.shared.proxies[self.backend].caps.contains(Caps::BE);
         let retries = u64::from(self.record.retries);
         if retries != 0 {
-            self.both(|c| c.retries += retries);
+            // Each attempt is a connection and a session of the server.
+            self.both(|c| {
+                c.retries += retries;
+                c.connects += retries;
+            });
+            self.server_counters(|c| c.sessions += retries);
+        }
+        // A `mode tcp` stream has no analyser which would count an abort of
+        // its own: `process_stream` and `sess_set_term_flags` do.
+        if self.pipe.is_some() {
+            match cause {
+                b'C' | b'c' if !started => {
+                    self.front(|c| c.failed_requests += 1);
+                    if shared_caps_backend {
+                        self.back(|c| c.client_aborts += 1);
+                    }
+                    return;
+                }
+                b'S' if state == b'D' => self.both(|c| c.failed_responses += 1),
+                _ => {}
+            }
         }
         match cause {
             b'C' | b'c' if started => {
@@ -237,7 +282,13 @@ impl Stream<'_> {
 
     fn count_times(&self) {
         let record = &self.record;
-        if record.connect < 0 || record.data < 0 {
+        // A `mode tcp` backend has no response to wait for.
+        let data = if self.shared.proxies[self.backend].mode == Mode::Http {
+            record.data
+        } else {
+            record.connect
+        };
+        if record.connect < 0 || data < 0 {
             return;
         }
         let request = record.request.max(0);
@@ -245,7 +296,7 @@ impl Stream<'_> {
         let times = [
             time(record.queue - request),
             time(record.connect - record.queue),
-            time(record.data - record.connect),
+            time(data - record.connect),
             time(self.elapsed()),
         ];
         self.both(|counters| {

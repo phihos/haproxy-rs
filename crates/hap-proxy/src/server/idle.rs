@@ -29,6 +29,10 @@ pub struct Key {
     pub port: u16,
     /// The value of `pool-conn-name`.
     pub name: Option<Vec<u8>>,
+    /// The PROXY protocol header the server is told first, empty without one
+    /// (`proxy_prehash`): the connection carries that client's addresses and
+    /// TLVs.
+    pub proxy: Vec<u8>,
 }
 
 /// The server a connection belongs to.
@@ -708,6 +712,7 @@ mod tests {
             address: Address::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 80,
             name: None,
+            proxy: Vec::new(),
         }
     }
 

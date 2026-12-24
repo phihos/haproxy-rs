@@ -57,7 +57,7 @@ impl System for TestSystem {
     }
 }
 
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.local_addr().expect("address").port()
 }
@@ -76,14 +76,14 @@ fn dead_port() -> (u16, impl Sized) {
 }
 
 /// A running proxy, stopped when dropped.
-struct Proxying {
+pub(crate) struct Proxying {
     shared: Arc<Shared>,
     running: Option<runtime::Running>,
 }
 
 impl Proxying {
     /// Runs `config`, whose `bind` lines all have one address.
-    fn start(config: &str) -> Proxying {
+    pub(crate) fn start(config: &str) -> Proxying {
         Proxying::with(config, 1, 100)
     }
 

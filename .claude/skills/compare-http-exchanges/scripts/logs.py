@@ -142,6 +142,9 @@ MASKS = [
     # %TR/%Tw/%Tc/%Tr/%Ta: which are -1 matters, how long the others took does not
     (rb" \+?(-1|\d+)/(-1|\d+)/(-1|\d+)/(-1|\d+)/\+?\d+ ",
      lambda m: b" " + b"/".join(b"-1" if p == b"-1" else b"T" for p in m.group(0).strip().split(b"/")) + b" "),
+    # %Tw/%Tc/%Tt of `option tcplog`
+    (rb" (-1|\d+)/(-1|\d+)/\+?\d+ ",
+     lambda m: b" " + b"/".join(b"-1" if p == b"-1" else b"T" for p in m.group(0).strip().split(b"/")) + b" "),
     (rb"\b(bp|sp)=\d+", rb"\1=PORT"),
     # named timers: which are -1 or 0 matters
     (rb"\b(T[a-zA-Z])=(\+?)[1-9]\d*", rb"\1=\2T"),

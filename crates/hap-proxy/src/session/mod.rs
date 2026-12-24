@@ -4,11 +4,13 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use hap_config::proxy::Mode;
 use hap_http::h1::{Hardening, Options, ParseError, Parser};
 use hap_http::message::Message;
-use hap_net::Transport;
+use hap_net::{Tlv, Transport};
+use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
@@ -19,6 +21,7 @@ use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stream::{Outcome, Stream};
+use crate::tcp::{self, handshake};
 
 /// What a connection keeps from one stream to the next.
 pub struct Session {
@@ -28,6 +31,8 @@ pub struct Session {
     pub thread: ThreadInfo,
     pub source: Option<SocketAddr>,
     pub destination: Option<SocketAddr>,
+    /// Those of the connection itself, which `fc_src` and `fc_dst` see.
+    pub connection: Addresses,
     /// When it was accepted, or the previous response ended.
     pub accepted: (i64, u32),
     /// The same moment on the clock which the timers of the logs use.
@@ -47,6 +52,8 @@ pub struct Session {
     /// A server asked for authentication which ties it to the connection:
     /// the next request goes there too (`SESS_FL_PREFER_LAST`).
     pub prefer_last: bool,
+    /// What a PROXY protocol header carried besides the addresses.
+    pub tlvs: Vec<Tlv>,
 }
 
 /// How the wait for a request ended.
@@ -214,9 +221,42 @@ fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool
     }
 }
 
-/// Serves a connection accepted for the frontend of `session`.
-pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport) {
+/// Serves a connection accepted on the `bind` line `bind` of the frontend of
+/// `session`.
+pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
+    // The hardening of the parser goes by the real peer, not what the PROXY
+    // protocol says.
     let options = parser_options(&shared, session.hardening, session.source);
+    session.accepted = now();
+    session.accepted_at = Instant::now();
+    let Some(mut transport) = handshake::accept(&shared, &mut session, bind, transport).await
+    else {
+        return;
+    };
+    count(&shared, &session);
+    let mut upgrade = None;
+    if shared.proxies[session.frontend].mode == Mode::Tcp {
+        let Some(next) = tcp::stream::run(shared.clone(), &mut session, transport).await else {
+            return;
+        };
+        transport = next.client;
+        // The connection gets the HTTP/1 mux now and is counted as
+        // one of its sessions.
+        for counters in [
+            &shared.states[session.frontend].front,
+            &shared.listeners[session.socket].counters,
+        ] {
+            counters.lock().h1_sessions += 1;
+        }
+        upgrade = Some((
+            next.received,
+            next.backend,
+            next.vars,
+            next.message_vars,
+            next.record,
+            next.captured,
+        ));
+    }
     let (read, writer) = tokio::io::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
@@ -224,9 +264,9 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
         Parser::request(options),
         shared.payload_limit(),
     );
-    session.accepted = now();
-    session.accepted_at = Instant::now();
-    count(&shared, &session);
+    if let Some((received, ..)) = &upgrade {
+        front.reader.buffer.extend_from_slice(received);
+    }
     let mut first = true;
     loop {
         front.reset(Parser::request(options));
@@ -257,7 +297,16 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, transport: Transport
                 shared.closing(session.frontend),
             );
         }
-        let stream = Stream::new(shared.clone(), &mut session, message, first);
+        // The stream which was upgraded keeps what it had, its number too.
+        let unused = AtomicU32::new(0);
+        let numbers = match upgrade {
+            Some(_) => &unused,
+            None => &shared.logs.requests,
+        };
+        let mut stream = Stream::numbered(shared.clone(), &mut session, message, first, numbers);
+        if let Some((_, backend, vars, message_vars, record, captured)) = upgrade.take() {
+            stream.upgraded(backend, vars, message_vars, record, captured);
+        }
         match stream.run(&mut front).await {
             Outcome::KeepAlive => {}
             Outcome::Close => break,

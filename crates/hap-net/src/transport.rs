@@ -236,6 +236,21 @@ impl Transport {
         }
     }
 
+    /// Reads what has already arrived, without waiting: `WouldBlock` if there
+    /// is nothing.
+    pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.socket().read(buf)?;
+        if read == 0 {
+            self.linger_risk = false;
+        }
+        Ok(read)
+    }
+
+    /// Half-closes the sending side.
+    pub fn shutdown_write(&self) -> io::Result<()> {
+        self.socket().shutdown(Shutdown::Write)
+    }
+
     /// Half-closes the receiving side.
     pub fn shutdown_read(&self) -> io::Result<()> {
         self.socket().shutdown(Shutdown::Read)

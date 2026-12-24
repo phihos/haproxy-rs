@@ -21,8 +21,8 @@ use parking_lot::Mutex;
 pub(crate) use needs::Needs;
 pub(crate) use record::{Record, payload};
 pub(crate) use stream::{
-    accepted, address, proxy_event, request_processed, request_read, response_read, session_error,
-    stream_ended, unique_id,
+    accepted, address, handshake_error, proxy_event, request_processed, request_read,
+    response_read, server_connected, session_error, stream_ended, unique_id,
 };
 
 use target::Destination;

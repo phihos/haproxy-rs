@@ -1,0 +1,203 @@
+//! A connection before it is a session: the `tcp-request connection` rules, the
+//! NetScaler and PROXY protocol headers it has to send, and the
+//! `tcp-request session` rules.
+//! C: session.c: session_accept_fd, conn_complete_session,
+//! session_expire_embryonic
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+
+use hap_config::proxy::Proxy;
+use hap_config::proxy::http_rules::HttpRule;
+use hap_http::message::Message;
+use hap_net::{ErrorCode, Transport, recv_netscaler_cip, recv_proxy};
+use hap_sample::Direction;
+use tokio::time::timeout;
+
+use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
+use crate::log;
+use crate::runtime::Shared;
+use crate::server::millis;
+use crate::session::Session;
+use crate::stream::Stream;
+
+/// The rule lists of one kind: those of the `defaults` section of `proxy`,
+/// then its own.
+pub fn lists<'a>(proxy: &'a Proxy, of: fn(&'a Proxy) -> &'a Vec<HttpRule>) -> Lists<'a> {
+    let defaults = proxy.rules_from.as_deref();
+    [
+        defaults.map_or(&[], |d| of(d).as_slice()),
+        of(proxy).as_slice(),
+    ]
+}
+
+/// The `tcp-request content` rules of `proxy`: those of its `defaults`
+/// section, unless `ran` has run them already, and its own.
+pub fn content_lists<'a>(proxy: &'a Proxy, ran: Option<&Proxy>) -> Lists<'a> {
+    let mut content = lists(proxy, |p| &p.tcp.content);
+    if let Some(ran) = ran
+        && let (Some(a), Some(b)) = (&proxy.rules_from, &ran.rules_from)
+        && Arc::ptr_eq(a, b)
+    {
+        content[0] = &[];
+    }
+    content
+}
+
+/// Runs rules that need no data. False if they refuse the connection; with
+/// `silent-drop` the TTL is in `drop`.
+fn apply(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+    lists: Lists<'_>,
+    expect: &mut Expect,
+    drop: &mut Option<u8>,
+) -> bool {
+    if lists.iter().all(|rules| rules.is_empty()) {
+        return true;
+    }
+    let proxy = &shared.proxies[session.frontend];
+    let unused = AtomicU32::new(0);
+    let mut stream = Stream::numbered(shared.clone(), session, Message::new(0), true, &unused);
+    let verdict = rules::run(
+        lists,
+        &proxy.name,
+        Direction::Request,
+        Finality::FINAL,
+        &mut stream,
+        expect,
+        &mut Position::default(),
+    );
+    let client = stream.client;
+    session.source = client.source;
+    session.destination = client.destination;
+    match verdict {
+        Verdict::Accept => true,
+        Verdict::Drop(ttl) => {
+            *drop = Some(ttl);
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Receives the headers the connection has to start with.
+async fn headers(
+    shared: &Shared,
+    session: &mut Session,
+    transport: &mut Transport,
+    expect: Expect,
+    magic: u32,
+) -> Result<(), ErrorCode> {
+    let bufsize = shared.global.tune.bufsize as usize;
+    if expect.netscaler_cip {
+        let header = recv_netscaler_cip(transport, bufsize, magic).await?;
+        session.source = Some(header.source);
+        session.destination = Some(header.destination);
+    }
+    if expect.proxy {
+        let header = recv_proxy(transport, bufsize)
+            .await
+            .map_err(|error| error.code())?;
+        if let Some((source, destination)) = header.addresses {
+            session.source = Some(source);
+            session.destination = Some(destination);
+        }
+        session.tlvs = header.tlvs;
+    }
+    Ok(())
+}
+
+/// Counts a connection the rules have refused, for the frontend and the
+/// `bind` line (`tcp_exec_l4_rules`, `tcp_exec_l5_rules`). `silent-drop` is
+/// counted as a refused request at either level.
+fn count_refusal(shared: &Shared, session: &Session, level: Level, dropped: bool) {
+    for counters in [
+        &shared.states[session.frontend].front,
+        &shared.listeners[session.socket].counters,
+    ] {
+        let mut counters = counters.lock();
+        match level {
+            _ if dropped => counters.denied_requests += 1,
+            Level::Connection => counters.denied_connections += 1,
+            Level::Session => counters.denied_sessions += 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Level {
+    Connection,
+    Session,
+}
+
+/// Takes a new connection of the frontend of `session` to the point where it
+/// is served. `None` if it was refused or gave up, and is gone.
+pub async fn accept(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+    bind: usize,
+    mut transport: Transport,
+) -> Option<Transport> {
+    let frontend = &shared.proxies[session.frontend];
+    let line = &frontend.binds[bind];
+    let mut expect = Expect {
+        proxy: line.accept_proxy,
+        netscaler_cip: line.netscaler_cip.is_some(),
+    };
+    let mut drop = None;
+    let connection = lists(frontend, |p| &p.tcp.connection);
+    let ran = connection.iter().any(|rules| !rules.is_empty());
+    if !apply(shared, session, connection, &mut expect, &mut drop) {
+        count_refusal(shared, session, Level::Connection, drop.is_some());
+        match drop {
+            Some(ttl) => transport.silent_drop(ttl),
+            // A single reset.
+            None => transport.set_linger_risk(true),
+        }
+        return None;
+    }
+    // `set-src` and its siblings change the connection itself here, which a
+    // PROXY header does not.
+    if ran {
+        session.connection = hap_sample::Addresses {
+            source: session.source,
+            destination: session.destination,
+        };
+    }
+    if expect.proxy || expect.netscaler_cip {
+        let timeouts = &frontend.timeouts;
+        let limit = millis(timeouts.client_hs).or_else(|| millis(timeouts.client));
+        let magic = line.netscaler_cip.unwrap_or_default();
+        let received = headers(shared, session, &mut transport, expect, magic);
+        let done = match limit {
+            // The header which did not come is the one waited for first.
+            Some(limit) => timeout(limit, received)
+                .await
+                .unwrap_or(Err(if expect.proxy {
+                    ErrorCode::ProxyTimeout
+                } else {
+                    ErrorCode::CipTimeout
+                })),
+            None => received.await,
+        };
+        if let Err(code) = done {
+            log::handshake_error(shared, session, code, line.name.as_deref());
+            return None;
+        }
+        session.handshake = session.accepted_at.elapsed().as_millis() as i64;
+    }
+    let rules = lists(frontend, |p| &p.tcp.session);
+    if !apply(shared, session, rules, &mut expect, &mut drop) {
+        count_refusal(shared, session, Level::Session, drop.is_some());
+        // Only a connection which had a handshake to do is logged.
+        if expect.proxy || expect.netscaler_cip {
+            log::handshake_error(shared, session, ErrorCode::None, line.name.as_deref());
+        }
+        if let Some(ttl) = drop {
+            transport.silent_drop(ttl);
+        }
+        return None;
+    }
+    Some(transport)
+}

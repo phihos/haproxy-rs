@@ -1,5 +1,6 @@
 //! After a `101` or an accepted `CONNECT`, bytes pass both ways as they come,
-//! as tunnel blocks of messages. `tcp` mode will forward through here.
+//! as tunnel blocks of messages. `mode tcp` streams have no messages and use
+//! [`crate::tcp::pipe`].
 
 use std::cell::Cell;
 use std::time::Duration;

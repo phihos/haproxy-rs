@@ -28,6 +28,24 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/reuseload.py BINARY alw
 CLI commands. Under load compare the two histograms of `reuseload.py`: the `408`s are the server's junk taken for an
 answer, as often in the reference. The reference closes idle server connections with a reset, and hands a new
 client connection to the threads in turn, which ours does not: cases with `nbthread` compare answers only.
+## TCP, the PROXY protocol, content rules
+
+`tcp.py CASES.py` scripts both ends of one connection (send, pause, half-close, reset, slow reads) and compares bytes, how
+each end saw the connection end, and when. `cases_tcp.py` (half-closes, timeouts, big transfers), `cases_tcp_connect.py`,
+`cases_tcprules.py`, `cases_tcprules_http.py`, `cases_tcp_http.py` (HTTP fetches on raw bytes), `cases_proxy.py` (headers
+split at every byte, TLVs, `send-proxy`). `SHOW=1` prints what the reference does, which is the fastest way to learn a
+behaviour before writing it. Run the files one after another: `for f in cases_tcp*.py cases_proxy.py; do ...; done`.
+
+- A case that only differs when data races the first look at a connection (content rules without `inspect-delay`) is
+  no case: add the delay or send later.
+- Known differences: how many bytes a stuck server got before the reset depends on kernel buffers.
+- Whether a rule without `inspect-delay` sees data sent right after connecting is chance in both (about 9 in 10 with one
+  thread, a few in 100 with two, when the machine is quiet).
+- A server end that reads until eof closes then: to see a half-close timeout, make the silent end sleep instead.
+
+A reference test that fails only on a part that is not yours (a `log` line, a fetch) still proves the rest: copy it, delete
+that part (`sed '/^syslog/,/^} -start/d; /^\s*log\b/d'`) and run `HAPROXY_PROGRAM=target/debug/haproxy
+../upstream/bin/vtest -t 8 COPY.vtc` (exit 0 passed, 77 skipped), then the same with the reference.
 
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
@@ -82,6 +100,14 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
 - `10.255.255.1` is answered by this sandbox's egress proxy; do not use it for connect timeouts.
 
 ## How the reference behaves where guessing goes wrong
+
+- In TCP mode a client half-close is forwarded; it aborts a connection attempt only while a retry is awaited and nothing
+  is pending. A connection attempt goes on after `timeout client`.
+- `tcp-response content` rules run when the server is connected, before any response: without `inspect-delay` that is
+  their only run. `close` there loses what the server sent in TCP mode.
+- `tcp-request content` in HTTP mode runs on the parsed request, and the client timeout does not run while it waits for
+  `inspect-delay` once the request is complete.
+- HTTP request fetches work on the raw bytes of a TCP stream (`smp_prefetch_htx`); response ones do not.
 
 - A client that half-closes after a whole request gets nothing (`abortonclose`); one that half-closes inside a request
   gets 400, and so does an upload that stalls until `timeout client` (not 408).

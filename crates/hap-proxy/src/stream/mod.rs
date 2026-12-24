@@ -24,20 +24,26 @@ mod tunnel;
 
 pub(crate) use count::class;
 
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_http::message::Message;
+use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 
-use captures::Captured;
+pub(crate) use captures::Captured;
 
 use crate::errors::Sources;
 use crate::log::{self, Record};
 use crate::runtime::Shared;
 use crate::runtime::counters;
 use crate::session::Session;
+use crate::tcp::pipe::Pipe;
+use crate::tcp::prefetch::Head;
 use client::Client;
+pub(crate) use phases::switching;
+pub(crate) use transfer::connect_options;
 
 /// Whether the client connection goes on after the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +65,22 @@ pub struct Stream<'a> {
     /// The frontend until a backend is chosen.
     pub backend: usize,
     pub server: Option<usize>,
+    /// The addresses as `src` and `dst` see them: those of the session, which
+    /// rules may change for this stream.
+    pub client: Addresses,
+    /// The connections of a `mode tcp` stream, which has no messages.
+    pub pipe: Option<Box<Pipe>>,
+    /// Whether the frontend's `tcp-request content` rules have run, and the
+    /// backend is chosen, in the `mode tcp` stream this one was.
+    pub upgraded: bool,
+    /// What the HTTP fetches make of the bytes of a `mode tcp` request, and
+    /// how many of them that is for.
+    pub head: Head,
+    pub head_seen: usize,
+    /// Whether an HTTP fetch has looked at the bytes of a `mode tcp` stream,
+    /// which makes C give the stream a transaction.
+    pub http_seen: Cell<bool>,
+    pub backend_chosen: bool,
     /// `txn` variables.
     pub vars: Vars,
     /// `req` and then `res` variables.
@@ -98,15 +120,33 @@ impl<'a> Stream<'a> {
         request: Message,
         first: bool,
     ) -> Stream<'a> {
+        let counter = shared.clone();
+        Stream::numbered(shared, session, request, first, &counter.logs.requests)
+    }
+
+    /// A stream which takes its number (`%rt`) from `numbers`. One which only
+    /// serves to run rules before there is a stream, or which goes on as
+    /// another, must not use up one of the process's.
+    pub(crate) fn numbered(
+        shared: Arc<Shared>,
+        session: &'a mut Session,
+        request: Message,
+        first: bool,
+        numbers: &AtomicU32,
+    ) -> Stream<'a> {
         let capacity = shared.message_capacity();
         let backend = session.frontend;
         let uri = request
             .request_line()
             .map(|line| context::format_request_line(line, shared.uri_length));
-        let mut record = Record::new(session, &shared.logs.requests);
+        let mut record = Record::new(session, numbers);
         record.bytes_in = log::payload(&request);
         let frontend = &shared.proxies[session.frontend];
         let captured = Captured::new(frontend);
+        let client = Addresses {
+            source: session.source,
+            destination: session.destination,
+        };
         Stream {
             shared,
             session,
@@ -114,6 +154,13 @@ impl<'a> Stream<'a> {
             response: Message::new(capacity),
             backend,
             server: None,
+            client,
+            pipe: None,
+            upgraded: false,
+            head: Head::default(),
+            head_seen: 0,
+            http_seen: Cell::new(false),
+            backend_chosen: false,
             vars: Vars::default(),
             message_vars: Vars::default(),
             response_scope: false,
@@ -164,7 +211,7 @@ impl<'a> Stream<'a> {
     }
 
     /// The backend is chosen and counts the stream from now on.
-    fn assign_backend(&mut self) {
+    pub(crate) fn assign_backend(&mut self) {
         let state = &self.shared.states[self.backend];
         state.streams.fetch_add(1, Ordering::Relaxed);
         state.current.fetch_add(1, Ordering::Relaxed);
@@ -172,16 +219,45 @@ impl<'a> Stream<'a> {
         self.count_backend();
     }
 
-    /// Runs the stream to its end.
-    pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
-        self.count_stream(true);
-        log::accepted(&self);
-        let outcome = phases::run(&mut self, client).await;
-        self.count_end();
+    /// The stream is over for the backend which counted it.
+    pub(crate) fn release_backend(&mut self) {
         if std::mem::take(&mut self.assigned) {
             let state = &self.shared.states[self.backend];
             state.current.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    /// Takes over the backend and the variables of the `mode tcp` stream this
+    /// one was.
+    pub(crate) fn upgraded(
+        &mut self,
+        backend: Option<usize>,
+        vars: Vars,
+        message_vars: Vars,
+        record: Record,
+        captured: Captured,
+    ) {
+        self.captured = captured;
+        // The log line is that of the whole stream.
+        let bytes_in = self.record.bytes_in;
+        self.record = Record { bytes_in, ..record };
+        self.backend = backend.unwrap_or(self.backend);
+        self.upgraded = true;
+        self.backend_chosen = backend.is_some();
+        self.vars = vars;
+        self.message_vars = message_vars;
+    }
+
+    /// Runs the stream to its end.
+    pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
+        // An upgraded stream has been counted and announced already.
+        if !self.upgraded {
+            self.count_stream(true);
+            log::accepted(&self);
+        }
+        let outcome = phases::run(&mut self, client).await;
+        self.count_end();
+        self.release_backend();
         if !self.unlogged {
             log::stream_ended(&mut self);
         }

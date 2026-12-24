@@ -632,6 +632,7 @@ fn is_served(action: &Action) -> bool {
             | Action::Pause(_)
             | Action::UpdateMap { .. }
             | Action::Capture { .. }
+            | Action::SetAddress { .. }
             | Action::WaitForBody {
                 large_buffer: false,
                 ..
