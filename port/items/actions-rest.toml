@@ -1,7 +1,7 @@
 title = "The remaining request and connection actions"
 status = "ready"
 priority = 10
-depends_on = ["http-rules", "server-connections", "tcp-proxying", "logging-core"]
+depends_on = ["http-rules", "server-queues", "tcp-proxying", "logging-core"]
 touches = ["crates/hap-proxy/src/http_rules/"]
 subsystems = []
 upstream = ["src/http_act.c", "src/tcp_act.c", "src/stream.c: set-log-level, set-nice, set-retries", "src/queue.c: set-priority-*", "src/vars.c: set-vars-from-map"]

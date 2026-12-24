@@ -1,7 +1,7 @@
 title = "HTTP/2 connections to servers, WebSocket over HTTP/2"
 status = "ready"
 priority = 10
-depends_on = ["h2-frontend", "server-connections", "config-server-options"]
+depends_on = ["h2-frontend", "server-queues", "config-server-options"]
 touches = ["crates/hap-proxy/src/h2/"]
 subsystems = []
 upstream = ["src/mux_h2.c: the backend side, h2s_snd_bhdrs(), h2c_bck_*()", "src/backend.c: conn_install_mux_be(), srv_ws handling"]

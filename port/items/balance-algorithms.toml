@@ -1,0 +1,14 @@
+title = "Load balancing: the remaining algorithms and hash types, server and backend fetches"
+status = "ready"
+priority = 8
+depends_on = ["server-connections"]
+touches = ["crates/hap-proxy/src/balance/", "crates/hap-sample/src/fetch/proxies.rs"]
+subsystems = []
+upstream = ["src/lb_chash.c, src/lb_fas.c, src/lb_fwlc.c, src/lb_map.c, src/lb_ss.c", "src/backend.c: get_server_*(), gen_hash(), the fetches at the end", "src/server.c, src/proxy.c: fetches"]
+vtc = ["reg-tests/balance/balance-hash-maxconn.vtc"]
+details = """
+leastconn, first, source, static-rr, url_param, hdr, rdp-cookie, hash, random(n), hash-type with every function and modifier, hash-balance-factor, hash-key of servers, allbackups. Without a `balance` line and for a bare
+`balance`, C draws one server at random (arg_opt1 is 0), only an explicit `random` two; the balancer always draws two.
+The fetches and converters nbsrv, be_*, fe_*, srv_*, queue, connslots, avg_queue: configurations stop at them.
+Identical server for identical requests, also after weights and states change and with several thread groups: 1000 requests per algorithm through both proxies.
+"""
