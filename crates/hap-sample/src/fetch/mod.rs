@@ -9,6 +9,7 @@ mod payload;
 mod process;
 mod stream;
 mod txn;
+mod vars;
 
 use crate::registry::Fetch;
 
@@ -23,4 +24,5 @@ pub(crate) const TABLES: &[&[Fetch]] = &[
     payload::TABLE,
     payload::HELLO_TABLE,
     process::TABLE,
+    vars::TABLE,
 ];

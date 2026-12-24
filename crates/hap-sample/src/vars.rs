@@ -164,6 +164,7 @@ pub struct VarLimits {
 
 #[derive(Debug, Clone)]
 struct Var {
+    name: Vec<u8>,
     /// `None` when unset but kept.
     data: Option<Data>,
     permanent: bool,
@@ -179,6 +180,17 @@ pub struct Vars {
 impl Vars {
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    /// The names and values, in the order C walks its four trees: by the
+    /// hash's last two bits, then the hash. C seeds its hash at random, so the
+    /// order means nothing.
+    pub fn entries(&self) -> Vec<(&[u8], Option<&Data>)> {
+        let mut all: Vec<(&u64, &Var)> = self.map.iter().collect();
+        all.sort_unstable_by_key(|&(&hash, _)| (hash % 4, hash));
+        all.into_iter()
+            .map(|(_, v)| (&v.name[..], v.data.as_ref()))
+            .collect()
     }
 
     /// The value of a variable that is set.
@@ -206,7 +218,7 @@ pub struct VarScopes<'a> {
 }
 
 impl VarScopes<'_> {
-    fn list(&mut self, scope: Scope) -> Option<&mut Vars> {
+    pub(crate) fn list(&mut self, scope: Scope) -> Option<&mut Vars> {
         match scope {
             Scope::Proc => Some(self.proc),
             Scope::Sess => self.sess.as_deref_mut(),
@@ -300,6 +312,7 @@ impl VarScopes<'_> {
                 list.map.insert(
                     desc.hash,
                     Var {
+                        name: desc.name.clone(),
                         data: None,
                         permanent: flags & cond::PERMANENT != 0,
                     },
