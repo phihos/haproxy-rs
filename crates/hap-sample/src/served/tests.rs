@@ -81,7 +81,7 @@ const ANSWERED: &[(&str, &str)] = &[
     (
         "what the streams count and the parsers report",
         "bs.hdng.fixed bs.hdng.found fs.hdng.fixed fs.hdng.found bytes_in bytes_out \
-         req.bytes_in req.bytes_out res.bytes_in res.bytes_out",
+         req.bytes_in req.bytes_out res.bytes_in res.bytes_out bc_reused",
     ),
     (
         "C gives nothing without the master-worker mode",

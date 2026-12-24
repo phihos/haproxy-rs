@@ -40,6 +40,8 @@ pub(crate) struct Record {
     /// What `strm_log` may show of the byte counts, which the stream only
     /// adds up at its end.
     pub counted: Counted,
+    /// The server connection served an exchange before (`SF_SRV_REUSED`).
+    pub reused: bool,
     /// `%U`: of the request, from the client.
     pub bytes_in: u64,
     /// `%B`: of the response, from the server.
@@ -74,6 +76,7 @@ impl Record {
             data: -1,
             close: 0,
             counted: Counted::Nothing,
+            reused: false,
             bytes_in: 0,
             bytes_out: 0,
             retries: 0,

@@ -81,6 +81,8 @@ pub struct Counts {
     pub server_queue: i64,
     /// `%bq`
     pub backend_queue: i64,
+    /// `bc_reused`: the server connection served before.
+    pub reused: bool,
     /// `%B`
     pub bytes_from_server: i64,
     /// `%U`

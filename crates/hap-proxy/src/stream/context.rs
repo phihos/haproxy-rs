@@ -239,6 +239,7 @@ impl LogContext for Stream<'_> {
                 shared.states[self.backend].balancer.served(at).into()
             }),
             retries: self.record.retries.into(),
+            reused: self.record.reused,
             bytes_from_server: self.record.bytes_out as i64,
             bytes_from_client: self.record.bytes_in as i64,
             logs: shared.logs.proxies[frontend].count.load(Ordering::Relaxed),

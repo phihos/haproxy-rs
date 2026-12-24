@@ -266,6 +266,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     {
         (stream.record.source_address, stream.record.server_address) = lease.log_addresses;
         stream.record.connect = stream.elapsed();
+        stream.record.reused = true;
         stream.count_connection(true);
         return forward(stream, client, transport, lease, true).await;
     }

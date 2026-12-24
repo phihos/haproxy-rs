@@ -123,6 +123,19 @@ pub(super) const TABLE: &[Fetch] = &[
         use_::L4SRV,
         timer!(|t| since(t.connect, t.queue)),
     ),
+    fetch(
+        "bc_reused",
+        NONE,
+        None,
+        T::Bool,
+        use_::L4SRV,
+        |_, smp, ctx| {
+            ctx.as_log().is_some_and(|log| {
+                smp.set_bool(log.counts().reused);
+                true
+            })
+        },
+    ),
     plain("bc_be_queue", use_::L4SRV, count!(backend_queue)),
     plain("bc_srv_queue", use_::L4SRV, count!(server_queue)),
     plain("fc.timer.handshake", use_::L4CLI, timer!(|t| t.handshake)),
