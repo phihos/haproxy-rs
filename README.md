@@ -12,6 +12,9 @@ like the original. Work in progress; the current state is one command away:
 | `main` | HAProxy's development version |
 | `3.5`, `3.4`, ... | that stable version, while upstream maintains it; created once `main` is matched |
 
+Each branch has exactly the feature level of its HAProxy version, and gets its bug fixes. Fixes for bugs that cannot occur here are
+listed with the reason in [docs/NOT-AFFECTED.md](docs/NOT-AFFECTED.md).
+
 `port.py lines` shows the supported versions and how far each branch is. Versions that upstream no longer maintains are not
 reimplemented.
 

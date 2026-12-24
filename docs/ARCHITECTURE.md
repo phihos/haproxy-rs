@@ -21,6 +21,10 @@ branch named after it (`3.5`), which follows that version's own upstream reposit
 come from the table on haproxy.org (`port/lines.json`). Unmaintained versions are not implemented, and a branch gets no more work
 once its version reaches its end of life.
 
+Each branch has exactly the features of its version, no more and no less. Upstream bug fixes are transferred to the branches that
+got them upstream. A bug that cannot occur in this implementation is recorded with reason and evidence in
+`docs/NOT-AFFECTED.md` of the branch.
+
 A stable branch is cut from the next newer one and then behaves as *its* version does: newer keywords are unknown, older defaults
 and messages apply. Differences are made in the code of that branch, never by runtime version checks. So keep version-dependent
 facts (defaults, keyword tables, messages) in one place each, where a branch can change them with a small diff.

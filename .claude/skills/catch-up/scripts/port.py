@@ -9,7 +9,7 @@ this measures, records and merges.
   where                  locations of the upstream clone, the reference and VTest
   status [TARGET]        what is left before the goal is met
   pending [N]            next N upstream commits without a decision (default 20)
-  decide < JSON          record decisions: [{"sha", "decision", "reason", "item"?}]
+  decide < JSON          record decisions: [{"sha", "decision", "reason", "item"?, "evidence"?}]
   advance [REF]          move the pin once everything up to REF is decided
   ready                  items that can start now, without overlapping files
   start ITEM...          mark as active and commit, so worktrees contain the item
@@ -44,12 +44,14 @@ from common import (BRANCH, CFG, GIT_DIR, LINE, MAIN, PORT, REFERENCE, UPSTREAM,
 from pathlib import Path
 
 STATE, GOAL = PORT / "upstream.json", GIT_DIR / "port-goal.json"
-DECISIONS = {"port", "not-applicable", "already-correct", "later"}
+DECISIONS = {"port", "not-applicable", "not-affected", "already-correct", "later"}
+FIX_DECISIONS = {"port", "not-affected", "later"}  # a bug is transferred, proven impossible here, or still ahead of us
+NOT_AFFECTED = MAIN / "docs/NOT-AFFECTED.md"
 SOURCE = ("src/", "include/", "reg-tests/", "doc/configuration", "doc/management")
 
 
 def commit(message: str) -> None:
-    paths = [p for p in ("port", "crates/hap-core/VERSION") if (MAIN / p).exists()]
+    paths = [p for p in ("port", "crates/hap-core/VERSION", "docs/NOT-AFFECTED.md") if (MAIN / p).exists()]
     git("add", "-A", *paths, cwd=MAIN)
     if git("diff", "--cached", "--name-only", cwd=MAIN):
         git("commit", "-q", "-m", message, cwd=MAIN)
@@ -80,6 +82,34 @@ def undecided(target: str) -> list[str]:
     state = load(STATE, {})
     shas = git("rev-list", "--reverse", "--no-merges", f"{state['pinned']}..{target}", cwd=UPSTREAM).split()
     return [s for s in shas if s not in state["commits"]]
+
+
+def subject(sha: str) -> str:
+    return git("log", "-1", "--format=%s", sha, cwd=UPSTREAM)
+
+
+def is_fix(sha: str) -> bool:
+    return subject(sha).startswith(("BUG", "SECURITY", "CRITICAL"))
+
+
+def owners() -> dict[str, str]:
+    return {f: s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", []) for f in s["c_files"]}
+
+
+def ported() -> set[str]:
+    return {s for i in items().values() if i["status"] == "done" for s in i["subsystems"]}
+
+
+def subsystems_of(sha: str, owner: dict[str, str]) -> list[str]:
+    files = git("show", "--name-only", "--format=", sha, cwd=UPSTREAM).splitlines()
+    return sorted({owner.get(f, "unknown") for f in files if f.startswith(("src/", "include/"))})
+
+
+def due_again() -> list[str]:
+    """Fixes put off until their subsystem is ported, which now is."""
+    done = ported()
+    return [s for s, c in load(STATE, {}).get("commits", {}).items()
+            if c["decision"] == "later" and c.get("fix") and set(c["subsystems"]) <= done]
 
 
 # --- reference ---------------------------------------------------------------
@@ -129,8 +159,12 @@ def bootstrap(args) -> None:
 def pending(args) -> None:
     git("fetch", "-q", "--tags", CFG["upstream_remote"], cwd=UPSTREAM)
     state, target = load(STATE, {}), resolve(args.target)
-    owner = {f: s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", []) for f in s["c_files"]}
-    ported = {s for i in items().values() if i["status"] == "done" for s in i["subsystems"]}
+    owner, done = owners(), ported()
+    if again := due_again():
+        print("Fixes put off earlier whose subsystems are ported now. Decide each for good (`port` or `not-affected`):")
+        for sha in again:
+            print(sha, subject(sha))
+        print()
     shown, auto = 0, 0
     for sha in undecided(target):
         files = git("show", "--name-only", "--format=", sha, cwd=UPSTREAM).splitlines()
@@ -144,7 +178,7 @@ def pending(args) -> None:
         shown += 1
         subs = sorted({owner.get(f, "unknown") for f in relevant if f.startswith(("src/", "include/"))})
         print(sha, git("log", "-1", "--format=%s", sha, cwd=UPSTREAM))
-        print("   ", ", ".join(f"{s} ({'ported' if s in ported else 'not ported'})" for s in subs) or "tests or docs only")
+        print("   ", ", ".join(f"{s} ({'ported' if s in done else 'not ported'})" for s in subs) or "tests or docs only")
         print("   ", " ".join(relevant[:12]))
         if LINE != "dev":
             print("   ", backport_hint(sha))
@@ -165,25 +199,50 @@ def backport_hint(sha: str) -> str:
 
 
 def decide(args) -> None:
-    state, known = load(STATE, {}), items()
+    state, known, owner, done = load(STATE, {}), items(), owners(), ported()
     entries = json.load(sys.stdin)
     for e in entries:
         problem = None
-        if e.get("decision") not in DECISIONS:
+        known_sha = sh(["git", "cat-file", "-e", f"{e['sha']}^{{commit}}"], UPSTREAM, check=False).returncode == 0
+        if not known_sha:
+            problem = "unknown commit"
+        elif is_fix(e["sha"]) and e.get("decision") not in FIX_DECISIONS:
+            problem = f"this fixes a bug, so the decision must be one of {sorted(FIX_DECISIONS)}"
+        elif e.get("decision") == "not-affected" and not e.get("evidence"):
+            problem = "`not-affected` needs `evidence`: the Rust code (path) or the test that shows the bug cannot occur"
+        elif e.get("decision") == "later" and set(subsystems_of(e["sha"], owner)) <= done:
+            problem = "all its subsystems are ported, so `later` is not possible"
+        elif e.get("decision") not in DECISIONS:
             problem = f"decision must be one of {sorted(DECISIONS)}"
         elif not e.get("reason"):
             problem = "a reason is required"
         elif e["decision"] == "port" and e.get("item") not in known:
             problem = "`port` needs the id of an existing file in port/items/"
-        elif sh(["git", "cat-file", "-e", f"{e['sha']}^{{commit}}"], UPSTREAM, check=False).returncode:
-            problem = "unknown commit"
         if problem:
             sys.exit(f"{e.get('sha')}: {problem}; nothing was recorded")
     for e in entries:
-        state["commits"][git("rev-parse", e["sha"], cwd=UPSTREAM)] = {k: e[k] for k in ("decision", "reason", "item") if e.get(k)}
+        sha = git("rev-parse", e["sha"], cwd=UPSTREAM)
+        state["commits"][sha] = {k: e[k] for k in ("decision", "reason", "item", "evidence") if e.get(k)}
+        if is_fix(sha):
+            state["commits"][sha] |= {"fix": True, "subject": subject(sha), "subsystems": subsystems_of(sha, owner)}
     save(STATE, state)
+    document_not_affected(state)
     commit("Record decisions on upstream commits")
     print(dict(Counter(e["decision"] for e in entries)))
+
+
+def document_not_affected(state: dict) -> None:
+    """Upstream bugs that do not exist in this version of the port, for users who look for a fix."""
+    cell = lambda text: " ".join(text.split()).replace("|", "\\|")
+    found = [(s, c) for s, c in state["commits"].items() if c["decision"] == "not-affected" and c.get("fix")]
+    dates = {s: git("log", "-1", "--format=%cs", s, cwd=UPSTREAM) for s, _ in found}
+    rows = [f"| {dates[s]} | `{s[:9]}` {cell(c['subject'])} | {cell(c['reason'])} | {cell(c['evidence'])} |"
+            for s, c in sorted(found, key=lambda e: (dates[e[0]], e[0]), reverse=True)]
+    NOT_AFFECTED.write_text(
+        "# HAProxy bugs that do not occur here\n\n"
+        "Fixes from upstream that needed no change, because the bug cannot happen in this implementation. All other fixes are\n"
+        "ported; `port/upstream.json` has the decision on every commit. Written by `port.py decide`, do not edit.\n\n"
+        "| Date | Upstream fix | Why it does not occur | Evidence |\n|---|---|---|---|\n" + "".join(r + "\n" for r in rows))
 
 
 def advance(args) -> None:
@@ -320,6 +379,14 @@ def merge(args) -> None:
     print(f"merged {args.item}")
 
 
+def features(exe: Path) -> set[str]:
+    """`+NAME` and `-NAME` from the feature list of -vv, with the version it claims."""
+    out = sh([str(exe), "-vv"], MAIN, check=False).stdout
+    listed = re.search(r"^Feature list : (.*)$", out, re.M)
+    version = re.search(r"version (\S+)", out)
+    return set(listed[1].split() if listed else []) | {f"version {version[1] if version else 'unknown'}"}
+
+
 def keywords(exe: Path) -> set[str]:
     """Every registered keyword, with its section, as `haproxy -dKall` lists them."""
     out, section = set(), ""
@@ -360,6 +427,8 @@ def parity(args) -> None:
     missing, extra = theirs - ours, ours - theirs
     save(PORT / "parity/missing-keywords.json", sorted(missing))
     save(PORT / "parity/extra-keywords.json", sorted(extra))
+    save(PORT / "parity/feature-differences.json", {
+        "reference": sorted(features(REFERENCE / "haproxy") - features(exe)), "ours": sorted(features(exe) - features(REFERENCE / "haproxy"))})
     commit("Update parity")
     print(f"{len(missing)} registered keywords missing, {len(extra)} that this version does not have")
     print(f"tests {len(good)}/{len(results)} ({len(good - before)} new), config checks {len(same)}/{len(diffs)} identical")
@@ -393,11 +462,15 @@ def remaining(target: str) -> list[str]:
         out.append("parity was never measured" if missing is None else f"{len(missing)} registered keywords missing")
     if extra := load(PORT / "parity/extra-keywords.json", []):
         out.append(f"{len(extra)} registered keywords that this version does not have")
-    ported = {s for i in todo.values() if i["status"] == "done" for s in i["subsystems"]}
+    if differ := load(PORT / "parity/feature-differences.json", {"reference": ["never measured"]})["reference"]:
+        out.append(f"feature list of -vv differs: {' '.join(differ)}")
+    if again := due_again():
+        out.append(f"{len(again)} bug fixes put off earlier need a final decision, their subsystems are ported now")
+    done = ported()
     skip = set(CFG.get("not_ported", []))
     every = {s["id"] for s in load(MAIN / "docs/analysis/subsystems.json", [])
              if not s["c_files"] or any((REFERENCE / f).exists() for f in s["c_files"])}
-    if missing := sorted(every - ported - skip):
+    if missing := sorted(every - done - skip):
         out.append(f"{len(missing)} subsystems without finished work: {', '.join(missing)}")
     if LINE == "dev" and not out:  # stable branches are cut from finished work, newest first
         out = [f"version {v}: {s}" for v in supported() if (s := line_state(v)) != "matched"]
@@ -481,7 +554,7 @@ def cut(args) -> None:
         text = re.sub(rf'^({key}\s*=\s*)"[^"]*"', rf'\g<1>"{value}"', text, count=1, flags=re.M)
     config.write_text(text)
     # Everything measured or planned belongs to the version it was measured for.
-    for old in [*(tree / "port/items").glob("*.toml"), tree / "port/upstream.json", tree / "port/lessons.jsonl",
+    for old in [*(tree / "port/items").glob("*.toml"), tree / "port/upstream.json", tree / "port/lessons.jsonl", tree / "docs/NOT-AFFECTED.md",
                 *(p for p in (tree / "port/parity").iterdir() if p.name not in ("passing.txt", "passing-configs.txt"))]:
         old.unlink(missing_ok=True)
     (tree / "port/items").mkdir(exist_ok=True)

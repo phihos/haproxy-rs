@@ -151,6 +151,32 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(code, 0, "a failed push does not stop the work")
         self.assertIn("push failed", out)
 
+    def test_bug_fixes(self):
+        up = ROOT.parent / "upstream/haproxy"
+        log = self.git("log", "--no-merges", "-400", "--format=%H %s", "--", "src", cwd=up).splitlines()
+        fix = next(l.split()[0] for l in log if l.split()[1].startswith("BUG/"))
+        other = next(l.split()[0] for l in log if l.split()[1].startswith("MINOR"))
+        script = [sys.executable, "-B", str(self.repo / ".claude/skills/catch-up/scripts/port.py"), "decide"]
+        decide = lambda **e: run(script, self.repo, json.dumps([{"reason": "a | reason", **e}]))
+        self.assertIn("fixes a bug", decide(sha=fix, decision="not-applicable")[1])
+        self.assertIn("fixes a bug", decide(sha=fix, decision="already-correct")[1])
+        self.assertIn("evidence", decide(sha=fix, decision="not-affected")[1])
+        self.assertEqual(decide(sha=other, decision="not-applicable")[0], 0)
+        self.assertEqual(decide(sha=fix, decision="later")[0], 0)
+        self.assertNotIn("final decision", self.port("status")[1])
+        everything = [s["id"] for s in json.loads((self.repo / "docs/analysis/subsystems.json").read_text())] + ["unknown"]
+        item = self.repo / "port/items/a.toml"
+        item.write_text(item.read_text().replace("subsystems = []", f"subsystems = {json.dumps(everything)}").replace('"ready"', '"done"'))
+        self.assertIn("1 bug fixes put off earlier", self.port("status")[1])
+        self.assertIn("`later` is not possible", decide(sha=fix, decision="later")[1])
+        code, out = decide(sha=fix, decision="not-affected", evidence="crates/x.rs")
+        self.assertEqual(code, 0, out)
+        page = (self.repo / "docs/NOT-AFFECTED.md").read_text()
+        self.assertIn(fix[:9], page)
+        self.assertIn("a \\| reason", page)
+        self.assertNotIn(other[:9], page)
+        self.assertEqual(self.git("status", "--porcelain", "docs"), "", "the page is committed with the decision")
+
     def test_version_lines(self):
         (self.repo / "port/lines.json").write_text(json.dumps({"3.5": {"support": "stable", "release": "3.5.2"}}))
         self.git("commit", "-qam", "lines", "--allow-empty")
