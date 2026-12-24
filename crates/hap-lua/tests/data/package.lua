@@ -23,4 +23,5 @@ package.searchers = {function(n) return function(a, b) return a .. ":" .. b end,
 package.searchers = 5 e("zz3")
 package.searchers = {} e("zz4")
 package.path = 5 package.searchers = nil e("zz5")
-os.execute("rm -r " .. dir)
+for _, n in ipairs{"m.lua", "sub/n.lua", "nothing.lua", "bad.lua", "err.lua", "self.lua", "y.lua", "sub"} do os.remove(dir .. "/" .. n) end
+print(os.remove(dir))

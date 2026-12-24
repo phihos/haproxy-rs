@@ -89,4 +89,6 @@ nil	exit	3
 nil	signal	9
 nil	/nonexistent/x: No such file or directory	2
 nil	No such file or directory	2
-true	true	true	nil	/tmp: Directory not empty	39
+true	true	true	nil	/tmp/lua_50Zru2: No such file or directory	2
+nil	DIR: Directory not empty	39
+true	true

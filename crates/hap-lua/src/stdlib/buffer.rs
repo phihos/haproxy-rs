@@ -4,6 +4,18 @@ use crate::error::LuaError;
 use crate::value::Value;
 use crate::vm::Lua;
 
+/// Beyond this a `luaL_Buffer` is a block of its own, which the memory limit sees beside the string made of it
+/// (`LUAL_BUFFERSIZE`).
+const INLINE: usize = 1024;
+
+/// A string of `len` bytes made from a buffer needs room for both.
+pub(crate) fn room_for_copy(lua: &mut Lua, len: usize) -> Result<(), LuaError> {
+    if len > INLINE {
+        lua.make_room(len.saturating_mul(2).saturating_add(25), &[])?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Buffer {
     data: Vec<u8>,
@@ -52,7 +64,6 @@ impl Buffer {
 
     pub fn push(&mut self, lua: &mut Lua, bytes: &[u8]) -> Result<(), LuaError> {
         self.reserve(lua, bytes.len())?;
-        lua.work_bytes(bytes.len());
         self.data.extend_from_slice(bytes);
         Ok(())
     }
@@ -85,6 +96,9 @@ impl Buffer {
 
     /// The string built so far.
     pub fn string(&mut self, lua: &mut Lua) -> Result<Value, LuaError> {
+        room_for_copy(lua, self.data.len())?;
+        // Counted here rather than per piece: most pieces are too small to count.
+        lua.work_bytes(self.data.len());
         let value = lua.intern_collecting(&self.data)?;
         self.data = Vec::new();
         Ok(value)

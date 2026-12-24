@@ -136,7 +136,8 @@ fn codepoint(lua: &mut Lua) -> Outcome {
     if lua.stack_used() + wanted as usize + 5 > MAX_STACK {
         return Err(lua.error_from_host("stack overflow (string slice too long)"));
     }
-    lua.reserve_values(wanted as usize)?;
+    lua.reserve_values(wanted as usize)
+        .map_err(|_| lua.error_from_host("stack overflow (string slice too long)"))?;
     let mut n = 0;
     let mut at = start as usize - 1;
     while at < end as usize {

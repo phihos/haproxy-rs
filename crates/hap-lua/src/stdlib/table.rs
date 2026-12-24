@@ -369,7 +369,8 @@ fn unpack_range(lua: &mut Lua, first: i64, last: i64) -> Outcome {
     if n >= i32::MAX as u64 || used + n as usize + 1 + 5 > MAX_STACK {
         return Err(lua.error_from_host("too many results to unpack"));
     }
-    lua.reserve_values(n as usize + 1)?;
+    lua.reserve_values(n as usize + 1)
+        .map_err(|_| lua.error_from_host("too many results to unpack"))?;
     task::run(
         lua,
         Unpack {

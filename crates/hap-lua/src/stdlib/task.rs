@@ -56,6 +56,7 @@ fn drive<T: Task>(lua: &mut Lua, mut task: T, mut answer: Value) -> Outcome {
     loop {
         lua.work(1);
         let request = task.step(lua, answer)?;
+        let pinned = lua.pinned.len();
         // The values of a request are on no stack until the operation has pushed them.
         match request {
             Request::Get(a, b) | Request::Less(a, b) | Request::Equal(a, b) => {
@@ -65,45 +66,45 @@ fn drive<T: Task>(lua: &mut Lua, mut task: T, mut answer: Value) -> Outcome {
             Request::ToString(a) => lua.pinned.push(a),
             _ => {}
         }
-        let (args, results, finish) = match request {
+        let performed = match request {
             Request::Done(n) => return Ok(Action::Return(n)),
             Request::Get(object, key) => {
                 if lua.fetch(object, key)? {
-                    answer = lua.pop();
-                    continue;
+                    Err(lua.pop())
+                } else {
+                    Ok((2, 1, Finish::Value))
                 }
-                (2, 1, Finish::Value)
             }
             Request::Set(object, key, value) => {
                 if lua.store(object, key, value)? {
-                    answer = Value::Nil;
-                    continue;
+                    Err(Value::Nil)
+                } else {
+                    Ok((3, 0, Finish::Nothing))
                 }
-                (3, 0, Finish::Nothing)
             }
-            Request::Less(a, b) => {
-                if let Some(result) = lua.compare_less(a, b)? {
-                    answer = Value::Bool(result);
-                    continue;
-                }
-                (2, 1, Finish::Truth)
-            }
-            Request::Call { args } => (args, 1, Finish::Value),
-            Request::CallFor { args, results } => (args, results, Finish::Nothing),
-            Request::ToString(value) => {
-                if let Some(text) = lua.string_without_call(value)? {
-                    answer = text;
-                    continue;
-                }
-                (1, 1, Finish::Text)
-            }
-            Request::Equal(a, b) => match lua.compare_equal(a, b)? {
-                Some(result) => {
-                    answer = Value::Bool(result);
-                    continue;
-                }
-                None => (2, 1, Finish::Truth),
+            Request::Less(a, b) => match lua.compare_less(a, b)? {
+                Some(result) => Err(Value::Bool(result)),
+                None => Ok((2, 1, Finish::Truth)),
             },
+            Request::Call { args } => Ok((args, 1, Finish::Value)),
+            Request::CallFor { args, results } => Ok((args, results, Finish::Nothing)),
+            Request::ToString(value) => match lua.string_without_call(value)? {
+                Some(text) => Err(text),
+                None => Ok((1, 1, Finish::Text)),
+            },
+            Request::Equal(a, b) => match lua.compare_equal(a, b)? {
+                Some(result) => Err(Value::Bool(result)),
+                None => Ok((2, 1, Finish::Truth)),
+            },
+        };
+        // What the request held is on the stack or stored by now: a long loop must not pile it up.
+        lua.pinned.truncate(pinned);
+        let (args, results, finish) = match performed {
+            Ok(call) => call,
+            Err(immediate) => {
+                answer = immediate;
+                continue;
+            }
         };
         return Ok(Action::Call {
             args,

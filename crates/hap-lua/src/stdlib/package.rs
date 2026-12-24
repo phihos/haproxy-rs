@@ -291,10 +291,11 @@ impl Task for Require {
                     });
                 }
                 Step::Searched => {
-                    let data = lua.pop();
-                    let loader = lua.pop();
+                    let loader = lua.arg(lua.top() - 1);
+                    let data = lua.arg(lua.top());
                     if loader.is_function() {
                         // Keep the data below the call.
+                        lua.set_top(lua.top() - 2)?;
                         lua.push(data)?;
                         lua.push(loader)?;
                         lua.push(name)?;
@@ -310,6 +311,7 @@ impl Task for Require {
                         self.message.extend_from_slice(b"\n\t");
                         self.message.extend_from_slice(&said);
                     }
+                    lua.set_top(lua.top() - 2)?;
                     self.step = Step::Search;
                 }
                 Step::Run => {
@@ -322,9 +324,8 @@ impl Task for Require {
                         value = Value::Bool(true);
                         lua.raw_set(loaded, name, value)?;
                     }
-                    let data = lua.pop();
-                    lua.push(value)?;
-                    lua.push(data)?;
+                    // The data stays on top, the value goes below it.
+                    lua.insert_below(1, value)?;
                     self.step = Step::Done;
                     return Ok(Request::Done(2));
                 }
@@ -399,7 +400,7 @@ pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
         ("cpath", "LUA_CPATH", CPATH_DEFAULT),
     ] {
         let path = path_from_environment(lua, variable, default);
-        let path = lua.intern_collecting(&path)?;
+        let path = lua.new_string(path)?;
         lua.set_field(package, field, path)?;
     }
     let config = lua.new_string("/\n;\n?\n!\n-\n")?;

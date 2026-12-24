@@ -2,7 +2,9 @@
 """Run random scripts with liblua and with hap-lua and show where they differ.
 
   fuzz.py MODE [COUNT [SEED]]      MODE: mutate (syntax and runtime errors from damaged test cases),
-                                   expr (operators on values of every type), program (statements)
+                                   expr (operators on values of every type), program (statements),
+                                   pattern (find, match, gmatch, gsub), format (string.format specifications),
+                                   pack (pack, packsize, unpack), table (sort with any order function, table library)
 
 Needs `cargo build --release -p hap-lua --example lua-run`. Differences in table addresses and in the order of string
 keys are not differences; scripts must not print them.
@@ -178,11 +180,96 @@ def mutate_case(rng, seeds):
     return "".join(words)
 
 
+PIECES = ["a", "b", "1", " ", ".", "%a", "%d", "%s", "%w", "%A", "%.", "%%", "[", "]", "[^", "-", "*", "+", "?", "(",
+          ")", "^", "$", "%b", "%f", "%1", "%2", "%0", "()", "%", "[a-b]", "[%d_]", "\\0", "%z", "x"]
+FLAGS = ["-", "+", " ", "#", "0", ".", "1", "2", "9", "12", ".3", "10", ""]
+OPTIONS = ["b", "B", "h", "H", "i", "I", "l", "L", "j", "J", "T", "f", "d", "n", "c", "s", "z", "x", "X", " ", "<", ">",
+           "=", "!", "i3", "I16", "i17", "s1", "s2", "c3", "c0", "!4", "!3", "Xi4", "0", "q"]
+NUMBERS = ["0", "-0.0", "1", "-1", "127", "-128", "255", "256", "65536", "2147483647", "-2147483648",
+           "math.maxinteger", "math.mininteger", "1.5", "-2.5", "0.1", "1e100", "1e-7", "123456.75", "1/0", "-1/0",
+           "0/0", "2^63", "2^53", "5e-324", "99999.5", "3", "100", "'10'", "'x'", "''", "nil", "true"]
+
+
+def quoted(rng, pieces, length):
+    return "'%s'" % "".join(rng.choice(pieces) for _ in range(rng.randint(0, length))).replace("'", "")
+
+
+def pattern_case(rng):
+    lines = ["local function show(...) print(select('#', ...), ...) end"]
+    for _ in range(15):
+        subject = quoted(rng, ["a", "b", "1", " ", ".", "(", ")", "-", "x", "[", "]", "%", "_", "\\0", "ab"], 12)
+        pattern = quoted(rng, PIECES, 7)
+        call = rng.choice([
+            "show(pcall(string.find, {s}, {p}))", "show(pcall(string.find, {s}, {p}, {n}))",
+            "show(pcall(string.match, {s}, {p}))", "show(pcall(string.match, {s}, {p}, {n}))",
+            "show(pcall(string.gsub, {s}, {p}, '<%0>'))", "show(pcall(string.gsub, {s}, {p}, '%1%%', {n}))",
+            "show(pcall(string.gsub, {s}, {p}, function(...) show(...) return (...) end))",
+            "show(pcall(string.gsub, {s}, {p}, {{a = 'A', ['1'] = false, ab = 3}}))",
+            "show(pcall(function() for a, b, c in string.gmatch({s}, {p}, {n}) do show(a, b, c) end end))",
+        ])
+        lines.append(call.format(s=subject, p=pattern, n=rng.randint(-5, 6)))
+    return "\n".join(lines)
+
+
+def format_case(rng):
+    lines = []
+    for _ in range(30):
+        spec = "%" + "".join(rng.choice(FLAGS) for _ in range(rng.randint(0, 3))) + rng.choice("diuoxXcsaAfeEgGqpy%")
+        value = rng.choice(NUMBERS + ["'a\\0b\\n\\1272\\200'", "(' long'):rep(30)", "%d" % rng.randint(-10 ** 6, 10 ** 6),
+                                      "%r" % rng.uniform(-1e6, 1e6), "%r * 2^%d" % (rng.random(), rng.randint(-1070, 1000))])
+        if spec.endswith("p"):
+            value = rng.choice(["1", "nil", "true", "false"])
+        lines.append("print(pcall(string.format, '[%s]', %s))" % (spec, value))
+    return "\n".join(lines)
+
+
+def pack_case(rng):
+    lines = ["local function hex(s) if type(s) ~= 'string' then return s end return (s:gsub('.', function(c) "
+             "return string.format('%02x', c:byte()) end)) end",
+             "local function show(ok, ...) local r = {...} for i = 1, #r do r[i] = hex(r[i]) end "
+             "print(ok, table.unpack(r)) end"]
+    for _ in range(20):
+        fmt = "'%s'" % "".join(rng.choice(OPTIONS) for _ in range(rng.randint(0, 5)))
+        values = ", ".join(rng.choice(NUMBERS) for _ in range(rng.randint(0, 5)))
+        lines.append("show(pcall(string.pack, %s%s))" % (fmt, ", " + values if values else ""))
+        lines.append("show(pcall(string.packsize, %s))" % fmt)
+        data = quoted(rng, ["\\0", "\\1", "\\255", "\\128", "a", "\\3", "\\0\\0\\0\\0"], 8)
+        lines.append("show(pcall(string.unpack, %s, %s, %d))" % (fmt, data, rng.randint(-6, 8)))
+    return "\n".join(lines)
+
+
+def table_case(rng):
+    lines = []
+    for _ in range(6):
+        n = rng.choice([0, 1, 2, 3, 4, 5, 8, 17, 40, 120, 300])
+        values = ", ".join(str(rng.randint(0, rng.choice([2, 10, 1000]))) for _ in range(n))
+        order = rng.choice(["nil", "function(a, b) return a > b end", "function(a, b) return a <= b end",
+                            "function(a, b) calls = calls + 1 return calls %% %d == 0 end" % rng.randint(1, 5),
+                            "function(a, b) calls = calls + 1 return (a * 7 + b + calls) %% 3 == 0 end",
+                            "function(a, b) if a == nil or b == nil then return false end return a < b end"])
+        lines.append("do local calls, t = 0, {%s} print(pcall(table.sort, t, %s)) print(calls, table.concat(t, ' ')) end"
+                     % (values, order))
+    for _ in range(12):
+        t = "{%s}" % ", ".join(str(rng.randint(0, 9)) for _ in range(rng.randint(0, 6)))
+        a, b, c = (rng.randint(-3, 8) for _ in range(3))
+        call = rng.choice(["table.insert(t, {a})", "table.insert(t, {a}, {b})", "r = {{table.remove(t)}}",
+                           "r = {{table.remove(t, {a})}}", "table.move(t, {a}, {b}, {c})", "r = {{table.unpack(t, {a}, {b})}}",
+                           "r = {{table.concat(t, ',', {a}, {b})}}"]).format(a=a, b=b, c=c)
+        lines.append("do local t, r = %s, {} print(pcall(function() %s end)) local k = {} "
+                     "for i = -12, 24 do k[#k+1] = tostring(t[i]) end print(table.concat(k, ' '), #r, table.unpack(r)) end"
+                     % (t, call))
+    return "\n".join(lines)
+
+
+# A damaged script runs against the real file system: cases that can reach it are never damaged.
+OUTSIDE = re.compile(r"\bos\b|\bio\b(?!\.write\b)|\bpackage\b|\brequire\b|\bdofile\b|\bloadfile\b|\bdebug\.debug\b")
+
+
 def seeds():
     out = []
     for path in sorted(glob.glob(os.path.join(ROOT, "crates/hap-lua/tests/data/*.lua"))):
         out += [s.decode("latin-1") for _, s in liblua.cases(path)]
-    return out
+    return [s for s in out if not OUTSIDE.search(s)]
 
 
 def normalize(out):
@@ -221,10 +308,11 @@ def main():
         pool = [s for s in pool if "1e8" not in s and "1000000" not in s and "100000" not in s]
         sources = [mutate_case(rng, pool) for _ in range(count)]
     else:
-        make = {"expr": expr_case, "program": program_case}[mode]
+        make = {"expr": expr_case, "program": program_case, "pattern": pattern_case, "format": format_case,
+                "pack": pack_case, "table": table_case}[mode]
         sources = [make(rng) for _ in range(count)]
     liblua.LIMIT = 5
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
         differences = [d for d in pool.map(check, sources) if d]
     seen = set()
     for source, want, got in sorted(differences, key=lambda d: len(d[0])):

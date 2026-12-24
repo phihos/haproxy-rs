@@ -48,3 +48,4 @@ zz2:data	data
 false	'package.searchers' must be a table
 false	module 'zz4' not found:
 false	'package.searchers' must be a table
+true

@@ -7,7 +7,7 @@ mod pattern;
 
 use std::sync::Arc;
 
-use super::buffer::Buffer;
+use super::buffer::{Buffer, room_for_copy};
 use super::{LibFn, register};
 use crate::error::LuaError;
 use crate::value::{Type, Value};
@@ -74,7 +74,7 @@ fn sub(lua: &mut Lua) -> Outcome {
 
 fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut Vec<u8>)) -> Outcome {
     let s = lua.check_bytes(1)?;
-    lua.make_room(s.len(), &[])?;
+    room_for_copy(lua, s.len())?;
     lua.work_bytes(s.len());
     let mut out = Vec::with_capacity(s.len());
     map(&s, &mut out);
@@ -141,7 +141,8 @@ fn byte(lua: &mut Lua) -> Outcome {
         return Err(lua.error_from_host("stack overflow (string slice too long)"));
     }
     lua.work_bytes(n);
-    lua.reserve_values(n)?;
+    lua.reserve_values(n)
+        .map_err(|_| lua.error_from_host("stack overflow (string slice too long)"))?;
     for &c in &s[start - 1..end] {
         lua.push(Value::Int(i64::from(c)))?;
     }
