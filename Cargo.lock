@@ -325,6 +325,7 @@ dependencies = [
  "libc",
  "nix",
  "rustls",
+ "rustls-graviola",
  "socket2",
  "thiserror",
  "tokio",

@@ -412,3 +412,6 @@ impl Tls {
         self._guard = Some(guard);
     }
 }
+
+#[cfg(test)]
+mod tests;

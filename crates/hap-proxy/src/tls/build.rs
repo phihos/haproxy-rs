@@ -201,6 +201,10 @@ impl Tls {
                 if !bind.tls.enabled {
                     continue;
                 }
+                // It selects among OpenSSL's providers, which are not there.
+                if ssl.property_query.is_some() {
+                    return Err("'ssl-propquery' is not served.".to_string());
+                }
                 let keys = match &keys {
                     Some(keys) => Arc::clone(keys),
                     None => {

@@ -12,9 +12,7 @@ mod verify;
 
 use std::sync::Arc;
 
-use rustls::server::{
-    ClientHello, NoServerSessionStorage, ResolvesServerCert, ServerConfig, VerifierBuilderError,
-};
+use rustls::server::{ClientHello, ResolvesServerCert, ServerConfig, VerifierBuilderError};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
 use rustls::{CipherSuite, DistinguishedName, SignatureAlgorithm, SignatureScheme};
 
@@ -588,15 +586,11 @@ impl Server {
             let verification = verification.clone();
             Arc::new(move || !verification.failed())
         };
-        config.session_storage = if self.sessions.lifetime() > 0 {
-            Arc::new(resume::View {
-                sessions: self.sessions.clone(),
-                context: instance.id,
-                allowed: allowed.clone(),
-            })
-        } else {
-            Arc::new(NoServerSessionStorage {})
-        };
+        config.session_storage = Arc::new(resume::View {
+            sessions: self.sessions.clone(),
+            context: instance.id,
+            allowed: allowed.clone(),
+        });
         if context.tickets {
             config.ticketer = Arc::new(resume::Tickets {
                 keys: self.ticket_keys.clone(),
