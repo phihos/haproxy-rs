@@ -160,6 +160,10 @@ impl Fwrr {
     /// The server's weight has changed, 0 when it may not be chosen: it moves
     /// in the trees as `fwrr_set_server_status_up`, `_down` and
     /// `fwrr_update_server_weight` move it.
+    ///
+    /// The last of these asks `srv->lb_tree` where the server is, which this
+    /// algorithm never sets, so a new weight puts a server back as one that
+    /// comes up.
     pub fn set_weight(&mut self, server: usize, weight: u32) {
         let new = weight * SCALE;
         let old = self.servers[server].weight;
@@ -167,40 +171,21 @@ impl Fwrr {
             return;
         }
         self.total_weight = self.total_weight - old + new;
-        if old == 0 {
-            self.servers[server].weight = new;
-            let ahead = (self.total_weight + self.current_weight) as i32 - self.position;
-            self.servers[server].next_position = self.position + ahead / new as i32;
-            self.queue(server);
-            return;
-        }
         if new == 0 {
             self.dequeue(server);
             self.servers[server].place = Place::None;
             self.servers[server].weight = 0;
             return;
         }
-        self.servers[server].weight = new;
-        if self.servers[server].place == Place::Weights(self.init) {
-            self.dequeue(server);
-            self.queue_by_weight(self.init, server);
-            return;
-        }
-        let step = (self.total_weight / new) as i32;
-        let (position, current) = (self.position, self.current_weight as i32);
-        let s = &mut self.servers[server];
-        // One taken from the next tree counts from the round after this.
-        if matches!(s.place, Place::Weights(_)) {
-            s.next_position += current;
-        }
-        let previous = s.next_position;
-        s.next_position = s.last_position + step;
-        s.remainder = 0;
-        s.next_position = s.next_position.min(previous);
-        if s.next_position < position + 2 {
-            s.next_position = position + step;
-        }
         self.dequeue(server);
+        // `fwrr_get_srv_init`; what it does elsewhere is overwritten here.
+        if self.servers[server].place == Place::Weights(self.init) {
+            self.servers[server].remainder = 0;
+        }
+        self.servers[server].weight = new;
+        // C divides without a sign.
+        let ahead = (self.total_weight + self.current_weight).wrapping_sub(self.position as u32);
+        self.servers[server].next_position = self.position.wrapping_add((ahead / new) as i32);
         self.queue(server);
     }
 

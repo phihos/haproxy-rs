@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxy, Server};
 use hap_core::addr::Address;
 use parking_lot::Mutex;
@@ -148,12 +149,21 @@ pub fn totals(proxy: &Proxy, state: &ProxyState) -> Totals {
         }
     }
     // Only the first backup serves, without `option allbackups`.
-    totals.weight = match first_backup {
+    let all_backups = proxy.options.on.contains(Flags::ALLBACKUPS);
+    totals.weight = match first_backup.filter(|_| !all_backups) {
         _ if totals.active != 0 => active,
         Some(first) => first,
         None => backup,
     };
     totals.user_weight = totals.weight;
+    // All servers count with weight 1 there until their state is set.
+    if let Some(sticky) = state.balancer.sticky_totals() {
+        (totals.active, totals.backup) = (sticky.active, sticky.backups);
+        totals.weight = sticky.weight.into();
+        if let (0, Some(first)) = (sticky.active, sticky.first_backup) {
+            totals.user_weight = state.servers[first].settings().weight.into();
+        }
+    }
     totals
 }
 
@@ -223,11 +233,12 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
     if matches!(change, Change::Maint(true)) {
         run.idle.clear();
     }
-    state.balancer.update(
-        at,
-        after.usable().then_some(after.weight),
-        server.settings.backup,
-    );
+    state
+        .balancer
+        .update(at, after.usable().then_some(after.weight));
+    if let Change::Weight(weight) = change {
+        state.balancer.reweighed(at, weight);
+    }
     let now = totals(proxy, state);
     let mut events = Vec::new();
     let name = format!(

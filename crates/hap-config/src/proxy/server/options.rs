@@ -121,7 +121,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("from", 1, from),
     keyword("guid", 1, guid).not_in_default_server(),
     keyword("ws", 1, websocket),
-    keyword("hash-key", 1, hash_key),
+    keyword("hash-key", 1, hash_key).served(),
     keyword("id", 1, id).served().not_in_default_server(),
     keyword("idle-ping", 1, idle_ping).served(),
     keyword("init-addr", 1, init_addr).served(),

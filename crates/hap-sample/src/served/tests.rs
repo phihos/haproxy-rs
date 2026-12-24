@@ -24,6 +24,14 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     ("the variables", "var dump_all_vars set-var unset-var"),
     (
+        "the proxies and servers the runtime runs",
+        "nbsrv be_conn be_conn_free be_sess_rate connslots queue avg_queue fe_conn fe_req_rate \
+         fe_sess_rate be_connect_timeout be_max_retries be_queue_timeout be_server_timeout \
+         be_tarpit_timeout be_tunnel_timeout fe_client_timeout fe_tarpit_timeout fe_defbe \
+         srv_conn srv_conn_free srv_is_up srv_queue srv_sess_rate srv_weight srv_iweight \
+         srv_uweight fe_exists",
+    ),
+    (
         "the client's addresses",
         "src src_port dst dst_port base32+src url32+src",
     ),

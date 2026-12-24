@@ -9,8 +9,10 @@ use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Names};
+use hap_sample::{ProxyValue, ServerValue};
 
 use super::Stream;
+use crate::balance::info;
 use crate::http_rules::Target;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
@@ -126,6 +128,18 @@ impl hap_sample::Context for Stream<'_> {
             }),
             listener: Some((b"", self.session.listener)),
         }
+    }
+
+    fn proxy_value(&self, name: &[u8], what: ProxyValue) -> Option<i64> {
+        info::proxy_value(self, name, what)
+    }
+
+    fn server_value(&self, backend: &[u8], server: &[u8], what: ServerValue) -> Option<i64> {
+        info::server_value(self, backend, server, what)
+    }
+
+    fn default_backend(&self) -> Option<&[u8]> {
+        info::default_backend(self)
     }
 
     fn as_log(&mut self) -> Option<&mut dyn LogContext> {

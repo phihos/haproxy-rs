@@ -25,4 +25,5 @@ pub(crate) const TABLES: &[&[Conv]] = &[
     control::TABLE,
     map::TABLE,
     var::TABLE,
+    crate::fetch::PROXY_CONVERTERS,
 ];

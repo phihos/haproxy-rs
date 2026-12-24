@@ -1,17 +1,34 @@
-//! Choosing a server of a backend. One balancer per backend; fast weighted
-//! round robin keeps a tree per thread group, as C does.
-//! C: backend.c: assign_server, lb_fwrr.c
+//! Choosing a server of a backend. One balancer per backend; which structure it
+//! keeps depends on the algorithm, as C's `lb_*.c` do.
+//! C: backend.c: assign_server
 
+mod chash;
+mod fwlc;
 mod fwrr;
+pub(crate) mod info;
+mod key;
 mod map;
+mod request;
 
+pub(crate) use request::Request;
+
+use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use hap_config::proxy::{Balance, Proxy, Server};
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::{Balance, Proxy};
+use hap_sample::SmpType;
+use hap_sample::expr::Expr;
 use parking_lot::{Mutex, RwLock};
 
+use chash::{Chash, Identity};
+use fwlc::Fwlc;
 use fwrr::Fwrr;
-use map::{Map, UriOptions};
+use key::{Hasher, UriOptions};
+use map::Map;
+
+use crate::runtime::random;
 
 /// Whether the algorithm chooses by something in the request, so that the same
 /// request reaches the same server (`BE_LB_KIND_HI`).
@@ -27,174 +44,606 @@ pub fn hashes(balance: &Balance) -> bool {
     )
 }
 
-/// Servers that may be chosen: in service, with a weight.
-fn usable(server: &Server) -> bool {
-    !server.settings.disabled && !server.unresolved && server.settings.weight != 0
-}
-
-enum Algorithm {
-    RoundRobin(Vec<Mutex<Fwrr>>),
-    Random,
-    /// `balance uri`, by the table of [`Members::map`].
+/// What a hashing algorithm hashes.
+#[derive(Debug)]
+enum Source {
+    Address,
     Uri(UriOptions),
+    Parameter(Vec<u8>),
+    Header { name: Vec<u8>, domain_only: bool },
+    RdpCookie(Vec<u8>),
+    Expression(Expr),
 }
 
-/// The servers that may be chosen.
+#[derive(Debug)]
+enum Algorithm {
+    /// The fast weighted round robin trees, of the active and of the backup
+    /// servers, one pair per thread group.
+    RoundRobin(Vec<Mutex<[Fwrr; 2]>>),
+    /// `balance random`, or no `balance` at all, over the consistent ring.
+    Random {
+        draws: u32,
+    },
+    StaticRr,
+    First,
+    LeastConn,
+    Sticky,
+    Hash(Source),
+}
+
+/// What the choice is looked up in. The round robin trees are apart, each
+/// behind its own lock.
+#[derive(Debug)]
+enum Lookup {
+    Trees,
+    /// The usable servers by number within the backend, active and backup.
+    First([BTreeSet<(u32, usize)>; 2]),
+    LeastConn(Mutex<Fwlc>),
+    Map(Map),
+    Ring(Chash),
+    /// The server all streams go to.
+    Sticky(Option<usize>),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Member {
+    /// The effective weight, 0 for a server that may not be chosen.
+    weight: u32,
+    backup: bool,
+    id: u32,
+    /// `cumulative_weight`, which only counts what was usable at the start.
+    before: u32,
+    /// The effective weight it last had (`cur_eweight`), which `sticky` has
+    /// apart from the configured one.
+    current: u32,
+}
+
+#[derive(Debug)]
 struct Members {
-    /// The weight of each server, 0 for one that may not be chosen, and
-    /// whether it is a backup.
-    all: Vec<(u32, bool)>,
-    /// Those of the first class, by their position in the backend.
-    active: Vec<(usize, u32)>,
-    /// Only the first backup server serves (no `option allbackups`).
-    backup: Option<usize>,
-    /// The table of a map-based algorithm and what its weights are divided by.
-    map: Option<(Map, u32)>,
+    all: Vec<Member>,
+    lookup: Lookup,
+    /// Usable servers, active and backup (`srv_act`, `srv_bck`).
+    active: u32,
+    backups: u32,
+    /// The only backup that serves, without `option allbackups` (`fbck`).
+    first_backup: Option<usize>,
+    /// Of the servers in use (`tot_weight`, `tot_used`).
+    weight: u32,
+    used: u32,
+    /// The weights as `sticky` adds them up, of the active and the backup
+    /// servers (`tot_wact`, `tot_wbck`).
+    sticky: Option<[u32; 2]>,
+}
+
+/// Where the choice is made.
+#[derive(Debug, Clone, Copy)]
+enum Class {
+    Active,
+    /// The first backup server alone.
+    One(usize),
+    Backups,
 }
 
 impl Members {
-    fn new(all: Vec<(u32, bool)>, divisor: Option<u32>) -> Members {
-        let mut members = Members {
-            all,
-            active: Vec::new(),
-            backup: None,
-            map: divisor.map(|divisor| (Map::default(), divisor)),
+    /// `recount_servers` and `update_backend_weight`. `sticky` does not count
+    /// anew but keeps sums and its first backup of the start.
+    fn recount(&mut self, all_backups: bool) {
+        let (mut active, mut backups) = ((0u32, 0u32), (0u32, 0u32));
+        let mut first = None;
+        for (server, member) in self.all.iter().enumerate() {
+            if member.weight == 0 {
+                continue;
+            }
+            let class = if member.backup {
+                first.get_or_insert((server, member.weight));
+                &mut backups
+            } else {
+                &mut active
+            };
+            *class = (class.0 + 1, class.1.wrapping_add(member.weight));
+        }
+        let mut first = first.filter(|_| !all_backups);
+        if let Some(sums) = self.sticky {
+            first = self
+                .first_backup
+                .map(|server| (server, self.all[server].current));
+            (active.1, backups.1) = (sums[0], sums[1]);
+        }
+        self.first_backup = first.map(|(server, _)| server);
+        (self.active, self.backups) = (active.0, backups.0);
+        (self.used, self.weight) = match first {
+            _ if active.0 != 0 => active,
+            Some((_, weight)) => (1, weight),
+            None => backups,
         };
-        members.sort_out();
-        members
     }
 
-    fn sort_out(&mut self) {
-        if let Some((map, divisor)) = &mut self.map {
-            *map = Map::new(&self.all, *divisor);
+    fn class(&self) -> Option<Class> {
+        if self.active != 0 {
+            Some(Class::Active)
+        } else if let Some(server) = self.first_backup {
+            Some(Class::One(server))
+        } else {
+            (self.backups != 0).then_some(Class::Backups)
         }
-        self.active.clear();
-        self.backup = None;
-        for (server, &(weight, backup)) in self.all.iter().enumerate() {
-            if weight == 0 {
-            } else if !backup {
-                self.active.push((server, weight));
-            } else if self.backup.is_none() {
-                self.backup = Some(server);
-            }
+    }
+
+    /// The first server of the class in use, in the order of the list
+    /// (`recalc_server_ss`).
+    fn first_of_class(&self) -> Option<usize> {
+        let backup = self.active == 0;
+        self.all
+            .iter()
+            .position(|m| m.weight != 0 && m.backup == backup)
+    }
+
+    /// Rebuilds the table of a map-based algorithm.
+    fn rebuild_map(&mut self) {
+        let backup = self.active == 0;
+        if let Lookup::Map(map) = &mut self.lookup
+            && self.used != 0
+        {
+            let servers: Vec<(u32, bool)> = self.all.iter().map(|m| (m.weight, m.backup)).collect();
+            map.rebuild(&servers, backup, self.weight);
         }
     }
 }
 
 /// The state of load balancing in one backend.
+#[derive(Debug)]
 pub struct Balancer {
     members: RwLock<Members>,
-    /// Streams each server has now.
+    /// Streams each server has now, and all of them together.
     served: Vec<AtomicU32>,
+    total_served: AtomicU32,
     algorithm: Algorithm,
+    hasher: Hasher,
+    /// `hash-balance-factor`, 0 for none.
+    balance_factor: u32,
+    all_backups: bool,
+    /// What the configured weights are divided by (`wmult`) or multiplied by
+    /// (`wdiv`).
+    divisor: u32,
+    scale: u32,
+}
+
+/// `BE_WEIGHT_SCALE`
+const SCALE: u32 = 16;
+
+/// `srv_act`, `srv_bck`, `tot_weight` and `fbck`
+#[derive(Debug, Clone, Copy)]
+pub struct StickyTotals {
+    pub active: u32,
+    pub backups: u32,
+    pub weight: u32,
+    pub first_backup: Option<usize>,
 }
 
 impl Balancer {
     pub fn new(proxy: &Proxy, groups: usize) -> Balancer {
-        // C: init_server_map, over the configured weights of all servers.
-        let divisor = matches!(proxy.balance, Balance::Uri { .. })
-            .then(|| map::divisor(proxy.servers.iter().map(|s| u32::from(s.settings.weight))));
-        let members = Members::new(
-            proxy
-                .servers
-                .iter()
-                .map(|s| {
-                    let weight = if usable(s) { s.settings.weight } else { 0 };
-                    (u32::from(weight), s.settings.backup)
-                })
-                .collect(),
-            divisor,
-        );
-        let algorithm = match proxy.balance {
-            Balance::Uri {
+        let consistent = proxy.hashing.kind.is_some_and(|kind| kind.consistent);
+        let hash = |source| Algorithm::Hash(source);
+        let algorithm = match &proxy.balance {
+            &Balance::Random { draws } => Algorithm::Random { draws },
+            Balance::RoundRobin => Algorithm::RoundRobin(Vec::new()),
+            Balance::StaticRr => Algorithm::StaticRr,
+            Balance::First => Algorithm::First,
+            Balance::LeastConn => Algorithm::LeastConn,
+            Balance::Sticky => Algorithm::Sticky,
+            Balance::Source => hash(Source::Address),
+            &Balance::Uri {
                 whole,
                 path_only,
                 len,
                 depth,
-            } => Algorithm::Uri(UriOptions {
+            } => hash(Source::Uri(UriOptions {
                 whole,
                 path_only,
                 len,
                 depth,
+            })),
+            Balance::UrlParam(name) => hash(Source::Parameter(name.clone())),
+            Balance::Header { name, domain_only } => hash(Source::Header {
+                name: name.clone(),
+                domain_only: *domain_only,
             }),
-            Balance::Random { .. } => Algorithm::Random,
-            Balance::RoundRobin => {
-                let weights: Vec<u32> = members
-                    .all
-                    .iter()
-                    .map(|&(weight, backup)| if backup { 0 } else { weight })
-                    .collect();
-                Algorithm::RoundRobin(
-                    (0..groups.max(1))
-                        .map(|group| Mutex::new(Fwrr::new(&weights, group)))
-                        .collect(),
-                )
-            }
-            // A start refuses the algorithms that are not served.
-            _ => Algorithm::Random,
+            Balance::RdpCookie(name) => hash(Source::RdpCookie(name.clone())),
+            // The expression is there unless the configuration was refused.
+            Balance::Hash(_) => proxy
+                .balance_expr
+                .clone()
+                .map_or(Algorithm::Random { draws: 0 }, |e| {
+                    hash(Source::Expression(e))
+                }),
+            // Only for `mode log`, and round robin anywhere else.
+            Balance::LogHash(_) => Algorithm::RoundRobin(Vec::new()),
         };
+        // Map-based algorithms keep their tables small (`init_server_map`),
+        // and `sticky` does not know weights.
+        let mapped = matches!(algorithm, Algorithm::StaticRr)
+            || matches!(algorithm, Algorithm::Hash(_)) && !consistent;
+        let sticky = matches!(algorithm, Algorithm::Sticky);
+        let divisor = if mapped {
+            map::divisor(proxy.servers.iter().map(|s| u32::from(s.settings.weight)))
+        } else {
+            1
+        };
+        let scale = if mapped || sticky { 1 } else { SCALE };
+        let mut members = Members {
+            all: Vec::with_capacity(proxy.servers.len()),
+            lookup: Lookup::Trees,
+            active: 0,
+            backups: 0,
+            first_backup: None,
+            weight: 0,
+            used: 0,
+            sticky: None,
+        };
+        let mut before = [0u32; 2];
+        for server in &proxy.servers {
+            let settings = &server.settings;
+            let serves = !settings.disabled && !server.unresolved;
+            let weight = match u32::from(settings.weight) {
+                _ if !serves => 0,
+                _ if sticky => 1,
+                weight => (weight * scale).div_ceil(divisor),
+            };
+            let class = &mut before[usize::from(settings.backup)];
+            members.all.push(Member {
+                weight,
+                backup: settings.backup,
+                id: server.id,
+                before: if weight != 0 { *class } else { 0 },
+                current: if sticky { 1 } else { weight },
+            });
+            *class = class.wrapping_add(weight);
+        }
+        let all_backups = proxy.options.on.contains(Flags::ALLBACKUPS);
+        members.recount(all_backups);
+        if sticky {
+            // From here on the sums are only added to and taken from.
+            let sum = |backup| {
+                let class = members.all.iter().filter(|m| m.backup == backup);
+                class.map(|m| m.weight).sum()
+            };
+            members.sticky = Some([sum(false), sum(true)]);
+        }
+
+        let mut algorithm = algorithm;
+        let ring = consistent && matches!(algorithm, Algorithm::Hash(_))
+            || matches!(algorithm, Algorithm::Random { .. });
+        members.lookup = match &mut algorithm {
+            _ if ring => Lookup::Ring(Chash::new(proxy.servers.iter().zip(&members.all).map(
+                |(server, member)| {
+                    let address = server.resolved.or_else(|| server.address.address.ip());
+                    let identity = Identity {
+                        id: server.id,
+                        hash_key: server.settings.hash_key,
+                        address,
+                        port: server.address.port as u16,
+                    };
+                    let configured = u32::from(server.settings.weight) * SCALE;
+                    (identity, member.backup, configured, member.weight)
+                },
+            ))),
+            Algorithm::RoundRobin(trees) => {
+                let of = |backup| -> Vec<u32> {
+                    members
+                        .all
+                        .iter()
+                        .map(|m| {
+                            if m.backup == backup {
+                                m.weight / SCALE
+                            } else {
+                                0
+                            }
+                        })
+                        .collect()
+                };
+                let (active, backup) = (of(false), of(true));
+                *trees = (0..groups.max(1))
+                    .map(|group| Mutex::new([Fwrr::new(&active, group), Fwrr::new(&backup, group)]))
+                    .collect();
+                Lookup::Trees
+            }
+            Algorithm::First => {
+                let mut sets = [BTreeSet::new(), BTreeSet::new()];
+                for (server, m) in members.all.iter().enumerate() {
+                    if m.weight != 0 {
+                        sets[usize::from(m.backup)].insert((m.id, server));
+                    }
+                }
+                Lookup::First(sets)
+            }
+            Algorithm::LeastConn => Lookup::LeastConn(Mutex::new(Fwlc::new(
+                members.all.iter().map(|m| (m.backup, m.weight)),
+                &mut random,
+            ))),
+            Algorithm::Sticky => Lookup::Sticky(members.first_of_class()),
+            Algorithm::StaticRr | Algorithm::Hash(_) | Algorithm::Random { .. } => {
+                Lookup::Map(Map::default())
+            }
+        };
+        members.rebuild_map();
+
         Balancer {
             members: RwLock::new(members),
             served: proxy.servers.iter().map(|_| AtomicU32::new(0)).collect(),
+            total_served: AtomicU32::new(0),
             algorithm,
+            hasher: Hasher::new(proxy.hashing.kind),
+            balance_factor: proxy.hashing.balance_factor,
+            all_backups,
+            divisor,
+            scale,
         }
+    }
+
+    /// Whether servers may be given any weight, not only none and their own
+    /// (`BE_LB_PROP_DYN`): a table is not rebuilt for new ones.
+    pub fn takes_any_weight(&self) -> bool {
+        !matches!(self.members.read().lookup, Lookup::Map(_))
     }
 
     /// The server at `server` may now be chosen with `weight`, or not at all.
-    pub fn update(&self, server: usize, weight: Option<u16>, backup: bool) {
-        let weight = u32::from(weight.unwrap_or(0));
+    /// Whether it is a backup never changes.
+    pub fn update(&self, server: usize, weight: Option<u16>) {
         let mut members = self.members.write();
-        members.all[server] = (weight, backup);
-        members.sort_out();
-        if let Algorithm::RoundRobin(groups) = &self.algorithm
-            && !backup
-        {
-            for group in groups {
-                group.lock().set_weight(server, weight);
+        let members = &mut *members;
+        let new = weight.map_or(0, |w| (u32::from(w) * self.scale).div_ceil(self.divisor));
+        let member = &mut members.all[server];
+        if weight.is_some() {
+            member.current = new;
+        }
+        let (old, backup, id) = (member.weight, member.backup, member.id);
+        if old == new {
+            return;
+        }
+        member.weight = new;
+        // C: ss_set_server_status_up and _down, which leave the sums alone
+        // when a server that serves gets another weight.
+        if let Some(sums) = &mut members.sticky {
+            let sum = &mut sums[usize::from(backup)];
+            if old == 0 {
+                *sum = sum.wrapping_add(new);
+            } else if new == 0 {
+                *sum = sum.wrapping_sub(old);
+            }
+        }
+        members.recount(self.all_backups);
+        let class = usize::from(backup);
+        match &mut members.lookup {
+            Lookup::Trees => {
+                if let Algorithm::RoundRobin(groups) = &self.algorithm {
+                    for group in groups {
+                        group.lock()[class].set_weight(server, new / SCALE);
+                    }
+                }
+            }
+            Lookup::First(sets) => {
+                if new == 0 {
+                    sets[class].remove(&(id, server));
+                } else {
+                    sets[class].insert((id, server));
+                }
+            }
+            Lookup::LeastConn(tree) => {
+                tree.get_mut()
+                    .set_weight(server, new, self.served(server), random());
+            }
+            Lookup::Ring(ring) => ring.set_weight(server, new),
+            Lookup::Map(_) => members.rebuild_map(),
+            // C: ss_set_server_status_up and _down
+            &mut Lookup::Sticky(current) => {
+                let better = current.is_none_or(|at| members.all[at].backup && !backup) && old == 0;
+                if better && new != 0 {
+                    members.lookup = Lookup::Sticky(Some(server));
+                } else if new == 0 && current == Some(server) {
+                    members.lookup = Lookup::Sticky(members.first_of_class());
+                }
             }
         }
     }
 
-    /// The server for the next stream of a thread of `group`, whose request
-    /// is for `uri`, given random numbers by `random`.
-    pub fn pick(&self, group: usize, uri: &[u8], random: &mut dyn FnMut() -> u32) -> Option<usize> {
-        let members = self.members.read();
-        // The table has the backup too.
-        if let (Algorithm::Uri(options), Some((map, _))) = (&self.algorithm, &members.map) {
-            return map.by_uri(uri, options);
+    /// The server has a new address, which `hash-key` may go by.
+    pub fn set_address(&self, server: usize, address: Option<IpAddr>, port: u16) {
+        if let Lookup::Ring(ring) = &mut self.members.write().lookup {
+            ring.set_address(server, address, port);
         }
-        if members.active.is_empty() {
-            return members.backup;
+    }
+
+    /// The server for the next stream of a thread of `group`.
+    pub fn pick(&self, group: usize, request: &mut dyn Request) -> Option<usize> {
+        // The hash is taken before the lock: fetching it may be long.
+        let hashed = match &self.algorithm {
+            Algorithm::Hash(source) => {
+                let (weight, used) = {
+                    let members = self.members.read();
+                    (members.weight, members.used)
+                };
+                if weight == 0 {
+                    return None;
+                }
+                self.hash_of(source, used == 1, request)
+            }
+            _ => None,
+        };
+        let members = self.members.read();
+        // `tot_weight`
+        if members.weight == 0 {
+            return None;
         }
         match &self.algorithm {
-            Algorithm::RoundRobin(groups) => groups[group % groups.len()].lock().next(),
-            Algorithm::Random => Some(self.draw(&members.active, random)),
-            // Answered above.
-            Algorithm::Uri(_) => None,
+            Algorithm::Random { draws } => self.draw(&members, *draws, request),
+            Algorithm::Hash(_) => match &members.lookup {
+                Lookup::Ring(ring) => hashed
+                    .and_then(|hash| self.on_ring(&members, ring, hash, None))
+                    .or_else(|| match members.class()? {
+                        Class::One(server) => Some(server),
+                        class => ring.next(matches!(class, Class::Backups)),
+                    }),
+                // The table has the backup servers in it.
+                Lookup::Map(map) => hashed
+                    .and_then(|hash| map.by_hash(hash))
+                    .or_else(|| map.round_robin()),
+                _ => None,
+            },
+            _ => match (&members.lookup, members.class()?) {
+                (Lookup::Map(map), _) => map.round_robin(),
+                (&Lookup::Sticky(server), _) => server,
+                (_, Class::One(server)) => Some(server),
+                (Lookup::Trees, class) => {
+                    let Algorithm::RoundRobin(groups) = &self.algorithm else {
+                        return None;
+                    };
+                    let backup = matches!(class, Class::Backups);
+                    groups[group % groups.len()].lock()[usize::from(backup)].next()
+                }
+                (Lookup::First(sets), class) => sets[usize::from(matches!(class, Class::Backups))]
+                    .first()
+                    .map(|&(_, server)| server),
+                (Lookup::LeastConn(tree), class) => tree
+                    .lock()
+                    .next(matches!(class, Class::Backups), request.random()),
+                (Lookup::Ring(_), _) => None,
+            },
         }
     }
 
-    /// Two draws by weight, and the less loaded of them.
-    fn draw(&self, active: &[(usize, u32)], random: &mut dyn FnMut() -> u32) -> usize {
-        let total: u32 = active.iter().map(|&(_, w)| w).sum();
-        let mut draw = || {
-            let mut at = random() % total.max(1);
-            for &(server, weight) in active {
-                if at < weight {
-                    return (server, u64::from(weight));
-                }
-                at -= weight;
+    /// The hash of what `source` names in the request, or `None` where the
+    /// request has none. `alone`: there is one server to choose from, which
+    /// `url_param` does not care about.
+    fn hash_of(&self, source: &Source, alone: bool, request: &mut dyn Request) -> Option<u32> {
+        let hasher = self.hasher;
+        // With one server left there is nothing to hash, but the request
+        // must still have what would be hashed, except for a header or an
+        // expression.
+        let hash = |key: &[u8]| if alone { 0 } else { hasher.hash(key) };
+        match source {
+            Source::Address => {
+                let address = request.source()?;
+                Some(if alone { 0 } else { hasher.source(address) })
             }
-            (active[0].0, u64::from(active[0].1))
-        };
-        let (first, first_weight) = draw();
-        let (second, second_weight) = draw();
-        let load = |server: usize| u64::from(self.served[server].load(Ordering::Relaxed));
-        if load(second) * first_weight > load(first) * second_weight {
-            first
-        } else {
-            second
+            Source::Uri(options) => request
+                .target()
+                .map(|(target, _)| hash(key::uri_part(target, options))),
+            Source::Parameter(name) => {
+                let (target, post) = request.target()?;
+                if let Some(value) = key::url_parameter(target, name) {
+                    return Some(hasher.hash(value));
+                }
+                // A form sends its parameters in the body.
+                if !post {
+                    return None;
+                }
+                let body = request.body();
+                key::body_parameter(&body, name).map(|value| hasher.hash(value))
+            }
+            Source::Header { name, domain_only } => {
+                // With one server left the header is not looked at.
+                if alone {
+                    return Some(0);
+                }
+                let value = request.header(name).filter(|value| !value.is_empty())?;
+                Some(hasher.hash(if *domain_only {
+                    key::domain(value)
+                } else {
+                    value
+                }))
+            }
+            Source::RdpCookie(name) => {
+                let value = request.rdp_cookie(name).filter(|value| !value.is_empty())?;
+                Some(hash(&value))
+            }
+            Source::Expression(expression) => {
+                if alone {
+                    return Some(0);
+                }
+                let kind = match hasher.function {
+                    // `none` reads the key as a number.
+                    hap_config::proxy::balance::HashFunction::None => SmpType::Str,
+                    _ => SmpType::Bin,
+                };
+                request
+                    .sample(expression, kind)
+                    .map(|value| hasher.hash(&value))
+            }
         }
+    }
+
+    /// The server nearest to `hash`, but not `avoid` or one that has its share
+    /// of `hash-balance-factor` if another is at hand.
+    fn on_ring(
+        &self,
+        members: &Members,
+        ring: &Chash,
+        hash: u32,
+        avoid: Option<usize>,
+    ) -> Option<usize> {
+        let rejected = |server| avoid == Some(server) || !self.has_room(members, server);
+        match members.class()? {
+            Class::Active => ring.lookup(false, members.active, hash, rejected),
+            Class::One(server) => Some(server),
+            Class::Backups => ring.lookup(true, members.backups, hash, rejected),
+        }
+    }
+
+    /// Whether the server has less than its share of the streams, which
+    /// `hash-balance-factor` gives by weight. C: chash_server_is_eligible
+    fn has_room(&self, members: &Members, server: usize) -> bool {
+        if self.balance_factor == 0 {
+            return true;
+        }
+        let total = self.total_served.load(Ordering::Relaxed);
+        // C's unsigned arithmetic.
+        let slots = total
+            .wrapping_add(1)
+            .wrapping_mul(self.balance_factor)
+            .wrapping_add(99)
+            / 100;
+        let (per_weight, rest) = (slots / members.weight, slots % members.weight);
+        let member = &members.all[server];
+        let upto = |weight: u32| weight.wrapping_mul(rest) / members.weight;
+        let slots = member
+            .weight
+            .wrapping_mul(per_weight)
+            .wrapping_add(upto(member.before.wrapping_add(member.weight)))
+            .wrapping_sub(upto(member.before));
+        self.served(server) < slots.max(1)
+    }
+
+    /// `draws` servers drawn by weight, and the least loaded of them.
+    /// C: get_server_rnd
+    fn draw(&self, members: &Members, draws: u32, request: &mut dyn Request) -> Option<usize> {
+        let Lookup::Ring(ring) = &members.lookup else {
+            return None;
+        };
+        let mut chosen: Option<usize> = None;
+        // Without a `balance` line `draws` is 0, which draws once.
+        for _ in 0..draws.max(1) {
+            let previous = chosen;
+            let mut current = self.on_ring(members, ring, request.random(), previous)?;
+            if let Some(previous) = previous
+                && previous != current
+            {
+                let weight = |server: usize| u64::from(members.all[server].weight);
+                let load = |server| u64::from(self.served(server));
+                let here = load(current) * weight(previous);
+                let there = load(previous) * weight(current);
+                if here > there {
+                    current = previous;
+                } else if here == there {
+                    // The same load: the one asked less often by its weight.
+                    let here = request.session_rate(current) * weight(previous);
+                    let there = request.session_rate(previous) * weight(current);
+                    if there < here {
+                        current = previous;
+                    }
+                }
+            }
+            chosen = Some(current);
+        }
+        chosen
     }
 
     /// How many streams `server` has now.
@@ -202,17 +651,95 @@ impl Balancer {
         self.served[server].load(Ordering::Relaxed)
     }
 
+    /// How many servers the backend can choose from (`be_usable_srv`).
+    pub fn usable(&self) -> u32 {
+        let members = self.members.read();
+        match members.class() {
+            Some(Class::Active) => members.active,
+            Some(Class::One(_)) => 1,
+            _ => members.backups,
+        }
+    }
+
+    /// Whether `server` is one a backup of which no stream reaches now.
+    pub fn is_spare(&self, server: usize) -> bool {
+        let members = self.members.read();
+        let member = &members.all[server];
+        member.backup
+            && (members.active != 0 || members.first_backup.is_some_and(|first| first != server))
+    }
+
+    /// The weight `server` has for `srv_weight` and `show stat`, whose own is
+    /// `weight`.
+    pub fn weight(&self, server: usize, weight: u16) -> u16 {
+        match self.algorithm {
+            // All servers start with 1 under `sticky`.
+            Algorithm::Sticky => self.members.read().all[server].current as u16,
+            _ => weight,
+        }
+    }
+
+    /// A command has given `server` this weight, which it has from now on even
+    /// while it may not be chosen.
+    pub fn reweighed(&self, server: usize, weight: u16) {
+        if matches!(self.algorithm, Algorithm::Sticky) {
+            let mut members = self.members.write();
+            members.all[server].current = weight.into();
+            members.recount(self.all_backups);
+        }
+    }
+
+    /// Under `sticky`, whose sums are its own, what the backend counts.
+    pub fn sticky_totals(&self) -> Option<StickyTotals> {
+        matches!(self.algorithm, Algorithm::Sticky).then(|| {
+            let members = self.members.read();
+            StickyTotals {
+                active: members.active,
+                backups: members.backups,
+                weight: members.weight,
+                first_backup: members.first_backup,
+            }
+        })
+    }
+
     /// Counts a stream on `server` until the guard goes.
     pub fn serve(&self, server: usize) -> Served<'_> {
+        self.total_served.fetch_add(1, Ordering::Relaxed);
         self.served[server].fetch_add(1, Ordering::Relaxed);
-        Served(&self.served[server])
+        self.load_changed(server);
+        Served {
+            balancer: self,
+            server,
+        }
+    }
+
+    /// `server_take_conn` and `server_drop_conn`
+    fn load_changed(&self, server: usize) {
+        if !matches!(self.algorithm, Algorithm::LeastConn) {
+            return;
+        }
+        if let Lookup::LeastConn(tree) = &self.members.read().lookup {
+            let mut tree = tree.lock();
+            // Read under the lock, so that the last to move a server sees all.
+            tree.reposition(server, self.served(server), random());
+        }
     }
 }
 
-pub struct Served<'a>(&'a AtomicU32);
+pub struct Served<'a> {
+    balancer: &'a Balancer,
+    server: usize,
+}
 
 impl Drop for Served<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        let balancer = self.balancer;
+        balancer.served[self.server].fetch_sub(1, Ordering::Relaxed);
+        balancer.total_served.fetch_sub(1, Ordering::Relaxed);
+        balancer.load_changed(self.server);
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

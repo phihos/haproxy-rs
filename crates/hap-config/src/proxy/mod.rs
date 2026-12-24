@@ -23,6 +23,7 @@ mod validate;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use hap_sample::expr::Expr;
 use std::sync::Arc;
 
 use bitflags::bitflags;
@@ -37,7 +38,7 @@ pub use http_rules::HttpRule;
 pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
-pub use server::{Server, ServerSettings};
+pub use server::{HashKey, Server, ServerSettings};
 pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
@@ -227,6 +228,8 @@ pub struct Proxy {
     pub logging: logging::LogSettings,
     pub persistence: persistence::Persistence,
     pub hashing: balance::Hashing,
+    /// The compiled expression of `balance hash`.
+    pub balance_expr: Option<Expr>,
     pub captures: misc::Captures,
     pub connections: connections::Connections,
     pub monitor: misc::Monitor,
@@ -285,6 +288,7 @@ impl Proxy {
             logging: logging::LogSettings::default(),
             persistence: persistence::Persistence::default(),
             hashing: balance::Hashing::default(),
+            balance_expr: None,
             captures: misc::Captures::default(),
             connections: connections::Connections::default(),
             monitor: misc::Monitor::default(),

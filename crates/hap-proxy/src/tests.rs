@@ -22,7 +22,7 @@ use hap_net::{BindOptions, Endpoint, bind_receiver};
 
 use super::*;
 
-struct TestSystem;
+pub(crate) struct TestSystem;
 
 impl System for TestSystem {
     fn user_id(&self, _: &[u8]) -> Result<u32, i32> {

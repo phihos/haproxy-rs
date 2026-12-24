@@ -81,6 +81,14 @@ pub struct Warning {
     pub message: String,
 }
 
+/// The proxy whose line is parsed.
+#[derive(Debug, Clone)]
+pub struct Own {
+    pub name: Vec<u8>,
+    pub frontend: bool,
+    pub backend: bool,
+}
+
 /// What parsing needs to know and what it leaves behind.
 pub struct ParseEnv<'a> {
     pub file: String,
@@ -96,6 +104,9 @@ pub struct ParseEnv<'a> {
     /// The arguments to resolve when everything is read, in C's order: names,
     /// and the regular expressions that did not compile.
     pub bad_regexes: Vec<BadRegex>,
+    /// The proxy of the line, which an empty name means; `None` in a
+    /// `defaults` section, where the proxy running the rule is meant.
+    pub own: Option<Own>,
     pub patterns: PatternStore,
     /// `proc` variables that exist from the start.
     pub proc_vars: Vec<VarDesc>,
@@ -119,6 +130,7 @@ impl<'a> ParseEnv<'a> {
             read_file,
             warnings: Vec::new(),
             bad_regexes: Vec::new(),
+            own: None,
             patterns: PatternStore::default(),
             proc_vars: Vec::new(),
             acls: AclSet::default(),
@@ -197,6 +209,28 @@ impl<'a> ParseEnv<'a> {
             at,
             what,
         ));
+    }
+
+    /// Writes the line's own proxy where a frontend, a backend or the backend
+    /// of a server is left out. One which lacks that side keeps the empty
+    /// name, for the late message. C: smp_resolve_args
+    fn own_names(&self, spec: Spec, args: &mut [Arg]) {
+        let Some(own) = &self.own else {
+            return;
+        };
+        for (arg, &kind) in args.iter_mut().zip(spec.types) {
+            let Arg::Str(name) = arg else {
+                continue;
+            };
+            match kind {
+                ArgType::Fe if name.is_empty() && own.frontend => name.clone_from(&own.name),
+                ArgType::Be if name.is_empty() && own.backend => name.clone_from(&own.name),
+                ArgType::Srv if own.backend && !name.is_empty() && !name.contains(&b'/') => {
+                    *name = [&own.name[..], b"/", name].concat();
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Remembers the names among `args`, which are looked up when the
@@ -329,6 +363,7 @@ impl Expr {
         let parsed = args::parse(text, fetch.args, env.bufsize)
             .map_err(|e| FetchArgError::Syntax(e.message))?;
         let mut list = parsed.args;
+        env.own_names(fetch.args, &mut list);
         env.names(fetch.args, &list);
         if parsed.allocated
             && let Some(check) = fetch.check

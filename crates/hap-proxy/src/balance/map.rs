@@ -1,45 +1,10 @@
 //! Map-based load balancing: a table with each server as often as its weight
 //! says, spread out, in which a hash of the request is looked up. The same
-//! request reaches the same server as long as the table stands.
-//! C: lb_map.c: recalc_server_map, map_get_server_hash; backend.c:
-//! get_server_uh, gen_hash
+//! request reaches the same server as long as the table stands. `static-rr`
+//! walks the table.
+//! C: lb_map.c: recalc_server_map, map_get_server_rr, map_get_server_hash
 
-use hap_core::hash::sdbm;
-use hap_http::uri;
-
-/// The arguments of `balance uri`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct UriOptions {
-    /// The query string counts too.
-    pub whole: bool,
-    pub path_only: bool,
-    /// 0 for all of it.
-    pub len: u32,
-    /// The `depth` argument plus one, 0 without one.
-    pub depth: u32,
-}
-
-/// The part of `uri` that is hashed.
-fn hashed<'a>(target: &'a [u8], options: &UriOptions) -> &'a [u8] {
-    let mut target = if options.path_only {
-        uri::path(target).unwrap_or_default()
-    } else {
-        target
-    };
-    if options.len != 0 {
-        target = &target[..target.len().min(options.len as usize)];
-    }
-    let mut slashes = 0;
-    let end = target.iter().position(|&c| match c {
-        b'/' => {
-            slashes += 1;
-            slashes == options.depth
-        }
-        b'?' => !options.whole,
-        _ => false,
-    });
-    &target[..end.unwrap_or(target.len())]
-}
+use parking_lot::Mutex;
 
 /// The greatest common divisor of the configured weights, by which all of them
 /// are divided so that the table stays small (`init_server_map`).
@@ -58,62 +23,61 @@ pub fn divisor(weights: impl IntoIterator<Item = u32>) -> u32 {
 
 #[derive(Debug, Default)]
 pub struct Map {
-    table: Vec<usize>,
-    /// How many servers it chooses among.
-    used: usize,
+    table: Vec<u32>,
+    /// Where the round robin over the table stands; it stays when the table
+    /// is rebuilt.
+    next: Mutex<usize>,
 }
 
 impl Map {
-    /// `servers` has the weight of each, 0 for one that may not be chosen, and
-    /// whether it is a backup.
-    pub fn new(servers: &[(u32, bool)], divisor: u32) -> Map {
-        let units = |weight: u32| i64::from(weight.div_ceil(divisor.max(1)));
-        let active = servers.iter().any(|&(w, backup)| w != 0 && !backup);
-        // Without an active server, the first backup alone says how many
-        // places there are.
+    /// Builds the table anew. `servers` has the effective weight of each, 0 for
+    /// one that may not be chosen, and whether it is a backup; `total` is the
+    /// number of places, which without an active server or `allbackups` is the
+    /// weight of the first backup alone, shared among all of them.
+    pub fn rebuild(&mut self, servers: &[(u32, bool)], backup: bool, total: u32) {
+        let total = i64::from(total);
+        // Those of the class in use.
         let of_class = || {
             servers
                 .iter()
                 .enumerate()
-                .filter(move |&(_, &(w, backup))| w != 0 && backup != active)
-                .map(|(at, &(w, _))| (at, units(w)))
-        };
-        let (total, used) = if active {
-            (of_class().map(|(_, w)| w).sum(), of_class().count())
-        } else {
-            of_class().next().map_or((0, 0), |(_, w)| (w, 1))
+                .filter(move |&(_, &(w, is_backup))| w != 0 && is_backup == backup)
+                .map(|(at, &(w, _))| (at, i64::from(w)))
         };
         let mut scores = vec![0i64; servers.len()];
-        let table = (0..total)
-            .filter_map(|_| {
-                let mut best: Option<(usize, i64)> = None;
-                for (at, weight) in of_class() {
-                    if total == 1 {
-                        return Some(at);
-                    }
-                    scores[at] += weight;
-                    let score = (scores[at] + total) / total;
-                    if best.is_none_or(|(_, max)| score > max) {
-                        best = Some((at, score));
-                    }
+        self.table.clear();
+        self.table.extend((0..total).filter_map(|_| {
+            let mut best: Option<(usize, i64)> = None;
+            for (at, weight) in of_class() {
+                if total == 1 {
+                    return Some(at as u32);
                 }
-                let (at, _) = best?;
-                scores[at] -= total;
-                Some(at)
-            })
-            .collect();
-        Map { table, used }
+                scores[at] += weight;
+                let score = (scores[at] + total) / total;
+                if best.is_none_or(|(_, max)| score > max) {
+                    best = Some((at, score));
+                }
+            }
+            let (at, _) = best?;
+            scores[at] -= total;
+            Some(at as u32)
+        }));
     }
 
-    /// The server for the request target `target`.
-    pub fn by_uri(&self, target: &[u8], options: &UriOptions) -> Option<usize> {
-        // One server left needs no hash.
-        let hash = match self.used {
-            1 => 0,
-            _ => sdbm(hashed(target, options)),
-        };
+    pub fn by_hash(&self, hash: u32) -> Option<usize> {
         let at = (hash as usize).checked_rem(self.table.len())?;
-        self.table.get(at).copied()
+        self.table.get(at).map(|&server| server as usize)
+    }
+
+    /// The next place of the table in turn.
+    pub fn round_robin(&self) -> Option<usize> {
+        let mut next = self.next.lock();
+        if *next >= self.table.len() {
+            *next = 0;
+        }
+        let server = self.table.get(*next).map(|&server| server as usize);
+        *next += 1;
+        server
     }
 }
 
@@ -121,40 +85,31 @@ impl Map {
 mod tests {
     use super::*;
 
-    #[test]
-    fn requests_of_the_balance_uri_test_reach_its_servers() {
-        let map = Map::new(&[(1, false); 4], 1);
-        let server = |uri: &[u8]| map.by_uri(uri, &UriOptions::default());
-        assert_eq!(server(b"/url1"), Some(1));
-        assert_eq!(server(b"/url1?ignore=this-arg"), Some(1));
-        assert_eq!(server(b"/url2"), Some(2));
-        assert_eq!(server(b"/url3"), Some(3));
-        assert_eq!(server(b"/url4"), Some(0));
+    fn map(servers: &[(u32, bool)], backup: bool, total: u32) -> Map {
+        let mut map = Map::default();
+        map.rebuild(servers, backup, total);
+        map
     }
 
     #[test]
     fn weights_are_spread_over_the_table() {
         assert_eq!(divisor([0, 10, 0, 5]), 5);
         assert_eq!(divisor([0, 0]), 1);
-        assert_eq!(Map::new(&[(10, false), (5, false)], 5).table, [0, 0, 1]);
-        // Backups serve only without active servers.
-        assert_eq!(Map::new(&[(1, true), (1, false)], 1).table, [1]);
-        assert_eq!(Map::new(&[(1, true), (1, true)], 1).table, [0]);
-        assert!(Map::new(&[(0, false)], 1).table.is_empty());
+        assert_eq!(map(&[(2, false), (1, false)], false, 3).table, [0, 0, 1]);
+        assert_eq!(map(&[(1, true), (1, false)], false, 1).table, [1]);
+        // The places of the first backup are shared by all backups.
+        assert_eq!(map(&[(2, true), (2, true)], true, 2).table, [0, 1]);
+        assert!(map(&[(0, false)], false, 0).table.is_empty());
     }
 
     #[test]
-    fn len_depth_and_whole_cut_what_is_hashed() {
-        let of = |whole, path_only, len, depth| UriOptions {
-            whole,
-            path_only,
-            len,
-            depth,
-        };
-        let uri = b"http://h/a/b?c";
-        assert_eq!(hashed(uri, &of(false, false, 0, 0)), b"http://h/a/b");
-        assert_eq!(hashed(uri, &of(true, true, 0, 0)), b"/a/b?c");
-        assert_eq!(hashed(uri, &of(false, true, 3, 0)), b"/a/");
-        assert_eq!(hashed(uri, &of(false, true, 0, 2)), b"/a");
+    fn the_round_robin_keeps_its_place() {
+        let mut map = map(&[(1, false), (1, false), (1, false)], false, 3);
+        assert_eq!(map.round_robin(), Some(0));
+        assert_eq!(map.round_robin(), Some(1));
+        map.rebuild(&[(1, false), (0, false), (1, false)], false, 2);
+        // Beyond the end of the shorter table it starts over.
+        assert_eq!(map.round_robin(), Some(0));
+        assert_eq!(Map::default().round_robin(), None);
     }
 }

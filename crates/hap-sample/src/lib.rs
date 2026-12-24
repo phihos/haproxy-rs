@@ -27,7 +27,11 @@ mod served;
 mod strftime;
 pub mod vars;
 
-pub use context::{Addresses, Buffer, Condition, Context, Direction, LocalTime, Measure, Names};
-pub use expr::{Expr, ParseEnv};
+pub use context::{
+    Addresses, Buffer, Condition, Context, Direction, LocalTime, Measure, Names, ProxyValue,
+    ServerValue,
+};
+pub use expr::{Expr, Own, ParseEnv};
+pub use fetch::{TooShort, find_cookie as find_rdp_cookie};
 pub use late::{BadRegex, LateArg, Objects, Proxy};
 pub use sample::{Cast, Data, Meth, Sample, SmpType, flag, opt};

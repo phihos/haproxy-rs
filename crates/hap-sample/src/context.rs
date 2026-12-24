@@ -175,6 +175,24 @@ pub trait Context {
     /// This context as something that can be logged, which is where the
     /// fetches find timers, counters, captures, the request line of the logs
     /// and the unique id.
+    /// What `nbsrv`, `be_conn`, `fe_conn` and the like ask about the proxy of
+    /// this name, or with an empty one about the stream's own: its backend, or
+    /// its frontend for what only a frontend has. `None` if there is no such
+    /// proxy.
+    fn proxy_value(&self, _name: &[u8], _what: ProxyValue) -> Option<i64> {
+        None
+    }
+
+    /// The same of a server; an empty `backend` is the stream's.
+    fn server_value(&self, _backend: &[u8], _server: &[u8], _what: ServerValue) -> Option<i64> {
+        None
+    }
+
+    /// The name of the frontend's `default_backend` (`fe_defbe`).
+    fn default_backend(&self) -> Option<&[u8]> {
+        None
+    }
+
     fn as_log(&mut self) -> Option<&mut dyn LogContext> {
         None
     }
@@ -272,6 +290,42 @@ pub enum Condition {
     Forwarded,
     /// It is handled by an applet.
     Applet,
+}
+
+/// What [`Context::proxy_value`] is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyValue {
+    UsableServers,
+    BackendConnections,
+    BackendFreeConnections,
+    BackendSessionRate,
+    ConnectionSlots,
+    Queued,
+    QueuedPerServer,
+    FrontendConnections,
+    FrontendRequestRate,
+    FrontendSessionRate,
+    ConnectTimeout,
+    MaxRetries,
+    QueueTimeout,
+    ServerTimeout,
+    BackendTarpitTimeout,
+    TunnelTimeout,
+    ClientTimeout,
+    FrontendTarpitTimeout,
+}
+
+/// What [`Context::server_value`] is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerValue {
+    Connections,
+    FreeConnections,
+    Up,
+    Queued,
+    SessionRate,
+    Weight,
+    InitialWeight,
+    UserWeight,
 }
 
 /// What [`Context::measure`] is asked for.

@@ -244,27 +244,22 @@ fn payload_lv(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     }
 }
 
-/// The value of the RDP cookie `name` (any if empty) of a connection request
-/// (`fetch_rdp_cookie_name`).
-fn rdp_cookie(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let name = args.str_at(0).unwrap_or_default();
-    let Some(raw) = raw(ctx, Direction::Request) else {
-        return false;
-    };
-    smp.flags = flag::CONST;
-    let too_short = |smp: &mut Sample| {
-        smp.flags = flag::MAY_CHANGE | flag::CONST;
-        false
-    };
-    if raw.data.len() <= 11 {
-        return too_short(smp);
+/// The request is too short to tell whether it has the cookie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooShort;
+
+/// The value of the RDP cookie `name` (any if empty) of the connection request
+/// `data` (`fetch_rdp_cookie_name`).
+pub fn find_cookie<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<&'a [u8]>, TooShort> {
+    if data.len() <= 11 {
+        return Err(TooShort);
     }
-    let data = &raw.data[11..];
+    let data = &data[11..];
     if data.len() <= 7 {
-        return too_short(smp);
+        return Err(TooShort);
     }
     if !data[..7].eq_ignore_ascii_case(b"Cookie:") {
-        return false;
+        return Ok(None);
     }
     let mut data = &data[7..];
     while let Some(rest) = data.strip_prefix(b" ") {
@@ -272,32 +267,47 @@ fn rdp_cookie(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     }
     if !name.is_empty() {
         if data.len() <= name.len() {
-            return too_short(smp);
+            return Err(TooShort);
         }
         if data[name.len()] != b'=' || !data[..name.len()].eq_ignore_ascii_case(name) {
-            return false;
+            return Ok(None);
         }
         data = &data[name.len() + 1..];
     } else {
         let Some(end) = data.iter().position(|&c| matches!(c, b'=' | b'\r' | b'\n')) else {
-            return too_short(smp);
+            return Err(TooShort);
         };
         if data[end] != b'=' {
-            return false;
+            return Ok(None);
         }
         data = &data[end + 1..];
     }
     let end = data.iter().position(|&c| c == b'\r').unwrap_or(data.len());
     if data.len() - end < 2 {
-        return too_short(smp);
+        return Err(TooShort);
     }
     // a string cannot hold a NUL
     if data[end + 1] != b'\n' || data[..end].contains(&0) {
-        return false;
+        return Ok(None);
     }
-    smp.set_str(data[..end].to_vec());
-    smp.flags = flag::VOLATILE | flag::CONST;
-    true
+    Ok(Some(&data[..end]))
+}
+
+fn rdp_cookie(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    let name = args.str_at(0).unwrap_or_default();
+    let Some(raw) = raw(ctx, Direction::Request) else {
+        return false;
+    };
+    smp.flags = flag::CONST;
+    match find_cookie(raw.data, name) {
+        Err(TooShort) => too_short(smp),
+        Ok(None) => false,
+        Ok(Some(value)) => {
+            smp.set_str(value.to_vec());
+            smp.flags = flag::VOLATILE | flag::CONST;
+            true
+        }
+    }
 }
 
 fn rdp_cookie_cnt(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {

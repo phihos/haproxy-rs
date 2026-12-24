@@ -4,11 +4,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::ffi::OsStrExt;
 
 use hap_core::addr::IpFamily;
-use hap_sample::expr::{ArgContext, ParseEnv, Warning};
+use hap_sample::expr::{ArgContext, Own, ParseEnv, Warning};
 use hap_sample::pattern::PatternStore;
 use hap_sample::vars::VarDesc;
 
-use super::Proxy;
+use super::{Caps, Proxy};
 use crate::diag::Diagnostics;
 use crate::global::System;
 use crate::parse::Context;
@@ -72,6 +72,11 @@ impl Surroundings<'_> {
         env.file = String::from_utf8_lossy(self.file).into_owned();
         env.line = self.line;
         env.context = arguments;
+        env.own = (!proxy.caps.contains(Caps::DEF)).then(|| Own {
+            name: proxy.name.clone(),
+            frontend: proxy.caps.contains(Caps::FE),
+            backend: proxy.caps.contains(Caps::BE),
+        });
         env.bufsize = self.bufsize;
         env.patterns = std::mem::take(&mut state.patterns);
         env.proc_vars = std::mem::take(&mut state.proc_vars);

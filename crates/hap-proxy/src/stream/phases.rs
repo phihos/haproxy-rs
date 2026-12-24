@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
 use hap_config::proxy::server::Server;
-use hap_config::proxy::{Caps, Mode, Proxy, Target};
+use hap_config::proxy::{Balance, Caps, Mode, Proxy, Target};
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
@@ -106,6 +106,23 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     stream.record.request = stream.elapsed();
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+    }
+    // A form's parameters may choose the server, so its body is waited for
+    // (`AN_REQ_HTTP_BODY`).
+    if matches!(backend.balance, Balance::UrlParam(_))
+        && stream
+            .request
+            .request_line()
+            .is_some_and(|line| line.method == Method::Post)
+    {
+        let wait = Wait::Body {
+            time: backend.timeouts.http_request,
+            at_least: 0,
+            no_fail: false,
+        };
+        if let Err(intercept) = hold_request(stream, client, wait).await {
+            return answer(stream, client, intercept).await;
+        }
     }
     // tarpit, `use-server`, inner processing (cookies, forwardfor), RDP
     // cookie, stickiness, filter headers: their items

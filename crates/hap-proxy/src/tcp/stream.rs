@@ -209,9 +209,8 @@ async fn connect<'s>(
 ) -> Next {
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
-    let mut random = crate::runtime::random;
     let group = stream.session.thread.group;
-    let Some(server) = state.balancer.pick(group, b"", &mut random) else {
+    let Some(server) = state.balancer.pick(group, stream) else {
         end(stream, b'S', b'C');
         stream.count_no_server();
         return Next::End;

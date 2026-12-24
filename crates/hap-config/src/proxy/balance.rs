@@ -242,13 +242,6 @@ fn balance(line: &mut Line) -> Outcome {
     };
     let parsed =
         algorithm(&words, draws).map_err(|why| alert(&[line.statement.arg(0), b" ", &why]))?;
-    // The runtime draws two servers, serves them in turn or hashes the URI.
-    if !matches!(
-        parsed,
-        Balance::Random { draws: 0 | 2 } | Balance::RoundRobin | Balance::Uri { .. }
-    ) {
-        line.context.not_served(b"balance");
-    }
     line.proxy.balance = parsed;
     Ok(())
 }
@@ -357,6 +350,7 @@ pub(super) fn compile_hash(
                      expression in HTTP mode."
                 ));
             }
+            proxy.balance_expr = Some(expr);
             0
         }
     }
@@ -449,7 +443,6 @@ fn hash_type(line: &mut Line) -> Outcome {
         function,
         avalanche,
     });
-    line.context.not_served(b"hash-type");
     Ok(())
 }
 
@@ -465,9 +458,6 @@ fn hash_balance_factor(line: &mut Line) -> Outcome {
         return Err(alert(&[b"'", keyword, b"' must be 0 or greater than 100."]));
     }
     line.proxy.hashing.balance_factor = factor as u32;
-    if factor != 0 {
-        line.context.not_served(b"hash-balance-factor");
-    }
     Ok(())
 }
 

@@ -2,7 +2,6 @@
 //! and `set maxconn server`.
 //! C: server.c
 
-use hap_config::proxy::Balance;
 use std::net::IpAddr;
 
 use hap_config::bind::AccessLevel;
@@ -140,9 +139,8 @@ fn change_weight(client: &Client, at: Target, text: &[u8]) -> Answer {
     let proxy = &client.shared.proxies[at.proxy];
     let initial = proxy.servers[at.server].settings.weight;
     let weight = weight(text, initial).map_err(error)?;
-    // A table built from the weights is not rebuilt for new ones
-    // (`BE_LB_PROP_DYN`).
-    if weight != 0 && weight != initial && matches!(proxy.balance, Balance::Uri { .. }) {
+    let balancer = &client.shared.states[at.proxy].balancer;
+    if weight != 0 && weight != initial && !balancer.takes_any_weight() {
         return Err(error(
             "Backend is using a static LB algorithm and only accepts weights '0%' and '100%'.\n",
         ));
@@ -262,6 +260,9 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
         settings.map_ports = map;
         settings.generation = settings.generation.wrapping_add(1);
     });
+    client.shared.states[at.proxy]
+        .balancer
+        .set_address(at.server, Some(ip), new_port);
     format!("{} by 'stats socket command'", changes.join(", ")).into_bytes()
 }
 

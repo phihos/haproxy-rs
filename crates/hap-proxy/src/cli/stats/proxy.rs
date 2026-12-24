@@ -382,7 +382,9 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         line.set(px::SLIM, Field::u32(LIMIT, settings.max_conn.into()));
     }
     line.set(px::STATUS, Field::str(STATUS, server_status(&settings)));
-    line.set(px::WEIGHT, Field::u32(AVERAGE, settings.weight.into()));
+    let balancer = &shared.states[at].balancer;
+    let weight = balancer.weight(server, settings.weight);
+    line.set(px::WEIGHT, Field::u32(AVERAGE, weight.into()));
     line.set(px::UWEIGHT, Field::u32(AVERAGE, settings.weight.into()));
     let backup = config.settings.backup;
     line.set(px::ACT, Field::u32(STATUS, (!backup).into()));
@@ -447,7 +449,8 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     line.set(px::SCUR, gauge(state.current.load(Ordering::Relaxed)));
     line.set(px::SMAX, Field::u32(MAXIMUM, c.max_connections));
     line.set(px::SLIM, Field::u32(LIMIT, state.full_conn.into()));
-    let serving = totals.weight > 0 || proxy.servers.is_empty();
+    // C keeps an `int`, and the sums of `sticky` can go below none.
+    let serving = totals.weight as i32 > 0 || proxy.servers.is_empty();
     let mut status = if serving { "UP" } else { "DOWN" }.to_string();
     if proxy.unpublished {
         status.push_str(" (UNPUB)");
