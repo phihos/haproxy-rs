@@ -162,7 +162,8 @@ class Run:
                 data += type(e).__name__.encode()
             out.append(data.split(b"\r\n", 1)[0])
         s.close()
-        time.sleep(0.05)
+        # Until the connection is gone on both sides, which `smax` sees.
+        time.sleep(0.3)
         return b"\n".join(out)
 
     def said(self):
@@ -486,6 +487,8 @@ def run_group(binary, ports, steps, bufsize=16384):
         for step in steps:
             if step[0] == "cli":
                 _, who, pieces, options = step
+                # The connection before is over, as `Jobs` counts.
+                time.sleep(0.03)
                 out = mask(run.talk(who, pieces), run, options)
                 label = f"{who} {b''.join(pieces)[:150]!r}"
             elif step[0] == "http":
