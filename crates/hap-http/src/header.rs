@@ -1,0 +1,400 @@
+//! Parsing of header values.
+//! C: http.c: http_find_hdr_value_end, http_parse_cont_len_header, http_get_hdr_param,
+//! http_next_hdr_value, http_parse_qvalue, http_compare_etags; h1.c:
+//! h1_parse_xfer_enc_header, h1_parse_connection_header, h1_parse_upgrade_header
+
+use crate::chars::{is_lws, is_token, trim_lws_end};
+use std::ops::Range;
+
+/// Offset of the comma ending the first element of a list, or the length. Commas
+/// in quoted strings do not count; an unclosed quote is taken literally.
+pub fn value_end(list: &[u8]) -> usize {
+    let mut quoted: Option<usize> = None;
+    let mut escaped = false;
+    for (i, &c) in list.iter().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if quoted.is_some() {
+            match c {
+                b'\\' => escaped = true,
+                b'"' => quoted = None,
+                _ => {}
+            }
+        } else if c == b'"' {
+            quoted = Some(i);
+        } else if c == b',' {
+            return i;
+        }
+    }
+    match quoted {
+        Some(q) => list[q + 1..]
+            .iter()
+            .position(|&c| c == b',')
+            .map_or(list.len(), |i| q + 1 + i),
+        None => list.len(),
+    }
+}
+
+/// Positions of the elements of a list: the element without trailing blanks and
+/// the offset of the delimiter that follows it.
+fn element(list: &[u8], mut at: usize) -> Option<(Range<usize>, usize)> {
+    while at < list.len() && is_lws(list[at]) {
+        at += 1;
+    }
+    if at >= list.len() {
+        return None;
+    }
+    let end = at + value_end(&list[at..]);
+    Some((at..at + trim_lws_end(&list[at..end]).len(), end))
+}
+
+/// Iterates over the non-empty values of a comma-separated list, trimmed.
+pub fn values(mut list: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        while let [c, rest @ ..] = list {
+            if !(is_lws(*c) || *c == b',') {
+                break;
+            }
+            list = rest;
+        }
+        if list.is_empty() {
+            return None;
+        }
+        let end = value_end(list);
+        let value = trim_lws_end(&list[..end]);
+        list = &list[end..];
+        Some(value)
+    })
+}
+
+/// Removes from a list, in place, the elements for which `drop` returns true and
+/// returns the new length. Kept elements are separated by a single comma. Bytes
+/// after the new length are left as the moves put them.
+/// C: h1_parse_connection_header and friends rewrite the value this way.
+pub(crate) fn filter_list(list: &mut [u8], mut drop: impl FnMut(&[u8]) -> bool) -> usize {
+    let mut len = 0;
+    // end of the part that is still identical to the input
+    let mut unchanged = 0;
+    let mut at = 0;
+    while let Some((word, end)) = element(list, at) {
+        // empty elements between commas are elements too
+        if !drop(&list[word.clone()]) {
+            if len == unchanged {
+                len = end;
+                unchanged = end;
+            } else {
+                if len > 0 {
+                    list[len] = b',';
+                    len += 1;
+                }
+                let n = word.len().min(list.len() - len);
+                list.copy_within(word.start..word.start + n, len);
+                len += n;
+            }
+        } else {
+            unchanged = end;
+        }
+        at = end + 1;
+    }
+    len
+}
+
+/// Removes every occurrence of `value` (case insensitive) from a list in place.
+/// C: http_remove_header_value
+pub fn remove_value(list: &mut [u8], value: &[u8]) -> usize {
+    filter_list(list, |word| word.eq_ignore_ascii_case(value))
+}
+
+/// Why a `Content-Length` value is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BadLength;
+
+/// How strictly `Content-Length` is read.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LengthRules {
+    pub reject_leading_zero: bool,
+    pub reject_duplicate: bool,
+}
+
+/// Parses a `Content-Length` value, possibly a list of identical numbers.
+/// `previous` is the length of an earlier header. Returns the length and the
+/// range of the digits to keep.
+pub fn parse_content_length(
+    value: &[u8],
+    previous: Option<u64>,
+    rules: LengthRules,
+) -> Result<(u64, Range<usize>), BadLength> {
+    let mut previous = previous;
+    let mut at = 0;
+    loop {
+        // empty header or empty value
+        let c = *value.get(at).ok_or(BadLength)?;
+        if is_lws(c) {
+            at += 1;
+            continue;
+        }
+        let mut start = at;
+        let mut n = at;
+        let mut length: u64 = 0;
+        while let Some(&c) = value.get(n) {
+            if !c.is_ascii_digit() {
+                if n == start {
+                    return Err(BadLength);
+                }
+                break;
+            }
+            if length == 0 && n > start {
+                if rules.reject_leading_zero {
+                    return Err(BadLength);
+                }
+                start = n;
+            }
+            length = length
+                .checked_mul(10)
+                .and_then(|l| l.checked_add(u64::from(c - b'0')))
+                .ok_or(BadLength)?;
+            n += 1;
+        }
+        let digits = start..n;
+        while let Some(&c) = value.get(n) {
+            if !is_lws(c) {
+                if c != b',' {
+                    return Err(BadLength);
+                }
+                break;
+            }
+            n += 1;
+        }
+        if previous.is_some_and(|p| p != length || rules.reject_duplicate) {
+            return Err(BadLength);
+        }
+        previous = Some(length);
+        if n == value.len() {
+            return Ok((length, digits));
+        }
+        at = n + 1;
+    }
+}
+
+/// A `name=value` parameter. The value of a quoted string is returned escaped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Param<'a> {
+    pub name: &'a [u8],
+    pub value: &'a [u8],
+}
+
+/// Relaxations of the parameter grammar.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParamRules {
+    /// Accept blanks around `=`.
+    pub bad_whitespace: bool,
+    /// Accept a parameter without `=`.
+    pub no_value: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BadParam;
+
+/// Takes the next parameter off a `;`-separated list. `Ok(None)` at the end.
+pub fn next_param<'a>(
+    params: &mut &'a [u8],
+    rules: ParamRules,
+) -> Result<Option<Param<'a>>, BadParam> {
+    let list = *params;
+    let skip = |mut p: usize, pred: fn(u8) -> bool| {
+        while p < list.len() && pred(list[p]) {
+            p += 1;
+        }
+        p
+    };
+    let start = skip(0, |c| is_lws(c) || c == b';');
+    if start >= list.len() {
+        return Ok(None);
+    }
+    let name_end = skip(start, is_token);
+    if name_end == start {
+        return Err(BadParam);
+    }
+    let blanks = |p| {
+        if rules.bad_whitespace {
+            skip(p, is_lws)
+        } else {
+            p
+        }
+    };
+    let mut p = blanks(name_end);
+    let value;
+    if list.get(p) == Some(&b'=') {
+        p = blanks(p + 1);
+        if list.get(p) == Some(&b'"') {
+            p += 1;
+            let begin = p;
+            while p < list.len() && list[p] != b'"' {
+                if list[p] == b'\\' && p + 1 < list.len() {
+                    p += 1;
+                }
+                p += 1;
+            }
+            if p == list.len() {
+                return Err(BadParam);
+            }
+            value = &list[begin..p];
+            p += 1;
+        } else {
+            let end = skip(p, is_token);
+            value = &list[p..end];
+            p = end;
+        }
+    } else {
+        if !rules.no_value {
+            return Err(BadParam);
+        }
+        value = &list[p..p];
+    }
+    p = skip(p, is_lws);
+    if p < list.len() && list[p] != b';' {
+        return Err(BadParam);
+    }
+    *params = &list[p..];
+    Ok(Some(Param {
+        name: &list[start..name_end],
+        value,
+    }))
+}
+
+/// A quality value times 1000, at most 1000, and the bytes read. Unparsable
+/// values count as 1.
+pub fn parse_qvalue(value: &[u8]) -> (u32, usize) {
+    let digit = |i: usize| {
+        value
+            .get(i)
+            .filter(|c| c.is_ascii_digit())
+            .map(|c| u32::from(c - b'0'))
+    };
+    let Some(first) = digit(0) else {
+        return (1000, 0);
+    };
+    let mut q = first * 1000;
+    let mut used = 1;
+    if value.get(1) == Some(&b'.') {
+        used = 2;
+        for scale in [100, 10, 1] {
+            let Some(d) = digit(used) else { break };
+            q += d * scale;
+            used += 1;
+        }
+    }
+    (q.min(1000), used)
+}
+
+/// Strips the weakness prefix of a well-formed entity tag.
+fn etag_body(etag: &[u8]) -> Option<&[u8]> {
+    if etag.len() < 2 || etag.last() != Some(&b'"') {
+        return None;
+    }
+    if etag[0] == b'"' {
+        Some(etag)
+    } else {
+        etag.starts_with(b"W/\"").then(|| &etag[2..])
+    }
+}
+
+/// Weak comparison of two entity tags.
+pub fn etags_match(a: &[u8], b: &[u8]) -> bool {
+    matches!((etag_body(a), etag_body(b)), (Some(a), Some(b)) if a == b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_values() {
+        let v: Vec<_> = values(b" a, \"b,c\" ,, d \"e,f").collect();
+        assert_eq!(v, [&b"a"[..], b"\"b,c\"", b"d \"e", b"f"]);
+        assert_eq!(value_end(b"\"a\\\",b\",c"), 7);
+        assert_eq!(values(b" , ,").count(), 0);
+    }
+
+    #[test]
+    fn removing_values_rewrites_the_list() {
+        for (input, expected) in [
+            (&b"close"[..], &b""[..]),
+            (b"a, close", b"a"),
+            (b"close, a", b"a"),
+            (b"a , b , close , c", b"a , b ,c"),
+            (b"a,CLOSE,b", b"a,b"),
+            (b" a ", b" a "),
+        ] {
+            let mut list = input.to_vec();
+            let len = remove_value(&mut list, b"close");
+            assert_eq!(&list[..len], expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn content_length() {
+        let strict = LengthRules {
+            reject_leading_zero: true,
+            reject_duplicate: true,
+        };
+        let lax = LengthRules::default();
+        assert_eq!(parse_content_length(b"10", None, strict), Ok((10, 0..2)));
+        assert_eq!(parse_content_length(b"007", None, lax), Ok((7, 2..3)));
+        assert_eq!(parse_content_length(b"0", None, strict), Ok((0, 0..1)));
+        assert_eq!(parse_content_length(b"00", None, lax), Ok((0, 1..2)));
+        assert_eq!(parse_content_length(b"5, 5", None, lax), Ok((5, 3..4)));
+        assert_eq!(parse_content_length(b"5", Some(5), lax), Ok((5, 0..1)));
+        for (value, previous, rules) in [
+            (&b""[..], None, lax),
+            (b"a", None, lax),
+            (b"-1", None, lax),
+            (b"+1", None, lax),
+            (b"1 2", None, lax),
+            (b"1,", None, lax),
+            (b"5,6", None, lax),
+            (b"6", Some(5), lax),
+            (b"5,5", None, strict),
+            (b"05", None, strict),
+            (b"18446744073709551616", None, lax),
+        ] {
+            assert!(parse_content_length(value, previous, rules).is_err(), "{value:?}");
+        }
+        assert!(parse_content_length(b"18446744073709551615", None, lax).is_ok());
+    }
+
+    #[test]
+    fn parameters() {
+        let mut list: &[u8] = b"; a=1; b=\"x\\\"y\" ;c=";
+        let rules = ParamRules::default();
+        let mut got = Vec::new();
+        while let Ok(Some(p)) = next_param(&mut list, rules) {
+            got.push((p.name, p.value));
+        }
+        assert_eq!(
+            got,
+            [(&b"a"[..], &b"1"[..]), (b"b", b"x\\\"y"), (b"c", b"")]
+        );
+        for bad in [&b"a"[..], b"=1", b"a =1", b"a=1 x", b"a=\"x"] {
+            assert_eq!(next_param(&mut &bad[..], rules), Err(BadParam), "{bad:?}");
+        }
+        let lax = ParamRules {
+            bad_whitespace: true,
+            no_value: true,
+        };
+        assert!(next_param(&mut &b"a = 1"[..], lax).is_ok());
+        assert!(next_param(&mut &b"a; b"[..], lax).is_ok());
+    }
+
+    #[test]
+    fn qvalues_and_etags() {
+        assert_eq!(parse_qvalue(b"0.5,"), (500, 3));
+        assert_eq!(parse_qvalue(b"0.1234"), (123, 5));
+        assert_eq!(parse_qvalue(b"9"), (1000, 1));
+        assert_eq!(parse_qvalue(b"x"), (1000, 0));
+        assert_eq!(parse_qvalue(b"0."), (0, 2));
+        assert!(etags_match(b"\"a\"", b"W/\"a\""));
+        assert!(!etags_match(b"\"a\"", b"\"b\""));
+        assert!(!etags_match(b"a", b"a"));
+    }
+}
