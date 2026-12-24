@@ -7,6 +7,9 @@ subsystems = []
 upstream = ["src/tcp_rules.c", "src/tcp_act.c", "src/stick_table.c: parse_stick_table() and the sc-* and track-sc actions", "src/action.c", "src/cfgparse-listen.c: use-server, stick", "src/stream.c: set-log-level, set-nice, set-retries, use-service, attach-srv", "src/queue.c: set-priority-*"]
 vtc = []
 strict = [
+  "kw:listen.tcp-request.",
+  "kw:listen.tcp-response.",
+  "kw:listen.use-server.",
   "kw:listen.tcp-request_connection_",
   "kw:listen.tcp-request_session_",
   "kw:listen.tcp-request_content_do-log.",

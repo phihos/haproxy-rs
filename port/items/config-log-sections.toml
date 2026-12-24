@@ -6,7 +6,7 @@ touches = ["crates/hap-config/src/sections/ring.rs", "crates/hap-config/src/sect
 subsystems = []
 upstream = ["src/sink.c: cfg_parse_ring(), cfg_post_parse_ring()", "src/log.c: cfg_parse_log_forward(), cfg_parse_log_profile(), cfg_parse_log_loggers(), parse_logger()", "src/cfgparse-global.c: log, log-tag, log-send-hostname"]
 vtc = []
-strict = ["mut:ring.", "mut:log-forward.", "mut:log-profile.", "kw:global.log."]
+strict = ["kw:listen.http-request_do-log.", "kw:listen.http-response_do-log.", "mut:ring.", "mut:log-forward.", "mut:log-profile.", "kw:global.log."]
 details = """
 config-options-errors brings parse_logger() for proxies; use it. A ring has servers and timeouts, a log-forward section binds and dgram-binds: use the parsers of those lines.
 Resolution of ring names and log profiles happens after parsing, with its own messages and order.
