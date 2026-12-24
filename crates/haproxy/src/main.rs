@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::cond::{self, Facts};
-use hap_config::diag::Diagnostics;
+use hap_config::diag::{Diagnostics, ErrorCode};
 use hap_config::env::Environment;
 use hap_config::global::{Global, ServerVerify, Startup};
 use hap_config::load::{self, ConfigFile};
@@ -165,7 +165,7 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, &parser.global, diag)
+    finish(invoked, options, &mut parser.global, diag)
 }
 
 /// `Ok(None)` when no file was given.
@@ -185,13 +185,15 @@ fn load_files(
 }
 
 /// What comes after the configuration has been accepted.
-fn finish(invoked: &[u8], options: &Options, global: &Global, diag: &mut Diagnostics) -> u8 {
+fn finish(invoked: &[u8], options: &Options, global: &mut Global, diag: &mut Diagnostics) -> u8 {
     let threads = process::usable_cpus().min(THREADS_PER_GROUP * MAX_GROUPS);
     let groups = threads.div_ceil(THREADS_PER_GROUP);
     diag.diag_notice(format!(
         "Created {threads} threads split into {groups} groups"
     ));
-    global.check_validity(diag);
+    if global.check_validity(diag).contains(ErrorCode::FATAL) {
+        return 1;
+    }
 
     if diag.warned() && diag.zero_warning {
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");

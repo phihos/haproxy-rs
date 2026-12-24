@@ -468,3 +468,263 @@ fn experimental_directives() {
         "'force-cfg-parser-pause' directive is experimental, must be allowed via a global 'expose-experimental-directives'",
     )]);
 }
+
+#[test]
+fn threads() {
+    let threads = ok(
+        "thread-groups 2\nnbthread 4\nthread-hard-limit 8\nmax-threads-per-group 0\n\
+                      thread-group 1 1-2\nthread-group 2 3 4",
+    )
+    .threads;
+    assert_eq!((threads.count, threads.groups), (Some(4), Some(2)));
+    assert_eq!((threads.hard_limit, threads.max_per_group), (Some(8), None));
+    let ranges = threads.assignments.groups.map(|g| (g.base, g.count));
+    assert_eq!(ranges[..2], [(0, 2), (2, 2)]);
+    refused(&[
+        (
+            "nbthread",
+            "'nbthread' passed a missing or unparsable integer value in ''",
+        ),
+        (
+            "nbthread 1025",
+            "'nbthread' value must be between 1 and 1024 (was 1025)",
+        ),
+        (
+            "thread-groups 0",
+            "'thread-groups' value must be between 1 and 32 (was 0)",
+        ),
+        (
+            "thread-hard-limit 2000",
+            "'thread-hard-limit' value must be at least 1 (was 2000)",
+        ),
+        (
+            "max-threads-per-group 65",
+            "'max-threads-per-group' value must be an integer between 1 and 64,  got '65'",
+        ),
+        (
+            "thread-group 33",
+            "'thread-group' thread-group number must be between 1 and 32 (was 33)",
+        ),
+        (
+            "thread-group 1 1-",
+            "'thread-group 1' passed an unparsable or invalid thread number '1-' (valid range is 1 to 1024)",
+        ),
+        (
+            "thread-group 1 1 3",
+            "'thread-group 1' assigned sparse threads, only contiguous supported",
+        ),
+    ]);
+    warned(&[
+        (
+            "thread-group 1 1 1",
+            "'thread-group 1': thread 1 assigned more than once on the same line.",
+        ),
+        (
+            "thread-group 1 1\nthread-group 2 1",
+            "'thread-group 2': thread 1 was previously assigned to thread group 1 and will be overridden.",
+        ),
+        (
+            "thread-group 1 1-2\nthread-group 1 1-2",
+            "'thread-group 1' was already defined and will be overridden.\n\
+             'thread-group 1': thread 2 assigned more than once on the same line.",
+        ),
+    ]);
+}
+
+#[test]
+fn processors() {
+    let cpu = ok(
+        "cpu-policy efficiency threads-per-core 1\ncpu-affinity per-group loose\n\
+                  cpu-set reset drop-cpu 0-1 only-node 0,2 only-node 2-3",
+    )
+    .cpu;
+    assert_eq!(
+        (POLICIES[cpu.policy].0, cpu.one_thread_per_core),
+        ("efficiency", true)
+    );
+    assert_eq!(
+        cpu.affinity,
+        Affinity::PER_GROUP | Affinity::PER_GROUP_LOOSE
+    );
+    assert!(cpu.reset);
+    assert_eq!(cpu.selections[Resource::Cpu as usize].drop, [0, 1].into());
+    assert_eq!(
+        cpu.selections[Resource::Node as usize].only,
+        Some([2].into())
+    );
+    refused(&[
+        (
+            "cpu-set drop-cpu x",
+            "'cpu-set drop-cpu': 'x' is not a CPU range.\n.",
+        ),
+        (
+            "cpu-set only-core",
+            "'cpu-set only-core': missing core set\n.",
+        ),
+        (
+            "cpu-affinity per-core x",
+            "'per-core' provided with unknown optional argument 'x'.",
+        ),
+        (
+            "cpu-affinity x",
+            "'cpu-affinity' parsed an unknown directive 'x'. Known values are : per-core per-group per-thread per-ccx auto",
+        ),
+        (
+            "cpu-policy none threads-per-core 2",
+            "'cpu-policy' passed an unknown value '2' to keyword 'threads-per-core', known values are 1 or auto",
+        ),
+    ]);
+}
+
+#[test]
+fn stopping() {
+    let global = ok("grace 2s\nhard-stop-after 1m\nclose-spread-time 5");
+    assert_eq!(
+        (
+            global.grace_ms,
+            global.hard_stop_after_ms,
+            global.close_spread_ms
+        ),
+        (2000, 60_000, 5)
+    );
+    assert!(!ok("close-spread-time infinite").active_close);
+    refused(&[
+        ("grace", "'grace' expects <time> as argument."),
+        (
+            "hard-stop-after 1x",
+            "unexpected character 'x' in argument to <hard-stop-after>.",
+        ),
+        (
+            "close-spread-time 99999999d",
+            "timer overflow in argument '99999999d' to 'close-spread-time' (maximum value is 2147483647 ms or ~24.8 days)",
+        ),
+    ]);
+}
+
+#[test]
+fn status_codes() {
+    let global = ok("http-err-codes +500 -404,405\nhttp-fail-codes 200,300-301");
+    let err = global.http_err_codes;
+    assert!(err.contains(400) && err.contains(500) && !err.contains(404) && !err.contains(405));
+    // Without a sign only the last range stays.
+    let fail = global.http_fail_codes;
+    assert!(!fail.contains(200) && fail.contains(300) && !fail.contains(503));
+    refused(&[
+        (
+            "http-err-codes",
+            "Missing status codes range for 'http-err-codes'.",
+        ),
+        (
+            "http-err-codes 200x",
+            "Invalid status codes range '200x' in 'http-err-codes' at position 3. Ranges must be in the form [+-]{low[-{high}]}[,...].",
+        ),
+        (
+            "http-fail-codes 99",
+            "Invalid status codes range '99' in 'http-fail-codes'.\n Codes must be between 100 and 599 and ranges in ascending order.",
+        ),
+    ]);
+}
+
+#[test]
+fn violations() {
+    let global = ok(
+        "acceptable-http-request-violations fragment-in-url,non-ascii-in-url\n\
+                     acceptable-http-response-violations -all,+long-status-code",
+    );
+    assert_eq!(global.accept_request_violations.0, 0b11);
+    // A sign applies to what follows it up to the next one.
+    assert_eq!(global.accept_response_violations.0, 0b100);
+    refused(&[
+        (
+            "acceptable-http-request-violations long-status-code",
+            "http-violation 'long-status-code' is not compatible with 'acceptable-http-request-violations'.",
+        ),
+        (
+            "acceptable-http-request-violations nul-in-header-valu",
+            "Invalid http-violation type 'nul-in-header-valu' in 'acceptable-http-request-violations' at position 35. Maybe you meant 'nul-in-header-value' ?",
+        ),
+    ]);
+}
+
+#[test]
+fn header_case() {
+    let global = ok("h1-case-adjust content-length Content-Length");
+    assert_eq!(
+        global.h1.case_adjust.get(&b"content-length"[..]).unwrap(),
+        b"Content-Length"
+    );
+    refused(&[
+        (
+            "h1-case-adjust a b",
+            "<from> and <to> must not differ except the case",
+        ),
+        (
+            "h1-case-adjust a A\nh1-case-adjust A a",
+            "duplicate entry 'A'",
+        ),
+    ]);
+    assert_eq!(
+        ok("h1-case-adjust-file x").h1.case_adjust_file.unwrap(),
+        b"/start/x"
+    );
+}
+
+#[test]
+fn datagram_buffers() {
+    assert_eq!(ok("tune.sndbuf.backend 2k").tune.backend_sndbuf, 2048);
+    warned(&[(
+        "tune.rcvbuf.backend 1\ntune.rcvbuf.backend 2",
+        "parsing [/etc/ha/t.cfg:3] : ignoring 'tune.rcvbuf.backend' which was already specified.",
+    )]);
+    refused(&[(
+        "tune.rcvbuf.frontend 0",
+        "parsing [/etc/ha/t.cfg:2] : 'tune.rcvbuf.frontend' expects a strictly positive integer argument.",
+    )]);
+}
+
+#[test]
+fn checks_after_parsing() {
+    let mut global = ok("tune.bufsize 512\ntune.bufsize.large 100");
+    let (mut diag, _, err) = Diagnostics::captured();
+    assert_eq!(global.check_validity(&mut diag), ErrorCode::empty());
+    assert_eq!(
+        (global.tune.bufsize_large, global.tune.bufsize_small),
+        (0, 0)
+    );
+    assert!(err.text().contains("tune.bufsize.large (100) is lower"));
+    assert!(err.text().contains("invalid small buffer size 1024"));
+
+    let mut global = ok("nbthread 4\nthread-hard-limit 2\ntune.bufsize 300m");
+    let (mut diag, _, _) = Diagnostics::captured();
+    assert!(global.check_validity(&mut diag).contains(ErrorCode::FATAL));
+    assert_eq!(global.threads.count, Some(2));
+}
+
+#[test]
+fn replaced_mechanisms() {
+    let no_effect = ok(
+        "tune.epoll.mask-events err,rdhup\ntune.sched.remote-work-budget 0x10\n\
+                        tune.buffers.limit 1\nwarn-blocked-traffic-after 1s",
+    )
+    .no_effect;
+    assert!(no_effect.epoll_mask_events.error && !no_effect.epoll_mask_events.hangup);
+    assert_eq!(no_effect.remote_work_budget, Some(16));
+    assert_eq!(
+        (no_effect.buffer_limit, no_effect.warn_blocked_ms),
+        (3, 1000)
+    );
+    refused(&[
+        (
+            "tune.epoll.mask-events ,err",
+            "'tune.epoll.mask-events' expects a comma-delimited list of 'err', 'hup' and 'rdhup' but got ''.",
+        ),
+        (
+            "warn-blocked-traffic-after 2s",
+            "timer out of range in argument '2s' to 'warn-blocked-traffic-after' (value must be between 1 and 1000 ms)",
+        ),
+        (
+            "tune.vars.txn-max-size 1k",
+            "tune.vars.txn-max-size: '1k' is an invalid size",
+        ),
+    ]);
+}

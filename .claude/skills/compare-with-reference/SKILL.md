@@ -25,7 +25,17 @@ printf '{"head": "global\\n", "keywords": ["maxconn", "stats socket"], "values":
 python3 -B .claude/skills/compare-with-reference/scripts/fuzz_config.py /tmp/spec --count 3000 --seed 1
 ```
 
+`ignore` in the spec is a regex of output lines that may differ (thread counts depend on parts not built yet:
+`usable CPUs detected|Created .* threads`). Sections we do not have yet make every case differ: do not use them in `head`.
+3000 cases take about 4 minutes; keep a run under the 10 minute limit of a command.
+
 Do not put keywords with side effects in `keywords` (paths that are written, `force-cfg-parser-pause` with long times).
+
+## "did you mean" ties
+
+The first registered keyword wins, so a keyword table is in C's registration order: the link order of the objects,
+`$(OPTIONS_OBJS)` (the `OPTIONS_OBJS +=` lines of the Makefile, top to bottom) then `$(OBJS)`, and the order within a file.
+A suggestion naming a keyword we do not implement yet is an expected difference.
 
 ## Reference behaviour that looks like a bug and is not
 

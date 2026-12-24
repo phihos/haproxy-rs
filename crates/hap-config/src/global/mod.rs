@@ -1,16 +1,23 @@
 //! The `global` section: its keywords and what they configure.
 
 mod bind;
+mod buffers;
 mod cpu;
 mod env_vars;
+mod http;
+mod internals;
 mod limits;
+mod network;
 mod path;
 mod process;
 mod settings;
 mod stats;
+mod stopping;
 mod system;
+mod threads;
 mod tune;
 mod values;
+mod vars;
 
 #[cfg(test)]
 mod tests;
@@ -21,11 +28,18 @@ pub(crate) use tests::FakeSystem;
 use hap_core::fingerprint::best_match;
 
 pub use bind::{AccessLevel, BindLine, Listen, SeverityOutput, Stats};
+pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
+pub use http::StatusCodes;
 pub use path::{DefaultPath, Mode as DefaultPathMode};
 pub use settings::{
-    CpuMap, ExternalCheck, Global, NoEffect, Purge, ServerVerify, Startup, Takeover, Tune, UnixBind,
+    CpuMap, EpollEvents, ExternalCheck, Global, H1, ListenerQueue, NoEffect, Purge, ServerVerify,
+    Shards, Startup, Takeover, Tune, UnixBind,
 };
 pub use system::System;
+pub use threads::{
+    Assignments, GroupRange, MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP, Threads,
+};
+pub use vars::VarLimits;
 
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Section, Statement};
@@ -90,8 +104,50 @@ const fn experimental(
 
 /// In C's registration order, which decides between equally good suggestions.
 pub const KEYWORDS: &[Keyword] = &[
+    keyword("tune.epoll.mask-events", internals::epoll_mask),
+    keyword("cpu-policy", cpu::cpu_policy),
+    keyword("cpu-set", cpu::cpu_set_keyword),
+    keyword("cpu-affinity", cpu::cpu_affinity),
+    keyword(
+        "h1-accept-payload-with-any-method",
+        http::payload_with_any_method,
+    ),
+    keyword("h1-case-adjust", http::case_adjust),
+    keyword("h1-case-adjust-file", http::case_adjust_file),
+    keyword("tune.h1.be.glitches-threshold", http::glitches_threshold),
+    keyword("tune.h1.fe.glitches-threshold", http::glitches_threshold),
+    keyword("tune.h1.zero-copy-fwd-recv", internals::zero_copy),
+    keyword("tune.h1.zero-copy-fwd-send", internals::zero_copy),
+    keyword("tune.idle-pool.shared", network::idle_pool_shared),
+    keyword("tune.pool-high-fd-ratio", network::pool_fd_ratio),
+    keyword("tune.pool-low-fd-ratio", network::pool_fd_ratio),
     keyword("default-path", values::default_path),
     keyword("stats", stats::stats),
+    keyword("pp2-never-send-local", network::pp2_never_send_local),
+    keyword("grace", stopping::grace),
+    keyword("hard-stop-after", stopping::hard_stop_after),
+    keyword("close-spread-time", stopping::close_spread_time),
+    keyword("tune.listener.default-shards", network::default_shards),
+    keyword("tune.listener.multi-queue", network::multi_queue),
+    keyword("tune.applet.zero-copy-forwarding", internals::zero_copy),
+    keyword("tune.vars.global-max-size", vars::limit),
+    keyword("tune.vars.proc-max-size", vars::limit),
+    keyword("tune.vars.sess-max-size", vars::limit),
+    keyword("tune.vars.txn-max-size", vars::limit),
+    keyword("tune.vars.reqres-max-size", vars::limit),
+    keyword("tune.vars.check-max-size", vars::limit),
+    keyword("tune.vars.from-map.max", vars::limit),
+    keyword(
+        "tune.events.max-events-at-once",
+        internals::max_events_at_once,
+    ),
+    keyword("tune.fail-alloc", internals::fail_alloc),
+    keyword("tune.memory.hot-size", internals::hot_size),
+    keyword("no-memory-trimming", internals::no_memory_trimming),
+    keyword(
+        "tune.sched.remote-work-budget",
+        internals::remote_work_budget,
+    ),
     keyword("anonkey", values::anonkey),
     keyword("busy-polling", values::boolean),
     keyword("chroot", process::chroot),
@@ -194,6 +250,37 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("worker-id", process::worker_id),
     keyword("user", process::uid_gid),
     discovery("zero-warning", process::mode),
+    keyword(
+        "h1-do-not-close-on-insecure-transfer-encoding",
+        http::keep_insecure_transfer_encoding,
+    ),
+    experimental("tune.fd.edge-triggered", internals::edge_triggered),
+    keyword("tune.sched.low-latency", internals::low_latency),
+    discovery("mworker-max-reloads", process::max_reloads),
+    keyword("thread-hard-limit", threads::thread_hard_limit),
+    keyword("nbthread", threads::nbthread),
+    keyword("thread-group", threads::thread_group),
+    keyword("thread-groups", threads::thread_groups),
+    keyword("max-threads-per-group", threads::max_threads_per_group),
+    keyword("http-err-codes", http::status_codes),
+    keyword("http-fail-codes", http::status_codes),
+    keyword(
+        "acceptable-http-request-violations",
+        http::acceptable_violations,
+    ),
+    keyword(
+        "acceptable-http-response-violations",
+        http::acceptable_violations,
+    ),
+    keyword("tune.buffers.limit", buffers::count),
+    keyword("tune.buffers.reserve", buffers::count),
+    keyword("tune.bufsize.large", buffers::size),
+    keyword("tune.bufsize.small", buffers::size),
+    keyword("warn-blocked-traffic-after", internals::warn_blocked),
+    keyword("tune.rcvbuf.backend", network::datagram_buffer),
+    keyword("tune.rcvbuf.frontend", network::datagram_buffer),
+    keyword("tune.sndbuf.backend", network::datagram_buffer),
+    keyword("tune.sndbuf.frontend", network::datagram_buffer),
 ];
 
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {

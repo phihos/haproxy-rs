@@ -1,11 +1,18 @@
 //! What the `global` section configures. Defaults are those of C's `global`
 //! variable; `None` means that no line has set the value.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroI32, NonZeroI64};
 
+use hap_http::h1::Violations;
+
 use super::bind::Stats;
+use super::cpu::CpuConfig;
+use super::http::{self, StatusCodes};
 use super::path::DefaultPath;
+use super::threads::Threads;
+use super::vars::VarLimits;
+use crate::diag::{Diagnostics, ErrorCode};
 
 /// What the command line decided that keywords depend on.
 #[derive(Debug, Default, Clone, Copy)]
@@ -68,9 +75,48 @@ pub enum Takeover {
     Full,
 }
 
+/// `tune.listener.default-shards`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shards {
+    ByProcess,
+    ByThread,
+    ByGroup,
+}
+
+/// `tune.listener.multi-queue`
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerQueue {
+    #[default]
+    On,
+    Fair,
+    Off,
+}
+
+/// `tune.epoll.mask-events`
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EpollEvents {
+    pub error: bool,
+    pub hangup: bool,
+    pub read_hangup: bool,
+}
+
+/// What the `h1-*` and `tune.h1.*` keywords set.
+#[derive(Debug, Default, Clone)]
+pub struct H1 {
+    pub payload_with_any_method: bool,
+    /// `h1-do-not-close-on-insecure-transfer-encoding`
+    pub keep_alive_on_te_with_cl: bool,
+    /// Lower-case header name to the name as it is to be written.
+    pub case_adjust: BTreeMap<Vec<u8>, Vec<u8>>,
+    pub case_adjust_file: Option<Vec<u8>>,
+    /// 0 is no limit.
+    pub fe_glitches_threshold: u32,
+    pub be_glitches_threshold: u32,
+}
+
 /// Settings about mechanisms of C that this implementation does not have.
 /// They are accepted and validated as C does and have **no effect**.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct NoEffect {
     pub busy_polling: bool,
     /// `noepoll`, `nopoll`, `nokqueue`, `noevports`: no poller of ours is
@@ -84,6 +130,53 @@ pub struct NoEffect {
     pub numa_cpu_mapping: Option<bool>,
     pub disable_elf_symbols: bool,
     pub debug_file_directories: Vec<Vec<u8>>,
+    pub applet_zero_copy: bool,
+    pub h1_zero_copy_recv: bool,
+    pub h1_zero_copy_send: bool,
+    pub listener_queue: ListenerQueue,
+    pub buffer_limit: u32,
+    pub reserved_buffers: u32,
+    pub edge_triggered: bool,
+    pub epoll_mask_events: EpollEvents,
+    pub low_latency: bool,
+    pub remote_work_budget: Option<u32>,
+    pub warn_blocked_ms: u32,
+    pub fail_alloc_rate: u8,
+    pub pool_hot_size: Option<u64>,
+    pub no_memory_trimming: bool,
+    pub max_events_at_once: u16,
+}
+
+impl Default for NoEffect {
+    fn default() -> Self {
+        Self {
+            busy_polling: false,
+            disabled_pollers: Vec::new(),
+            runqueue_depth: None,
+            max_poll_events: None,
+            recv_enough: 0,
+            fd_tables_per_thread_group: false,
+            prealloc_fd: false,
+            numa_cpu_mapping: None,
+            disable_elf_symbols: false,
+            debug_file_directories: Vec::new(),
+            applet_zero_copy: true,
+            h1_zero_copy_recv: true,
+            h1_zero_copy_send: true,
+            listener_queue: ListenerQueue::default(),
+            buffer_limit: 0,
+            reserved_buffers: 4,
+            edge_triggered: false,
+            epoll_mask_events: EpollEvents::default(),
+            low_latency: false,
+            remote_work_budget: None,
+            warn_blocked_ms: 100,
+            fail_alloc_rate: 0,
+            pool_hot_size: None,
+            no_memory_trimming: false,
+            max_events_at_once: 100,
+        }
+    }
 }
 
 /// `tune.*`
@@ -121,6 +214,20 @@ pub struct Tune {
     pub renice_startup: Option<i32>,
     /// `tune.disable-ktls` and `noktls`.
     pub ktls: bool,
+    /// 0 has no large buffers.
+    pub bufsize_large: u32,
+    /// 0 has no small buffers.
+    pub bufsize_small: u32,
+    pub default_shards: Shards,
+    pub frontend_rcvbuf: u32,
+    pub backend_rcvbuf: u32,
+    pub frontend_sndbuf: u32,
+    pub backend_sndbuf: u32,
+    pub idle_pool_shared: bool,
+    /// Percent of the most connections there may be.
+    pub pool_low_fd_ratio: u8,
+    pub pool_high_fd_ratio: u8,
+    pub vars: VarLimits,
 }
 
 impl Default for Tune {
@@ -153,6 +260,17 @@ impl Default for Tune {
             renice_runtime: None,
             renice_startup: None,
             ktls: true,
+            bufsize_large: 0,
+            bufsize_small: 1024,
+            default_shards: Shards::ByGroup,
+            frontend_rcvbuf: 0,
+            backend_rcvbuf: 0,
+            frontend_sndbuf: 0,
+            backend_sndbuf: 0,
+            idle_pool_shared: true,
+            pool_low_fd_ratio: 20,
+            pool_high_fd_ratio: 25,
+            vars: VarLimits::default(),
         }
     }
 }
@@ -193,6 +311,25 @@ pub struct Global {
     pub stress_level: u8,
     pub cpu_maps: Vec<CpuMap>,
     pub default_path: DefaultPath,
+    pub threads: Threads,
+    pub cpu: CpuConfig,
+    /// How long `grace` delays stopping, 0 not at all.
+    pub grace_ms: u32,
+    /// 0 waits for ever.
+    pub hard_stop_after_ms: u32,
+    /// 0 closes idle connections at once.
+    pub close_spread_ms: u32,
+    /// False with `close-spread-time infinite`.
+    pub active_close: bool,
+    /// `mworker-max-reloads`
+    pub max_reloads: u32,
+    pub pp2_never_send_local: bool,
+    pub http_err_codes: StatusCodes,
+    pub http_fail_codes: StatusCodes,
+    /// `acceptable-http-request-violations`, for proxies that accept any.
+    pub accept_request_violations: Violations,
+    pub accept_response_violations: Violations,
+    pub h1: H1,
 
     pub max_conn: i32,
     pub max_conn_rate: i32,
@@ -258,6 +395,19 @@ impl Default for Global {
             stress_level: 0,
             cpu_maps: Vec::new(),
             default_path: DefaultPath::default(),
+            threads: Threads::default(),
+            cpu: CpuConfig::default(),
+            grace_ms: 0,
+            hard_stop_after_ms: 0,
+            close_spread_ms: 0,
+            active_close: true,
+            max_reloads: 50,
+            pp2_never_send_local: false,
+            http_err_codes: StatusCodes::client_errors(),
+            http_fail_codes: StatusCodes::server_errors(),
+            accept_request_violations: Violations::ALL,
+            accept_response_violations: Violations::ALL,
+            h1: H1::default(),
             max_conn: 0,
             max_conn_rate: 0,
             max_sess_rate: 0,
@@ -289,9 +439,61 @@ impl Default for Global {
 }
 
 impl Global {
-    /// What `check_config_validity()` says about the section once everything
-    /// is read.
-    pub fn check_validity(&self, diag: &mut crate::diag::Diagnostics) {
+    /// What `check_config_validity()` says and does about the section once
+    /// everything is read. A fatal result ends the start.
+    pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
+        let threads = &mut self.threads;
+        if let (Some(count), Some(limit)) = (threads.count, threads.hard_limit)
+            && count > limit
+        {
+            diag.warning(format!(
+                "nbthread forced to a higher value ({count}) than the configured \
+                 thread-hard-limit ({limit}), enforcing the limit. Please fix either value to \
+                 remove this warning."
+            ));
+            threads.count = Some(limit);
+        }
+
+        let tune = &mut self.tune;
+        let size = tune.bufsize;
+        if tune.bufsize_large != 0 && tune.bufsize_large <= size {
+            if tune.bufsize_large < size {
+                diag.warning(format!(
+                    "tune.bufsize.large ({}) is lower than tune.bufsize ({size}). large buffers \
+                     support is disabled. Please fix either value to remove this warning.",
+                    tune.bufsize_large
+                ));
+            }
+            tune.bufsize_large = 0;
+        }
+        if tune.bufsize_small >= size {
+            if tune.bufsize_small > size {
+                diag.warning(format!(
+                    "invalid small buffer size {} bytes which is greater than default bufsize \
+                     {size} bytes.",
+                    tune.bufsize_small
+                ));
+            }
+            tune.bufsize_small = 0;
+        }
+
+        // C checks this for every HTTP proxy, and its own HTTP client is one.
+        let mut status = ErrorCode::empty();
+        for (keyword, value) in [
+            ("tune.bufsize", size),
+            ("tune.bufsize_large", self.tune.bufsize_large),
+        ] {
+            if value >= 256 << 20 {
+                diag.alert(format!(
+                    "global.{keyword} must be below 256 MB when HTTP is in use (current value = \
+                     {}).",
+                    value.cast_signed()
+                ));
+                status |= ErrorCode::ALERT_FATAL;
+            }
+        }
+        status |= http::load_case_adjust_file(self, diag);
+
         if self.experimental_allowed && !self.experimental_used {
             diag.warning(
                 "Option 'expose-experimental-directives' is set in the global section but is \
@@ -299,5 +501,6 @@ impl Global {
                  using an experimental directive by accident in the future.",
             );
         }
+        status
     }
 }

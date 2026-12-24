@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 
-use hap_core::number::parse_i32;
+use hap_core::number::{atol, parse_i32};
 
 use super::{KeywordResult, alert, too_many, warning};
 use crate::parse::{Context, Statement};
@@ -292,5 +292,26 @@ pub(super) fn uid_gid(context: &mut Context, statement: &Statement) -> KeywordRe
     } else {
         context.global.gid = id;
     }
+    Ok(())
+}
+
+/// `mworker-max-reloads <number>`, which only the discovery pass looks at.
+pub(super) fn max_reloads(context: &mut Context, statement: &Statement) -> KeywordResult {
+    if !context.discovery {
+        return Ok(());
+    }
+    too_many(statement, 1)?;
+    let (keyword, value) = (statement.arg(0), statement.arg(1));
+    if value.is_empty() {
+        return Err(alert(&[b"'", keyword, b"' expects an integer argument."]));
+    }
+    let Ok(reloads) = u32::try_from(atol(value) as i32) else {
+        return Err(alert(&[
+            b"'",
+            keyword,
+            b"' expects a positive value or zero.",
+        ]));
+    };
+    context.global.max_reloads = reloads;
     Ok(())
 }

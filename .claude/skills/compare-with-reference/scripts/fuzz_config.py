@@ -4,7 +4,8 @@
 Usage: fuzz_config.py SPEC [--count N] [--seed N]
 
 SPEC is a Python literal: {"head": "global\n", "keywords": [...], "values": [...],
-"tail": "", "skip": "regex of configurations not to run"}. Prints the smallest
+"tail": "", "skip": "regex of configurations not to run", "ignore": "regex of output lines that may differ"}.
+Prints the smallest
 differing configuration for each (last keyword, exit codes) pair.
 """
 import argparse
@@ -58,7 +59,12 @@ def main():
                                   timeout=10, env={"PATH": "/usr/bin:/bin"})
         except subprocess.TimeoutExpired:
             return ("timeout",)
-        clean = lambda text: re.sub(rb"\(\d+\)", b"(P)", text).replace(exe.encode(), b"EXE")
+        def clean(text):
+            text = re.sub(rb"\(\d+\)", b"(P)", text).replace(exe.encode(), b"EXE")
+            if spec.get("ignore"):
+                ignore = re.compile(spec["ignore"].encode())
+                text = b"".join(l for l in text.splitlines(True) if not ignore.search(l))
+            return text
         return (done.returncode, clean(done.stdout), clean(done.stderr))
 
     seen = {}

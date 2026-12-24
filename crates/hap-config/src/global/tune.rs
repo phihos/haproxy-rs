@@ -44,7 +44,7 @@ fn argument<'s>(statement: &'s Statement, period: &str) -> Result<&'s [u8], Keyw
 }
 
 /// `parse_size_err()` of a 32-bit size.
-fn parse_size(keyword: &[u8], text: &[u8]) -> Result<u32, KeywordError> {
+pub(super) fn parse_size(keyword: &[u8], text: &[u8]) -> Result<u32, KeywordError> {
     parse_size_u32(text).map_err(|at| {
         alert(&[
             b"unexpected '",
