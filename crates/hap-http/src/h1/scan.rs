@@ -18,6 +18,19 @@ use std::ops::Range;
 pub(super) struct Cursor {
     pub state: State,
     pub next: usize,
+    /// The header line in progress: its start and colon, the start and end of
+    /// its value. Only a pass with a [`Head`] that is resumed needs them.
+    pub marks: [usize; 4],
+}
+
+impl Cursor {
+    pub fn new(state: State, next: usize) -> Cursor {
+        Cursor {
+            state,
+            next,
+            marks: [0; 4],
+        }
+    }
 }
 
 /// What both passes read and write.
@@ -95,13 +108,15 @@ pub(super) fn scan(
     ctx: &mut Context,
     mut head: Option<&mut Head>,
 ) -> Result<Scanned, Invalid> {
-    let entry = cursor.state;
-    let trailers = entry == State::Trailers;
-    let mut state = if trailers { State::HdrFirst } else { entry };
+    let trailers = ctx.flags.has(MsgFlags::HDRS_ONLY);
+    let mut state = if cursor.state == State::Trailers {
+        State::HdrFirst
+    } else {
+        cursor.state
+    };
     let mut p = cursor.next;
     let mut line = StartLine::default();
-    // start of line, colon, start and end of value
-    let (mut sol, mut col, mut sov, mut eol) = (0, 0, 0, 0);
+    let [mut sol, mut col, mut sov, mut eol] = cursor.marks;
 
     macro_rules! invalid {
         ($state:expr) => {{
@@ -502,6 +517,10 @@ pub(super) fn scan(
             _ => invalid!(state),
         }
     }
-    *cursor = Cursor { state, next: p };
+    *cursor = Cursor {
+        state,
+        next: p,
+        marks: [sol, col, sov, eol],
+    };
     Ok(Scanned::NeedMore)
 }

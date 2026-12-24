@@ -19,45 +19,66 @@ pub(super) enum Trailers {
     Invalid(Option<usize>),
 }
 
+/// A trailer section read so far. C reads it again from its start each time,
+/// this keeps the work done; the input is not consumed until the section ends.
+#[derive(Debug, Clone)]
+pub(super) struct Progress {
+    ctx: Context,
+    cursor: Cursor,
+    head: Head,
+}
+
 pub(super) fn parse(
     ctx: &mut Context,
+    progress: &mut Option<Box<Progress>>,
     input: &mut [u8],
     out: &mut Message,
     room: usize,
 ) -> Trailers {
-    // the trailers have flags of their own: they are checked as a request is
-    let mut tlr = Context {
-        options: ctx.options,
-        flags: MsgFlags(MsgFlags::NO_PHDR | MsgFlags::HDRS_ONLY),
-        captured: None,
-        curr_len: 0,
-        body_len: 0,
-        found: ctx.found,
-        fixed: ctx.fixed,
-    };
-    let mut head = Head::default();
-    let mut cursor = Cursor {
-        state: State::Trailers,
-        next: 0,
-    };
-    let scanned = scan(input, &mut cursor, &mut tlr, Some(&mut head));
-    ctx.found = tlr.found;
-    ctx.fixed = tlr.fixed;
+    let mut tlr = progress.take().unwrap_or_else(|| {
+        Box::new(Progress {
+            // the trailers have flags of their own: they are checked as a
+            // request is
+            ctx: Context {
+                options: ctx.options,
+                flags: MsgFlags(MsgFlags::NO_PHDR | MsgFlags::HDRS_ONLY),
+                captured: None,
+                curr_len: 0,
+                body_len: 0,
+                found: ctx.found,
+                fixed: ctx.fixed,
+            },
+            cursor: Cursor::new(State::Trailers, 0),
+            head: Head::default(),
+        })
+    });
+    let Progress {
+        ctx: own,
+        cursor,
+        head,
+    } = &mut *tlr;
+    let scanned = scan(input, cursor, own, Some(head));
+    ctx.found = own.found;
+    ctx.fixed = own.fixed;
     let len = match scanned {
         Err(invalid) => return Trailers::Invalid(Some(invalid.position)),
         Ok(Scanned::Complete(len)) => len,
-        Ok(_) => return Trailers::NeedMore,
+        Ok(_) => {
+            *progress = Some(tlr);
+            return Trailers::NeedMore;
+        }
     };
-    if headers_size(&head) > room {
-        return if out.is_empty() {
-            Trailers::Invalid(tlr.captured)
+    if headers_size(&tlr.head) > room {
+        if out.is_empty() {
+            Trailers::Invalid(tlr.ctx.captured)
         } else {
+            // read it all again once there is room
             Trailers::NoRoom
-        };
-    }
-    match add(ctx, &head.fields, out) {
-        Some(()) => Trailers::Added(len),
-        None => Trailers::Invalid(tlr.captured),
+        }
+    } else if add(ctx, &tlr.head.fields, out).is_some() {
+        Trailers::Added(len)
+    } else {
+        Trailers::Invalid(tlr.ctx.captured)
     }
 }
 

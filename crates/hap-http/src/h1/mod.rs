@@ -21,7 +21,7 @@ pub use state::{MsgFlags, State};
 
 use crate::message::{BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, Message};
 use crate::method::Method;
-use body::Body;
+use body::{Body, LineScan};
 use convert::Converted;
 use head::Head;
 use scan::{Context, Cursor, Scanned, scan};
@@ -73,6 +73,9 @@ pub struct Parser {
     method: Option<Method>,
     status: u16,
     websocket_key: Option<[u8; 24]>,
+    /// What is kept between calls of an unfinished size line or trailer section.
+    size_line: LineScan,
+    trailers: Option<Box<trailers::Progress>>,
 }
 
 impl Parser {
@@ -92,6 +95,8 @@ impl Parser {
             method: None,
             status: 0,
             websocket_key: None,
+            size_line: LineScan::default(),
+            trailers: None,
         }
     }
 
@@ -252,9 +257,11 @@ impl Parser {
             state: self.state,
             curr_len: self.ctx.curr_len,
             body_len: self.ctx.body_len,
+            line: self.size_line,
         };
         let result = body.parse(self.ctx.flags, input, out, room);
         self.state = body.state;
+        self.size_line = body.line;
         self.ctx.curr_len = body.curr_len;
         self.ctx.body_len = body.body_len;
         // a size line that fills the buffer can never be completed; C reports it
@@ -287,7 +294,7 @@ impl Parser {
             parsed.congested = true;
             return Ok(false);
         }
-        match trailers::parse(&mut self.ctx, input, out, room) {
+        match trailers::parse(&mut self.ctx, &mut self.trailers, input, out, room) {
             Trailers::Added(len) => {
                 parsed.consumed += len;
                 self.state = State::Done;
@@ -327,10 +334,7 @@ impl Parser {
         let (mut head, len) = loop {
             let full = matches!(self.state, State::RqBefore | State::RpBefore);
             let mut head = full.then(Head::default);
-            let mut cursor = Cursor {
-                state: self.state,
-                next: self.next,
-            };
+            let mut cursor = Cursor::new(self.state, self.next);
             match scan(input, &mut cursor, &mut self.ctx, head.as_mut()) {
                 Err(invalid) => {
                     self.state = invalid.state;
@@ -474,8 +478,6 @@ impl Parser {
         // only the headers of the message just added, from the last one
         let fields = out
             .blocks()
-            .collect::<Vec<_>>()
-            .into_iter()
             .rev()
             .take_while(|b| !matches!(b, Block::Request(_) | Block::Response(_)));
         for block in fields {

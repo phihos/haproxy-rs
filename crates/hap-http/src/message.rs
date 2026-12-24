@@ -204,7 +204,7 @@ impl Message {
         self.eom = true;
     }
 
-    pub fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
+    pub fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> + DoubleEndedIterator {
         self.blocks.iter()
     }
 

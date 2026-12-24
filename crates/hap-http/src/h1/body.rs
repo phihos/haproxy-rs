@@ -18,6 +18,8 @@ pub(super) struct Body {
     pub curr_len: u64,
     /// All body bytes announced or seen.
     pub body_len: u64,
+    /// The size line being read, at the front of the input.
+    pub line: LineScan,
 }
 
 /// A chunk framing error at `position` in the input.
@@ -40,128 +42,111 @@ enum SizeLine {
     },
 }
 
-/// The outcome of the extensions of a size line: the position of the final CR or
-/// of the faulty byte.
-#[derive(Debug, PartialEq, Eq)]
-enum Ext {
-    NeedMore,
-    Cr(usize),
-    Invalid(usize),
+/// The part of a size line `1*HEXDIG *( BWS ";" BWS name [ BWS "=" BWS value ] )
+/// CRLF` the next byte belongs to.
+#[derive(Debug, Clone, Copy, Default)]
+enum Part {
+    #[default]
+    Size,
+    /// Between extensions, after blanks or not. They may only precede a `;`.
+    Between {
+        blanks: bool,
+    },
+    NameStart,
+    Name,
+    AfterName,
+    ValueStart,
+    Token,
+    Quoted,
+    Escaped,
+    Lf,
 }
 
-/// `*( BWS ";" BWS name [ BWS "=" BWS value ] )`, followed by CR.
-/// C: h1_parse_chunk_ext
-fn parse_extensions(line: &[u8], mut at: usize) -> Ext {
-    let mut quote = false;
-    let mut bws = false;
-    macro_rules! peek {
-        () => {
-            match line.get(at) {
-                Some(&c) => c,
-                None => return Ext::NeedMore,
-            }
-        };
-    }
-    macro_rules! skip_while {
-        ($pred:expr) => {{
-            let mut any = false;
-            while $pred(peek!()) {
-                any = true;
-                at += 1;
-            }
-            any
-        }};
-    }
-    loop {
-        match peek!() {
-            b'\r' if bws || quote => return Ext::Invalid(at),
-            b'\r' => return Ext::Cr(at),
-            b';' => {
-                at += 1;
-                skip_while!(is_spht);
-                if !skip_while!(is_token) {
-                    return Ext::Invalid(at);
-                }
-                bws = skip_while!(is_spht);
-                if peek!() != b'=' {
-                    continue;
-                }
-                at += 1;
-                skip_while!(is_spht);
-                bws = false;
-                if is_token(peek!()) {
-                    skip_while!(is_token);
-                    continue;
-                }
-                if peek!() != b'"' {
-                    return Ext::Invalid(at);
-                }
-                at += 1;
-                quote = true;
-                let mut backslash = false;
-                loop {
-                    let c = peek!();
-                    if is_ctl(c) && !is_spht(c) {
-                        break;
-                    }
-                    if backslash {
-                        backslash = false;
-                    } else if c == b'"' {
-                        quote = false;
-                        at += 1;
-                        peek!();
-                        break;
-                    } else if c == b'\\' {
-                        backslash = true;
-                    }
-                    at += 1;
-                }
-            }
-            c if is_spht(c) => {
-                bws = true;
-                skip_while!(is_spht);
-            }
-            _ => return Ext::Invalid(at),
-        }
-    }
+/// A size line read so far, so that one arriving in pieces is read once.
+/// C: h1_parse_chunk_size, h1_parse_chunk_ext
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct LineScan {
+    part: Part,
+    at: usize,
+    size: u64,
 }
 
-/// `1*HEXDIG [ extensions ] CRLF`, at most 13 significant hex digits.
-fn parse_size_line(line: &[u8]) -> SizeLine {
-    let mut size: u64 = 0;
-    let mut at = 0;
-    loop {
-        let Some(&c) = line.get(at) else {
-            return SizeLine::NeedMore;
+impl LineScan {
+    /// Goes on reading `line`, which starts with what was read before.
+    fn read(&mut self, line: &[u8]) -> SizeLine {
+        use Part::{
+            AfterName, Between, Escaped, Lf, Name, NameStart, Quoted, Size, Token, ValueStart,
         };
-        let Some(digit) = char::from(c).to_digit(16) else {
-            break;
-        };
-        size = (size << 4) + u64::from(digit);
-        // 2^52 - 1 at most, for peers that use floats
-        if size & 0x00F0_0000_0000_0000 != 0 {
-            return SizeLine::Invalid { at, size: None };
+        const END: Part = Between { blanks: false };
+        while let Some(&c) = line.get(self.at) {
+            let control = is_ctl(c) && !is_spht(c);
+            let next = match self.part {
+                Size => match char::from(c).to_digit(16) {
+                    Some(digit) => {
+                        self.size = (self.size << 4) + u64::from(digit);
+                        // 2^52 - 1 at most, for peers that use floats
+                        if self.size & 0x00F0_0000_0000_0000 != 0 {
+                            return SizeLine::Invalid {
+                                at: self.at,
+                                size: None,
+                            };
+                        }
+                        Some(Size)
+                    }
+                    // the byte belongs to what follows the size
+                    None if self.at > 0 => {
+                        self.part = END;
+                        continue;
+                    }
+                    None => None,
+                },
+                Between { blanks } => match c {
+                    b'\r' if !blanks => Some(Lf),
+                    b';' => Some(NameStart),
+                    b' ' | b'\t' => Some(Between { blanks: true }),
+                    _ => None,
+                },
+                NameStart if is_spht(c) => Some(NameStart),
+                NameStart => is_token(c).then_some(Name),
+                Name if is_token(c) => Some(Name),
+                Name | AfterName if is_spht(c) => Some(AfterName),
+                Name | AfterName if c == b'=' => Some(ValueStart),
+                Name | AfterName => {
+                    self.part = Between {
+                        blanks: matches!(self.part, AfterName),
+                    };
+                    continue;
+                }
+                ValueStart if is_spht(c) => Some(ValueStart),
+                ValueStart if c == b'"' => Some(Quoted),
+                ValueStart => is_token(c).then_some(Token),
+                Token if is_token(c) => Some(Token),
+                Token => {
+                    self.part = END;
+                    continue;
+                }
+                Quoted | Escaped if control => None,
+                Quoted if c == b'"' => Some(END),
+                Quoted if c == b'\\' => Some(Escaped),
+                Quoted | Escaped => Some(Quoted),
+                Lf if c == b'\n' => {
+                    return SizeLine::Complete {
+                        size: self.size,
+                        len: self.at + 1,
+                    };
+                }
+                Lf => None,
+            };
+            let Some(next) = next else {
+                return SizeLine::Invalid {
+                    at: self.at,
+                    size: Some(self.size),
+                };
+            };
+            self.part = next;
+            self.at += 1;
         }
-        at += 1;
-    }
-    let invalid = |at| SizeLine::Invalid {
-        at,
-        size: Some(size),
-    };
-    if at == 0 {
-        return invalid(0);
-    }
-    if line[at] != b'\r' {
-        match parse_extensions(line, at) {
-            Ext::NeedMore => return SizeLine::NeedMore,
-            Ext::Invalid(at) => return invalid(at),
-            Ext::Cr(cr) => at = cr,
-        }
-    }
-    match line.get(at + 1) {
-        None => SizeLine::NeedMore,
-        Some(b'\n') => SizeLine::Complete { size, len: at + 2 },
-        Some(_) => invalid(at + 1),
+        SizeLine::NeedMore
     }
 }
 
@@ -235,8 +220,12 @@ impl Body {
                         }
                         run = Some(max.min(free) as u64);
                     }
-                    match parse_size_line(&input[at..]) {
-                        SizeLine::NeedMore => break,
+                    let mut line = std::mem::take(&mut self.line);
+                    match line.read(&input[at..]) {
+                        SizeLine::NeedMore => {
+                            self.line = line;
+                            break;
+                        }
                         SizeLine::Invalid { at: fault, size } => {
                             let precise = run.is_some_and(|room| size.is_none_or(|s| s <= room));
                             return Err(BadChunk {
@@ -313,7 +302,7 @@ mod tests {
     use super::*;
 
     fn line(s: &str) -> SizeLine {
-        parse_size_line(s.as_bytes())
+        LineScan::default().read(s.as_bytes())
     }
 
     #[test]
@@ -332,7 +321,10 @@ mod tests {
                 "{good:?}"
             );
             for cut in 0..good.len() {
-                assert_eq!(line(&good[..cut]), SizeLine::NeedMore, "{good:?} {cut}");
+                let mut scan = LineScan::default();
+                let part = scan.read(&good.as_bytes()[..cut]);
+                assert_eq!(part, SizeLine::NeedMore, "{good:?} {cut}");
+                assert_eq!(scan.read(good.as_bytes()), line(good), "{good:?} {cut}");
             }
         }
         for bad in [
