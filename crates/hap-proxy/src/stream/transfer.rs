@@ -51,6 +51,8 @@ enum ResponseError<'a> {
     ServerClosed,
     ServerTimeout,
     Invalid,
+    /// The response cannot be written as it is.
+    Unwritable,
     ClientGone,
     /// A rule replaces the response.
     Rule(Intercept<'a>),
@@ -59,7 +61,7 @@ enum ResponseError<'a> {
 impl From<SendError> for ResponseError<'_> {
     fn from(error: SendError) -> Self {
         match error {
-            SendError::Unwritable => ResponseError::Invalid,
+            SendError::Unwritable => ResponseError::Unwritable,
             SendError::Gone => ResponseError::ClientGone,
         }
     }
@@ -630,6 +632,7 @@ async fn response_failed<C: Client>(
         ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
         ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
         ResponseError::Invalid => (b'P', Some(Local::Error(502))),
+        ResponseError::Unwritable => (b'I', Some(Local::Error(500))),
         ResponseError::ClientGone => (b'C', None),
         ResponseError::Rule(intercept) => {
             // Nothing can be said once the response is under way.

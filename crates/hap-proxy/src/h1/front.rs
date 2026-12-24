@@ -210,18 +210,18 @@ impl Response for H1Response<'_> {
         let stopping = self
             .closing
             .is_some_and(|(shared, proxy)| shared.closing(*proxy));
-        self.writer
-            .write(
-                self.exchange,
-                message,
-                announced,
-                stopping,
-                &mut self.buffer,
-            )
-            .map_err(|_| SendError::Unwritable)?;
+        let written = self.writer.write(
+            self.exchange,
+            message,
+            announced,
+            stopping,
+            &mut self.buffer,
+        );
+        // What could be formatted before an error still goes out.
         write_all(self.io, &self.buffer, inactivity)
             .await
-            .map_err(|_| SendError::Gone)
+            .map_err(|_| SendError::Gone)?;
+        written.map_err(|_| SendError::Unwritable)
     }
 
     fn complete(&self) -> bool {

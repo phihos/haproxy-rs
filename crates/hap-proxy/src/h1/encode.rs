@@ -550,11 +550,18 @@ impl Writer {
             self.progress = Progress::Done;
         } else if response && (connect && (200..300).contains(&ex.status) || ex.status == 101) {
             self.set_tunnel();
-        } else if response && ex.status < 200 && (ex.status == 100 || ex.status >= 102) {
+        } else if response && ex.status < 200 && (ex.status == 100 || ex.status >= 102) && !last {
+            // Another head follows. A response a rule gave such a status has
+            // none, and what it carries cannot be written.
             let case_map = self.case_map.take();
             *self = Writer::new(true);
             self.case_map = case_map;
         } else if last {
+            // C's mux still waits for the next head and so shuts the
+            // connection.
+            if response && ex.status < 200 {
+                ex.want = Want::Close;
+            }
             if self.chunked() && !(response && ex.bodyless_response) {
                 out.extend_from_slice(b"0\r\n\r\n");
             }
