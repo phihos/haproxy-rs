@@ -693,18 +693,7 @@ fn log_option(line: &mut Line, state: Line2) -> Outcome {
         } else {
             format = Format::TcpLogClf;
         }
-        match line.arg(3) {
-            [] => {}
-            extra => {
-                return Err(alert(&[
-                    b"'option ",
-                    line.statement.arg(1),
-                    b" clf' cannot handle unexpected argument '",
-                    extra,
-                    b"'.",
-                ]));
-            }
-        }
+        at_most(line, 1)?;
     }
     let origin = format.origin();
     set_log_format(line, format, origin);
@@ -1146,4 +1135,55 @@ pub(super) fn check_headers(
     }
     proxy.options.forwarded = Some(fields);
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::tests::{accepted, messages};
+
+    #[test]
+    fn inherited_and_negated() {
+        let proxies = accepted(
+            "defaults\n mode http\n option httpclose\n option forwardfor except 10.1.2.3/8\n \
+             option persist\n option redispatch 3\n\
+             backend b\n no option persist\n no option httpclose\n",
+        );
+        let options = &proxies.list[0].options;
+        assert!(options.off.contains(Flags::PERSIST) && !options.on.contains(Flags::PERSIST));
+        assert_eq!((options.http_mode, options.redispatch_after), (None, 3));
+        let except = options.forwardfor.as_ref().and_then(|f| f.except);
+        let mask = Ipv4Addr::new(255, 0, 0, 0);
+        assert_eq!(except, Some(Network::V4(Ipv4Addr::new(10, 0, 0, 0), mask)));
+    }
+
+    #[test]
+    fn an_option_of_the_other_side_is_warned_about_and_then_unknown() {
+        let text = messages("frontend f\n bind :1\n option persist\n");
+        let warning = "parsing [t.cfg:3] : 'persist' ignored because frontend 'f' has no backend \
+                       capability.";
+        assert_eq!(
+            text[..3],
+            [
+                warning,
+                warning,
+                "parsing [t.cfg:3] : unknown option 'persist'; did you mean 'persist' maybe ?",
+            ]
+        );
+    }
+
+    #[test]
+    fn http_options_are_dropped_in_tcp_mode() {
+        let text = messages(
+            "listen l\n bind :1\n timeout client 1s\n option forwardfor\n option \
+             http-ignore-probes\n",
+        );
+        assert_eq!(
+            text,
+            [
+                "'option http-ignore-probes' ignored for proxy 'l' as it requires HTTP mode.",
+                "'option forwardfor' ignored for proxy 'l' as it requires HTTP mode.",
+            ]
+        );
+    }
 }

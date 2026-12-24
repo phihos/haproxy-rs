@@ -1,23 +1,31 @@
 //! What can only be checked of rules once the proxy is complete.
 //! C: action.c: check_action_rules() and the `check_ptr` of the actions
 
-use super::{Action, Body, CaptureSlot, HttpRule};
+use std::sync::Arc;
+
+use hap_http::error_file::{ErrorsSection, resolve_errorfiles};
+
+use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use crate::diag::Diagnostics;
 use crate::global::Global;
 use crate::proxy::{Caps, Proxy};
 
 /// The message about a rule that cannot work in `proxy`.
-pub(crate) fn check(global: &Global, proxy: &Proxy, rule: &HttpRule) -> Result<(), Vec<u8>> {
+pub(crate) fn check(
+    global: &Global,
+    sections: &[ErrorsSection<Arc<Reply>>],
+    diag: &mut Diagnostics,
+    proxy: &Proxy,
+    rule: &HttpRule,
+) -> Result<(), Vec<u8>> {
     match &rule.action {
         Action::Deny(reply) | Action::Return(reply) | Action::Tarpit(reply) => {
-            // There is no `http-errors` section yet which could have the name.
+            // C: http_htx.c: http_check_http_reply()
             if let Body::ErrorFiles(name) = &reply.body {
-                return Err([
-                    b"unknown http-errors section '",
-                    &name[..],
-                    b"' referenced by an http reply ",
-                ]
-                .concat());
+                let found = resolve_errorfiles(sections, name, reply.status, &proxy.name)?;
+                if let Some(warning) = found.warning {
+                    diag.warning(warning);
+                }
             }
         }
         Action::Capture {

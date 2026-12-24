@@ -39,13 +39,6 @@ pub enum ReadError {
     Read,
 }
 
-/// A loaded message and the warning its loading gave, if any.
-#[derive(Debug, Clone)]
-pub struct Loaded {
-    pub message: Arc<Message>,
-    pub warning: Option<Vec<u8>>,
-}
-
 fn check_status(status: i32) -> Result<(), Vec<u8>> {
     if ERROR_CODES.iter().any(|&c| i32::from(c) == status) {
         Ok(())
@@ -62,18 +55,18 @@ pub struct ErrorMessages {
 
 impl ErrorMessages {
     /// The message of an error file. `read` is only called for a file not seen
-    /// before; it need not return more than `buffer_size + 1` bytes.
+    /// before; it need not return more than `buffer_size + 1` bytes. `warn`
+    /// gets the warning of a file too large, which goes out even if what is
+    /// kept of it does not parse.
     pub fn file(
         &mut self,
         path: &[u8],
         limits: Limits,
         read: impl FnOnce() -> Result<Vec<u8>, ReadError>,
-    ) -> Result<Loaded, Vec<u8>> {
+        warn: impl FnOnce(Vec<u8>),
+    ) -> Result<Arc<Message>, Vec<u8>> {
         if let Some(message) = self.messages.get(path) {
-            return Ok(Loaded {
-                message: message.clone(),
-                warning: None,
-            });
+            return Ok(message.clone());
         }
         let mut content = read().map_err(|e| {
             let what: &[u8] = match e {
@@ -82,15 +75,13 @@ impl ErrorMessages {
             };
             [what, path, b"'."].concat()
         })?;
-        let warning = (content.len() > limits.buffer_size).then(|| {
+        if content.len() > limits.buffer_size {
             let size = format!("' larger than {} bytes. Truncating.", limits.buffer_size);
-            [b"custom error message file '", path, size.as_bytes()].concat()
-        });
+            warn([b"custom error message file '", path, size.as_bytes()].concat());
+        }
         content.truncate(limits.buffer_size);
-        let message = self
-            .add(path, &content, limits)
-            .map_err(|e| [b"'", path, b"': ", e.as_bytes()].concat())?;
-        Ok(Loaded { message, warning })
+        self.add(path, &content, limits)
+            .map_err(|e| [b"'", path, b"': ", e.as_bytes()].concat())
     }
 
     /// `errorfile <status> <path>`.
@@ -100,9 +91,10 @@ impl ErrorMessages {
         path: &[u8],
         limits: Limits,
         read: impl FnOnce() -> Result<Vec<u8>, ReadError>,
-    ) -> Result<Loaded, Vec<u8>> {
+        warn: impl FnOnce(Vec<u8>),
+    ) -> Result<Arc<Message>, Vec<u8>> {
         check_status(status)?;
-        self.file(path, limits, read)
+        self.file(path, limits, read, warn)
     }
 
     /// `errorloc302` (`code` 302) and `errorloc303` (303): a redirect to `url`
@@ -174,6 +166,9 @@ pub const PAYLOAD_WARNING: &str = "http reply payload runs over the buffer space
 #[derive(Debug, Clone)]
 pub struct ErrorsSection<R> {
     pub name: Vec<u8>,
+    /// Where it was declared.
+    pub file: Vec<u8>,
+    pub line: u32,
     /// One per entry of [`ERROR_CODES`].
     pub replies: [Option<R>; ERROR_CODES.len()],
 }
@@ -182,6 +177,8 @@ impl<R> ErrorsSection<R> {
     pub fn new(name: &[u8]) -> ErrorsSection<R> {
         ErrorsSection {
             name: name.to_vec(),
+            file: Vec::new(),
+            line: 0,
             replies: std::array::from_fn(|_| None),
         }
     }
@@ -242,22 +239,36 @@ mod tests {
         };
         let mut store = ErrorMessages::default();
         let text = [&b"HTTP/1.0 200 OK\r\n\r\n"[..], &[b'x'; 300]].concat();
-        let err = store.file(b"f", limits, || Ok(text)).expect_err("too big");
+        let mut warnings = Vec::new();
+        let err = store
+            .file(b"f", limits, || Ok(text), |w| warnings.push(w))
+            .expect_err("too big");
+        assert_eq!(
+            warnings,
+            [b"custom error message file 'f' larger than 200 bytes. Truncating.".to_vec()]
+        );
         assert_eq!(err, b"'f': unable to add payload into the HTX message");
         assert_eq!(
             store
-                .error_file(418, b"f", limits, || Err(ReadError::Open))
+                .error_file(418, b"f", limits, || Err(ReadError::Open), |_| {})
                 .err(),
             Some(b"status code '418' not handled.".to_vec())
         );
         assert_eq!(
-            store.file(b"g", limits, || Err(ReadError::Open)).err(),
+            store
+                .file(b"g", limits, || Err(ReadError::Open), |_| {})
+                .err(),
             Some(b"error opening file 'g'.".to_vec())
         );
         store
             .redirect(302, 503, b"/down", limits)
             .expect("redirect fits");
-        let again = store.file(b"errorloc302 /down", limits, || Err(ReadError::Open));
+        let again = store.file(
+            b"errorloc302 /down",
+            limits,
+            || Err(ReadError::Open),
+            |_| {},
+        );
         assert!(again.is_ok());
         assert_eq!(store.rewrite_warnings(100).count(), 1);
         assert_eq!(store.rewrite_warnings(10).count(), 0);

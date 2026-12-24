@@ -2,6 +2,7 @@
 //! typed configuration.
 
 mod bind;
+pub mod errors;
 pub mod http_rules;
 mod keywords;
 pub mod logging;
@@ -26,10 +27,11 @@ use hap_sample::logformat::LogFormat;
 
 pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput};
 pub use http_rules::HttpRule;
+pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
 pub use server::{Server, ServerSettings};
-pub(crate) use validate::check as check_validity;
+pub(crate) use validate::{check as check_validity, post_check};
 
 use crate::parse::{Context, Section};
 
@@ -194,6 +196,7 @@ pub struct Proxy {
     pub request_captures: u32,
     pub response_captures: u32,
     pub options: options::Options,
+    pub errors: errors::Errors,
     pub logging: logging::LogSettings,
     /// The named defaults section whose rules run before these.
     pub rules_from: Option<Arc<Proxy>>,
@@ -235,6 +238,7 @@ impl Proxy {
             request_captures: 0,
             response_captures: 0,
             options: options::Options::default(),
+            errors: errors::Errors::default(),
             logging: logging::LogSettings::default(),
             rules_from: None,
             bad_regexes: Vec::new(),
@@ -250,6 +254,7 @@ impl Proxy {
         self.server_defaults = from.server_defaults.inherit();
         self.options.inherit(&from.options, self.caps);
         self.logging.inherit(&from.logging, self.caps);
+        self.errors.inherit(&from.errors);
         let (t, d) = (&mut self.timeouts, &from.timeouts);
         if self.caps.contains(Caps::FE) {
             self.max_conn = from.max_conn;
@@ -290,6 +295,8 @@ struct Defaults {
     explicit: bool,
     /// Used because it came last.
     implicit: bool,
+    /// A proxy holds on to it for its rules or its health check.
+    referenced: bool,
     /// The kind of the proxies sharing its rules.
     shared_with: Caps,
     /// No longer found by name: a later section has the same one.
@@ -340,6 +347,7 @@ impl Proxies {
                 proxy: Arc::new(current.proxy),
                 explicit: false,
                 implicit: false,
+                referenced: false,
                 shared_with: Caps::LISTEN,
                 hidden: false,
                 previous: current.previous,

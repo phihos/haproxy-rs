@@ -1,6 +1,7 @@
 //! The sections other than `global` and the proxies, one module each.
 
 pub mod hardening;
+pub mod http_errors;
 pub mod mailers;
 pub mod namespaces;
 pub mod traces;
@@ -13,6 +14,7 @@ use crate::parse::{Context, Statement};
 #[derive(Debug, Default)]
 pub struct Sections {
     pub hardening: hardening::Profiles,
+    pub http_errors: http_errors::HttpErrors,
     pub mailers: mailers::Mailers,
     pub namespaces: namespaces::Namespaces,
     pub traces: traces::Traces,

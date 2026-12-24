@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use hap_http::error_file::ErrorsSection;
 use hap_sample::Objects;
 use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::ArgContext;
@@ -13,7 +14,7 @@ use hap_sample::place::{use_, val};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
-use super::{Caps, Mode, Proxies, Proxy, SampleState, Target, logging, options};
+use super::{Caps, HttpReply, Mode, Proxies, Proxy, SampleState, Target, errors, logging, options};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::Sections;
@@ -75,6 +76,9 @@ struct Checks<'a> {
     system: &'a dyn System,
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
+    http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
+    /// What the checks found which does not end them.
+    status: ErrorCode,
 }
 
 pub(crate) fn check(
@@ -86,13 +90,17 @@ pub(crate) fn check(
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let declared = Declared::new(&proxies.list, &sections.userlists);
-    for defaults in &proxies.defaults {
-        let errors = check_rules(global, diag, &defaults.proxy);
+    // C drops a defaults section without a name unless a proxy refers to it.
+    let kept = proxies.defaults.iter();
+    for defaults in kept.filter(|d| d.referenced || !d.proxy.name.is_empty()) {
+        let http_errors = &sections.http_errors;
+        let errors = check_rules(global, http_errors, diag, &defaults.proxy);
         let errors =
             errors + check_arguments(&defaults.proxy, &declared, &sections.userlists, diag);
         if errors > 0 {
             status |= ErrorCode::ALERT_FATAL;
         }
+        status |= errors::check(diag, http_errors, &defaults.proxy);
     }
 
     status |= global.check_http_buffers(diag);
@@ -111,11 +119,14 @@ pub(crate) fn check(
             system,
             diag,
             state: &mut proxies.sample,
+            http_errors: &sections.http_errors,
+            status: ErrorCode::empty(),
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
-            return status | ErrorCode::ALERT_FATAL;
+            return status | checks.status | ErrorCode::ALERT_FATAL;
         }
+        status |= checks.status;
     }
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
@@ -126,18 +137,27 @@ pub(crate) fn check(
         return status | client;
     }
 
-    let max_rewrite = usize::try_from(global.tune.max_rewrite).unwrap_or_default();
-    for warning in proxies.messages.rewrite_warnings(max_rewrite) {
-        diag.warning(warning);
-        status |= ErrorCode::WARN;
-    }
     sections.mailers.remove_unused(diag);
     status |= server::check_resolvers(&proxies.list, diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         status |= check_each(proxies, global, system, diag);
     }
+    if !status.contains(ErrorCode::FATAL) {
+        for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
+            errors::finalize(&sections.http_errors, proxy);
+        }
+    }
     status
+}
+
+/// What C only says on the way to a start: `-c` ends before it.
+/// C: http_htx.c: post_check_errors()
+pub(crate) fn post_check(proxies: &Proxies, global: &Global, diag: &mut Diagnostics) {
+    let max_rewrite = usize::try_from(global.tune.max_rewrite).unwrap_or_default();
+    for warning in proxies.messages.rewrite_warnings(max_rewrite) {
+        diag.warning(warning);
+    }
 }
 
 /// Proxies without `id` get the lowest free numbers from 2 on.
@@ -264,7 +284,7 @@ impl Checks<'_> {
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
 
-        errors += check_rules(self.global, self.diag, &list[at]);
+        errors += check_rules(self.global, self.http_errors, self.diag, &list[at]);
         let proxy = &mut list[at];
         errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
 
@@ -299,6 +319,7 @@ impl Checks<'_> {
         let proxy = &list[at];
         let kind = proxy.type_name();
         logging::report_unused(self.diag, proxy);
+        self.status |= errors::check(self.diag, self.http_errors, proxy);
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
             for (rules, keyword) in [
@@ -494,7 +515,12 @@ fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
 }
 
 /// `check_action_rules()` for every rule set: returns the number of errors.
-fn check_rules(global: &Global, diag: &mut Diagnostics, proxy: &Proxy) -> usize {
+fn check_rules(
+    global: &Global,
+    http_errors: &[ErrorsSection<Arc<HttpReply>>],
+    diag: &mut Diagnostics,
+    proxy: &Proxy,
+) -> usize {
     let mut errors = 0;
     let rules = proxy
         .http_request
@@ -502,7 +528,7 @@ fn check_rules(global: &Global, diag: &mut Diagnostics, proxy: &Proxy) -> usize 
         .chain(&proxy.http_response)
         .chain(&proxy.http_after_response);
     for rule in rules {
-        if let Err(error) = checks::check(global, proxy, rule) {
+        if let Err(error) = checks::check(global, http_errors, diag, proxy, rule) {
             checks::report(diag, proxy, &error);
             errors += 1;
         }

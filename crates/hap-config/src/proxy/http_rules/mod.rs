@@ -7,7 +7,7 @@ mod headers;
 mod misc;
 pub(crate) mod names;
 mod redirect;
-mod reply;
+pub(crate) mod reply;
 mod state;
 
 use std::sync::Arc;

@@ -223,6 +223,7 @@ impl Parser {
     /// The checks C leaves for a start, which `-c` does not reach
     /// (`post_check_list`). False ends the start.
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
+        proxy::post_check(&self.proxies, &self.global, diag);
         self.sections.traces.check_sinks(diag)
     }
 
