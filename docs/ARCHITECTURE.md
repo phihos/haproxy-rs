@@ -109,6 +109,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | XXH32, XXH64, XXH3 | `xxhash-rust` | pure Rust, and the values must be exactly those of C |
 | regular expressions | `regex::bytes`, then `fancy-regex` for lookaround and backreferences | leftmost-first like PCRE |
 | data structures | `bytes`, `memchr`, `smallvec`, `bitflags`, `parking_lot` | |
+| QUIC header protection | `aes`, `chacha20` (RustCrypto) | graviola has no single AES or ChaCha20 block in its public interface |
 | errors | `thiserror` in libraries | messages are part of the behaviour, so no `anyhow` |
 
 Our own, because the output must be byte-identical or nothing suitable exists: hashes used for balancing, the SLZ
@@ -122,7 +123,8 @@ interpreter, designed so a script can be suspended (HAProxy's API yields everywh
 `feature(OPENSSL)`. They get the answers of the C reference (OpenSSL 3.5), because the feature set is meant to be the same.
 `-vv` names rustls as the library. This is a deviation, listed as such.
 
-**QUIC**: our own transport on `rustls::quic`, like C does. graviola gives rustls no QUIC keys, so packet and header protection are ours (`quic-crypto`). `quinn` hides the parameters and counters HAProxy exposes.
+**QUIC**: our own transport on `rustls::quic`, like C does. `quinn` hides the parameters and counters HAProxy exposes. rustls gives the handshake and the key schedule; graviola has no
+QUIC keys, so packet and header protection are in `hap-tls::quic`, with the Retry tag and the switching of key phases, which rustls leaves to the transport.
 
 ## Code
 

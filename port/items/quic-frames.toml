@@ -10,4 +10,5 @@ details = """
 A crate hap-quic without sockets and clocks: bytes and times in, packets and events out. Packet headers of all kinds with coalesced packets, every frame, transport parameters with C's checks and error codes, connection ids,
 tokens and Retry, ranges of acknowledgements. Everything comes from the network unauthenticated: no panic, no memory beyond limits, no work beyond the length of the input.
 Proof: C's parsers and builders with random and damaged input, packets recorded from the reference with curl or another client; see tests in reg-tests/quic for what is needed first.
+hap_tls::quic is merged: version(), initial_keys(), suites(), OneRtt (open, seal, check_limit, may_seal), retry_tag(), hkdf_sha256(). Sealing of Retry and NEW_TOKEN tokens and the stateless reset token are still to be written here.
 """

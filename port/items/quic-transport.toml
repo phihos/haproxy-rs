@@ -9,4 +9,6 @@ vtc = []
 details = """
 The state of a connection for both sides, still without sockets. Amplification limit before the address is validated, out of order crypto data and streams within bounds, stateless reset, closing and draining.
 Proof: client and server against each other with loss, reordering and duplicates; recorded traffic of the reference; hostile peers. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+rustls makes no QUIC connection without TLS_AES_128_GCM_SHA256 in the list: add it if the line lacks it and refuse the handshake if it is chosen. The provider of server/mod.rs choose() goes through quic::suites(). A server
+that switches versions (RFC 9368) reads the transport parameters before it creates the connection. Packets which fail to open are counted per connection against integrity_limit(); their payload is zeroed.
 """
