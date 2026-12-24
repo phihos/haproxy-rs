@@ -3,6 +3,7 @@
 //! C: backend.c: assign_server, lb_fwrr.c
 
 mod fwrr;
+mod map;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -10,6 +11,7 @@ use hap_config::proxy::{Balance, Proxy, Server};
 use parking_lot::{Mutex, RwLock};
 
 use fwrr::Fwrr;
+use map::{Map, UriOptions};
 
 /// Whether the algorithm chooses by something in the request, so that the same
 /// request reaches the same server (`BE_LB_KIND_HI`).
@@ -33,6 +35,8 @@ fn usable(server: &Server) -> bool {
 enum Algorithm {
     RoundRobin(Vec<Mutex<Fwrr>>),
     Random,
+    /// `balance uri`, by the table of [`Members::map`].
+    Uri(UriOptions),
 }
 
 /// The servers that may be chosen.
@@ -44,20 +48,26 @@ struct Members {
     active: Vec<(usize, u32)>,
     /// Only the first backup server serves (no `option allbackups`).
     backup: Option<usize>,
+    /// The table of a map-based algorithm and what its weights are divided by.
+    map: Option<(Map, u32)>,
 }
 
 impl Members {
-    fn new(all: Vec<(u32, bool)>) -> Members {
+    fn new(all: Vec<(u32, bool)>, divisor: Option<u32>) -> Members {
         let mut members = Members {
             all,
             active: Vec::new(),
             backup: None,
+            map: divisor.map(|divisor| (Map::default(), divisor)),
         };
         members.sort_out();
         members
     }
 
     fn sort_out(&mut self) {
+        if let Some((map, divisor)) = &mut self.map {
+            *map = Map::new(&self.all, *divisor);
+        }
         self.active.clear();
         self.backup = None;
         for (server, &(weight, backup)) in self.all.iter().enumerate() {
@@ -81,6 +91,9 @@ pub struct Balancer {
 
 impl Balancer {
     pub fn new(proxy: &Proxy, groups: usize) -> Balancer {
+        // C: init_server_map, over the configured weights of all servers.
+        let divisor = matches!(proxy.balance, Balance::Uri { .. })
+            .then(|| map::divisor(proxy.servers.iter().map(|s| u32::from(s.settings.weight))));
         let members = Members::new(
             proxy
                 .servers
@@ -90,8 +103,20 @@ impl Balancer {
                     (u32::from(weight), s.settings.backup)
                 })
                 .collect(),
+            divisor,
         );
         let algorithm = match proxy.balance {
+            Balance::Uri {
+                whole,
+                path_only,
+                len,
+                depth,
+            } => Algorithm::Uri(UriOptions {
+                whole,
+                path_only,
+                len,
+                depth,
+            }),
             Balance::Random { .. } => Algorithm::Random,
             Balance::RoundRobin => {
                 let weights: Vec<u32> = members
@@ -130,16 +155,22 @@ impl Balancer {
         }
     }
 
-    /// The server for the next stream of a thread of `group`, given random
-    /// numbers by `random`.
-    pub fn pick(&self, group: usize, random: &mut dyn FnMut() -> u32) -> Option<usize> {
+    /// The server for the next stream of a thread of `group`, whose request
+    /// is for `uri`, given random numbers by `random`.
+    pub fn pick(&self, group: usize, uri: &[u8], random: &mut dyn FnMut() -> u32) -> Option<usize> {
         let members = self.members.read();
+        // The table has the backup too.
+        if let (Algorithm::Uri(options), Some((map, _))) = (&self.algorithm, &members.map) {
+            return map.by_uri(uri, options);
+        }
         if members.active.is_empty() {
             return members.backup;
         }
         match &self.algorithm {
             Algorithm::RoundRobin(groups) => groups[group % groups.len()].lock().next(),
             Algorithm::Random => Some(self.draw(&members.active, random)),
+            // Answered above.
+            Algorithm::Uri(_) => None,
         }
     }
 

@@ -197,7 +197,15 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let thread = stream.session.thread;
     let mut random = crate::runtime::random;
     let preferred = preferred_server(stream);
-    let chosen = preferred.or_else(|| state.balancer.pick(thread.group, &mut random));
+    let chosen = preferred.or_else(|| {
+        let uri = stream
+            .request
+            .request_line()
+            .map(|line| line.uri.as_slice());
+        state
+            .balancer
+            .pick(thread.group, uri.unwrap_or_default(), &mut random)
+    });
     let Some(server) = chosen else {
         stream.end(b"SC");
         stream.count_no_server();
