@@ -186,11 +186,17 @@ fn unresolved(
             })
         }
         ArgType::Fe | ArgType::Be => {
-            let (side, own, found): (_, _, fn(&dyn Objects, &[u8]) -> bool) = if kind == ArgType::Fe
-            {
-                ("frontend", proxy.frontend, |o, n| o.has_frontend(n))
+            let (side, own) = if kind == ArgType::Fe {
+                ("frontend", proxy.frontend)
             } else {
-                ("backend", proxy.backend, |o, n| o.has_backend(n))
+                ("backend", proxy.backend)
+            };
+            let found = |name| {
+                if kind == ArgType::Fe {
+                    objects.has_frontend(name)
+                } else {
+                    objects.has_backend(name)
+                }
             };
             if name.is_empty() {
                 (!own).then(|| {
@@ -200,7 +206,7 @@ fn unresolved(
                     )
                 })
             } else {
-                (!found(objects, name))
+                (!found(name))
                     .then(|| format!("unable to find {side} '{shown}' referenced in {at}."))
             }
         }

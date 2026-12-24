@@ -333,7 +333,8 @@ fn host_path_hash(msg: &Message, full: bool) -> u32 {
         .unwrap_or_default();
     let path = msg
         .request_line()
-        .and_then(|l| path_of(&l.uri, false))
+        // `url32` keeps the query
+        .and_then(|l| path_of(&l.uri, full))
         .filter(|p| p.first() == Some(&b'/'))
         .unwrap_or_default();
     let hash = host.iter().chain(path).fold(0u32, |h, &c| {

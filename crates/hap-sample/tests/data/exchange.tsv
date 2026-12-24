@@ -1,0 +1,1539 @@
+messagereq0Host: h.exampleCookie: $v=1; a = x ; b="y;z",a=2;cCookie: a=3; num=-12x; e=cookie: z=1, q="a,b" ; =v; n=1Authorization: Basic dXNlcjpwYXNzX-Empty:703d3126713d74776f26703d3326503d3426723d253230782b7926656d7074793d267326743d613b62
+req0cookx
+req0cook(a)3
+req0cook(b)"y;z"
+req0cook(c)
+req0cook(num)-12x
+req0cook(z)1
+req0cook(q)"a,b"
+req0cook(e)
+req0cook(n)1
+req0cook(sp)
+req0cook(x)
+req0cook($v)
+req0cook(A)
+req0cook(no)
+req0cook(d)
+req0cook(last)
+req0cook(flag)
+req0req.cookx
+req0req.cook(a)3
+req0req.cook(b)"y;z"
+req0req.cook(c)
+req0req.cook(num)-12x
+req0req.cook(z)1
+req0req.cook(q)"a,b"
+req0req.cook(e)
+req0req.cook(n)1
+req0req.cook(sp)
+req0req.cook(x)
+req0req.cook($v)
+req0req.cook(A)
+req0req.cook(no)
+req0req.cook(d)
+req0req.cook(last)
+req0req.cook(flag)
+req0cookiex
+req0cookie(a)3
+req0cookie(b)"y;z"
+req0cookie(c)
+req0cookie(num)-12x
+req0cookie(z)1
+req0cookie(q)"a,b"
+req0cookie(e)
+req0cookie(n)1
+req0cookie(sp)
+req0cookie(x)
+req0cookie($v)
+req0cookie(A)
+req0cookie(no)
+req0cookie(d)
+req0cookie(last)
+req0cookie(flag)
+req0cook_val0
+req0cook_val(a)3
+req0cook_val(b)0
+req0cook_val(c)
+req0cook_val(num)-12
+req0cook_val(z)1
+req0cook_val(q)0
+req0cook_val(e)0
+req0cook_val(n)1
+req0cook_val(sp)
+req0cook_val(x)
+req0cook_val($v)
+req0cook_val(A)
+req0cook_val(no)
+req0cook_val(d)
+req0cook_val(last)
+req0cook_val(flag)
+req0req.cook_val0
+req0req.cook_val(a)3
+req0req.cook_val(b)0
+req0req.cook_val(c)
+req0req.cook_val(num)-12
+req0req.cook_val(z)1
+req0req.cook_val(q)0
+req0req.cook_val(e)0
+req0req.cook_val(n)1
+req0req.cook_val(sp)
+req0req.cook_val(x)
+req0req.cook_val($v)
+req0req.cook_val(A)
+req0req.cook_val(no)
+req0req.cook_val(d)
+req0req.cook_val(last)
+req0req.cook_val(flag)
+req0cook_cnt10
+req0cook_cnt(a)3
+req0cook_cnt(b)1
+req0cook_cnt(c)0
+req0cook_cnt(num)1
+req0cook_cnt(z)1
+req0cook_cnt(q)1
+req0cook_cnt(e)1
+req0cook_cnt(n)1
+req0cook_cnt(sp)0
+req0cook_cnt(x)0
+req0cook_cnt($v)0
+req0cook_cnt(A)0
+req0cook_cnt(no)0
+req0cook_cnt(d)0
+req0cook_cnt(last)0
+req0cook_cnt(flag)0
+req0req.cook_cnt10
+req0req.cook_cnt(a)3
+req0req.cook_cnt(b)1
+req0req.cook_cnt(c)0
+req0req.cook_cnt(num)1
+req0req.cook_cnt(z)1
+req0req.cook_cnt(q)1
+req0req.cook_cnt(e)1
+req0req.cook_cnt(n)1
+req0req.cook_cnt(sp)0
+req0req.cook_cnt(x)0
+req0req.cook_cnt($v)0
+req0req.cook_cnt(A)0
+req0req.cook_cnt(no)0
+req0req.cook_cnt(d)0
+req0req.cook_cnt(last)0
+req0req.cook_cnt(flag)0
+req0req.cook_namesa,b,a,a,num,e,z,q,,n
+req0req.cook_names(;)a;b;a;a;num;e;z;q;;n
+req0req.cook(a),length1
+req0cookie()x
+req0req.body,hex703D3126713D74776F26703D3326503D3426723D253230782B7926656D7074793D267326743D613B62
+req0req.body_len41
+req0req.body_size41
+req0req.body,length41
+req0req.hdrs,hex686F73743A20682E6578616D706C650D0A636F6F6B69653A2024763D313B2061203D2078203B20623D22793B7A222C613D323B630D0A636F6F6B69653A20613D333B206E756D3D2D3132783B20653D0D0A636F6F6B69653A207A3D312C20713D22612C6222203B203D763B206E3D310D0A617574686F72697A6174696F6E3A2042617369632064584E6C636A707759584E7A0D0A782D656D7074793A200D0A636F6E74656E742D6C656E6774683A2034310D0A0D0A
+req0req.hdrs_bin,hex04686F737409682E6578616D706C6506636F6F6B69651B24763D313B2061203D2078203B20623D22793B7A222C613D323B6306636F6F6B696511613D333B206E756D3D2D3132783B20653D06636F6F6B6965167A3D312C20713D22612C6222203B203D763B206E3D310D617574686F72697A6174696F6E1242617369632064584E6C636A707759584E7A07782D656D707479000E636F6E74656E742D6C656E6774680234310000
+req0req.body_param,hex31
+req0req.body_param(p),hex31
+req0req.body_param(P),hex34
+req0req.body_param(p,i),hex31
+req0req.body_param(P,I),hex34
+req0req.body_param(q),hex74776F
+req0req.body_param(r),hex253230782B79
+req0req.body_param(empty),hex
+req0req.body_param(s),hex
+req0req.body_param(t),hex61
+req0req.body_param(b),hex
+req0req.body_param(no),hex
+req0url321140420164
+req0base322230484804
+req0http_auth_typeBasic
+req0http_auth_useruser
+req0capture.req.methodPOST
+req0capture.req.uri/p/a?x=1
+req0capture.req.verHTTP/1.1
+req0capture.req.hdr(0)h.ex
+req0capture.req.hdr(1)
+req0capture.req.hdr(7)
+req0str(abcdefghij),capture-req(1)abcdefghij
+req0str(x),capture-req(9)
+req0h2_enabled1
+req0quic_enabled1
+req0master_id
+req0unique-iduid
+req0acl cook(a) x1
+req0acl cook(a) 21
+req0acl cook(a) 31
+req0acl cook_beg(b) "y1
+req0acl cook_end(a) 31
+req0acl cook_sub(z) 11
+req0acl cook_len(a) 11
+req0acl cook_reg(a) ^x$1
+req0acl cook_dir(q) a0
+req0acl cook_dom(q) a0
+req0acl req.body_param(p) -m str 31
+req0acl req.body -m sub two1
+req0acl req.body_len gt 101
+req0acl req.body_size eq 00
+req0acl req.cook_cnt(a) gt 21
+messagereq1Host: h.exampleCookie:Cookie: aCookie: a=Cookie:   sp =  v v  ;x="un;closed
+req1cook
+req1cook(a)
+req1cook(b)
+req1cook(c)
+req1cook(num)
+req1cook(z)
+req1cook(q)
+req1cook(e)
+req1cook(n)
+req1cook(sp)v v
+req1cook(x)"un;closed
+req1cook($v)
+req1cook(A)
+req1cook(no)
+req1cook(d)
+req1cook(last)
+req1cook(flag)
+req1req.cook
+req1req.cook(a)
+req1req.cook(b)
+req1req.cook(c)
+req1req.cook(num)
+req1req.cook(z)
+req1req.cook(q)
+req1req.cook(e)
+req1req.cook(n)
+req1req.cook(sp)v v
+req1req.cook(x)"un;closed
+req1req.cook($v)
+req1req.cook(A)
+req1req.cook(no)
+req1req.cook(d)
+req1req.cook(last)
+req1req.cook(flag)
+req1cookie
+req1cookie(a)
+req1cookie(b)
+req1cookie(c)
+req1cookie(num)
+req1cookie(z)
+req1cookie(q)
+req1cookie(e)
+req1cookie(n)
+req1cookie(sp)v v
+req1cookie(x)"un;closed
+req1cookie($v)
+req1cookie(A)
+req1cookie(no)
+req1cookie(d)
+req1cookie(last)
+req1cookie(flag)
+req1cook_val0
+req1cook_val(a)
+req1cook_val(b)
+req1cook_val(c)
+req1cook_val(num)
+req1cook_val(z)
+req1cook_val(q)
+req1cook_val(e)
+req1cook_val(n)
+req1cook_val(sp)0
+req1cook_val(x)0
+req1cook_val($v)
+req1cook_val(A)
+req1cook_val(no)
+req1cook_val(d)
+req1cook_val(last)
+req1cook_val(flag)
+req1req.cook_val0
+req1req.cook_val(a)
+req1req.cook_val(b)
+req1req.cook_val(c)
+req1req.cook_val(num)
+req1req.cook_val(z)
+req1req.cook_val(q)
+req1req.cook_val(e)
+req1req.cook_val(n)
+req1req.cook_val(sp)0
+req1req.cook_val(x)0
+req1req.cook_val($v)
+req1req.cook_val(A)
+req1req.cook_val(no)
+req1req.cook_val(d)
+req1req.cook_val(last)
+req1req.cook_val(flag)
+req1cook_cnt3
+req1cook_cnt(a)0
+req1cook_cnt(b)0
+req1cook_cnt(c)0
+req1cook_cnt(num)0
+req1cook_cnt(z)0
+req1cook_cnt(q)0
+req1cook_cnt(e)0
+req1cook_cnt(n)0
+req1cook_cnt(sp)1
+req1cook_cnt(x)1
+req1cook_cnt($v)0
+req1cook_cnt(A)0
+req1cook_cnt(no)0
+req1cook_cnt(d)0
+req1cook_cnt(last)0
+req1cook_cnt(flag)0
+req1req.cook_cnt3
+req1req.cook_cnt(a)0
+req1req.cook_cnt(b)0
+req1req.cook_cnt(c)0
+req1req.cook_cnt(num)0
+req1req.cook_cnt(z)0
+req1req.cook_cnt(q)0
+req1req.cook_cnt(e)0
+req1req.cook_cnt(n)0
+req1req.cook_cnt(sp)1
+req1req.cook_cnt(x)1
+req1req.cook_cnt($v)0
+req1req.cook_cnt(A)0
+req1req.cook_cnt(no)0
+req1req.cook_cnt(d)0
+req1req.cook_cnt(last)0
+req1req.cook_cnt(flag)0
+req1req.cook_namesa,sp,x
+req1req.cook_names(;)a;sp;x
+req1req.cook(a),length
+req1cookie()
+req1req.body,hex
+req1req.body_len0
+req1req.body_size0
+req1req.body,length0
+req1req.hdrs,hex686F73743A20682E6578616D706C650D0A636F6F6B69653A200D0A636F6F6B69653A20610D0A636F6F6B69653A20613D0D0A636F6F6B69653A207370203D202076207620203B783D22756E3B636C6F7365640D0A636F6E74656E742D6C656E6774683A20300D0A0D0A
+req1req.hdrs_bin,hex04686F737409682E6578616D706C6506636F6F6B69650006636F6F6B6965016106636F6F6B696502613D06636F6F6B6965187370203D202076207620203B783D22756E3B636C6F7365640E636F6E74656E742D6C656E67746801300000
+req1req.body_param,hex
+req1req.body_param(p),hex
+req1req.body_param(P),hex
+req1req.body_param(p,i),hex
+req1req.body_param(P,I),hex
+req1req.body_param(q),hex
+req1req.body_param(r),hex
+req1req.body_param(empty),hex
+req1req.body_param(s),hex
+req1req.body_param(t),hex
+req1req.body_param(b),hex
+req1req.body_param(no),hex
+req1url321140420164
+req1base322230484804
+req1http_auth_type
+req1http_auth_user
+req1capture.req.methodPOST
+req1capture.req.uri/p/a?x=1
+req1capture.req.verHTTP/1.1
+req1capture.req.hdr(0)h.ex
+req1capture.req.hdr(1)
+req1capture.req.hdr(7)
+req1str(abcdefghij),capture-req(1)abcdefghij
+req1str(x),capture-req(9)
+req1h2_enabled1
+req1quic_enabled1
+req1master_id
+req1unique-iduid
+req1acl cook(a) x0
+req1acl cook(a) 20
+req1acl cook(a) 30
+req1acl cook_beg(b) "y0
+req1acl cook_end(a) 30
+req1acl cook_sub(z) 10
+req1acl cook_len(a) 10
+req1acl cook_reg(a) ^x$0
+req1acl cook_dir(q) a0
+req1acl cook_dom(q) a0
+req1acl req.body_param(p) -m str 30
+req1acl req.body -m sub two0
+req1acl req.body_len gt 100
+req1acl req.body_size eq 01
+req1acl req.cook_cnt(a) gt 20
+messagereq2Host: hCookie: num=99999999999; a="q\"u;o"; a=last3d31263d32267026703d26703d35203626713d0102
+req2cook99999999999
+req2cook(a)last
+req2cook(b)
+req2cook(c)
+req2cook(num)99999999999
+req2cook(z)
+req2cook(q)
+req2cook(e)
+req2cook(n)
+req2cook(sp)
+req2cook(x)
+req2cook($v)
+req2cook(A)
+req2cook(no)
+req2cook(d)
+req2cook(last)
+req2cook(flag)
+req2req.cook99999999999
+req2req.cook(a)last
+req2req.cook(b)
+req2req.cook(c)
+req2req.cook(num)99999999999
+req2req.cook(z)
+req2req.cook(q)
+req2req.cook(e)
+req2req.cook(n)
+req2req.cook(sp)
+req2req.cook(x)
+req2req.cook($v)
+req2req.cook(A)
+req2req.cook(no)
+req2req.cook(d)
+req2req.cook(last)
+req2req.cook(flag)
+req2cookie99999999999
+req2cookie(a)last
+req2cookie(b)
+req2cookie(c)
+req2cookie(num)99999999999
+req2cookie(z)
+req2cookie(q)
+req2cookie(e)
+req2cookie(n)
+req2cookie(sp)
+req2cookie(x)
+req2cookie($v)
+req2cookie(A)
+req2cookie(no)
+req2cookie(d)
+req2cookie(last)
+req2cookie(flag)
+req2cook_val1215752191
+req2cook_val(a)0
+req2cook_val(b)
+req2cook_val(c)
+req2cook_val(num)1215752191
+req2cook_val(z)
+req2cook_val(q)
+req2cook_val(e)
+req2cook_val(n)
+req2cook_val(sp)
+req2cook_val(x)
+req2cook_val($v)
+req2cook_val(A)
+req2cook_val(no)
+req2cook_val(d)
+req2cook_val(last)
+req2cook_val(flag)
+req2req.cook_val1215752191
+req2req.cook_val(a)0
+req2req.cook_val(b)
+req2req.cook_val(c)
+req2req.cook_val(num)1215752191
+req2req.cook_val(z)
+req2req.cook_val(q)
+req2req.cook_val(e)
+req2req.cook_val(n)
+req2req.cook_val(sp)
+req2req.cook_val(x)
+req2req.cook_val($v)
+req2req.cook_val(A)
+req2req.cook_val(no)
+req2req.cook_val(d)
+req2req.cook_val(last)
+req2req.cook_val(flag)
+req2cook_cnt3
+req2cook_cnt(a)2
+req2cook_cnt(b)0
+req2cook_cnt(c)0
+req2cook_cnt(num)1
+req2cook_cnt(z)0
+req2cook_cnt(q)0
+req2cook_cnt(e)0
+req2cook_cnt(n)0
+req2cook_cnt(sp)0
+req2cook_cnt(x)0
+req2cook_cnt($v)0
+req2cook_cnt(A)0
+req2cook_cnt(no)0
+req2cook_cnt(d)0
+req2cook_cnt(last)0
+req2cook_cnt(flag)0
+req2req.cook_cnt3
+req2req.cook_cnt(a)2
+req2req.cook_cnt(b)0
+req2req.cook_cnt(c)0
+req2req.cook_cnt(num)1
+req2req.cook_cnt(z)0
+req2req.cook_cnt(q)0
+req2req.cook_cnt(e)0
+req2req.cook_cnt(n)0
+req2req.cook_cnt(sp)0
+req2req.cook_cnt(x)0
+req2req.cook_cnt($v)0
+req2req.cook_cnt(A)0
+req2req.cook_cnt(no)0
+req2req.cook_cnt(d)0
+req2req.cook_cnt(last)0
+req2req.cook_cnt(flag)0
+req2req.cook_namesnum,a,a
+req2req.cook_names(;)num;a;a
+req2req.cook(a),length4
+req2cookie()99999999999
+req2req.body,hex3D31263D32267026703D26703D35203626713D0102
+req2req.body_len21
+req2req.body_size21
+req2req.body,length21
+req2req.hdrs,hex686F73743A20680D0A636F6F6B69653A206E756D3D39393939393939393939393B20613D22715C22753B6F223B20613D6C6173740D0A636F6E74656E742D6C656E6774683A2032310D0A0D0A
+req2req.hdrs_bin,hex04686F7374016806636F6F6B6965236E756D3D39393939393939393939393B20613D22715C22753B6F223B20613D6C6173740E636F6E74656E742D6C656E6774680232310000
+req2req.body_param,hex31
+req2req.body_param(p),hex
+req2req.body_param(P),hex
+req2req.body_param(p,i),hex
+req2req.body_param(P,I),hex
+req2req.body_param(q),hex0102
+req2req.body_param(r),hex
+req2req.body_param(empty),hex
+req2req.body_param(s),hex
+req2req.body_param(t),hex
+req2req.body_param(b),hex
+req2req.body_param(no),hex
+req2url324254358747
+req2base3226097479
+req2http_auth_type
+req2http_auth_user
+req2capture.req.methodPOST
+req2capture.req.uri/p/a?x=1
+req2capture.req.verHTTP/1.1
+req2capture.req.hdr(0)h
+req2capture.req.hdr(1)
+req2capture.req.hdr(7)
+req2str(abcdefghij),capture-req(1)abcdefghij
+req2str(x),capture-req(9)
+req2h2_enabled1
+req2quic_enabled1
+req2master_id
+req2unique-iduid
+req2acl cook(a) x0
+req2acl cook(a) 20
+req2acl cook(a) 30
+req2acl cook_beg(b) "y0
+req2acl cook_end(a) 30
+req2acl cook_sub(z) 10
+req2acl cook_len(a) 10
+req2acl cook_reg(a) ^x$0
+req2acl cook_dir(q) a0
+req2acl cook_dom(q) a0
+req2acl req.body_param(p) -m str 30
+req2acl req.body -m sub two0
+req2acl req.body_len gt 101
+req2acl req.body_size eq 00
+req2acl req.cook_cnt(a) gt 20
+messageres0Set-Cookie: a=1; Path=/; Expires=Thu, 01 Jan 2030 00:00:00 GMTSet-Cookie: b="x,y"; c=2Set-Cookie: a=3, d=4Set-Cookie:  num = 42 ; e=X-Two: 1, 27265737020626f647920703d31
+res0res.hdrs,length174
+res0res.cook1
+res0res.cook(a)3
+res0res.cook(b)"x,y"
+res0res.cook(c)
+res0res.cook(num)42
+res0res.cook(z)
+res0res.cook(q)
+res0res.cook(e)
+res0res.cook(n)
+res0res.cook(sp)
+res0res.cook(x)
+res0res.cook($v)
+res0res.cook(A)
+res0res.cook(no)
+res0res.cook(d)4
+res0res.cook(last)
+res0res.cook(flag)
+res0scook1
+res0scook(a)3
+res0scook(b)"x,y"
+res0scook(c)
+res0scook(num)42
+res0scook(z)
+res0scook(q)
+res0scook(e)
+res0scook(n)
+res0scook(sp)
+res0scook(x)
+res0scook($v)
+res0scook(A)
+res0scook(no)
+res0scook(d)4
+res0scook(last)
+res0scook(flag)
+res0cookie1
+res0cookie(a)3
+res0cookie(b)"x,y"
+res0cookie(c)
+res0cookie(num)42
+res0cookie(z)
+res0cookie(q)
+res0cookie(e)
+res0cookie(n)
+res0cookie(sp)
+res0cookie(x)
+res0cookie($v)
+res0cookie(A)
+res0cookie(no)
+res0cookie(d)4
+res0cookie(last)
+res0cookie(flag)
+res0res.cook_val1
+res0res.cook_val(a)3
+res0res.cook_val(b)0
+res0res.cook_val(c)
+res0res.cook_val(num)42
+res0res.cook_val(z)
+res0res.cook_val(q)
+res0res.cook_val(e)
+res0res.cook_val(n)
+res0res.cook_val(sp)
+res0res.cook_val(x)
+res0res.cook_val($v)
+res0res.cook_val(A)
+res0res.cook_val(no)
+res0res.cook_val(d)4
+res0res.cook_val(last)
+res0res.cook_val(flag)
+res0scook_val1
+res0scook_val(a)3
+res0scook_val(b)0
+res0scook_val(c)
+res0scook_val(num)42
+res0scook_val(z)
+res0scook_val(q)
+res0scook_val(e)
+res0scook_val(n)
+res0scook_val(sp)
+res0scook_val(x)
+res0scook_val($v)
+res0scook_val(A)
+res0scook_val(no)
+res0scook_val(d)4
+res0scook_val(last)
+res0scook_val(flag)
+res0res.cook_cnt5
+res0res.cook_cnt(a)2
+res0res.cook_cnt(b)1
+res0res.cook_cnt(c)0
+res0res.cook_cnt(num)1
+res0res.cook_cnt(z)0
+res0res.cook_cnt(q)0
+res0res.cook_cnt(e)0
+res0res.cook_cnt(n)0
+res0res.cook_cnt(sp)0
+res0res.cook_cnt(x)0
+res0res.cook_cnt($v)0
+res0res.cook_cnt(A)0
+res0res.cook_cnt(no)0
+res0res.cook_cnt(d)1
+res0res.cook_cnt(last)0
+res0res.cook_cnt(flag)0
+res0scook_cnt5
+res0scook_cnt(a)2
+res0scook_cnt(b)1
+res0scook_cnt(c)0
+res0scook_cnt(num)1
+res0scook_cnt(z)0
+res0scook_cnt(q)0
+res0scook_cnt(e)0
+res0scook_cnt(n)0
+res0scook_cnt(sp)0
+res0scook_cnt(x)0
+res0scook_cnt($v)0
+res0scook_cnt(A)0
+res0scook_cnt(no)0
+res0scook_cnt(d)1
+res0scook_cnt(last)0
+res0scook_cnt(flag)0
+res0res.cook_namesa,b,a,num
+res0res.cook_names(|)a|b|a|num
+res0res.body,hex7265737020626F647920703D31
+res0res.body_len13
+res0res.body_size13
+res0status200
+res0txn.status200
+res0server_status200
+res0res.ver1.1
+res0capture.res.verHTTP/1.1
+res0capture.res.hdr(0)
+res0str(abcdefghij),capture-res(0)abcdefghij
+res0req.ver1.1
+res0capture.req.verHTTP/1.1
+res0methodPOST
+res0capture.req.methodPOST
+res0acl scook(a) 11
+res0acl scook(a) 31
+res0acl scook_beg(b) "x1
+res0acl scook_end(num) 21
+res0acl scook_sub(d) 41
+res0acl scook_cnt(a) 21
+res0acl res.body -m sub body1
+res0acl status 2001
+res0acl status 300:0
+messageres1Set-Cookie: $x=1; a=2Set-Cookie: flagSet-Cookie: =namelessSet-Cookie: last=9
+res1res.hdrs,length105
+res1res.cook2
+res1res.cook(a)2
+res1res.cook(b)
+res1res.cook(c)
+res1res.cook(num)
+res1res.cook(z)
+res1res.cook(q)
+res1res.cook(e)
+res1res.cook(n)
+res1res.cook(sp)
+res1res.cook(x)
+res1res.cook($v)
+res1res.cook(A)
+res1res.cook(no)
+res1res.cook(d)
+res1res.cook(last)9
+res1res.cook(flag)
+res1scook2
+res1scook(a)2
+res1scook(b)
+res1scook(c)
+res1scook(num)
+res1scook(z)
+res1scook(q)
+res1scook(e)
+res1scook(n)
+res1scook(sp)
+res1scook(x)
+res1scook($v)
+res1scook(A)
+res1scook(no)
+res1scook(d)
+res1scook(last)9
+res1scook(flag)
+res1cookie2
+res1cookie(a)2
+res1cookie(b)
+res1cookie(c)
+res1cookie(num)
+res1cookie(z)
+res1cookie(q)
+res1cookie(e)
+res1cookie(n)
+res1cookie(sp)
+res1cookie(x)
+res1cookie($v)
+res1cookie(A)
+res1cookie(no)
+res1cookie(d)
+res1cookie(last)9
+res1cookie(flag)
+res1res.cook_val2
+res1res.cook_val(a)2
+res1res.cook_val(b)
+res1res.cook_val(c)
+res1res.cook_val(num)
+res1res.cook_val(z)
+res1res.cook_val(q)
+res1res.cook_val(e)
+res1res.cook_val(n)
+res1res.cook_val(sp)
+res1res.cook_val(x)
+res1res.cook_val($v)
+res1res.cook_val(A)
+res1res.cook_val(no)
+res1res.cook_val(d)
+res1res.cook_val(last)9
+res1res.cook_val(flag)
+res1scook_val2
+res1scook_val(a)2
+res1scook_val(b)
+res1scook_val(c)
+res1scook_val(num)
+res1scook_val(z)
+res1scook_val(q)
+res1scook_val(e)
+res1scook_val(n)
+res1scook_val(sp)
+res1scook_val(x)
+res1scook_val($v)
+res1scook_val(A)
+res1scook_val(no)
+res1scook_val(d)
+res1scook_val(last)9
+res1scook_val(flag)
+res1res.cook_cnt3
+res1res.cook_cnt(a)1
+res1res.cook_cnt(b)0
+res1res.cook_cnt(c)0
+res1res.cook_cnt(num)0
+res1res.cook_cnt(z)0
+res1res.cook_cnt(q)0
+res1res.cook_cnt(e)0
+res1res.cook_cnt(n)0
+res1res.cook_cnt(sp)0
+res1res.cook_cnt(x)0
+res1res.cook_cnt($v)0
+res1res.cook_cnt(A)0
+res1res.cook_cnt(no)0
+res1res.cook_cnt(d)0
+res1res.cook_cnt(last)1
+res1res.cook_cnt(flag)0
+res1scook_cnt3
+res1scook_cnt(a)1
+res1scook_cnt(b)0
+res1scook_cnt(c)0
+res1scook_cnt(num)0
+res1scook_cnt(z)0
+res1scook_cnt(q)0
+res1scook_cnt(e)0
+res1scook_cnt(n)0
+res1scook_cnt(sp)0
+res1scook_cnt(x)0
+res1scook_cnt($v)0
+res1scook_cnt(A)0
+res1scook_cnt(no)0
+res1scook_cnt(d)0
+res1scook_cnt(last)1
+res1scook_cnt(flag)0
+res1res.cook_namesa,,last
+res1res.cook_names(|)a||last
+res1res.body,hex
+res1res.body_len0
+res1res.body_size0
+res1status200
+res1txn.status200
+res1server_status200
+res1res.ver1.1
+res1capture.res.verHTTP/1.1
+res1capture.res.hdr(0)
+res1str(abcdefghij),capture-res(0)abcdefghij
+res1req.ver1.1
+res1capture.req.verHTTP/1.1
+res1methodPOST
+res1capture.req.methodPOST
+res1acl scook(a) 10
+res1acl scook(a) 30
+res1acl scook_beg(b) "x0
+res1acl scook_end(num) 20
+res1acl scook_sub(d) 40
+res1acl scook_cnt(a) 20
+res1acl res.body -m sub body0
+res1acl status 2001
+res1acl status 300:0
+messagetcp016030105ff010005fb0303b1dc7f2e450c4dca31427327278e38f825576d2afc10c27d39960e2a1c49b97420f9c7ee396d24f07787998439183001ff3005d8374718604a780d84243d6fe7bc0022130213031301c02cc030c02bc02fcca9cca8c024c028c023c027009f009e006b006701000590ff0100010000000014001200000f7777772e4578616d706c652e6f7267000b000403000102000a0012001011ec001d0017001e0018001901000101002300000010000e000c02683208687474702f312e310016000000170000000d0036003409050906090404030503060308070808081a081b081c0809080a080b080408050806040105010601030303010302040205020602002b00050403040303002d00020101003304ea04e811ec04c04b8573f0234806181625d18ec74c968be5141bc992011118b8f45c6484c7cd5ca6855a57c6882a61727590435ae261928585a3da8a188f5550328b4f0aec488e00268e818475a166b3a9b0425193704164adc4b3bfbac021b862f431aa9c34b7e390118bd327a26477848018f67bc036e6961adcb143c7c1f5c145f4853104a0cb24178beae070c0086200961b64e727688812041894087a61fcf9866e5912f9ca7c31b21adec09904c90c1465a6ed4baae541c9aa6933b05a91d4ba54500a4c69e75741300a0f651a7ad113c7a9929fb8434d0755479bb873601eb410cb624470f46998cce68805ea62bffc459f130b7343b0e6223c2029b7f9c920ec7b35627b6bad967e8c43849a5776c00a7ef9857e30c6a91146799329811f11c0971aa5409500a1d644de8367c7242a5e62cc7d22999a93288a919765e6c1e77a1e5ab168525b21e4958281f9a36af48ca8259d18f749c9865cf60b82382a861012630b25b56a6a59dc86419964a90d829e2af573703a05e4d53265c264cea72349e9a6f4d5a4f9871864814bb9d539d0a7663624650f37898a4854e16177c194118a251041a98a8824769fd7b62aca9d2aa3c620ac53d853b5c6562eeccc94e06a39606131d83b4b9ca9b9002c36a6b1c1fe16991a73242b467380b9197e23abd3d81964c8ac1a4455c6d3079e020b23632beeea2381d7cac74482840bc3ed132ca7fa3a816412dad8bdcb3784f74a6244b175838cb308b3b4bba93becba84975b3beb333115d67e7386624d10c25b222b4d59a4bc34b50b3b783d4483e6bb3d73806b37562cf53a764bc72faa20bc7315445bd2667b030a344466a7c4b3c0c18bde80cd2c229f4690c95fa1a088940d28b25e0eb4cd35ec773e295f90533006f3b3c0123637006f8802ce7b15a36016cdcbc5045e86442d89cb6c98945eaa39d1b36ef630b5997a3b02141f88a61a588bacca192b662b0dd1f120febbce4d737e05a96ae131ace8e640845213e070a3b53c4e10860e0fab625d261e3e7312294c3da6875df7249a2be02ad935484aaa48afd59327a48a9b7aaf964395e77696dd25ce5c1964d0292e75d6756515654d04073f719f3431362a9966c94043e2615aeac20f7e161720e05be4478b6663a6ea71336fe24fcff7c0a7310c62214a14524e7011b04436cc6c1bcd843795b5191561c478b24782f96b2ec4c28b80ca4e8cd2555339a9e2ca262ec674a1c043dc1b69ac5c64d31305e0f3ca8efbaf3228272bb63481576d2cf3b10f5b65b55948b2776116f29ddfe11ae729509ddc6af398153f04bd4bb1418a1370d560642f649c1785323b41ab2b911d0402b61026384f043f68247f2aab61591673a664b5d40ab34f60243f99719b679941b5986b607425887cc5090966384c0ea945f60070bf66c3d0330e2eb276ef7b28c3473e1558795805021244412cb60bb6c0367b013d4952a82ff8260fe71bb8c2cf6692092130ccfaf07fed89a88131288feaaa41fc5f64f2be02692054e2cc1f95a90048244470bdae62a703ca758ae32ead81b60d76b3cf6617d9bcbde7795d719572f3431591918d92cc8f007d187955228ea6a74bd1219efb9bdfc96031d36cc7270bc4113a1255d35a4d481ab7ff13421e1610a486b9190d62fc1cee005b7938eec12d4387c441c9c9b3eac6b9a1cbb68f732376c2fbc13326bfcd48e22abc595a3309ee66001d002058d2bfdc2dc380e4c9dfd8988f789550f020223b2bcb7bc6e37b3b4d3b86ea1d
+tcp0req.len1540
+tcp0req_len1540
+tcp0req.payload(0,0),length6
+tcp0req.payload(0,4),hex16030105
+tcp0req.payload(2,3),hex0105FF
+tcp0req.payload(100000,1),hex
+tcp0req.payload(0,100000),hex
+tcp0payload(1,2),hex0301
+tcp0req.payload_lv(0,2),hex
+tcp0req.payload_lv(0,2,+0),hex
+tcp0req.payload_lv(0,2,2),hex
+tcp0req.payload_lv(0,2,+1),hex
+tcp0req.payload_lv(0,2,-1),hex
+tcp0payload_lv(3,2),hex010005FB0303B1DC7F2E450C4DCA31427327278E38F825576D2AFC10C27D39960E2A1C49B97420F9C7EE396D24F07787998439183001FF3005D8374718604A780D84243D6FE7BC0022130213031301C02CC030C02BC02FCCA9CCA8C024C028C023C027009F009E006B006701000590FF0100010000000014001200000F7777772E4578616D706C652E6F7267000B000403000102000A0012001011EC001D0017001E0018001901000101002300000010000E000C02683208687474702F312E310016000000170000000D0036003409050906090404030503060308070808081A081B081C0809080A080B080408050806040105010601030303010302040205020602002B00050403040303002D00020101003304EA04E811EC04C04B8573F0234806181625D18EC74C968BE5141BC992011118B8F45C6484C7CD5CA6855A57C6882A61727590435AE261928585A3DA8A188F5550328B4F0AEC488E00268E818475A166B3A9B0425193704164ADC4B3BFBAC021B862F431AA9C34B7E390118BD327A26477848018F67BC036E6961ADCB143C7C1F5C145F4853104A0CB24178BEAE070C0086200961B64E727688812041894087A61FCF9866E5912F9CA7C31B21ADEC09904C90C1465A6ED4BAAE541C9AA6933B05A91D4BA54500A4C69E75741300A0F651A7AD113C7A9929FB8434D0755479BB873601EB410CB624470F46998CCE68805EA62BFFC459F130B7343B0E6223C2029B7F9C920EC7B35627B6BAD967E8C43849A5776C00A7EF9857E30C6A91146799329811F11C0971AA5409500A1D644DE8367C7242A5E62CC7D22999A93288A919765E6C1E77A1E5AB168525B21E4958281F9A36AF48CA8259D18F749C9865CF60B82382A861012630B25B56A6A59DC86419964A90D829E2AF573703A05E4D53265C264CEA72349E9A6F4D5A4F9871864814BB9D539D0A7663624650F37898A4854E16177C194118A251041A98A8824769FD7B62ACA9D2AA3C620AC53D853B5C6562EECCC94E06A39606131D83B4B9CA9B9002C36A6B1C1FE16991A73242B467380B9197E23ABD3D81964C8AC1A4455C6D3079E020B23632BEEEA2381D7CAC74482840BC3ED132CA7FA3A816412DAD8BDCB3784F74A6244B175838CB308B3B4BBA93BECBA84975B3BEB333115D67E7386624D10C25B222B4D59A4BC34B50B3B783D4483E6BB3D73806B37562CF53A764BC72FAA20BC7315445BD2667B030A344466A7C4B3C0C18BDE80CD2C229F4690C95FA1A088940D28B25E0EB4CD35EC773E295F90533006F3B3C0123637006F8802CE7B15A36016CDCBC5045E86442D89CB6C98945EAA39D1B36EF630B5997A3B02141F88A61A588BACCA192B662B0DD1F120FEBBCE4D737E05A96AE131ACE8E640845213E070A3B53C4E10860E0FAB625D261E3E7312294C3DA6875DF7249A2BE02AD935484AAA48AFD59327A48A9B7AAF964395E77696DD25CE5C1964D0292E75D6756515654D04073F719F3431362A9966C94043E2615AEAC20F7E161720E05BE4478B6663A6EA71336FE24FCFF7C0A7310C62214A14524E7011B04436CC6C1BCD843795B5191561C478B24782F96B2EC4C28B80CA4E8CD2555339A9E2CA262EC674A1C043DC1B69AC5C64D31305E0F3CA8EFBAF3228272BB63481576D2CF3B10F5B65B55948B2776116F29DDFE11AE729509DDC6AF398153F04BD4BB1418A1370D560642F649C1785323B41AB2B911D0402B61026384F043F68247F2AAB61591673A664B5D40AB34F60243F99719B679941B5986B607425887CC5090966384C0EA945F60070BF66C3D0330E2EB276EF7B28C3473E1558795805021244412CB60BB6C0367B013D4952A82FF8260FE71BB8C2CF6692092130CCFAF07FED89A88131288FEAAA41FC5F64F2BE02692054E2CC1F95A90048244470BDAE62A703CA758AE32EAD81B60D76B3CF6617D9BCBDE7795D719572F3431591918D92CC8F007D187955228EA6A74BD1219EFB9BDFC96031D36CC7270BC4113A1255D35A4D481AB7FF13421E1610A486B9190D62FC1CEE005B7938EEC12D4387C441C9C9B3EAC6B9A1CBB68F732376C2FBC13326BFCD48E22ABC595A3309EE66001D002058D2BFDC2DC380E4C9DFD8988F789550F020223B2BCB7BC6E37B3B4D3B86EA1D
+tcp0req.rdp_cookie
+tcp0rdp_cookie(mstshash)
+tcp0req.rdp_cookie(MSTSHASH)
+tcp0req.rdp_cookie(msts)
+tcp0req.rdp_cookie_cnt0
+tcp0rdp_cookie_cnt(no)0
+tcp0req.ssl_hello_type1
+tcp0req_ssl_hello_type1
+tcp0req.ssl_sniwww.Example.org
+tcp0req_ssl_sniwww.Example.org
+tcp0req.ssl_ver196611
+tcp0req_ssl_ver196611
+tcp0req.ssl_st_ext1
+tcp0req.ssl_ec_ext1
+tcp0req.ssl_cipherlist,hex130213031301C02CC030C02BC02FCCA9CCA8C024C028C023C027009F009E006B0067
+tcp0req.ssl_supported_groups,hex11EC001D0017001E0018001901000101
+tcp0req.ssl_sigalgs,hex09050906090404030503060308070808081A081B081C0809080A080B080408050806040105010601030303010302040205020602
+tcp0req.ssl_keyshare_groups,hex11EC001D
+tcp0req.ssl_alpnh2
+tcp0distcc_param(ARGV)
+tcp0distcc_param(ARGV,2)
+tcp0distcc_body(ARGV),hex
+tcp0distcc_body(ARGV,2),hex
+tcp0distcc_param(DIST,1)
+tcp0distcc_body(DOTI),hex
+tcp0distcc_param(NONE)
+tcp0acl(RDP_COOKIE)0
+tcp0acl(REQ_CONTENT)1
+tcp0acl(WAIT_END)1
+tcp0acl payload(0,2) -m bin 16031
+tcp0acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp0acl req_rdp_cookie(mstshash) user10
+tcp0acl req_rdp_cookie_cnt(mstshash) 10
+tcp0acl req_ssl_sni -i www.example.org1
+tcp0acl req_ssl_ver 3.31
+tcp0acl req_ssl_ver 3:3.10
+tcp0acl req_ssl_ver 3.1:1
+tcp0acl req.ssl_ver :3.20
+tcp0acl req.ssl_ver 3.3 3.41
+tcp0acl req_len gt 101
+tcp0acl req.ssl_alpn http/1.11
+messagetcp116030105d5010005d10303b9487087cd3f30664c4ce171f52376c62e3c19572a00c1c7ed317cddb32dcafb209e124c03e42c2dade4f60d5a4c41d656c5eb63e08ca7387f976f5e3d164c6d150022130213031301c02cc030c02bc02fcca9cca8c024c028c023c027009f009e006b006701000566ff01000100000b000403000102000a0012001011ec001d0017001e0018001901000101002300000016000000170000000d0036003409050906090404030503060308070808081a081b081c0809080a080b080408050806040105010601030303010302040205020602002b00050403040303002d00020101003304ea04e811ec04c0caf3569e45a442533c65a9132f28932ee93851a4524bdccb482397b773321b73c212f181c65884064039fe0c1b4a076cabbc9bf581bef6ab14f86b4a28a16b8b991b991907f88492e6b947ea161362d93943ac1ce1d9068c0bb0eee490a5c4b4a7db1a9b222c0e684e6646078c1005a2f12b47f64d2b626b4ee58039641c5b95c8bd4c81763859a342c6c970c45f25a6af7c23d44827646892861bbf1e5a7613807f3923b1840503456bc738d1b028b00cc99ab885a617c6c9b72dd50a0431c2f04a4e6811c5da4863bd2c8fed5c3784263a09b19b11a08942809445d667b551728303acd932846dd25f46400379a21c8eb697d80a2167370928b39950966002141697980719282838ca946944c522798f8c66b095e6b6196144e6984542925a48c295fed69da20a9ea8b9c4fbb19ab5dab31a115d60466c3a27040fd6c34ae294f3c6c7280098fc68427d44763bfcb504b675927c2003d9287cc28301a5ad0c97bd583764cf1cb57de17dc50c808547669861a36198c8a6db214a068d6d9a25030a61e185bf538a3246e7a33652545e3c7b7cf63ff945a6b60804482b758ab1331458b3f8d2559c46614ada5582574d0430cddb0782561c59198a74ad59b3de4594f7c6b3f923278ef96edc0a3fb25c217175138d2cac58c105ef23b991b3b2b1e2125dc7b9131b6d2725b6615a17bcd2c701d121c9899e57a92949a992a7f335c8612d06daaff072a325f286ef8c70354830f5484c2c25bd27b1773e800e54997c103476f9c9a5f20864f8845faba4c1effa0a84c3a92bc1097c47123c4c6a0bfb61c6c2950d2686c7a638dc92c6d4b831b6d929dda705d811bbd301c8ca256d52a831dc7a4c318688105191f19c045dbc5c37642ea3bb95eab85f9cf7043bca106bb1882cd457a8d6a2728164c269c0bf1a82e3c11dc310b67c2504e5e074cc96128215c273973f8fdb6e611671c935cb3d48a707e7a18b61124720c399818c6352027345ba9e1253a7160b99b4a5c0a065c8f8a68679af7c16910f7c4f7aaa7258766d995c23b03006bc855563c6c5b6ec6bf7d40771351834f67870b332646cb78ab8cdb6bccb19d1334f2c1a45cc3ed5e8b0fbc84a417334540538e7472a8fc08b68378a26501358302f1598a4cbf98c137ccffcc96cb78039647266c718a2f9cc2012497cd3ba768d11a3b21946f0197d57fc97c0864689b39dd4099c71c441bce17a323912a2809d1fc74ab1f6002d659152a79f51c75decf6b1ef662a973c62a5027dacb3964539baee031c24812502b75b8191c7609a28cd39467e050ed3e7b569984425306d851b9f35f31c4264b7b2661bd5d92d14414b963cb21504bed47bab2f2075fa28a904b699893b33e4419c30e12dcd91ade17302ee7c5b2ba8069ea1324f4c6b6959844468689cf1262c7aa2544a063742424126c120fb19607747710b8f3f0504dc67c90e971aa64ca9fe9c0217b994e298aadd589948c49491e9bf85bca6945a30301c4b78533addf635898a015a0c78fa22991a40a8448529c72b7350a3abd89a521ef51d158013d4636385482fcc068bd7d0134b1b1e0a631464eb0cb6043125c9c3e87214b72283bdc5a63a7ca52ed72869a792576875aeb2064f95bbdfdcf183af7a9da01c73234c4928dfc0f47e3c2109418fb62342dd456d754bef2973221492c3909a4f3870e206b959257c84de8619223c001d0020b879271cba3eb88a3f12ec2c4278b42c77bfba546afb88eb9f900483a3d5da61
+tcp1req.len1498
+tcp1req_len1498
+tcp1req.payload(0,0),length6
+tcp1req.payload(0,4),hex16030105
+tcp1req.payload(2,3),hex0105D5
+tcp1req.payload(100000,1),hex
+tcp1req.payload(0,100000),hex
+tcp1payload(1,2),hex0301
+tcp1req.payload_lv(0,2),hex
+tcp1req.payload_lv(0,2,+0),hex
+tcp1req.payload_lv(0,2,2),hex
+tcp1req.payload_lv(0,2,+1),hex
+tcp1req.payload_lv(0,2,-1),hex
+tcp1payload_lv(3,2),hex010005D10303B9487087CD3F30664C4CE171F52376C62E3C19572A00C1C7ED317CDDB32DCAFB209E124C03E42C2DADE4F60D5A4C41D656C5EB63E08CA7387F976F5E3D164C6D150022130213031301C02CC030C02BC02FCCA9CCA8C024C028C023C027009F009E006B006701000566FF01000100000B000403000102000A0012001011EC001D0017001E0018001901000101002300000016000000170000000D0036003409050906090404030503060308070808081A081B081C0809080A080B080408050806040105010601030303010302040205020602002B00050403040303002D00020101003304EA04E811EC04C0CAF3569E45A442533C65A9132F28932EE93851A4524BDCCB482397B773321B73C212F181C65884064039FE0C1B4A076CABBC9BF581BEF6AB14F86B4A28A16B8B991B991907F88492E6B947EA161362D93943AC1CE1D9068C0BB0EEE490A5C4B4A7DB1A9B222C0E684E6646078C1005A2F12B47F64D2B626B4EE58039641C5B95C8BD4C81763859A342C6C970C45F25A6AF7C23D44827646892861BBF1E5A7613807F3923B1840503456BC738D1B028B00CC99AB885A617C6C9B72DD50A0431C2F04A4E6811C5DA4863BD2C8FED5C3784263A09B19B11A08942809445D667B551728303ACD932846DD25F46400379A21C8EB697D80A2167370928B39950966002141697980719282838CA946944C522798F8C66B095E6B6196144E6984542925A48C295FED69DA20A9EA8B9C4FBB19AB5DAB31A115D60466C3A27040FD6C34AE294F3C6C7280098FC68427D44763BFCB504B675927C2003D9287CC28301A5AD0C97BD583764CF1CB57DE17DC50C808547669861A36198C8A6DB214A068D6D9A25030A61E185BF538A3246E7A33652545E3C7B7CF63FF945A6B60804482B758AB1331458B3F8D2559C46614ADA5582574D0430CDDB0782561C59198A74AD59B3DE4594F7C6B3F923278EF96EDC0A3FB25C217175138D2CAC58C105EF23B991B3B2B1E2125DC7B9131B6D2725B6615A17BCD2C701D121C9899E57A92949A992A7F335C8612D06DAAFF072A325F286EF8C70354830F5484C2C25BD27B1773E800E54997C103476F9C9A5F20864F8845FABA4C1EFFA0A84C3A92BC1097C47123C4C6A0BFB61C6C2950D2686C7A638DC92C6D4B831B6D929DDA705D811BBD301C8CA256D52A831DC7A4C318688105191F19C045DBC5C37642EA3BB95EAB85F9CF7043BCA106BB1882CD457A8D6A2728164C269C0BF1A82E3C11DC310B67C2504E5E074CC96128215C273973F8FDB6E611671C935CB3D48A707E7A18B61124720C399818C6352027345BA9E1253A7160B99B4A5C0A065C8F8A68679AF7C16910F7C4F7AAA7258766D995C23B03006BC855563C6C5B6EC6BF7D40771351834F67870B332646CB78AB8CDB6BCCB19D1334F2C1A45CC3ED5E8B0FBC84A417334540538E7472A8FC08B68378A26501358302F1598A4CBF98C137CCFFCC96CB78039647266C718A2F9CC2012497CD3BA768D11A3B21946F0197D57FC97C0864689B39DD4099C71C441BCE17A323912A2809D1FC74AB1F6002D659152A79F51C75DECF6B1EF662A973C62A5027DACB3964539BAEE031C24812502B75B8191C7609A28CD39467E050ED3E7B569984425306D851B9F35F31C4264B7B2661BD5D92D14414B963CB21504BED47BAB2F2075FA28A904B699893B33E4419C30E12DCD91ADE17302EE7C5B2BA8069EA1324F4C6B6959844468689CF1262C7AA2544A063742424126C120FB19607747710B8F3F0504DC67C90E971AA64CA9FE9C0217B994E298AADD589948C49491E9BF85BCA6945A30301C4B78533ADDF635898A015A0C78FA22991A40A8448529C72B7350A3ABD89A521EF51D158013D4636385482FCC068BD7D0134B1B1E0A631464EB0CB6043125C9C3E87214B72283BDC5A63A7CA52ED72869A792576875AEB2064F95BBDFDCF183AF7A9DA01C73234C4928DFC0F47E3C2109418FB62342DD456D754BEF2973221492C3909A4F3870E206B959257C84DE8619223C001D0020B879271CBA3EB88A3F12EC2C4278B42C77BFBA546AFB88EB9F900483A3D5DA61
+tcp1req.rdp_cookie
+tcp1rdp_cookie(mstshash)
+tcp1req.rdp_cookie(MSTSHASH)
+tcp1req.rdp_cookie(msts)
+tcp1req.rdp_cookie_cnt0
+tcp1rdp_cookie_cnt(no)0
+tcp1req.ssl_hello_type1
+tcp1req_ssl_hello_type1
+tcp1req.ssl_sni
+tcp1req_ssl_sni
+tcp1req.ssl_ver196611
+tcp1req_ssl_ver196611
+tcp1req.ssl_st_ext1
+tcp1req.ssl_ec_ext1
+tcp1req.ssl_cipherlist,hex130213031301C02CC030C02BC02FCCA9CCA8C024C028C023C027009F009E006B0067
+tcp1req.ssl_supported_groups,hex11EC001D0017001E0018001901000101
+tcp1req.ssl_sigalgs,hex09050906090404030503060308070808081A081B081C0809080A080B080408050806040105010601030303010302040205020602
+tcp1req.ssl_keyshare_groups,hex11EC001D
+tcp1req.ssl_alpn
+tcp1distcc_param(ARGV)
+tcp1distcc_param(ARGV,2)
+tcp1distcc_body(ARGV),hex
+tcp1distcc_body(ARGV,2),hex
+tcp1distcc_param(DIST,1)
+tcp1distcc_body(DOTI),hex
+tcp1distcc_param(NONE)
+tcp1acl(RDP_COOKIE)0
+tcp1acl(REQ_CONTENT)1
+tcp1acl(WAIT_END)1
+tcp1acl payload(0,2) -m bin 16031
+tcp1acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp1acl req_rdp_cookie(mstshash) user10
+tcp1acl req_rdp_cookie_cnt(mstshash) 10
+tcp1acl req_ssl_sni -i www.example.org0
+tcp1acl req_ssl_ver 3.31
+tcp1acl req_ssl_ver 3:3.10
+tcp1acl req_ssl_ver 3.1:1
+tcp1acl req.ssl_ver :3.20
+tcp1acl req.ssl_ver 3.3 3.41
+tcp1acl req_len gt 101
+tcp1acl req.ssl_alpn http/1.10
+messagetcp20300002a25e00000000000436f6f6b69653a206d737473686173683d75736572310d0a0100080000000000
+tcp2req.len43
+tcp2req_len43
+tcp2req.payload(0,0),length1
+tcp2req.payload(0,4),hex0300002A
+tcp2req.payload(2,3),hex002A25
+tcp2req.payload(100000,1),hex
+tcp2req.payload(0,100000),hex
+tcp2payload(1,2),hex0000
+tcp2req.payload_lv(0,2),hex
+tcp2req.payload_lv(0,2,+0),hex
+tcp2req.payload_lv(0,2,2),hex
+tcp2req.payload_lv(0,2,+1),hex
+tcp2req.payload_lv(0,2,-1),hex
+tcp2payload_lv(3,2),hex
+tcp2req.rdp_cookieuser1
+tcp2rdp_cookie(mstshash)user1
+tcp2req.rdp_cookie(MSTSHASH)user1
+tcp2req.rdp_cookie(msts)
+tcp2req.rdp_cookie_cnt1
+tcp2rdp_cookie_cnt(no)0
+tcp2req.ssl_hello_type
+tcp2req_ssl_hello_type
+tcp2req.ssl_sni
+tcp2req_ssl_sni
+tcp2req.ssl_ver
+tcp2req_ssl_ver
+tcp2req.ssl_st_ext
+tcp2req.ssl_ec_ext
+tcp2req.ssl_cipherlist,hex
+tcp2req.ssl_supported_groups,hex
+tcp2req.ssl_sigalgs,hex
+tcp2req.ssl_keyshare_groups,hex
+tcp2req.ssl_alpn
+tcp2distcc_param(ARGV)
+tcp2distcc_param(ARGV,2)
+tcp2distcc_body(ARGV),hex
+tcp2distcc_body(ARGV,2),hex
+tcp2distcc_param(DIST,1)
+tcp2distcc_body(DOTI),hex
+tcp2distcc_param(NONE)
+tcp2acl(RDP_COOKIE)1
+tcp2acl(REQ_CONTENT)1
+tcp2acl(WAIT_END)1
+tcp2acl payload(0,2) -m bin 16030
+tcp2acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp2acl req_rdp_cookie(mstshash) user11
+tcp2acl req_rdp_cookie_cnt(mstshash) 11
+tcp2acl req_ssl_sni -i www.example.org0
+tcp2acl req_ssl_ver 3.30
+tcp2acl req_ssl_ver 3:3.10
+tcp2acl req_ssl_ver 3.1:0
+tcp2acl req.ssl_ver :3.20
+tcp2acl req.ssl_ver 3.3 3.40
+tcp2acl req_len gt 101
+tcp2acl req.ssl_alpn http/1.10
+messagetcp316030105ff010005fb0303b1dc7f2e450c4dca31427327278e38f825576d2afc10c27d39960e2a1c49b97420f9c7ee396d24f07787998439183001ff
+tcp3req.len60
+tcp3req_len60
+tcp3req.payload(0,0),length6
+tcp3req.payload(0,4),hex16030105
+tcp3req.payload(2,3),hex0105FF
+tcp3req.payload(100000,1),hex
+tcp3req.payload(0,100000),hex
+tcp3payload(1,2),hex0301
+tcp3req.payload_lv(0,2),hex
+tcp3req.payload_lv(0,2,+0),hex
+tcp3req.payload_lv(0,2,2),hex
+tcp3req.payload_lv(0,2,+1),hex
+tcp3req.payload_lv(0,2,-1),hex
+tcp3payload_lv(3,2),hex
+tcp3req.rdp_cookie
+tcp3rdp_cookie(mstshash)
+tcp3req.rdp_cookie(MSTSHASH)
+tcp3req.rdp_cookie(msts)
+tcp3req.rdp_cookie_cnt0
+tcp3rdp_cookie_cnt(no)0
+tcp3req.ssl_hello_type
+tcp3req_ssl_hello_type
+tcp3req.ssl_sni
+tcp3req_ssl_sni
+tcp3req.ssl_ver
+tcp3req_ssl_ver
+tcp3req.ssl_st_ext
+tcp3req.ssl_ec_ext
+tcp3req.ssl_cipherlist,hex
+tcp3req.ssl_supported_groups,hex
+tcp3req.ssl_sigalgs,hex
+tcp3req.ssl_keyshare_groups,hex
+tcp3req.ssl_alpn
+tcp3distcc_param(ARGV)
+tcp3distcc_param(ARGV,2)
+tcp3distcc_body(ARGV),hex
+tcp3distcc_body(ARGV,2),hex
+tcp3distcc_param(DIST,1)
+tcp3distcc_body(DOTI),hex
+tcp3distcc_param(NONE)
+tcp3acl(RDP_COOKIE)0
+tcp3acl(REQ_CONTENT)1
+tcp3acl(WAIT_END)1
+tcp3acl payload(0,2) -m bin 16031
+tcp3acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp3acl req_rdp_cookie(mstshash) user10
+tcp3acl req_rdp_cookie_cnt(mstshash) 10
+tcp3acl req_ssl_sni -i www.example.org0
+tcp3acl req_ssl_ver 3.30
+tcp3acl req_ssl_ver 3:3.10
+tcp3acl req_ssl_ver 3.1:0
+tcp3acl req.ssl_ver :3.20
+tcp3acl req.ssl_ver 3.3 3.40
+tcp3acl req_len gt 101
+tcp3acl req.ssl_alpn http/1.10
+messagetcp4160301
+tcp4req.len3
+tcp4req_len3
+tcp4req.payload(0,0),length3
+tcp4req.payload(0,4),hex
+tcp4req.payload(2,3),hex
+tcp4req.payload(100000,1),hex
+tcp4req.payload(0,100000),hex
+tcp4payload(1,2),hex0301
+tcp4req.payload_lv(0,2),hex
+tcp4req.payload_lv(0,2,+0),hex
+tcp4req.payload_lv(0,2,2),hex
+tcp4req.payload_lv(0,2,+1),hex
+tcp4req.payload_lv(0,2,-1),hex
+tcp4payload_lv(3,2),hex
+tcp4req.rdp_cookie
+tcp4rdp_cookie(mstshash)
+tcp4req.rdp_cookie(MSTSHASH)
+tcp4req.rdp_cookie(msts)
+tcp4req.rdp_cookie_cnt
+tcp4rdp_cookie_cnt(no)
+tcp4req.ssl_hello_type
+tcp4req_ssl_hello_type
+tcp4req.ssl_sni
+tcp4req_ssl_sni
+tcp4req.ssl_ver
+tcp4req_ssl_ver
+tcp4req.ssl_st_ext
+tcp4req.ssl_ec_ext
+tcp4req.ssl_cipherlist,hex
+tcp4req.ssl_supported_groups,hex
+tcp4req.ssl_sigalgs,hex
+tcp4req.ssl_keyshare_groups,hex
+tcp4req.ssl_alpn
+tcp4distcc_param(ARGV)
+tcp4distcc_param(ARGV,2)
+tcp4distcc_body(ARGV),hex
+tcp4distcc_body(ARGV,2),hex
+tcp4distcc_param(DIST,1)
+tcp4distcc_body(DOTI),hex
+tcp4distcc_param(NONE)
+tcp4acl(RDP_COOKIE)0
+tcp4acl(REQ_CONTENT)1
+tcp4acl(WAIT_END)1
+tcp4acl payload(0,2) -m bin 16031
+tcp4acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp4acl req_rdp_cookie(mstshash) user10
+tcp4acl req_rdp_cookie_cnt(mstshash) 10
+tcp4acl req_ssl_sni -i www.example.org0
+tcp4acl req_ssl_ver 3.30
+tcp4acl req_ssl_ver 3:3.10
+tcp4acl req_ssl_ver 3.1:0
+tcp4acl req.ssl_ver :3.20
+tcp4acl req.ssl_ver 3.3 3.40
+tcp4acl req_len gt 100
+tcp4acl req.ssl_alpn http/1.10
+messagetcp5802e01030100150000001000000000000000000000000000000000000000000000000000000000000000000000000000
+tcp5req.len48
+tcp5req_len48
+tcp5req.payload(0,0),length5
+tcp5req.payload(0,4),hex802E0103
+tcp5req.payload(2,3),hex010301
+tcp5req.payload(100000,1),hex
+tcp5req.payload(0,100000),hex
+tcp5payload(1,2),hex2E01
+tcp5req.payload_lv(0,2),hex
+tcp5req.payload_lv(0,2,+0),hex
+tcp5req.payload_lv(0,2,2),hex
+tcp5req.payload_lv(0,2,+1),hex
+tcp5req.payload_lv(0,2,-1),hex
+tcp5payload_lv(3,2),hex
+tcp5req.rdp_cookie
+tcp5rdp_cookie(mstshash)
+tcp5req.rdp_cookie(MSTSHASH)
+tcp5req.rdp_cookie(msts)
+tcp5req.rdp_cookie_cnt0
+tcp5rdp_cookie_cnt(no)0
+tcp5req.ssl_hello_type
+tcp5req_ssl_hello_type
+tcp5req.ssl_sni
+tcp5req_ssl_sni
+tcp5req.ssl_ver196609
+tcp5req_ssl_ver196609
+tcp5req.ssl_st_ext
+tcp5req.ssl_ec_ext
+tcp5req.ssl_cipherlist,hex
+tcp5req.ssl_supported_groups,hex
+tcp5req.ssl_sigalgs,hex
+tcp5req.ssl_keyshare_groups,hex
+tcp5req.ssl_alpn
+tcp5distcc_param(ARGV)
+tcp5distcc_param(ARGV,2)
+tcp5distcc_body(ARGV),hex
+tcp5distcc_body(ARGV,2),hex
+tcp5distcc_param(DIST,1)
+tcp5distcc_body(DOTI),hex
+tcp5distcc_param(NONE)
+tcp5acl(RDP_COOKIE)0
+tcp5acl(REQ_CONTENT)1
+tcp5acl(WAIT_END)1
+tcp5acl payload(0,2) -m bin 16030
+tcp5acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp5acl req_rdp_cookie(mstshash) user10
+tcp5acl req_rdp_cookie_cnt(mstshash) 10
+tcp5acl req_ssl_sni -i www.example.org0
+tcp5acl req_ssl_ver 3.30
+tcp5acl req_ssl_ver 3:3.11
+tcp5acl req_ssl_ver 3.1:1
+tcp5acl req.ssl_ver :3.21
+tcp5acl req.ssl_ver 3.3 3.40
+tcp5acl req_len gt 101
+tcp5acl req.ssl_alpn http/1.10
+messagetcp644495354303030303030303141524743303030303030303241524756303030303030303263634152475630303030303030332d6320
+tcp6req.len53
+tcp6req_len53
+tcp6req.payload(0,0),length53
+tcp6req.payload(0,4),hex44495354
+tcp6req.payload(2,3),hex535430
+tcp6req.payload(100000,1),hex
+tcp6req.payload(0,100000),hex
+tcp6payload(1,2),hex4953
+tcp6req.payload_lv(0,2),hex
+tcp6req.payload_lv(0,2,+0),hex
+tcp6req.payload_lv(0,2,2),hex
+tcp6req.payload_lv(0,2,+1),hex
+tcp6req.payload_lv(0,2,-1),hex
+tcp6payload_lv(3,2),hex
+tcp6req.rdp_cookie
+tcp6rdp_cookie(mstshash)
+tcp6req.rdp_cookie(MSTSHASH)
+tcp6req.rdp_cookie(msts)
+tcp6req.rdp_cookie_cnt0
+tcp6rdp_cookie_cnt(no)0
+tcp6req.ssl_hello_type
+tcp6req_ssl_hello_type
+tcp6req.ssl_sni
+tcp6req_ssl_sni
+tcp6req.ssl_ver
+tcp6req_ssl_ver
+tcp6req.ssl_st_ext
+tcp6req.ssl_ec_ext
+tcp6req.ssl_cipherlist,hex
+tcp6req.ssl_supported_groups,hex
+tcp6req.ssl_sigalgs,hex
+tcp6req.ssl_keyshare_groups,hex
+tcp6req.ssl_alpn
+tcp6distcc_param(ARGV)2
+tcp6distcc_param(ARGV,2)3
+tcp6distcc_body(ARGV),hex6363
+tcp6distcc_body(ARGV,2),hex2D6320
+tcp6distcc_param(DIST,1)1
+tcp6distcc_body(DOTI),hex
+tcp6distcc_param(NONE)
+tcp6acl(RDP_COOKIE)0
+tcp6acl(REQ_CONTENT)1
+tcp6acl(WAIT_END)1
+tcp6acl payload(0,2) -m bin 16030
+tcp6acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp6acl req_rdp_cookie(mstshash) user10
+tcp6acl req_rdp_cookie_cnt(mstshash) 10
+tcp6acl req_ssl_sni -i www.example.org0
+tcp6acl req_ssl_ver 3.30
+tcp6acl req_ssl_ver 3:3.10
+tcp6acl req_ssl_ver 3.1:0
+tcp6acl req.ssl_ver :3.20
+tcp6acl req.ssl_ver 3.3 3.40
+tcp6acl req_len gt 101
+tcp6acl req.ssl_alpn http/1.10
+messagetcp7444f5449303030303030363473686f7274
+tcp7req.len17
+tcp7req_len17
+tcp7req.payload(0,0),length17
+tcp7req.payload(0,4),hex444F5449
+tcp7req.payload(2,3),hex544930
+tcp7req.payload(100000,1),hex
+tcp7req.payload(0,100000),hex
+tcp7payload(1,2),hex4F54
+tcp7req.payload_lv(0,2),hex
+tcp7req.payload_lv(0,2,+0),hex
+tcp7req.payload_lv(0,2,2),hex
+tcp7req.payload_lv(0,2,+1),hex
+tcp7req.payload_lv(0,2,-1),hex
+tcp7payload_lv(3,2),hex
+tcp7req.rdp_cookie
+tcp7rdp_cookie(mstshash)
+tcp7req.rdp_cookie(MSTSHASH)
+tcp7req.rdp_cookie(msts)
+tcp7req.rdp_cookie_cnt
+tcp7rdp_cookie_cnt(no)
+tcp7req.ssl_hello_type
+tcp7req_ssl_hello_type
+tcp7req.ssl_sni
+tcp7req_ssl_sni
+tcp7req.ssl_ver
+tcp7req_ssl_ver
+tcp7req.ssl_st_ext
+tcp7req.ssl_ec_ext
+tcp7req.ssl_cipherlist,hex
+tcp7req.ssl_supported_groups,hex
+tcp7req.ssl_sigalgs,hex
+tcp7req.ssl_keyshare_groups,hex
+tcp7req.ssl_alpn
+tcp7distcc_param(ARGV)
+tcp7distcc_param(ARGV,2)
+tcp7distcc_body(ARGV),hex
+tcp7distcc_body(ARGV,2),hex
+tcp7distcc_param(DIST,1)
+tcp7distcc_body(DOTI),hex73686F7274
+tcp7distcc_param(NONE)
+tcp7acl(RDP_COOKIE)0
+tcp7acl(REQ_CONTENT)1
+tcp7acl(WAIT_END)1
+tcp7acl payload(0,2) -m bin 16030
+tcp7acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp7acl req_rdp_cookie(mstshash) user10
+tcp7acl req_rdp_cookie_cnt(mstshash) 10
+tcp7acl req_ssl_sni -i www.example.org0
+tcp7acl req_ssl_ver 3.30
+tcp7acl req_ssl_ver 3:3.10
+tcp7acl req_ssl_ver 3.1:0
+tcp7acl req.ssl_ver :3.20
+tcp7acl req.ssl_ver 3.3 3.40
+tcp7acl req_len gt 101
+tcp7acl req.ssl_alpn http/1.10
+messagetcp8000568656c6c6f0002776f726c64
+tcp8req.len14
+tcp8req_len14
+tcp8req.payload(0,0),length0
+tcp8req.payload(0,4),hex00056865
+tcp8req.payload(2,3),hex68656C
+tcp8req.payload(100000,1),hex
+tcp8req.payload(0,100000),hex
+tcp8payload(1,2),hex0568
+tcp8req.payload_lv(0,2),hex68656C6C6F
+tcp8req.payload_lv(0,2,+0),hex68656C6C6F
+tcp8req.payload_lv(0,2,2),hex68656C6C6F
+tcp8req.payload_lv(0,2,+1),hex656C6C6F00
+tcp8req.payload_lv(0,2,-1),hex0568656C6C
+tcp8payload_lv(3,2),hex
+tcp8req.rdp_cookie
+tcp8rdp_cookie(mstshash)
+tcp8req.rdp_cookie(MSTSHASH)
+tcp8req.rdp_cookie(msts)
+tcp8req.rdp_cookie_cnt
+tcp8rdp_cookie_cnt(no)
+tcp8req.ssl_hello_type
+tcp8req_ssl_hello_type
+tcp8req.ssl_sni
+tcp8req_ssl_sni
+tcp8req.ssl_ver
+tcp8req_ssl_ver
+tcp8req.ssl_st_ext
+tcp8req.ssl_ec_ext
+tcp8req.ssl_cipherlist,hex
+tcp8req.ssl_supported_groups,hex
+tcp8req.ssl_sigalgs,hex
+tcp8req.ssl_keyshare_groups,hex
+tcp8req.ssl_alpn
+tcp8distcc_param(ARGV)
+tcp8distcc_param(ARGV,2)
+tcp8distcc_body(ARGV),hex
+tcp8distcc_body(ARGV,2),hex
+tcp8distcc_param(DIST,1)
+tcp8distcc_body(DOTI),hex
+tcp8distcc_param(NONE)
+tcp8acl(RDP_COOKIE)0
+tcp8acl(REQ_CONTENT)1
+tcp8acl(WAIT_END)1
+tcp8acl payload(0,2) -m bin 16030
+tcp8acl payload_lv(0,2) -m bin 68656c6c6f1
+tcp8acl req_rdp_cookie(mstshash) user10
+tcp8acl req_rdp_cookie_cnt(mstshash) 10
+tcp8acl req_ssl_sni -i www.example.org0
+tcp8acl req_ssl_ver 3.30
+tcp8acl req_ssl_ver 3:3.10
+tcp8acl req_ssl_ver 3.1:0
+tcp8acl req.ssl_ver :3.20
+tcp8acl req.ssl_ver 3.3 3.40
+tcp8acl req_len gt 101
+tcp8acl req.ssl_alpn http/1.10
+messagetcp96162
+tcp9req.len2
+tcp9req_len2
+tcp9req.payload(0,0),length2
+tcp9req.payload(0,4),hex
+tcp9req.payload(2,3),hex
+tcp9req.payload(100000,1),hex
+tcp9req.payload(0,100000),hex
+tcp9payload(1,2),hex
+tcp9req.payload_lv(0,2),hex
+tcp9req.payload_lv(0,2,+0),hex
+tcp9req.payload_lv(0,2,2),hex
+tcp9req.payload_lv(0,2,+1),hex
+tcp9req.payload_lv(0,2,-1),hex
+tcp9payload_lv(3,2),hex
+tcp9req.rdp_cookie
+tcp9rdp_cookie(mstshash)
+tcp9req.rdp_cookie(MSTSHASH)
+tcp9req.rdp_cookie(msts)
+tcp9req.rdp_cookie_cnt
+tcp9rdp_cookie_cnt(no)
+tcp9req.ssl_hello_type
+tcp9req_ssl_hello_type
+tcp9req.ssl_sni
+tcp9req_ssl_sni
+tcp9req.ssl_ver
+tcp9req_ssl_ver
+tcp9req.ssl_st_ext
+tcp9req.ssl_ec_ext
+tcp9req.ssl_cipherlist,hex
+tcp9req.ssl_supported_groups,hex
+tcp9req.ssl_sigalgs,hex
+tcp9req.ssl_keyshare_groups,hex
+tcp9req.ssl_alpn
+tcp9distcc_param(ARGV)
+tcp9distcc_param(ARGV,2)
+tcp9distcc_body(ARGV),hex
+tcp9distcc_body(ARGV,2),hex
+tcp9distcc_param(DIST,1)
+tcp9distcc_body(DOTI),hex
+tcp9distcc_param(NONE)
+tcp9acl(RDP_COOKIE)0
+tcp9acl(REQ_CONTENT)1
+tcp9acl(WAIT_END)1
+tcp9acl payload(0,2) -m bin 16030
+tcp9acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp9acl req_rdp_cookie(mstshash) user10
+tcp9acl req_rdp_cookie_cnt(mstshash) 10
+tcp9acl req_ssl_sni -i www.example.org0
+tcp9acl req_ssl_ver 3.30
+tcp9acl req_ssl_ver 3:3.10
+tcp9acl req_ssl_ver 3.1:0
+tcp9acl req.ssl_ver :3.20
+tcp9acl req.ssl_ver 3.3 3.40
+tcp9acl req_len gt 100
+tcp9acl req.ssl_alpn http/1.10
+messagetcp10160303000402000000
+tcp10req.len9
+tcp10req_len9
+tcp10req.payload(0,0),length3
+tcp10req.payload(0,4),hex16030300
+tcp10req.payload(2,3),hex030004
+tcp10req.payload(100000,1),hex
+tcp10req.payload(0,100000),hex
+tcp10payload(1,2),hex0303
+tcp10req.payload_lv(0,2),hex
+tcp10req.payload_lv(0,2,+0),hex
+tcp10req.payload_lv(0,2,2),hex
+tcp10req.payload_lv(0,2,+1),hex
+tcp10req.payload_lv(0,2,-1),hex
+tcp10payload_lv(3,2),hex02000000
+tcp10req.rdp_cookie
+tcp10rdp_cookie(mstshash)
+tcp10req.rdp_cookie(MSTSHASH)
+tcp10req.rdp_cookie(msts)
+tcp10req.rdp_cookie_cnt
+tcp10rdp_cookie_cnt(no)
+tcp10req.ssl_hello_type2
+tcp10req_ssl_hello_type2
+tcp10req.ssl_sni
+tcp10req_ssl_sni
+tcp10req.ssl_ver
+tcp10req_ssl_ver
+tcp10req.ssl_st_ext
+tcp10req.ssl_ec_ext
+tcp10req.ssl_cipherlist,hex
+tcp10req.ssl_supported_groups,hex
+tcp10req.ssl_sigalgs,hex
+tcp10req.ssl_keyshare_groups,hex
+tcp10req.ssl_alpn
+tcp10distcc_param(ARGV)
+tcp10distcc_param(ARGV,2)
+tcp10distcc_body(ARGV),hex
+tcp10distcc_body(ARGV,2),hex
+tcp10distcc_param(DIST,1)
+tcp10distcc_body(DOTI),hex
+tcp10distcc_param(NONE)
+tcp10acl(RDP_COOKIE)0
+tcp10acl(REQ_CONTENT)1
+tcp10acl(WAIT_END)1
+tcp10acl payload(0,2) -m bin 16031
+tcp10acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp10acl req_rdp_cookie(mstshash) user10
+tcp10acl req_rdp_cookie_cnt(mstshash) 10
+tcp10acl req_ssl_sni -i www.example.org0
+tcp10acl req_ssl_ver 3.30
+tcp10acl req_ssl_ver 3:3.10
+tcp10acl req_ssl_ver 3.1:0
+tcp10acl req.ssl_ver :3.20
+tcp10acl req.ssl_ver 3.3 3.40
+tcp10acl req_len gt 100
+tcp10acl req.ssl_alpn http/1.10
+messagetcp11436f6f6b69653a206e6f742061742074686520726967687420706c6163650d0a
+tcp11req.len32
+tcp11req_len32
+tcp11req.payload(0,0),length32
+tcp11req.payload(0,4),hex436F6F6B
+tcp11req.payload(2,3),hex6F6B69
+tcp11req.payload(100000,1),hex
+tcp11req.payload(0,100000),hex
+tcp11payload(1,2),hex6F6F
+tcp11req.payload_lv(0,2),hex
+tcp11req.payload_lv(0,2,+0),hex
+tcp11req.payload_lv(0,2,2),hex
+tcp11req.payload_lv(0,2,+1),hex
+tcp11req.payload_lv(0,2,-1),hex
+tcp11payload_lv(3,2),hex
+tcp11req.rdp_cookie
+tcp11rdp_cookie(mstshash)
+tcp11req.rdp_cookie(MSTSHASH)
+tcp11req.rdp_cookie(msts)
+tcp11req.rdp_cookie_cnt0
+tcp11rdp_cookie_cnt(no)0
+tcp11req.ssl_hello_type
+tcp11req_ssl_hello_type
+tcp11req.ssl_sni
+tcp11req_ssl_sni
+tcp11req.ssl_ver
+tcp11req_ssl_ver
+tcp11req.ssl_st_ext
+tcp11req.ssl_ec_ext
+tcp11req.ssl_cipherlist,hex
+tcp11req.ssl_supported_groups,hex
+tcp11req.ssl_sigalgs,hex
+tcp11req.ssl_keyshare_groups,hex
+tcp11req.ssl_alpn
+tcp11distcc_param(ARGV)
+tcp11distcc_param(ARGV,2)
+tcp11distcc_body(ARGV),hex
+tcp11distcc_body(ARGV,2),hex
+tcp11distcc_param(DIST,1)
+tcp11distcc_body(DOTI),hex
+tcp11distcc_param(NONE)
+tcp11acl(RDP_COOKIE)0
+tcp11acl(REQ_CONTENT)1
+tcp11acl(WAIT_END)1
+tcp11acl payload(0,2) -m bin 16030
+tcp11acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp11acl req_rdp_cookie(mstshash) user10
+tcp11acl req_rdp_cookie_cnt(mstshash) 10
+tcp11acl req_ssl_sni -i www.example.org0
+tcp11acl req_ssl_ver 3.30
+tcp11acl req_ssl_ver 3:3.10
+tcp11acl req_ssl_ver 3.1:0
+tcp11acl req.ssl_ver :3.20
+tcp11acl req.ssl_ver 3.3 3.40
+tcp11acl req_len gt 101
+tcp11acl req.ssl_alpn http/1.10
+messagetcp120300002a25e00000000000436f6f6b69653a20204d7374733d6120620d0a0d0a
+tcp12req.len32
+tcp12req_len32
+tcp12req.payload(0,0),length1
+tcp12req.payload(0,4),hex0300002A
+tcp12req.payload(2,3),hex002A25
+tcp12req.payload(100000,1),hex
+tcp12req.payload(0,100000),hex
+tcp12payload(1,2),hex0000
+tcp12req.payload_lv(0,2),hex
+tcp12req.payload_lv(0,2,+0),hex
+tcp12req.payload_lv(0,2,2),hex
+tcp12req.payload_lv(0,2,+1),hex
+tcp12req.payload_lv(0,2,-1),hex
+tcp12payload_lv(3,2),hex
+tcp12req.rdp_cookiea b
+tcp12rdp_cookie(mstshash)
+tcp12req.rdp_cookie(MSTSHASH)
+tcp12req.rdp_cookie(msts)a b
+tcp12req.rdp_cookie_cnt1
+tcp12rdp_cookie_cnt(no)0
+tcp12req.ssl_hello_type
+tcp12req_ssl_hello_type
+tcp12req.ssl_sni
+tcp12req_ssl_sni
+tcp12req.ssl_ver
+tcp12req_ssl_ver
+tcp12req.ssl_st_ext
+tcp12req.ssl_ec_ext
+tcp12req.ssl_cipherlist,hex
+tcp12req.ssl_supported_groups,hex
+tcp12req.ssl_sigalgs,hex
+tcp12req.ssl_keyshare_groups,hex
+tcp12req.ssl_alpn
+tcp12distcc_param(ARGV)
+tcp12distcc_param(ARGV,2)
+tcp12distcc_body(ARGV),hex
+tcp12distcc_body(ARGV,2),hex
+tcp12distcc_param(DIST,1)
+tcp12distcc_body(DOTI),hex
+tcp12distcc_param(NONE)
+tcp12acl(RDP_COOKIE)1
+tcp12acl(REQ_CONTENT)1
+tcp12acl(WAIT_END)1
+tcp12acl payload(0,2) -m bin 16030
+tcp12acl payload_lv(0,2) -m bin 68656c6c6f0
+tcp12acl req_rdp_cookie(mstshash) user10
+tcp12acl req_rdp_cookie_cnt(mstshash) 10
+tcp12acl req_ssl_sni -i www.example.org0
+tcp12acl req_ssl_ver 3.30
+tcp12acl req_ssl_ver 3:3.10
+tcp12acl req_ssl_ver 3.1:0
+tcp12acl req.ssl_ver :3.20
+tcp12acl req.ssl_ver 3.3 3.40
+tcp12acl req_len gt 101
+tcp12acl req.ssl_alpn http/1.10

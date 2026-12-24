@@ -67,7 +67,7 @@ fn part(data: &[u8], at: usize, len: usize) -> Result<&[u8], Miss> {
 }
 
 /// The ClientHello from its ciphers on, and the length of their list.
-fn client_hello<'a>(data: &'a [u8]) -> Result<(&'a [u8], usize), Miss> {
+fn client_hello(data: &[u8]) -> Result<(&[u8], usize), Miss> {
     let need = |n: usize| {
         if data.len() < n {
             Err(Miss::Short)
