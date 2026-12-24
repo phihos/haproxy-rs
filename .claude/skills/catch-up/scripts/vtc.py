@@ -46,9 +46,17 @@ def discover(upstream: Path, prefixes: list[str] | None = None) -> list[str]:
     return out
 
 
+def haproxy_args(upstream: Path) -> str:
+    """The flags this version's own run-regtests.sh uses; older versions fail with newer ones."""
+    found = re.search(r'^HAPROXY_ARGS="\$\{HAPROXY_ARGS-(.*?)\}"', (upstream / "scripts/run-regtests.sh").read_text(), re.M)
+    if not found:
+        raise SystemExit("cannot find HAPROXY_ARGS in scripts/run-regtests.sh")
+    return found[1]
+
+
 def _run_one(test: str, upstream: Path, binary: Path, vtest: Path, logs: Path | None, timeout: int) -> Result:
     tmp = Path(tempfile.mkdtemp(prefix="vtc-"))
-    env = dict(os.environ, TMPDIR=str(tmp), HAPROXY_PROGRAM=str(binary), HAPROXY_ARGS="-dM -dI -dW")
+    env = dict(os.environ, TMPDIR=str(tmp), HAPROXY_PROGRAM=str(binary), HAPROXY_ARGS=haproxy_args(upstream))
     for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
         env.pop(name, None)
     cmd = [str(vtest), "-b", str(4 << 20), "-k", "-t", str(timeout), "-L", "-q", test]

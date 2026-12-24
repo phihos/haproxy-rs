@@ -44,7 +44,7 @@ and does not stop until everything is matched. `main` is pushed to `origin` afte
 
 What counts as matched: every upstream commit up to the target is decided and ported where needed; the regression tests, `haproxy -c`
 output and registered keywords equal those of the C build; every subsystem is done. Known gap: the C reference here is
-built against OpenSSL 3.0, so 35 native QUIC tests and the Prometheus test are skipped and prove nothing yet.
+built against OpenSSL 3.0, so the tests for native QUIC (35 of them on `main`) are skipped and prove nothing yet.
 
 Needs Rust, Python 3.11+, git, socat, a C compiler and the OpenSSL, PCRE2 and Lua 5.4 headers. The C parts only build the
 reference. `python3 .claude/skills/catch-up/scripts/test_loop.py` tests the loop itself without calling a model.

@@ -240,8 +240,8 @@ def document_not_affected(state: dict) -> None:
             for s, c in sorted(found, key=lambda e: (dates[e[0]], e[0]), reverse=True)]
     NOT_AFFECTED.write_text(
         "# HAProxy bugs that do not occur here\n\n"
-        "Fixes from upstream that needed no change, because the bug cannot happen in this implementation. All other fixes are\n"
-        "ported; `port/upstream.json` has the decision on every commit. Written by `port.py decide`, do not edit.\n\n"
+        "Fixes from upstream that needed no change, because the bug cannot happen in this implementation. Other fixes are\n"
+        "ported, or come with the part they belong to; `port/upstream.json` has the decision on every commit. Written by `port.py decide`, do not edit.\n\n"
         "| Date | Upstream fix | Why it does not occur | Evidence |\n|---|---|---|---|\n" + "".join(r + "\n" for r in rows))
 
 
