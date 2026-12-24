@@ -22,3 +22,6 @@ case's working directory. For whole `port/configs/*.cfg` cases, call `compare()`
 - `-cc` tokenizes its argument in place: a variable longer than its `$NAME` overwrites unread input ("Unmatched quote").
 - A `${NAME-default}` on the first line that needs the word buffer is parsed twice and reports an unmatched brace.
 - Test each new message on a line that is not the first of its file for that reason.
+
+For parsers, also generate a few thousand random cases from the syntax's special characters and compare those: a script of
+thirty lines around `subprocess.run` of both binaries finds what hand-written cases miss. Run both with the same small `env`.
