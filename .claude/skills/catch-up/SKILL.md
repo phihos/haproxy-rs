@@ -14,9 +14,11 @@ rules are in `CLAUDE.md` and `docs/ARCHITECTURE.md`. Below, `port` means `python
 ## Start
 
 1. `port status`. If the reference is missing, `port bootstrap`; install what it asks for.
-2. `port goal set ${CLAUDE_SESSION_ID} <target> [limits]`.
-3. Items marked `active` without a running agent are left over: `port requeue` them, after looking for a worktree with
-   usable commits (`git worktree list`).
+2. Unless `port status` shows a goal for this session already: `port goal set ${CLAUDE_SESSION_ID} <target> [limits]`.
+3. Items marked `active` without a running agent were interrupted. Their worktrees (`git worktree list`) keep the work, committed
+   or not. In a resumed session, wake the same implementer with SendMessage; it still knows what it was doing. Otherwise commit
+   what is there on its branch, `port requeue` and `port start` the item, and tell the new implementer to begin by
+   cherry-picking that branch.
 
 The goal is met when every upstream commit up to the target has a decision and is ported where needed, no item is open,
 and tests, config checks and registered keywords equal the reference. A hook measures this whenever you stop, and sends

@@ -13,6 +13,9 @@ Open Claude Code in this directory, in auto mode so it can work unattended, and 
     /catch-up v3.6.0               # up to a release, which then gets the same tag here
     /catch-up latest --hours 6     # with a limit; there is none by default
 
+Unattended, without a terminal: `.claude/skills/catch-up/scripts/run.sh [target]`. It also resumes a session that dies before
+the goal is met, for example at a usage limit.
+
 It triages new upstream commits, plans work items, lets implementers build them in parallel worktrees, reviews, merges,
 and does not stop until everything is matched. `main` is pushed to `origin` after every step. `/stop-catch-up` ends it earlier; `/catch-up` picks up where it stopped.
 
