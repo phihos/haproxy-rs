@@ -1,5 +1,5 @@
 title = "defaults, frontend, backend, listen: parsing and validation"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["global-section", "sample-engine"]
 touches = ["crates/hap-config/"]
