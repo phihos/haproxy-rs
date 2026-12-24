@@ -1,5 +1,5 @@
 title = "Configuration: http-hardening, userlist, mailers, namespace_list and traces sections"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["proxy-sections"]
 touches = ["crates/hap-config/src/sections/hardening.rs", "crates/hap-config/src/sections/userlist.rs", "crates/hap-config/src/sections/mailers.rs", "crates/hap-config/src/sections/traces.rs"]
