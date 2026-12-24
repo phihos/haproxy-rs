@@ -1,5 +1,5 @@
 title = "Sample types, expression parser, ACLs and log-format compiler"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["core-values", "http1-parser"]
 touches = ["crates/hap-sample/"]
