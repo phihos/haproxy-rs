@@ -69,6 +69,9 @@ answers and standard output.
 - `log stdout format raw local0` and a `log-format "%ST %ts %{+Q}r"` show status and termination state next to
   each script message. Sed away pids and the `[info] DDD/HHMMSS (pid)` stamps; lines of different proxies and
   `Lua function` errors may swap places.
+- `scripts/apidiff.sh <ref> <ours> x.cfg <port> /a /b` does both runs with both load keywords.
+- `nbthread 1` gives stable `[state-id N]`; ours has no `bind ... thread N` yet. The classes of a state hold the
+  `lua.*` keywords registered before it was made: only the states of threads 2 and up have `txn.f.lua_x`.
 - `-c` stops after parsing: `register_init`, the per-thread states of threads 2 and up and the "not referenced in
   all thread" checks only run at a start (`-db`, with a `timeout`).
 - Client states matter. C ends a stream whose action waits when the client half-closes, after one more call with
@@ -84,3 +87,13 @@ answers and standard output.
   server data in response rules), plus timeouts, ends and the wake time.
 - `capture.req.uri` is empty in C unless a `log` line and a `log-format` with `%r` make the proxy keep the request
   line: a response rule conditioned on it silently never runs.
+
+## Where the reference itself fails: do not reproduce, do not build a test on it
+
+- `txn.f:lua_x()` from a function of the same state: "cannot resume non-suspended coroutine", and the calling
+  function may die afterwards with "unknown runtime error".
+- `txn.req:data()`, `:line()` with no input left return garbage (`return -1` in C); `select('#', ...)` of it raises.
+- `txn.req:forward()` (and output left on `req`) before a server is connected ends the stream (`SC`).
+- `core.set_map` on a file which only `Map.new` loaded, then a lookup: segfault.
+- `txn.res:send()` in a `tcp-request` rule is not woken by the client taking bytes: one buffer goes at once, the
+  next when the inspect delay ends. This one is behaviour to keep.

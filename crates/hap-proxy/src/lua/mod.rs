@@ -38,6 +38,8 @@ struct Slot {
     state: Mutex<State>,
     /// [`this_thread`] of the thread which has locked it, or 0.
     owner: AtomicUsize,
+    /// The fetches and converters of the state, known without locking it.
+    keywords: Vec<(KeywordKind, Vec<u8>)>,
 }
 
 /// A number no other running thread has, which is not 0.
@@ -80,7 +82,8 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(states: Vec<State>) -> Engine {
-        let slot = |state| Slot {
+        let slot = |state: State| Slot {
+            keywords: state.keywords(),
             state: Mutex::new(state),
             owner: AtomicUsize::new(0),
         };
@@ -107,19 +110,23 @@ impl Engine {
         slot.is_some_and(|s| s.owner.load(Ordering::Relaxed) == this_thread())
     }
 
-    /// Which of the two states a stream of `thread` uses has what `has` looks for. A state the thread holds
-    /// already is the one: its functions are the ones which run.
-    fn find(&self, thread: usize, has: impl Fn(&State) -> bool) -> Option<usize> {
+    /// Which state has the action for a stream of `thread`.
+    fn state_of(&self, kind: RuleKind, name: &[u8], thread: usize) -> Option<usize> {
         [0, thread + 1].into_iter().find(|&at| {
             self.states
                 .get(at)
-                .is_some_and(|slot| self.is_mine(at) || has(&slot.state.lock()))
+                .is_some_and(|slot| slot.state.lock().has_action(kind, name))
         })
     }
 
-    /// Which state has the action for a stream of `thread`.
-    fn state_of(&self, kind: RuleKind, name: &[u8], thread: usize) -> Option<usize> {
-        self.find(thread, |state| state.has_action(kind, name))
+    /// Which of the two states has the fetch or converter. This takes no lock: the caller may hold one of
+    /// them.
+    fn state_with(&self, kind: KeywordKind, name: &[u8], thread: usize) -> Option<usize> {
+        [0, thread + 1].into_iter().find(|&at| {
+            self.states
+                .get(at)
+                .is_some_and(|slot| slot.keywords.iter().any(|(k, n)| *k == kind && n == name))
+        })
     }
 
     /// Lets the state forget what a stream kept.
@@ -195,7 +202,7 @@ fn run_keyword(
         send_error(&shared, Some(proxy), &[what, name, b"': ", text]);
     };
     let engine = &shared.lua;
-    let Some(at) = engine.find(thread, |state| state.has_keyword(kind, name)) else {
+    let Some(at) = engine.state_with(kind, name, thread) else {
         fail(b"can't initialize Lua context.");
         return None;
     };

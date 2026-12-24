@@ -1,0 +1,6 @@
+core.register_fetches("f", function(txn) return "a" end)
+core.register_fetches("f", function(txn) return "b" end)
+core.register_converters("c", function(v) return v end)
+core.register_converters("c", function(v) return v end)
+local ok, e = pcall(Map.new, "no-such-map-file")
+core.log(core.info, tostring(e))

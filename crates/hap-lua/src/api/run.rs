@@ -374,9 +374,17 @@ impl State {
         Some(self.lua.deref_ref(&found.function))
     }
 
-    /// Whether a script has registered this fetch or converter in this state.
-    pub fn has_keyword(&self, kind: KeywordKind, name: &[u8]) -> bool {
-        self.keyword(kind, name).is_some()
+    /// The fetches and converters scripts have registered in this state, which do not change once the
+    /// threads run.
+    pub fn keywords(&self) -> Vec<(KeywordKind, Vec<u8>)> {
+        let data = lock(&self.data);
+        let fetches = data.fetches.iter().map(|k| (KeywordKind::Fetch, &k.name));
+        let converters = data.converters.iter();
+        let converters = converters.map(|k| (KeywordKind::Converter, &k.name));
+        fetches
+            .chain(converters)
+            .map(|(kind, name)| (kind, name.clone()))
+            .collect()
     }
 
     /// Runs a registered fetch or converter, which cannot wait. `input` is what a converter gets. `None` if this

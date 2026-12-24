@@ -165,9 +165,10 @@ async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: 
         Side::Client => Side::Server,
         Side::Server => Side::Client,
     };
-    // A function which waits for room to send wakes on what the other side takes.
+    // A function which waits for room to send also wakes when what goes its own way is taken. What it
+    // sends the other way only the data and the delay of the rules wake it for.
     let taken = |pipe: &Pipe| match function {
-        Some(Wake::Sent) => pipe.written(other) + pipe.written(from),
+        Some(Wake::Sent) => pipe.written(other),
         _ => 0,
     };
     let state = |pipe: &Pipe| {
