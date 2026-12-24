@@ -32,6 +32,9 @@ write idiomatic Rust, do not transliterate C.
   Then look up your C functions in `port/parity/uncompared-messages.json` and add a `port/configs/*.cfg` that provokes each
   message (new files there are allowed; `# args: ...` as first line adds arguments).
 - No stubs that pretend to work. A keyword that is not implemented is rejected as the reference rejects an unknown one.
+  The same goes for values: what the runtime cannot answer yet refuses the start and is named, it does not give nothing or 0.
+- Runtime code is reviewed under load: run your own work with many connections on several threads, at each limit, with peers
+  that stall, half-close and split at every byte (compare-http-exchanges has the scripts), and say what you did not try.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
   the item's VTCs, and everything that passed before. You cannot finish until they pass. Logs: `target/vtc-logs/`.

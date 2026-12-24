@@ -1,0 +1,19 @@
+title = "Refuse to start with fetches and converters the runtime cannot answer"
+status = "ready"
+priority = 2
+depends_on = ["http-rules", "samples-http-rest", "config-tcp-rules"]
+touches = ["crates/hap-sample/src/registry.rs", "crates/hap-sample/src/served.rs", "crates/hap-config/src/proxy/sample.rs", "crates/hap-config/src/unserved.rs"]
+subsystems = []
+upstream = ["none: this is about our own unserved settings, docs/ARCHITECTURE.md rule 3"]
+vtc = []
+details = """
+Methods of hap_sample::Context have defaults for "not there". A keyword whose method the runtime does not implement parses, starts and silently gives nothing or 0: http_auth(<userlist>) is never true,
+http_auth_group never matches, cpu_* and lat_* fail, so_name is missing, sc*_ and table_* once they exist. A rule about access then decides wrongly with nobody noticing. Settings of that kind refuse the start and
+are named; fetches and converters must do the same.
+Walk through every fetch, converter and ACL keyword of the registry and every default of Context, LogContext and Target: does hap-proxy implement what it needs, in each place it may be used (request, response,
+log, tcp rules, session, check)? Mark those it does not, near the keyword, so that an item which implements the method has one line to remove. Using a marked keyword in a configuration calls not_served, with
+the keyword's name and line, wherever expressions are compiled (rules, ACLs also from the predefined ones, log formats and their aliases, use_backend, server sni and the like, unique-id-format). `-c` is unchanged.
+A test must hold it: with a context that answers nothing, a keyword which returns a value or false without being marked fails the test, unless it is listed with the reason (constants, those that need only the
+message or the addresses, those where C itself gives nothing in this place).
+Proof: the test; a start with each marked keyword is refused and names it; the reference tests that pass still pass.
+"""
