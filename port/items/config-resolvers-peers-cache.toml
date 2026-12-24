@@ -1,13 +1,14 @@
 title = "Configuration: resolvers, peers and cache sections"
 status = "ready"
 priority = 10
-depends_on = ["config-server-options"]
+depends_on = ["config-server-options", "config-tcp-rules"]
 touches = ["crates/hap-config/src/sections/resolvers.rs", "crates/hap-config/src/sections/peers.rs", "crates/hap-config/src/sections/cache.rs"]
 subsystems = []
 upstream = ["src/resolvers.c: cfg_parse_resolvers(), resolvers_finalize_config()", "src/cfgparse-peers.c", "src/cache.c: cfg_parse_cache(), cfg_post_parse_section_cache()", "src/cfgparse.c: checks of peers in check_config_validity()"]
 vtc = []
-strict = ["mut:resolvers.", "mut:peers.", "mut:cache."]
+strict = ["mut:resolvers.", "mut:peers.", "mut:cache.", "kw:listen.http-request_do-resolve.", "kw:listen.tcp-request_content_do-resolve."]
 details = """
+The rule action do-resolve, for http-request and tcp-request content, is part of this (resolvers.c: resolv_parse_do_resolve()).
 One module per section with its data as public types for the later runtimes (DNS, peers protocol, cache). `parse-resolv-conf` reads /etc/resolv.conf as C does. The implicit `default` resolvers section
 exists even when none is configured. Peers sections have bind, default-server, server, peer, log, table and shards lines, and the local peer decides which are kept (-L).
 A setting whose part of the runtime does not exist goes on the list of unserved settings (docs/ARCHITECTURE.md, rule 3): `-c` is exact, a start refuses and names it.

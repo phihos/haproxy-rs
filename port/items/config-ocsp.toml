@@ -1,0 +1,14 @@
+title = "OCSP: update settings and the action do-ocsp-request"
+status = "ready"
+priority = 16
+depends_on = ["config-tcp-rules", "tls-certificates"]
+touches = ["crates/hap-tls/src/ocsp/", "crates/hap-config/src/global/ocsp.rs"]
+subsystems = []
+upstream = ["src/ssl_ocsp.c"]
+vtc = []
+strict = ["kw:listen.http-request_do-ocsp-request.", "kw:listen.tcp-request_content_do-ocsp-request.", "kw:global.ocsp-update."]
+details = """
+Reading and checking OCSP responses, the ocsp-update.* keywords, and the action. Fetching responses needs the HTTP client and comes later.
+A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
+port/parity/uncompared-messages.json.
+"""

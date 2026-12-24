@@ -1,0 +1,15 @@
+title = "Configuration: filter lines and bandwidth limits"
+status = "ready"
+priority = 13
+depends_on = ["config-tcp-rules", "config-options-errors"]
+touches = ["crates/hap-config/src/filters/mod.rs", "crates/hap-config/src/filters/bwlim.rs"]
+subsystems = []
+upstream = ["src/filters.c: parse_filter() and the filter-* keywords", "src/flt_bwlim.c", "src/flt_trace.c"]
+vtc = []
+strict = ["kw:listen.http-request_set-bandwidth-limit.", "kw:listen.http-response_set-bandwidth-limit.", "kw:listen.tcp-request_content_set-bandwidth-limit.", "kw:listen.tcp-response_content_set-bandwidth-limit."]
+details = """
+The frame for `filter`, filter-config, filter-sequence, filter-enable and filter-disable with inheritance from defaults (30 configurations of reference tests stop there), the bwlim-in and bwlim-out filters, trace, and the action
+set-bandwidth-limit. SPOE, cache, compression and FastCGI filters register themselves later.
+A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
+port/parity/uncompared-messages.json.
+"""
