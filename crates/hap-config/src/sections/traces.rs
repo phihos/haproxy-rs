@@ -7,7 +7,7 @@ mod sources;
 use hap_core::fingerprint::best_match;
 
 use super::too_many_args;
-use crate::diag::ErrorCode;
+use crate::diag::{Diagnostics, ErrorCode};
 use crate::parse::{Context, Section, Statement};
 use crate::unserved::Unserved;
 
@@ -217,6 +217,17 @@ impl Traces {
                 unserved.add(b"trace", file, *line);
             }
         }
+    }
+
+    /// Every sink that was named has to exist by now (`sink_postcheck()`).
+    /// Without `ring` sections only the built in ones do.
+    pub(crate) fn check_sinks(&self, diag: &mut Diagnostics) -> bool {
+        let Some((name, desc)) = self.declared_sinks.first() else {
+            return true;
+        };
+        let message = [desc.as_slice(), b": sink '", name, b"' doesn't exist."];
+        diag.alert(message.concat());
+        false
     }
 
     /// Lists the sources with their states.

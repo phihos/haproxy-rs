@@ -9,9 +9,9 @@ const OUTPUT_SIZE: usize = 384;
 /// `None` if `crypt()` would refuse `setting`, otherwise about how many
 /// milliseconds it takes to hash with it.
 ///
-/// C measures the time. Without the hash functions it is estimated from the
-/// cost written in the setting, with what the reference takes on a current
-/// x86-64 server.
+/// C measures the time. The estimate made here from the cost written in the
+/// setting, with what the reference takes on a current x86-64 server, is
+/// temporary: the work item `auth-crypt` implements the hashes and measures.
 pub(super) fn check(setting: &[u8]) -> Option<u64> {
     let forbidden = |&c: &u8| c <= b' ' || c >= 0x7f || b"!*:;\\".contains(&c);
     if setting.iter().any(forbidden) {

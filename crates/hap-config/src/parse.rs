@@ -220,6 +220,12 @@ impl Parser {
         )
     }
 
+    /// The checks C leaves for a start, which `-c` does not reach
+    /// (`post_check_list`). False ends the start.
+    pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
+        self.sections.traces.check_sinks(diag)
+    }
+
     /// Looks up the host names of server addresses. False ends the start.
     pub fn resolve_servers(&mut self, diag: &mut Diagnostics) -> bool {
         let gai = self.global.getaddrinfo;

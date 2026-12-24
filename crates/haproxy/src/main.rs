@@ -287,6 +287,9 @@ fn finish(
     if options.dump_config.is_some() {
         return 0;
     }
+    if !parser.post_check(diag) {
+        return 1;
+    }
     let start = startup::Start {
         invoked,
         program: &program(invoked),

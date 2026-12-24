@@ -358,3 +358,17 @@ fn trace_statements() {
         ],
     );
 }
+
+#[test]
+fn unknown_sinks_end_a_start_only() {
+    let parser =
+        accepted("traces\n trace h1 sink stderr\n trace h2 sink no sink none\n trace all sink b\n");
+    let (mut diag, _, err) = Diagnostics::captured();
+    assert!(!parser.post_check(&mut diag));
+    let text = err.text();
+    assert!(
+        text.contains("parsing [t.cfg:3] : traces: sink 'no' doesn't exist."),
+        "{text}"
+    );
+    assert!(!text.contains("'b'"), "{text}");
+}
