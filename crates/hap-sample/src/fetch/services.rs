@@ -1,4 +1,4 @@
-//! Fetches of the cache, compression, FastCGI and SPOE. Declared only:
+//! Fetches of the cache, FastCGI and SPOE. Declared only:
 //! `served.rs` has them.
 //! C: cache.c, flt_http_comp.c, fcgi-app.c, flt_spoe.c
 
@@ -15,9 +15,6 @@ pub(super) const LATER: &[Fetch] = &[
     // src/fcgi-app.c
     fetch("fcgi.docroot", NONE, None, T::Str, U::HRQHV),
     fetch("fcgi.index", NONE, None, T::Str, U::HRQHV),
-    // src/flt_http_comp.c
-    fetch("res.comp", NONE, None, T::Bool, U::HRSHP),
-    fetch("res.comp_algo", NONE, None, T::Str, U::HRSHP),
     // src/flt_spoe.c
     fetch("spoe.engine-id", NONE, None, T::Str, U::INTRN),
 ];
