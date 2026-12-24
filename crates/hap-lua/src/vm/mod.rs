@@ -243,6 +243,8 @@ impl Lua {
     /// collection; 0 removes it.
     pub fn set_memory_ceiling(&mut self, bytes: usize) {
         self.heap.limit = bytes;
+        // What is in use stays, even if the others have since taken more than their share.
+        self.heap.floor = self.heap.total;
     }
 
     /// Bytes in use, as counted for the limit.

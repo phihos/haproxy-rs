@@ -77,12 +77,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    // `hlua_post_init()`
-    let patterns = proxies.sample.patterns.files();
-    let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
-        return 1;
-    };
-
     // The sockets of proxies count, though the runtime will bind them.
     let listening = listeners::count(&global) + proxies.sockets();
     let input = Input::new(
@@ -128,6 +122,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         ));
         diag.print_err("Using epoll() as the polling mechanism.\n");
     }
+    // `hlua_post_init()`
+    let patterns = proxies.sample.patterns.files();
+    let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
+        return 1;
+    };
+
     let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
     let Some(bound) = listeners::bind_all(
         &global,
