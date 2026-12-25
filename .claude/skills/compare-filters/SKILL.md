@@ -66,3 +66,13 @@ timing. Start with one request and a server that answers after reading the whole
 
 A trace filter which holds nothing back is also the cheapest way to see the order of the analysers a proxy
 runs for a configuration.
+
+## Filters which change the size of what passes
+
+- Compare `decompression` behind `compression` by inflating what the server or client gets: the compressed bytes
+  depend on how the data was cut into pieces. How much of a damaged stream is delivered before the error does too.
+- With both directions of a `mode tcp` stream filtered, which one fails first is a race: run twice and see that the
+  differing cases change.
+- Test with a ratio of 1000 and hundreds of clients which do not read, and compare VmRSS: bytes forwarded and not yet
+  written stay in the same buffer as what the filter adds (`tcp/pipe.rs`).
+- One Python process with many peers needs `selectors`: a thread per connection fails under `RLIMIT_AS`.
