@@ -11,6 +11,7 @@ use hap_core::ip::format_ip;
 use hap_core::time::log_date_millis;
 use hap_http::message::{Block, Message, RequestLine};
 use hap_net::ErrorCode;
+use hap_sample::Measure;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, ConnectionError, Context, LocalTime, Names};
@@ -457,6 +458,11 @@ impl Context for Failed<'_> {
             source: self.session.source,
             destination: self.session.destination,
         }
+    }
+
+    fn measure(&self, what: Measure) -> Option<i64> {
+        let connections = || i64::from(self.shared.connections.load(Ordering::Relaxed));
+        (what == Measure::Connections).then(connections)
     }
 
     fn names(&self) -> Names<'_> {
