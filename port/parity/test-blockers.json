@@ -1,13 +1,13 @@
 [
  {
-  "alone": 13,
+  "alone": 14,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/lua/early_hint_deny.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 13
+  "tests": 14
  },
  {
   "alone": 7,
@@ -100,28 +100,10 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'accept_date'",
-  "examples": [
-   "reg-tests/converter/time.vtc",
-   "reg-tests/sample_fetches/http_request.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
   "cause": "not served: 'fcgi-app'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc",
    "reg-tests/http-rules/restrict_req_hdr_names.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'fs.id'",
-  "examples": [
-   "reg-tests/quic/stream_max_total.vtc",
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
   ],
   "tests": 2
  },
@@ -203,6 +185,14 @@
   "cause": "not served: 'server socks4'",
   "examples": [
    "reg-tests/checks/tcp-checks-socks4.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'term_events'",
+  "examples": [
+   "reg-tests/log/txn_state.vtc"
   ],
   "tests": 1
  },
@@ -331,102 +321,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'bc_dst'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_dst_port'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_http_major'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_nb_streams'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_rtt'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_rtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_rttvar'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_rtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_settings_streams_limit'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_src'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_src_port'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bs.aborted'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bs.id'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bs.rst_code'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'cpu_calls'",
   "examples": [
    "reg-tests/sample_fetches/internal_state.vtc"
@@ -483,150 +377,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'dst_conn'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'dst_is_local'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_dst_is_local'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_fackets'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_http_major'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_lost'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_nb_streams'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_rcvd_proxy'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_reordering'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_retrans'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_rtt'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_rtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_rttvar'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_rtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_sacked'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_settings_streams_limit'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_src_is_local'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_unacked'",
-  "examples": [
-   "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fs.aborted'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fs.rst_code'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'http-request do-ocsp-request'",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
@@ -638,38 +388,6 @@
   "cause": "not served: 'http-request send-spoe-group'",
   "examples": [
    "reg-tests/spoe/groupframe.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'internal.strm.is_htx'",
-  "examples": [
-   "reg-tests/connection/tcp_to_http_upgrade.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'last_entity'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'last_rule_file'",
-  "examples": [
-   "reg-tests/log/last_rule.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'last_rule_line'",
-  "examples": [
-   "reg-tests/log/last_rule.vtc"
   ],
   "tests": 1
  },
@@ -731,14 +449,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'request_date'",
-  "examples": [
-   "reg-tests/sample_fetches/http_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'send-spoe-group'",
   "examples": [
    "reg-tests/spoe/groupframe.vtc"
@@ -766,14 +476,6 @@
   "cause": "not served: 'server proto qmux'",
   "examples": [
    "reg-tests/qmux/h3_clr.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_is_local'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc"
   ],
   "tests": 1
  },
@@ -835,33 +537,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'term_events'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'txn.id32'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'use-fcgi-app'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'waiting_entity'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
   ],
   "tests": 1
  },

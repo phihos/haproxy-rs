@@ -342,6 +342,7 @@ port/configs/sample-fetch-args-bad.cfg
 port/configs/sample-keyword-checks.cfg
 port/configs/sample-keyword-warnings.cfg
 port/configs/sample-userlist-unknown.cfg
+port/configs/samples-connection-args.cfg
 port/configs/scope-bad.cfg
 port/configs/scope-good.cfg
 port/configs/section-http-hardening.cfg
