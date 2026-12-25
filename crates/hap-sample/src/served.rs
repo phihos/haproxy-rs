@@ -41,15 +41,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("SPOE", &[
         "spoe.engine-id",
     ]),
-    ("Protocol, packet and Forwarded parsers (samples-binary-protocols)", &[
-        "eth.data", "eth.dst", "eth.hdr", "eth.proto", "eth.src", "eth.vlan", "fix_is_valid",
-        "fix_tag_value", "ip.data", "ip.df", "ip.dst", "ip.fp", "ip.hdr", "ip.proto", "ip.src",
-        "ip.tos", "ip.ttl", "ip.ver", "mqtt_field_value", "mqtt_is_valid", "protobuf",
-        "rfc7239_field", "rfc7239_is_valid", "rfc7239_n2nn", "rfc7239_n2np", "rfc7239_nn",
-        "rfc7239_np", "tcp.dst", "tcp.flags", "tcp.options.mss", "tcp.options.sack",
-        "tcp.options.tsopt", "tcp.options.tsval", "tcp.options.wscale", "tcp.options.wsopt",
-        "tcp.options_list", "tcp.seq", "tcp.src", "tcp.win", "ungrpc",
-    ]),
 ];
 
 /// The entry of the list for `keyword`, if it is on it.

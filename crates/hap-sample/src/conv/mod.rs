@@ -2,12 +2,15 @@
 
 mod control;
 mod crypto;
+mod fix;
+pub mod forwarded;
 mod http;
 mod json;
 mod map;
 mod math;
-mod packet;
-mod protocols;
+mod mqtt;
+mod net_helper;
+mod protobuf;
 mod string;
 mod table;
 mod time;
@@ -32,8 +35,11 @@ pub(crate) const TABLES: &[&[Conv]] = &[
     crate::fetch::PROXY_CONVERTERS,
     crypto::TABLE,
     crypto::LATER,
-    packet::LATER,
-    protocols::LATER,
+    fix::TABLE,
+    forwarded::TABLE,
+    mqtt::TABLE,
+    net_helper::TABLE,
+    protobuf::TABLE,
     table::TABLE,
 ];
 

@@ -32,6 +32,7 @@ pub use context::{
     Addresses, Buffer, Condition, ConnectionError, Context, Direction, LocalTime, Measure, Names,
     ProxyValue, ServerValue,
 };
+pub use conv::forwarded;
 pub use expr::{Expr, Own, ParseEnv};
 pub use fetch::basic_credentials;
 pub use fetch::{TooShort, find_cookie as find_rdp_cookie};

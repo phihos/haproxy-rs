@@ -31,6 +31,16 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     ("the connections of the process", "act_conn"),
     (
+        "the parsers of protocols, packets and the Forwarded header: the value alone, and \
+         tune.bufsize",
+        "eth.data eth.dst eth.hdr eth.proto eth.src eth.vlan fix_is_valid fix_tag_value ip.data \
+         ip.df ip.dst ip.fp ip.hdr ip.proto ip.src ip.tos ip.ttl ip.ver mqtt_field_value \
+         mqtt_is_valid protobuf rfc7239_field rfc7239_is_valid rfc7239_n2nn rfc7239_n2np \
+         rfc7239_nn rfc7239_np tcp.dst tcp.flags tcp.options.mss tcp.options.sack \
+         tcp.options.tsopt tcp.options.tsval tcp.options.wscale tcp.options.wsopt \
+         tcp.options_list tcp.seq tcp.src tcp.win ungrpc",
+    ),
+    (
         "what is known of the client's TLS and the error of its connection",
         "ssl_c_der ssl_f_der ssl_c_i_dn ssl_f_i_dn ssl_c_key_alg ssl_f_key_alg ssl_c_notafter \
          ssl_f_notafter ssl_c_notbefore ssl_f_notbefore ssl_c_s_dn ssl_f_s_dn ssl_c_serial \
@@ -362,11 +372,11 @@ fn acls_log_formats_and_other_conditions() {
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[lat_ns_avg] %[str(a),ungrpc(1)]";
+    let format = b"%[lat_ns_avg] %[fc_rtt]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["worker_id", "cpu_calls", "lat_ns_avg", "ungrpc"]
+        ["worker_id", "cpu_calls", "lat_ns_avg", "fc_rtt"]
     );
 
     env.unanswered.clear();

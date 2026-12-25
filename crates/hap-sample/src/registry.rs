@@ -104,17 +104,6 @@ pub(crate) const fn later_fetch(
     new_fetch(name, args, check, output, use_bits, not_served)
 }
 
-/// A converter that is only declared.
-pub(crate) const fn later_conv(
-    name: &'static str,
-    args: Spec,
-    check: Option<CheckFn>,
-    input: SmpType,
-    output: SmpType,
-) -> Conv {
-    new_conv(name, args, check, input, output, not_served)
-}
-
 /// Every fetch keyword.
 pub fn fetches() -> impl Iterator<Item = &'static Fetch> {
     crate::fetch::TABLES.iter().copied().flatten()
