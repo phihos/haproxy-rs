@@ -387,8 +387,9 @@ fn address_part(
     }
 
     let address = statement.arg(address_at);
-    // The servers of a ring are looked up at once (`SRV_PARSE_INITIAL_RESOLVE`).
-    let resolve = if line.proxy.caps.contains(Caps::INT) {
+    // The servers of rings and peers are looked up at once
+    // (`SRV_PARSE_INITIAL_RESOLVE`).
+    let resolve = if line.proxy.caps.contains(Caps::INT) || in_peers {
         AddrOpts::RESOLVE
     } else {
         AddrOpts::empty()
@@ -457,8 +458,13 @@ fn address_part(
             .concat();
             return Err(reject(line, prefix, &message));
         }
+        let object: &[u8] = if template {
+            b"server-template"
+        } else {
+            b"server"
+        };
         let message = [
-            keyword,
+            object,
             b" ",
             &line.proxy.name,
             b"/",
