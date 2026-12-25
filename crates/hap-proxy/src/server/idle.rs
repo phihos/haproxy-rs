@@ -23,8 +23,9 @@ use tokio::sync::oneshot;
 use tokio::task::spawn_local;
 use tokio::time::sleep;
 
-use crate::h2::backend::{Parked, Server};
+use crate::h2::backend::Parked;
 use crate::runtime::{Shared, ThreadInfo};
+use crate::server::mux::{self, Server};
 
 /// What makes a connection fit a request (`be_calculate_conn_hash`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,7 +455,7 @@ impl Pool {
 async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
     // A connection of HTTP/2 of this thread needs no word with its task, so
     // that the next stream finds it at once too.
-    if let Some(server) = crate::h2::backend::reclaim(place, entry.id) {
+    if let Some(server) = mux::reclaim(place, entry.id) {
         return server.map(Taken::Live);
     }
     let claim = entry.claim;

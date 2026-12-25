@@ -39,10 +39,12 @@ use crate::h1::{
     Exchange, ReadError, Reader, Want, WriteError, Writer, response_options, server_modes,
     write_all,
 };
-use crate::h2::backend::{self, Handle};
+use crate::h2::backend;
 use crate::log;
 use crate::lua::Wake;
+use crate::server::handle::Handle;
 use crate::server::idle::{Key, Lease, Place};
+use crate::server::mux;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::{self, millis};
 use crate::stick;
@@ -653,7 +655,7 @@ fn is_websocket(request: &Message) -> bool {
 
 /// Says who finds a new connection besides the stream which made it;
 /// `negotiated` if its protocol was agreed by ALPN.
-fn list(stream: &mut Stream<'_>, connection: &Rc<backend::Server>, negotiated: bool) {
+fn list(stream: &mut Stream<'_>, connection: &Rc<mux::Server>, negotiated: bool) {
     let proxy = &stream.shared.proxies[stream.backend];
     let private = connection.private();
     match proxy.persistence.reuse {

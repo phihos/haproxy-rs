@@ -14,11 +14,12 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use super::super::conn::{Config, Conn, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
-use super::{Server, State};
+use super::State;
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::idle::{Claim, Handed, Lease, Place};
 use crate::server::millis;
+use crate::server::mux::Server;
 
 /// A connection without streams on its way to the stream which takes it.
 pub struct Parked {
@@ -44,7 +45,7 @@ impl Parked {
 /// on it before it is connected. Dropped without [`Pending::established`], it
 /// never comes to be.
 pub struct Pending {
-    server: Option<Rc<Server>>,
+    server: Option<(Rc<Server>, Link)>,
 }
 
 impl Pending {
@@ -57,12 +58,12 @@ impl Pending {
         conn.server = Some(Box::new(state));
         let link: Link = Rc::new(RefCell::new(conn));
         Pending {
-            server: Some(Server::new(shared, link)),
+            server: Some((Server::h2(shared, link.clone()), link)),
         }
     }
 
     pub fn server(&self) -> Option<&Rc<Server>> {
-        self.server.as_ref()
+        self.server.as_ref().map(|(server, _)| server)
     }
 
     /// Starts HTTP/2 on the connection, `learn` adding what is known of it
@@ -72,9 +73,9 @@ impl Pending {
         transport: Transport,
         learn: impl FnOnce(&mut Lease),
     ) -> Option<Rc<Server>> {
-        let server = self.server.take()?;
+        let (server, link) = self.server.take()?;
         let connecting = {
-            let mut conn = server.link.borrow_mut();
+            let mut conn = link.borrow_mut();
             let conn = &mut *conn;
             let state = conn.server.as_mut()?;
             if let Some(lease) = &mut state.lease {
@@ -87,19 +88,25 @@ impl Pending {
         if let Some(connecting) = connecting {
             connecting.notify_waiters();
         }
-        launch(&server, transport, Demux::new(Vec::new()), Vec::new());
+        launch(
+            &server,
+            &link,
+            transport,
+            Demux::new(Vec::new()),
+            Vec::new(),
+        );
         Some(server)
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        let Some(server) = self.server.take() else {
+        let Some((server, link)) = self.server.take() else {
             return;
         };
         server.unlist();
         let connecting = {
-            let mut conn = server.link.borrow_mut();
+            let mut conn = link.borrow_mut();
             conn.phase = Phase::Failed;
             conn.server.as_mut().and_then(|state| {
                 state.closed = true;
@@ -144,19 +151,19 @@ pub fn start_connecting(
     greet(&mut conn);
     conn.out.splice(0..0, first);
     let link: Link = Rc::new(RefCell::new(conn));
-    let server = Server::new(shared, link);
-    flush_counts(shared, &server.link);
-    spawn_local(connect(server.clone(), connecting));
+    let server = Server::h2(shared, link.clone());
+    flush_counts(shared, &link);
+    spawn_local(connect(server.clone(), link, connecting));
     server
 }
 
-async fn connect(server: Rc<Server>, connecting: Connecting) {
-    let wake = server.link.borrow().wake.clone();
+async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
+    let wake = link.borrow().wake.clone();
     let established = connecting.established();
     tokio::pin!(established);
     let transport = loop {
         let unwanted = {
-            let conn = server.link.borrow();
+            let conn = link.borrow();
             conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing)
         };
         if unwanted {
@@ -170,7 +177,7 @@ async fn connect(server: Rc<Server>, connecting: Connecting) {
     let Some(transport) = transport else {
         server.unlist();
         {
-            let mut conn = server.link.borrow_mut();
+            let mut conn = link.borrow_mut();
             conn.phase = Phase::Failed;
             conn.counts[h2::OPEN_CONNECTIONS] -= 1;
             if let Some(state) = conn.server.as_mut() {
@@ -180,13 +187,19 @@ async fn connect(server: Rc<Server>, connecting: Connecting) {
             }
             conn.abort_streams(true);
         }
-        flush_counts(&server.shared, &server.link);
+        flush_counts(server.shared(), &link);
         return;
     };
-    if let Some(state) = server.link.borrow_mut().server.as_mut() {
+    if let Some(state) = link.borrow_mut().server.as_mut() {
         state.unconnected = false;
     }
-    launch(&server, transport, Demux::new(Vec::new()), Vec::new());
+    launch(
+        &server,
+        &link,
+        transport,
+        Demux::new(Vec::new()),
+        Vec::new(),
+    );
 }
 
 /// HTTP/2 on the connection of a health check.
@@ -213,11 +226,17 @@ pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
     Some(spawn(shared, transport, *conn, demux, output))
 }
 
-fn launch(server: &Rc<Server>, mut transport: Transport, demux: Demux, output: Vec<u8>) {
+fn launch(
+    server: &Rc<Server>,
+    link: &Link,
+    mut transport: Transport,
+    demux: Demux,
+    output: Vec<u8>,
+) {
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
-    flush_counts(&server.shared, &server.link);
-    spawn_local(run(server.clone(), transport, demux, output));
+    flush_counts(server.shared(), link);
+    spawn_local(run(server.clone(), link.clone(), transport, demux, output));
 }
 
 fn spawn(
@@ -228,8 +247,8 @@ fn spawn(
     output: Vec<u8>,
 ) -> Rc<Server> {
     let link: Link = Rc::new(RefCell::new(conn));
-    let server = Server::new(shared, link);
-    launch(&server, transport, demux, output);
+    let server = Server::h2(shared, link.clone());
+    launch(&server, &link, transport, demux, output);
     server
 }
 
@@ -261,9 +280,14 @@ enum Event {
     TimedOut,
 }
 
-async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut output: Vec<u8>) {
-    let shared = server.shared.clone();
-    let link = server.link.clone();
+async fn run(
+    server: Rc<Server>,
+    link: Link,
+    transport: Transport,
+    mut demux: Demux,
+    mut output: Vec<u8>,
+) {
+    let shared = server.shared().clone();
     let config = link.borrow().config;
     let Some(place) = link.borrow().server.as_ref().map(|s| s.place) else {
         return;
@@ -390,7 +414,7 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
                 }
                 drop(conn);
                 server.unlist();
-                forget(&server, &mut parked);
+                forget(&server, &link, &mut parked);
             }
             Event::Read(_) | Event::Woken => {}
             Event::Wrote(0) => {
@@ -405,7 +429,7 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
                 conn.wake_sender();
                 drop(conn);
                 server.unlist();
-                forget(&server, &mut parked);
+                forget(&server, &link, &mut parked);
             }
             Event::Wrote(n) => {
                 written += n;
@@ -432,7 +456,7 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
         }
     }
     if claim.is_none() {
-        finish(&server, &mut reader, &mut writer, &output[written..]).await;
+        finish(&server, &link, &mut reader, &mut writer, &output[written..]).await;
     }
     let mut transport = reader.unsplit(writer);
     let Some(claim) = claim else {
@@ -442,7 +466,7 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
         }
         return;
     };
-    super::unparked(server.id);
+    crate::server::mux::unparked(server.id);
     // Those which wait here are done with: the state goes to the taker.
     let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
     if let Some(state) = conn.server.as_mut() {
@@ -465,36 +489,38 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
 }
 
 /// Takes the name of a parked connection off the lists.
-fn forget(server: &Server, parked: &mut Option<(tokio::sync::oneshot::Receiver<Claim>, u64)>) {
-    super::unparked(server.id);
+fn forget(
+    server: &Server,
+    link: &Link,
+    parked: &mut Option<(tokio::sync::oneshot::Receiver<Claim>, u64)>,
+) {
+    crate::server::mux::unparked(server.id);
     let parked = parked.take().or_else(|| {
-        server
-            .link
-            .borrow_mut()
+        link.borrow_mut()
             .server
             .as_mut()
             .and_then(|s| s.parked.take())
     });
     if let Some((_, id)) = parked {
-        let place = server.link.borrow().server.as_ref().map(|s| s.place);
+        let place = link.borrow().server.as_ref().map(|s| s.place);
         if let Some(place) = place {
-            crate::server::idle::unpark(&server.shared, place, id);
+            crate::server::idle::unpark(server.shared(), place, id);
         }
     }
 }
 
 /// The last frames, without insisting, and the counts of the connection.
-async fn finish<R, W>(server: &Server, reader: &mut R, writer: &mut W, rest: &[u8])
+async fn finish<R, W>(server: &Server, link: &Link, reader: &mut R, writer: &mut W, rest: &[u8])
 where
     R: AsyncReadExt + Unpin,
     W: AsyncWriteExt + Unpin,
 {
     server.unlist();
     let mut none = None;
-    forget(server, &mut none);
+    forget(server, link, &mut none);
     let mut last = rest.to_vec();
     {
-        let mut conn = server.link.borrow_mut();
+        let mut conn = link.borrow_mut();
         last.append(&mut conn.out);
         conn.counts[h2::OPEN_CONNECTIONS] -= 1;
         if let Some(state) = conn.server.as_mut() {
@@ -502,7 +528,7 @@ where
             state.settled.notify_waiters();
         }
     }
-    flush_counts(&server.shared, &server.link);
+    flush_counts(server.shared(), link);
     if !last.is_empty() {
         let _ = timeout(Duration::from_millis(100), writer.write_all(&last)).await;
     }

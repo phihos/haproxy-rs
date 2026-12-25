@@ -30,9 +30,11 @@ use super::context::CheckContext;
 use super::expect::{self, About, Eval};
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
-use crate::h2::backend::{self, Handle, Server, Taken};
+use crate::h2::backend::{self, Taken};
 use crate::runtime::Shared;
+use crate::server::handle::Handle;
 use crate::server::idle::Place;
+use crate::server::mux::Server;
 use crate::server::state::Operational;
 use crate::server::{destination, millis, tls};
 

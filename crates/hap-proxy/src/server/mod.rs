@@ -4,7 +4,9 @@
 
 pub(crate) mod backend;
 pub mod dynamic;
+pub mod handle;
 pub mod idle;
+pub mod mux;
 pub mod queue;
 pub mod reuse;
 pub mod shutdown;

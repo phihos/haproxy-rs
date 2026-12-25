@@ -19,22 +19,25 @@ use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-use super::super::conn::{ErrorCode, Flags, H2s, Phase, Received, State as StreamState};
+use super::super::conn::{ErrorCode, Flags, H2s, Link, Phase, Received, State as StreamState};
 use super::super::stream::{send_data, turn};
-use super::{Server, task};
+use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
+use crate::server::mux::Server;
 use crate::stream::client::SendError;
 
 impl Handle {
     /// The glitches of the connection.
     pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
-        self.server.link.borrow().glitches.clone()
+        self.link.borrow().glitches.clone()
     }
 }
 
 pub struct Handle {
     server: Rc<Server>,
+    /// The connection, which `server` holds too.
+    link: Link,
     /// That of the stream and of the connection.
     thread: ThreadInfo,
     /// 0 until the request head has gone out.
@@ -130,9 +133,10 @@ pub enum Taken {
 }
 
 impl Handle {
-    pub(super) fn new(server: Rc<Server>, thread: ThreadInfo) -> Handle {
+    pub(super) fn new(server: Rc<Server>, link: Link, thread: ThreadInfo) -> Handle {
         Handle {
             server,
+            link,
             thread,
             sid: Cell::new(0),
             sent: Notify::new(),
@@ -145,8 +149,7 @@ impl Handle {
     }
 
     pub fn tls(&self) -> Option<Arc<ConnectionData>> {
-        self.server
-            .link
+        self.link
             .borrow()
             .server
             .as_ref()
@@ -155,8 +158,7 @@ impl Handle {
     }
 
     pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
-        self.server
-            .link
+        self.link
             .borrow()
             .server
             .as_ref()
@@ -212,7 +214,7 @@ impl Handle {
         server_name: Option<(&[u8], &[u8])>,
         max_headers: usize,
     ) -> Result<Option<Arc<Notify>>, SendError> {
-        let mut conn = self.server.link.borrow_mut();
+        let mut conn = self.link.borrow_mut();
         let conn = &mut *conn;
         let Some(state) = conn.server.as_mut() else {
             return Err(SendError::Gone);
@@ -287,7 +289,7 @@ impl Handle {
         let sid = self.sid.get();
         loop {
             let notify = {
-                let conn = self.server.link.borrow();
+                let conn = self.link.borrow();
                 let Some(stream) = conn.streams.get(&sid) else {
                     return Err(SendError::Gone);
                 };
@@ -328,7 +330,7 @@ impl Handle {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         let sid = self.sid.get();
-        let link = &self.server.link;
+        let link = &self.link;
         let ended = message.eom();
         enum Next {
             Data,
@@ -414,7 +416,7 @@ impl Handle {
     /// Closes our side with an empty DATA frame.
     pub fn finish_writing(&self) {
         let sid = self.sid.get();
-        let mut conn = self.server.link.borrow_mut();
+        let mut conn = self.link.borrow_mut();
         if conn.streams.get(&sid).is_some_and(|s| {
             !s.flags.end_sent && !matches!(s.state, StreamState::Closed | StreamState::Error)
         }) {
@@ -427,7 +429,7 @@ impl Handle {
     /// Gives the stream up with RST_STREAM.
     fn reset(&self, code: ErrorCode) {
         let sid = self.sid.get();
-        let mut conn = self.server.link.borrow_mut();
+        let mut conn = self.link.borrow_mut();
         if super::open_stream(&conn, sid) {
             conn.end_reset(sid, code);
             if let Some(stream) = conn.streams.get_mut(&sid) {
@@ -462,7 +464,7 @@ impl Handle {
                 Taken::Nothing
             };
         }
-        let mut conn = self.server.link.borrow_mut();
+        let mut conn = self.link.borrow_mut();
         let conn = &mut *conn;
         let Some(stream) = conn.streams.get_mut(&sid) else {
             return Taken::Failed;
@@ -501,7 +503,7 @@ impl Handle {
     /// Whether something of the response waits to be taken, or nothing more
     /// will come.
     fn arrived(&self) -> Option<Arc<Notify>> {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         let stream = conn.streams.get(&self.sid.get())?;
         let waiting = stream.rx.heads.is_empty()
             && stream.rx.data.is_empty()
@@ -536,14 +538,14 @@ impl Handle {
     }
 
     fn stream_notify(&self) -> Option<Arc<Notify>> {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         conn.streams
             .get(&self.sid.get())
             .map(|s| s.readable.clone())
     }
 
     pub fn has_more(&self) -> bool {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         conn.streams.get(&self.sid.get()).is_some_and(|s| {
             !s.rx.heads.is_empty() || !s.rx.data.is_empty() || s.rx.trailers.is_some()
         })
@@ -551,7 +553,7 @@ impl Handle {
 
     /// Whether the server has said all it will and it was all taken.
     pub fn complete(&self) -> bool {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         conn.streams.get(&self.sid.get()).is_some_and(|s| {
             s.flags.end_received
                 && s.rx.heads.is_empty()
@@ -562,8 +564,7 @@ impl Handle {
 
     /// Whether the server closed a tunnel cleanly.
     pub fn ended(&self) -> bool {
-        self.server
-            .link
+        self.link
             .borrow()
             .streams
             .get(&self.sid.get())
@@ -572,13 +573,13 @@ impl Handle {
 
     /// The server named the length of its body.
     pub fn content_length(&self) -> Option<u64> {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         conn.streams.get(&self.sid.get()).and_then(|s| s.declared)
     }
 
     /// The hardening conditions met in the response.
     pub fn hardening(&self) -> (hap_http::h1::Hardening, hap_http::h1::Hardening) {
-        let conn = self.server.link.borrow();
+        let conn = self.link.borrow();
         conn.streams
             .get(&self.sid.get())
             .map_or_else(Default::default, |s| s.hardening)
@@ -591,7 +592,7 @@ impl Drop for Handle {
     fn drop(&mut self) {
         let sid = self.sid.get();
         {
-            let mut conn = self.server.link.borrow_mut();
+            let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             // Nothing is said on a connection which ends with this stream.
             let leaving = conn.attached == 1 && conn.done_for();
@@ -645,7 +646,7 @@ impl Drop for Handle {
             conn.wake_sender();
             conn.wake.notify_one();
         }
-        task::flush_counts(&self.server.shared, &self.server.link);
+        task::flush_counts(self.server.shared(), &self.link);
         self.server.detached(self.thread);
     }
 }

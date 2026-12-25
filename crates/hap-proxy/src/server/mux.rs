@@ -1,0 +1,403 @@
+//! Connections to servers which carry the streams of many clients at once,
+//! whatever protocol they speak: which of them a stream may use, and where one
+//! waits while it has none. The protocols are [`crate::h2::backend`] and
+//! [`crate::quic::backend`].
+//! C: backend.c: connect_server, be_reuse_connection; mux_h2.c: h2_detach and
+//! mux_quic.c: qcm_strm_detach, which treat a connection alike
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+use tokio::sync::{Notify, oneshot};
+
+use crate::h2;
+use crate::runtime::{Shared, ThreadInfo};
+use crate::server::handle::Handle;
+use crate::server::idle::{self, Claim, Key, Lease, Owned, Place};
+
+/// Who finds a connection which has streams and room for more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Listed {
+    #[default]
+    Nowhere,
+    /// Any stream of the thread.
+    Available,
+    /// The streams of one session.
+    Session,
+}
+
+/// What the lists know of a connection.
+pub struct Listing {
+    /// The server it goes to.
+    pub place: Place,
+    /// The connection, its two ends and what names it. That of a health
+    /// check has none: it serves the check and no one else.
+    pub lease: Option<Lease>,
+    pub listed: Listed,
+    /// The other side has closed, or the connection broke.
+    pub closed: bool,
+    /// The task is to end.
+    pub closing: bool,
+    /// While it waits without streams: what asks for it, and the name it
+    /// waits under.
+    pub parked: Option<(oneshot::Receiver<Claim>, u64)>,
+    /// The thread it waits on.
+    pub thread: usize,
+    /// Taken back by a stream of its thread: what the task listens with is
+    /// stale.
+    pub reclaimed: bool,
+    /// Told when a connection which is still being made is there, or will not
+    /// be.
+    pub connecting: Option<Arc<Notify>>,
+}
+
+impl Listing {
+    pub fn new(place: Place, lease: Option<Lease>) -> Listing {
+        Listing {
+            place,
+            lease,
+            listed: Listed::Nowhere,
+            closed: false,
+            closing: false,
+            parked: None,
+            thread: 0,
+            reclaimed: false,
+            connecting: None,
+        }
+    }
+}
+
+/// What the lists ask of a connection, whatever it speaks.
+pub trait Multiplexed {
+    /// `None` once the connection has been given away.
+    fn listing(&self) -> Option<&Listing>;
+    fn listing_mut(&mut self) -> Option<&mut Listing>;
+    /// How many more streams it takes (`avail_streams`).
+    fn room(&self) -> u32;
+    /// Whether it is of no more use once its streams are gone.
+    fn done_for(&self) -> bool;
+    /// The streams of the proxy which use it.
+    fn attached(&self) -> usize;
+    /// Whether it cannot be shared yet for want of the transport
+    /// (`CO_FL_WAIT_XPRT`).
+    fn is_unconnected(&self) -> bool {
+        false
+    }
+    /// Has it end without a word to the server.
+    fn fail_silently(&mut self);
+    /// Has its task look at it.
+    fn wake(&self);
+}
+
+/// The protocol a connection speaks, and its state.
+enum Protocol {
+    H2(h2::backend::Link),
+}
+
+/// A connection to a server, on the thread which serves it.
+pub struct Server {
+    protocol: Protocol,
+    shared: Arc<Shared>,
+    /// The session whose connection it is, while it is one's.
+    owner: RefCell<Weak<RefCell<Owned>>>,
+    /// The name it is known by among those of the thread.
+    pub(crate) id: u64,
+}
+
+thread_local! {
+    /// The connections with streams and room which any stream of this thread
+    /// may use (`per_thr[].avail_conns`), in the order they were put here.
+    static AVAILABLE: RefCell<Vec<Rc<Server>>> = const { RefCell::new(Vec::new()) };
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    /// Those of the thread which wait without streams, by the name the idle
+    /// lists know them by.
+    static PARKED: RefCell<Vec<(Place, u64, Rc<Server>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The waiting connection `id` of `place`, if it is one of this thread:
+/// `Some(None)` if it is one which is no use any more.
+pub fn reclaim(place: Place, id: u64) -> Option<Option<Rc<Server>>> {
+    let server = PARKED.with_borrow_mut(|list| {
+        let at = list.iter().position(|&(p, i, _)| p == place && i == id)?;
+        Some(list.swap_remove(at).2)
+    })?;
+    let mut conn = server.conn().borrow_mut();
+    let fit = !conn.done_for();
+    if let Some(state) = conn.listing_mut() {
+        state.reclaimed = true;
+        state.parked = None;
+        state.closing |= !fit;
+    }
+    conn.wake();
+    drop(conn);
+    Some(fit.then_some(server))
+}
+
+/// Takes a connection off those which wait on this thread.
+pub(crate) fn unparked(id: u64) {
+    PARKED.with_borrow_mut(|list| list.retain(|(_, _, s)| s.id != id));
+}
+
+/// The first connection of the thread with room for `place` and `key`, off the
+/// list once it has no room left (`be_reuse_connection`).
+pub fn available(place: Place, key: &Key) -> Option<Rc<Server>> {
+    let found = AVAILABLE.with_borrow(|list| list.iter().find(|s| s.fits(place, key)).cloned())?;
+    let room = found.room();
+    if room <= 1 {
+        found.unavailable();
+        if let Some(state) = found.conn().borrow_mut().listing_mut() {
+            state.listed = Listed::Nowhere;
+        }
+    }
+    (room >= 1).then_some(found)
+}
+
+impl Server {
+    pub(crate) fn h2(shared: &Arc<Shared>, link: h2::backend::Link) -> Rc<Server> {
+        Server::new(shared, Protocol::H2(link))
+    }
+
+    fn new(shared: &Arc<Shared>, protocol: Protocol) -> Rc<Server> {
+        let id = NEXT.with(|next| {
+            let id = next.get();
+            next.set(id + 1);
+            id
+        });
+        Rc::new(Server {
+            protocol,
+            shared: shared.clone(),
+            owner: RefCell::new(Weak::new()),
+            id,
+        })
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    fn conn(&self) -> &RefCell<dyn Multiplexed> {
+        match &self.protocol {
+            Protocol::H2(link) => &**link,
+        }
+    }
+
+    /// How many more streams it takes.
+    pub fn room(&self) -> u32 {
+        self.conn().borrow().room()
+    }
+
+    pub fn place(&self) -> Option<Place> {
+        self.conn().borrow().listing().map(|s| s.place)
+    }
+
+    pub fn fits(&self, place: Place, key: &Key) -> bool {
+        self.conn()
+            .borrow()
+            .listing()
+            .is_some_and(|s| s.place == place && s.lease.as_ref().is_some_and(|l| l.key == *key))
+    }
+
+    /// Takes a stream of the connection.
+    pub fn attach(self: &Rc<Server>, thread: ThreadInfo) -> Option<Handle> {
+        match &self.protocol {
+            Protocol::H2(link) => h2::backend::attach(self, link, thread).map(Handle::H2),
+        }
+    }
+
+    /// Puts the connection among those any stream of the thread may use.
+    pub fn make_available(self: &Rc<Server>) {
+        let mut conn = self.conn().borrow_mut();
+        let Some(state) = conn.listing_mut() else {
+            return;
+        };
+        if state.listed == Listed::Nowhere {
+            state.listed = Listed::Available;
+            drop(conn);
+            AVAILABLE.with_borrow_mut(|list| list.push(self.clone()));
+        }
+    }
+
+    /// Makes it the connection of the session of `owner`.
+    pub fn give_to(self: &Rc<Server>, owner: &idle::Private) {
+        {
+            let mut conn = self.conn().borrow_mut();
+            let Some(state) = conn.listing_mut() else {
+                return;
+            };
+            if state.listed == Listed::Session {
+                return;
+            }
+            state.listed = Listed::Session;
+        }
+        self.unavailable();
+        *self.owner.borrow_mut() = owner.weak();
+        owner.own_busy(self.clone());
+    }
+
+    /// The response ties the connection to the session (`conn_set_private`).
+    pub fn set_private(self: &Rc<Server>, owner: &idle::Private) {
+        self.with_lease(Lease::set_private);
+        self.give_to(owner);
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        let conn = self.conn().borrow();
+        conn.listing().is_some_and(|s| s.connecting.is_some()) || conn.is_unconnected()
+    }
+
+    /// Changes what the lists know of the connection.
+    pub fn with_lease(&self, change: impl FnOnce(&mut Lease)) {
+        if let Some(lease) = self
+            .conn()
+            .borrow_mut()
+            .listing_mut()
+            .and_then(|s| s.lease.as_mut())
+        {
+            change(lease);
+        }
+    }
+
+    /// Whether only the session which has it may use it again.
+    pub fn private(&self) -> bool {
+        self.conn()
+            .borrow()
+            .listing()
+            .and_then(|s| s.lease.as_ref())
+            .is_some_and(|l| l.private)
+    }
+
+    /// Takes it off the list of those with room.
+    fn unavailable(&self) {
+        AVAILABLE.with_borrow_mut(|list| list.retain(|s| s.id != self.id));
+    }
+
+    /// Takes it off all lists.
+    pub fn unlist(&self) {
+        let listed = self
+            .conn()
+            .borrow_mut()
+            .listing_mut()
+            .map_or(Listed::Nowhere, |s| std::mem::take(&mut s.listed));
+        match listed {
+            Listed::Available => self.unavailable(),
+            Listed::Session => {
+                if let Some(owner) = self.owner.borrow().upgrade() {
+                    owner.borrow_mut().forget_busy(self.id);
+                }
+                *self.owner.borrow_mut() = Weak::new();
+            }
+            Listed::Nowhere => {}
+        }
+    }
+
+    /// What to wait for while the connection is being made.
+    fn connecting(&self) -> Option<Arc<Notify>> {
+        self.conn()
+            .borrow()
+            .listing()
+            .and_then(|s| s.connecting.clone())
+    }
+
+    /// Waits for a connection which another stream makes. False if it could
+    /// not be had.
+    pub async fn established(&self) -> bool {
+        while let Some(connecting) = self.connecting() {
+            connecting.notified().await;
+        }
+        self.conn().borrow().listing().is_some_and(|s| !s.closed)
+    }
+
+    /// Ends the connection with nothing more said of it.
+    pub fn abort(&self) {
+        if let Ok(mut conn) = self.conn().try_borrow_mut() {
+            conn.fail_silently();
+        }
+        self.close();
+    }
+
+    /// Ends the connection.
+    pub fn close(&self) {
+        self.unlist();
+        let mut conn = self.conn().borrow_mut();
+        if let Some(state) = conn.listing_mut() {
+            state.closing = true;
+        }
+        conn.wake();
+    }
+
+    /// What is done with the connection when a stream has left it.
+    pub(crate) fn detached(self: &Rc<Server>, thread: ThreadInfo) {
+        let (attached, dead, private, listed, room, closing) = {
+            let conn = self.conn().borrow();
+            let Some(state) = conn.listing() else {
+                return;
+            };
+            let Some(lease) = &state.lease else {
+                return;
+            };
+            (
+                conn.attached(),
+                conn.done_for(),
+                lease.private,
+                state.listed,
+                conn.room() > 0,
+                state.closing,
+            )
+        };
+        // One still being made is its maker's to end.
+        if closing || self.connecting().is_some() {
+            return;
+        }
+        if attached == 0 && dead {
+            self.close();
+        } else if private {
+            if attached == 0 {
+                let owner = self.owner.borrow().upgrade();
+                self.unlist();
+                match owner {
+                    Some(owner) if room => self.park(thread, Some(idle::Private::from(owner))),
+                    _ => self.close(),
+                }
+            }
+        } else if attached == 0 {
+            self.unlist();
+            if room {
+                self.park(thread, None);
+            } else {
+                self.close();
+            }
+        } else if listed == Listed::Nowhere && room {
+            self.make_available();
+        }
+    }
+
+    /// Has a connection without streams wait for the next one, among those of
+    /// its server or of its session, if it is wanted there.
+    fn park(self: &Rc<Server>, thread: ThreadInfo, owner: Option<idle::Private>) {
+        let mut conn = self.conn().borrow_mut();
+        let Some(state) = conn.listing_mut() else {
+            return;
+        };
+        let most = self.shared.proxies[state.place.backend]
+            .connections
+            .session_server_connections;
+        state.thread = thread.index;
+        let Some(lease) = &mut state.lease else {
+            return;
+        };
+        let parked = match owner {
+            Some(mut owner) => owner.keep_multiplexed(&self.shared, thread, most, lease),
+            None => idle::park(&self.shared, thread, lease),
+        };
+        match parked {
+            Some(parked) => {
+                let waiting = (state.place, parked.1, self.clone());
+                PARKED.with_borrow_mut(|list| list.push(waiting));
+                state.parked = Some(parked);
+            }
+            None => state.closing = true,
+        }
+        conn.wake();
+    }
+}

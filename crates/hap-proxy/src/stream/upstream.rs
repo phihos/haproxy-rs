@@ -10,7 +10,8 @@ use tokio::io::{ReadHalf, WriteHalf};
 use tokio::time::{Instant, timeout_at};
 
 use crate::h1::{Exchange, ReadError, Reader, Writer, announced};
-use crate::h2::backend::{Handle, Taken};
+use crate::h2::backend::Taken;
+use crate::server::handle::Handle;
 
 /// Where the request goes.
 pub(super) enum Sink<'a> {

@@ -8,8 +8,10 @@ use hap_config::proxy::persistence::Reuse;
 use hap_net::Transport;
 
 use super::idle::{self, Key, Lease, Place, Private, Taken, Wanted};
-use crate::h2::backend::{self, Handle};
+use crate::h2::backend;
 use crate::runtime::{Shared, ThreadInfo};
+use crate::server::handle::Handle;
+use crate::server::mux;
 
 /// The request a connection is wanted for.
 #[derive(Debug, Clone, Copy)]
@@ -84,7 +86,7 @@ async fn shared_one(
     if reuse == Reuse::Never {
         return None;
     }
-    if let Some(server) = backend::available(place, key) {
+    if let Some(server) = mux::available(place, key) {
         return server.attach(thread).map(stream);
     }
     let counts = idle::pool(shared, place).counts();

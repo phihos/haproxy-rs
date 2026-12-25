@@ -1,0 +1,108 @@
+//! One stream of a multiplexed connection, whatever it speaks: what the
+//! proxy's streams and the health checks ask of it.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::time::Duration;
+
+use hap_http::message::Message;
+use hap_sample::logformat::LogAddress;
+use hap_tls::connection::ConnectionData;
+
+use crate::h2::backend::{self, Taken};
+use crate::server::mux::Server;
+use crate::stream::client::SendError;
+
+pub enum Handle {
+    H2(backend::Handle),
+}
+
+macro_rules! each {
+    ($handle:expr, $inner:ident => $body:expr) => {
+        match $handle {
+            Handle::H2($inner) => $body,
+        }
+    };
+}
+
+impl Handle {
+    pub fn server(&self) -> &Rc<Server> {
+        each!(self, h => h.server())
+    }
+
+    /// The glitches of the connection.
+    pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
+        each!(self, h => h.glitches())
+    }
+
+    pub fn tls(&self) -> Option<Arc<ConnectionData>> {
+        each!(self, h => h.tls())
+    }
+
+    pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
+        each!(self, h => h.log_addresses())
+    }
+
+    /// Sends the head at the start of `message`, which is taken off it.
+    pub async fn send_head(
+        &self,
+        message: &mut Message,
+        server_name: Option<(&[u8], &[u8])>,
+        max_headers: usize,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        each!(self, h => h.send_head(message, server_name, max_headers, inactivity).await)
+    }
+
+    /// Sends what follows the head.
+    pub async fn send_body(
+        &self,
+        message: &mut Message,
+        drop_trailers: bool,
+        max_headers: usize,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        each!(self, h => h.send_body(message, drop_trailers, max_headers, inactivity).await)
+    }
+
+    /// Closes our side.
+    pub fn finish_writing(&self) {
+        each!(self, h => h.finish_writing())
+    }
+
+    /// Moves what has arrived of the response into `message`, `limit` bytes
+    /// of its body at most.
+    pub fn take(&self, message: &mut Message, tunnel: bool, limit: usize) -> Taken {
+        each!(self, h => h.take(message, tunnel, limit))
+    }
+
+    /// Waits until there is something to take.
+    pub async fn readable(&self) {
+        each!(self, h => h.readable().await)
+    }
+
+    pub fn has_more(&self) -> bool {
+        each!(self, h => h.has_more())
+    }
+
+    /// Whether the server has said all it will and it was all taken.
+    pub fn complete(&self) -> bool {
+        each!(self, h => h.complete())
+    }
+
+    /// Whether the server closed a tunnel cleanly.
+    pub fn ended(&self) -> bool {
+        each!(self, h => h.ended())
+    }
+
+    /// The server named the length of its body.
+    pub fn content_length(&self) -> Option<u64> {
+        each!(self, h => h.content_length())
+    }
+
+    /// The hardening conditions met in the response.
+    pub fn hardening(&self) -> (hap_http::h1::Hardening, hap_http::h1::Hardening) {
+        each!(self, h => h.hardening())
+    }
+}

@@ -15,9 +15,10 @@ use tokio::time::{Instant, sleep_until};
 use super::client::{Request, RequestError, Response};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
-use crate::h2::backend::{Handle, Taken};
+use crate::h2::backend::Taken;
 use crate::log;
 use crate::runtime::Shared;
+use crate::server::handle::Handle;
 use crate::server::millis;
 
 /// The server's end of a tunnel.
