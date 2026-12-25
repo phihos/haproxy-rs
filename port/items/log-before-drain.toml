@@ -15,4 +15,5 @@ Also: an extended CONNECT tunnel through an HTTP/1 server that `timeout client` 
 Proof: a client that uploads slowly, stops, closes or sends the next request at once, for each kind of early answer, on HTTP/1 and HTTP/2: when the log line comes, what it says (Ta, bytes, termination state), and what the client sees, on both proxies.
 Also, unrelated and small: temporary_name() of crates/hap-lua/tests/common/host.rs names files after the process number, which wraps at 32768, and leaves them in /tmp; a merge was refused because one was there. Try the next name when one exists, and remove what
 the cases leave behind.
+From actions-rest: `set-timeout client int(-1)` with a half-sent body logs `400 cC--` in C, `400 cH--` here; after an error reply to a half-sent request under a short set-timeout client C closes later.
 """

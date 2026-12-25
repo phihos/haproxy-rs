@@ -15,4 +15,5 @@ From actions-rest: at tcp-request content time a do-log has capture.req.uri alre
 From config-log-sections: sections.rings.list[] (Ring with proxy, servers and timeouts), log_forwards.list[] (dgram binds told apart by socket type), log_profiles (by position in STEPS), loggers, proxies.sample.sinks in the order they are made, Logger.origin and
 ring_number; a start refuses ring, log-forward, mode log, `log ring@`, `log backend@`, `log profile` and stream servers as targets. Not compared yet: a backing file written by one proxy and read by the other, and "'backing-file' already specified" (only with fresh files
 in a directory of the run: the setting renames what it finds, at -c too).
+From actions-rest: `do-log profile ...` and `do-log to ...` refuse the start (HTTP and TCP rules) until this item serves profiles and loggers: lift that here.
 """
