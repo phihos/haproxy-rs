@@ -12,7 +12,6 @@ What runtime-http1 left out:
 - SIGHUP dumps the servers and proxies, SIGQUIT the pools and state, with C's texts.
 - `-d` prints request and response lines per stream.
 - The hard stop: its warning about tasks that resist, and its timing (`hard-stop-after 500ms`: 0.5 s here, 1.5 s in C); `grace` and `close-spread-time` during a soft stop.
-- Spreading connections over the threads of a bind line as C does (tune.listener.multi-queue), where it shows: the thread fetches and `shards`.
 Proof: signals.py and topology.py of compare-with-reference over start, pause, resume, take-over and stop, with idle and busy connections.
 Remove the lines of crates/hap-sample/src/served.rs this implements: worker_id, act_conn, cpu_* and lat_* (CPU time and latency of tasks, as C counts them), cpu_usage_*.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: sample_fetches/internal_state.vtc.
