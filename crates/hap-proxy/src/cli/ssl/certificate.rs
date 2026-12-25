@@ -26,6 +26,10 @@ pub(super) fn new(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     let empty = Certificate::new(Parts::default(), Stored::default());
     state.certificates.insert(path.to_vec(), empty);
+    client
+        .shared
+        .jwt
+        .change(|tree| tree.create(path, None, None));
     Ok(notice(&[b"New empty certificate store '", path, b"'!\n"]))
 }
 
@@ -215,6 +219,7 @@ pub(super) fn delete(client: &mut Client, args: &Args<'_>) -> Answer {
         )));
     }
     state.certificates.remove(name);
+    client.shared.jwt.change(|tree| tree.delete(name));
     Ok(notice(&[b"Certificate '", name, b"' deleted!\n"]))
 }
 
@@ -336,6 +341,11 @@ fn set_jwt(client: &mut Client, args: &Args<'_>, value: bool) -> Answer {
     let certificate = state.certificates.get_mut(name);
     let certificate = certificate.ok_or_else(|| refused(&[NOT_FOUND.as_bytes()]))?;
     certificate.jwt = value;
+    let (public, private) = certificate.jwt_keys();
+    client
+        .shared
+        .jwt
+        .change(|tree| tree.update(name, public, private));
     Ok(Reply::Silent)
 }
 

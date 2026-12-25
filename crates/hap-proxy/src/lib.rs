@@ -255,7 +255,14 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     let bufsize = global.tune.bufsize;
     let tables = stick::Tables::new(&proxies, global.stick_counters, bufsize);
+    let jwt = hap_tls::jose::Jwt {
+        allow_none_alg: global.jwt.allow_none_alg,
+        algorithms: global.jwt.algorithms.clone(),
+        encodings: global.jwt.encodings.clone(),
+        keys: std::sync::RwLock::new(global.tls.store.jwt_tree()),
+    };
     Shared {
+        jwt,
         quic: quic::Quic::new(&global),
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),

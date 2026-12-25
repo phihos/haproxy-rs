@@ -96,7 +96,7 @@ impl Surroundings<'_> {
     }
 
     /// [`Surroundings::run`] with the certificates `jwt_*` converters name.
-    fn run_with<T>(
+    pub(crate) fn run_with<T>(
         &self,
         certificates: Option<&mut dyn JwtCertificates>,
         state: &mut SampleState,

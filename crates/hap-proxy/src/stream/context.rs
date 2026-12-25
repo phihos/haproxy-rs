@@ -85,6 +85,10 @@ impl hap_sample::Context for Stream<'_> {
         crate::lua::run_conv(self, name.as_bytes(), args, smp)
     }
 
+    fn jwt(&self) -> Option<&hap_tls::jose::Jwt> {
+        Some(&self.shared.jwt)
+    }
+
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
     }

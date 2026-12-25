@@ -17,6 +17,7 @@ use hap_config::bind::{BindTls, ClientVerify};
 use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::Proxy;
 use hap_config::proxy::server::Verify;
+use hap_tls::jose::{DecryptKey, VerifyKey};
 use hap_tls::store::{
     CaFile, CaKind, CertificateData, Environment, Parts, SniNames, Store, Stored, system_ca_file,
 };
@@ -38,6 +39,15 @@ pub(crate) struct Certificate {
 }
 
 impl Certificate {
+    /// The keys it gives to the converters of tokens.
+    pub fn jwt_keys(&self) -> (Option<Arc<VerifyKey>>, Option<Arc<DecryptKey>>) {
+        let parts = Some(&self.parts).filter(|_| self.jwt);
+        hap_tls::store::jwt_keys(
+            parts.and_then(|p| p.certificate.as_ref()),
+            parts.and_then(|p| p.key.as_ref()),
+        )
+    }
+
     pub fn new(parts: Parts, described: Stored) -> Certificate {
         Certificate {
             data: parts.complete().map(Arc::new),

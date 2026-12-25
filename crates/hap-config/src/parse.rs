@@ -284,6 +284,11 @@ impl Parser {
         for section in &self.sections.peers.list {
             self.unserved.add(b"peers", &section.file, section.line);
         }
+        // A signature of such a key would be judged wrong.
+        if let Some(name) = self.global.tls.store.jwt_unsupported() {
+            let what = [&b"the elliptic curve of the JWT key of "[..], name].concat();
+            self.unserved.add(&what, b"configuration", 0);
+        }
         // Some expressions are only compiled by the checks.
         let expressions = std::mem::take(&mut self.proxies.sample.unserved);
         self.unserved.append(expressions);

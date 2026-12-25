@@ -28,7 +28,7 @@ pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
 pub use certificate::{Bases, CertificateData, ExtraFiles, Parts, PayloadKind};
 pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
 pub use generate::{KeyKind, private_key as generate_private_key};
-pub use jwt::JwtKey;
+pub use jwt::{JwtKey, keys as jwt_keys};
 pub use names::{SniEntry, SniNames, certificate_names};
 pub use options::Stored;
 pub use options::{CertificateOptions, Refused};
@@ -128,7 +128,7 @@ pub struct Store {
     /// `certificates` has `None`.
     incomplete: BTreeMap<Vec<u8>, Box<Parts>>,
     /// Public keys that `jwt_verify` converters named.
-    public_keys: BTreeSet<Vec<u8>>,
+    public_keys: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The pair `acme` uses until it has a certificate.
     temporary: Option<(x509::Certificate, key::PrivateKey)>,
     /// The outputs of the pass phrase command, tried on further keys.

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use hap_sample::Objects;
 use hap_sample::acl::Condition;
-use hap_sample::expr::ArgContext;
+use hap_sample::expr::{ArgContext, JwtCertificates};
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
 use hap_sample::place::{use_, val};
 
@@ -831,7 +831,17 @@ impl Checks<'_> {
             errors += 1;
         }
         let (global, system) = (self.global, self.system);
-        errors += logging::compile(global, system, self.state, self.diag, proxy);
+        let mut known = certificates::Known {
+            files: certificates::Files {
+                system,
+                ca_dir: certificates::CA_DIR,
+                env: self.env,
+            },
+            store: self.certificates,
+            reports: Vec::new(),
+        };
+        errors += logging::compile(global, system, self.state, self.diag, proxy, &mut known);
+        certificates::say(self.diag, known.reports);
         errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
         let accounts = has_accounts(proxy, self.stats_pages);
         errors += check_arguments(proxy, self.declared, accounts, self.userlists, self.diag);
@@ -1153,9 +1163,23 @@ impl Checks<'_> {
             file,
             line,
         };
-        surroundings.run(self.state, self.diag, proxy, arguments, |env| {
-            logformat::compile(text, env, 0, val::FE_HRQ_HDR)
-        })
+        let mut known = certificates::Known {
+            files: certificates::Files {
+                system: self.system,
+                ca_dir: certificates::CA_DIR,
+                env: self.env,
+            },
+            store: self.certificates,
+            reports: Vec::new(),
+        };
+        let known_names = Some(&mut known as &mut dyn JwtCertificates);
+        let state = &mut *self.state;
+        let compiled =
+            surroundings.run_with(known_names, state, self.diag, proxy, arguments, |env| {
+                logformat::compile(text, env, 0, val::FE_HRQ_HDR)
+            });
+        certificates::say(self.diag, known.reports);
+        compiled
     }
 
     fn switching_rules(&mut self, list: &mut [Proxy], at: usize) -> usize {

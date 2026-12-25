@@ -158,6 +158,10 @@ impl Context for CheckContext<'_> {
         crate::stick::now(self.shared.clock)
     }
 
+    fn jwt(&self) -> Option<&hap_tls::jose::Jwt> {
+        Some(&self.shared.jwt)
+    }
+
     fn bufsize(&self) -> usize {
         CheckContext::bufsize(self)
     }

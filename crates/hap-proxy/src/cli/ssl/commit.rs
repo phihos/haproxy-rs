@@ -141,6 +141,8 @@ impl Commit {
                 if let Some(certificate) = state.certificates.get_mut(path) {
                     certificate.parts = Parts::clone(parts);
                     certificate.data.clone_from(data);
+                    let (public, private) = certificate.jwt_keys();
+                    shared.jwt.change(|tree| tree.update(path, public, private));
                 } else {
                     let new = Certificate::new(Parts::clone(parts), Default::default());
                     state.certificates.insert(path.clone(), new);

@@ -16,6 +16,7 @@ use super::c_str;
 
 mod aes;
 mod digest;
+mod jws;
 
 use super::json::string_at;
 use super::string::variable_arg;
@@ -336,6 +337,46 @@ pub(super) const TABLE: &[Conv] = &[
         T::Bin,
         aes::gcm_enc,
     ),
+    new_conv(
+        "jwt_header_query",
+        STR_STR_0,
+        Some(check_jwt_query),
+        T::Bin,
+        T::Any,
+        jws::header_query,
+    ),
+    new_conv(
+        "jwt_payload_query",
+        STR_STR_0,
+        Some(check_jwt_query),
+        T::Bin,
+        T::Any,
+        jws::payload_query,
+    ),
+    new_conv(
+        "jwt_verify",
+        STR_STR_2,
+        Some(check_verify),
+        T::Bin,
+        T::Sint,
+        jws::verify_either,
+    ),
+    new_conv(
+        "jwt_verify_cert",
+        STR_STR_2,
+        Some(check_verify_cert),
+        T::Bin,
+        T::Sint,
+        jws::verify_certificate,
+    ),
+    new_conv(
+        "jwt_verify_secret",
+        STR_STR_2,
+        Some(check_verify_secret),
+        T::Bin,
+        T::Sint,
+        jws::verify_secret,
+    ),
     new_conv("curve2name", STR_1, Some(check_curve_name), T::Any, T::Str, curve2name),
     new_conv("digest", STR_1, Some(check_digest), T::Bin, T::Bin, digest::digest),
     new_conv("hmac", STR_STR_2, Some(check_hmac), T::Bin, T::Bin, digest::hmac),
@@ -405,36 +446,6 @@ pub(super) const LATER: &[Conv] = &[
         Some(check_secret),
         T::Bin,
         T::Bin,
-    ),
-    // src/sample.c
-    conv(
-        "jwt_header_query",
-        STR_STR_0,
-        Some(check_jwt_query),
-        T::Bin,
-        T::Any,
-    ),
-    conv(
-        "jwt_payload_query",
-        STR_STR_0,
-        Some(check_jwt_query),
-        T::Bin,
-        T::Any,
-    ),
-    conv("jwt_verify", STR_STR_2, Some(check_verify), T::Bin, T::Sint),
-    conv(
-        "jwt_verify_cert",
-        STR_STR_2,
-        Some(check_verify_cert),
-        T::Bin,
-        T::Sint,
-    ),
-    conv(
-        "jwt_verify_secret",
-        STR_STR_2,
-        Some(check_verify_secret),
-        T::Bin,
-        T::Sint,
     ),
     // src/ssl_ocsp.c
     new_conv(

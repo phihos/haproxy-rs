@@ -15,8 +15,8 @@ des = "0.9"
 graviola = "0.4"
 hap-core = { path = "../hap-core" }
 md-5 = "0.11"
-p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+p384 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
@@ -26,3 +26,8 @@ chacha20 = { version = "0.10.2", features = ["zeroize"] }
 zeroize = "1"
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 thiserror = "2"
+sha2 = "0.11.3"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rsa = { version = "0.10", features = ["pkcs1v15", "getrandom"] }
+p521 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+k256 = { version = "0.14", features = ["ecdsa", "ecdh"] }

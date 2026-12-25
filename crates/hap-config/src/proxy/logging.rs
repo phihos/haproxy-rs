@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::number::{atol, read_uint};
-use hap_sample::expr::ArgContext;
+use hap_sample::expr::{ArgContext, JwtCertificates};
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node, options};
 use hap_sample::place::val;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert, warning};
 use super::sample::{Surroundings, print};
 use super::{Caps, Mode, Proxy, SampleState};
+use crate::certificates;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ParserEnv, System};
 use crate::parse::{Context, Modifier};
@@ -664,6 +665,7 @@ pub(super) fn compile(
     state: &mut SampleState,
     diag: &mut Diagnostics,
     proxy: &mut Proxy,
+    known: &mut certificates::Known,
 ) -> usize {
     let logging = &mut proxy.logging;
     let wants_sd = logging
@@ -732,7 +734,8 @@ pub(super) fn compile(
         };
         let text = line.format.text().to_vec();
         let mut format = LogFormat::default();
-        let compiled = surroundings.run(state, diag, proxy, context, |env| {
+        let certificates = Some(&mut *known as &mut dyn JwtCertificates);
+        let compiled = surroundings.run_with(certificates, state, diag, proxy, context, |env| {
             logformat::compile_into(&mut format, &text, env, forced, places)?;
             if what == "log-format-sd" {
                 format.nodes.push(Node::Separator);

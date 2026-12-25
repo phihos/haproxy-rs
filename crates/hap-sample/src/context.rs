@@ -92,6 +92,11 @@ pub trait Context {
 
     /// The version of the client's request, which the transaction keeps when
     /// the request itself has gone on (`txn->req.vsn`).
+    /// The keys and settings of the converters of tokens.
+    fn jwt(&self) -> Option<&hap_tls::jose::Jwt> {
+        None
+    }
+
     fn request_version(&self) -> Option<&[u8]> {
         None
     }

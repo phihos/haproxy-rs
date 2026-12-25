@@ -269,6 +269,8 @@ pub struct Shared {
     pub seed: u64,
     /// What the `bind` lines with TLS serve.
     pub tls: crate::tls::Tls,
+    /// The keys and settings of the converters of tokens.
+    pub jwt: hap_tls::jose::Jwt,
     /// The pattern files, which `add-acl` and `set-map` change.
     pub patterns: Vec<Arc<File>>,
     /// The `http-errors` sections.

@@ -515,6 +515,10 @@ impl Context for Failed<'_> {
         logs.event(sink, line, self.shared.local_time);
     }
 
+    fn jwt(&self) -> Option<&hap_tls::jose::Jwt> {
+        Some(&self.shared.jwt)
+    }
+
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
     }
