@@ -3,11 +3,16 @@
 //! by forgetting the oldest messages, up to the first one a reader has still to
 //! take, and loses its message if that is not enough.
 //! C: ring.c: ring_write(), ring_dispatch_messages()
+//!
+//! With `backing-file` the file holds the ring as C's mapping does.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use hap_core::number::encode_varint;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
@@ -31,15 +36,31 @@ fn cost(length: usize) -> usize {
     varint_bytes(length) + length + 1
 }
 
+/// Where the head and the tail are in the file, and where its area starts
+/// (`struct ring_storage`).
+const TAIL_AT: u64 = 64;
+const HEAD_AT: u64 = 128;
+const AREA_AT: u64 = 192;
+
+#[derive(Debug)]
+struct Message {
+    /// Where the count before it is, counted from the ring's first byte and
+    /// without going round.
+    at: u64,
+    bytes: Box<[u8]>,
+}
+
 #[derive(Debug)]
 struct State {
-    messages: VecDeque<Box<[u8]>>,
-    /// What the messages take, and one for the count that comes first.
-    used: usize,
+    messages: VecDeque<Message>,
+    /// Where the last count is.
+    last: u64,
     /// The number of the oldest message kept.
     first: u64,
     /// The numbers the readers have to take next, and how many of them.
     positions: BTreeMap<u64, u32>,
+    /// `backing-file`
+    file: Option<Arc<File>>,
 }
 
 impl State {
@@ -47,17 +68,55 @@ impl State {
         self.first + self.messages.len() as u64
     }
 
-    fn register(&mut self, at: u64) {
-        *self.positions.entry(at).or_default() += 1;
+    /// Where the count before the message of number `number` is.
+    fn count_at(&self, number: u64) -> u64 {
+        let message = self.messages.get((number - self.first) as usize);
+        message.map_or(self.last, |m| m.at)
     }
 
-    fn unregister(&mut self, at: u64) {
+    fn register(&mut self, at: u64, size: u64) {
+        *self.positions.entry(at).or_default() += 1;
+        self.show_count(at, size);
+    }
+
+    fn unregister(&mut self, at: u64, size: u64) {
         if let Some(count) = self.positions.get_mut(&at) {
             *count -= 1;
             if *count == 0 {
                 self.positions.remove(&at);
             }
+            self.show_count(at, size);
         }
+    }
+
+    /// Writes to the file how many readers are before message `number`.
+    fn show_count(&self, number: u64, size: u64) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let count = self.positions.get(&number).copied().unwrap_or(0);
+        // As a mapping, the file is written without asking how it went.
+        let _ = file.write_all_at(&[count as u8], AREA_AT + self.count_at(number) % size);
+    }
+
+    /// Writes to the file the newest message and where the ring starts and
+    /// ends now.
+    fn show_newest(&self, size: u64) {
+        let (Some(file), Some(message)) = (&self.file, self.messages.back()) else {
+            return;
+        };
+        let mut bytes = Vec::with_capacity(message.bytes.len() + 4);
+        encode_varint(&mut bytes, message.bytes.len() as u64);
+        bytes.extend_from_slice(&message.bytes);
+        // The count after it, which nobody waits at yet.
+        bytes.push(0);
+        let start = (message.at + 1) % size;
+        let whole = bytes.len().min((size - start) as usize);
+        let _ = file.write_all_at(&bytes[..whole], AREA_AT + start);
+        let _ = file.write_all_at(&bytes[whole..], AREA_AT);
+        let head = self.count_at(self.first) % size;
+        let _ = file.write_all_at(&head.to_ne_bytes(), HEAD_AT);
+        let _ = file.write_all_at(&((self.last + 1) % size).to_ne_bytes(), TAIL_AT);
     }
 }
 
@@ -86,14 +145,21 @@ impl Ring {
         Ring {
             state: Mutex::new(State {
                 messages: VecDeque::new(),
-                used: 1,
+                last: 0,
                 first: 0,
                 positions: BTreeMap::new(),
+                file: None,
             }),
             size: usize::try_from(size).unwrap_or(usize::MAX),
             readers: AtomicU32::new(0),
             added: Notify::new(),
         }
+    }
+
+    /// Keeps the ring in `file`, which the configuration has made an empty
+    /// ring of this size.
+    pub fn back(&self, file: Arc<File>) {
+        self.state.lock().file = Some(file);
     }
 
     /// Appends the message made of `parts`, cut to `longest` bytes. False if it
@@ -114,21 +180,26 @@ impl Ring {
             let mut state = self.state.lock();
             let held = state.positions.keys().next().copied();
             // What has to go, up to the first message a reader waits for.
-            let (mut used, mut drop) = (state.used, 0);
-            while used + needed + 2 > self.size
-                && drop < state.messages.len()
-                && held != Some(state.first + drop as u64)
+            let used = |drop: u64| (state.last - state.count_at(state.first + drop)) as usize + 1;
+            let mut drop = 0;
+            while used(drop) + needed + 2 > self.size
+                && drop < state.messages.len() as u64
+                && held != Some(state.first + drop)
             {
-                used -= cost(state.messages[drop].len());
                 drop += 1;
             }
-            if used + needed + 2 > self.size {
+            if used(drop) + needed + 2 > self.size {
                 return false;
             }
-            state.messages.drain(..drop);
-            state.first += drop as u64;
-            state.used = used + needed;
-            state.messages.push_back(message.into_boxed_slice());
+            state.messages.drain(..drop as usize);
+            state.first += drop;
+            let at = state.last;
+            state.last += needed as u64;
+            state.messages.push_back(Message {
+                at,
+                bytes: message.into_boxed_slice(),
+            });
+            state.show_newest(self.size as u64);
         }
         if self.readers.load(Ordering::SeqCst) != 0 {
             self.added.notify_waiters();
@@ -139,7 +210,7 @@ impl Ring {
     #[cfg(test)]
     fn contents(&self) -> Vec<Vec<u8>> {
         let state = self.state.lock();
-        state.messages.iter().map(|m| m.to_vec()).collect()
+        state.messages.iter().map(|m| m.bytes.to_vec()).collect()
     }
 }
 
@@ -182,12 +253,13 @@ impl Reader {
     /// no room. The first time, it starts at the oldest one, or after the
     /// newest one with `new_only`. True if it came to the end.
     pub fn read(&mut self, new_only: bool, mut take: impl FnMut(&[u8]) -> Took) -> bool {
+        let size = self.ring.size as u64;
         let mut state = self.ring.state.lock();
         let at = match self.at {
             Some(at) => at,
             None => {
                 let at = if new_only { state.end() } else { state.first };
-                state.register(at);
+                state.register(at, size);
                 self.at = Some(at);
                 at
             }
@@ -195,15 +267,15 @@ impl Reader {
         let mut next = at;
         let mut ended = true;
         for message in state.messages.iter().skip((at - state.first) as usize) {
-            if take(message) == Took::Nothing {
+            if take(&message.bytes) == Took::Nothing {
                 ended = false;
                 break;
             }
             next += 1;
         }
         if next != at {
-            state.unregister(at);
-            state.register(next);
+            state.unregister(at, size);
+            state.register(next, size);
             self.at = Some(next);
         }
         ended
@@ -213,7 +285,8 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Some(at) = self.at {
-            self.ring.state.lock().unregister(at);
+            let size = self.ring.size as u64;
+            self.ring.state.lock().unregister(at, size);
         }
         self.ring.readers.fetch_sub(1, Ordering::SeqCst);
     }
@@ -233,6 +306,41 @@ mod tests {
             Took::Message
         });
         got
+    }
+
+    #[test]
+    fn the_file_holds_what_a_mapping_would() {
+        let path = std::env::temp_dir().join(format!("haprs-ring-{}", std::process::id()));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("a new file");
+        // The name is not needed any more.
+        std::fs::remove_file(&path).expect("our file");
+        file.set_len(AREA_AT + 20).expect("room");
+        let file = Arc::new(file);
+        let ring = Arc::new(Ring::new(20));
+        ring.back(file.clone());
+        let held = |at: u64, length: usize| {
+            let mut bytes = vec![0; length];
+            file.read_exact_at(&mut bytes, at).expect("the file");
+            bytes
+        };
+        ring.write(&[b"abcdefg"], 100);
+        assert_eq!(held(AREA_AT, 11), b"\0\x07abcdefg\0\0");
+        assert_eq!(held(TAIL_AT, 8), 10u64.to_ne_bytes());
+        // A reader counts itself before what it has to read next.
+        let mut reader = Reader::attach(&ring).expect("room for readers");
+        read(&mut reader, 9);
+        assert_eq!(held(AREA_AT + 9, 1), [1]);
+        // The next one goes round, and the first is forgotten.
+        ring.write(&[b"ABCDEFGHIJKL"], 100);
+        assert_eq!(held(AREA_AT + 9, 11), b"\x01\x0cABCDEFGHI");
+        assert_eq!(held(AREA_AT, 4), b"JKL\0");
+        assert_eq!(held(HEAD_AT, 8), 9u64.to_ne_bytes());
+        assert_eq!(held(TAIL_AT, 8), 4u64.to_ne_bytes());
     }
 
     #[test]

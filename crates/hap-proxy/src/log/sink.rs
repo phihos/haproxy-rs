@@ -190,7 +190,13 @@ impl Sinks {
                         length => length as usize,
                     };
                     (
-                        Out::Ring(Arc::new(Ring::new(section.size))),
+                        {
+                            let ring = Ring::new(section.size);
+                            if let Some(file) = &section.backing {
+                                ring.back(file.clone());
+                            }
+                            Out::Ring(Arc::new(ring))
+                        },
                         section.format,
                         max_len,
                     )

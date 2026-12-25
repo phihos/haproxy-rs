@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
+use std::sync::Arc;
 
 use hap_core::number::atol;
 use hap_core::text::invalid_name_char;
@@ -53,6 +54,9 @@ pub struct Ring {
     pub max_len: u32,
     /// `backing-file`
     pub backing_file: Option<Vec<u8>>,
+    /// That file, open: the process may be shut into a directory without it
+    /// by the time it writes.
+    pub backing: Option<Arc<File>>,
     /// The internal proxy which forwards to the servers: its `servers` and the
     /// `timeouts` `connect` and `server`.
     pub proxy: Box<Proxy>,
@@ -303,6 +307,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         format: WireFormat::Raw,
         max_len: 0,
         backing_file: None,
+        backing: None,
         proxy: Box::new(proxy),
     });
     rings.current = Some(at);
@@ -387,7 +392,7 @@ fn rotate(path: &OsStr) {
 
 /// Makes the file an empty ring of `length` bytes. The error says which step
 /// failed.
-fn map(path: &OsStr, length: u64) -> Result<(), (&'static str, std::io::Error)> {
+fn map(path: &OsStr, length: u64) -> Result<File, (&'static str, std::io::Error)> {
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -401,7 +406,8 @@ fn map(path: &OsStr, length: u64) -> Result<(), (&'static str, std::io::Error)> 
     for (at, value) in [(0, length - STORAGE), (8, STORAGE), (64, 1)] {
         header[at..at + 8].copy_from_slice(&value.to_ne_bytes());
     }
-    file.write_all(&header).map_err(|e| ("map", e))
+    file.write_all(&header).map_err(|e| ("map", e))?;
+    Ok(file)
 }
 
 fn backing_file(context: &mut Context, current: Option<usize>, value: &[u8]) -> ErrorCode {
@@ -425,13 +431,13 @@ fn backing_file(context: &mut Context, current: Option<usize>, value: &[u8]) -> 
             ],
         );
     }
-    context.not_served(b"backing-file");
     let ring = &mut context.sections.rings.list[at];
     let path = OsStr::from_bytes(value);
     rotate(path);
     let length = ring.size.saturating_add(4095) & !4095;
     match map(path, length) {
-        Ok(()) => {
+        Ok(file) => {
+            ring.backing = Some(Arc::new(file));
             ring.size = length - STORAGE;
             ring.backing_file = Some(value.to_vec());
             ErrorCode::empty()
