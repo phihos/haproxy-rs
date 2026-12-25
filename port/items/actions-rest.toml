@@ -5,7 +5,7 @@ depends_on = ["http-rules", "server-queues", "tcp-proxying", "logging-core", "st
 touches = ["crates/hap-proxy/src/http_rules/"]
 subsystems = []
 upstream = ["src/http_act.c", "src/tcp_act.c", "src/stream.c: set-log-level, set-nice, set-retries", "src/queue.c: set-priority-*", "src/vars.c: set-vars-from-map"]
-vtc = ["reg-tests/http-rules/set_timeout.vtc", "reg-tests/http-rules/set_vars_from_map.vtc", "reg-tests/converter/when_debug.vtc"]
+vtc = ["reg-tests/http-rules/set_timeout.vtc", "reg-tests/http-rules/set_vars_from_map.vtc", "reg-tests/converter/when_debug.vtc", "reg-tests/compression/large_buffers.vtc", "reg-tests/http-rules/tarpit_deny_drop.vtc"]
 details = """
 What http-rules left: set-timeout, set-src, set-dst and their ports, marks and TOS, do-log, disable-l7-retry, set-vars-from-map, set-log-level, set-nice, set-retries, set-priority-*, wait-for-body with
 use-large-buffer, capture cookie, tune.max-rules-at-once, the counters of failed rewrites and denied requests, and the same actions in tcp rules. silent-drop on the wire (TCP_REPAIR, TTL) was

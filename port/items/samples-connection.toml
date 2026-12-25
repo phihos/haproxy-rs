@@ -29,4 +29,5 @@ After persistence: with both active servers full and a backup enabled by `set we
 start only, not when a command computes them anew.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: log/last_rule.vtc, sample_fetches/conn_addresses.vtc, sample_fetches/http_request.vtc, sample_fetches/tcpinfo_counters.vtc, sample_fetches/tcpinfo_rtt.vtc.
 sample_fetches/h2_stream_state.vtc needs fs.* and bs.* of HTTP/2 streams on both sides and txn.sess_term_state (actions-rest).
+log/txn_state.vtc lacks only last_entity, waiting_entity, txn.id32 and term_events, all of them here: take it into `vtc`.
 """
