@@ -969,6 +969,8 @@ async fn forward<C: Client>(
         client_response.no_delay();
     }
     let cell = RefCell::new(&mut *stream);
+    // The response was through before the request.
+    let mut answered_early = false;
     let (request_result, response_result) = {
         let facts = Facts {
             method,
@@ -1057,6 +1059,7 @@ async fn forward<C: Client>(
         if matches!(response_result, Some(Ok(()))) {
             progress.response_done.set(true);
             if !progress.request_done.get() && request_result.is_none() {
+                answered_early = true;
                 request_result = Some(if progress.server_failed.get() {
                     Err(UploadError::ServerGone)
                 } else {
@@ -1203,7 +1206,9 @@ async fn forward<C: Client>(
                 // What the server will not take, or the client is late with,
                 // is still read off the connection.
                 stream.unread = client.drains() && !client.split().0.complete();
-                if client.keeps_alive() {
+                if client.keeps_alive()
+                    && !(answered_early && !stream.unread && client_has_left(client).await)
+                {
                     Outcome::KeepAlive
                 } else {
                     Outcome::Close
@@ -1586,6 +1591,18 @@ pub(super) async fn refuse<C: Client>(
         }
     }
     Outcome::Close
+}
+
+/// Whether the client is by now seen to have closed, without waiting for it. A
+/// connection whose stream ended only once that was known keeps nothing, whatever
+/// came behind the request (`h1s_must_shut_conn`, `H1C_F_EOS`).
+pub(super) async fn client_has_left(client: &mut impl Client) -> bool {
+    let (mut request, _) = client.split();
+    tokio::select! {
+        biased;
+        () = request.gone(None) => true,
+        () = std::future::ready(()) => false,
+    }
 }
 
 /// Forwards the request, then watches the client until the response is over.
