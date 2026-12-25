@@ -39,10 +39,10 @@ pub(super) use network::{header_source, source_address};
 use options::{EXTRA, OPTIONS};
 pub use settings::*;
 use target::{Prefix, Problem, Target};
-pub(crate) use validate::prepare_peer_tls;
 pub(super) use validate::{
     HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_servers, post_check,
 };
+pub(crate) use validate::{load_http_client_ca, prepare_peer_tls};
 
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[

@@ -240,6 +240,14 @@ impl Parser {
         }
     }
 
+    /// What C's pre-checks do with the configuration before
+    /// [`Parser::check_validity`]. False ends the start.
+    pub fn pre_check(&mut self, diag: &mut Diagnostics) -> bool {
+        let acme = !self.sections.acme.list.is_empty();
+        let system = self.system.as_ref();
+        proxy::load_http_client_ca(&mut self.global, system, &self.state.env, acme, diag)
+    }
+
     /// `check_config_validity()`: what can only be told once everything has
     /// been read. A fatal result ends the start.
     pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {

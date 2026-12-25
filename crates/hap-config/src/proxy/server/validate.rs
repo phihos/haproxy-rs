@@ -6,7 +6,7 @@ use hap_core::addr::{Address, SockType};
 use hap_core::msg;
 use hap_core::slots::Slots;
 use hap_tls::algorithms;
-use hap_tls::store::Store;
+use hap_tls::store::{CaKind, Store};
 
 use super::settings::{
     MUXES, Mux, MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify,
@@ -15,6 +15,7 @@ use super::target::Prefix;
 use super::{Server, ServerSettings, is_quic};
 use crate::certificates::{self, CA_DIR, Certificates, Files};
 use crate::diag::Diagnostics;
+use crate::env::Environment;
 use crate::global::{Global, ServerVerify, System};
 use crate::proxy::checks::{Rulesets, finalize, init_server_check};
 use crate::proxy::connections::RetryOn;
@@ -507,6 +508,50 @@ fn refused_lists(names: Names, ssl: &SslSettings) -> Vec<Vec<u8>> {
 
 /// The HTTP clients C creates for itself, in the order it checks them.
 const HTTP_CLIENTS: [&str; 3] = ["<CLT-OCSP-CHK>", "<OCSP-UPDATE>", "<HTTPCLIENT>"];
+
+/// The CA file of the built-in clients, which `httpclient_create_proxy()`
+/// loads before anything is checked, once for each client until it is in the
+/// store. False where it cannot be loaded: the start ends here. C goes on
+/// without the clients and dies of it, or says that it cannot set up the one
+/// of ACME.
+pub(crate) fn load_http_client_ca(
+    global: &mut Global,
+    system: &dyn System,
+    env: &Environment,
+    acme: bool,
+    diag: &mut Diagnostics,
+) -> bool {
+    let httpclient = &global.httpclient;
+    if !httpclient.ssl_configured || httpclient.ssl_verify != ServerVerify::Required {
+        return true;
+    }
+    let path = httpclient.ca_file.as_deref().unwrap_or(b"@system-ca");
+    let loaded = &mut global.tls;
+    let files = Files {
+        system,
+        ca_dir: env.get(b"SSL_CERT_DIR").unwrap_or(CA_DIR),
+        env,
+    };
+    for _ in HTTP_CLIENTS {
+        let mut reports = Vec::new();
+        let found = loaded
+            .store
+            .load_ca_file(&files, path, CaKind::Certificates, &mut reports);
+        certificates::say(diag, reports);
+        if found {
+            return true;
+        }
+        diag.alert(msg!(
+            "httpclient: cannot initialize: cannot initialize SSL verify with 'ca-file \"{}\"'.",
+            path
+        ));
+    }
+    if acme {
+        diag.alert("couldn't initialize the httpclient for ACME.");
+        diag.alert("Fatal errors found in configuration.");
+    }
+    false
+}
 
 /// Their servers with TLS take what `ssl-default-server-*` say, which is
 /// where a mistake in those is first seen. True ends the checks.

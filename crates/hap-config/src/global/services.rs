@@ -27,6 +27,9 @@ pub struct HttpClientTune {
     pub connect_timeout_ms: u32,
     pub ssl_verify: ServerVerify,
     pub ca_file: Option<Vec<u8>>,
+    /// A line said how to verify: a CA file which cannot be loaded is then an
+    /// error instead of leaving the client without TLS.
+    pub ssl_configured: bool,
 }
 
 impl Default for HttpClientTune {
@@ -39,6 +42,7 @@ impl Default for HttpClientTune {
             connect_timeout_ms: 5000,
             ssl_verify: ServerVerify::Required,
             ca_file: None,
+            ssl_configured: false,
         }
     }
 }
@@ -265,6 +269,7 @@ pub(super) fn resolvers_prefer(context: &mut Context, statement: &Statement) -> 
 
 pub(super) fn ssl_verify(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
+    context.global.httpclient.ssl_configured = true;
     context.global.httpclient.ssl_verify = match statement.arg(1) {
         b"none" => ServerVerify::None,
         b"required" => ServerVerify::Required,
@@ -283,6 +288,7 @@ pub(super) fn ssl_verify(context: &mut Context, statement: &Statement) -> Keywor
 
 pub(super) fn ca_file(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
+    context.global.httpclient.ssl_configured = true;
     context.global.httpclient.ca_file = Some(statement.arg(1).to_vec());
     Ok(())
 }

@@ -861,3 +861,29 @@ fn ocsp_update() {
         ),
     ]);
 }
+
+/// C says the same for each of its built-in clients and then dies of the
+/// missing one, which no comparison can hold.
+#[test]
+fn a_ca_file_of_the_http_client_which_cannot_be_loaded() {
+    let system = Box::new(FakeSystem::default());
+    let mut parser = Parser::new(Facts::of_this_build(Switches::default()), system);
+    let (mut diag, _, err) = Diagnostics::captured();
+    let content = b"global\n httpclient.ssl.ca-file /none\n";
+    let mut env = Environment::default();
+    parser
+        .parse(b"/etc/ha/t.cfg", content, &mut env, &mut diag, false)
+        .expect("the file is read");
+    assert!(!parser.pre_check(&mut diag));
+    let text = err.text();
+    let pair = "httpclient: cannot initialize: cannot initialize SSL verify with \
+                'ca-file \"/none\"'.";
+    assert_eq!(text.matches(pair).count(), 3, "{text}");
+    assert_eq!(
+        text.matches("Couldn't open the ca-file '/none' (").count(),
+        3
+    );
+
+    parser.global.httpclient.ssl_verify = ServerVerify::None;
+    assert!(parser.pre_check(&mut diag));
+}

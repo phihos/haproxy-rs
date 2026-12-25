@@ -46,7 +46,7 @@ pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub(crate) use keywords::{peers_default_server, peers_server, server_line};
 pub use sample::SampleState;
 pub use server::{HashKey, Server, ServerSettings};
-pub(crate) use server::{PeerServer, prepare_peer_tls};
+pub(crate) use server::{PeerServer, load_http_client_ca, prepare_peer_tls};
 pub use stats::StatsPage;
 pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;

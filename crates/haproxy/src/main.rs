@@ -233,6 +233,9 @@ fn finish(
     readiness: Option<process::Readiness>,
     diag: &mut Diagnostics,
 ) -> u8 {
+    if !parser.pre_check(diag) {
+        return 1;
+    }
     let global = &mut parser.global;
     let bound = process::affinity();
     let mut topology = Topology::detect(
