@@ -3,7 +3,7 @@
 //! C: errors.c: print_message(), usermsgs_clr(), usermsgs_put()
 //!
 //! As in C the messages of a thread gather until one of the commands which
-//! answer with them clears them, whoever they are about; one of these commands
+//! answer with them clears them; one of these commands
 //! (`del backend`) does not clear first. Some of them also mark the messages
 //! of the thread as those of the CLI until they have answered with them: one
 //! which fails or answers otherwise leaves the mark.
