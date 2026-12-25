@@ -8,4 +8,5 @@ upstream = ["src/server.c, src/backend.c: quic; src/mux_quic.c for the client si
 vtc = []
 details = """
 `server quic4@...` with reuse, ALPN, 0-RTT and token reuse. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+What is left of reg-tests/quic after quic-frontend belongs here, unknown_version_backend and ssl_default_server among them.
 """
