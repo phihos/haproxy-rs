@@ -69,6 +69,13 @@ impl Buffer {
 
     /// Replaces `remove` bytes at `at` of what is held by `insert`.
     fn splice(&mut self, at: usize, remove: usize, insert: &[u8]) {
+        // What has been taken must not stay in front of what is added: a peer
+        // which reads slowly never lets the buffer run empty.
+        if self.start > 0 {
+            self.bytes.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+        }
         let from = self.start + at.min(self.len());
         let to = (from + remove).min(self.end);
         let tail = self.bytes[to..self.end].to_vec();
