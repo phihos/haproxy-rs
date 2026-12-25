@@ -366,31 +366,31 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'filter spoe'",
+  "examples": [
+   "reg-tests/spoe/groupframe.vtc",
+   "reg-tests/spoe/largeframe.vtc",
+   "reg-tests/spoe/switching_rules.vtc"
+  ],
+  "tests": 3
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'mode spop'",
+  "examples": [
+   "reg-tests/spoe/groupframe.vtc",
+   "reg-tests/spoe/largeframe.vtc",
+   "reg-tests/spoe/switching_rules.vtc"
+  ],
+  "tests": 3
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'resolvers'",
   "examples": [
    "reg-tests/resolvers/response_flag.vtc",
    "reg-tests/resolvers/tcp_fallback.vtc",
    "reg-tests/server/cli_set_fqdn.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing # : unknown proxy mode 'spop'.",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc",
-   "reg-tests/spoe/largeframe.vtc",
-   "reg-tests/spoe/switching_rules.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'spoe'",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc",
-   "reg-tests/spoe/largeframe.vtc",
-   "reg-tests/spoe/switching_rules.vtc"
   ],
   "tests": 3
  },
@@ -427,15 +427,6 @@
   "examples": [
    "reg-tests/resolvers/tcp_fallback.vtc",
    "reg-tests/server/cli_set_fqdn.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc",
-   "reg-tests/ssl/ocsp_client_check.vtc"
   ],
   "tests": 2
  },
@@ -825,6 +816,14 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'http-request send-spoe-group'",
+  "examples": [
+   "reg-tests/spoe/groupframe.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'internal.strm.is_htx'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
@@ -1025,6 +1024,14 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'send-spoe-group'",
+  "examples": [
+   "reg-tests/spoe/groupframe.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'server guid'",
   "examples": [
    "reg-tests/stats/stats-file.vtc"
@@ -1170,6 +1177,14 @@
  {
   "alone": 0,
   "cause": "refused: config : parsing # : 'tcp-request content' expects 'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', 'track-sc0' ... 'track-sc2',",
+  "examples": [
+   "reg-tests/ssl/ocsp_client_check.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
   ],

@@ -344,6 +344,13 @@ port/configs/server-template-resolve.cfg
 port/configs/server-transport-bad.cfg
 port/configs/setcap-bad.cfg
 port/configs/shm-stats-file-dir.cfg
+port/configs/spoe-aborted.cfg
+port/configs/spoe-bad.cfg
+port/configs/spoe-check.cfg
+port/configs/spoe-duplicate.cfg
+port/configs/spoe-instances-ok.cfg
+port/configs/spoe-instances.cfg
+port/configs/spoe-var-limit.cfg
 port/configs/ssl-default-bind.cfg
 port/configs/ssl-default-server-bad.cfg
 port/configs/ssl-f-use-bad.cfg
