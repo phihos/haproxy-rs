@@ -234,8 +234,7 @@ pub(crate) trait Filter {
         }
         let data_end = body.data_len();
         let end = window.end().saturating_add_signed(delta);
-        // Also one whose end comes without data, after a filter which held it.
-        if last || end > data_end || body.ended && end == body.len() && to == from {
+        if last || end > data_end {
             let added = self.finish(direction)?;
             let at = end.min(data_end);
             body.splice(at, at, &added);
