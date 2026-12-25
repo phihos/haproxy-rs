@@ -41,7 +41,7 @@ pub(crate) struct Certificate {
 impl Certificate {
     /// The keys it gives to the converters of tokens.
     pub fn jwt_keys(&self) -> (Option<Arc<VerifyKey>>, Option<Arc<DecryptKey>>) {
-        let parts = Some(&self.parts).filter(|_| self.jwt);
+        let parts = self.jwt.then_some(&self.parts);
         hap_tls::store::jwt_keys(
             parts.and_then(|p| p.certificate.as_ref()),
             parts.and_then(|p| p.key.as_ref()),
