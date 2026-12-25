@@ -442,14 +442,11 @@ impl<'a, R: Recorder> Run<'a, R> {
             _ => a.ip().is_none_or(|ip| !ip.is_unspecified()),
         };
         let configured = server.settings.check.address.as_ref().map(|a| &a.address);
-        let address = [
-            connect.address.as_ref().map(|a| &a.address),
-            check.address.as_ref().or(configured),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|a| usable(a))
-        .map_or_else(|| destination(&settings, None).0, Address::clone);
+        let address = [connect.address.as_ref().map(|a| &a.address), configured]
+            .into_iter()
+            .flatten()
+            .find(|a| usable(a))
+            .map_or_else(|| destination(&settings, None).0, Address::clone);
         let port = self.port(connect, settings.port);
 
         // `timeout connect` bounds this only when `timeout check` is there for

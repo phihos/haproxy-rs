@@ -1,0 +1,41 @@
+---
+name: compare-checks
+description: Run health checks of the reference haproxy and ours against scripted servers that change their behaviour on a time line, and diff log messages, CLI answers, the bytes and connection ends each server sees and the times of the checks; load test many checked servers. Use for any work on crates/hap-proxy/src/checks, server state changes, option *-check, tcp-check, http-check, observe, track, slowstart or agent checks.
+---
+# Compare health checks with the reference
+
+```sh
+cargo build                                   # at the root: a build inside a crate leaves the binary stale
+python3 -B .claude/skills/compare-checks/scripts/checks.py \
+    .claude/skills/compare-checks/scripts/cases_checks.py [name-part] [-v] [--only ref|ours]
+python3 -B .claude/skills/compare-checks/scripts/load.py BINARY 1000 8 ok      # once per proxy
+python3 -B .claude/skills/compare-checks/scripts/load.py BINARY 200 6 mixed    # hang, flood, drip, close
+```
+
+`checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
+behaviour before writing it. About 100 cases take three minutes.
+
+## Traps of timing
+
+- A command sent at the moment of a periodic check gives either state in either proxy: give cases about commands
+  `inter 5s`, or keep commands away from multiples of `inter`.
+- `lastchg` and `downtime` count whole seconds from different origins; the script hides 0 to 2.
+- A CLI answer at 0.05s may or may not see the first check in progress (`* INI`): delay the server's reply.
+
+## How the reference behaves where guessing goes wrong
+
+- A server which took nothing from a `default-server` starts with health 0 although it is up, so the first good check
+  says `1/2 DOWN` and `show stat` may say `UP -1/3`.
+- A check connection is reset, unless the server closed first; between two `connect` steps of an HTTP check the first one
+  is closed with a FIN.
+- The custom expect rules of the protocols record their result and the end of the ruleset records another, so one run can
+  raise the health twice.
+- `set server .. check-addr` refuses every address (`str2sa_range` without options), `check-port` answers nothing.
+- A slowstart ends with a second `Server x is UP.` message.
+- Two `http-check send` in one ruleset without a `connect` between make `-c` of the reference crash after its alert.
+- `expect custom` and http-check lines in a frontend inheriting a check from `defaults` crash it too.
+
+## Not covered by the script
+
+Reload in master-worker mode, TLS checks with certificates (the `tcp-check-ssl`, `tls_health_checks` VTCs do), queued
+requests (run `compare-http-exchanges/scripts/queues.py` after any change to server states).

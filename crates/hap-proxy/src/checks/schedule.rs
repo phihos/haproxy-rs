@@ -204,10 +204,10 @@ async fn task(
                 // Something asks for an earlier look.
                 let sooner = Instant::now()
                     + Duration::from_millis(interval(&shared, server).into());
-                if sooner >= due {
-                    continue;
+                if sooner < due {
+                    due = sooner;
+                    health.lock().fast = false;
                 }
-                due = sooner;
                 continue;
             }
         }

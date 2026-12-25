@@ -11,6 +11,8 @@ A case file defines CASES, a list of dicts:
              function (number, seconds since start) -> list of steps
     seconds  how long the proxy runs
     cli      [(seconds, command)], answers are compared
+    requests [(seconds, path)] sent to {fe}, the address of a frontend the config binds; what
+             the client gets is compared
     options  extra lines of `defaults` (default: log-health-checks)
     global   extra lines of `global`
 
@@ -25,7 +27,7 @@ Compared: what the proxy says on standard error, the CLI answers, and for every 
 what each connection received and how the proxy ended it. Times are compared as the
 gaps between connections, with a tolerance.
 """
-import os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import csv, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../..'))
 REF = os.environ.get('REF', '/home/user/upstream/ref/haproxy')
@@ -93,6 +95,12 @@ class Server:
                             break
                         if want is None and b'\r\n\r\n' in entry['got']:
                             break
+                elif what == 'answer':
+                    # The status a request's path names, 200 otherwise.
+                    asked = re.match(rb'GET /(\d{3})', entry['got'])
+                    status = asked.group(1) if asked else b'200'
+                    conn.sendall(b'HTTP/1.1 ' + status +
+                                 b' X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 elif what == 'send':
                     conn.sendall(step[1])
                 elif what == 'sleep':
@@ -146,11 +154,25 @@ def command(path, text):
             out += data
 
 
+def get(address, path):
+    """The status line of one request."""
+    host, port = address.split(':')
+    try:
+        with socket.create_connection((host, int(port)), 3) as s:
+            s.sendall(('GET %s HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n' % path).encode())
+            return s.recv(4096).split(b'\r\n')[0].decode()
+    except OSError as e:
+        return type(e).__name__
+
+
 def run(case, binary):
     with tempfile.TemporaryDirectory() as tmp:
         start = time.monotonic()
         servers = {n: Server(p, start) for n, p in case.get('servers', {}).items()}
         fields = {n: '127.0.0.1:%d' % s.port for n, s in servers.items()}
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            fields['fe'] = '127.0.0.1:%d' % probe.getsockname()[1]
         config = ('global\n  stats socket %s/sock level admin\n%sdefaults\n  mode %s\n'
                   '  timeout connect 1s\n  timeout client 2s\n  timeout server 2s\n%s') % (
             tmp, case.get('global', ''), case.get('mode', 'http'),
@@ -161,11 +183,16 @@ def run(case, binary):
         log = open(tmp + '/err', 'w+b')
         proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'], stdout=log, stderr=log)
         answers = []
+        acts = [(at, 'cli', text) for at, text in case.get('cli', [])]
+        acts += [(at, 'get', path) for at, path in case.get('requests', [])]
         try:
-            for at, text in sorted(case.get('cli', []), key=lambda c: c[0]):
+            for at, kind, text in sorted(acts, key=lambda c: c[0]):
                 time.sleep(max(0, start + at - time.monotonic()))
-                if proc.poll() is None:
-                    answers.append((text, command(tmp + '/sock', text)))
+                if proc.poll() is None and os.path.exists(tmp + '/sock'):
+                    if kind == 'cli':
+                        answers.append((text, command(tmp + '/sock', text)))
+                    else:
+                        answers.append(('GET ' + text, get(fields['fe'], text)))
             time.sleep(max(0, start + case.get('seconds', 1.0) - time.monotonic()))
         finally:
             proc.send_signal(signal.SIGKILL)
@@ -213,11 +240,10 @@ KEEP = ('status weight act bck chkfail chkdown lastchg downtime throttle check_s
 
 def mask_answer(text, answer):
     if text.startswith('show stat') and answer.startswith('# '):
-        rows = answer.splitlines()
-        names = rows[0][2:].split(',')
+        rows = list(csv.reader(answer.splitlines()))
+        names = [rows[0][0][2:]] + rows[0][1:]
         out = []
-        for row in rows[1:]:
-            values = row.split(',')
+        for values in rows[1:]:
             if len(values) > 10:
                 named = dict(zip(names, values))
                 # Whole seconds since some moment: which side of a boundary

@@ -163,17 +163,17 @@ case('rise-fall-default', 'backend b\n  option httpchk\n  default-server inter 2
      '  server s {s1} check\n', lambda n, t: http(OK if t < 0.5 else BAD), seconds=1.6)
 for state in ('fully-up', 'up', 'down', 'fully-down'):
     case('init-state-' + state, backend(H, 'check inter 300ms rise 2 fall 2 init-state ' + state),
-         http(OK), seconds=1.0, cli=[(0.05, STAT), (0.9, STAT)])
+         [RECV, ('sleep', 0.15), ('send', OK)], seconds=1.0, cli=[(0.07, STAT), (0.9, STAT)])
     case('init-state-%s-bad' % state,
          backend(H, 'check inter 300ms rise 2 fall 2 init-state ' + state), http(BAD))
 case('disabled', backend(H, 'check inter 300ms disabled'), http(OK), seconds=1.2,
      cli=[(0.1, STAT), (0.3, 'enable server b/s'), (0.35, STAT), (1.1, STAT)])
-case('maint-cli', backend(H), http(OK), seconds=2.0,
+case('maint-cli', backend(H, 'check inter 5s'), http(OK), seconds=2.0,
      cli=[(0.5, 'disable server b/s'), (0.55, STAT), (0.55, 'show servers state b'),
-          (1.2, 'enable server b/s'), (1.25, STAT), (1.9, STAT)])
-case('health-cli', backend(H), http(OK), seconds=2.0,
-     cli=[(0.5, 'set server b/s health down'), (0.55, STAT), (1.2, 'set server b/s health stopping'),
-          (1.25, STAT), (1.3, 'set server b/s health up'), (1.35, STAT)])
+          (1.27, 'enable server b/s'), (1.29, STAT), (1.9, STAT)])
+case('health-cli', backend(H, 'check inter 5s'), http(OK), seconds=2.0,
+     cli=[(0.5, 'set server b/s health down'), (0.55, STAT), (1.25, 'set server b/s health stopping'),
+          (1.27, STAT), (1.35, 'set server b/s health up'), (1.37, STAT)])
 case('disable-health', backend(H), http(OK), seconds=1.8,
      cli=[(0.4, 'disable health b/s'), (0.45, STAT), (1.2, 'enable health b/s'), (1.25, STAT),
           (1.3, 'enable health b/s2')])
@@ -194,8 +194,30 @@ case('track-maint', 'backend b\n  server s {s1} check inter 300ms\n'
 case('track-disabled', 'backend b\n  server s {s1} check inter 300ms disabled\n'
      'backend c\n  server t {s1} track b/s\n', [('hang',)],
      cli=[(0.3, 'show stat'), (0.4, 'enable server b/s'), (0.6, 'show stat')])
-case('observe-l7', backend(H, 'check inter 5s observe layer7 error-limit 1 on-error mark-down'), http(OK),
-     cli=[(0.5, STAT)])
+def by_path(n, t):
+    # Checks ask with OPTIONS and are answered well; requests of clients get what they name.
+    return [RECV, ('answer',)]
+
+
+FRONT = 'frontend f\n  bind {fe}\n  default_backend b\n'
+for action in ('fail-check', 'sudden-death', 'mark-down', 'fastinter'):
+    case('observe-l7-' + action, FRONT + backend(
+        H, 'check inter 2s fastinter 100ms observe layer7 error-limit 2 on-error %s' % action),
+        by_path, seconds=1.5, requests=[(0.2, '/500'), (0.25, '/404'), (0.3, '/500'),
+                                        (0.35, '/503'), (0.9, '/500'), (0.95, '/500')],
+        cli=[(0.39, STAT), (0.41, 'show stat b 4 -1'), (1.4, STAT)])
+case('observe-l4', FRONT + 'backend b\n  retries 0\n'
+     '  server s 127.0.0.1:1 check addr 127.0.0.1 port %d inter 5s observe layer4 error-limit 2 '
+     'on-error mark-down\n  server t {s1}\n' % 1, [RECV], seconds=0.8,
+     requests=[(0.2, '/a'), (0.3, '/b'), (0.4, '/c')], cli=[(0.6, STAT)])
+case('marked-down-shutdown', FRONT + backend(
+    H, 'check inter 200ms rise 1 fall 1 on-marked-down shutdown-sessions'),
+    lambda n, t: [RECV, ('answer',)], requests=[], cli=[(0.8, STAT)])
+case('all-down-backup', FRONT + 'backend b\n  option httpchk\n'
+     '  default-server inter 200ms rise 1 fall 1\n  server s {s1} check\n'
+     '  server t {s2} check backup\n', lambda n, t: http(OK if t < 0.4 or t > 1.0 else BAD),
+     seconds=1.6, requests=[(0.2, '/'), (0.8, '/'), (1.4, '/')])
+CASES[-1]['servers']['s2'] = [RECV, ('answer',)]
 case('slowstart', backend(H, 'check inter 500ms rise 1 fall 1 slowstart 4s weight 100'),
      lambda n, t: http(BAD if n == 0 else OK), seconds=5.5,
      cli=[(1.0, STAT), (2.6, STAT), (5.2, STAT)], unordered=False)

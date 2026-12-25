@@ -253,7 +253,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             settings.port,
             server.settings.ssl.enabled,
             check.port,
-            dumped(check.address.as_ref().or(configured)),
+            dumped(configured),
             dumped(
                 server
                     .settings
@@ -423,16 +423,12 @@ fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Optio
     if !run.health.lock().enabled {
         return warning("health checks are not enabled on this server".to_string());
     }
-    let ip = match address {
-        Some(text) => match parse_ip(text, None, None) {
-            Some(ip) => Some(ip),
-            None => {
-                let shown = String::from_utf8_lossy(text);
-                return warning(format!("invalid addr '{shown}'"));
-            }
-        },
-        None => None,
-    };
+    // C parses the address with no kind of address allowed, so that every
+    // one of them is refused.
+    if let Some(text) = address {
+        let shown = String::from_utf8_lossy(text);
+        return warning(format!("invalid addr '{shown}'"));
+    }
     let new_port = match port {
         Some(text) => {
             let (value, used) = strtol(text, 10);
@@ -447,12 +443,6 @@ fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Optio
         None => None,
     };
     let mut check = run.health.lock();
-    if let Some(ip) = ip {
-        check.address = Some(match ip {
-            IpAddr::V4(ip) => Address::V4(ip),
-            IpAddr::V6(ip) => Address::V6(ip),
-        });
-    }
     if let Some(port) = new_port {
         check.port = port;
     }

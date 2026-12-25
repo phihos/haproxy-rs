@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use hap_config::proxy::Server;
 use hap_config::proxy::server::InitState;
-use hap_core::addr::Address;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
@@ -46,8 +45,6 @@ pub struct CheckState {
     pub down_inter: u32,
     /// `port` and `set server ... check-port`, 0 for none.
     pub port: u16,
-    /// `set server ... check-addr`
-    pub address: Option<Address>,
     /// Errors seen in the traffic in a row.
     pub consecutive_errors: i32,
 }
@@ -98,7 +95,6 @@ impl CheckState {
             fast_inter: check.fast_inter,
             down_inter: check.down_inter,
             port: u16::try_from(check.port).unwrap_or(0),
-            address: None,
             consecutive_errors: 0,
         }
     }
@@ -240,7 +236,6 @@ mod tests {
             fast_inter: 100,
             down_inter: 5000,
             port: 0,
-            address: None,
             consecutive_errors: 3,
         }
     }
