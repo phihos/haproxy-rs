@@ -25,6 +25,7 @@ use hap_lua::api::RuleKind;
 use hap_sample::logformat::LogContext;
 use hap_sample::{Data, Direction, Sample, SmpType, opt};
 
+pub(crate) use maps::variables as variables_from_map;
 pub use redirect::{redirect, server_redirect};
 
 use crate::lua::{Refusal, Step};
@@ -468,6 +469,11 @@ fn apply<'a>(
                 });
             }
         }
+        Action::SetVarsFromMap {
+            scope,
+            map,
+            value_type,
+        } => maps::variables(*scope, map, *value_type, target),
         Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
             scopes.unset(var, limits);
         }),

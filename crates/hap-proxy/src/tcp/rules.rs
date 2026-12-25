@@ -16,7 +16,7 @@ use hap_sample::expr::Expr;
 use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 
 use crate::http_rules::Target;
-use crate::http_rules::{set_priority, set_retries};
+use crate::http_rules::{set_priority, set_retries, variables_from_map};
 use crate::lua::{Refusal, Step, Wake, run_action};
 use crate::stream::Stream;
 
@@ -206,6 +206,11 @@ pub fn run(
                         });
                     }
                 }
+                Action::SetVarsFromMap {
+                    scope,
+                    map,
+                    value_type,
+                } => variables_from_map(*scope, map, *value_type, stream),
                 Action::UnsetVar(var) => stream.with_vars(&mut |scopes, limits| {
                     scopes.unset(var, limits);
                 }),

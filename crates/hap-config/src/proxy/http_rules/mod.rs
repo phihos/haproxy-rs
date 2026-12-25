@@ -662,6 +662,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetMethod(_)
             | Action::SetVar { .. }
             | Action::UnsetVar(_)
+            | Action::SetVarsFromMap { .. }
             | Action::ReplaceHeader { .. }
             | Action::ReplaceLine { .. }
             | Action::SetLine { .. }

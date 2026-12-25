@@ -93,6 +93,7 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                                     // Any key stops it, as does the end.
                                     read = reader.read(&mut chunk) => match read {
                                         Ok(n) if n > 0 && follow.uninterruptible => {}
+                                        Ok(n) if n > 0 => break Ok(Vec::new()),
                                         _ => break Err(()),
                                     },
                                 }
