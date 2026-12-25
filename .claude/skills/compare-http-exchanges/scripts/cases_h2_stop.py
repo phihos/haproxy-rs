@@ -19,3 +19,12 @@ CASES = [
     c("ping-does-not-renew", HI + [GET, W, 0.5, ping(), 0.5, ping(), 0.5, ping(), ("wait", 1.0)], [REQ, RESP], listen=TIMED),
     c("half-header", HI + [frame(HEADERS, ES, 1, block()[:5]), ("wait", 1.5)], listen=TIMED),
 ]
+
+# close-spread-time: with "infinite" the client is left to close; a window so
+# short that every draw falls in it closes as without one.
+for name, value in (("spread-infinite", "infinite"), ("spread-short", "1ms")):
+    spread = TIMED.replace("    nbthread 1\n", "    nbthread 1\n    close-spread-time %s\n" % value)
+    CASES += [
+        c(name + "-idle", HI + ["USR1", ("wait", 1.5)], listen=spread, after=2.0),
+        c(name + "-busy", HI + [GET, 0.2, "USR1", ("wait", 1.5)], SLOW, listen=spread, after=2.0),
+    ]

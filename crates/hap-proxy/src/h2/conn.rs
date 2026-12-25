@@ -16,6 +16,7 @@ use tokio::time::Instant;
 
 pub use hap_http::h2::ErrorCode;
 
+use crate::filters::load;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H2_COUNTERS, h2};
 
@@ -40,10 +41,9 @@ pub struct Config {
     /// Bytes of request data a buffer takes.
     pub buffer_payload: u32,
     pub glitches: u32,
-    /// Whether reaching the threshold kills the connection: with
-    /// `tune.glitches.kill.cpu-usage` C does so only when it is that busy,
-    /// which is not measured here.
-    pub glitch_kill: bool,
+    /// The threshold kills the connection only while the thread is no more
+    /// idle than this (`tune.glitches.kill.cpu-usage`).
+    pub glitch_max_idle: u8,
     pub max_total_streams: u32,
     pub frames_at_once: u32,
     pub rst_at_once: u32,
@@ -79,7 +79,7 @@ impl Config {
             rx_buffers: rx_buffers.max(streams),
             buffer_payload: payload,
             glitches: h2.fe.glitches_threshold,
-            glitch_kill: global.tune.glitch_kill_max_idle >= 100,
+            glitch_max_idle: global.tune.glitch_kill_max_idle,
             max_total_streams: h2.fe_max_total_streams,
             frames_at_once: h2.fe.max_frames_at_once,
             rst_at_once: h2.fe_max_rst_at_once,
@@ -414,7 +414,7 @@ impl Conn {
         let threshold = self.config.glitches;
         if threshold != 0 && u64::from(self.glitches) >= (u64::from(threshold) * 3).div_ceil(4) {
             self.limit_streams();
-            if self.glitches >= threshold && self.config.glitch_kill {
+            if self.glitches >= threshold && load::idle_percent() <= self.config.glitch_max_idle {
                 self.fail(ErrorCode::EnhanceYourCalm);
                 return true;
             }

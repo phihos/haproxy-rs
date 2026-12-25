@@ -57,6 +57,8 @@ struct Timers {
     request: Option<Duration>,
     keep_alive: Option<Duration>,
     deadline: Option<Instant>,
+    /// By when a soft stop wants idle connections gone (`close-spread-time`).
+    spread_end: Option<Instant>,
 }
 
 impl Timers {
@@ -82,7 +84,36 @@ impl Timers {
             };
             idle.map(|l| conn.idle_start + l).or(after(self.client))
         };
+        // Idle connections are closed all over the window of a soft stop.
+        if conn.attached == 0
+            && conn.pending() == 0
+            && let Some(end) = self.spread_end
+        {
+            if end <= now {
+                self.deadline = Some(now);
+            } else if self.deadline.is_none_or(|d| d >= end) {
+                self.deadline = Some(now + within(end - now));
+            }
+        }
     }
+
+    /// Whether a connection of a stopping frontend says goodbye now: at once,
+    /// more likely the further the window of `close-spread-time` is gone, or
+    /// never where the client is to close (`h2_process`).
+    fn says_goodbye(&mut self, spread: Duration, active: bool) -> bool {
+        if spread.is_zero() {
+            return active;
+        }
+        let end = *self.spread_end.get_or_insert(Instant::now() + spread);
+        let remaining = end.saturating_duration_since(Instant::now());
+        remaining <= within(spread)
+    }
+}
+
+/// A time below `limit`, any of them.
+fn within(limit: Duration) -> Duration {
+    let millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+    Duration::from_millis(u64::from(crate::runtime::random()) % millis.max(1))
 }
 
 /// Serves the connection `transport` of `session`, of which `received` has
@@ -123,6 +154,7 @@ pub(crate) async fn run(
         request: millis(timeouts.http_request),
         keep_alive: millis(timeouts.http_keep_alive),
         deadline: None,
+        spread_end: None,
     };
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
@@ -143,6 +175,10 @@ pub(crate) async fn run(
     let mut output: Vec<u8> = Vec::new();
     let mut written = 0;
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
+    // C looks at a soft stop when it wakes the connection for it, and at each
+    // event of the connection.
+    let spread = Duration::from_millis(shared.global.close_spread_ms.into());
+    let mut looks = true;
     loop {
         let mut events = Events::default();
         {
@@ -153,7 +189,9 @@ pub(crate) async fn run(
             }
             demux.run(conn, &parsing, closed, &mut events);
             // A frontend which stops says so once.
-            if shared.closing(session.frontend)
+            if std::mem::take(&mut looks)
+                && shared.closing(session.frontend)
+                && timers.says_goodbye(spread, shared.global.active_close)
                 && !conn.goaway_sent
                 && !conn.goaway_failed
                 && conn.phase < Phase::Error
@@ -248,9 +286,13 @@ pub(crate) async fn run(
         };
         match event {
             Event::Read(0) => closed = true,
-            Event::Read(_) | Event::Woken => {}
+            Event::Read(_) => looks = true,
+            Event::Woken => {}
             // The channel goes with the process.
-            Event::Stopping(open) => watching = open,
+            Event::Stopping(open) => {
+                watching = open;
+                looks = true;
+            }
             Event::Wrote(0) => {
                 closed = true;
                 let mut conn = link.borrow_mut();

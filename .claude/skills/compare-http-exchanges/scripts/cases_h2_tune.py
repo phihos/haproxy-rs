@@ -37,6 +37,9 @@ CASES = [
     c("over-limit", "tune.h2.fe.max-concurrent-streams 1", [headers(1) + headers(3) + headers(5), ("wait", 0.6)], unordered=True),
     c("total-streams", "tune.h2.fe.max-total-streams 2;tune.h2.fe.max-concurrent-streams 1", GETS),
     c("glitches", "tune.h2.fe.glitches-threshold 4", [BAD(1), BAD(3), BAD(5), ("wait", 0.2), BAD(7), ("wait", 0.5)]),
+    # an idle proxy is not as busy as asked for: it says GOAWAY and goes on
+    c("glitches-busy-only", "tune.h2.fe.glitches-threshold 4;tune.glitches.kill.cpu-usage 50",
+      [BAD(1), BAD(3), BAD(5), ("wait", 0.8), BAD(7), BAD(9), ("wait", 0.5), headers(11), ("wait", 0.3)]),
     c("frames-at-once", "tune.h2.fe.max-frames-at-once 2;tune.h2.fe.max-rst-at-once 1", [ping(b"%08d" % i) for i in range(9)] + [("wait", 0.3)]),
     c("log-none", "tune.h2.log-errors none", [BAD(1), data(9, b"x"), ("wait", 0.3)]),
     c("log-connection", "tune.h2.log-errors connection", [BAD(1), data(9, b"x"), ("wait", 0.3)]),
