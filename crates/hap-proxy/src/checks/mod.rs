@@ -199,6 +199,11 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
 /// What a command asks of a server.
 pub fn command(shared: &Arc<Shared>, server: (usize, usize), changes: &[Change]) {
     let _one_at_a_time = shared.changes.lock();
+    command_held(shared, server, changes);
+}
+
+/// [`command`] for a caller which holds [`Shared::changes`] already.
+pub fn command_held(shared: &Arc<Shared>, server: (usize, usize), changes: &[Change]) {
     for &change in changes {
         let reason: &[u8] = match change {
             Change::Health(_) => b", changed from CLI",

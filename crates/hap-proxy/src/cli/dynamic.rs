@@ -251,11 +251,12 @@ fn del_server(client: &mut Client, args: &Args<'_>) -> Answer {
 }
 
 /// Puts the server into maintenance, as a removal in the background does, and
-/// says what C then puts in front of the messages that follow.
+/// says what C then puts in front of the messages that follow. The caller
+/// holds [`Shared::changes`](crate::runtime::Shared).
 fn set_maint(client: &Client, server: (usize, usize)) -> &'static str {
     let run = &client.shared.states[server.0].servers[server.1];
     if !run.settings().maint {
-        checks::command(
+        checks::command_held(
             &client.shared,
             server,
             &[Change::Maint(true), Change::Drain(false)],
@@ -277,12 +278,13 @@ fn flag(client: &Client, server: (usize, usize)) {
 fn purge_server(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let shared = client.shared.clone();
+    // From finding it to removing it: another client may ask the same.
+    let _one_at_a_time = shared.changes.lock();
     let server = named(client, args.get(2))?;
     let by = match dynamic::removable(&shared, server, true) {
         Err(refusal @ Refusal::Never(_)) => return Err(removal_refused(refusal)),
         _ => set_maint(client, server),
     };
-    let _one_at_a_time = shared.changes.lock();
     let name = name_of(client, server);
     if dynamic::removable(&shared, server, false).is_ok() {
         dynamic::remove(&shared, server);
@@ -307,6 +309,7 @@ fn purge_all_servers(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = client.shared.clone();
     let at = find(&shared, backend, Caps::BE).ok_or_else(|| error("No such backend.\n"))?;
     let (mut removed, mut scheduled, mut skipped) = (0, 0, 0);
+    let _one_at_a_time = shared.changes.lock();
     let numbers: Vec<usize> = shared.proxies[at].servers.live().map(|(n, _)| n).collect();
     for number in numbers {
         let server = (at, number);
@@ -318,7 +321,6 @@ fn purge_all_servers(client: &mut Client, args: &Args<'_>) -> Answer {
             continue;
         }
         let by = set_maint(client, server);
-        let _one_at_a_time = shared.changes.lock();
         let name = name_of(client, server);
         if dynamic::removable(&shared, server, false).is_ok() {
             dynamic::remove(&shared, server);
