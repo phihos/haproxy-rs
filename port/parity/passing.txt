@@ -266,6 +266,7 @@ reg-tests/ssl/h2_fe_enabled.vtc
 reg-tests/ssl/issuers_chain_path.vtc
 reg-tests/ssl/new_del_ssl_cafile.vtc
 reg-tests/ssl/new_del_ssl_crlfile.vtc
+reg-tests/ssl/ocsp_compat_check.vtc
 reg-tests/ssl/set_ssl_bug_2265.vtc
 reg-tests/ssl/set_ssl_cafile.vtc
 reg-tests/ssl/set_ssl_cert.vtc
