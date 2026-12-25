@@ -1,15 +1,16 @@
 title = "Bandwidth limits and the trace filter at run time"
 status = "ready"
 priority = 5
-depends_on = ["compression", "lua-filters", "h2-backend"]
+depends_on = ["compression", "lua-filters"]
 touches = ["crates/hap-proxy/src/filters/"]
 subsystems = []
 upstream = ["src/flt_bwlim.c", "src/flt_trace.c", "src/filters.c: the calls of the analyzers"]
-vtc = ["reg-tests/http-messaging/websocket.vtc", "reg-tests/filters/global-order.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc"]
+vtc = ["reg-tests/filters/global-order.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc"]
 details = """
 config-bwlim parses them and a start refuses them (Context::not_served). bwlim-in and bwlim-out per stream and shared through a stick table, set-bandwidth-limit in the four rule sets, min-size, periods; the trace filter
 with quiet, random-forwarding and hexdump. compression builds the way filters see a stream: use it, for HTTP and TCP and in the order of Proxy::filters.
 `-c` of a `filter trace` without quiet ends with `<time> [<name>] filter deinitialized` on stderr in C, ours prints nothing: do this first.
 A bandwidth limit holds the stream without polling, and does not keep a stream whose client left. Compare the bytes per second with the reference, for one and for 200 streams.
 Limits per stream and trace first: five tests of reg-tests/filters need only those beside Lua. Limits shared through a stick table wait for stick-table-runtime: leave them refused by name until then.
+http-messaging/websocket.vtc needs bandwidth limits and HTTP/2 to servers: port parity adds it when both are on main.
 """
