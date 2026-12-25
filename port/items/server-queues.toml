@@ -1,5 +1,5 @@
 title = "Server and backend queues, retries, redispatch"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["server-connections", "tcp-proxying", "balance-algorithms"]
 touches = ["crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-proxy/src/server/queue.rs", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/server/state.rs", "crates/hap-proxy/src/server/tests.rs", "crates/hap-proxy/src/stream/queue.rs"]

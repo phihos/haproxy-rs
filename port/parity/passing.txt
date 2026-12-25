@@ -1,3 +1,4 @@
+reg-tests/balance/balance-hash-maxconn.vtc
 reg-tests/balance/balance-rr.vtc
 reg-tests/balance/balance-uri.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
@@ -80,6 +81,7 @@ reg-tests/http-rules/replace_uri.vtc
 reg-tests/log/load_balancing.vtc
 reg-tests/log/log_filtering.vtc
 reg-tests/log/log_uri.vtc
+reg-tests/proxy/retry_on.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/cook.vtc
 reg-tests/sample_fetches/hashes.vtc
@@ -92,6 +94,7 @@ reg-tests/ssl/wrong_ctx_storage.vtc
 reg-tests/startup/check_condition.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
+reg-tests/stream/set-retries.vtc
 reg-tests/stream/unique-id.vtc
 reg-tests/tcp-rules/default_rules.vtc
 reg-tests/webstats/missing-stats-fields.vtc
