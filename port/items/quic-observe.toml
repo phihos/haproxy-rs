@@ -8,5 +8,7 @@ upstream = ["src/quic_rules.c, src/quic_cli.c, src/quic_stats.c, src/quic_trace.
 vtc = []
 details = """
 Evaluation of `quic-initial` rules, `show quic` in all its forms and `clear` of its limits, the columns of quic and h3 in `show stat` (hap_http::h3::Counters has its own), the traces when the trace subsystem exists.
+Left by quic-frontend, differences in logs and answers: %B of a download that was aborted, %U of a POST denied at its head, `CH--` for a client that goes silent before its request, SETTINGS sent before CONNECTION_CLOSE when tune.h3 glitches-threshold is 1,
+`allow-0rtt` on QUIC bind lines (refuses the start), hq-interop (not served).
 Mux::gap_limit() of hap-quic feeds quic_ncbuf_gap_limit.
 """

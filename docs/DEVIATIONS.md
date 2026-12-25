@@ -18,6 +18,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - Addresses of memory in answers (`#0x...` of map and ACL entries, `unknown(0x...)`) are numbers of our own in the same form. Commands take them as in C.
 - A cache takes its memory as it fills, up to `total-max-size`, where C maps all of it at the start and refuses to start with "Unable to allocate cache." if it cannot.
 
+- QUIC bind lines: rustls sends no session ticket to a client whose ClientHello lacks `psk_key_exchange_modes`, OpenSSL does; such a client could not use it.
 - QUIC to servers: a rustls connection cannot change its version, so `version_information` offers a server only the version in use, not V1, V2 and draft29.
 - Tasks have no priority here: `set-nice` and `nice` are read and change nothing; `tune.max-rules-at-once` neither, rules run through without a pause.
 
