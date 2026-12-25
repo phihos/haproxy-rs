@@ -23,6 +23,9 @@ pub(crate) enum Member {
     /// A `log-forward` section, which is not among C's `main_proxies`: it is
     /// neither dumped nor told of a hard stop.
     Forward(usize),
+    /// The frontend of a `peers` section, which is paused and resumed like
+    /// the others and is in none of the lists of proxies.
+    Peers(usize),
 }
 
 /// `GLOBAL` is made where the first `stats socket` stands, so after the
@@ -36,7 +39,7 @@ pub(crate) fn members(shared: &Shared) -> Vec<Member> {
                 let proxy = &shared.proxies[at];
                 proxy.file == socket.file && proxy.line > socket.line
             }
-            Member::Cli | Member::Forward(_) => false,
+            Member::Cli | Member::Forward(_) | Member::Peers(_) => false,
         });
         let same_file = shared.proxies.live().any(|(_, p)| p.file == socket.file);
         let at = after.unwrap_or(if same_file { all.len() } else { 0 });
@@ -50,6 +53,7 @@ fn member_of(owner: Owner) -> Member {
         Owner::Frontend { proxy, .. } => Member::Proxy(proxy),
         Owner::Cli { .. } => Member::Cli,
         Owner::Forward { section, .. } => Member::Forward(section),
+        Owner::Peers { section, .. } => Member::Peers(section),
     }
 }
 
@@ -58,13 +62,14 @@ fn name(shared: &Shared, member: Member) -> &[u8] {
         Member::Cli => b"GLOBAL",
         Member::Proxy(at) => &shared.proxies[at].name,
         Member::Forward(at) => &shared.logs.forward_sections[at].proxy.name,
+        Member::Peers(at) => shared.peers.sections[at].local_name(),
     }
 }
 
 /// `proxy_cap_str`
 fn kind(shared: &Shared, member: Member) -> &'static str {
     match member {
-        Member::Cli | Member::Forward(_) => "frontend",
+        Member::Cli | Member::Forward(_) | Member::Peers(_) => "frontend",
         Member::Proxy(at) => {
             let caps = shared.proxies[at].caps;
             if caps.contains(Caps::LISTEN) {
@@ -86,7 +91,7 @@ fn warn(shared: &Shared, member: Option<Member>, message: &[u8]) {
     match member {
         Some(Member::Proxy(at)) => log::proxy_line(shared, at, log::WARNING, message),
         Some(Member::Forward(at)) => log::forward_line(shared, at, log::WARNING, message),
-        Some(Member::Cli) | None => {}
+        Some(Member::Cli | Member::Peers(_)) | None => {}
     }
 }
 
@@ -138,6 +143,7 @@ fn is_paused(shared: &Shared, member: Member) -> bool {
         Member::Forward(at) => shared.logs.forward_sections[at]
             .paused
             .load(Ordering::Acquire),
+        Member::Peers(at) => shared.peers.sections[at].paused.load(Ordering::Acquire),
         Member::Proxy(at) => shared.states[at].status() == Status::Paused,
     }
 }
@@ -146,6 +152,9 @@ fn set_paused(shared: &Shared, member: Member, paused: bool) {
     match member {
         Member::Cli => shared.cli_paused.store(paused, Ordering::Release),
         Member::Forward(at) => shared.logs.forward_sections[at]
+            .paused
+            .store(paused, Ordering::Release),
+        Member::Peers(at) => shared.peers.sections[at]
             .paused
             .store(paused, Ordering::Release),
         Member::Proxy(at) => {
@@ -222,6 +231,12 @@ fn backlog(shared: &Shared, at: usize) -> u32 {
         }
         Owner::Cli { .. } => {
             hap_net::listener_backlog(0, shared.global.stats.max_conn.max(0) as u32, 0, 0)
+        }
+        Owner::Peers { section, bind } => {
+            let section = &shared.peers.sections[section];
+            let line = &section.binds[bind];
+            // Its frontend has no `backlog` but that of its `default-bind`.
+            hap_net::listener_backlog(line.backlog, 0, line.max_conn, section.max_connections)
         }
         Owner::Forward { section, bind } => {
             let proxy = &shared.logs.forward_sections[section].proxy;
@@ -330,6 +345,7 @@ pub(crate) fn resume_all(shared: &Shared) {
 /// The soft stop of `SIGUSR1`, which `grace` puts off: returns for how long.
 /// [`stop_now`] is then still to be called.
 pub(crate) fn soft_stop(shared: &Shared) -> Option<Duration> {
+    crate::peers::hold(shared);
     let grace = crate::server::millis(shared.global.grace_ms);
     let Some(grace) = grace else {
         stop_now(shared);
@@ -371,7 +387,7 @@ pub(crate) fn stop_now(shared: &Shared) {
         .into_iter()
         .map(|(_, member)| member)
         .filter(|&member| match member {
-            Member::Cli => false,
+            Member::Cli | Member::Peers(_) => false,
             Member::Forward(_) => true,
             Member::Proxy(at) => {
                 // `shutdown frontend` has stopped one and said so.
@@ -379,6 +395,7 @@ pub(crate) fn stop_now(shared: &Shared) {
             }
         })
         .collect();
+    crate::peers::unlisten(shared);
     shared.state.send_replace(State::Stopping);
     // The threads drop their descriptors, and with these the sockets go.
     for listener in &shared.listeners {
@@ -387,7 +404,7 @@ pub(crate) fn stop_now(shared: &Shared) {
     wake(shared);
     for member in order {
         let (frontend, backend, logged) = match member {
-            Member::Cli => continue,
+            Member::Cli | Member::Peers(_) => continue,
             Member::Proxy(at) => {
                 let state = &shared.states[at];
                 let mode = shared.proxies[at].mode;
@@ -425,6 +442,7 @@ fn frontend_connections(shared: &Shared, member: Member) -> u32 {
         Member::Forward(at) => shared.logs.forward_sections[at]
             .connections
             .load(Ordering::Relaxed),
+        Member::Peers(_) => 0,
     }
 }
 
@@ -439,7 +457,7 @@ pub(crate) fn hard_stop(shared: &Shared) {
         let frontend = match member {
             Member::Cli => true,
             Member::Proxy(at) => shared.proxies[at].caps.contains(Caps::FE),
-            Member::Forward(_) => false,
+            Member::Forward(_) | Member::Peers(_) => false,
         };
         let left = frontend_connections(shared, member);
         if !frontend || left == 0 {
@@ -479,7 +497,7 @@ struct Tally {
 impl Tally {
     fn of(shared: &Shared, member: Member) -> Tally {
         match member {
-            Member::Forward(_) => Tally::default(),
+            Member::Forward(_) | Member::Peers(_) => Tally::default(),
             // A command line connection is a session of its own backend.
             Member::Cli => {
                 let now = frontend_connections(shared, member);

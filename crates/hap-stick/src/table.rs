@@ -270,7 +270,10 @@ impl Table {
             .keys
             .get(&entry.key[..])
             .is_some_and(|found| Arc::ptr_eq(&found.0, entry));
-        if !there || entry.refs.load(Ordering::Acquire) != 0 || !wanted(entry) || !self.forget(entry)
+        if !there
+            || entry.refs.load(Ordering::Acquire) != 0
+            || !wanted(entry)
+            || !self.forget(entry)
         {
             return false;
         }

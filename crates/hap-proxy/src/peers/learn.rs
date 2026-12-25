@@ -85,11 +85,7 @@ pub(super) fn switch(peer: &mut Peer, body: &[u8]) -> Result<(), Malformed> {
 }
 
 /// The peer says what it calls one of our tables and what it sends of it.
-pub(super) fn definition(
-    section: &Section,
-    peer: &mut Peer,
-    body: &[u8],
-) -> Result<(), Malformed> {
+pub(super) fn definition(section: &Section, peer: &mut Peer, body: &[u8]) -> Result<(), Malformed> {
     let mut cursor = Cursor::new(body);
     let id = int(&mut cursor)? as i32;
     let name_length = int(&mut cursor)? as i32;
@@ -265,7 +261,11 @@ fn learn_data(
 }
 
 /// The bytes of the key of an update, as `table` keeps them.
-fn key_of<'a>(table: &Table, cursor: &mut Cursor<'a>, number: &'a mut [u8; 4]) -> Result<&'a [u8], Malformed> {
+fn key_of<'a>(
+    table: &Table,
+    cursor: &mut Cursor<'a>,
+    number: &'a mut [u8; 4],
+) -> Result<&'a [u8], Malformed> {
     let settings = table.settings();
     match settings.key_type {
         KeyType::Str => {

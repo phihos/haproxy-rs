@@ -3,10 +3,9 @@
 //! C: peers.c: peer_send_msgs(), peer_send_teachmsgs(),
 //! peer_prepare_updatemsg(), peer_prepare_switchmsg()
 
-
+use hap_core::hash::xxh64;
 use hap_core::number::encode_varint;
 use hap_stick::{DataType, EntryRef, KeyType, Kind};
-use hap_core::hash::xxh64;
 
 use super::dict::ENTRIES;
 use super::wire;

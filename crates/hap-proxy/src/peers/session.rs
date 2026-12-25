@@ -59,7 +59,10 @@ impl Input {
     async fn read(&mut self, reader: &mut (impl AsyncRead + Unpin)) -> bool {
         let space = self.space().min(4096);
         self.buffer.reserve(space);
-        matches!(reader.take(space as u64).read_buf(&mut self.buffer).await, Ok(1..))
+        matches!(
+            reader.take(space as u64).read_buf(&mut self.buffer).await,
+            Ok(1..)
+        )
     }
 
     /// The next line, without its end. `Err` if there will be none.
@@ -553,8 +556,7 @@ async fn messages(
                 yield_now().await;
                 if !out.bytes.is_empty() {
                     // as much as goes without waiting
-                    if let Ok(Ok(n @ 1..)) =
-                        timeout(Duration::ZERO, writer.write(&out.bytes)).await
+                    if let Ok(Ok(n @ 1..)) = timeout(Duration::ZERO, writer.write(&out.bytes)).await
                     {
                         out.bytes.drain(..n);
                         written = Instant::now();

@@ -18,6 +18,7 @@ use tokio::time::sleep;
 use super::session::{self, HEARTBEAT};
 use super::wire;
 use super::{AppState, LearnState, Peer, Section, SessionRef, State, flag, resync};
+use crate::Owner;
 use crate::runtime::Shared;
 
 /// `PEER_RESYNC_TIMEOUT`, `PEER_RECONNECT_TIMEOUT` and
@@ -173,11 +174,7 @@ struct Connect {
 /// `peer_session_create()`
 fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u32) -> Connect {
     peer.new_connections += 1;
-    let wait = if stopping {
-        LOCAL_RECONNECT
-    } else {
-        RECONNECT
-    };
+    let wait = if stopping { LOCAL_RECONNECT } else { RECONNECT };
     peer.reconnect = tick::add(now, wait);
     peer.heartbeat = 0;
     peer.status = wire::CONNECTING;
@@ -291,26 +288,16 @@ fn running(
     next
 }
 
-/// What a stopping process still does for the one which replaces it.
-#[derive(Default)]
-struct Stopping {
-    /// The stop has been taken note of.
-    seen: bool,
-    /// The process is being held for the lesson (`dont_stop`).
-    holds: bool,
-}
-
 /// One run of a stopping process (`__process_stopping_peer_sync`).
 fn stopping(
     shared: &Shared,
     section: &Section,
     state: &mut State,
-    job: &mut Stopping,
+    seen: &mut bool,
     connects: &mut Vec<Connect>,
     now: u32,
 ) -> u32 {
-    let signal = !job.seen;
-    job.seen = true;
+    let signal = !std::mem::replace(seen, true);
     for at in 0..section.peers.len() {
         acknowledge(section, state, at, now);
         if signal {
@@ -324,15 +311,13 @@ fn stopping(
         }
     }
     if signal {
-        shared.jobs.fetch_add(1, Ordering::Relaxed);
-        job.holds = true;
         state.resync_timeout = tick::add(now, RESYNC);
         state.peers[section.local].reconnect = tick::add(now, 0);
     }
-    let release = |job: &mut Stopping| {
-        if job.holds {
-            job.holds = false;
-            shared.jobs.fetch_sub(1, Ordering::Relaxed);
+    let holds = || section.holds.load(Ordering::Acquire);
+    let release = || {
+        if section.holds.swap(false, Ordering::AcqRel) {
+            shared.jobs.fetch_sub(1, Ordering::AcqRel);
             shared.released.notify_waiters();
         }
     };
@@ -340,7 +325,7 @@ fn stopping(
     let peer = &mut state.peers[section.local];
     let mut next = 0;
     if peer.flags & flag::LOCAL_TEACH_COMPLETE != 0 {
-        release(job);
+        release();
     } else if peer.session.is_none() {
         if state.resync_timeout == 0 {
             state.resync_timeout = tick::add(now, RESYNC);
@@ -352,12 +337,12 @@ fn stopping(
         if finished && !tick::is_expired(state.resync_timeout, now) && hopeful {
             if !tick::is_expired(peer.reconnect, now) {
                 next = first(next, peer.reconnect);
-            } else if job.holds {
+            } else if holds() {
                 connects.push(create(section, peer, section.local, true, now));
             }
         } else {
             // The new process cannot be taught: stop without it.
-            release(job);
+            release();
         }
     } else if peer.status == wire::SUCCESS {
         state.resync_timeout = 0;
@@ -370,14 +355,14 @@ fn stopping(
 
 async fn run(shared: Arc<Shared>, section: Arc<Section>) {
     let mut changes = shared.state.subscribe();
-    let mut job = Stopping::default();
+    let mut seen = false;
     let mut connects = Vec::new();
     loop {
         let now = crate::stick::now(shared.clock);
         let next = {
             let mut state = section.state.lock();
             if shared.stopping() {
-                stopping(&shared, &section, &mut state, &mut job, &mut connects, now)
+                stopping(&shared, &section, &mut state, &mut seen, &mut connects, now)
             } else {
                 running(&shared, &section, &mut state, &mut connects, now)
             }
@@ -403,6 +388,26 @@ async fn run(shared: Arc<Shared>, section: Arc<Section>) {
                     return;
                 }
             }
+        }
+    }
+}
+
+/// Holds a process which a soft stop is to end until each section has taught
+/// the one which replaces it or has given up (`dont_stop`).
+pub(crate) fn hold(shared: &Shared) {
+    for section in &shared.peers.sections {
+        if !section.holds.swap(true, Ordering::AcqRel) {
+            shared.jobs.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// Takes no connection to a section any more, before anything learns of the
+/// stop, so that the one to the new process does not come back here.
+pub(crate) fn unlisten(shared: &Shared) {
+    for listener in &shared.listeners {
+        if matches!(listener.owner, Owner::Peers { .. }) {
+            listener.socket.lock().take();
         }
     }
 }

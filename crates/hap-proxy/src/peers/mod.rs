@@ -15,7 +15,7 @@ mod teach;
 mod wire;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use hap_config::bind::BindLine;
 use hap_config::global::Global;
@@ -31,7 +31,7 @@ use hap_tls::client::Client;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
-pub(crate) use sync::start;
+pub(crate) use sync::{hold, start, unlisten};
 
 use crate::runtime::Shared;
 use crate::server::tls::Clients;
@@ -205,6 +205,10 @@ pub(crate) struct Section {
     /// In the order of their registration.
     pub(super) tables: Vec<SharedTable>,
     pub(super) state: Mutex<State>,
+    /// A soft stop waits for this section.
+    pub(super) holds: AtomicBool,
+    /// `PR_FL_PAUSED` of its frontend.
+    pub(crate) paused: AtomicBool,
     /// Wakes the task of the section.
     pub(super) wake: Arc<Notify>,
     /// Connections accepted now.
@@ -349,6 +353,11 @@ fn server_address(server: &Server) -> Address {
 }
 
 impl Section {
+    /// The name of the local peer, which its frontend has.
+    pub(crate) fn local_name(&self) -> &[u8] {
+        &self.local_name
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new(
         config: &PeersSection,
@@ -406,10 +415,7 @@ impl Section {
             let wake = wake.clone();
             shared.table.share(Box::new(move || wake.notify_one()));
         }
-        let states = peers
-            .iter()
-            .map(|_| Peer::new(shared.len()))
-            .collect();
+        let states = peers.iter().map(|_| Peer::new(shared.len())).collect();
         let max_connections = 3 * peers.len() as u32;
         Arc::new(Section {
             name: config.name.clone(),
@@ -425,6 +431,8 @@ impl Section {
                 peers: states,
             }),
             wake,
+            holds: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             connections: Arc::default(),
             max_connections,
             max_updates,
@@ -448,7 +456,11 @@ impl Section {
         }
         self.counts.active.fetch_sub(1, Ordering::Relaxed);
         peer.dictionary.flush();
-        (peer.remote_table, peer.last_local_table, peer.stop_local_table) = (None, None, None);
+        (
+            peer.remote_table,
+            peer.last_local_table,
+            peer.stop_local_table,
+        ) = (None, None, None);
         // Table definitions count for the session only.
         for table in &mut peer.tables {
             table.remote_id = 0;
