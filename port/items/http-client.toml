@@ -10,4 +10,5 @@ details = """
 The client that OCSP updates, Lua's core.httpclient and ACME use, with its three internal proxies and settings (httpclient.*), and `httpclient <method> <uri>` in expert mode. Requests go through the usual streams and
 server connections. Before the start: check the names of the source files.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: lua/lua_httpclient.vtc.
+The globals httpclient.* (retries, timeout.connect, ssl.*, resolvers.*) belong here: they refuse the start today.
 """
