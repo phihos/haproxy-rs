@@ -44,6 +44,8 @@ struct Outgoing<'a> {
     sent: bool,
     /// The service has no more to add.
     ended: bool,
+    /// The service's buffer has been emptied into the response since it last ran.
+    took: bool,
 }
 
 /// Moves what the service has produced into the response of the stream, as far as there is room.
@@ -59,7 +61,9 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io) -> u64 {
         }
         match block {
             Block::Data(data) => {
-                let count = data.len().min(stream.response.free_data());
+                // What waits for rules leaves them room, as the service's own buffer does.
+                let room = stream.response.free_data().saturating_sub(io.reserve);
+                let count = data.len().min(room);
                 let stored = match count {
                     0 => 0,
                     _ => stream.response.push_data(&data[..count], false),
@@ -95,7 +99,9 @@ impl Outgoing<'_> {
         io: &mut Io,
         (timeout, early): (Option<Duration>, bool),
     ) -> Result<bool, End<'r>> {
-        stream.record.bytes_out += take_response(stream, io);
+        let took = take_response(stream, io);
+        self.took = took != 0;
+        stream.record.bytes_out += took;
         if !self.head_done {
             let Some(line) = stream.response.status_line() else {
                 return Ok(false);
@@ -282,6 +288,7 @@ pub(super) async fn run<C: Client>(
         head_done: false,
         sent: false,
         ended: false,
+        took: false,
     };
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
@@ -334,8 +341,9 @@ pub(super) async fn run<C: Client>(
                 break None;
             }
             // What makes it worth another turn at once: room which has just been made, or what is left over.
+            let room = delivered || out.took;
             let mut until = match step {
-                Some(Step::Wait(at)) if !delivered => at,
+                Some(Step::Wait(at)) if !room => at,
                 Some(Step::Wait(_) | Step::Yield | Step::Done | Step::Failed) => {
                     Some(Instant::now())
                 }
