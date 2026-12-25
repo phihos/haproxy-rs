@@ -28,6 +28,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only where C 3.6-dev2 crashes, never returns, uses memory that is freed or not initialised, or grows without limit.
 
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
+- Two more crashes at `-c`: an `httpclient.ssl.ca-file` which cannot be loaded (ours prints the same alerts and exits with 1), and a `userlist` without groups whose user names one (ours says that there is no such group and exits with 1).
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
 - `-c` crashes on a line in an `fcgi-app` section whose header has no name; ours reports the missing name and goes on.
 - `-c` crashes on a `peers` section with a `bind` line after one without an address, and where the local peer has such a `bind` line and no `server` line that can be used; ours goes on with the checks.

@@ -1,0 +1,14 @@
+title = "Messages at run time keep raw bytes: CLI answers, logs of checks and servers, Lua names"
+status = "ready"
+priority = 7
+depends_on = ["config-message-bytes", "stick-table-cli"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/lib.rs", "crates/hap-proxy/src/tls/build.rs", "crates/hap-proxy/src/stream/options.rs", "crates/hap-tls/src/", "crates/hap-sample/src/registry.rs"]
+subsystems = ["cli", "checks"]
+upstream = ["src/cli.c, src/server.c, src/check.c, src/proxy.c, src/server_state.c: messages with names, addresses and file contents"]
+vtc = []
+details = """
+config-message-bytes made the messages of -c and of the start bytes (hap_core::msg!). At run time about 55 places still go through from_utf8_lossy (grep -rn from_utf8_lossy crates/hap-proxy/src crates/hap-tls/src), which turns a byte that is no UTF-8 into three others.
+Take each: names of backends, servers and files in CLI answers and refusals, log lines about servers and checks, the state file, header rewriting, names in certificates. Where it only looks something up or parses a number, say so and leave it.
+Also: Lua names that are not UTF-8 (lua_name() in crates/hap-sample/src/registry.rs, and the action lists of http_rules and tcp_rules which leave them out).
+Proof: compare-cli and compare-checks with bytes above 127 and control characters in names, arguments and files.
+"""
