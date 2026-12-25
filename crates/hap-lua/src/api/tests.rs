@@ -76,6 +76,7 @@ struct Stream {
     service: Fed,
     signal: Option<Arc<dyn Signal>>,
     subscribed: Vec<Subscribed>,
+    connected: Vec<Arc<Socket>>,
 }
 
 /// A stream which knows nothing of itself.
@@ -109,6 +110,12 @@ impl Host for Stream {
     }
     fn subscribe(&mut self, subscribed: Subscribed) {
         self.subscribed.push(subscribed);
+    }
+    fn sockets(&mut self) -> bool {
+        true
+    }
+    fn connect_socket(&mut self, socket: Arc<Socket>, _: std::net::SocketAddr) {
+        self.connected.push(socket);
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
@@ -995,4 +1002,74 @@ fn events_reach_the_functions_which_asked_for_them() {
         }
     }
     assert_eq!(left, QUEUE_LIMIT);
+}
+
+#[test]
+fn sockets_give_lines_and_counts_and_send_within_their_room() {
+    let script = "
+        core.register_task(function()
+            local s = core.tcp()
+            core.Info(tostring(s:settimeout(0.5)) .. tostring(s:receive()))
+            core.Info(tostring(s:connect('127.0.0.1', 25)))
+            core.Info(s:receive())
+            core.Info(s:receive('*l', 'pre-'))
+            core.Info(s:receive(3))
+            core.Info(s:receive())
+            core.Info(select(2, s:receive()))
+            core.Info(s:send('hello', 2, 3) .. ' ' .. s:send('hi', 5, 9) .. ' ' .. s:send('hello', -2))
+            core.Info(tostring(s:send('0123456789')))
+            core.Info(tostring(s:close()) .. s:send('x'))
+        end)
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut all = states
+        .expect("loads")
+        .post_init(1, &mut stream)
+        .expect("starts");
+    let state = &mut all[0];
+    let mut task = state.take_tasks().pop().expect("a task");
+    stream.signal = Some(Arc::new(Raised(Default::default())));
+    let mut context = StreamContext::default();
+    let mut resume = |state: &mut State, stream: &mut Stream| {
+        state.resume(&mut task, &mut context, stream, true)
+    };
+    assert_eq!(resume(state, &mut stream), Outcome::Again(Wake::Event));
+    assert_eq!(stream.logs, ["false 6 1nil"]);
+    stream.logs.clear();
+    let socket = stream.connected.pop().expect("connecting");
+    {
+        let mut shared = socket.lock();
+        shared.room = 8;
+        shared.phase = Phase::Connected;
+        shared.peer = Some("127.0.0.1:25".to_string());
+        shared.input.extend(b"one\r\ntwo\nabc");
+    }
+    assert_eq!(resume(state, &mut stream), Outcome::Again(Wake::Event));
+    assert_eq!(
+        stream.logs,
+        ["false 6 1", "false 6 one", "false 6 pre-two", "false 6 abc"]
+    );
+    stream.logs.clear();
+    socket.lock().input.extend(b"rest");
+    // Without an end of line it waits for one, or for the end.
+    assert_eq!(resume(state, &mut stream), Outcome::Again(Wake::Event));
+    socket.lock().input_over = true;
+    assert_eq!(resume(state, &mut stream), Outcome::Again(Wake::Event));
+    assert_eq!(
+        stream.logs,
+        [
+            "false 6 rest",
+            "false 6 connection closed.",
+            "false 6 2 1 2"
+        ]
+    );
+    stream.logs.clear();
+    // "el", the byte after the end of "hi", "lo", and the first of the last string fill the room.
+    assert_eq!(socket.lock().output, b"el\0lo012");
+    socket.lock().output.clear();
+    let outcome = resume(state, &mut stream);
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert_eq!(stream.logs, ["false 6 10", "false 6 nil-1"]);
+    assert_eq!(socket.lock().output, b"3456789");
+    assert!(socket.lock().closed);
 }

@@ -95,13 +95,19 @@ async fn established(
         };
         match result {
             Ok(transport) => return Some(transport),
-            // Only a refused connection waits before the next one.
-            Err(error) if attempt < ATTEMPTS && error.0 != ConnectErrorKind::TimedOut => {
-                let turn = Duration::from_secs(1);
-                let turn = timeout_of(socket).map_or(turn, |timeout| timeout.min(turn));
-                sleep(turn).await;
-            }
-            Err(_) => {}
+            // One which has timed out is tried again at once, a refused one after a moment.
+            Err(error) => match error.0 {
+                ConnectErrorKind::TimedOut => {}
+                ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_)
+                    if attempt < ATTEMPTS =>
+                {
+                    let turn = Duration::from_secs(1);
+                    let turn = timeout_of(socket).map_or(turn, |timeout| timeout.min(turn));
+                    sleep(turn).await;
+                }
+                // Without a socket to try with there is no next time.
+                _ => return None,
+            },
         }
     }
     None

@@ -623,5 +623,5 @@ fn settimeout(lua: &mut Lua, _: &Shared) -> Outcome {
         state.timeout = Some((millis as u32).max(1));
     }
     socket.wake_io();
-    nothing()
+    returns(lua, Value::Int(1))
 }
