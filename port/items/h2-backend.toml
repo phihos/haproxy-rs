@@ -5,9 +5,10 @@ depends_on = ["h2-frontend", "server-queues", "config-server-options"]
 touches = ["crates/hap-proxy/src/h2/"]
 subsystems = []
 upstream = ["src/mux_h2.c: the backend side, h2s_snd_bhdrs(), h2c_bck_*()", "src/backend.c: conn_install_mux_be(), srv_ws handling"]
-vtc = ["reg-tests/http-messaging/http_bodyless_response.vtc", "reg-tests/http-messaging/h2_trailers.vtc"]
+vtc = ["reg-tests/http-messaging/http_bodyless_response.vtc", "reg-tests/http-messaging/h2_trailers.vtc", "reg-tests/cache/zero_copy_eom.vtc"]
 details = """
 `proto h2` and `ws` on server lines, several streams on a connection with max-concurrent-streams and http-reuse, retries after GOAWAY and REFUSED_STREAM, extended CONNECT both ways.
 Proof: the tests, and a scripted server that answers both proxies with the same frames, valid and invalid.
 sample_fetches/h2_stream_state.vtc needs fs.* and bs.* of samples-connection as well.
+cache/zero_copy_eom.vtc lacks only `server ... proto h2`.
 """

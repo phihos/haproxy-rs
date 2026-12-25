@@ -20,4 +20,5 @@ A client that leaves while the server connection is being made counts cli_abrt 1
 `reuse` in C.
 tcp-response content rules run for TCP services in C, not in ours. On hard-stop-after C logs a killed service stream (500, KC), ours nothing. show stat has no h1_* counters for streams of services.
 When tune.vars.proc-max-size or global-max-size runs out while the configuration is read, C refuses `proc` variables declared by later rules and by var() fetches too, ours accepts them.
+After `http-request return` C counts `intercepted` and logs %[server_status] as 0, ours does neither. C counts a connection closed without a byte in req_tot of the frontend.
 """

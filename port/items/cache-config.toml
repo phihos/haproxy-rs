@@ -5,7 +5,7 @@ depends_on = ["http-rules", "compression", "sample-registry"]
 touches = ["crates/hap-config/src/sections/cache.rs", "crates/hap-config/src/filters/cache.rs", "crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/cli/cache.rs"]
 subsystems = ["cache"]
 upstream = ["src/cache.c", "src/shctx.c: the limits and the eviction that show"]
-vtc = ["reg-tests/cache/basic.vtc", "reg-tests/cache/caching_rules.vtc", "reg-tests/cache/close_delimited.vtc", "reg-tests/cache/defaults_rules_forbidden.vtc", "reg-tests/cache/early_hints.vtc", "reg-tests/cache/early_hints_multiblock.vtc", "reg-tests/cache/early_hints_only.vtc", "reg-tests/cache/early_hints_parsing.vtc", "reg-tests/cache/expires.vtc", "reg-tests/cache/if-modified-since.vtc", "reg-tests/cache/if-none-match.vtc", "reg-tests/cache/lifetime.vtc", "reg-tests/cache/multi_caches_show.vtc", "reg-tests/cache/multiple_cache_use.vtc", "reg-tests/cache/post_on_entry.vtc", "reg-tests/cache/public_order.vtc", "reg-tests/cache/request_nostore.vtc", "reg-tests/cache/sample_fetches.vtc", "reg-tests/cache/smaxage_override.vtc", "reg-tests/cache/vary.vtc", "reg-tests/cache/vary_accept_encoding.vtc", "reg-tests/cache/vary_signature_change.vtc"]
+vtc = ["reg-tests/cache/basic.vtc", "reg-tests/cache/caching_rules.vtc", "reg-tests/cache/close_delimited.vtc", "reg-tests/cache/defaults_rules_forbidden.vtc", "reg-tests/cache/early_hints.vtc", "reg-tests/cache/early_hints_multiblock.vtc", "reg-tests/cache/early_hints_only.vtc", "reg-tests/cache/early_hints_parsing.vtc", "reg-tests/cache/expires.vtc", "reg-tests/cache/if-modified-since.vtc", "reg-tests/cache/if-none-match.vtc", "reg-tests/cache/lifetime.vtc", "reg-tests/cache/multi_caches_show.vtc", "reg-tests/cache/multiple_cache_use.vtc", "reg-tests/cache/post_on_entry.vtc", "reg-tests/cache/public_order.vtc", "reg-tests/cache/request_nostore.vtc", "reg-tests/cache/sample_fetches.vtc", "reg-tests/cache/smaxage_override.vtc", "reg-tests/cache/vary.vtc", "reg-tests/cache/vary_accept_encoding.vtc", "reg-tests/cache/vary_signature_change.vtc", "reg-tests/cache/early_hints_ratio.vtc"]
 strict = ["mut:cache.", "kw:listen.http-request_cache-use.", "kw:listen.http-response_cache-store."]
 details = """
 About 25 tests stop at this. The section `cache` with every keyword, http-request cache-use and http-response cache-store, `filter cache` and its class in filter-config, implicit filters (flt_reorder_implicit_conf()), the order with
@@ -17,4 +17,5 @@ Hits are answers of the proxy itself: lua-services builds how such an answer run
 zero_copy_eom needs HTTP/2 to servers and early_hints_ratio its counters: look at both at the end.
 Proof: the tests, and random sequences of requests and responses through both proxies.
 crates/hap-proxy/src/service.rs is the interface for answers of the proxy itself (trait Service, Io, Step; stream/service.rs drives it through response rules, filters, logs and keep-alive).
+
 """

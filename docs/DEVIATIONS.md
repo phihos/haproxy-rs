@@ -16,6 +16,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
   point where `tune.lua.maxmem` strikes, the instructions between forced yields and the addresses in `tostring` differ. Lua modules written in C cannot be loaded. `string.dump` refuses every function, and the locale of
   scripts is always C.
 - Addresses of memory in answers (`#0x...` of map and ACL entries, `unknown(0x...)`) are numbers of our own in the same form. Commands take them as in C.
+- A cache takes its memory as it fills, up to `total-max-size`, where C maps all of it at the start and refuses to start with "Unable to allocate cache." if it cannot.
 
 ## Open work
 
