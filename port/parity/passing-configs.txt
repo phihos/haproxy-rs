@@ -66,6 +66,8 @@ port/configs/bwlim-defaults-rule.cfg
 port/configs/bwlim-instance-tables-bad.cfg
 port/configs/bwlim-rules-bad.cfg
 port/configs/bwlim-tables-bad.cfg
+port/configs/bytes-in-messages.cfg
+port/configs/bytes-in-spoe.cfg
 port/configs/cache-filters-lines.cfg
 port/configs/cache-filters.cfg
 port/configs/cache-instances-checks.cfg
@@ -75,6 +77,9 @@ port/configs/cache-section-entries-value.cfg
 port/configs/cache-section-entries.cfg
 port/configs/cache-section-values.cfg
 port/configs/cache-section-warnings.cfg
+port/configs/check-context-of-client.cfg
+port/configs/check-ends-at-proxy.cfg
+port/configs/check-only-counted.cfg
 port/configs/checks-after.cfg
 port/configs/checks-connect-first.cfg
 port/configs/checks-expect-bad.cfg
@@ -126,6 +131,7 @@ port/configs/cond-nested.cfg
 port/configs/cond-predicates.cfg
 port/configs/cond-too-deep.cfg
 port/configs/cond-unclosed.cfg
+port/configs/context-cut.cfg
 port/configs/crt-store-alias-slash.cfg
 port/configs/crt-store-base-empty.cfg
 port/configs/crt-store-base-late.cfg
@@ -207,6 +213,7 @@ port/configs/global-tune.cfg
 port/configs/global-unknown-keyword.cfg
 port/configs/http-default-messages-bufsize.cfg
 port/configs/http-default-messages-maxhdr.cfg
+port/configs/httpclient-ca-unused.cfg
 port/configs/httpclient-resolvers-unknown.cfg
 port/configs/jwt-global-bad.cfg
 port/configs/keyword-out-of-section.cfg
@@ -219,6 +226,7 @@ port/configs/log-backend-late.cfg
 port/configs/log-backend-mixed.cfg
 port/configs/log-backend-mode.cfg
 port/configs/log-do-log.cfg
+port/configs/log-format-failed-partway.cfg
 port/configs/log-forward-bad-host.cfg
 port/configs/log-forward-bad-keyword.cfg
 port/configs/log-forward-bad-name.cfg
@@ -245,6 +253,7 @@ port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
 port/configs/maps-converter-errors.cfg
 port/configs/missing-lf.cfg
+port/configs/namespace-name-too-long.cfg
 port/configs/no-prefix.cfg
 port/configs/ocsp-action.cfg
 port/configs/ocsp-bad-issuer.cfg
@@ -369,6 +378,8 @@ port/configs/spoe-duplicate.cfg
 port/configs/spoe-instances-ok.cfg
 port/configs/spoe-instances.cfg
 port/configs/spoe-var-limit.cfg
+port/configs/spoe-var-total-long.cfg
+port/configs/spoe-var-txn-long.cfg
 port/configs/ssl-default-bind.cfg
 port/configs/ssl-default-server-bad.cfg
 port/configs/ssl-f-use-bad.cfg
@@ -408,6 +419,7 @@ port/configs/tcp-rules-inherit-listen.cfg
 port/configs/tcp-rules-inherit.cfg
 port/configs/tcp-rules-upgrade.cfg
 port/configs/tcp-rules-warnings.cfg
+port/configs/time-units-followed.cfg
 port/configs/too-many-words.cfg
 port/configs/tune-h2-errors.cfg
 port/configs/tune-lua-errors.cfg
@@ -415,6 +427,7 @@ port/configs/tune-mux-accepted.cfg
 port/configs/tune-quic-errors.cfg
 port/configs/tune-quic-warnings.cfg
 port/configs/tune-services-errors.cfg
+port/configs/vars-proc-limit.cfg
 port/configs/verbose.cfg
 port/configs/zero-warning.cfg
 tests/conf/basic-check.cfg
