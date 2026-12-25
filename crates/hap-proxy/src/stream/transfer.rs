@@ -236,6 +236,10 @@ pub(super) async fn answer<C: Client>(
             return Outcome::Close;
         }
         if drains {
+            // What is left is the connection's to read, which keeps the
+            // frontend's `timeout client` whatever the stream has set.
+            let frontend = &shared.proxies[stream.session.frontend];
+            let timeout = millis(frontend.timeouts.client);
             stream.record.bytes_in += drain_request(&mut request, &shared, timeout).await;
         }
         request.complete() || !drains
