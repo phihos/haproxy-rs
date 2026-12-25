@@ -23,13 +23,15 @@ Only differences that Rust-only dependencies force, and at the end those still t
 Differences of today which are not forced. Each has a work item, and a start refuses and names what it cannot do. An entry moves up only with the reason why it is impossible.
 
 - TLS algorithms (`tls-algorithms`): DHE, so that `ssl-dh-param-file` and `tune.ssl.default-dh-param` have no effect, CCM, ARIA and Camellia suites; groups other than X25519MLKEM768, x25519, secp256r1 and secp384r1;
-  signatures with SHA-1 (`tls-sha1`) and SHA-224, RSA-PSS keys, P-224, P-521, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
+  handshake signatures with SHA-1 and SHA-224, RSA-PSS keys, P-224, P-521, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
+  Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
+  at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
 - TLS samples (`tls-details`): `ssl_fc_unique_id` and `ssl_fc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
-  handshake although `crt-ignore-err` ignores its size (`tls-algorithms`), and lists signed with SHA-1 count as badly signed (`tls-sha1`).
+  handshake although `crt-ignore-err` ignores its size (`tls-algorithms`).
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
