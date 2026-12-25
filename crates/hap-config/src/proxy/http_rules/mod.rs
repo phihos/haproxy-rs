@@ -149,6 +149,8 @@ pub enum Action {
     /// `cache-store`
     CacheStore(Vec<u8>),
     DoLog {
+        /// The rule set, as `%OG` shows it.
+        origin: &'static str,
         profile: Option<Vec<u8>>,
         /// Names of `loggers` sections, separated by commas.
         loggers: Option<Vec<u8>>,
@@ -686,6 +688,12 @@ fn is_served(action: &Action) -> bool {
             | Action::SetAddress { .. }
             | Action::SetRetries(_)
             | Action::DisableL7Retry
+            | Action::SetMark { .. }
+            | Action::SetTos { .. }
+            | Action::SetLogLevel(_)
+            | Action::SetNice(_)
+            | Action::DoLog { .. }
+            | Action::WaitForHandshake
             | Action::CacheUse { .. }
             | Action::CacheStore(_)
             | Action::SetPriorityClass(_)

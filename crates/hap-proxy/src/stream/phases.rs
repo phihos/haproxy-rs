@@ -102,6 +102,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         analyse::after(stream, ana::REQ_INSPECT_FE);
     }
     stream.count_request();
+    stream.keep_request_line();
     analyse::before(stream, ana::REQ_WAIT_HTTP);
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;

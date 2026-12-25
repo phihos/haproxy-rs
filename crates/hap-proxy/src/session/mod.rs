@@ -50,6 +50,8 @@ pub struct Session {
     pub handshake: i64,
     /// And from there to the first byte of the request (`t_idle`).
     pub idle: Option<i64>,
+    /// The client's socket, for `set-fc-mark` and `set-fc-tos`.
+    pub client_socket: Option<hap_net::SocketOptions>,
     /// The number of the socket within the frontend.
     pub listener: i64,
     /// Its place in [`Shared::listeners`].

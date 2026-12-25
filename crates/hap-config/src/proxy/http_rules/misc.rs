@@ -6,7 +6,7 @@ use hap_core::units::{TimeError, parse_size_u32};
 use hap_sample::place::val;
 
 use super::actions::{Args, Parsed};
-use super::{Action, AddressPart, Delay, IntValue, Normalizer, TimeoutKind};
+use super::{Action, AddressPart, Delay, IntValue, Normalizer, RuleSet, TimeoutKind};
 use crate::filters::cache;
 use crate::global::time;
 use crate::proxy::Caps;
@@ -272,7 +272,20 @@ pub(super) fn do_log(a: &mut Args) -> Parsed {
         *target = Some(a.peek(1).to_vec());
         a.at += 2;
     }
-    Ok(Action::DoLog { profile, loggers })
+    let origin = match a.set {
+        RuleSet::Request => "http-req",
+        RuleSet::Response => "http-res",
+        RuleSet::AfterResponse => "http-after-res",
+        RuleSet::TcpConnection => "tcp-req-conn",
+        RuleSet::TcpSession => "tcp-req-sess",
+        RuleSet::TcpContent => "tcp-req-cont",
+        RuleSet::TcpResponse | RuleSet::QuicInitial => "tcp-res-cont",
+    };
+    Ok(Action::DoLog {
+        origin,
+        profile,
+        loggers,
+    })
 }
 
 /// Where the expressions of the actions on connections are looked for, in

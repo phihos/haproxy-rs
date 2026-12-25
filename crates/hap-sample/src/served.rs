@@ -75,7 +75,7 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "internal.htx_blk.hdrname", "internal.htx_blk.hdrval", "internal.htx_blk.size",
         "internal.htx_blk.start_line", "internal.htx_blk.type", "internal.strm.is_htx",
         "last_entity", "last_rule_file", "last_rule_line", "request_date", "src_is_local",
-        "term_events", "txn.id32", "txn.sess_term_state",
+        "term_events", "txn.id32",
         "waiting_entity",
     ]),
     ("FastCGI applications", &[

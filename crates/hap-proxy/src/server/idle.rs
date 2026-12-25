@@ -37,6 +37,9 @@ pub struct Key {
     /// (`proxy_prehash`): the connection carries that client's addresses and
     /// TLVs.
     pub proxy: Vec<u8>,
+    /// What `set-bc-mark` and `set-bc-tos` asked for when it was made.
+    pub mark: Option<u32>,
+    pub tos: Option<u8>,
 }
 
 /// The server a connection belongs to.
@@ -883,6 +886,8 @@ mod tests {
             port: 80,
             name: None,
             proxy: Vec::new(),
+            mark: None,
+            tos: None,
         }
     }
 

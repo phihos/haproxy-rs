@@ -379,6 +379,12 @@ pub trait Context {
         None
     }
 
+    /// The cause and state of the stream's end so far, if there is a stream
+    /// (`txn.sess_term_state`).
+    fn termination_state(&self) -> Option<[u8; 2]> {
+        None
+    }
+
     /// One of the stream's own timeouts in milliseconds, which `set-timeout`
     /// changes (`cur_client_timeout` and its siblings).
     fn current_timeout(&self, _what: ProxyValue) -> Option<i64> {

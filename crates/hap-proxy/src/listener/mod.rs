@@ -511,6 +511,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 accepted_at: Instant::now(),
                 handshake: 0,
                 idle: None,
+                client_socket: Some(transport.options()),
                 listener: number,
                 socket: socket.at,
                 vars: Default::default(),

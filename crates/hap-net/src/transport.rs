@@ -17,6 +17,7 @@ use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
+use crate::options::SocketOptions;
 use crate::connect::{KeepAlive, PortLease};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::sys;
@@ -282,6 +283,15 @@ impl Transport {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => guard.clear_ready(),
                 _ => return,
             }
+        }
+    }
+
+    /// For the options rules set on the socket, which is only for as long as
+    /// this transport is open.
+    pub fn options(&self) -> SocketOptions {
+        SocketOptions {
+            fd: self.as_raw_fd(),
+            inet: self.inet,
         }
     }
 

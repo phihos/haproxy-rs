@@ -2,8 +2,8 @@
 //! logged. C: log.c: lf_expr_postcheck (`px->to_log`), the `lw` column of
 //! `logformat_alias_list`
 
-use hap_config::proxy::Proxy;
-use hap_config::proxy::http_rules::Action;
+use hap_config::proxy::http_rules::{Action, Body, RedirectText, VarValue};
+use hap_config::proxy::{Proxy, ServerTarget, Target};
 use hap_config::proxy::misc::CaptureHeader;
 use hap_sample::logformat::{Field, LogFormat, Node};
 use hap_sample::place::use_;
@@ -67,6 +67,64 @@ fn format(format: &LogFormat) -> Needs {
     needs
 }
 
+/// The log-formats of the rules of `section`.
+fn each_format(section: &Proxy, see: &mut dyn FnMut(&LogFormat)) {
+    let tcp = &section.tcp;
+    let lists = [
+        &section.http_request,
+        &section.http_response,
+        &section.http_after_response,
+        &section.redirects,
+        &tcp.connection,
+        &tcp.session,
+        &tcp.content,
+        &tcp.response,
+    ];
+    for rule in lists.into_iter().flatten() {
+        match &rule.action {
+            Action::SetHeader { value, .. }
+            | Action::AddHeader { value, .. }
+            | Action::ReplaceHeader { value, .. }
+            | Action::ReplaceLine { value, .. }
+            | Action::SetLine { value, .. }
+            | Action::EarlyHint { value, .. }
+            | Action::SetMethod(value)
+            | Action::SetVar {
+                value: VarValue::Format(value),
+                ..
+            } => see(value),
+            Action::UpdateMap { key, value, .. } => {
+                see(key);
+                value.iter().for_each(|value| see(value));
+            }
+            Action::Deny(reply) | Action::Return(reply) | Action::Tarpit(reply) => {
+                reply.headers.iter().for_each(|(_, value)| see(value));
+                if let Body::Format(body) = &reply.body {
+                    see(body);
+                }
+            }
+            Action::Redirect(redirect) => {
+                for text in [&redirect.destination, &redirect.cookie] {
+                    if let Some(RedirectText::Format(text)) = text {
+                        see(text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for rule in &section.switching_rules {
+        if let Target::Dynamic(name) = &rule.target {
+            see(name);
+        }
+    }
+    for rule in &section.server_rules {
+        if let ServerTarget::Dynamic(name) = &rule.target {
+            see(name);
+        }
+    }
+}
+
 /// What a frontend waits for before it logs.
 pub(super) fn of(proxy: &Proxy) -> Needs {
     let logging = &proxy.logging;
@@ -80,6 +138,11 @@ pub(super) fn of(proxy: &Proxy) -> Needs {
         .into_iter()
         .filter_map(|l| l.as_ref()?.compiled.as_deref())
         .fold(Needs::INIT, |all, l| all | format(l));
+    // The formats written elsewhere in the proxy count too, and those of its
+    // `defaults` section (`lf_expr_postcheck`).
+    for section in proxy.rules_from.as_deref().into_iter().chain([proxy]) {
+        each_format(section, &mut |l| needs |= format(l));
+    }
     let inherited = proxy.rules_from.iter().flat_map(|d| &d.http_request);
     let captured_by_rule = inherited
         .chain(&proxy.http_request)

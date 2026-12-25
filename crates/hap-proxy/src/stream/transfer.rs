@@ -273,6 +273,8 @@ pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
         sndbuf: size(tune.server_sndbuf),
         rcvbuf: size(tune.server_rcvbuf),
         max_fd: stream.shared.max_fd,
+        mark: stream.bc_mark,
+        tos: stream.bc_tos.map(i32::from),
         ..ConnectOptions::default()
     }
 }
@@ -380,6 +382,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         // What the server is told of the client is part of what the
         // connection is.
         proxy: header,
+        mark: stream.bc_mark,
+        tos: stream.bc_tos,
     };
     // What the server is told first, the key aside.
     let proxy_header = key.proxy.clone();

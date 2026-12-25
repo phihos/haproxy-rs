@@ -156,6 +156,14 @@ pub trait Target: LogContext {
     fn set_timeout(&mut self, kind: TimeoutKind, millis: u32);
     /// `disable-l7-retry`
     fn disable_l7_retry(&mut self);
+    /// `set-fc-mark` and, of the connection to the server, `set-bc-mark`.
+    fn set_mark(&mut self, server: bool, mark: u32);
+    /// `set-fc-tos` and `set-bc-tos`.
+    fn set_tos(&mut self, server: bool, tos: i32);
+    /// `set-log-level`, `None` being `silent`.
+    fn set_log_level(&mut self, level: Option<u8>);
+    /// `do-log`, for the rule set `origin` names.
+    fn do_log(&mut self, origin: &'static str);
     /// The class, or else the offset, by which the stream is queued.
     fn set_priority(&mut self, class: bool, value: i64);
     /// The proxy's error message of `status` (`http_error_message`).
@@ -484,6 +492,12 @@ fn apply<'a>(
             tcp::rules::set_address_from(target, *part, value, phase.options());
         }
         Action::DisableL7Retry => target.disable_l7_retry(),
+        Action::SetMark { .. }
+        | Action::SetTos { .. }
+        | Action::SetLogLevel(_)
+        | Action::DoLog { .. } => connection_action(action, target),
+        // There is no priority among tasks, and no early data to wait for.
+        Action::SetNice(_) | Action::WaitForHandshake => {}
         Action::SetTimeout { kind, value } => {
             let millis = match value {
                 Delay::Millis(millis) => Some(*millis),
@@ -510,6 +524,41 @@ fn apply<'a>(
         _ => return Err(Error::Internal),
     }
     Ok(None)
+}
+
+/// The actions on the connections and the log, which TCP rules have too.
+pub(crate) fn connection_action(action: &Action, target: &mut dyn Target) {
+    match action {
+        Action::SetMark { server, value } => {
+            if let Some(mark) = integer(value, target) {
+                target.set_mark(*server, mark as u32);
+            }
+        }
+        Action::SetTos { server, value } => {
+            if let Some(tos) = integer(value, target) {
+                target.set_tos(*server, tos as i32);
+            }
+        }
+        Action::SetLogLevel(level) => target.set_log_level(*level),
+        Action::DoLog { origin, .. } => target.do_log(origin),
+        _ => {}
+    }
+}
+
+/// `extract_int_from_rule()`: expressions are those of the request whichever
+/// way the rules run.
+fn integer(value: &IntValue, target: &mut dyn Target) -> Option<i64> {
+    match value {
+        IntValue::Constant(value) => Some(i64::from(*value)),
+        IntValue::Expression(expr) => {
+            let options = opt::DIR_REQ | opt::FINAL;
+            let sample = expr.fetch_as(options, SmpType::Sint, as_context(target))?;
+            match sample.data {
+                Data::Sint(value) => Some(value),
+                _ => None,
+            }
+        }
+    }
 }
 
 /// `set-retries`: a number, or an expression which gives one of 0 to 100.

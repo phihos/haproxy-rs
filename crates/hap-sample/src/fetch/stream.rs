@@ -416,7 +416,21 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("last_rule_line", NONE, None, T::Sint, U::INTRN),
     later_fetch("term_events", NONE, None, T::Str, U::INTRN),
     later_fetch("txn.id32", NONE, None, T::Sint, U::INTRN),
-    later_fetch("txn.sess_term_state", NONE, None, T::Str, U::INTRN),
+    fetch(
+        "txn.sess_term_state",
+        NONE,
+        None,
+        T::Str,
+        U::INTRN,
+        |_, smp, ctx| {
+            let Some(state) = ctx.termination_state() else {
+                return false;
+            };
+            smp.set_str(state.to_vec());
+            smp.flags = flag::VOLATILE;
+            true
+        },
+    ),
     later_fetch("waiting_entity", NONE, None, T::Str, U::INTRN),
     // src/tcp_sample.c
     later_fetch("accept_date", STR_0, Some(check_date_unit), T::Sint, U::L4CLI),

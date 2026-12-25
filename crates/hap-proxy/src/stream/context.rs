@@ -70,6 +70,10 @@ impl hap_sample::Context for Stream<'_> {
         logs.event(sink, line, self.shared.local_time);
     }
 
+    fn termination_state(&self) -> Option<[u8; 2]> {
+        Some(self.termination)
+    }
+
     fn lua_fetch(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
         crate::lua::run_fetch(self, name.as_bytes(), args, smp)
     }
@@ -516,6 +520,39 @@ impl Target for Stream<'_> {
 
     fn disable_l7_retry(&mut self) {
         self.no_l7_retry = true;
+    }
+
+    fn set_mark(&mut self, server: bool, mark: u32) {
+        if server {
+            self.bc_mark = Some(mark);
+        } else if let Some(socket) = self.session.client_socket {
+            socket.set_mark(mark);
+        }
+    }
+
+    fn set_tos(&mut self, server: bool, tos: i32) {
+        if server {
+            // C keeps 8 bits of it.
+            self.bc_tos = Some(tos as u8);
+        } else if let Some(socket) = self.session.client_socket
+            && let Some(peer) = self.session.connection.source
+        {
+            socket.set_tos(peer.ip(), tos);
+        }
+    }
+
+    fn set_log_level(&mut self, level: Option<u8>) {
+        self.record.level = Some(level);
+    }
+
+    fn do_log(&mut self, origin: &'static str) {
+        // The `connection` and `session` rules run before C has a stream.
+        if matches!(origin, "tcp-req-conn" | "tcp-req-sess") {
+            let shared = self.shared.clone();
+            log::session_rule_log(&shared, self.session, origin);
+        } else {
+            log::rule_log(self, origin);
+        }
     }
 
     fn set_priority(&mut self, class: bool, value: i64) {

@@ -367,6 +367,8 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             port,
             name: None,
             proxy: header,
+            mark: stream.bc_mark,
+            tos: stream.bc_tos,
         };
         let place = Place {
             backend: stream.backend,

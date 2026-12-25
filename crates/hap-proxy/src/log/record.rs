@@ -70,6 +70,8 @@ pub(crate) struct Record {
     /// Where the line being built was asked for (`%OG`).
     pub origin: &'static str,
     pub unique_id: Option<Vec<u8>>,
+    /// The level `set-log-level` has set, `Some(None)` for `silent`.
+    pub level: Option<Option<u8>>,
     /// `%si`
     pub server_address: Option<LogAddress>,
     /// `%bi`
@@ -103,6 +105,7 @@ impl Record {
             answered: false,
             origin: "unspec",
             unique_id: None,
+            level: None,
             server_address: None,
             source_address: None,
         }

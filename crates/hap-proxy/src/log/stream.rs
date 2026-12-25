@@ -162,6 +162,38 @@ pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
     }
 }
 
+/// The line of a `do-log` rule, at its own moment (`do_log_ctx`).
+pub(crate) fn rule_log(stream: &mut Stream<'_>, origin: &'static str) {
+    let shared = stream.shared.clone();
+    let at = stream.session.frontend;
+    let proxy = &shared.proxies[at];
+    let level = match stream.record.level {
+        Some(Some(level)) => level,
+        Some(None) => return,
+        None => INFO,
+    };
+    if !shared.logs.has_targets(at) {
+        return;
+    }
+    let size = shared.logs.size;
+    let before = std::mem::replace(&mut stream.record.origin, origin);
+    let structured = compiled(&proxy.logging.structured)
+        .map(|f| f.render(stream, size))
+        .unwrap_or_default();
+    let line = compiled(&proxy.logging.format)
+        .map(|f| f.render(stream, size))
+        .unwrap_or_default();
+    stream.record.origin = before;
+    shared.logs.send(
+        at,
+        level,
+        proxy.logging.tag.as_deref(),
+        &line,
+        &structured,
+        shared.local_time,
+    );
+}
+
 /// `strm_log()`
 fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let shared = stream.shared.clone();
@@ -181,10 +213,14 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     if !shared.logs.has_targets(at) {
         return;
     }
-    let level = if failed && options.contains(Flags::LOG_SEPARATE_ERRORS) {
-        ERR
-    } else {
-        INFO
+    let level = match stream.record.level {
+        Some(Some(level)) => level,
+        Some(None) => {
+            stream.record.pending = false;
+            return;
+        }
+        None if failed && options.contains(Flags::LOG_SEPARATE_ERRORS) => ERR,
+        None => INFO,
     };
     stream.record.origin = origin;
     if stream.record.answered {
@@ -259,6 +295,42 @@ pub(crate) fn session_error(
     failed_session(shared, session, status, termination, received, code);
 }
 
+/// The line of a `do-log` rule which runs before there is a stream
+/// (`do_log_ctx` without one).
+pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, origin: &'static str) {
+    let at = session.frontend;
+    let proxy = &shared.proxies[at];
+    if !shared.logs.has_targets(at) {
+        return;
+    }
+    let size = shared.logs.size;
+    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let mut context = Failed {
+        number: shared.logs.requests.fetch_add(1, Ordering::Relaxed),
+        shared,
+        session,
+        status: 0,
+        termination: *b"PR",
+        close,
+        code: ErrorCode::None,
+        origin,
+    };
+    let structured = compiled(&proxy.logging.structured)
+        .map(|f| f.render(&mut context, size))
+        .unwrap_or_default();
+    let line = compiled(&proxy.logging.format)
+        .map(|f| f.render(&mut context, size))
+        .unwrap_or_default();
+    shared.logs.send(
+        at,
+        INFO,
+        proxy.logging.tag.as_deref(),
+        &line,
+        &structured,
+        shared.local_time,
+    );
+}
+
 /// What `fc_err` and its siblings give for `code`.
 pub(crate) fn connection_error(code: ErrorCode) -> ConnectionError {
     ConnectionError {
@@ -301,6 +373,7 @@ fn failed_session(
         termination,
         close,
         code,
+        origin: "sess_error",
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -407,6 +480,7 @@ struct Failed<'a> {
     termination: [u8; 2],
     close: i64,
     code: ErrorCode,
+    origin: &'static str,
 }
 
 impl Context for Failed<'_> {
@@ -572,6 +646,6 @@ impl LogContext for Failed<'_> {
     }
 
     fn log_origin(&self) -> &str {
-        "sess_error"
+        self.origin
     }
 }

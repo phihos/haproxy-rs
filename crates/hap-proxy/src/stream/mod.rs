@@ -158,6 +158,9 @@ pub struct Stream<'a> {
     pub(crate) max_retries: Option<u32>,
     /// `disable-l7-retry`
     pub(crate) no_l7_retry: bool,
+    /// `set-bc-mark` and `set-bc-tos`, for the connection to come.
+    pub(crate) bc_mark: Option<u32>,
+    pub(crate) bc_tos: Option<u8>,
     /// Told when a change of a server's state ends the stream.
     pub(crate) kill: Arc<crate::server::shutdown::Kill>,
     /// The slot it has of its server.
@@ -214,9 +217,6 @@ impl<'a> Stream<'a> {
     ) -> Stream<'a> {
         let capacity = shared.message_capacity();
         let backend = session.frontend;
-        let uri = request
-            .request_line()
-            .map(|line| context::format_request_line(line, shared.uri_length));
         let mut record = Record::new(session, numbers);
         record.bytes_in = log::payload(&request);
         let client_is_11 = request
@@ -260,7 +260,7 @@ impl<'a> Stream<'a> {
             client_left: false,
             unanswered: false,
             bad_head: false,
-            uri,
+            uri: None,
             status: 0,
             termination: *b"--",
             record,
@@ -273,6 +273,8 @@ impl<'a> Stream<'a> {
             lua: Default::default(),
             max_retries: None,
             no_l7_retry: false,
+            bc_mark: None,
+            bc_tos: None,
             kill: Arc::default(),
             slot: None,
             response_refused: false,
@@ -325,6 +327,18 @@ impl<'a> Stream<'a> {
         if !self.response_scope {
             self.response_scope = true;
             self.message_vars = Vars::default();
+        }
+    }
+
+    /// Keeps the request line as it came, once the `tcp-request content`
+    /// rules are done, for a frontend which wants it (`LW_REQ`). Without it
+    /// `capture.req.*` give nothing.
+    pub(crate) fn keep_request_line(&mut self) {
+        let logs = &self.shared.logs.proxies[self.session.frontend];
+        if logs.needs.contains(log::Needs::REQ) {
+            let size = self.shared.uri_length;
+            let line = self.request.request_line();
+            self.uri = line.map(|line| context::format_request_line(line, size));
         }
     }
 

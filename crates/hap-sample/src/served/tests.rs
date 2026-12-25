@@ -139,7 +139,7 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     (
         "what has happened to the stream, and the sinks",
-        "when debug",
+        "when debug txn.sess_term_state",
     ),
     (
         "the timeouts of the stream",

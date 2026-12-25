@@ -23,7 +23,8 @@ pub(crate) use needs::Needs;
 pub(crate) use record::{Counted, Record, payload};
 pub(crate) use stream::{
     accepted, address, compiled, connection_error, handshake_error, proxy_event, request_processed,
-    request_read, response_read, server_connected, session_error, stream_ended, unique_id,
+    request_read, response_read, rule_log, server_connected, session_error, session_rule_log,
+    stream_ended, unique_id,
 };
 
 pub(crate) use stream::UNIQUE_ID_SIZE;
