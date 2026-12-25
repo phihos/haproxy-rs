@@ -545,9 +545,11 @@ fn acl(
     message: &mut Message,
 ) -> ErrorCode {
     let name = statement.arg(1);
-    // The NUL that ends an empty name ends C's message too.
     if name.is_empty() {
-        return fail(context, &[b" : character '"]);
+        // C prints the terminating NUL as the character, which ends the text.
+        let message = context.located(&[b" : character '"]);
+        context.diag.alert_unterminated(message);
+        return ErrorCode::ALERT_FATAL;
     }
     if let Some(at) = invalid_name_char(name) {
         let parts = [

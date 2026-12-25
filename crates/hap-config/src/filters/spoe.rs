@@ -386,7 +386,14 @@ fn tie(
         match VarDesc::parse(&full) {
             Ok(var) => context.proxies.sample.proc_vars.push(var),
             Err(why) => {
-                let why = why.unwrap_or_else(|| "(null)".to_string());
+                let mut why = why.unwrap_or_else(|| "(null)".to_string()).into_bytes();
+                // C prints the byte it stopped at as it is, which a `String` cannot hold.
+                let allowed = |c: &&u8| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'.';
+                if let Some(&byte) = name.iter().find(|c| !allowed(c)) {
+                    let head: &[u8] = b"Invalid character '";
+                    let tail = [b"' in variable name ", prefix, b".", name].concat();
+                    why = [head, &[byte], &tail].concat();
+                }
                 let parts = [
                     b"SPOE agent '",
                     &agent.id[..],
@@ -395,7 +402,7 @@ fn tie(
                     b".",
                     name,
                     b" (",
-                    why.as_bytes(),
+                    &why,
                     b")",
                 ];
                 return Err(parts.concat());
