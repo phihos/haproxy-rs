@@ -192,6 +192,8 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 - Arguments of `balance hash` that are resolved late are reported at whatever `conf.args` holds by then: the last line
   of the section, a `use_backend` rule's line, or `(null):0` once a log format has been compiled.
 - `guid` given twice renames without looking for another owner.
+- `-c` never returns for `ssl-f-use crt <directory>`. Put `timeout 10` in front of every run of the reference, in
+  one-off shell loops too: without it such a case blocks the call for minutes.
 - After a fatal error, "already specified" may come from a value C left uninitialised (`parse_size_err()`).
 
 For parsers, also generate a few thousand random cases from the syntax's special characters and compare those: a script of
