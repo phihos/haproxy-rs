@@ -187,6 +187,9 @@ async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
             }
             conn.abort_streams(true);
         }
+        // A stream which left while it was being made has had it wait for
+        // the next one.
+        forget(&server, &link, &mut None);
         flush_counts(server.shared(), &link);
         return;
     };
@@ -353,6 +356,7 @@ async fn run(
             (done, conn.attached)
         };
         if done {
+            forget(&server, &link, &mut parked);
             break;
         }
         let writing = written < output.len();
