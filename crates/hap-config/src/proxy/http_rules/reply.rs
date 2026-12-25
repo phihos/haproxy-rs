@@ -259,19 +259,24 @@ fn log_format(
 
 fn read(context: &mut Context, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
     let failed = |what: &str| [b"error ", what.as_bytes(), b" file '", path, b"'"].concat();
-    let content = context
-        .system
-        .read_file(OsStr::from_bytes(path).as_ref())
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::IsADirectory => failed("reading"),
-            _ => failed("opening"),
-        })?;
-    let limit = context.global.tune.bufsize;
-    if content.len() > limit as usize {
-        let sizes = format!("' exceeds the buffer size ({} > {limit})", content.len());
-        return Err([b"file '", path, sizes.as_bytes()].concat());
+    let limit = context.global.tune.bufsize as u64;
+    let check = |size: u64| {
+        if size <= limit {
+            return Ok(());
+        }
+        let sizes = format!("' exceeds the buffer size ({size} > {limit})");
+        Err([b"file '", path, sizes.as_bytes()].concat())
+    };
+    let file = OsStr::from_bytes(path).as_ref();
+    match context.system.read_file(file) {
+        Ok(content) => check(content.len() as u64).map(|()| content),
+        // C opens a directory and looks at its size before the read fails.
+        Err(error) if error.kind() == io::ErrorKind::IsADirectory => {
+            check(context.system.file_size(file))?;
+            Err(failed("reading"))
+        }
+        Err(_) => Err(failed("opening")),
     }
-    Ok(content)
 }
 
 /// `http_load_errorfile()`
