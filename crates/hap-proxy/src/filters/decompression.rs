@@ -75,7 +75,7 @@ struct DecompressionFilter {
     decoder: Option<Decoder>,
     /// Some payload has been seen.
     data_seen: bool,
-    /// The last call did something, or has to be made again.
+    /// The last call did something.
     again: bool,
     /// The last call on a `mode tcp` stream left something to be done once
     /// what it gave has gone.
@@ -242,13 +242,8 @@ impl DecompressionFilter {
                 if let Some(decoder) = &mut self.decoder {
                     decoder.add(&[])?;
                 }
-                // Truncated, which is only said once all has gone.
-                if body.ended
-                    && !self.pending()
-                    && !self.done()
-                    && end == window.offset
-                    && head == 0
-                {
+                // Truncated, which is only said once nothing is left to send.
+                if body.ended && !self.pending() && !self.done() && end == window.offset {
                     return Err(Failed::Error);
                 }
                 end += self.drain(body, end, 0, head);
@@ -258,8 +253,7 @@ impl DecompressionFilter {
         Ok(self.stopped(used, end))
     }
 
-    /// Notes whether to call again: after a call which did something, and when
-    /// the message is all there and only the head stood in the way.
+    /// Notes whether to call again, which a call that did something asks for.
     fn stopped(&mut self, used: bool, end: usize) -> usize {
         self.again = used;
         end
@@ -374,10 +368,7 @@ impl Filter for DecompressionFilter {
         window: Window,
         cx: Cx<'_>,
     ) -> Result<usize, Failed> {
-        let end = self.blocks(body, window, cx.headers)?;
-        // A call which only had the head in its way is made again.
-        self.again |= body.ended && cx.headers > 0 && !self.done();
-        Ok(end)
+        self.blocks(body, window, cx.headers)
     }
 
     fn holds_end(&self, direction: Direction) -> bool {
