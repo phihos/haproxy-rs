@@ -490,7 +490,11 @@ impl Attempt {
         failed: Option<&rustls::Error>,
     ) -> Option<Failure> {
         self.transcript = transcript;
-        if let Some(tls) = completed {
+        let unwanted = |tls: &&CommonState| {
+            let suite = tls.negotiated_cipher_suite().map(|s| s.suite());
+            self.connect.unwanted.is_none() || suite != self.connect.unwanted
+        };
+        if let Some(tls) = completed.filter(unwanted) {
             self.count(Some(tls.handshake_kind() == Some(HandshakeKind::Resumed)));
             return None;
         }

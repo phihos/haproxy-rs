@@ -104,6 +104,8 @@ pub struct Client {
     groups: Vec<u16>,
     reuse: bool,
     tickets: bool,
+    /// See [`Connect::unwanted`].
+    unwanted: Option<rustls::CipherSuite>,
     /// For the server name of the last connection.
     last: Mutex<Option<Arc<Made>>>,
 }
@@ -122,6 +124,10 @@ pub struct Connect {
     made: Arc<Made>,
     /// What is known of the session which is offered.
     offered: sessions::Known,
+    /// A suite which is offered without having been selected, for QUIC: a
+    /// connection which ends up with it is not to be used. rustls makes no
+    /// QUIC client without `TLS_AES_128_GCM_SHA256` among what it offers.
+    pub unwanted: Option<rustls::CipherSuite>,
 }
 
 impl Connect {
@@ -229,8 +235,21 @@ impl Client {
                     .copied()
             })
             .collect();
+        let mut unwanted = None;
         if spec.quic {
             provider.cipher_suites = crate::quic::suites(&provider.cipher_suites);
+            let aes128 = rustls::CipherSuite::TLS13_AES_128_GCM_SHA256;
+            if !provider.cipher_suites.is_empty()
+                && !provider.cipher_suites.iter().any(|s| s.suite() == aes128)
+            {
+                // Last, so that a server which follows the client takes a
+                // selected one.
+                let all = crate::quic::suites(&ours);
+                provider
+                    .cipher_suites
+                    .extend(all.into_iter().filter(|s| s.suite() == aes128));
+                unwanted = Some(aes128);
+            }
         }
         if versions.is_empty() || provider.kx_groups.is_empty() {
             return Err(BuildError::Selection);
@@ -291,6 +310,7 @@ impl Client {
             groups: listed,
             reuse: spec.reuse,
             tickets: spec.tickets,
+            unwanted,
             last: Mutex::new(None),
         })
     }
@@ -357,6 +377,7 @@ impl Client {
                 .unwrap_or_else(|| ServerName::IpAddress(std::net::Ipv4Addr::UNSPECIFIED.into())),
             offered: made.sessions.known(),
             made,
+            unwanted: self.unwanted,
         }
     }
 }

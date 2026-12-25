@@ -645,7 +645,12 @@ async fn handshake(
         }
     }
     let transcript = std::mem::take(&mut conn.quic.host().transcript);
-    tls.quic_done(transcript, conn.quic.tls(), None);
+    if let Some(failure) = tls.quic_done(transcript, conn.quic.tls(), None) {
+        return Err(Refused {
+            failure,
+            error: tls.error(),
+        });
+    }
     let alpn = conn.quic.tls().and_then(|t| t.alpn_protocol());
     // HTTP/3 is what there is for QUIC here.
     let peer_uni = conn.quic.peer_parameters().initial_max_streams_uni;
