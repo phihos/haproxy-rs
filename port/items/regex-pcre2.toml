@@ -1,6 +1,6 @@
 title = "Regular expressions: PCRE2's syntax check, error texts and offsets"
 status = "ready"
-priority = 10
+priority = 1
 depends_on = ["samples-http-rest"]
 touches = ["crates/hap-sample/src/regex.rs", "crates/hap-sample/src/regex/"]
 subsystems = []
@@ -13,8 +13,11 @@ groups and names, references and their existence, quantifiers and their limits, 
 nesting and size limits. Patterns are bytes, not UTF-8.
 From the parsed form produce what regex::bytes or fancy-regex runs, so that valid patterns mean the same: `$` before a final newline, `\\Z`, `\\R`, `\\h`, dot and newlines, POSIX classes in bytes, possessive and atomic
 groups. A valid pattern neither library can run (recursion, verbs) is accepted with -c as in C and makes a start refuse, named like an unserved setting; regex-backtracking brings them.
-Then drop the entry about error texts from docs/DEVIATIONS.md, or bring me the single cases which cannot match.
+Then drop the entry about error texts from docs/DEVIATIONS.md, or name the single cases which cannot match in the report.
 Proof: the reference's libpcre2 through ctypes: hundreds of thousands of random and mutated patterns, valid and broken, comparing accept, text and offset, and for valid ones the captures on random subjects.
 Matching must not become slower than linear for patterns regex::bytes can run.
+Every message with a regular expression counts: ACLs, maps, rules, checks, expect of http-check and tcp-check, Lua. acl_random.py of compare-with-reference shows the two kinds known: other text, and erroffset=0.
+Also here, the other gap that script found: `src 0x3` and `src 0x1.2.3.4` are refused by C ("is not a valid IPv4 or IPv6 address"), ours takes them, because the resolver of the C library behind ours reads hexadecimal and the one C asks
+there does not. Find which function C uses at each place that resolves a name (patterns, servers, bind, resolvers, Lua) and compare the odd spellings of addresses at each.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-rules/map_redirect.vtc.
 """

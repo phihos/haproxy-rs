@@ -1,15 +1,14 @@
 title = "Converters for digests, HMAC, AES and JSON web tokens"
 status = "ready"
-priority = 10
+priority = 3
 depends_on = ["sample-registry", "tls-certificates", "config-state-acme"]
 touches = ["crates/hap-sample/src/conv/crypto.rs"]
 subsystems = []
 upstream = ["src/ssl_sample.c: the converters", "src/jwt.c, src/jwe.c"]
-vtc = []
+vtc = ["reg-tests/converter/digest.vtc", "reg-tests/converter/hmac.vtc", "reg-tests/converter/sha2.vtc", "reg-tests/converter/secure_memcmp.vtc", "reg-tests/converter/aes_gcm.vtc", "reg-tests/converter/aes_cbc.vtc", "reg-tests/jwt/jws_verify.vtc", "reg-tests/jwt/jwt_decrypt.vtc", "reg-tests/jwt/jwt_decrypt_direct_cek.vtc", "reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc"]
 details = """
 digest, hmac, sha2, secure_memcmp, aes_gcm_*, aes_cbc_*, jwt_header_query, jwt_payload_query, jwt_verify*, jwt_decrypt_*. Pure Rust, no ring and no aws-lc; look at what graviola gives first. Comparisons of secrets take
 constant time. A token comes from the network: no panic, no accepted signature that C refuses, and the reverse.
 Proof: the reg-tests of jwt, jwe, aes, hmac, digest and sha2, and compare-with-c-internals with damaged tokens.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: converter/aes_cbc.vtc, converter/aes_gcm.vtc, jwt/jws_verify.vtc, jwt/jwt_decrypt.vtc, jwt/jwt_decrypt_direct_cek.vtc, jwt/jwt_verify_ecdsa_sig_len.vtc.
 From config-crt-store: names of certificates are checked while parsing (trait JwtCertificates in hap-sample/src/expr.rs), but not in formats parsed outside with_env, such as a proxy's log-format: there "unknown certificate" may come where C accepts it.
 """

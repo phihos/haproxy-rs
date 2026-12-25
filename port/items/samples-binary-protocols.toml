@@ -1,16 +1,15 @@
 title = "Converters for protocol buffers, gRPC, FIX, MQTT, packet headers and Forwarded"
 status = "ready"
-priority = 12
+priority = 4
 depends_on = ["samples-http-rest", "sample-registry"]
 touches = ["crates/hap-sample/src/conv/"]
 subsystems = []
 upstream = ["src/sample.c: sample_conv_protobuf(), sample_conv_ungrpc(), sample_conv_fix_*(), sample_conv_mqtt_*()", "include/haproxy/protobuf.h", "src/fix.c", "src/mqtt.c"]
-vtc = []
+vtc = ["reg-tests/converter/fix.vtc", "reg-tests/converter/mqtt.vtc", "reg-tests/converter/net_helper.vtc", "reg-tests/http-rules/forwarded-header-7239.vtc", "reg-tests/protobuf/grpc.vtc", "reg-tests/protobuf/nested_and_flat.vtc", "reg-tests/protobuf/ungrpc_realign.vtc"]
 strict = ["conv:protobuf.", "conv:ungrpc.", "conv:fix_is_valid.", "conv:fix_tag_value.", "conv:mqtt_is_valid.", "conv:mqtt_field_value."]
 details = """
 protobuf, ungrpc, fix_is_valid, fix_tag_value, mqtt_is_valid, mqtt_field_value with their argument checks. ArgType::PbufFnum exists. The parsers read bytes from the network: no panic, no work beyond
 the length of the input, and results on truncated messages as in C, including "more data needed".
 Also here: eth.*, ip.*, tcp.*, udp.* (src/net_helper.c) and rfc7239_* (src/http_ext.c), registered by sample-registry; `-f` files of the ACLs req_ssl_ver and req.ssl_ver hold dotted versions, as inline patterns do.
 Proof: the C functions over random and mutated messages (compare-with-c-internals), `strict.py` for the groups; reg-tests/converter/fix.vtc, mqtt.vtc and the sample_fetches tests for gRPC once HTTP rules run.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-rules/forwarded-header-7239.vtc, protobuf/grpc.vtc, protobuf/nested_and_flat.vtc, protobuf/ungrpc_realign.vtc.
 """

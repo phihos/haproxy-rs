@@ -1,5 +1,6 @@
 title = "ACLs: the word lists C reads as operators"
-status = "ready"
+status = "superseded"
+note = "regex-pcre2"
 priority = 4
 depends_on = ["sample-registry"]
 touches = ["crates/hap-sample/src/acl.rs"]

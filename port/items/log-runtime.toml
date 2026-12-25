@@ -1,6 +1,6 @@
 title = "Logging to rings, backends and stream servers; mode log; log-forward"
 status = "ready"
-priority = 8
+priority = 3
 depends_on = ["config-log-sections", "logging-core", "server-connections"]
 touches = ["crates/hap-proxy/src/log/targets/", "crates/hap-proxy/src/ring/"]
 subsystems = []

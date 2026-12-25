@@ -1,6 +1,6 @@
 title = "Master and worker processes, reload, the master CLI"
 status = "ready"
-priority = 10
+priority = 5
 depends_on = ["process-signals", "cli-core", "stats-page"]
 touches = ["crates/haproxy/src/master/"]
 subsystems = []

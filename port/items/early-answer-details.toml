@@ -1,6 +1,6 @@
 title = "Streams answered early: counters, timers and how connections end"
 status = "ready"
-priority = 5
+priority = 6
 depends_on = ["log-before-drain"]
 touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/analyse.rs"]
 subsystems = []

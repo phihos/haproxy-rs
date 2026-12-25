@@ -1,6 +1,6 @@
 title = "DNS resolution at run time"
 status = "ready"
-priority = 10
+priority = 6
 depends_on = ["config-resolvers-peers-cache"]
 touches = ["crates/hap-proxy/src/resolvers/"]
 subsystems = []
