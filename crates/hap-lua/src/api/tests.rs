@@ -75,6 +75,7 @@ struct Stream {
     context: Nothing,
     service: Fed,
     signal: Option<Arc<dyn Signal>>,
+    subscribed: Vec<Subscribed>,
 }
 
 /// A stream which knows nothing of itself.
@@ -105,6 +106,9 @@ impl Host for Stream {
     }
     fn signal(&mut self) -> Option<Arc<dyn Signal>> {
         self.signal.clone()
+    }
+    fn subscribe(&mut self, subscribed: Subscribed) {
+        self.subscribed.push(subscribed);
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
@@ -854,4 +858,141 @@ fn a_queue_gives_in_order_and_wakes_who_waits() {
     let outcome = state.resume(waiter, &mut context, &mut stream, true);
     assert!(matches!(outcome, Outcome::Done { .. }));
     assert_eq!(stream.logs, ["false 6 woken"]);
+}
+
+struct OneServer;
+
+impl World for OneServer {
+    fn proxies(&self) -> Vec<usize> {
+        vec![0]
+    }
+    fn proxy(&self, _: usize) -> Option<ProxyInfo> {
+        Some(ProxyInfo {
+            name: b"be".to_vec(),
+            uuid: 2,
+            backend: true,
+            mode: "http",
+            active: 1,
+            ..ProxyInfo::default()
+        })
+    }
+    fn servers(&self, _: usize) -> Vec<usize> {
+        vec![0]
+    }
+    fn server(&self, _: usize, _: usize) -> Option<ServerInfo> {
+        Some(ServerInfo {
+            name: b"s1".to_vec(),
+            puid: 1,
+            weight: 3,
+            present: true,
+            ..ServerInfo::default()
+        })
+    }
+    fn mailers(&self, _: usize) -> Option<Arc<MailersInfo>> {
+        Some(Arc::new(MailersInfo {
+            level: 1,
+            servers: vec![(b"m2".to_vec(), b"127.0.0.1:2".to_vec())],
+            timeout: 10000,
+            ..MailersInfo::default()
+        }))
+    }
+}
+
+fn state_event(kind: u32) -> Arc<ServerEvent> {
+    Arc::new(ServerEvent {
+        kind,
+        server: (0, 0),
+        name: b"s1".to_vec(),
+        puid: 1,
+        rid: 0,
+        proxy_name: b"be".to_vec(),
+        proxy_uuid: 2,
+        detail: Detail::State {
+            admin: false,
+            check: Some(CheckResult {
+                agent: false,
+                result: Some("FAILED"),
+                duration: 3,
+                short: "L4CON",
+                description: "Layer4 connection problem",
+                code: None,
+                health: 0,
+                rise: 2,
+                fall: 3,
+            }),
+            cause: "",
+            old: "RUNNING",
+            new: "STOPPED",
+            requeued: 0,
+        },
+        when: 100,
+    })
+}
+
+#[test]
+fn events_reach_the_functions_which_asked_for_them() {
+    let script = "
+        core.register_init(function()
+            for _, proxy in pairs(core.backends) do
+                local m = proxy:get_mailers()
+                core.Info(proxy:get_name() .. ' ' .. proxy:get_srv_act() .. ' ' .. m.mailservers.m2)
+                for name, server in pairs(proxy.servers) do
+                    core.Info(name .. ' ' .. server:get_weight() .. ' ' .. server:get_proxy():get_cap())
+                end
+            end
+            core.backends.be.servers.s1:event_sub({'SERVER_STATE', 'PAT_REF'}, function(event, data, sub, when)
+                core.Info(event .. ' ' .. data.name .. ' ' .. data.state.old_state .. ' '
+                    .. data.state.check.reason.short .. ' ' .. data.reference:get_name() .. ' ' .. when)
+                sub:unsub()
+            end)
+            core.event_sub({'SERVER'}, function() end)
+            core.Info(select(2, pcall(core.event_sub, {'NONE'}, print)))
+            core.Info(select(2, pcall(core.event_sub, {}, print)))
+        end)
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut states = states.expect("loads");
+    states.set_world(Arc::new(OneServer));
+    let mut all = states.post_init(1, &mut stream).expect("starts");
+    let state = &mut all[0];
+    assert_eq!(
+        stream.logs[..2],
+        ["false 6 be 1 127.0.0.1:2", "false 6 s1 3 backend",]
+    );
+    assert!(stream.logs[2].contains("'NONE' event type is unknown"));
+    assert!(stream.logs[3].ends_with("event_sub: no valid event types were provided"));
+    stream.logs.clear();
+    let subscriptions = state.take_subscriptions();
+    let [one, all_servers] = &subscriptions[..] else {
+        panic!("two subscriptions");
+    };
+    assert_eq!(one.subscription.target, Target::Server(0, 0));
+    assert_eq!(all_servers.subscription.target, Target::Global);
+    one.subscription.publish(&state_event(kind::SERVER_UP));
+    assert!(one.subscription.next().is_none());
+    for _ in 0..=QUEUE_LIMIT + 5 {
+        one.subscription.publish(&state_event(kind::SERVER_STATE));
+    }
+    assert_eq!(one.subscription.take_overflow(), Some(QUEUE_LIMIT + 1));
+    assert_eq!(one.subscription.take_overflow(), None);
+    let Some(Queued::Event(event)) = one.subscription.next() else {
+        panic!("an event");
+    };
+    let mut call = state.start_event(one, &event).expect("a coroutine");
+    let outcome = state.resume(&mut call, &mut StreamContext::default(), &mut stream, true);
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert_eq!(
+        stream.logs,
+        ["false 6 SERVER_STATE s1 RUNNING L4CON s1 100"]
+    );
+    // The function unsubscribed: what waited comes, then the end.
+    let mut left = 0;
+    loop {
+        match one.subscription.next() {
+            Some(Queued::Event(_)) => left += 1,
+            Some(Queued::End) => break,
+            None => panic!("no end"),
+        }
+    }
+    assert_eq!(left, QUEUE_LIMIT);
 }

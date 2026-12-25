@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hap_sample::Keywords;
 
 use super::{
-    FilterClassInfo, Function, Host, LoadError, Platform, RuleKind, Settings, State, lock,
+    FilterClassInfo, Function, Host, LoadError, Platform, RuleKind, Settings, State, World, lock,
 };
 
 /// What a state counts towards `tune.lua.maxmem`, which limits all states together.
@@ -65,6 +65,8 @@ pub struct States {
     pub(crate) loaded: bool,
     /// The fetches and converters registered so far.
     keywords: Keywords,
+    /// The proxies, for the states of the other threads.
+    world: Option<Arc<dyn World>>,
 }
 
 impl std::fmt::Debug for States {
@@ -111,6 +113,7 @@ impl States {
             shared,
             first,
             per_thread: Vec::new(),
+            world: None,
             prepend: Vec::new(),
             loaded: false,
             keywords,
@@ -126,6 +129,13 @@ impl States {
         self.settings = settings;
         self.shared.settings = settings;
         self.first.settings = settings;
+    }
+
+    /// Lets the scripts of all threads ask about the proxies and their servers.
+    pub fn set_world(&mut self, world: Arc<dyn World>) {
+        self.shared.set_world(world.clone());
+        self.first.set_world(world.clone());
+        self.world = Some(world);
     }
 
     /// `lua-load <file> [args...]`
@@ -242,6 +252,7 @@ impl States {
         if !self.shared.run_inits(host, &mut errors) {
             return Err(PostInit { errors });
         }
+        let world = self.world.take();
         let mut states = vec![self.first];
         for id in 2..=threads.max(1) as u32 {
             let mut state = match new_state(
@@ -257,6 +268,9 @@ impl States {
                     return Err(PostInit { errors });
                 }
             };
+            if let Some(world) = &world {
+                state.set_world(world.clone());
+            }
             for (kind, path) in &self.prepend {
                 if let Err(message) = state.prepend_path(kind, path) {
                     errors.push([b"Lua init: ", &message[..]].concat());

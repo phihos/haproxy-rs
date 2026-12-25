@@ -10,16 +10,19 @@ mod applet;
 mod channel;
 mod concat;
 mod core;
+mod events;
 mod filter;
 mod http;
 mod load;
 mod map;
+mod proxy;
 mod queue;
 mod run;
 mod samples;
 mod states;
 mod trace;
 mod txn;
+mod world;
 
 #[cfg(test)]
 mod tests;
@@ -36,6 +39,10 @@ use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
+pub use events::{
+    CheckResult, Detail, QUEUE_LIMIT, Queued, ServerEvent, Subscribed, Subscription, Target, admin,
+    kind,
+};
 pub use filter::{
     BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,
     MessageState,
@@ -43,6 +50,7 @@ pub use filter::{
 pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use states::{PostInit, States};
+pub use world::{MailersInfo, ProxyInfo, ServerInfo, World};
 
 /// What the states need of the process.
 pub trait Platform: Send + Sync {
@@ -320,6 +328,8 @@ pub trait Host {
     }
     /// Runs the task a function has registered, on the calling thread.
     fn spawn(&mut self, _task: Coroutine) {}
+    /// Takes a subscription a function has made, to handle its events on the calling thread.
+    fn subscribe(&mut self, _subscribed: Subscribed) {}
     /// The buffers of the service the function is.
     fn applet(&mut self) -> Option<&mut dyn Applet> {
         None
@@ -410,6 +420,10 @@ pub(crate) struct Data {
     pub unserved: Vec<&'static str>,
     /// `core.use_native_mailers_config` has been called.
     pub native_mailers: bool,
+    /// Events subscribed to while the configuration was read.
+    pub subscriptions: Vec<events::Subscribed>,
+    /// The proxies of the process, once they can be asked.
+    pub world: Option<Arc<dyn World>>,
     pub inits: Vec<Ref>,
     /// A function is running for a stream or a task: C's `hlua_gethlua()`.
     pub running: Option<run::Running>,

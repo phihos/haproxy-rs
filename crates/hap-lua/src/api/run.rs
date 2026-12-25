@@ -8,8 +8,9 @@ use hap_sample::Data;
 use hap_sample::args::Arg;
 
 use super::applet::{self, ServiceCall};
+use super::events::{self, ServerEvent, Subscribed};
 use super::samples;
-use super::{Host, Platform, RuleKind, Signal, State, lock};
+use super::{Host, Platform, RuleKind, Signal, State, World, lock};
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{ThreadRef, Value};
 use crate::vm::{Hook, Ref, Resume};
@@ -329,6 +330,48 @@ impl State {
     /// The tasks registered while the scripts were loaded, to be started once the proxy runs.
     pub fn take_tasks(&mut self) -> Vec<Coroutine> {
         std::mem::take(&mut lock(&self.data).tasks)
+    }
+
+    /// The events subscribed to while the scripts were loaded.
+    pub fn take_subscriptions(&mut self) -> Vec<Subscribed> {
+        std::mem::take(&mut lock(&self.data).subscriptions)
+    }
+
+    /// Lets the scripts ask about proxies and servers from now on.
+    pub fn set_world(&mut self, world: Arc<dyn World>) {
+        lock(&self.data).world = Some(world);
+    }
+
+    /// The call of a subscribed function for one event.
+    pub fn start_event(
+        &mut self,
+        subscribed: &Subscribed,
+        event: &ServerEvent,
+    ) -> Result<Coroutine, Outcome> {
+        self.with_memory(|state| {
+            let data = state.data.clone();
+            let lua = &mut state.lua;
+            let mut given = Vec::new();
+            let values = events::arguments(lua, &data, subscribed, event)
+                .map_err(|_| Outcome::OutOfMemory)?;
+            // Each is anchored before the next allocation.
+            for value in values {
+                given.push(lua.create_ref(value).map_err(|_| Outcome::OutOfMemory)?);
+            }
+            let function = lua.deref_ref(&subscribed.function);
+            let thread = lua
+                .create_thread(function)
+                .map_err(|_| Outcome::OutOfMemory)?;
+            let anchor = lua
+                .create_ref(Value::Thread(thread))
+                .map_err(|_| Outcome::OutOfMemory)?;
+            Ok(Coroutine::task(subscribed.state, thread, anchor, given))
+        })
+    }
+
+    /// Lets go of the function of a subscription which is over.
+    pub fn release_subscription(&mut self, subscribed: Subscribed) {
+        self.lua.release(subscribed.function);
     }
 
     /// Whether a script has registered this service in this state.

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
-    Service, Shared, c_bytes, concat, filter, lock, queue, run::act,
+    Service, Shared, c_bytes, concat, events, filter, lock, proxy, queue, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -650,7 +650,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     for (level, name) in LEVELS.iter().enumerate() {
         constant(lua, core, name, level as i64)?;
     }
-    let functions: [(&str, Method); 30] = [
+    let functions: [(&str, Method); 31] = [
         ("register_init", register_init),
         ("register_task", register_task),
         ("register_fetches", register_fetches),
@@ -662,6 +662,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         ("yield", core_yield),
         ("wait", wait),
         ("set_nice", set_nice),
+        ("event_sub", events::global),
         ("sleep", sleep),
         ("msleep", msleep),
         ("add_acl", add_acl),
@@ -685,6 +686,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     for (name, function) in functions {
         add(lua, data, core, name, function)?;
     }
+    proxy::open(lua, data, core)?;
 
     let table = lua.create_table(0, 9)?;
     lua.set_global("act", Value::Table(table))?;
