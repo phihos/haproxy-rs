@@ -2,6 +2,7 @@
 //! process runs.
 //! C: server.c: cli_parse_add_server
 
+use hap_core::addr::valid_hostname;
 use hap_core::slots::Slots;
 
 use hap_core::addr::Address;
@@ -161,14 +162,15 @@ impl Runtime {
                 Address::Unresolved(family) => family,
                 _ => None,
             };
-            server.resolved = self.system.resolve(name, family, self.global.getaddrinfo);
+            server.resolved = valid_hostname(name)
+                .then(|| self.system.resolve(name, family, self.global.getaddrinfo))
+                .flatten();
             server.unresolved = server.resolved.is_none();
         }
         proxy.servers = Slots::from(vec![server]);
         if proxy.mode == Mode::Http {
             let surroundings = Surroundings {
                 system: self.system.as_ref(),
-                gai: self.global.getaddrinfo,
                 bufsize: self.global.tune.bufsize as usize,
                 deprecated_allowed: self.global.deprecated_allowed,
                 file: b"",
@@ -188,7 +190,6 @@ impl Runtime {
         // The steps of its health check.
         let surroundings = Surroundings {
             system: self.system.as_ref(),
-            gai: self.global.getaddrinfo,
             bufsize: self.global.tune.bufsize as usize,
             deprecated_allowed: self.global.deprecated_allowed,
             file: b"",

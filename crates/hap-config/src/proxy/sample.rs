@@ -47,7 +47,6 @@ pub(crate) fn with_env<T>(
 ) -> T {
     let surroundings = Surroundings {
         system: context.system,
-        gai: context.global.getaddrinfo,
         bufsize: context.global.tune.bufsize as usize,
         deprecated_allowed: context.global.deprecated_allowed,
         file: context.file,
@@ -78,7 +77,6 @@ pub(crate) fn with_env<T>(
 /// What a [`ParseEnv`] is made from.
 pub(crate) struct Surroundings<'a> {
     pub system: &'a dyn System,
-    pub gai: bool,
     pub bufsize: usize,
     pub deprecated_allowed: bool,
     pub file: &'a [u8],
@@ -107,9 +105,10 @@ impl Surroundings<'_> {
         arguments: ArgContext,
         parse: impl FnOnce(&mut ParseEnv) -> T,
     ) -> T {
-        let (system, gai) = (self.system, self.gai);
+        let system = self.system;
+        // `str2net()`, which only asks `gethostbyname()`.
         let resolve = move |name: &[u8]| -> Option<Ipv4Addr> {
-            match system.resolve(name, Some(IpFamily::V4), gai) {
+            match system.resolve(name, Some(IpFamily::V4), false) {
                 Some(IpAddr::V4(address)) => Some(address),
                 _ => None,
             }

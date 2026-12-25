@@ -718,7 +718,6 @@ pub(super) fn compile(
         };
         let surroundings = Surroundings {
             system,
-            gai: global.getaddrinfo,
             bufsize: global.tune.bufsize as usize,
             deprecated_allowed: global.deprecated_allowed,
             file: &line.file,

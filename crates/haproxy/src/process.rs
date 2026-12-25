@@ -47,6 +47,33 @@ pub fn ipv6_reuseport() -> bool {
 /// The system as configuration parsing sees it.
 pub struct Host;
 
+/// Whether `inet_aton()` reads `name` as an address written with hexadecimal
+/// numbers.
+fn hexadecimal_address(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('.').collect();
+    let number = |part: &str| match part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        Some(digits) => u32::from_str_radix(digits, 16).ok(),
+        None if part.starts_with('0') => u32::from_str_radix(part, 8).ok(),
+        None => part.parse().ok(),
+    };
+    let Some(values) = parts
+        .iter()
+        .map(|p| number(p))
+        .collect::<Option<Vec<u32>>>()
+    else {
+        return false;
+    };
+    let Some((&last, octets)) = values.split_last() else {
+        return false;
+    };
+    octets.len() < 4
+        && octets.iter().all(|&v| v <= 255)
+        && u64::from(last) < 1 << (32 - 8 * octets.len())
+        && parts
+            .iter()
+            .any(|p| p.starts_with("0x") || p.starts_with("0X"))
+}
+
 impl System for Host {
     fn local_time(&self, seconds: i64) -> LocalTime {
         local_time(seconds)
@@ -106,6 +133,12 @@ impl System for Host {
 
     fn resolve(&self, name: &[u8], family: Option<IpFamily>, gai: bool) -> Option<IpAddr> {
         let name = std::str::from_utf8(name).ok()?;
+        // `gethostbyname()` takes what is digits and dots as an address.
+        // Numbers in hexadecimal are only read by `getaddrinfo()`: to the
+        // former they are names, which no resolver knows.
+        if !gai && hexadecimal_address(name) {
+            return None;
+        }
         let mut found: Vec<IpAddr> = (name, 0).to_socket_addrs().ok()?.map(|a| a.ip()).collect();
         match family {
             Some(IpFamily::V4) => found.retain(IpAddr::is_ipv4),
@@ -492,5 +525,28 @@ pub fn die_on_interrupt() {
     for signal in [Signal::SIGINT, Signal::SIGTERM] {
         // SAFETY: SIG_DFL installs no handler, so no code of ours runs in one.
         let _ = unsafe { sigaction(signal, &action) };
+    }
+}
+
+#[cfg(test)]
+mod hexadecimal_tests {
+    use super::hexadecimal_address;
+
+    #[test]
+    fn what_only_getaddrinfo_reads() {
+        for name in ["0x3", "0x1.2.3.4", "1.0X2.3.4", "0x7f000001", "127.0x1"] {
+            assert!(hexadecimal_address(name), "{name}");
+        }
+        for name in [
+            "1.2.3",
+            "010.0.0.1",
+            "0x",
+            "0xg",
+            "a.0x1",
+            "0x100.1",
+            "0x1.2.3.4.",
+        ] {
+            assert!(!hexadecimal_address(name), "{name}");
+        }
     }
 }

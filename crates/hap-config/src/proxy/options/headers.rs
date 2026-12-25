@@ -58,8 +58,9 @@ pub struct Forwarded {
 
 /// `addr[/mask]` after `except`.
 fn network(line: &Line, word: &[u8]) -> Option<Network> {
-    let (system, gai) = (line.context.system, line.context.global.getaddrinfo);
-    let resolve = |name: &[u8]| match system.resolve(name, Some(IpFamily::V4), gai) {
+    let system = line.context.system;
+    // `str2net()`, which only asks `gethostbyname()`.
+    let resolve = |name: &[u8]| match system.resolve(name, Some(IpFamily::V4), false) {
         Some(std::net::IpAddr::V4(address)) => Some(address),
         _ => None,
     };
@@ -241,7 +242,6 @@ pub(super) fn forwarded(line: &mut Line, mut state: Line2) -> Outcome {
 /// not speak HTTP and compiles the expressions of `option forwarded`.
 pub(in crate::proxy) fn check_headers(
     system: &dyn System,
-    gai: bool,
     bufsize: usize,
     deprecated_allowed: bool,
     state: &mut SampleState,
@@ -278,7 +278,6 @@ pub(in crate::proxy) fn check_headers(
         let at = msg!("{} '{}' [{}:{}]", kind, name, &file, line);
         let surroundings = Surroundings {
             system,
-            gai,
             bufsize,
             deprecated_allowed,
             file: &file,

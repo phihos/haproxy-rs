@@ -229,7 +229,6 @@ fn check_all(
     let mut status = ErrorCode::empty();
     let surroundings = Surroundings {
         system,
-        gai: global.getaddrinfo,
         bufsize: global.tune.bufsize as usize,
         deprecated_allowed: global.deprecated_allowed,
         file: b"",
@@ -933,7 +932,6 @@ impl Checks<'_> {
                 apps: self.fcgi_apps,
                 surroundings: Surroundings {
                     system: self.system,
-                    gai: self.global.getaddrinfo,
                     bufsize: self.global.tune.bufsize as usize,
                     deprecated_allowed: self.global.deprecated_allowed,
                     file: b"",
@@ -1150,7 +1148,6 @@ impl Checks<'_> {
     ) -> Result<LogFormat, Vec<u8>> {
         let surroundings = Surroundings {
             system: self.system,
-            gai: self.global.getaddrinfo,
             bufsize: self.global.tune.bufsize as usize,
             deprecated_allowed: self.global.deprecated_allowed,
             file,
@@ -1539,7 +1536,6 @@ fn check_each(
                 apps: &sections.fcgi_apps,
                 surroundings: Surroundings {
                     system,
-                    gai: global.getaddrinfo,
                     bufsize: global.tune.bufsize as usize,
                     deprecated_allowed: global.deprecated_allowed,
                     file: b"",
@@ -1565,11 +1561,9 @@ fn check_each(
             }
         }
         let proxy = &mut proxies.list[at];
-        let gai = global.getaddrinfo;
         let bufsize = global.tune.bufsize as usize;
         status |= options::check_headers(
             system,
-            gai,
             bufsize,
             global.deprecated_allowed,
             state,
@@ -1598,7 +1592,6 @@ fn check_each(
         let http_mode = proxy.mode == Mode::Http;
         let surroundings = Surroundings {
             system,
-            gai: global.getaddrinfo,
             bufsize: global.tune.bufsize as usize,
             deprecated_allowed: global.deprecated_allowed,
             file: b"",

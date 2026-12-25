@@ -317,7 +317,6 @@ pub(super) fn compile_hash(
     let (file, line) = argument_place(proxy);
     let surroundings = Surroundings {
         system,
-        gai: global.getaddrinfo,
         bufsize: global.tune.bufsize as usize,
         deprecated_allowed: global.deprecated_allowed,
         file: &file,

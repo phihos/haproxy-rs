@@ -20,6 +20,7 @@ pub use name::Name;
 use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};
 use crate::proxy::persistence::Reuse;
 
+use hap_core::addr::valid_hostname;
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::fingerprint::best_match;
 use hap_core::number::atol;
@@ -1167,7 +1168,10 @@ impl Server {
                 // No state file is loaded, so there is no last address.
                 InitAddr::Last => {}
                 InitAddr::Libc => {
-                    self.resolved = system.resolve(&name, family, gai);
+                    // `str2ip2()`, which does not look up what no host name is.
+                    self.resolved = valid_hostname(&name)
+                        .then(|| system.resolve(&name, family, gai))
+                        .flatten();
                     if self.resolved.is_some() {
                         return true;
                     }
