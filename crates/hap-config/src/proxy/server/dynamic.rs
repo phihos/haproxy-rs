@@ -7,7 +7,7 @@ use hap_core::slots::Slots;
 use hap_core::addr::Address;
 
 use super::validate::{self, mux_fits};
-use super::{Kind, auto_sni, parse};
+use super::{Kind, PeerLine, auto_sni, parse};
 use crate::certificates::{self, Files};
 use crate::diag::Diagnostics;
 use crate::dynamic::Runtime;
@@ -89,7 +89,7 @@ impl Runtime {
             Some(found.1.shell(true))
         };
         self.proxies.list = from.and_then(other).into_iter().collect();
-        let mut parsed = |line: &mut Line| parse(line, Kind::Dynamic);
+        let mut parsed = |line: &mut Line| parse(line, Kind::Dynamic, &mut PeerLine::default());
         let outcome = self.with_line(diag, &mut proxy, &statement, &mut parsed);
         self.proxies.list.clear();
         outcome.ok()?;

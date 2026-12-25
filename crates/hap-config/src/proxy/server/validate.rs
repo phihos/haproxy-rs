@@ -105,8 +105,19 @@ pub(in crate::proxy) fn check_servers(
             || uses_tls
             || (ssl.inherited && ssl.enabled != 1)
         {
-            let name = &server.name;
-            errors += check_tls(proxy, name, ssl, global, files, store, &mut prefix, diag);
+            // Only one added at run time has no file.
+            let (name, added) = (&server.name, server.file.is_empty());
+            errors += check_tls(
+                proxy,
+                name,
+                added,
+                ssl,
+                global,
+                files,
+                store,
+                &mut prefix,
+                diag,
+            );
         }
 
         proxy.servers[index].healthcheck = healthcheck;
@@ -301,7 +312,17 @@ pub(crate) fn prepare_peer_tls(
     };
     let mut prefix = Prefix::new(Vec::new());
     let (ssl, store) = (&settings.ssl, &mut certificates.store);
-    check_tls(frontend, name, ssl, global, files, store, &mut prefix, diag)
+    check_tls(
+        frontend,
+        name,
+        false,
+        ssl,
+        global,
+        files,
+        store,
+        &mut prefix,
+        diag,
+    )
 }
 
 /// What preparing the TLS context complains about.
@@ -309,6 +330,7 @@ pub(crate) fn prepare_peer_tls(
 fn check_tls(
     proxy: &Proxy,
     server: &[u8],
+    added: bool,
     ssl: &SslSettings,
     global: &Global,
     files: Files,
@@ -317,9 +339,8 @@ fn check_tls(
     diag: &mut Diagnostics,
 ) -> usize {
     let mut errors = 0;
-    // For one added at run time, which has no file, only what is loaded
-    // already will do.
-    if server.file.is_empty()
+    // For one added at run time only what is loaded already will do.
+    if added
         && let Some(certificate) = &ssl.client_crt
         && store.certificate(certificate).is_none()
     {
