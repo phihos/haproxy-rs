@@ -1,5 +1,5 @@
 title = "QUIC and HTTP/3 to servers"
-status = "ready"
+status = "active"
 priority = 1
 depends_on = ["quic-frontend", "tls-backend", "config-quic-servers"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-proxy/src/server/"]
