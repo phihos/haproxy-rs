@@ -68,3 +68,6 @@ which otherwise shows only when the gate refuses the finished item. It happened 
 After every `port parity`, run `assignments.py --plan`: it lists failing tests that no open item names and items ranked behind those that need them. The first time it
 found 99 such tests, and stick tables ranked last although ten tests waited for them. A test reported as LOST or flaky goes through `repeat_test.py` first: it
 counts failures of both proxies under the same load. If the reference fails as often, nothing is lost and the test stays where it is.
+
+Before `port start`, look at `df -h /home`: each worktree builds up to 7 GB. Below 15 GB free, remove build output first and nothing else: `target/debug/incremental` of a worktree whose agent is not building, or `cargo clean` in the main
+checkout while no merge or parity run uses it. A full disk makes every build and gate fail at once.
