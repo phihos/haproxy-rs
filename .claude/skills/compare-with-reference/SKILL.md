@@ -28,6 +28,10 @@ Run it after a change to how words are read or quoted. It found what reading the
 format leaves behind, the 4 KiB buffer of the message context, a file that cannot be opened for another reason than
 being missing.
 
+It runs only what a configuration line can say. For the file of an SPOE engine, or any other second file, call
+`words.observe()` on both binaries from a script of your own which puts `words.WORDS` into that file's lines. Cases the
+reference crashes on are kept as `crash-<n>.cfg` with `--keep`: look at what ours does with them.
+
 A message that quotes the configuration is bytes from where it arises to the output: build it with
 `hap_core::msg!("... '{}'", word)` (a word as C's `%s`, ending at a NUL; `[c]` for `%c`), never with `format!` or
 `from_utf8_lossy`.

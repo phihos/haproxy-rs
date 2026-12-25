@@ -180,6 +180,11 @@ def main() -> None:
             a = observe(reference / "haproxy", directory)
             if a[0] == "timeout" or a[0] < 0:
                 counts["reference crashes or hangs"] += 1
+                b = observe(ours, directory)
+                counts["of those ours too"] += b[0] == "timeout" or b[0] < 0
+                if args.keep:
+                    args.keep.mkdir(parents=True, exist_ok=True)
+                    (args.keep / f"crash-{n}.cfg").write_bytes(config)
             else:
                 b = observe(ours, directory)
                 counts["cases"] += 1
