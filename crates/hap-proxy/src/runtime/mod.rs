@@ -145,6 +145,7 @@ fn run_thread(
     let proxies = shared.clone();
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
+        crate::log::forward::start(&shared, place.index, places.len());
         crate::checks::start(&shared, place);
         // One thread looks after the tables, which all share.
         if place.index == 0 {

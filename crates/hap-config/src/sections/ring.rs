@@ -480,7 +480,6 @@ fn server(context: &mut Context, statement: &Statement, current: Option<usize>) 
             &[b"unable to create server '", statement.arg(1), b"'."],
         );
     };
-    context.not_served(b"ring server");
     let mut ring = context.sections.rings.list.remove(at);
     let status = proxy::server_line(context, &mut ring.proxy, statement, "ring");
     context.sections.rings.list.insert(at, ring);

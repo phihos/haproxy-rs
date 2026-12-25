@@ -129,8 +129,8 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("idle-ping", 1, idle_ping).served(),
     keyword("init-addr", 1, init_addr).served(),
     keyword("init-state", 1, init_state).served(),
-    keyword("log-bufsize", 1, log_bufsize),
-    keyword("log-proto", 1, log_proto),
+    keyword("log-bufsize", 1, log_bufsize).served(),
+    keyword("log-proto", 1, log_proto).served(),
     keyword("maxconn", 1, max_conn).served(),
     keyword("maxqueue", 1, max_queue).served(),
     // HTTP/1, which alone is spoken to servers, takes no notice of these two.

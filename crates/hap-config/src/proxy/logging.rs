@@ -501,7 +501,7 @@ pub(crate) fn parse_logger(
     let unserved: Option<&[u8]> = match &logger.target {
         LogTarget::Ring(_) => None,
         LogTarget::Backend(_) => Some(b"log backend@"),
-        LogTarget::Stream(_) => Some(b"log to a stream server"),
+        LogTarget::Stream(_) => None,
         LogTarget::Address(a) if matches!(a.address, Address::Sockpair(_) | Address::Rhttp) => {
             Some(b"log sockpair@")
         }

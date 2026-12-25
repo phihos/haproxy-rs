@@ -1,0 +1,361 @@
+//! What a ring holds, sent to its servers: one connection to each, over which
+//! the messages go in order, ending in a line feed or counted
+//! (`log-proto`). A connection which ends is made anew a second later, and
+//! the messages sent over it since the server went are lost.
+//! C: sink.c: process_sink_forward(), sink_forward_io_handler()
+
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::proxy::Server;
+use hap_config::proxy::server::LogProto;
+use hap_config::sections::ring::Ring as Section;
+use hap_core::addr::Address;
+use hap_net::{ConnectOptions, Transcript, Transport, connect};
+use hap_sample::{Context, SmpType, opt};
+use hap_tls::client::Client;
+use parking_lot::Mutex;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
+
+use super::sink::Sinks;
+use crate::ring::{Reader, Took};
+use crate::runtime::{Shared, State};
+use crate::server::millis;
+
+/// The time between a connection's end and the next one.
+const AGAIN: Duration = Duration::from_secs(1);
+/// The longest wait before a refused connection is tried once more.
+const TURN_AROUND: Duration = Duration::from_secs(1);
+/// The connections tried after a failed one, before giving up for a while
+/// (`retries`).
+const RETRIES: u32 = 1;
+
+/// Where to connect.
+#[derive(Debug)]
+struct Peer {
+    address: Address,
+    port: u16,
+    counted: bool,
+    /// `max-reuse`: the messages one connection takes, less one.
+    max_reuse: i32,
+    tls: Option<(Arc<Client>, Option<Vec<u8>>)>,
+    connect: Option<Duration>,
+    server: Option<Duration>,
+}
+
+/// One server of a ring, and its place in it.
+#[derive(Debug)]
+pub(crate) struct Forwarder {
+    peer: Peer,
+    /// Until the task which serves it takes it.
+    reader: Mutex<Option<Reader>>,
+}
+
+/// The messages a `server` line has read so far stay with it from one
+/// connection to the next.
+impl Forwarder {
+    fn new(peer: Peer, reader: Reader) -> Forwarder {
+        Forwarder {
+            peer,
+            reader: Mutex::new(Some(reader)),
+        }
+    }
+}
+
+/// The one `sni` expression there can be without a stream.
+struct NoStream;
+
+impl Context for NoStream {}
+
+/// Those of the `ring` sections' servers. The error says why one cannot be
+/// served.
+pub(crate) fn of_rings(shared: &Shared, sections: &[Section]) -> Result<Vec<Forwarder>, String> {
+    let clients = crate::server::tls::Clients::default();
+    let mut all = Vec::new();
+    for (at, section) in sections.iter().enumerate() {
+        let Some(sink) = shared.logs.sinks.find(&section.name) else {
+            continue;
+        };
+        let Some(ring) = sink.ring() else {
+            continue;
+        };
+        let proxy = &section.proxy;
+        for (number, server) in proxy.servers.iter().enumerate() {
+            let key = (at, number);
+            clients.add(&shared.global, proxy, key, server, &shared.global.tls.store)?;
+            let tls = (server.settings.ssl.enabled == 1)
+                .then(|| clients.of_traffic(at, number))
+                .flatten()
+                .map(|client| (client, server_name(server)));
+            let peer = Peer {
+                address: address(server),
+                port: server.address.port as u16,
+                counted: server.settings.log_proto == LogProto::OctetCount,
+                max_reuse: server.settings.max_reuse,
+                tls,
+                connect: millis(proxy.timeouts.connect),
+                server: millis(proxy.timeouts.server),
+            };
+            // The start has refused more servers than a ring has places.
+            let reader = Reader::attach(ring).ok_or("too many servers on a ring")?;
+            all.push(Forwarder::new(peer, reader));
+        }
+    }
+    Ok(all)
+}
+
+/// Those of the rings made for `log` lines to stream servers
+/// (`sink_new_from_logger()`).
+pub(super) fn implicit(
+    sinks: &Sinks,
+    name: &[u8],
+    address: &Address,
+    port: u16,
+) -> Option<Forwarder> {
+    let ring = sinks.find(name)?.ring()?;
+    let peer = Peer {
+        address: address.clone(),
+        port,
+        counted: false,
+        max_reuse: -1,
+        tls: None,
+        connect: Some(Duration::from_secs(1)),
+        server: Some(Duration::from_secs(5)),
+    };
+    Some(Forwarder::new(peer, Reader::attach(ring)?))
+}
+
+fn address(server: &Server) -> Address {
+    match server.resolved {
+        Some(std::net::IpAddr::V4(ip)) => Address::V4(ip),
+        Some(std::net::IpAddr::V6(ip)) => Address::V6(ip),
+        None => server.address.address.clone(),
+    }
+}
+
+fn server_name(server: &Server) -> Option<Vec<u8>> {
+    let expr = server.sni.as_ref()?;
+    let found = expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, &mut NoStream)?;
+    Some(found.data.bytes().to_vec())
+}
+
+/// Serves the forwarders which fall to the thread `index` of `threads` until
+/// the process stops.
+pub(crate) fn start(shared: &Arc<Shared>, index: usize, threads: usize) {
+    for at in (0..shared.logs.forwarders.len()).filter(|at| at % threads == index) {
+        let shared = shared.clone();
+        tokio::task::spawn_local(async move {
+            let Some(reader) = shared.logs.forwarders[at].reader.lock().take() else {
+                return;
+            };
+            let mut state = shared.state.subscribe();
+            let stopping = async move {
+                let _ = state.wait_for(|s| *s == State::Stopping).await;
+            };
+            // Whatever is under way ends at once, and what is left in the ring
+            // stays there.
+            tokio::select! {
+                biased;
+                () = stopping => {}
+                () = serve(&shared, &shared.logs.forwarders[at].peer, reader) => {}
+            }
+        });
+    }
+}
+
+async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
+    let mut processed: u64 = 0;
+    loop {
+        if let Some(transport) = open(shared, peer).await {
+            send(shared, peer, transport, &mut reader, &mut processed).await;
+        }
+        sleep(AGAIN).await;
+    }
+}
+
+/// A connection, after `RETRIES` more attempts if need be.
+async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
+    let tune = &shared.global.tune;
+    let size = |value: u32| (value != 0).then_some(value as i32);
+    let options = ConnectOptions {
+        sndbuf: size(tune.server_sndbuf),
+        rcvbuf: size(tune.server_rcvbuf),
+        max_fd: shared.max_fd,
+        ..ConnectOptions::default()
+    };
+    for retries in (0..=RETRIES).rev() {
+        let connecting = async {
+            let connecting = connect(&peer.address, peer.port, &options).ok()?;
+            connecting.established().await.ok()
+        };
+        let made = match peer.connect {
+            Some(limit) => match timeout(limit, connecting).await {
+                Ok(made) => made,
+                // The next one follows at once.
+                Err(_) => continue,
+            },
+            None => connecting.await,
+        };
+        let made = match made {
+            Some(transport) => secure(shared, peer, transport).await,
+            None => None,
+        };
+        match made {
+            Some(transport) => return Some(transport),
+            None if retries > 0 => {
+                sleep(
+                    peer.connect
+                        .map_or(TURN_AROUND, |limit| limit.min(TURN_AROUND)),
+                )
+                .await;
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+/// The TLS handshake of a server with `ssl`, which no timeout ends.
+async fn secure(shared: &Shared, peer: &Peer, mut transport: Transport) -> Option<Transport> {
+    if let Some((client, name)) = &peer.tls {
+        let permit = shared.tls.connections.take()?;
+        let mut prepared = client.connect(name.as_deref());
+        prepared.offer();
+        let mut transcript = Transcript::default();
+        let done = transport
+            .connect_tls(
+                prepared.config.clone(),
+                prepared.name.clone(),
+                &mut transcript,
+            )
+            .await;
+        if done.is_err() {
+            prepared.failed();
+            return None;
+        }
+        transport.set_tls_guard(Box::new(permit));
+    }
+    Some(transport)
+}
+
+/// Puts `message` in front of the server after what `out` holds. A message
+/// which never fits is left out.
+fn frame(out: &mut Vec<u8>, message: &[u8], counted: bool, room: usize) -> Took {
+    let prefix = if counted {
+        format!("{} ", message.len())
+    } else {
+        String::new()
+    };
+    let needed = prefix.len() + message.len() + usize::from(!counted);
+    if needed > room {
+        return Took::Message;
+    }
+    if out.len() + needed > room {
+        return Took::Nothing;
+    }
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(message);
+    if !counted {
+        out.push(b'\n');
+    }
+    Took::Message
+}
+
+/// Sends what the ring gets over `transport` until the connection is of no
+/// more use.
+async fn send(
+    shared: &Shared,
+    peer: &Peer,
+    mut transport: Transport,
+    reader: &mut Reader,
+    processed: &mut u64,
+) {
+    // Reset rather than closed if it ends for what the server did not take.
+    transport.set_linger_risk(false);
+    let room = shared.global.tune.bufsize as usize;
+    let ring = reader.ring().clone();
+    let (mut from, mut to) = tokio::io::split(transport);
+    let mut out = Vec::new();
+    let mut sent = 0;
+    let mut junk = [0; 1024];
+    let mut ended = false;
+    let mut spent = false;
+    let mut deadline = None;
+    loop {
+        let added = ring.added.notified();
+        tokio::pin!(added);
+        added.as_mut().enable();
+        if out.is_empty() {
+            let before = *processed;
+            reader.read(false, |message| {
+                let took = frame(&mut out, message, peer.counted, room);
+                *processed += u64::from(took == Took::Message);
+                took
+            });
+            if peer.max_reuse >= 0 {
+                let each = u64::from(peer.max_reuse as u32) + 1;
+                spent = *processed / each != before / each;
+            }
+            deadline = None;
+        }
+        if out.is_empty() && spent {
+            break;
+        }
+        if sent < out.len() && deadline.is_none() {
+            deadline = peer.server.map(|limit| Instant::now() + limit);
+        }
+        tokio::select! {
+            // What the server says is thrown away, and so is its end of
+            // the connection: only a failure ends ours.
+            read = from.read(&mut junk), if !ended => match read {
+                Ok(0) => ended = true,
+                Ok(_) => {}
+                Err(_) => return,
+            },
+            written = write(&mut to, &out[sent..]), if sent < out.len() => match written {
+                Ok(written) if written > 0 => {
+                    sent += written;
+                    deadline = None;
+                    if sent == out.len() {
+                        out.clear();
+                        sent = 0;
+                    }
+                }
+                _ => return,
+            },
+            () = added, if out.is_empty() => {}
+            () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                let mut transport = from.unsplit(to);
+                transport.set_linger_risk(true);
+                return;
+            }
+        }
+    }
+    let mut transport = from.unsplit(to);
+    let _ = transport.shutdown_write();
+}
+
+async fn write(to: &mut tokio::io::WriteHalf<Transport>, data: &[u8]) -> io::Result<usize> {
+    let written = to.write(data).await?;
+    to.flush().await?;
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames() {
+        let mut out = Vec::new();
+        assert_eq!(frame(&mut out, b"abc", false, 12), Took::Message);
+        assert_eq!(frame(&mut out, b"abc", true, 12), Took::Message);
+        assert_eq!(out, b"abc\n3 abc");
+        assert_eq!(frame(&mut out, b"abc", false, 12), Took::Nothing);
+        // Longer than all the room: skipped.
+        assert_eq!(frame(&mut out, &[0; 11], true, 12), Took::Message);
+        assert_eq!(out.len(), 9);
+    }
+}

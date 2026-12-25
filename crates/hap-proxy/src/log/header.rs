@@ -103,7 +103,7 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
     let _ = write!(
         out,
         "{} {:2} {:02}:{:02}:{:02} ",
-        month_name(tm.month as u32),
+        month_name(tm.month),
         tm.day,
         tm.hour,
         tm.minute,

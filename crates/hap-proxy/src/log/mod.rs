@@ -4,6 +4,7 @@
 //! [`Logs`] is the state the threads share, [`stream`] what a stream and a
 //! session report, [`record::Record`] what a stream notes on its way.
 
+pub(crate) mod forward;
 mod header;
 mod needs;
 mod record;
@@ -90,6 +91,28 @@ fn implicit_rings<'a>(sinks: &mut Sinks, loggers: impl IntoIterator<Item = &'a L
     }
 }
 
+/// The servers of the rings made for them, one for each ring.
+fn implicit_servers<'a>(
+    sinks: &Sinks,
+    loggers: impl IntoIterator<Item = &'a Logger>,
+) -> Vec<forward::Forwarder> {
+    let mut named = Vec::new();
+    loggers
+        .into_iter()
+        .filter_map(|logger| {
+            let LogTarget::Stream(parsed) = &logger.target else {
+                return None;
+            };
+            let name = target::implicit_name(logger);
+            if named.contains(&name) {
+                return None;
+            }
+            named.push(name.clone());
+            forward::implicit(sinks, &name, &parsed.address, parsed.port as u16)
+        })
+        .collect()
+}
+
 /// The logging of one proxy.
 pub(crate) struct ProxyLog {
     targets: Vec<Target>,
@@ -125,6 +148,8 @@ pub(crate) struct Logs {
     host: Option<Vec<u8>>,
     /// The event sinks `debug` writes to and `show events` reads.
     pub sinks: Sinks,
+    /// The servers of the rings.
+    pub forwarders: Vec<forward::Forwarder>,
     /// Numbers of streams and of sessions that fail without one
     /// (`global.req_count`).
     pub requests: AtomicU32,
@@ -149,9 +174,11 @@ impl Logs {
             .map(|l| l.max_len as usize)
             .fold(DEFAULT_LENGTH, usize::max);
         // The order in which `show events` lists them.
-        let of_proxies = proxies.iter().flat_map(|p| &p.logging.loggers);
-        implicit_rings(&mut sinks, global.loggers.iter().chain(of_proxies));
+        let of_proxies = || proxies.iter().flat_map(|p| &p.logging.loggers);
+        implicit_rings(&mut sinks, global.loggers.iter().chain(of_proxies()));
+        let forwarders = implicit_servers(&sinks, global.loggers.iter().chain(of_proxies()));
         Logs {
+            forwarders,
             proxies: proxies.iter().map(|p| ProxyLog::new(p, &sinks)).collect(),
             global: targets(&global.loggers, &sinks),
             sinks,

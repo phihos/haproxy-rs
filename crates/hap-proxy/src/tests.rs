@@ -232,7 +232,7 @@ impl Proxying {
         let threads: Vec<ThreadInfo> = (0..threads)
             .map(|index| ThreadInfo { index, group: 0 })
             .collect();
-        let (shared, sockets) = prepare(&mut setup, &threads);
+        let (shared, sockets) = prepare(&mut setup, &threads).expect("setup");
         let running = runtime::start(&shared, &threads, sockets, setup.on_thread_start.clone())
             .expect("threads");
         Proxying {

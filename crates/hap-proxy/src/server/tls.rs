@@ -276,6 +276,11 @@ impl Clients {
 }
 
 impl Clients {
+    /// What connections to the server for its traffic are made with.
+    pub(crate) fn of_traffic(&self, backend: usize, server: usize) -> Option<Arc<Client>> {
+        self.traffic.read().get(&(backend, server)).cloned()
+    }
+
     /// What a check of the server offering `alpn` connects with.
     pub fn of_check(&self, backend: usize, server: usize, alpn: &[u8]) -> Option<Arc<Client>> {
         let checks = self.checks.read();

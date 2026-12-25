@@ -377,8 +377,14 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
         .collect()
 }
 
+/// What the threads share, and the sockets each of them accepts from.
+type Prepared = (Arc<Shared>, Vec<(Socket, Receiver)>);
+
 /// The shared state and the sockets as the threads take them.
-fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Socket, Receiver)>) {
+fn prepare(
+    setup: &mut Setup,
+    threads: &[ThreadInfo],
+) -> Result<Prepared, String> {
     let mut global = std::mem::take(&mut setup.global);
     // Rules never get more than half of a buffer (`init`).
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
@@ -421,7 +427,9 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
             max_connections: limit,
         });
     }
-    (Arc::new(shared), sockets)
+    let servers = log::forward::of_rings(&shared, &setup.log_sections.rings)?;
+    shared.logs.forwarders.extend(servers);
+    Ok((Arc::new(shared), sockets))
 }
 
 /// Serves until the process is told to stop and its connections have ended.
@@ -431,7 +439,13 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
     runtime::block_signals();
     let on_thread_start = setup.on_thread_start.clone();
     let threads = std::mem::take(&mut setup.threads);
-    let (shared, sockets) = prepare(&mut setup, &threads);
+    let (shared, sockets) = match prepare(&mut setup, &threads) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            warn(error);
+            return 1;
+        }
+    };
     shared
         .lua
         .attach(&shared, std::mem::take(&mut setup.mailers));
