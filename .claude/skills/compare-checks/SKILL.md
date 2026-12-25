@@ -50,5 +50,7 @@ requests (run `compare-http-exchanges/scripts/queues.py` after any change to ser
 
 - `port/items/*.toml` and `docs/DEVIATIONS.md` are protected: put the wanted change into the report. The merge replays every
   commit, so a later restore is not enough: squash until no commit of the branch touches them.
+- `websocket.vtc` failing with `504 == "502"` comes from a long `TMPDIR` around `port.py check`; the reference fails the
+  same way. Run the check without `TMPDIR` of your own.
 - A `REGRESSION` on `port/configs/lua-keywords.cfg` whose outputs differ only in the clock of Lua's `[info]` line is chance
   (the two runs fell into different seconds): run the gates again.
