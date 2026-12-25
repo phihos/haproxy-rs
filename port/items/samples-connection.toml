@@ -21,4 +21,7 @@ A client that leaves while the server connection is being made counts cli_abrt 1
 tcp-response content rules run for TCP services in C, not in ours. On hard-stop-after C logs a killed service stream (500, KC), ours nothing. show stat has no h1_* counters for streams of services.
 When tune.vars.proc-max-size or global-max-size runs out while the configuration is read, C refuses `proc` variables declared by later rules and by var() fetches too, ours accepts them.
 After `http-request return` C counts `intercepted` and logs %[server_status] as 0, ours does neither. C counts a connection closed without a byte in req_tot of the frontend.
+Seen by http-faults: a request whose bad trailer arrives with its head is logged as a session error (PR--, no hdng) where C logs a stream (PH--); `tcp-request content reject` on an HTTP request logs <BADREQ> in C, the request line in
+ours; CONNECT or upgrade followed at once by a half-close reaches the server in C, not in ours; idle HTTP/2 tunnels end as sD in ours, cD in C. After a response fails for too much data (ID) C keeps the client connection until its timeout.
+Seen by stats-page: listener counters rise when a stream ends, not while it runs; need_conn_est; a running check shows code 0 where C keeps the last; a request whose body never arrives is closed after one timeout client, in C after two.
 """

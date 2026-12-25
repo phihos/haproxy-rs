@@ -1,6 +1,6 @@
 title = "Password hashes of userlists: crypt(3) in Rust, and http_auth"
 status = "ready"
-priority = 14
+priority = 3
 depends_on = ["config-small-sections", "runtime-http1"]
 touches = ["crates/hap-core/src/crypt/", "crates/hap-config/src/sections/userlist/", "crates/hap-proxy/src/auth.rs"]
 subsystems = ["auth"]
@@ -12,4 +12,5 @@ config-small-sections recognises the settings and estimates the time for the war
 Verification runs in the event loop in C; keep its caching if there is one, and compare in constant time. Then Context::check_user() and user_groups() of the runtime, http_auth and http_auth_group.
 Proof: libxcrypt through ctypes against ours for random settings and passwords (compare-with-c-internals), bytes above 127 and empty passwords included.
 Remove the lines of crates/hap-sample/src/served.rs this implements: http_auth, http_auth_group (check_user, user_groups).
+http_auth and http_auth_group in rules (`http-request auth unless { http_auth(list) }`) refuse the start until this item: many sites use it.
 """

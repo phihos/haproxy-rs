@@ -1,11 +1,11 @@
 title = "The remaining request and connection actions"
 status = "ready"
-priority = 10
-depends_on = ["http-rules", "server-queues", "tcp-proxying", "logging-core"]
+priority = 5
+depends_on = ["http-rules", "server-queues", "tcp-proxying", "logging-core", "stats-page"]
 touches = ["crates/hap-proxy/src/http_rules/"]
 subsystems = []
 upstream = ["src/http_act.c", "src/tcp_act.c", "src/stream.c: set-log-level, set-nice, set-retries", "src/queue.c: set-priority-*", "src/vars.c: set-vars-from-map"]
-vtc = ["reg-tests/http-rules/set_timeout.vtc", "reg-tests/http-rules/set_vars_from_map.vtc"]
+vtc = ["reg-tests/http-rules/set_timeout.vtc", "reg-tests/http-rules/set_vars_from_map.vtc", "reg-tests/converter/when_debug.vtc"]
 details = """
 What http-rules left: set-timeout, set-src, set-dst and their ports, marks and TOS, do-log, disable-l7-retry, set-vars-from-map, set-log-level, set-nice, set-retries, set-priority-*, wait-for-body with
 use-large-buffer, capture cookie, tune.max-rules-at-once, the counters of failed rewrites and denied requests, and the same actions in tcp rules. silent-drop on the wire (TCP_REPAIR, TTL) was
@@ -13,4 +13,5 @@ never compared: capture the packets of both proxies.
 Remove the lines of crates/hap-sample/src/served.rs this implements: when(...) conditions (Context::condition) and the debug converter (debug_event, with the sinks that exist).
 From logging-core: formats in rules other than `capture` do not affect yet when a stream is logged, in C they do; the fetches txn.sess_term_state and txn.conn_retries.
 The fetches cur_*_timeout are part of this item, not of samples-connection: set_timeout.vtc reads them.
+The converter debug and the conditions of when(...) which served.rs still lists.
 """
