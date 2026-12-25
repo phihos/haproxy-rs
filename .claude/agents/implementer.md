@@ -44,8 +44,12 @@ write idiomatic Rust, do not transliterate C.
   that stall, half-close and split at every byte (compare-http-exchanges has the scripts), and say what you did not try.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
-  the item's VTCs, and everything that passed before. You cannot finish until they pass. Logs: `target/vtc-logs/`.
-- Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
+  the item's VTCs, and everything that passed before. Logs: `target/vtc-logs/`. The same gates run by themselves when you hand in, and refuse with the
+  reasons. So while you work run only what your change concerns (its crate's tests, its strictness groups, its VTCs); then commit and hand in, without a full check of the
+  same commit first. If you do need a full one, run it as `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <id>`.
+- Every run of the reference in a script has a limit (`timeout 10`): some inputs never return. Temporary files go into a directory of your own, named after the item:
+  the scratchpad is shared by all.
+- Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
   line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
 - Before you report, find each thing you claim in `git diff` of what you committed. Scripted edits fail silently: let them stop
   when the text to replace is not found.
