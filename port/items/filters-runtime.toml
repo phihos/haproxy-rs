@@ -1,5 +1,5 @@
 title = "Bandwidth limits and the trace filter at run time"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["compression", "lua-filters"]
 touches = ["crates/hap-proxy/src/filters/"]
