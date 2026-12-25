@@ -388,6 +388,13 @@ fn check_all(
         diag,
     });
     global.tls = certificates;
+    // The sections kept are those whose servers were prepared.
+    global.experimental_used |= sections.peers.list.iter().any(|section| {
+        section.peers.iter().any(|peer| {
+            peer.address.as_ref().is_some_and(server::is_quic)
+                && peer.server.as_ref().is_some_and(|s| s.ssl.enabled == 1)
+        })
+    });
     status |= init_tables(&proxies.list, &sections.peers.tables, diag);
 
     if defaults_failed {
