@@ -186,6 +186,19 @@ impl Store {
         self.ca_files.iter().map(|(k, v)| (k.as_slice(), v))
     }
 
+    /// Leaves exactly these as the loaded certificates and CA files, which
+    /// the command line may have changed since they were read.
+    pub fn replace_loaded<'a>(
+        &mut self,
+        certificates: impl Iterator<Item = (&'a [u8], Arc<CertificateData>)>,
+        ca_files: impl Iterator<Item = (&'a [u8], Arc<CaFile>)>,
+    ) {
+        self.certificates = certificates
+            .map(|(name, data)| (name.to_vec(), Some(data)))
+            .collect();
+        self.ca_files = ca_files.map(|(name, file)| (name.to_vec(), file)).collect();
+    }
+
     /// Every certificate with what it was described with, by name.
     pub fn certificates(
         &self,

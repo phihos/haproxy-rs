@@ -142,6 +142,7 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
     let runtime = runtime
         .as_mut()
         .ok_or_else(|| error("Servers cannot be added here.\n"))?;
+    shared.tls.certificates.state().loaded(runtime.store_mut());
     let (server, said) = runtime.server(proxy, &shared.proxies, &words);
     let mut messages = Messages {
         shared: &shared,
@@ -172,6 +173,8 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         messages.say("ALERT", why.as_bytes());
         return Err(error(messages.answer));
     }
+    let tls = &shared.tls.certificates;
+    tls.state().add_server(&shared.global, at, number, &server);
     let tracked = server.tracked;
     let cookie = server.settings.cookie.is_some() && proxy.mode != Mode::Http;
     let checked = server.check.is_some();

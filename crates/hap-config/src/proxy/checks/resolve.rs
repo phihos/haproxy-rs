@@ -283,7 +283,9 @@ fn health_check(proxy: &Proxy, server: &Server, rules: Option<Arc<Ruleset>>) -> 
     let settings = &server.settings;
     let check = &settings.check;
     let ssl = settings.ssl.enabled;
-    let overridden = overridden(server);
+    // C does not give the checks of a server added at run time (it has no
+    // file) what its traffic uses.
+    let overridden = server.file.is_empty() || overridden(server);
     let tls = if !overridden && ((check.use_ssl == 0 && ssl != -1) || check.use_ssl == ssl) {
         ssl == 1
     } else {

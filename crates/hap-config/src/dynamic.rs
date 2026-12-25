@@ -101,6 +101,11 @@ impl Runtime {
         self.proxies.find_defaults(name).is_some()
     }
 
+    /// To bring up to date before a server is read.
+    pub fn store_mut(&mut self) -> &mut hap_tls::store::Store {
+        &mut self.global.tls.store
+    }
+
     /// The certificates and CA files of what has been added.
     pub fn store(&self) -> &hap_tls::store::Store {
         &self.global.tls.store

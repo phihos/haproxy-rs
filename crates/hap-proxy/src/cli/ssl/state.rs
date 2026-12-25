@@ -103,6 +103,9 @@ pub(crate) struct Server {
     pub certificate: Option<Vec<u8>>,
     /// Its `ca-file` and `crl-file`, as far as it verifies.
     pub files: Vec<Vec<u8>>,
+    /// The server has been removed. The entry stays, as a commit under way
+    /// knows entries by their place.
+    pub gone: bool,
 }
 
 #[derive(Default)]
@@ -195,7 +198,7 @@ impl State {
     }
 
     pub fn servers_of_certificate(&self, path: &[u8]) -> Vec<usize> {
-        let uses = |s: &Server| s.certificate.as_deref() == Some(path);
+        let uses = |s: &Server| !s.gone && s.certificate.as_deref() == Some(path);
         (0..self.servers.len())
             .filter(|&at| uses(&self.servers[at]))
             .collect()
@@ -203,7 +206,9 @@ impl State {
 
     /// The servers to make anew for a CA file: those C has an instance for.
     pub fn servers_of_ca(&self, path: &[u8]) -> Vec<usize> {
-        let uses = |s: &Server| s.certificate.is_some() && s.files.iter().any(|f| f == path);
+        let uses = |s: &Server| {
+            !s.gone && s.certificate.is_some() && s.files.iter().any(|f| f == path)
+        };
         (0..self.servers.len())
             .filter(|&at| uses(&self.servers[at]))
             .collect()
@@ -217,6 +222,52 @@ impl State {
     pub fn certificate_used(&self, path: &[u8]) -> bool {
         !self.instances_of_certificate(path).is_empty()
             || !self.servers_of_certificate(path).is_empty()
+    }
+
+    /// Takes note of what a commit has to make anew for this server.
+    pub fn add_server(&mut self, global: &Global, at: usize, number: usize, server: &hap_config::proxy::Server) {
+        let ssl = &server.settings.ssl;
+        let tls = ssl.enabled == 1 || server.check.as_ref().is_some_and(|c| c.tls);
+        if !tls {
+            return;
+        }
+        let verify = match ssl.verify {
+            Verify::Required => true,
+            Verify::None => false,
+            Verify::Unset => global.ssl_server_verify == ServerVerify::Required,
+        };
+        let files = [&ssl.ca_file, &ssl.crl_file];
+        let files: Vec<Vec<u8>> = files
+            .into_iter()
+            .filter(|_| verify)
+            .filter_map(Clone::clone)
+            .collect();
+        if ssl.client_crt.is_some() || !files.is_empty() {
+            self.servers.push(Server {
+                backend: at,
+                server: number,
+                certificate: ssl.client_crt.clone(),
+                files,
+                gone: false,
+            });
+        }
+    }
+
+    pub fn remove_server(&mut self, backend: usize, number: usize) {
+        let of = self.servers.iter_mut();
+        for server in of.filter(|s| (s.backend, s.server) == (backend, number)) {
+            server.gone = true;
+        }
+    }
+
+    /// The certificates and CA files as they are now.
+    pub fn loaded(&self, into: &mut Store) {
+        let certificates = self.certificates.iter();
+        let ca_files = self.ca_files.iter();
+        into.replace_loaded(
+            certificates.filter_map(|(name, c)| Some((name.as_slice(), c.data.clone()?))),
+            ca_files.filter_map(|(name, c)| Some((name.as_slice(), c.file.clone()?))),
+        );
     }
 
     fn new(global: &Global, proxies: &[Proxy]) -> State {
@@ -297,30 +348,7 @@ impl State {
                 });
             }
             for (number, server) in proxy.servers.iter().enumerate() {
-                let ssl = &server.settings.ssl;
-                let tls = ssl.enabled == 1 || server.check.as_ref().is_some_and(|c| c.tls);
-                if !tls {
-                    continue;
-                }
-                let verify = match ssl.verify {
-                    Verify::Required => true,
-                    Verify::None => false,
-                    Verify::Unset => global.ssl_server_verify == ServerVerify::Required,
-                };
-                let files = [&ssl.ca_file, &ssl.crl_file];
-                let files: Vec<Vec<u8>> = files
-                    .into_iter()
-                    .filter(|_| verify)
-                    .filter_map(Clone::clone)
-                    .collect();
-                if ssl.client_crt.is_some() || !files.is_empty() {
-                    state.servers.push(Server {
-                        backend: at,
-                        server: number,
-                        certificate: ssl.client_crt.clone(),
-                        files,
-                    });
-                }
+                state.add_server(global, at, number, server);
             }
         }
         // C has a client of HTTP built in which verifies against these, and

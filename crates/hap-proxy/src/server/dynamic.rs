@@ -212,6 +212,7 @@ pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Resu
 pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     let run = &shared.states[backend].servers[at];
     run.to_purge.store(false, Ordering::Relaxed);
+    shared.tls.certificates.state().remove_server(backend, at);
     let tracked = shared.proxies[backend].servers[at].tracked;
     if let Some((p, s)) = tracked {
         let trackers = &shared.states[p].servers[s].trackers;
