@@ -173,6 +173,12 @@ temporary `#[test] #[ignore]` that reads cases from a file in `/tmp` and writes 
 rules (length limits of the output buffer) that reading libxcrypt's source had missed. The source of the library's
 version is at `raw.githubusercontent.com/besser82/libxcrypt/v4.4.36/lib/`.
 
+PCRE2 (the reference links the system's `libpcre2-8.so.0`) the same way: `pcre2_compile_8(pattern, ~0, flags, &errn,
+&offset, None)` with `PCRE2_CASELESS` 0x8 and `PCRE2_NO_AUTO_CAPTURE` 0x2000, against `hap_sample::regex::check()`
+behind a small cargo project outside the tree that answers a line per hex pattern; millions of cases a minute. Where
+the offset of a limit's error does not follow from upstream's source, measure it on the library: it is what counts.
+`crates/hap-sample/src/regex/recorded.rs` holds the recorded answers.
+
 ## Crypto and protocol vectors (`quic_tls.c` and the like)
 
 - Functions that only call OpenSSL link and run with no init calls at all. `crates/hap-tls/src/quic/testdata/record.py`

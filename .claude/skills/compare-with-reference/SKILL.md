@@ -275,3 +275,6 @@ an SPOE file is read (`flt_spoe.c`). Check where a `cfg_register_section()` call
 
 `scripts/starts.py <reference binary> <our binary>` starts ours with one small configuration for each of some 150 settings that are valid in the reference and prints
 those it refuses. Use it when planning: each line needs a work item. `option forwardfor` and cookies had none until this was asked.
+
+`strict.py` compares complete output, the program's path included: give it a binary named `haproxy` (a copy of an
+older build goes into a directory of its own), or nearly every case differs.
