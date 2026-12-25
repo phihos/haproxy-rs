@@ -467,7 +467,7 @@ impl Store {
                     &[b"'", &file, b"' cannot be read or parsed'.\n"],
                 ));
             };
-            if !issuer.issued(&data.certificate) {
+            if !crate::ocsp::check_issued(&issuer, &data.certificate) {
                 return Err(fail(&mut said, &[b" '", &file, b"' is not an issuer'.\n"]));
             }
             data.ocsp_issuer = Some(issuer);

@@ -245,7 +245,6 @@ fn load(context: &mut Context, statement: &Statement) -> ErrorCode {
         key: section.key_base.as_deref(),
     };
     let store = &mut context.global.tls.store;
-    store.options.buffer_size = context.global.tune.bufsize as usize;
     let mut notices = Vec::new();
     let mut reports = Vec::new();
     let added = store.crt_store_load(

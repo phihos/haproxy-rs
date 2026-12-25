@@ -434,6 +434,7 @@ pub struct Global {
     /// `acme.scheduler auto`
     pub acme_scheduler: bool,
     pub jwt: super::JwtSettings,
+    pub ocsp: super::OcspUpdate,
     pub state_files: super::StateFiles,
     /// `setcap`, as the bits of `linux/capability.h`.
     pub capabilities: u32,
@@ -532,6 +533,7 @@ impl Default for Global {
             httpclient: HttpClientTune::default(),
             acme_scheduler: true,
             jwt: Default::default(),
+            ocsp: Default::default(),
             state_files: Default::default(),
             capabilities: 0,
             dns_families: DnsFamilies::default(),

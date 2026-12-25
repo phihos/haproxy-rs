@@ -12,6 +12,7 @@ mod jwt;
 mod limits;
 mod lua;
 mod network;
+mod ocsp;
 mod path;
 mod process;
 mod quic;
@@ -50,6 +51,7 @@ pub use lua::{
     LUA_LIBRARIES, Loader, LuaBoolConversion, LuaStderr, LuaTune, StderrLine, change_pattern,
     cut_line, stderr_line,
 };
+pub use ocsp::OcspUpdate;
 pub use path::{DefaultPath, Mode as DefaultPathMode};
 pub use quic::{QuicSide, QuicTune};
 pub use services::{AddressFamily, DnsFamilies, HttpClientTune, Profiling, TaskProfiling};
@@ -451,7 +453,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
         return ErrorCode::ALERT_FATAL;
     }
 
-    let mut keywords = KEYWORDS.iter().chain(ssl::KEYWORDS);
+    let mut keywords = KEYWORDS.iter().chain(ssl::KEYWORDS).chain(ocsp::KEYWORDS);
     if let Some(keyword) = keywords.find(|k| k.name.as_bytes() == name) {
         if context.discovery && !keyword.discovery {
             return ErrorCode::empty();

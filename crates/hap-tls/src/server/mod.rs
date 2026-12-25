@@ -17,6 +17,7 @@ mod tests;
 pub(crate) mod verify;
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustls::server::{ClientHello, ResolvesServerCert, ServerConfig, VerifierBuilderError};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
@@ -188,6 +189,8 @@ pub struct Instance {
     certificate: Arc<crate::x509::Certificate>,
     name: Arc<[u8]>,
     key: Arc<CertifiedKey>,
+    /// When the stapled response expires, and the key without it.
+    expiry: Option<(i64, Arc<CertifiedKey>)>,
     kind: Kind,
     /// What its sessions belong to.
     id: ContextId,
@@ -515,7 +518,8 @@ pub(crate) fn certified(
         .map(|c| c.der.to_vec().into())
         .collect();
     let mut certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
-    certified.ocsp.clone_from(&data.ocsp_response);
+    // A response that the checks refuse is not stapled.
+    certified.ocsp = crate::ocsp::staple(data, unix_time()).map(|(response, _)| response.to_vec());
     Ok(certified)
 }
 
@@ -564,7 +568,19 @@ fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     id
 }
 
+fn unix_time() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, BuildError> {
+    let key = certified(spec.data, &spec.context, common.skip_self_issued_ca)?;
+    let expiry = crate::ocsp::staple(spec.data, unix_time()).map(|(_, until)| {
+        let mut unstapled = key.clone();
+        unstapled.ocsp = None;
+        (until, Arc::new(unstapled))
+    });
     Ok(Arc::new(Instance {
         context: context(
             &spec.context,
@@ -572,11 +588,8 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         )?,
         certificate: Arc::new(spec.data.certificate.clone()),
         name: spec.name.into(),
-        key: Arc::new(certified(
-            spec.data,
-            &spec.context,
-            common.skip_self_issued_ca,
-        )?),
+        key: Arc::new(key),
+        expiry,
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
         id: context_id(common, spec),
     }))
@@ -728,7 +741,12 @@ impl Server {
                 verification: verification.clone(),
             })),
         };
-        let mut config = builder.with_cert_resolver(Arc::new(Fixed(instance.key.clone())));
+        let key = match &instance.expiry {
+            // `ssl_sock_ocsp_stapling_cbk()`
+            Some((until, unstapled)) if *until < unix_time() => unstapled,
+            _ => &instance.key,
+        };
+        let mut config = builder.with_cert_resolver(Arc::new(Fixed(key.clone())));
         config.ignore_client_order = !context.prefer_client_ciphers;
         config.max_fragment_size = self.max_fragment;
         // The server's order; without a common one there is none, where

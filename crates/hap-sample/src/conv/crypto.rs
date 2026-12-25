@@ -406,7 +406,14 @@ pub(super) const LATER: &[Conv] = &[
         T::Sint,
     ),
     // src/ssl_ocsp.c
-    conv("ocsp_check_err_str", NONE, None, T::Sint, T::Str),
+    new_conv(
+        "ocsp_check_err_str",
+        NONE,
+        None,
+        T::Sint,
+        T::Str,
+        check_err_str,
+    ),
     // src/ssl_sample.c
     conv(
         "aes_cbc_dec",
@@ -447,3 +454,27 @@ pub(super) const LATER: &[Conv] = &[
     ),
     conv("sha2", SINT_0, Some(check_sha2), T::Bin, T::Bin),
 ];
+
+/// The results of `do-ocsp-request`, `ssl_ocsp_check_err_to_str()`.
+const CHECK_ERRORS: [&str; 12] = [
+    "",
+    "OCSP verification failed",
+    "OCSP unknown cert",
+    "OCSP response(s) invalid",
+    "OCSP response signature verification failure",
+    "OCSP response not yet valid (contains a date in the future)",
+    "OCSP response has expired",
+    "no OCSP response available for certificate or responder unreachable",
+    "unable to get issuer certificate",
+    "CID mismatch",
+    "Memory allocation failed",
+    "Timeout",
+];
+
+fn check_err_str(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+    // C takes it as an `enum`, of 32 bits.
+    let code = smp.data.sint() as u32 as usize;
+    smp.set_str(CHECK_ERRORS.get(code).copied().unwrap_or_default());
+    smp.flags |= flag::CONST;
+    true
+}

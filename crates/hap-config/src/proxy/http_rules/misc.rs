@@ -350,6 +350,41 @@ pub(super) fn set_tos(a: &mut Args) -> Parsed {
     })
 }
 
+/// `do-ocsp-request status-var <var> [reason-var <var>]`, in any order and as
+/// often as wanted; the last of each counts.
+pub(super) fn do_ocsp_request(a: &mut Args) -> Parsed {
+    let complaint = |word: &[u8]| {
+        [
+            b"Can't parse '",
+            word,
+            b"'. Expects 'status-var <varname> [reason-var <varname>]'.",
+        ]
+        .concat()
+    };
+    let (mut status_var, mut reason_var) = (None, None);
+    loop {
+        let slot = match a.peek(0) {
+            b"status-var" => &mut status_var,
+            b"reason-var" => &mut reason_var,
+            _ => break,
+        };
+        let value = a.peek(1);
+        if value.is_empty() {
+            return Err(complaint(b""));
+        }
+        *slot = Some(value.to_vec());
+        a.at += 2;
+    }
+    let Some(status_var) = status_var else {
+        return Err(complaint(a.peek(0)));
+    };
+    a.context.not_served(b"do-ocsp-request");
+    Ok(Action::DoOcspRequest {
+        status_var,
+        reason_var,
+    })
+}
+
 /// `send-spoe-group <engine-id> <group-id>`
 pub(super) fn send_spoe_group(a: &mut Args) -> Parsed {
     let (engine, group) = (a.peek(0), a.peek(1));

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use der::{Der, DerError, Value, context};
 
+pub(crate) use format::moment;
 pub use format::*;
 pub use list::{crl_identity, crl_text};
 pub use show::{
@@ -106,6 +107,9 @@ impl Name {
                 let mut pair = members.enter(der::SEQUENCE)?;
                 let oid = pair.expect(der::OID)?.content.to_vec();
                 let value = pair.field()?;
+                if value.tag & 0xc0 != 0 {
+                    return Err(DerError::NotUniversal);
+                }
                 // The types of `ASN1_PRINTABLE`, unknown ones included.
                 if matches!(value.tag, 1 | 2 | 4..=6 | 10 | 17 | 21 | 23..=27 | 0x31) {
                     return Err(DerError::OtherType);
@@ -119,6 +123,9 @@ impl Name {
                     set,
                 };
                 // OpenSSL converts the strings of a name to compare them.
+                if value.tag == der::UTF8_STRING && std::str::from_utf8(value.content).is_err() {
+                    return Err(DerError::Utf8);
+                }
                 if matches!(value.tag, der::BMP_STRING | der::UNIVERSAL_STRING)
                     && attribute.utf8().is_none()
                 {
@@ -555,6 +562,9 @@ fn extension_list(mut list: Der<'_>) -> Result<Vec<(String, &[u8])>, DerError> {
 /// A `Time`, which is one of two types.
 fn time(from: &mut Der) -> Result<Time, DerError> {
     let value = from.field()?;
+    if value.tag & 0xc0 != 0 {
+        return Err(DerError::NotUniversal);
+    }
     if value.tag != der::UTC_TIME && value.tag != der::GENERALIZED_TIME {
         return Err(DerError::OtherType);
     }

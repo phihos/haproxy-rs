@@ -8,6 +8,18 @@ const HEAD: &str = "listen l\n mode http\n timeout client 1s\n timeout server 1s
 
 const CASES: &[(&str, &[&str])] = &[
     (
+        "http-request do-ocsp-request reason-var txn.r",
+        &[
+            "parsing [t.cfg:7] : error detected in proxy 'l' while parsing 'http-request do-ocsp-request' rule : Can't parse ''. Expects 'status-var <varname> [reason-var <varname>]'..",
+        ],
+    ),
+    (
+        "http-request do-ocsp-request txn.s",
+        &[
+            "parsing [t.cfg:7] : error detected in proxy 'l' while parsing 'http-request do-ocsp-request' rule : Can't parse 'txn.s'. Expects 'status-var <varname> [reason-var <varname>]'..",
+        ],
+    ),
+    (
         "http-request set-timeout server 0",
         &[
             "parsing [t.cfg:7] : error detected in proxy 'l' while parsing 'http-request set-timeout' rule : null value is not valid for a 'set-timeout server' rule.",

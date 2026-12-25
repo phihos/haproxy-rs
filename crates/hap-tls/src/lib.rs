@@ -5,6 +5,7 @@ pub mod client;
 pub mod connection;
 mod crypto;
 pub mod hello;
+pub mod ocsp;
 pub mod pem;
 pub mod quic;
 pub mod server;

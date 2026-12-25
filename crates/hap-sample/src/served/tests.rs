@@ -17,7 +17,8 @@ use hap_http::message::{Block, LineFlags, Message, RequestLine};
 const ANSWERED: &[(&str, &str)] = &[
     (
         "constants, or the arguments alone",
-        "always_false always_true nbproc proc str bool int ipv4 ipv6 bin meth wait_end acl",
+        "always_false always_true nbproc proc str bool int ipv4 ipv6 bin meth wait_end acl \
+         ocsp_check_err_str",
     ),
     (
         "the process: clock, environment, host name, pid, thread, random, stop",

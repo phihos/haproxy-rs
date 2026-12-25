@@ -65,8 +65,14 @@ pub struct Options {
     pub security_level: u8,
     /// `ssl-passphrase-cmd` and its arguments.
     pub passphrase_command: Option<Vec<Vec<u8>>>,
-    /// `tune.bufsize`, which limits `.ocsp` and `.sctl` files.
+    /// The size of C's `trash` buffer, which cuts off `.ocsp` and `.sctl`
+    /// files: the default one while the configuration is read, whatever
+    /// `tune.bufsize` says, and `tune.bufsize` in the running process.
     pub buffer_size: usize,
+    /// `ocsp-update.mode`, which holds where no line says otherwise.
+    pub ocsp_update: bool,
+    /// `ocsp-update.disable`: nothing is fetched.
+    pub ocsp_update_disabled: bool,
 }
 
 impl Default for Options {
@@ -77,6 +83,8 @@ impl Default for Options {
             security_level: 2,
             passphrase_command: None,
             buffer_size: 16384,
+            ocsp_update: false,
+            ocsp_update_disabled: false,
         }
     }
 }
@@ -125,6 +133,8 @@ pub struct Store {
     temporary: Option<(x509::Certificate, key::PrivateKey)>,
     /// The outputs of the pass phrase command, tried on further keys.
     phrases: Vec<Vec<u8>>,
+    /// The certificates whose entry for OCSP has been made.
+    pub(crate) ocsp_loaded: BTreeSet<Vec<u8>>,
     /// The `acme` sections that lines loading a certificate named, with the
     /// place of the line, for the caller to take.
     pub acme_uses: Vec<(Vec<u8>, Vec<u8>, u32)>,
@@ -150,6 +160,11 @@ fn text(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 impl Store {
+    /// How the certificate kept under `path` was described.
+    pub fn described(&self, path: &[u8]) -> Option<&CertificateOptions> {
+        self.stored.get(path)
+    }
+
     pub fn new(options: Options) -> Self {
         Self {
             options,
@@ -290,6 +305,7 @@ impl Store {
                 with(extra.issuer && data.ocsp_response.is_some(), ".issuer"),
                 with(extra.sctl, ".sctl"),
             ],
+            default_update: self.options.ocsp_update,
             ..CertificateOptions::default()
         };
         self.stored.insert(path.to_vec(), stored);

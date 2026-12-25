@@ -568,7 +568,7 @@ fn crt_base_and_named_files() {
         base.map(|f| f.0[0].path.clone()).ok(),
         Some(b"base/a".to_vec())
     );
-    let again = store.bind_certificates::<()>(&files, b"a", &mut reports, &mut |_, _| Ok(()));
+    let again = store.bind_certificates::<()>(&files, b"a", &mut reports, &mut |_, _, _| Ok(()));
     let Ok(Named::Incompatible(said)) = again else {
         panic!("a clash");
     };
@@ -617,7 +617,7 @@ fn directories_and_bundles() {
             &files,
             path.as_bytes(),
             &mut Vec::new(),
-            &mut |entry, _| {
+            &mut |_, entry, _| {
                 found.push(entry.path);
                 Ok(())
             },

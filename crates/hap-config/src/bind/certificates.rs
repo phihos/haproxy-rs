@@ -8,8 +8,9 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use hap_tls::store::{BindOptions, CaKind, Entry, Keyword, Named, Report, Store};
+use hap_tls::store::{BindOptions, CaKind, CertificateData, Entry, Keyword, Named, Report, Store};
 
 use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
 use crate::certificates::{CrtList, Files};
@@ -59,16 +60,53 @@ impl Default {
     }
 }
 
+/// `ssl_sock_load_ocsp()`: what a certificate says about OCSP when a context
+/// is made of it. The warnings of the line go to `said`.
+fn ocsp(
+    store: &mut Store,
+    bind: &mut BindLine,
+    entry: &Entry<BindTls>,
+    data: &CertificateData,
+    said: &mut Vec<u8>,
+    reports: &mut Vec<Report>,
+) {
+    let update = store.described(&entry.path).and_then(|how| how.ocsp_update);
+    let outcome = store.load_ocsp(&entry.path, data, update, unix_time());
+    if let Some(why) = outcome.ignored {
+        let message = format!("Loading: {why}. Content will be ignored.");
+        reports.push(Report {
+            alert: false,
+            message: message.into_bytes(),
+        });
+    }
+    said.extend(outcome.warning.unwrap_or_default());
+    if outcome.update && !bind.tls.unserved.contains(&"ocsp-update") {
+        bind.tls.unserved.push("ocsp-update");
+    }
+}
+
+fn unix_time() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 /// `ssl_sock_load_ckchs()`: checks a certificate and enters its names.
+#[allow(clippy::too_many_arguments)]
 fn instantiate(
+    store: &mut Store,
     bind: &mut BindLine,
     entry: Entry<BindTls>,
     list: Option<(Vec<u8>, usize)>,
     default: Default,
     level: u8,
+    said: &mut Vec<u8>,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
-    let data = entry.check(level)?;
+    let data = entry
+        .check(level)
+        .map_err(|why| [&said[..], &why].concat())?;
+    ocsp(store, bind, &entry, data, said, reports);
     let at = bind.tls.instances.len();
     let warnings = bind.tls.sni.add(
         &at,
@@ -106,12 +144,14 @@ fn instantiate(
 }
 
 /// The instances of a `crt-list` or a directory, one after the other. `said`
-/// is what reading the list left, which leads any error.
+/// has the warnings so far, those of reading the list first, which lead any
+/// error; more may be added.
 pub(super) fn instantiate_list(
+    store: &mut Store,
     bind: &mut BindLine,
     name: &[u8],
     entries: &[Entry<BindTls>],
-    said: &[u8],
+    said: &mut Vec<u8>,
     level: u8,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
@@ -119,7 +159,17 @@ pub(super) fn instantiate_list(
     for (at, entry) in entries.iter().enumerate() {
         let default = Default::of(bind, false);
         let list = Some((name.to_vec(), at));
-        instantiate(bind, entry.clone(), list, default, level, reports).map_err(|why| {
+        instantiate(
+            store,
+            bind,
+            entry.clone(),
+            list,
+            default,
+            level,
+            said,
+            reports,
+        )
+        .map_err(|why| {
             let line = entry.line.to_string();
             [
                 b"error processing line ",
@@ -127,7 +177,6 @@ pub(super) fn instantiate_list(
                 b" in file '",
                 name,
                 b"' : ",
-                said,
                 &why,
             ]
             .concat()
@@ -149,6 +198,7 @@ fn directory(
     options: &mut Options,
     bind: &mut BindLine,
     path: &[u8],
+    said: &mut Vec<u8>,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
     let name = list_name(path);
@@ -168,7 +218,8 @@ fn directory(
         }
     };
     let level = certificates.store.options.security_level;
-    instantiate_list(bind, name, &entries, b"", level, reports)
+    let store = &mut certificates.store;
+    instantiate_list(store, bind, name, &entries, said, level, reports)
 }
 
 /// `crt` and `default-crt`
@@ -190,12 +241,14 @@ pub(super) fn crt(
     let store = &mut options.certificates.store;
     let level = store.options.security_level;
     let mut reports = Vec::new();
-    let named = store.bind_certificates(&files, value, &mut reports, &mut |entry, reports| {
-        instantiate(bind, entry, None, default, level, reports)
-    });
+    let mut said = Vec::new();
+    let named =
+        store.bind_certificates(&files, value, &mut reports, &mut |store, entry, reports| {
+            instantiate(store, bind, entry, None, default, level, &mut said, reports)
+        });
     let loaded = match named {
         Ok(Named::Certificates) => Ok(()),
-        Ok(Named::Directory) => directory(options, bind, value, &mut reports),
+        Ok(Named::Directory) => directory(options, bind, value, &mut said, &mut reports),
         Ok(Named::Incompatible(why)) => {
             options.say(reports);
             return Err(Error::Alert(why));
@@ -203,7 +256,12 @@ pub(super) fn crt(
         Err(why) => Err(why),
     };
     options.say(reports);
-    loaded.map_err(Error::Fatal)
+    loaded.map_err(Error::Fatal)?;
+    if said.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Warning(said))
+    }
 }
 
 /// The keywords between the brackets of a `crt-list` line, which are those of
@@ -312,8 +370,10 @@ pub(super) fn crt_list(
         }
     };
     let level = options.certificates.store.options.security_level;
-    let loaded = entries
-        .and_then(|entries| instantiate_list(bind, name, &entries, &said, level, &mut reports));
+    let loaded = entries.and_then(|entries| {
+        let store = &mut options.certificates.store;
+        instantiate_list(store, bind, name, &entries, &mut said, level, &mut reports)
+    });
     options.say(reports);
     loaded.map_err(|why| Error::Fatal(about(&why)))?;
     if said.is_empty() {

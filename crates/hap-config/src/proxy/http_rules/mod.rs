@@ -64,6 +64,12 @@ pub enum Action {
         group: Vec<u8>,
         places: u32,
     },
+    /// The OCSP response of the certificate in use is checked, the result and
+    /// its reason put into variables.
+    DoOcspRequest {
+        status_var: Vec<u8>,
+        reason_var: Option<Vec<u8>>,
+    },
     Deny(Box<Reply>),
     Return(Box<Reply>),
     SetHeader {

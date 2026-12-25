@@ -158,9 +158,12 @@ pub(crate) fn finish_f_use(context: &mut Context, proxy: &mut Proxy) -> ErrorCod
     };
     context.global.tls.lists.insert(name.clone(), list);
     let level = context.global.tls.store.options.security_level;
+    // C collects the warnings of all the lines and shows them only with an
+    // error.
     for bind in proxy.binds.iter_mut().filter(|b| b.tls.enabled) {
         let mut reports = Vec::new();
-        let loaded = instantiate_list(bind, &name, &entries, &said, level, &mut reports);
+        let store = &mut context.global.tls.store;
+        let loaded = instantiate_list(store, bind, &name, &entries, &mut said, level, &mut reports);
         for report in reports {
             let message = crate::certificates::message(&report.message);
             if report.alert {

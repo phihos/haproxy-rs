@@ -1,0 +1,4 @@
+ocsp-test-only-alone.pem
+ocsp-test-only-alone.pem
+ocsp-test-only-alone-update.pem [ocsp-update on] a.test
+ocsp-test-only-issuer-file.pem [ocsp-update off] b.test

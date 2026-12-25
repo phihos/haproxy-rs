@@ -26,6 +26,24 @@ hundred a second. It prints the kinds of differences with case numbers; `--keep 
 About 0.2% differ, deep inside damaged DER. OpenSSL reports the first thing its templates meet, and the last field of a
 SEQUENCE is not treated as optional.
 
+## OCSP responses
+
+```sh
+cargo build
+python3 -I .claude/skills/compare-certificates/scripts/fuzz_ocsp.py "$PWD" <reference dir> <dir of your own> <seed> 5000
+```
+
+Each case is a `-c` run over several `bind` lines, crt-lists and crt-stores whose certificates have `.ocsp` and `.issuer`
+files: responses well formed or not, in BER forms (indefinite and long lengths, strings in pieces), damaged node by node,
+and later lines that fail. About 5000 cases a minute and a half per seed, two seeds side by side. A differing case is
+copied to `<dir>/diff-SEED-CASE`: run the two binaries there, one certificate per `bind` line to find the file, then
+`openssl ocsp -respin F.ocsp -noverify -resp_text` names the field and type OpenSSL stopped at (3.0 and 3.5 have agreed
+so far). A failure inside an embedded certificate shows in the same way, so the fuzzer also tests the certificate parser.
+
+- While the configuration is read `.ocsp` files are cut at 16384 bytes (`trash`), whatever `tune.bufsize` says.
+- `asn1_d2i_ex_primitive` takes BOOLEAN, INTEGER, OID, NULL and ENUMERATED in one piece only; `SEQUENCE OF` and
+  `SET OF` need not be constructed, a plain `SEQUENCE` must be.
+
 ## bind lines and crt-lists
 
 ```sh

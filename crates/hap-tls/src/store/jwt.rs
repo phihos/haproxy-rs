@@ -49,6 +49,7 @@ impl Store {
         }
         let options = CertificateOptions {
             jwt: true,
+            default_update: self.options.ocsp_update,
             ..CertificateOptions::default()
         };
         let mut notices = Vec::new();

@@ -62,8 +62,10 @@ pub struct Entry<S> {
     pub unserved: Vec<&'static str>,
 }
 
-/// What makes a TLS context of a certificate as soon as it is loaded.
-pub type Instantiate<'a, S> = dyn FnMut(Entry<S>, &mut Vec<Report>) -> Result<(), Failed> + 'a;
+/// What makes a TLS context of a certificate as soon as it is loaded, from
+/// the store that has it.
+pub type Instantiate<'a, S> =
+    dyn FnMut(&mut Store, Entry<S>, &mut Vec<Report>) -> Result<(), Failed> + 'a;
 
 /// The entries of a `crt-list`, what was said along the way (a warning,
 /// unless an entry without certificate turns it into the start of an error)
@@ -322,14 +324,14 @@ impl Store {
                     &how,
                 ])));
             }
-            each(entry(path, data), reports)?;
+            each(self, entry(path, data), reports)?;
             return Ok(Named::Certificates);
         }
         let missing = match env.is_dir(path) {
             Ok(true) => return Ok(Named::Directory),
             Ok(false) => {
                 let data = self.load_certificate(env, path, reports)?;
-                each(entry(path, Some(data)), reports)?;
+                each(self, entry(path, Some(data)), reports)?;
                 return Ok(Named::Certificates);
             }
             Err(missing) => missing,
@@ -346,7 +348,7 @@ impl Store {
                 found = true;
                 let done = self
                     .cached_or_loaded(env, &one, reports)
-                    .and_then(|data| each(entry(&one, data), reports));
+                    .and_then(|data| each(self, entry(&one, data), reports));
                 if let Err(why) = done {
                     failed.extend(why);
                 }
@@ -552,7 +554,9 @@ impl Store {
         };
         let settings = line.settings.map(Arc::new);
         let filters = line.filters;
-        let unserved = line.options.unserved();
+        // Whether responses are fetched is seen where a context is made.
+        let mut unserved = line.options.unserved();
+        unserved.retain(|&word| word != "ocsp-update");
         let entry = |line: u32, path: &[u8], certificate| Entry {
             line,
             path: path.to_vec(),
@@ -562,7 +566,14 @@ impl Store {
             unserved: unserved.clone(),
         };
         if let Some(data) = self.certificates.get(&path) {
-            let before = self.stored.get(&path).cloned().unwrap_or_default();
+            let before = self
+                .stored
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| CertificateOptions {
+                    default_update: self.options.ocsp_update,
+                    ..CertificateOptions::default()
+                });
             if let Some(how) = before.differs_from(&line.options) {
                 let number = number.to_string();
                 return Err(text(&[

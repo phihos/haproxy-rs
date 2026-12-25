@@ -827,3 +827,36 @@ fn state_files_setcap_and_jwt() {
         ),
     ]);
 }
+
+#[test]
+fn ocsp_update() {
+    let global = ok("ocsp-update.mode on\nocsp-update.disable on\n\
+         ocsp-update.mindelay 12abc\nocsp-update.maxdelay 4294967896\n\
+         ocsp-update.timeout 2s\nocsp-update.httpproxy 1.2.3.4:80");
+    assert!(global.tls.store.options.ocsp_update);
+    assert!(global.tls.store.options.ocsp_update_disabled);
+    let ocsp = global.ocsp;
+    assert_eq!(
+        (ocsp.delay_min, ocsp.delay_max, ocsp.timeout_ms),
+        (12, 600, 2000)
+    );
+    assert_eq!(ocsp.proxy.map(|p| p.port), Some(80));
+    warned(&[(
+        "ocsp-update.mode yes",
+        "'ocsp-update.mode' : expecting <on|off>",
+    )]);
+    refused(&[
+        (
+            "ocsp-update.mindelay 3601",
+            "'ocsp-update.mindelay' can not be higher than tune.ssl.ocsp-update.maxdelay.",
+        ),
+        (
+            "tune.ssl.ocsp-update.maxdelay -1",
+            "'tune.ssl.ocsp-update.maxdelay' expects a positive numeric value.",
+        ),
+        (
+            "ocsp-update.timeout 5x",
+            "unsupported character 'x' in 'ocsp-update.timeout' (wants an integer delay).",
+        ),
+    ]);
+}

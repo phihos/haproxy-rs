@@ -39,6 +39,9 @@ pub struct CertificateOptions {
     pub used: bool,
     /// Described by a `crt-store`, so that naming it without keywords is fine.
     pub from_store: bool,
+    /// `ocsp-update.mode` when the certificate came to be described, which
+    /// holds without `ocsp-update`.
+    pub default_update: bool,
 }
 
 /// Why a word was not taken.
@@ -158,9 +161,11 @@ impl CertificateOptions {
         for (at, name) in FILES.iter().enumerate() {
             compare(name, &self.files[at], &new.files[at]);
         }
-        // `default` is what `ocsp-update.mode` says, which is off.
-        if self.ocsp_update.unwrap_or(false) != new.ocsp_update.unwrap_or(false) {
+        // `default` is what `ocsp-update.mode` says.
+        let default_update = self.default_update;
+        if self.ocsp_update.unwrap_or(default_update) != new.ocsp_update.unwrap_or(default_update) {
             let mode = |m: Option<bool>| match m {
+                None if default_update => "'default' (ocsp-update.mode on)",
                 None => "'default' (ocsp-update.mode off)",
                 Some(true) => "'on'",
                 Some(false) => "'off'",
@@ -294,7 +299,11 @@ impl Store {
             }
         };
         self.certificates.insert(path.to_vec(), data.clone());
-        self.stored.insert(path.to_vec(), options.clone());
+        let stored = CertificateOptions {
+            default_update: self.options.ocsp_update,
+            ..options.clone()
+        };
+        self.stored.insert(path.to_vec(), stored);
         Ok(data)
     }
 
@@ -320,6 +329,7 @@ impl Store {
         let stored = CertificateOptions {
             used: true,
             from_store: true,
+            default_update: self.options.ocsp_update,
             ..options.clone()
         };
         self.stored.insert(name.to_vec(), stored);

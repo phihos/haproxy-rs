@@ -261,7 +261,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 /// A date, `ossl_asn1_time_to_tm()`: the seconds since 1970 and the digits of
 /// a fraction. The zone is `Z` or an offset; a UTC time has at least 13
 /// characters and a generalized one 15.
-fn moment(time: &Time) -> Option<(i64, &[u8])> {
+pub(crate) fn moment(time: &Time) -> Option<(i64, &[u8])> {
     let generalized = time.tag == der::GENERALIZED_TIME;
     let mut rest = &time.text[..];
     if rest.len() < if generalized { 15 } else { 13 } {
