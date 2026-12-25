@@ -41,3 +41,6 @@ Review and merge before starting anything new, while the author still knows the 
 Test with the build the gates have made (`target/debug`, opt-level 1). A release build compiles every dependency again, up to ten minutes on a busy machine:
 make one per item at most, and only where speed is the question. Never share a target directory between worktrees. A difference in time that
 shows while others run load tests is measured again before it counts.
+
+`port merge` runs the gates in the implementer's worktree and then deletes it with its branch. Merge only what is handed in and at rest, never while its author
+goes on working there: the next part is an item of its own, with a new worktree.

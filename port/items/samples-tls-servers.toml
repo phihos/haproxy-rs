@@ -1,0 +1,13 @@
+title = "Fetches about TLS connections to servers"
+status = "ready"
+priority = 3
+depends_on = ["samples-tls", "tls-backend"]
+touches = ["crates/hap-sample/src/fetch/tls.rs", "crates/hap-tls/src/client/", "crates/hap-tls/src/connection.rs"]
+subsystems = []
+upstream = ["src/ssl_sample.c: ssl_bc_*, ssl_s_*"]
+vtc = []
+details = """
+The second half of samples-tls: ssl_bc_* and ssl_s_*, bc_err and its relatives as far as TLS needs them. Notes and a patch of the first implementer may be in /tmp/samples-tls-step2.
+Values belong to the connection the request really used: pooled connections, retries on another server, resumed sessions, failed handshakes in the log. samples.py of compare-tls-handshakes compares fetches and log lines.
+Then run all of reg-tests/ssl with vtc.py and list for each failing test what it still needs. Before the hand-in: name the tests that pass now, for `vtc`.
+"""
