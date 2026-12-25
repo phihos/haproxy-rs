@@ -5,7 +5,8 @@ depends_on = ["stick-table-store", "server-connections"]
 touches = ["crates/hap-proxy/src/stick/"]
 subsystems = []
 upstream = ["src/stick_table.c: the rules, sc-*, the CLI part", "src/stream.c, src/session.c: stick rules, tracking", "src/backend.c: persistence by table"]
-vtc = []
+vtc = ["reg-tests/connection/h2_glitches.vtc"]
 details = """
 track-sc*, sc-add-gpc and relatives, stick on, match, store-request and store-response, tables of other proxies, the sc*_, src_* and table_* names of served.rs, show, set and clear table with filters, who counts what and when. Many clients on 4 threads with the counts compared at the end. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+h2_glitches.vtc: tcp-request session track-sc, fc_glitches, sc0_glitch_*.
 """
