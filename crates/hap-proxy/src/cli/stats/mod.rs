@@ -2,9 +2,9 @@
 //! values they report and the three forms they take.
 //! C: stats.c, stats-json.c
 
-mod columns;
+pub(crate) mod columns;
 mod info;
-mod proxy;
+pub(crate) mod proxy;
 
 use hap_config::bind::AccessLevel;
 use hap_core::encode::{CsvLines, CsvQuote, csv_encode};
@@ -225,7 +225,7 @@ fn float(value: f64) -> String {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Format {
+pub(crate) enum Format {
     #[default]
     Plain,
     Typed,
@@ -233,10 +233,10 @@ enum Format {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct Form {
-    format: Format,
+pub(crate) struct Form {
+    pub(crate) format: Format,
     /// `desc`
-    descriptions: bool,
+    pub(crate) descriptions: bool,
 }
 
 fn show_info(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -255,15 +255,15 @@ fn show_info(client: &mut Client, args: &Args<'_>) -> Answer {
 }
 
 /// What `show stat` is to show.
-struct Selection {
+pub(crate) struct Selection {
     /// Only the proxy of this number, -1 for all, with only those kinds
     /// (`1 << type`) and only the listener or server of this number, -1 for
     /// all.
-    bound: Option<(i32, i32, i32)>,
-    hide_maintenance: bool,
-    hide_down: bool,
+    pub(crate) bound: Option<(i32, i32, i32)>,
+    pub(crate) hide_maintenance: bool,
+    pub(crate) hide_down: bool,
     /// Addresses, cookies and algorithms are shown.
-    legends: bool,
+    pub(crate) legends: bool,
 }
 
 /// `atoi()`
@@ -322,8 +322,11 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
     }))
 }
 
+/// `show schema json`
+pub(crate) const SCHEMA: &[u8] = include_bytes!("schema.json");
+
 fn show_schema(_: &mut Client, _: &Args<'_>) -> Answer {
-    Ok(Reply::Output(include_bytes!("schema.json").to_vec()))
+    Ok(Reply::Output(SCHEMA.to_vec()))
 }
 
 fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {

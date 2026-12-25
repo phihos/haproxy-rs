@@ -37,7 +37,9 @@ impl Slot {
     fn new(shared: &Arc<Shared>, backend: usize, server: usize, kill: &Arc<Kill>) -> Slot {
         let proxy = &shared.proxies[backend];
         let settings = &proxy.servers[server].settings;
-        let ended = settings.shutdown_on_marked_down
+        // The `shutdown` of the statistics page ends them too.
+        let ended = shared.stats_admin
+            || settings.shutdown_on_marked_down
             || settings.backup
                 && proxy
                     .servers

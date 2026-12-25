@@ -18,6 +18,18 @@ and prints what each command gets (`{dir}` is a scratch copy of the config's dir
 Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
 elsewhere takes the default toolchain, not the project's, and builds everything again.
 
+## The statistics page
+
+`scripts/stats_page.py <reference haproxy> target/debug/haproxy <config> [-r traffic.sh] "/stats" "-u a:b /stats;csv"`
+starts both, runs the traffic script once for each and diffs the pages. What to know:
+
+- The reference's `-D` closes standard error, ours may not: run both in the foreground to compare their logs.
+- `stats auth` and the page's own `http-request` rules answer with `server` `<STATS>` in the logs, also when they refuse.
+- A form larger than a buffer less the request's head is answered `;st=EXCD`; find such limits by bisecting the size
+  against the reference, a second or two each.
+- What differs for a reason: rates, counters of requests under way (listeners count at the end of a stream here), the
+  order `leastconn` picks servers in, and the columns of `show-modules`, most of which nothing counts yet.
+
 ## Adding cases
 
 `CASES` maps a group to steps; each group runs in a fresh process of each binary.

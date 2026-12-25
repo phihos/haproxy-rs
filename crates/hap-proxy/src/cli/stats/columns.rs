@@ -3,13 +3,13 @@
 //! the multiplexers register.
 
 /// What can have a column.
-pub(super) const LI: u8 = 1;
-pub(super) const FE: u8 = 2;
-pub(super) const BE: u8 = 4;
-pub(super) const SV: u8 = 8;
+pub(crate) const LI: u8 = 1;
+pub(crate) const FE: u8 = 2;
+pub(crate) const BE: u8 = 4;
+pub(crate) const SV: u8 = 8;
 
 /// A column: its name and what it says.
-pub(super) struct Column {
+pub(crate) struct Column {
     pub name: &'static str,
     pub description: &'static str,
     /// Marked `P` in typed output: other processes could share it.
@@ -42,7 +42,7 @@ const fn counter(
 }
 
 /// The columns of proxies, listeners and servers, in the order of the CSV.
-pub(super) const PROXY: &[Column] = &[
+pub(crate) const PROXY: &[Column] = &[
     column("pxname", "Proxy name"),
     column("svname", "Server name"),
     column("qcur", "Number of current queued connections"),
@@ -598,7 +598,7 @@ pub(super) const PROXY: &[Column] = &[
 
 /// The place of each column in [`PROXY`].
 #[allow(dead_code)] // every column has its place, filled or not
-pub(super) mod px {
+pub(crate) mod px {
     pub const PXNAME: usize = 0;
     pub const SVNAME: usize = 1;
     pub const QCUR: usize = 2;
@@ -1113,9 +1113,9 @@ pub(super) mod inf {
 }
 
 /// A column of a protocol: whether it is a gauge, not a counter.
-pub(super) type Extra = (&'static str, &'static str, bool);
+pub(crate) type Extra = (&'static str, &'static str, bool);
 
-pub(super) const H2: &[Extra] = &[
+pub(crate) const H2: &[Extra] = &[
     (
         "h2_headers_rcvd",
         "Total number of received HEADERS frames",
@@ -1175,7 +1175,7 @@ pub(super) const H2: &[Extra] = &[
     ("h2_backend_total_streams", "Total number of streams", false),
 ];
 
-pub(super) const SSL: &[Extra] = &[
+pub(crate) const SSL: &[Extra] = &[
     (
         "ssl_sess",
         "Total number of ssl sessions established",
@@ -1203,7 +1203,7 @@ pub(super) const SSL: &[Extra] = &[
     ),
 ];
 
-pub(super) const H3: &[Extra] = &[
+pub(crate) const H3: &[Extra] = &[
     ("h3_data", "Total number of DATA frames received", false),
     (
         "h3_headers",
@@ -1333,7 +1333,7 @@ pub(super) const H3: &[Extra] = &[
     ),
 ];
 
-pub(super) const QUIC: &[Extra] = &[
+pub(crate) const QUIC: &[Extra] = &[
     (
         "quic_rxbuf_full",
         "Total number of cancelled reception due to full receiver buffer",
@@ -1525,7 +1525,7 @@ pub(super) const QUIC: &[Extra] = &[
     ),
 ];
 
-pub(super) const H1: &[Extra] = &[
+pub(crate) const H1: &[Extra] = &[
     (
         "h1_open_connections",
         "Count of currently open connections",

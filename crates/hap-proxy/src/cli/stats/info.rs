@@ -92,7 +92,7 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::MAXSOCK, Field::u32(LIMIT, process.max_sockets));
     set(
         inf::MAXCONN,
-        Field::u32(LIMIT, super::super::max_connections(shared).into()),
+        Field::u32(LIMIT, crate::cli::max_connections(shared).into()),
     );
     set(
         inf::HARD_MAXCONN,

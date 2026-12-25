@@ -28,23 +28,23 @@ const LIMIT: Tags = *b"CLP";
 const STATUS: Tags = *b"SGP";
 
 /// `STATS_TYPE_*`
-const TYPE_FE: i32 = 0;
-const TYPE_BE: i32 = 1;
+pub(crate) const TYPE_FE: i32 = 0;
+pub(crate) const TYPE_BE: i32 = 1;
 const TYPE_SV: i32 = 2;
-const TYPE_SO: i32 = 3;
+pub(crate) const TYPE_SO: i32 = 3;
 
 /// The groups of columns which protocols register, in that order: who has
-/// values in them.
-const EXTRA: [(&[columns::Extra], u8); 5] = [
-    (columns::H2, FE | BE),
-    (columns::SSL, FE | LI | BE | SV),
-    (columns::H3, FE | BE),
-    (columns::QUIC, FE | BE),
-    (columns::H1, FE | BE),
+/// values in them, and the name of the group.
+pub(crate) const EXTRA: [(&[columns::Extra], u8, &str); 5] = [
+    (columns::H2, FE | BE, "h2"),
+    (columns::SSL, FE | LI | BE | SV, "ssl"),
+    (columns::H3, FE | BE, "h3"),
+    (columns::QUIC, FE | BE, "quic"),
+    (columns::H1, FE | BE, "h1"),
 ];
 
 fn extra_columns() -> impl Iterator<Item = &'static columns::Extra> {
-    EXTRA.iter().flat_map(|(group, _)| group.iter())
+    EXTRA.iter().flat_map(|(group, ..)| group.iter())
 }
 
 fn name_and_description(at: usize) -> (&'static str, &'static str) {
@@ -57,17 +57,17 @@ fn name_and_description(at: usize) -> (&'static str, &'static str) {
 }
 
 /// One line: a value or nothing for each column.
-struct Line {
+pub(crate) struct Line {
     fields: Vec<Option<Field>>,
     /// `STATS_TYPE_*`, the proxy's number and the object's.
-    kind: i32,
+    pub(crate) kind: i32,
     proxy: u32,
     id: u32,
 }
 
 impl Line {
     fn new(proxy: &Proxy, kind: i32, id: u32) -> Line {
-        let extra: usize = EXTRA.iter().map(|(group, _)| group.len()).sum();
+        let extra: usize = EXTRA.iter().map(|(group, ..)| group.len()).sum();
         let mut line = Line {
             fields: vec![None; PROXY.len() + extra],
             kind,
@@ -87,6 +87,40 @@ impl Line {
         self.fields[at] = Some(field);
     }
 
+    /// Whether the line has a value in column `at`.
+    pub(crate) fn has(&self, at: usize) -> bool {
+        self.fields.get(at).is_some_and(Option::is_some)
+    }
+
+    /// The number in column `at`, 0 without one.
+    pub(crate) fn number(&self, at: usize) -> u64 {
+        match self
+            .fields
+            .get(at)
+            .and_then(Option::as_ref)
+            .map(|f| &f.value)
+        {
+            Some(Value::S32(v)) => *v as u64,
+            Some(Value::U32(v)) => u64::from(*v),
+            Some(Value::U64(v)) => *v,
+            Some(Value::Float(v)) => *v as u64,
+            Some(Value::Str(_)) | None => 0,
+        }
+    }
+
+    /// The text in column `at`, empty without one.
+    pub(crate) fn text(&self, at: usize) -> &[u8] {
+        match self
+            .fields
+            .get(at)
+            .and_then(Option::as_ref)
+            .map(|f| &f.value)
+        {
+            Some(Value::Str(v)) => v,
+            _ => b"",
+        }
+    }
+
     /// The columns which are counters, where `object` has them and `value`
     /// knows them.
     fn counters(&mut self, object: u8, value: impl Fn(usize) -> Option<Field>) {
@@ -100,7 +134,7 @@ impl Line {
     /// The handshakes made and failed among the columns of TLS.
     fn handshakes(&mut self, sessions: u64, reused: u64, failed: u64) {
         let mut at = PROXY.len();
-        for (group, _) in EXTRA {
+        for (group, ..) in EXTRA {
             for &(name, _, _) in group {
                 let value = match name {
                     "ssl_sess" => Some(sessions),
@@ -128,7 +162,7 @@ impl Line {
     /// The protocols' columns, which count nothing but the handshakes.
     fn protocols(&mut self, object: u8) {
         let mut at = PROXY.len();
-        for (group, objects) in EXTRA {
+        for (group, objects, _) in EXTRA {
             for &(_, _, gauge) in group {
                 if objects & object != 0 {
                     let tags = if gauge { GAUGE } else { COUNTER };
@@ -661,8 +695,16 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     line
 }
 
-/// The lines of one proxy, in order.
-fn lines(shared: &Shared, at: usize, selection: &Selection) -> Vec<Line> {
+/// The next line of the proxy at `at`, from the place `cursor` says, which
+/// starts at 0: the frontend's, the listeners', the servers' and the
+/// backend's. `None` once there is no more. What is shown of a server is
+/// looked at only when its turn has come.
+pub(crate) fn next_line(
+    shared: &Shared,
+    at: usize,
+    selection: &Selection,
+    cursor: &mut usize,
+) -> Option<Line> {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let now = shared.clock.now();
@@ -672,39 +714,62 @@ fn lines(shared: &Shared, at: usize, selection: &Selection) -> Vec<Line> {
     };
     let wanted = |kind: i32| kinds & (1 << kind) != 0;
     let picked = |id: u32| only == -1 || id as i32 == only;
-    let mut lines = Vec::new();
-    if proxy.caps.contains(Caps::FE) && wanted(TYPE_FE) {
-        lines.push(frontend_line(shared, at, now));
-    }
-    if wanted(TYPE_SO) && proxy.options.on.contains(Flags::SOCKET_STATS) {
-        for (number, listener) in shared.listeners.iter().enumerate() {
+    let listeners = match wanted(TYPE_SO) && proxy.options.on.contains(Flags::SOCKET_STATS) {
+        true => shared.listeners.len(),
+        false => 0,
+    };
+    let servers = if wanted(TYPE_SV) {
+        proxy.servers.len()
+    } else {
+        0
+    };
+    loop {
+        let step = *cursor;
+        *cursor += 1;
+        if step == 0 {
+            if proxy.caps.contains(Caps::FE) && wanted(TYPE_FE) {
+                return Some(frontend_line(shared, at, now));
+            }
+        } else if step <= listeners {
+            let listener = &shared.listeners[step - 1];
             let own = matches!(listener.owner, Owner::Frontend { proxy, .. } if proxy == at);
             if own && picked(listener.number) {
                 let legends = selection.legends;
-                lines.push(listener_line(shared, at, number, now, legends));
+                return Some(listener_line(shared, at, step - 1, now, legends));
             }
-        }
-    }
-    if wanted(TYPE_SV) {
-        for (number, server) in proxy.servers.iter().enumerate() {
+        } else if step <= listeners + servers {
+            let number = step - 1 - listeners;
             let settings = state.servers[number].settings();
-            let down = settings.operational == Operational::Stopped;
-            if !picked(server.id)
-                || selection.hide_maintenance && settings.maint
-                || selection.hide_down && (settings.maint || down)
-            {
-                continue;
+            let hidden = selection.hide_maintenance && settings.maint
+                || selection.hide_down && hidden_down(shared, at, number, &settings);
+            if picked(proxy.servers[number].id) && !hidden {
+                return Some(server_line(shared, at, number, now, selection.legends));
             }
-            lines.push(server_line(shared, at, number, now, selection.legends));
+        } else if step == listeners + servers + 1 {
+            if proxy.caps.contains(Caps::BE) && wanted(TYPE_BE) {
+                return Some(backend_line(shared, at, now, selection));
+            }
+        } else {
+            return None;
         }
     }
-    if proxy.caps.contains(Caps::BE) && wanted(TYPE_BE) {
-        lines.push(backend_line(shared, at, now, selection));
-    }
-    lines
 }
 
-fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {
+/// Whether `up` leaves the server out: in maintenance, or down and not about
+/// to change. What a tracking server follows decides that.
+fn hidden_down(shared: &Shared, at: usize, server: usize, settings: &Settings) -> bool {
+    if settings.maint {
+        return true;
+    }
+    if settings.operational != Operational::Stopped {
+        return false;
+    }
+    let end = followed_to_the_end(shared, (at, server));
+    let check = shared.states[end.0].servers[end.1].health.snapshot();
+    !check.enabled || check.health == 0
+}
+
+pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {
     let letter = match line.kind {
         TYPE_FE => 'F',
         TYPE_BE => 'B',
@@ -802,16 +867,21 @@ fn header(
     row.data
 }
 
-pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
-    let mut out = match form.format {
+/// What comes before the first line.
+pub(crate) fn prologue(form: Form, size: usize) -> Vec<u8> {
+    match form.format {
         Format::Plain => {
             let proxy = PROXY.iter().map(|c| c.name);
             let names = proxy.chain(extra_columns().map(|c| c.0));
-            header(names, PROXY.len(), shared.global.tune.bufsize as usize)
+            header(names, PROXY.len(), size)
         }
         Format::Json => b"[".to_vec(),
         Format::Typed => Vec::new(),
-    };
+    }
+}
+
+pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
+    let mut out = prologue(form, shared.global.tune.bufsize as usize);
     let mut started = false;
     for (at, proxy) in shared.proxies.iter().enumerate() {
         let other = selection
@@ -820,7 +890,8 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
         if proxy.disabled || proxy.uuid == 0 || other {
             continue;
         }
-        for line in lines(shared, at, selection) {
+        let mut cursor = 0;
+        while let Some(line) = next_line(shared, at, selection, &mut cursor) {
             if form.format == Format::Json && started {
                 out.push(b',');
             }

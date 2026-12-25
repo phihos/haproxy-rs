@@ -416,12 +416,13 @@ pub(super) fn truncate_cookie(
     ErrorCode::WARN
 }
 
-/// `capture cookie` and `monitor-uri` need HTTP.
-pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &Proxy) {
+/// `stats`, `capture cookie` and `monitor-uri` need HTTP.
+pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
     if proxy.mode == Mode::Http {
         return;
     }
     let statements = [
+        ("stats", proxy.stats_index.take().is_some()),
         ("capture", proxy.captures.cookie.is_some()),
         ("monitor-uri", proxy.monitor.uri.is_some()),
     ];

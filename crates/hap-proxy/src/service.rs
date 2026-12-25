@@ -29,6 +29,18 @@ pub(crate) trait Service {
     /// What logs show in the server's place.
     fn name(&self) -> &[u8];
 
+    /// Whether the `http-response` rules leave its response alone, as they do
+    /// that of the statistics page (`http_process_res_common`).
+    fn skips_response_rules(&self) -> bool {
+        false
+    }
+
+    /// What a client is told which is silent for `timeout client` while its
+    /// request is awaited.
+    fn silence_status(&self) -> u16 {
+        400
+    }
+
     /// Goes on as far as it can. `stream` answers what it asks about its stream.
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
 }

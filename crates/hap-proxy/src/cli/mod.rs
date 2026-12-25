@@ -11,9 +11,9 @@ mod command;
 mod general;
 mod input;
 mod patterns;
-mod proxies;
+pub(crate) mod proxies;
 mod servers;
-mod stats;
+pub(crate) mod stats;
 
 pub(crate) use proxies::announce;
 use std::sync::Arc;
@@ -159,6 +159,6 @@ fn client_timeout(shared: &Shared) -> Option<Duration> {
 }
 
 /// The highest `global.maxconn` may be set to, and what is now.
-fn max_connections(shared: &Shared) -> u32 {
+pub(crate) fn max_connections(shared: &Shared) -> u32 {
     shared.max_connections.load(Ordering::Relaxed)
 }

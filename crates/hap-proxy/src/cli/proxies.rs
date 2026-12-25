@@ -46,7 +46,7 @@ pub(super) const COMMANDS: &[Command] = &[
 
 /// The proxy `name` names among those which can do `caps`: by name, or by
 /// number after `#` (`proxy_find_by_name`).
-pub(super) fn find(shared: &Shared, name: &[u8], caps: Caps) -> Option<usize> {
+pub(crate) fn find(shared: &Shared, name: &[u8], caps: Caps) -> Option<usize> {
     let fits = |p: &Proxy| p.caps.contains(caps);
     match name.strip_prefix(b"#") {
         Some(number) => {

@@ -17,6 +17,7 @@ mod vars;
 
 use crate::registry::Fetch;
 
+pub use auth::basic_credentials;
 pub use payload::{TooShort, find_cookie};
 pub(crate) use proxies::CONVERTERS as PROXY_CONVERTERS;
 pub(crate) use table::check_index;

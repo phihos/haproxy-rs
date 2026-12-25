@@ -10,6 +10,7 @@ use std::time::Duration;
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::Server;
+use hap_config::proxy::stats::StatsPage;
 use hap_config::proxy::{Balance, Caps, Mode, Proxy, Target};
 use hap_http::h1::Violations;
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
@@ -24,11 +25,12 @@ use super::transfer::{self, Local};
 use super::{Outcome, Stream};
 use crate::filters::{self, Facts};
 use crate::h1::client_violations;
-use crate::http_rules::{self, Phase, Position, Verdict, Wait};
+use crate::http_rules::{self, Phase, Position, Target as _, Verdict, Wait};
 use crate::log;
 use crate::lua::{Refusal, Wake};
 use crate::runtime::Shared;
 use crate::server::millis;
+use crate::services::stats;
 use crate::tcp::content::{self, Decision};
 use crate::tcp::handshake;
 
@@ -444,20 +446,19 @@ fn sets<'a>(
     ]
 }
 
-/// The `http-request` rules of `proxy` and its `redirect` rules
-/// (`http_process_req_common`). A `mode tcp` frontend has its own run too, on
-/// the streams which were upgraded to HTTP.
-async fn http_process<'a, C: Client>(
+/// Runs `http-request` rules until they let the request pass, which is true,
+/// or end what is to be done with it.
+async fn request_rules<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
-    proxy: &'a Proxy,
-) -> Result<(), Intercept<'a>> {
-    let sets = sets(proxy, None, |p| &p.http_request);
+    name: &[u8],
+    sets: &[&'a [HttpRule]],
+) -> Result<bool, Intercept<'a>> {
     let mut at = Position::default();
     // When the client has been silent for `timeout client`, while a function waits for it.
     let mut client_deadline = None;
     loop {
-        match http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at) {
+        match http_rules::run(sets, name, Phase::Request, stream, &mut at) {
             Verdict::Wait(Wait::Lua(wake)) => {
                 let woken = lua_wait(stream, client, wake, &mut client_deadline).await?;
                 let termination = match woken {
@@ -469,7 +470,7 @@ async fn http_process<'a, C: Client>(
                     // The function has one more turn, and may still say what happens.
                     Woken::Late => *b"cR",
                 };
-                let verdict = http_rules::run(&sets, &proxy.name, Phase::Request, stream, &mut at);
+                let verdict = http_rules::run(sets, name, Phase::Request, stream, &mut at);
                 if woken == Woken::Late
                     && let Some(end) = intercept(verdict, Phase::Request)
                 {
@@ -479,10 +480,10 @@ async fn http_process<'a, C: Client>(
                 return Err(Intercept::Abort(termination));
             }
             Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
-            Verdict::Done => return Ok(()),
+            Verdict::Done => return Ok(false),
             Verdict::Abandon => {
                 stream.count_abandoned(Phase::Request);
-                return Ok(());
+                return Ok(false);
             }
             verdict => {
                 if matches!(verdict, Verdict::Reject) {
@@ -500,6 +501,59 @@ async fn http_process<'a, C: Client>(
             }
         }
     }
+    Ok(true)
+}
+
+/// The statistics page of `proxy` answers, unless its own rules say otherwise
+/// (`http_process_req_common`).
+async fn stats_page<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    proxy: &'a Proxy,
+    page: Arc<StatsPage>,
+) -> Result<(), Intercept<'a>> {
+    let shared = stream.shared.clone();
+    let owner = match std::ptr::eq(proxy, &shared.proxies[stream.session.frontend]) {
+        true => stream.session.frontend,
+        false => stream.backend,
+    };
+    let service = stats::service(owner, page.clone(), stream);
+    stream.use_service(service);
+    if let Some(challenge) = stats::refusal(&page, stream) {
+        let verdict = match challenge {
+            Ok(message) => Verdict::Respond(Box::new(message)),
+            Err(()) => Verdict::Failed,
+        };
+        stream.count_verdict(&verdict, Phase::Request);
+        return match intercept(verdict, Phase::Request) {
+            Some(end) => Err(end),
+            None => Ok(()),
+        };
+    }
+    // The page outlives this call where its rules do not: they are the
+    // proxy's.
+    let rules = proxy
+        .stats
+        .as_deref()
+        .map_or(&[][..], |p| p.rules.as_slice());
+    if !request_rules(stream, client, &proxy.name, &[rules]).await? {
+        stream.service = None;
+    }
+    Ok(())
+}
+
+/// The `http-request` rules of `proxy` and its `redirect` rules
+/// (`http_process_req_common`). A `mode tcp` frontend has its own run too, on
+/// the streams which were upgraded to HTTP.
+async fn http_process<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    proxy: &'a Proxy,
+) -> Result<(), Intercept<'a>> {
+    let sets = sets(proxy, None, |p| &p.http_request);
+    if !request_rules(stream, client, &proxy.name, &sets).await? {
+        return Ok(());
+    }
     if options::restrict_names(stream, proxy).is_err() {
         stream.count_verdict(&Verdict::Forbid, Phase::Request);
         client_cookie(stream);
@@ -510,7 +564,13 @@ async fn http_process<'a, C: Client>(
     if stream.service.is_some() {
         return Ok(());
     }
-    // `Early-Data` and statistics come here.
+    // `Early-Data` comes here.
+    if let Some(page) = &proxy.stats
+        && !stream.answered()
+        && stats::wants(page, &stream.request)
+    {
+        return stats_page(stream, client, proxy, page.clone()).await;
+    }
     for rule in &proxy.redirects {
         if let Some(condition) = &rule.condition
             && condition.holds(opt::DIR_REQ | opt::FINAL, stream as &mut dyn Context) != Some(true)

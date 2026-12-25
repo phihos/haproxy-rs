@@ -16,6 +16,7 @@ pub(crate) mod sample;
 mod section;
 pub mod server;
 mod settings;
+pub mod stats;
 pub mod stick;
 mod switching;
 pub mod tcp_rules;
@@ -40,6 +41,7 @@ pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
 pub use sample::SampleState;
 pub use server::{HashKey, Server, ServerSettings};
+pub use stats::StatsPage;
 pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
@@ -255,6 +257,12 @@ pub struct Proxy {
     bad_regexes: Vec<BadRegex>,
     /// Some backend it may switch to speaks HTTP.
     pub http_upgrade: bool,
+    /// The statistics page, once everything has been read.
+    pub stats: Option<Arc<StatsPage>>,
+    /// The page while the configuration is read, and that of the `defaults`
+    /// section, which the first `stats` line of a section leaves behind.
+    pub(crate) stats_index: Option<usize>,
+    inherited_stats: Option<usize>,
 }
 
 impl Proxy {
@@ -318,6 +326,9 @@ impl Proxy {
             last_line: 0,
             rules_from: None,
             bad_regexes: Vec::new(),
+            stats: None,
+            stats_index: None,
+            inherited_stats: None,
             http_upgrade: false,
         }
     }
@@ -341,6 +352,7 @@ impl Proxy {
         self.email_alert.clone_from(&from.email_alert);
         self.logging.inherit(&from.logging, self.caps);
         self.errors.inherit(&from.errors);
+        (self.stats_index, self.inherited_stats) = (from.stats_index, from.stats_index);
         self.persistence.inherit(&from.persistence, self.caps);
         self.tcp.request_inspect_delay = from.tcp.request_inspect_delay;
         self.tcp.response_inspect_delay = from.tcp.response_inspect_delay;
@@ -441,6 +453,8 @@ pub struct Proxies {
     check_sockets: usize,
     /// The steps of the health checks.
     pub rulesets: checks::Rulesets,
+    /// The statistics pages, which [`Proxy::stats_index`] names.
+    pub(crate) stats_pages: Vec<StatsPage>,
     /// What `healthcheck` sections are read into.
     pub(crate) tcpchecks: Option<TcpChecks>,
 }

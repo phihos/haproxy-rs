@@ -38,6 +38,8 @@ struct Outgoing<'a> {
     facts: Facts,
     filters: Option<Filters>,
     rules: ResponseRules,
+    /// Only the `http-after-response` rules see the response.
+    skips_rules: bool,
     content: ResponseContent<'a>,
     head_done: bool,
     /// A part of the response has been given to the client.
@@ -171,16 +173,20 @@ impl Outgoing<'_> {
             }
             // A function which waits is asked again whenever anything has happened.
             self.rules.lua = None;
-            phases::response_rules(shared, stream, &mut self.rules)
-                .await
-                .map_err(End::Rule)?;
-            if !self.rules.done {
-                return Ok(false);
+            if self.skips_rules {
+                self.rules.done = true;
+            } else {
+                phases::response_rules(shared, stream, &mut self.rules)
+                    .await
+                    .map_err(End::Rule)?;
+                if !self.rules.done {
+                    return Ok(false);
+                }
+                let frontend = &shared.proxies[stream.session.frontend];
+                stream
+                    .captured
+                    .cookie(frontend, Direction::Response, &stream.response);
             }
-            let frontend = &shared.proxies[stream.session.frontend];
-            stream
-                .captured
-                .cookie(frontend, Direction::Response, &stream.response);
             if !stream.abandoned[1] && !phases::after_response(stream) {
                 return Err(End::Rule(phases::Intercept::Error(500, *b"PH")));
             }
@@ -285,6 +291,7 @@ pub(super) async fn run<C: Client>(
         facts,
         filters: filters.clone(),
         rules: ResponseRules::default(),
+        skips_rules: service.skips_response_rules(),
         content: ResponseContent::new(&shared.proxies[stream.backend]),
         head_done: false,
         sent: false,
@@ -431,7 +438,9 @@ pub(super) async fn run<C: Client>(
                     io.input_ended = request.complete();
                 }
                 Some(Err(RequestError::Closed | RequestError::Reset)) => break Some(End::Gone),
-                Some(Err(RequestError::TimedOut)) => break Some(End::Refused(400)),
+                Some(Err(RequestError::TimedOut)) => {
+                    break Some(End::Refused(service.silence_status()));
+                }
                 Some(Err(RequestError::Invalid(status))) => break Some(End::Refused(status)),
             }
         }

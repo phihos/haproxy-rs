@@ -701,8 +701,36 @@ fn parse(
     set: RuleSet,
     statement: &Statement,
 ) -> Result<HttpRule, Failure> {
+    let words = statement.args_from(1).collect();
+    parse_words(context, proxy, set, words)
+}
+
+/// A rule of `stats http-request`, whose `auth` asks in `realm` unless it
+/// names another (`http_action_auth`).
+pub(super) fn stats_rule(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    statement: &Statement,
+    realm: &[u8],
+) -> Result<HttpRule, Failure> {
+    let words = statement.args_from(2).collect();
+    let mut rule = parse_words(context, proxy, RuleSet::Request, words)?;
+    if let Action::Auth {
+        realm: named @ None,
+    } = &mut rule.action
+    {
+        *named = Some(realm.to_vec());
+    }
+    Ok(rule)
+}
+
+fn parse_words(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    set: RuleSet,
+    mut words: Vec<&[u8]>,
+) -> Result<HttpRule, Failure> {
     let keyword = set.keyword();
-    let mut words: Vec<&[u8]> = statement.args_from(1).collect();
     let action = words.first().copied().unwrap_or_default();
     let lua = actions::lua_keyword(context, set, action);
     let found = names::lookup(set.actions(), action);

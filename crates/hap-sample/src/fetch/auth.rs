@@ -49,6 +49,12 @@ fn authorization<'c>(ctx: &'c dyn Context, msg: &'c Message) -> Option<(&'c [u8]
 /// The user and password of `Basic` authentication.
 fn basic(smp: &mut Sample, ctx: &mut dyn Context) -> Option<(Vec<u8>, Vec<u8>)> {
     let msg = message(smp, ctx, Q)?;
+    basic_credentials(ctx, msg)
+}
+
+/// The user and password which the request's `Authorization` header gives in
+/// the `Basic` scheme (`get_http_auth`).
+pub fn basic_credentials(ctx: &dyn Context, msg: &Message) -> Option<(Vec<u8>, Vec<u8>)> {
     let (scheme, data) = authorization(ctx, msg)?;
     if !scheme.eq_ignore_ascii_case(b"basic") {
         return None;

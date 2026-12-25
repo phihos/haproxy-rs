@@ -15,6 +15,7 @@ use super::checks::{self as health, Method, Protocol, Rulesets};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
+use super::stats::StatsPage;
 use super::stick::{DataType, StickTable, find_table};
 use super::{
     Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections,
@@ -107,6 +108,7 @@ struct Checks<'a> {
     experimental: &'a mut bool,
     rulesets: &'a mut Rulesets,
     mailers: &'a mut Mailers,
+    stats_pages: &'a mut [StatsPage],
 }
 
 pub(crate) fn check(
@@ -203,6 +205,7 @@ pub(crate) fn check(
             experimental: &mut experimental,
             rulesets: &mut proxies.rulesets,
             mailers: &mut sections.mailers,
+            stats_pages: &mut proxies.stats_pages,
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
@@ -241,7 +244,19 @@ pub(crate) fn check(
         }
         health::resolve(proxies, &surroundings, diag);
     }
+    attach_pages(proxies);
     status
+}
+
+/// Gives each proxy the statistics page it has.
+fn attach_pages(proxies: &mut Proxies) {
+    let pages: Vec<Arc<StatsPage>> = std::mem::take(&mut proxies.stats_pages)
+        .into_iter()
+        .map(Arc::new)
+        .collect();
+    for proxy in &mut proxies.list {
+        proxy.stats = proxy.stats_index.map(|at| pages[at].clone());
+    }
 }
 
 /// What C only says on the way to a start: `-c` ends before it.
@@ -566,6 +581,19 @@ impl Checks<'_> {
             errors += 1;
         }
         errors += health::mailers_of(proxy, self.mailers, self.diag);
+        if let Some(page) = proxy.stats_index
+            && self.stats_pages[page].convert().is_err()
+        {
+            self.diag.alert(
+                [
+                    b"proxy '",
+                    &proxy.name[..],
+                    b"': stats 'auth'/'realm' and 'http-request' can't be used at the same time.",
+                ]
+                .concat(),
+            );
+            errors += 1;
+        }
         let (global, system) = (self.global, self.system);
         errors += logging::compile(global, system, self.state, self.diag, proxy);
         errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
@@ -626,7 +654,8 @@ impl Checks<'_> {
         self.status |= errors::check(self.diag, self.http_errors, proxy);
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
-            misc::ignored_without_http(self.diag, proxy);
+            misc::ignored_without_http(self.diag, &mut list[at]);
+            let proxy = &list[at];
             for (rules, keyword) in [
                 (&proxy.http_request, "http-request"),
                 (&proxy.http_response, "http-response"),

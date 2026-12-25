@@ -4,7 +4,7 @@ use hap_core::fingerprint::best_match;
 
 use super::{
     Proxy, Timeouts, balance, bind, checks, connections, errors, http_rules, logging, misc,
-    options, persistence, server, settings, stick, switching, tcp_rules,
+    options, persistence, server, settings, stats, stick, switching, tcp_rules,
 };
 use crate::diag::ErrorCode;
 use crate::filters;
@@ -113,6 +113,7 @@ const FAMILIES: &[Table] = &[
     persistence::KEYWORDS,
     server::KEYWORDS,
     settings::KEYWORDS,
+    stats::KEYWORDS,
     stick::KEYWORDS,
     switching::KEYWORDS,
     tcp_rules::KEYWORDS,

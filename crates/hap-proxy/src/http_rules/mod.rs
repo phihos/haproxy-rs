@@ -590,7 +590,7 @@ fn interim(status: u16, reason: &[u8], capacity: usize) -> Result<Box<Message>, 
 }
 
 /// The `401` of `auth` (`http_action_auth`).
-fn challenge(realm: &[u8], target: &mut dyn Target) -> Result<Message, Error> {
+pub(crate) fn challenge(realm: &[u8], target: &mut dyn Target) -> Result<Message, Error> {
     let (status, header): (u16, &[u8]) = if target.to_proxy() {
         (407, b"proxy-authenticate")
     } else {

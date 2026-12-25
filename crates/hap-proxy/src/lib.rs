@@ -42,6 +42,7 @@ mod lua;
 mod runtime;
 mod server;
 mod service;
+mod services;
 mod session;
 mod stream;
 mod tcp;
@@ -219,6 +220,9 @@ fn declared(names: &[VarDesc], mut vars: Vars, limits: &VarLimits) -> Vars {
 
 fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     let proxies = std::mem::take(&mut setup.proxies);
+    let stats_admin = proxies
+        .iter()
+        .any(|p| p.stats.as_ref().is_some_and(|s| !s.admin.is_empty()));
     let groups = threads.iter().map(|t| t.group + 1).max().unwrap_or(1);
     let mut states: Vec<ProxyState> = proxies
         .iter()
@@ -264,6 +268,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         jobs: AtomicU32::new(0),
         accepting: Mutex::new(()),
         max_connections: AtomicU32::new(setup.max_conn),
+        stats_admin,
         hard_max_connections: setup.process.hard_max_conn.max(setup.max_conn),
         conn_rate_limit: AtomicU32::new(global.max_conn_rate.max(0) as u32),
         session_rate_limit: AtomicU32::new(global.max_sess_rate.max(0) as u32),

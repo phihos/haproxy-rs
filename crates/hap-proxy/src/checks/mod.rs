@@ -182,7 +182,12 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
         other => other,
     };
     for &tracker in &state.servers[number].trackers {
-        pass_on(shared, tracker, inherited, b"");
+        // The trackers say why they are held, not why they changed.
+        let why = match inherited {
+            Change::InheritedMaint(_) | Change::InheritedDrain(_) => reason,
+            _ => b"",
+        };
+        pass_on(shared, tracker, inherited, why);
     }
 }
 
@@ -190,18 +195,35 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
 pub fn command(shared: &Arc<Shared>, server: (usize, usize), changes: &[Change]) {
     let _one_at_a_time = shared.changes.lock();
     for &change in changes {
-        // `set server ... health` sets the health with the state.
-        if let Change::Health(to) = change {
-            let mut check = shared.states[server.0].servers[server.1].health.lock();
-            check.health = match to {
-                Operational::Stopped => 0,
-                _ => check.rise + check.fall - 1,
-            };
-        }
         let reason: &[u8] = match change {
             Change::Health(_) => b", changed from CLI",
             _ => b"",
         };
-        pass_on(shared, server, change, reason);
+        request(shared, server, change, reason);
     }
+}
+
+/// The same from the statistics page, whose `reason` the message says.
+pub fn web_command(
+    shared: &Arc<Shared>,
+    server: (usize, usize),
+    changes: &[Change],
+    reason: &[u8],
+) {
+    let _one_at_a_time = shared.changes.lock();
+    for &change in changes {
+        request(shared, server, change, reason);
+    }
+}
+
+fn request(shared: &Arc<Shared>, server: (usize, usize), change: Change, reason: &[u8]) {
+    // `set server ... health` sets the health with the state.
+    if let Change::Health(to) = change {
+        let mut check = shared.states[server.0].servers[server.1].health.lock();
+        check.health = match to {
+            Operational::Stopped => 0,
+            _ => check.rise + check.fall - 1,
+        };
+    }
+    pass_on(shared, server, change, reason);
 }

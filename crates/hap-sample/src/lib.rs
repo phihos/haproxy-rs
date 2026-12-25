@@ -32,6 +32,7 @@ pub use context::{
     ProxyValue, ServerValue,
 };
 pub use expr::{Expr, Own, ParseEnv};
+pub use fetch::basic_credentials;
 pub use fetch::{TooShort, find_cookie as find_rdp_cookie};
 pub use late::{BadRegex, LateArg, Objects, Proxy};
 pub use registry::Keywords;

@@ -578,14 +578,17 @@ pub fn apply(
                 let via = tracked(forced);
                 say(
                     NOTICE,
-                    format!("{name} was DOWN and now enters maintenance{via}"),
+                    format!("{name} was DOWN and now enters maintenance{reason}{via}"),
                 );
             } else {
                 let level = if was_stopping { NOTICE } else { ALERT };
                 let via = tracked(forced);
                 say(
                     level,
-                    format!("{name} is going DOWN for maintenance{via}{}", more(true)),
+                    format!(
+                        "{name} is going DOWN for maintenance{reason}{via}{}",
+                        more(true)
+                    ),
                 );
             }
         }
@@ -622,7 +625,7 @@ pub fn apply(
                 let via = tracked(after.forced_drain);
                 say(
                     NOTICE,
-                    format!("{name} enters drain state{via}{}", more(stopped)),
+                    format!("{name} enters drain state{reason}{via}{}", more(stopped)),
                 );
             }
             (true, false) if before.forced_drain => {
