@@ -1,0 +1,818 @@
+//! QUIC to servers: one connection carries the requests of many clients, each
+//! on a stream of its own, and HTTP/3 is what they speak. A task moves its
+//! datagrams; the streams of the proxy use it through a [`Handle`]. The lists
+//! it is found in are those of every multiplexed connection
+//! ([`crate::server::mux`]).
+//! C: proto_quic.c: quic_connect_server; quic_conn.c: qc_new_conn; mux_quic.c,
+//! the backend side; h3.c
+
+mod host;
+mod stream;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_core::freq::tick;
+use hap_http::h3::{self, Code, Outcome};
+use hap_http::message::Message;
+use hap_net::{ConnectOptions, Datagrams};
+use hap_quic::connection::{
+    Config, Connect, Connection, Event, Phase, State as Handshake, Streams,
+};
+use hap_quic::recovery::{Algorithm, Settings};
+use hap_quic::streams::{Event as StreamEvent, Mux, Settings as MuxSettings};
+use hap_quic::transport_params::{LocalSettings, TransportParameters};
+use hap_quic::{Cid, ConnectionError, Side, Version};
+use hap_tls::connection::random_bytes;
+use tokio::sync::Notify;
+use tokio::task::{spawn_local, yield_now};
+use tokio::time::{Instant, sleep_until};
+
+pub use stream::Handle;
+
+use super::conn::{now, transmit};
+use super::{BURST, DATAGRAM_LIMIT, tx_memory};
+use crate::runtime::{Shared, ThreadInfo};
+use crate::server::Failure;
+use crate::server::idle::{self, Claim, Lease, Place};
+use crate::server::millis;
+use crate::server::mux::{self, Listing, Multiplexed, Server};
+use crate::server::tls::Attempt;
+
+pub(crate) type Link = Rc<RefCell<Conn>>;
+
+thread_local! {
+    /// The token each server has given for the next connection to it
+    /// (`srv->per_thr[].quic_retry_token`): one for a server.
+    static TOKENS: RefCell<HashMap<(usize, usize), Vec<u8>>> = RefCell::default();
+}
+
+/// What is kept of one stream.
+struct Exchange {
+    rx: h3::Stream,
+    /// What has been decoded and not taken yet.
+    message: Message,
+    /// Data which did not fit into the message it was taken for.
+    left: Vec<u8>,
+    /// A [`Handle`] has it.
+    held: bool,
+    /// The end of the response has been decoded.
+    ended: bool,
+    /// The response could not be decoded, and the stream was given up.
+    failed: bool,
+    /// The server's RESET_STREAM.
+    reset: bool,
+    /// The server's STOP_SENDING.
+    stopped: bool,
+    /// Told when there is more of the response, or none will come.
+    readable: Arc<Notify>,
+    /// Told when the request can go on, or never will.
+    writable: Arc<Notify>,
+}
+
+impl Exchange {
+    fn new(rx: h3::Stream, capacity: usize, held: bool) -> Exchange {
+        Exchange {
+            rx,
+            message: Message::new(capacity),
+            left: Vec::new(),
+            held,
+            ended: false,
+            failed: false,
+            reset: false,
+            stopped: false,
+            readable: Arc::default(),
+            writable: Arc::default(),
+        }
+    }
+
+    fn wake(&self) {
+        self.readable.notify_one();
+        self.writable.notify_one();
+    }
+}
+
+/// A connection to a server as its task and the streams which use it share it.
+pub(crate) struct Conn {
+    quic: Connection<Mux, host::Host>,
+    h3: h3::Connection,
+    /// By stream ID. A held one is removed by [`Handle`]'s drop, one of the
+    /// server's own once the mux has forgotten it ([`Conn::forget_freed`]).
+    streams: HashMap<u64, Exchange>,
+    listing: Listing,
+    /// Streams of the proxy which use it (`nb_hreq`).
+    attached: usize,
+    /// Streams it has had (`tot_sc`).
+    stream_count: u32,
+    /// `max-reuse`
+    max_reuse: i32,
+    /// `tune.quic.be.stream.max-concurrent`
+    max_concurrent: usize,
+    /// Room for one message.
+    capacity: usize,
+    wake: Rc<Notify>,
+    /// The connection is over: nothing more arrives or leaves.
+    gone: bool,
+    /// The connection is to be closed with this error of HTTP/3.
+    closing: Option<Code>,
+    /// It ends without a word.
+    silent: bool,
+    /// A GOAWAY of ours is out.
+    shutting: bool,
+    out: Vec<Vec<u8>>,
+    pace: Option<Instant>,
+    /// [`Mux::freed`] when the streams were last looked at.
+    freed: u64,
+    /// When something last happened, for `timeout server`.
+    active: Instant,
+}
+
+impl Conn {
+    /// Whether further streams may ever be opened (`qcc_be_is_reusable`).
+    fn reusable(&self) -> bool {
+        self.quic.phase() == Phase::Open
+            && !self.gone
+            && self.closing.is_none()
+            && !self.shutting
+            && self.h3.goaway_received().is_none()
+            && !self.listing.closed
+            && !(self.max_reuse >= 0 && self.stream_count > self.max_reuse as u32)
+    }
+
+    /// `qcm_avail_streams()`
+    fn avail(&self) -> u32 {
+        if !self.reusable() {
+            return 0;
+        }
+        let free = self.max_concurrent.saturating_sub(self.attached);
+        let free = (self.quic.streams_ref().openable()).min(free as u64) as u32;
+        if free > 1 && self.max_reuse >= 0 && self.stream_count == self.max_reuse as u32 {
+            return 1;
+        }
+        free
+    }
+
+    /// Acts on what the transport has to tell of the streams.
+    fn process(&mut self) -> Result<(), Code> {
+        while let Some(event) = self.quic.streams().poll_event() {
+            self.active = Instant::now();
+            match event {
+                StreamEvent::Opened(id) => {
+                    // A server may open unidirectional streams only, which
+                    // the mux sees to.
+                    let (rx, _) = self.h3.open(id);
+                    self.streams.insert(id, Exchange::new(rx, 0, false));
+                    self.receive(id)?;
+                }
+                StreamEvent::Readable(id) => self.receive(id)?,
+                StreamEvent::Writable(id) => {
+                    if let Some(stream) = self.streams.get(&id) {
+                        stream.writable.notify_one();
+                    }
+                }
+                StreamEvent::Reset { id, .. } => {
+                    self.receive(id)?;
+                    if let Some(stream) = self.streams.get_mut(&id) {
+                        stream.reset = true;
+                        stream.wake();
+                    }
+                }
+                StreamEvent::StopSending { id, .. } => {
+                    if let Some(stream) = self.streams.get_mut(&id) {
+                        stream.stopped = true;
+                        stream.wake();
+                    }
+                }
+            }
+        }
+        self.quic.streams().process();
+        self.forget_freed();
+        Ok(())
+    }
+
+    /// Drops what is kept of the server's streams which the mux has forgotten
+    /// (`qcs_free()`).
+    fn forget_freed(&mut self) {
+        let mux = self.quic.streams();
+        if mux.freed() == self.freed {
+            return;
+        }
+        self.freed = mux.freed();
+        self.streams.retain(|&id, s| s.held || mux.has(id));
+    }
+
+    /// Decodes what has arrived on `id`, as far as there is room for it
+    /// (`qcc_decode_qcs()`).
+    fn receive(&mut self, id: u64) -> Result<(), Code> {
+        let mux = self.quic.streams();
+        let Some(stream) = self.streams.get_mut(&id) else {
+            // The request is over: what still comes is dropped.
+            while let Some(length) = mux.read(id).map(|(data, _)| data.len()) {
+                if length == 0 {
+                    break;
+                }
+                mux.consume(id, length);
+            }
+            return Ok(());
+        };
+        let counters = h3::Counters::default();
+        let mut given_up = None;
+        while !stream.ended {
+            let Some((data, fin)) = mux.read(id) else {
+                break;
+            };
+            if data.is_empty() && !fin {
+                break;
+            }
+            let length = data.len();
+            let received =
+                self.h3
+                    .receive(&mut stream.rx, data, fin, &mut stream.message, &counters);
+            mux.consume(id, received.consumed);
+            match received.outcome {
+                Outcome::Head => {}
+                Outcome::More => {
+                    if fin && received.consumed == length {
+                        stream.ended = true;
+                    } else if received.consumed == 0 && !(length > 0 && mux.need_more(id)) {
+                        break;
+                    }
+                }
+                Outcome::Full => break,
+                Outcome::Reset(code) => {
+                    given_up = Some(code);
+                    break;
+                }
+                Outcome::StopReading(code) => {
+                    mux.stop_sending(id, code.0);
+                    break;
+                }
+                Outcome::Close(code) => return Err(code),
+            }
+        }
+        if let Some(code) = given_up {
+            mux.stop_sending(id, code.0);
+            mux.reset(id, code.0);
+            stream.failed = true;
+            stream.writable.notify_one();
+        }
+        stream.readable.notify_one();
+        Ok(())
+    }
+
+    /// Tells the streams that nothing more will happen.
+    fn abandon(&mut self) {
+        self.gone = true;
+        self.listing.closed = true;
+        for stream in self.streams.values() {
+            stream.wake();
+        }
+    }
+
+    /// Says goodbye and closes (`qcc_app_shutdown()`, `qcc_release()`).
+    fn shut_down(&mut self, control: u64) {
+        if !std::mem::replace(&mut self.shutting, true)
+            && let Some(goaway) = self.h3.goaway()
+        {
+            self.quic.streams().write(control, &goaway, false);
+        }
+    }
+
+    fn flush(&mut self, time: hap_quic::recovery::Time) {
+        let freed = &mut self.freed;
+        let streams = &mut self.streams;
+        self.pace = transmit(&mut self.quic, &mut self.out, time, |mux| {
+            *freed = mux.freed();
+            streams.retain(|&id, s| s.held || mux.has(id));
+        });
+    }
+}
+
+impl Multiplexed for Conn {
+    fn listing(&self) -> Option<&Listing> {
+        Some(&self.listing)
+    }
+
+    fn listing_mut(&mut self) -> Option<&mut Listing> {
+        Some(&mut self.listing)
+    }
+
+    fn room(&self) -> u32 {
+        self.avail()
+    }
+
+    fn done_for(&self) -> bool {
+        !self.reusable()
+    }
+
+    fn attached(&self) -> usize {
+        self.attached
+    }
+
+    fn fail_silently(&mut self) {
+        self.silent = true;
+    }
+
+    fn wake(&self) {
+        self.wake.notify_one();
+    }
+}
+
+/// Takes a stream of the connection for a stream of the proxy (`qcm_attach`).
+pub(crate) fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Option<Handle> {
+    let mut conn = link.borrow_mut();
+    let conn = &mut *conn;
+    if conn.avail() < 1 {
+        return None;
+    }
+    let mux = conn.quic.streams();
+    let id = mux.open(true).ok()?;
+    mux.attach(id);
+    let (rx, _) = conn.h3.open(id);
+    conn.streams
+        .insert(id, Exchange::new(rx, conn.capacity, true));
+    conn.attached += 1;
+    conn.stream_count += 1;
+    Some(Handle::new(server.clone(), link.clone(), thread, id))
+}
+
+/// `quic-cc-algo` of the `server` line and `tune.quic.be.*`.
+fn recovery_settings(shared: &Shared, place: Place) -> Settings {
+    let tune = &shared.global.quic.be;
+    let line = &shared.proxies[place.backend].servers[place.server].settings;
+    let congestion = line.quic_cc.as_ref();
+    Settings {
+        algorithm: congestion
+            .and_then(|c| Algorithm::from_name(c.algorithm))
+            .unwrap_or_default(),
+        max_window: congestion
+            .and_then(|c| c.max_window)
+            .unwrap_or(tune.max_window),
+        initial_rtt: tune.initial_rtt_ms,
+        reorder_ratio: tune.reorder_ratio,
+        cubic_min_losses: tune.cubic_min_losses,
+        hystart: tune.hystart,
+        pacing: tune.pacing,
+        random: crate::runtime::random,
+    }
+}
+
+/// What a new connection to a server is made with.
+pub(crate) struct Dial<'a> {
+    pub shared: &'a Arc<Shared>,
+    pub place: Place,
+    /// The server's address and port, which are of the internet.
+    pub peer: SocketAddr,
+    pub options: &'a ConnectOptions,
+}
+
+/// Why no connection was made.
+pub(crate) struct Refused {
+    pub failure: Failure,
+    pub error: hap_net::ErrorCode,
+}
+
+impl From<Failure> for Refused {
+    fn from(failure: Failure) -> Refused {
+        Refused {
+            failure,
+            error: hap_net::ErrorCode::None,
+        }
+    }
+}
+
+/// A connection whose handshake is done, not yet of any backend's lists.
+pub(crate) struct Made {
+    conn: Conn,
+    socket: Datagrams,
+    control: u64,
+}
+
+impl Made {
+    /// The address of our end.
+    pub(crate) fn local_address(&self) -> Option<SocketAddr> {
+        self.socket.local_address().ok()
+    }
+
+    /// What TLS has to say of the connection.
+    pub(crate) fn tls(&self) -> Option<&rustls::CommonState> {
+        self.conn.quic.tls()
+    }
+
+    /// Lists the connection with `lease` and starts its task.
+    pub(crate) fn launch(mut self, shared: &Arc<Shared>, lease: Lease) -> Option<Rc<Server>> {
+        self.conn.listing.lease = Some(lease);
+        let link: Link = Rc::new(RefCell::new(self.conn));
+        let server = Server::quic(shared, link.clone());
+        spawn_local(run(server.clone(), link, self.socket, self.control));
+        Some(server)
+    }
+}
+
+/// The socket of the connection is made, and the handshake is done on it.
+/// `tls` sees what becomes of it.
+pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, Refused> {
+    let Dial {
+        shared,
+        place,
+        peer,
+        options,
+    } = dial;
+    let address = match peer.ip() {
+        std::net::IpAddr::V4(ip) => hap_core::addr::Address::V4(ip),
+        std::net::IpAddr::V6(ip) => hap_core::addr::Address::V6(ip),
+    };
+    let socket =
+        hap_net::connect_datagrams(&address, peer.port(), options).map_err(|why| Refused {
+            failure: Failure::Refused,
+            error: why.code(),
+        })?;
+    let global = &shared.global;
+    let tune = &global.quic.be;
+    let timeouts = &shared.proxies[place.backend].timeouts;
+    let memory = tx_memory(shared);
+    let bufsize = global.tune.bufsize;
+    let config = Config {
+        recovery: recovery_settings(shared, place),
+        secret: &shared.quic.secret,
+        max_frame_loss: tune.max_frame_loss,
+        bufsize,
+        // `quic_conn_init_idle_timer_task()` takes the client's timeouts,
+        // which a `listen` section has.
+        handshake_timeout: match timeouts.client_hs {
+            0 => timeouts.client,
+            limit => limit,
+        },
+        memory: &memory,
+    };
+    let local = TransportParameters::local(
+        &LocalSettings {
+            bufsize,
+            max_idle_timeout: tune.max_idle_timeout_ms,
+            max_concurrent_streams: tune.max_concurrent_streams,
+            max_total_streams: 0,
+            stream_rxbuf: tune.stream_rxbuf,
+            data_ratio: tune.stream_data_ratio,
+        },
+        Side::Client,
+    );
+    let mux = Mux::new(
+        Side::Client,
+        &local,
+        MuxSettings {
+            bufsize,
+            small: global.tune.bufsize_small,
+            max_frame_loss: tune.max_frame_loss,
+            max_total_streams: 0,
+            elasticity: None,
+        },
+    );
+    let mut bytes = [0; 8];
+    if !random_bytes(&mut bytes) {
+        return Err(Failure::Refused.into());
+    }
+    let cid = Cid::random(bytes);
+    let version = Version::V1;
+    let transport = Connection::<Mux, host::Host>::client_parameters(&local, cid, version)
+        .ok_or(Refused::from(Failure::Refused))?;
+    let client = tls
+        .quic(version.tls(), transport)
+        .map_err(|_| Refused::from(Failure::Refused))?;
+    let token = TOKENS.with_borrow(|tokens| tokens.get(&(place.backend, place.server)).cloned());
+    let quic = Connection::connect(
+        &config,
+        &local,
+        Connect {
+            version,
+            cid,
+            peer,
+            token: token.unwrap_or_default(),
+            tls: client,
+        },
+        host::Host::default(),
+        mux,
+        now(shared),
+    );
+    let relaxed = false;
+    let server = &shared.proxies[place.backend].servers[place.server];
+    let h3 = h3::Connection::new(
+        true,
+        h3::Settings {
+            options: crate::h1::response_options(
+                shared.server_parser,
+                &shared.proxies[place.backend],
+                server.settings.hardening,
+                global,
+            ),
+            max_rewrite: global.tune.max_rewrite.max(0) as usize,
+            relaxed,
+        },
+    );
+    let conn = Conn {
+        quic,
+        h3,
+        streams: HashMap::new(),
+        listing: Listing::new(place, None),
+        attached: 0,
+        stream_count: 0,
+        max_reuse: server.settings.max_reuse,
+        max_concurrent: tune.max_concurrent_streams as usize,
+        capacity: shared.message_capacity(),
+        wake: Rc::default(),
+        gone: false,
+        closing: None,
+        silent: false,
+        shutting: false,
+        out: Vec::new(),
+        pace: None,
+        freed: 0,
+        active: Instant::now(),
+    };
+    handshake(shared, place, conn, socket, tls).await
+}
+
+/// Takes in what has arrived on `socket`. `false` if the server's host says
+/// that nothing listens there (`qc_kill_conn()`).
+fn read(shared: &Shared, conn: &mut Conn, socket: &Datagrams) -> bool {
+    let mut buffer = [0; DATAGRAM_LIMIT];
+    let time = now(shared);
+    for _ in 0..BURST {
+        match socket.try_receive(&mut buffer) {
+            Ok(Some(got)) => conn.quic.receive(&buffer[..got.length], got.from, time),
+            Err(error) if error.kind() == ErrorKind::ConnectionRefused => return false,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    true
+}
+
+/// Runs what is due and takes the events of the transport. `true` once the
+/// handshake is complete.
+fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
+    let time = now(shared);
+    if conn
+        .quic
+        .timeout()
+        .is_some_and(|at| tick::is_expired(at, time.ms))
+    {
+        conn.quic.on_timeout(time);
+    }
+    let mut complete = false;
+    while let Some(event) = conn.quic.poll_event() {
+        match event {
+            Event::Complete => complete = true,
+            Event::NewToken(token) => TOKENS.with_borrow_mut(|tokens| {
+                tokens.insert((place.backend, place.server), token);
+            }),
+            Event::PeerClosed(_) | Event::TimedOut => {}
+        }
+    }
+    complete || conn.quic.state() >= Handshake::Complete
+}
+
+/// When the transport wants to be looked at again.
+fn timer(shared: &Shared, conn: &Conn) -> Option<Instant> {
+    let time = now(shared);
+    conn.quic
+        .timeout()
+        .map(|at| Instant::now() + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64))
+}
+
+async fn send(shared: &Shared, socket: &Datagrams, peer: SocketAddr, out: Vec<Vec<u8>>) -> bool {
+    if out.is_empty() {
+        return true;
+    }
+    let gso = shared.global.quic.be.udp_gso;
+    socket.send_all(&out, peer, None, gso).await.is_ok()
+}
+
+async fn sleep_to(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Drives a new connection until its handshake is over (`qc_ssl_do_hanshake`,
+/// and the start of the mux once ALPN is known).
+async fn handshake(
+    shared: &Arc<Shared>,
+    place: Place,
+    mut conn: Conn,
+    socket: Datagrams,
+    tls: &mut Attempt,
+) -> Result<Made, Refused> {
+    let peer = conn.quic.peer_address();
+    let failed = |conn: &mut Conn, tls: &mut Attempt| {
+        let transcript = std::mem::take(&mut conn.quic.host().transcript);
+        let failure = tls
+            .quic_done(transcript, None, conn.quic.tls_error())
+            .unwrap_or(Failure::Refused);
+        Refused {
+            failure,
+            error: tls.error(),
+        }
+    };
+    loop {
+        let done = advance(shared, place, &mut conn);
+        let time = now(shared);
+        conn.flush(time);
+        let out = std::mem::take(&mut conn.out);
+        if !send(shared, &socket, peer, out).await {
+            return Err(failed(&mut conn, tls));
+        }
+        if conn.quic.phase() != Phase::Open {
+            return Err(failed(&mut conn, tls));
+        }
+        if done {
+            break;
+        }
+        let deadline = timer(shared, &conn).into_iter().chain(conn.pace).min();
+        tokio::select! {
+            biased;
+            readable = socket.readable() => {
+                if readable.is_err() || !read(shared, &mut conn, &socket) {
+                    return Err(failed(&mut conn, tls));
+                }
+                yield_now().await;
+            }
+            () = sleep_to(deadline) => {}
+        }
+    }
+    let transcript = std::mem::take(&mut conn.quic.host().transcript);
+    tls.quic_done(transcript, conn.quic.tls(), None);
+    let alpn = conn.quic.tls().and_then(|t| t.alpn_protocol());
+    // HTTP/3 is what there is for QUIC here.
+    let peer_uni = conn.quic.peer_parameters().initial_max_streams_uni;
+    let control = if alpn == Some(b"h3") {
+        conn.h3.start(peer_uni).ok().and_then(|settings| {
+            let mux = conn.quic.streams();
+            let id = mux.open(false).ok()?;
+            mux.set_unrestricted(id);
+            mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
+            mux.write(id, &settings, false);
+            Some(id)
+        })
+    } else {
+        None
+    };
+    let Some(control) = control else {
+        return Err(Failure::Refused.into());
+    };
+    let time = now(shared);
+    conn.flush(time);
+    let out = std::mem::take(&mut conn.out);
+    if !send(shared, &socket, peer, out).await {
+        return Err(Failure::Refused.into());
+    }
+    Ok(Made {
+        conn,
+        socket,
+        control,
+    })
+}
+
+/// Takes the name of a waiting connection off the lists.
+fn forget(server: &Server, link: &Link) {
+    mux::unparked(server.id);
+    let (parked, place) = {
+        let mut conn = link.borrow_mut();
+        (conn.listing.parked.take(), conn.listing.place)
+    };
+    if let Some((_, id)) = parked {
+        idle::unpark(server.shared(), place, id);
+    }
+}
+
+/// The task of a connection.
+async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
+    let shared = server.shared().clone();
+    let (place, peer, wake) = {
+        let conn = link.borrow();
+        (
+            conn.listing.place,
+            conn.quic.peer_address(),
+            conn.wake.clone(),
+        )
+    };
+    let proxy = &shared.proxies[place.backend];
+    let idle = millis(proxy.timeouts.server);
+    let fin = millis(proxy.timeouts.server_fin).or(idle);
+    let mut announced = false;
+    loop {
+        let (out, deadline, parked, over) = {
+            let mut conn = link.borrow_mut();
+            let conn = &mut *conn;
+            advance(&shared, place, conn);
+            if conn.quic.phase() == Phase::Open
+                && let Err(code) = conn.process()
+            {
+                conn.closing.get_or_insert(code);
+            }
+            let now_instant = Instant::now();
+            let expired = conn.attached == 0
+                && idle.is_some_and(|limit| {
+                    let limit = if conn.shutting {
+                        fin.unwrap_or(limit)
+                    } else {
+                        limit
+                    };
+                    conn.active + limit <= now_instant
+                });
+            // Without a stream the connection is left once it is of no more
+            // use, or wanted no more.
+            if conn.attached == 0 && (conn.listing.closing || expired || !conn.reusable()) {
+                conn.shut_down(control);
+                let streams = conn.quic.streams();
+                if !streams.wants_to_send() && !streams.unacked() || expired {
+                    conn.closing.get_or_insert(Code::H3_NO_ERROR);
+                }
+            }
+            let time = now(&shared);
+            if !conn.silent {
+                conn.flush(time);
+                if let Some(code) = conn.closing.take() {
+                    conn.quic.close(ConnectionError::application(code.0));
+                    conn.flush(time);
+                }
+            }
+            let out = std::mem::take(&mut conn.out);
+            let phase = conn.quic.phase();
+            if phase != Phase::Open && !conn.gone {
+                conn.abandon();
+            }
+            let deadline = timer(&shared, conn)
+                .into_iter()
+                .chain(conn.pace)
+                .chain(
+                    (conn.attached == 0 && !conn.gone)
+                        .then(|| idle.map(|limit| conn.active + limit))
+                        .flatten(),
+                )
+                .min();
+            let over = conn.silent || phase == Phase::Dead;
+            (out, deadline, conn.listing.parked.take(), over)
+        };
+        if link.borrow().gone && !std::mem::replace(&mut announced, true) {
+            server.unlist();
+            forget(&server, &link);
+        }
+        let mut parked = parked.filter(|_| !announced);
+        if !send(&shared, &socket, peer, out).await || over {
+            break;
+        }
+        // A connection without streams which the server cannot use again is
+        // let go once its goodbye has left, without waiting for the closing
+        // period.
+        {
+            let conn = link.borrow();
+            if conn.gone && conn.attached == 0 {
+                break;
+            }
+        }
+        let claim = tokio::select! {
+            biased;
+            claimed = async {
+                match &mut parked {
+                    Some((receiver, _)) => receiver.await.ok(),
+                    None => std::future::pending::<Option<Claim>>().await,
+                }
+            } => Some(claimed),
+            readable = socket.readable() => {
+                let mut conn = link.borrow_mut();
+                if readable.is_err() || !read(&shared, &mut conn, &socket) {
+                    conn.silent = true;
+                }
+                None
+            }
+            () = wake.notified() => None,
+            () = sleep_to(deadline) => None,
+        };
+        {
+            let mut conn = link.borrow_mut();
+            // A stream of the thread has taken the connection back: what was
+            // listened with is stale.
+            if !std::mem::take(&mut conn.listing.reclaimed) {
+                match claim {
+                    // Purged or cleared, or asked for by another thread, which
+                    // the connection cannot go to.
+                    Some(_) => conn.listing.closing = true,
+                    None => {
+                        if let Some(parked) = parked.take() {
+                            conn.listing.parked = Some(parked);
+                        }
+                    }
+                }
+            }
+        }
+        yield_now().await;
+    }
+    server.unlist();
+    link.borrow_mut().abandon();
+    forget(&server, &link);
+}

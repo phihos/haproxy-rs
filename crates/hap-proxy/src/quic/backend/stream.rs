@@ -1,0 +1,456 @@
+//! One request stream of a connection to a server, as the proxy's stream uses
+//! it: the request goes to the server and the response comes back.
+//! C: mux_quic.c: qcm_strm_snd_buf, qcm_strm_rcv_buf, qcm_strm_shut,
+//! qcm_strm_detach; h3.c: h3_req_headers_send, h3_lclose
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::time::Duration;
+
+use hap_http::h1::Hardening;
+use hap_http::h2::head_ends_message;
+use hap_http::h3::{self, Code, LocalAction, LocalClose};
+use hap_http::message::{Block, LineFlags, Message};
+use hap_http::method::Method;
+use hap_sample::logformat::LogAddress;
+use hap_tls::connection::ConnectionData;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+use super::{Conn, Link};
+use crate::h2::backend::Taken;
+use crate::runtime::ThreadInfo;
+use crate::server::mux::Server;
+use crate::stream::client::SendError;
+
+pub struct Handle {
+    server: Rc<Server>,
+    /// The connection, which `server` holds too.
+    link: Link,
+    thread: ThreadInfo,
+    id: u64,
+    /// The head of the request has gone out, or cannot any more.
+    head_sent: Cell<bool>,
+    /// Our side of the stream has ended.
+    end_sent: Cell<bool>,
+    /// The request's length is told by its end (`QC_SF_UNKNOWN_PL_LENGTH`).
+    unknown_length: Cell<bool>,
+    /// Told when the head has gone out, or will not.
+    sent: Notify,
+    /// Counted for the log.
+    glitches: RefCell<Arc<AtomicU32>>,
+}
+
+/// Waits for `notify`, at most `inactivity`.
+async fn wait(notify: &Notify, inactivity: Option<Duration>) -> Result<(), SendError> {
+    match inactivity {
+        Some(limit) => timeout(limit, notify.notified())
+            .await
+            .map_err(|_| SendError::TimedOut),
+        None => {
+            notify.notified().await;
+            Ok(())
+        }
+    }
+}
+
+impl Handle {
+    pub(super) fn new(server: Rc<Server>, link: Link, thread: ThreadInfo, id: u64) -> Handle {
+        Handle {
+            server,
+            link,
+            thread,
+            id,
+            head_sent: Cell::new(false),
+            end_sent: Cell::new(false),
+            unknown_length: Cell::new(false),
+            sent: Notify::new(),
+            glitches: RefCell::default(),
+        }
+    }
+
+    pub fn server(&self) -> &Rc<Server> {
+        &self.server
+    }
+
+    /// The glitches of the connection.
+    pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
+        let glitches = self.glitches.borrow().clone();
+        glitches.store(
+            self.link.borrow().h3.glitches(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        glitches
+    }
+
+    pub fn tls(&self) -> Option<Arc<ConnectionData>> {
+        let conn = self.link.borrow();
+        conn.listing.lease.as_ref().and_then(|l| l.tls.clone())
+    }
+
+    pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
+        let conn = self.link.borrow();
+        conn.listing
+            .lease
+            .as_ref()
+            .map_or((None, None), |l| l.log_addresses)
+    }
+
+    /// Gives `data` to the mux, and its end if `fin`, waiting for room. With
+    /// `head` it is the head of the request.
+    async fn write(
+        &self,
+        data: &[u8],
+        fin: bool,
+        inactivity: Option<Duration>,
+        head: bool,
+    ) -> Result<(), SendError> {
+        let mut at = 0;
+        loop {
+            let notify = {
+                let mut conn = self.link.borrow_mut();
+                let conn = &mut *conn;
+                let stream = conn.streams.get(&self.id);
+                let Some(stream) = stream.filter(|s| !s.stopped && !s.failed && !conn.gone) else {
+                    return Err(SendError::Gone);
+                };
+                let writable = stream.writable.clone();
+                let mux = conn.quic.streams();
+                let taken = if head && at == 0 {
+                    mux.write_head(self.id, data, fin)
+                } else {
+                    mux.write(self.id, &data[at..], fin)
+                };
+                at += taken;
+                conn.wake.notify_one();
+                if at == data.len() && (taken != 0 || data.is_empty()) {
+                    break;
+                }
+                writable
+            };
+            wait(&notify, inactivity).await?;
+        }
+        if fin {
+            self.end_sent.set(true);
+        }
+        Ok(())
+    }
+
+    /// Sends the head at the start of `message`, which is taken off it.
+    pub async fn send_head(
+        &self,
+        message: &mut Message,
+        max_headers: usize,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let result = self.head(message, max_headers, inactivity).await;
+        self.head_sent.set(true);
+        self.sent.notify_waiters();
+        result
+    }
+
+    async fn head(
+        &self,
+        message: &mut Message,
+        max_headers: usize,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let (frame, fin) = {
+            let mut conn = self.link.borrow_mut();
+            let conn = &mut *conn;
+            let Some(stream) = conn.streams.get_mut(&self.id) else {
+                return Err(SendError::Gone);
+            };
+            let Some(Block::Request(line)) = message.blocks().next() else {
+                return Err(SendError::Unwritable);
+            };
+            let connect = line.method == Method::Connect;
+            self.unknown_length
+                .set(!line.flags.has(LineFlags::XFER_LEN));
+            let Ok(frame) = h3::request_head(message, max_headers, conn.capacity, &mut stream.rx)
+            else {
+                conn.closing = Some(Code::H3_INTERNAL_ERROR);
+                conn.wake.notify_one();
+                return Err(SendError::Unwritable);
+            };
+            let ends = head_ends_message(message) && !connect;
+            while let Some(block) = message.pop_front() {
+                if block == Block::EndOfHeaders {
+                    break;
+                }
+            }
+            (frame, ends)
+        };
+        self.write(&frame, fin, inactivity, true).await
+    }
+
+    /// Sends what follows the head.
+    pub async fn send_body(
+        &self,
+        message: &mut Message,
+        drop_trailers: bool,
+        max_headers: usize,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let ended = message.eom();
+        enum Next {
+            Data,
+            Trailers,
+            Other,
+        }
+        loop {
+            let next = match message.blocks().next() {
+                None => break,
+                Some(Block::Data(_) | Block::Tunnel(_)) => Next::Data,
+                Some(Block::Trailer(_) | Block::EndOfTrailers) => Next::Trailers,
+                Some(_) => Next::Other,
+            };
+            match next {
+                Next::Data => {
+                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                        break;
+                    };
+                    let end = ended && message.is_empty();
+                    let mut frame = Vec::new();
+                    if !data.is_empty() {
+                        frame.reserve(data.len() + 16);
+                        h3::data_header(&mut frame, data.len() as u64, false);
+                        frame.extend_from_slice(&data);
+                    }
+                    if !frame.is_empty() || end {
+                        self.write(&frame, end, inactivity, false).await?;
+                    }
+                }
+                Next::Trailers => {
+                    let room = self.link.borrow().capacity;
+                    let Ok(frame) = h3::trailers(message, drop_trailers, max_headers, room) else {
+                        let mut conn = self.link.borrow_mut();
+                        conn.closing = Some(Code::H3_INTERNAL_ERROR);
+                        conn.wake.notify_one();
+                        return Err(SendError::Unwritable);
+                    };
+                    while message.pop_front().is_some() {}
+                    let frame = frame.unwrap_or_default();
+                    self.write(&frame, true, inactivity, false).await?;
+                }
+                Next::Other => {
+                    message.pop_front();
+                }
+            }
+        }
+        // The end came with nothing to carry it.
+        if ended && !self.end_sent.get() {
+            self.write(&[], true, inactivity, false).await?;
+        }
+        Ok(())
+    }
+
+    /// Ends our side.
+    pub fn finish_writing(&self) {
+        if self.end_sent.replace(true) {
+            return;
+        }
+        let mut conn = self.link.borrow_mut();
+        conn.quic.streams().write(self.id, &[], true);
+        conn.wake.notify_one();
+    }
+
+    /// Waits for the head to have gone out, for good or not.
+    async fn head_done(&self) {
+        loop {
+            let sent = self.sent.notified();
+            if self.head_sent.get() {
+                return;
+            }
+            sent.await;
+        }
+    }
+
+    /// Moves what has arrived of the response into `message`, `limit` bytes
+    /// of its body at most.
+    pub fn take(&self, message: &mut Message, tunnel: bool, limit: usize) -> Taken {
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let Some(stream) = conn.streams.get_mut(&self.id) else {
+            return Taken::Failed;
+        };
+        if stream.failed {
+            return Taken::Invalid;
+        }
+        let mut something = false;
+        loop {
+            if !stream.left.is_empty() {
+                let room = limit.saturating_sub(message.used()).min(stream.left.len());
+                let taken = message.push_data(&stream.left[..room], tunnel);
+                stream.left.drain(..taken);
+                something |= taken != 0;
+                if !stream.left.is_empty() {
+                    break;
+                }
+            }
+            let next = stream.message.blocks().next();
+            let Some(next) = next else {
+                break;
+            };
+            // A head which has no room behind what is there goes in the next
+            // round; alone it has to fit.
+            if !matches!(next, Block::Data(_) | Block::Tunnel(_))
+                && stream.message.used() > message.free()
+                && !message.is_empty()
+            {
+                break;
+            }
+            match stream.message.pop_front() {
+                Some(Block::Data(data) | Block::Tunnel(data)) => stream.left = data,
+                Some(block) => {
+                    if message.push(block).is_err() {
+                        return Taken::Invalid;
+                    }
+                    something = true;
+                }
+                None => break,
+            }
+        }
+        let drained = stream.left.is_empty() && stream.message.is_empty();
+        if drained && stream.ended && !message.eom() && !tunnel {
+            message.set_eom();
+            something = true;
+        }
+        if drained && stream.message.eom() && !message.eom() && !tunnel {
+            message.set_eom();
+            something = true;
+        }
+        let over = stream.reset || stream.stopped && !stream.ended || conn.gone;
+        let ended = stream.ended;
+        if something {
+            // The decoding may have waited for the room.
+            if let Err(code) = conn.receive(self.id) {
+                conn.closing = Some(code);
+            }
+            conn.wake.notify_one();
+            Taken::Something
+        } else if over && !ended || ended && tunnel && drained {
+            Taken::Failed
+        } else {
+            Taken::Nothing
+        }
+    }
+
+    /// Whether something of the response waits to be taken.
+    fn waiting(conn: &Conn, id: u64) -> bool {
+        conn.streams
+            .get(&id)
+            .is_some_and(|s| !s.message.is_empty() || !s.left.is_empty())
+    }
+
+    /// Waits until there is something to take.
+    pub async fn readable(&self) {
+        self.head_done().await;
+        // What is there and was not taken has no room yet: as with a full
+        // buffer, only what comes next is waited for.
+        let mut held = Handle::waiting(&self.link.borrow(), self.id);
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                let Some(stream) = conn.streams.get(&self.id) else {
+                    return;
+                };
+                let nothing = stream.message.is_empty()
+                    && stream.left.is_empty()
+                    && !stream.ended
+                    && !stream.failed
+                    && !stream.reset
+                    && !stream.stopped
+                    && !conn.gone;
+                if !(nothing || std::mem::take(&mut held)) {
+                    return;
+                }
+                stream.readable.clone()
+            };
+            notify.notified().await;
+        }
+    }
+
+    pub fn has_more(&self) -> bool {
+        Handle::waiting(&self.link.borrow(), self.id)
+    }
+
+    /// Whether the server has said all it will and it was all taken.
+    pub fn complete(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id)
+            .is_some_and(|s| s.ended && s.message.is_empty() && s.left.is_empty())
+    }
+
+    /// Whether the server closed a tunnel cleanly.
+    pub fn ended(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id)
+            .is_some_and(|s| s.ended && !s.failed)
+    }
+
+    /// The server named the length of its body.
+    pub fn content_length(&self) -> Option<u64> {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id)
+            .and_then(|s| s.rx.declared_length())
+    }
+
+    /// The hardening conditions met in the response.
+    pub fn hardening(&self) -> (Hardening, Hardening) {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id)
+            .map_or_else(Default::default, |s| s.rx.hardening())
+    }
+}
+
+impl Drop for Handle {
+    /// The stream of the proxy is over: the server is told how, if it does
+    /// not know (`qcm_strm_shut()`, `qcm_strm_detach()`).
+    fn drop(&mut self) {
+        {
+            let mut conn = self.link.borrow_mut();
+            let conn = &mut *conn;
+            let ended = conn.streams.remove(&self.id).is_none_or(|s| s.ended);
+            let mux = conn.quic.streams();
+            if !conn.gone {
+                if !self.end_sent.get() {
+                    let why = if self.unknown_length.get() {
+                        LocalClose::Normal {
+                            sent: self.head_sent.get(),
+                        }
+                    } else {
+                        LocalClose::Abort
+                    };
+                    match h3::local_close(why) {
+                        LocalAction::Finish => {
+                            mux.write(self.id, &[], true);
+                        }
+                        LocalAction::Reset(code) => mux.reset(self.id, code.0),
+                        LocalAction::ResetAndClose(code) => {
+                            mux.reset(self.id, code.0);
+                            conn.closing = Some(code);
+                        }
+                        LocalAction::StopReading(code) => mux.stop_sending(self.id, code.0),
+                    }
+                }
+                if !ended && let LocalAction::StopReading(code) = h3::local_close(LocalClose::Read)
+                {
+                    mux.stop_sending(self.id, code.0);
+                }
+            }
+            mux.detach(self.id);
+            mux.process();
+            conn.attached = conn.attached.saturating_sub(1);
+            conn.active = tokio::time::Instant::now();
+            conn.wake.notify_one();
+        }
+        self.server.detached(self.thread);
+    }
+}

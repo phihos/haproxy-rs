@@ -88,39 +88,50 @@ pub(super) type Link = Rc<RefCell<Conn>>;
 impl Conn {
     /// Gathers what is to be sent now, as the pacer allows.
     pub(super) fn flush(&mut self, time: Time) {
-        let paced = self.quic.recovery().pacing();
-        self.pace = None;
-        loop {
-            let limit = if paced {
-                self.quic.recovery().pace(time, 0) as usize
-            } else {
-                usize::MAX
-            };
-            let datagrams = self.quic.transmit(time, limit);
-            if paced {
-                let sent = self.quic.stream_datagrams();
-                self.quic.recovery().paced(sent as u32);
-                if sent >= limit
-                    && self.quic.streams().wants_to_send()
-                    && self.quic.recovery().room() > 0
-                {
-                    let delay = self.quic.recovery().pacing_delay_ms();
-                    self.pace = Some(Instant::now() + Duration::from_millis(delay.into()));
-                }
+        let app = &mut self.app;
+        self.pace = transmit(&mut self.quic, &mut self.out, time, |streams| {
+            if let Some(app) = app.as_mut() {
+                app.forget_freed(streams);
             }
-            self.out.extend(datagrams);
-            // What left may have ended streams, which the peer is then
-            // allowed more of (`qcc_io_cb()`: send, then purge).
-            let mux = self.quic.streams();
-            let freed = mux.freed();
-            mux.process();
-            if mux.freed() == freed {
-                break;
-            }
-            if let Some(app) = self.app.as_mut() {
-                app.forget_freed(self.quic.streams());
+        });
+    }
+}
+
+/// Puts what `quic` has to send now into `out`, as the pacer allows; when it
+/// lets more go. `freed` is told when streams have ended with what left.
+pub(super) fn transmit<H: hap_quic::connection::Host>(
+    quic: &mut Connection<Mux, H>,
+    out: &mut Vec<Vec<u8>>,
+    time: Time,
+    mut freed: impl FnMut(&Mux),
+) -> Option<Instant> {
+    let paced = quic.recovery().pacing();
+    let mut pace = None;
+    loop {
+        let limit = if paced {
+            quic.recovery().pace(time, 0) as usize
+        } else {
+            usize::MAX
+        };
+        let datagrams = quic.transmit(time, limit);
+        if paced {
+            let sent = quic.stream_datagrams();
+            quic.recovery().paced(sent as u32);
+            if sent >= limit && quic.streams().wants_to_send() && quic.recovery().room() > 0 {
+                let delay = quic.recovery().pacing_delay_ms();
+                pace = Some(Instant::now() + Duration::from_millis(delay.into()));
             }
         }
+        out.extend(datagrams);
+        // What left may have ended streams, which the peer is then allowed
+        // more of (`qcc_io_cb()`: send, then purge).
+        let mux = quic.streams();
+        let before = mux.freed();
+        mux.process();
+        if mux.freed() == before {
+            return pace;
+        }
+        freed(quic.streams());
     }
 }
 

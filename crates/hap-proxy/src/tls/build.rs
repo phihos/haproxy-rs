@@ -34,14 +34,18 @@ fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// What a line offers with ALPN.
-fn alpn(global: &Global, mode: Mode, line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
+fn alpn(global: &Global, mode: Mode, bind: &BindLine, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
+    let line = &bind.tls;
     let given = entry.and_then(|e| e.alpn.as_ref()).or(line.alpn.as_ref());
     let http = mode == Mode::Http;
     match given {
         Some(wire) => protocols(wire),
         // `proxy_finalize()` offers h2 and HTTP/1.1.
         None if http && line.npn.is_none() && global.tune.bufsize >= HTTP2_BUFFER => {
-            if global.tune.h2_frontend {
+            if bind.quic_transport {
+                // `bind_complete_thread_setup()`
+                vec![b"h3".to_vec()]
+            } else if global.tune.h2_frontend {
                 vec![b"h2".to_vec(), b"http/1.1".to_vec()]
             } else {
                 vec![b"http/1.1".to_vec()]
@@ -143,7 +147,7 @@ impl ServedLine<'_> {
         ca_file: &dyn Fn(&[u8]) -> Option<&'c CaFile>,
     ) -> Result<Arc<Instance>, BuildError> {
         let tls = &self.bind.tls;
-        let alpn = alpn(self.global, self.mode, tls, entry);
+        let alpn = alpn(self.global, self.mode, self.bind, entry);
         let versions = self.bind.tls_versions(entry);
         self.server.prepare(&InstanceSpec {
             data,
@@ -170,10 +174,10 @@ fn line(
         .iter()
         .map(|i| i.entry.settings.as_deref())
         .collect();
-    let line_alpn = alpn(global, proxy.mode, tls, None);
+    let line_alpn = alpn(global, proxy.mode, bind, None);
     let alpns: Vec<_> = entries
         .iter()
-        .map(|entry| alpn(global, proxy.mode, tls, *entry))
+        .map(|entry| alpn(global, proxy.mode, bind, *entry))
         .collect();
     let mut instances = Vec::new();
     for ((instance, entry), alpn) in tls.instances.iter().zip(&entries).zip(&alpns) {

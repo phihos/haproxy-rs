@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tokio::sync::{Notify, oneshot};
 
 use crate::h2;
+use crate::quic::backend as quic;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::handle::Handle;
 use crate::server::idle::{self, Claim, Key, Lease, Owned, Place};
@@ -93,6 +94,7 @@ pub trait Multiplexed {
 /// The protocol a connection speaks, and its state.
 enum Protocol {
     H2(h2::backend::Link),
+    Quic(quic::Link),
 }
 
 /// A connection to a server, on the thread which serves it.
@@ -158,6 +160,10 @@ impl Server {
         Server::new(shared, Protocol::H2(link))
     }
 
+    pub(crate) fn quic(shared: &Arc<Shared>, link: quic::Link) -> Rc<Server> {
+        Server::new(shared, Protocol::Quic(link))
+    }
+
     fn new(shared: &Arc<Shared>, protocol: Protocol) -> Rc<Server> {
         let id = NEXT.with(|next| {
             let id = next.get();
@@ -179,6 +185,7 @@ impl Server {
     fn conn(&self) -> &RefCell<dyn Multiplexed> {
         match &self.protocol {
             Protocol::H2(link) => &**link,
+            Protocol::Quic(link) => &**link,
         }
     }
 
@@ -202,6 +209,7 @@ impl Server {
     pub fn attach(self: &Rc<Server>, thread: ThreadInfo) -> Option<Handle> {
         match &self.protocol {
             Protocol::H2(link) => h2::backend::attach(self, link, thread).map(Handle::H2),
+            Protocol::Quic(link) => quic::attach(self, link, thread).map(Handle::Quic),
         }
     }
 

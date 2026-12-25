@@ -11,17 +11,20 @@ use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 
 use crate::h2::backend::{self, Taken};
+use crate::quic::backend as quic;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
 
 pub enum Handle {
     H2(backend::Handle),
+    Quic(quic::Handle),
 }
 
 macro_rules! each {
     ($handle:expr, $inner:ident => $body:expr) => {
         match $handle {
             Handle::H2($inner) => $body,
+            Handle::Quic($inner) => $body,
         }
     };
 }
@@ -52,7 +55,14 @@ impl Handle {
         max_headers: usize,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        each!(self, h => h.send_head(message, server_name, max_headers, inactivity).await)
+        match self {
+            Handle::H2(h) => {
+                h.send_head(message, server_name, max_headers, inactivity)
+                    .await
+            }
+            // C's HTTP/3 has no `http-send-name-header`.
+            Handle::Quic(h) => h.send_head(message, max_headers, inactivity).await,
+        }
     }
 
     /// Sends what follows the head.

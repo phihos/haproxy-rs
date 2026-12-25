@@ -192,6 +192,12 @@ impl Mux {
         Ok(next)
     }
 
+    /// How many more bidirectional streams the peer lets us open
+    /// (`qcc_fctl_avail_streams()`).
+    pub fn openable(&self) -> u64 {
+        self.remote.streams_bidi.saturating_sub(self.next_bidi / 4)
+    }
+
     /// The application holds the stream from now: it is not forgotten before
     /// [`detach`](Self::detach). `true` if it is the last one which
     /// `stream.max-total` allows, after which C shuts the connection down.

@@ -648,7 +648,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                     self.ctx.server_tls = Some(with.data(Handshake {
                         sent: &transcript.sent,
                         received: &transcript.received,
-                        connection: connection.tls(),
+                        connection: connection.tls().map(|c| &**c),
                         keys: keys.as_deref(),
                     }));
                 }

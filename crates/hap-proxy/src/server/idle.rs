@@ -89,6 +89,9 @@ pub struct Lease {
     /// It has carried a response before, which makes it safe for the first
     /// request of another client.
     pub served: bool,
+    /// Its task cannot leave its thread, as that of a QUIC connection cannot
+    /// (`.takeover` of its mux).
+    pub bound: bool,
     _open: Open,
     used: Option<Used>,
 }
@@ -104,6 +107,7 @@ impl Lease {
             tls: None,
             private,
             served: false,
+            bound: false,
             _open: Open::new(shared),
             used: None,
         };
@@ -175,6 +179,8 @@ struct Entry {
     id: u64,
     kind: Kind,
     key: Key,
+    /// Only its own thread may take it.
+    bound: bool,
     /// Dropping it closes the connection.
     claim: oneshot::Sender<Claim>,
 }
@@ -189,10 +195,11 @@ struct Thread {
 }
 
 impl Thread {
-    fn first(&self, kind: Kind, key: &Key) -> Option<usize> {
+    /// `others` if it is not the caller's thread.
+    fn first(&self, kind: Kind, key: &Key, others: bool) -> Option<usize> {
         self.entries
             .iter()
-            .position(|e| e.kind == kind && e.key == *key)
+            .position(|e| e.kind == kind && e.key == *key && !(others && e.bound))
     }
 
     /// Whether it holds connections others may take.
@@ -417,7 +424,7 @@ impl Pool {
         let of = |lists: &Lists, at: usize| {
             kinds
                 .iter()
-                .find_map(|&kind| lists.threads.get(at)?.first(kind, key))
+                .find_map(|&kind| lists.threads.get(at)?.first(kind, key, at != thread.index))
         };
         let mut found = of(&lists, thread.index).map(|at| (thread.index, at));
         // `pool-low-conn` keeps the few there are for their own threads while
@@ -799,6 +806,7 @@ fn add(shared: &Arc<Shared>, thread: ThreadInfo, kind: Kind, lease: &mut Lease) 
             id,
             kind,
             key: lease.key.clone(),
+            bound: lease.bound,
             claim: sender,
         };
         let slot = lists.thread(thread);
@@ -925,6 +933,7 @@ mod tests {
                     id: id as u64,
                     kind,
                     key: key(),
+                    bound: false,
                     claim,
                 });
         }

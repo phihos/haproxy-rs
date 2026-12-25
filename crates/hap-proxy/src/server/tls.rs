@@ -22,7 +22,7 @@ use hap_tls::connection::ConnectionData;
 use hap_tls::server::Keys;
 use hap_tls::store::{CaFile, CertificateData, Store};
 use parking_lot::RwLock;
-use rustls::HandshakeKind;
+use rustls::{CommonState, HandshakeKind};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -39,6 +39,11 @@ pub struct Clients {
     /// Those of health checks, which offer protocols of their own.
     checks: Made<(usize, usize, Vec<u8>)>,
 }
+
+/// `default_quic_ciphersuites` and `default_quic_curves`.
+const QUIC_SUITES: &[u8] = b"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:\
+TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256";
+const QUIC_CURVES: &[u8] = b"X25519:P-256:P-384:P-521:X25519MLKEM768";
 
 /// Clients by whom they are for: a commit makes them anew and a server added
 /// at run time has its own put in.
@@ -143,6 +148,11 @@ fn client(
     };
     let (tls12, tls13) = ssl.versions.served();
     let alpn = offered.map(protocols).unwrap_or_default();
+    // `ssl_sock_init_srv()`: what a QUIC server has without a list of its
+    // own or of the global section.
+    let quic = server.settings.quic;
+    let ciphersuites = ssl.ciphersuites.as_deref();
+    let curves = ssl.curves.as_deref();
     let max_record = [global.ssl.hard_max_record, global.ssl.max_record]
         .into_iter()
         .filter(|&n| n > 0)
@@ -152,8 +162,8 @@ fn client(
         tls12,
         tls13,
         ciphers: ssl.ciphers.as_deref(),
-        ciphersuites: ssl.ciphersuites.as_deref(),
-        groups: ssl.curves.as_deref(),
+        ciphersuites: ciphersuites.or(quic.then_some(QUIC_SUITES)),
+        groups: curves.or(quic.then_some(QUIC_CURVES)),
         sigalgs: ssl.sigalgs.as_deref(),
         client_sigalgs: ssl.client_sigalgs.as_deref(),
         alpn: &alpn,
@@ -167,6 +177,7 @@ fn client(
         max_record,
         reuse: !ssl.no_reuse,
         tickets: !ssl.no_tickets,
+        quic,
     })
     .map_err(|why| why.to_string())
 }
@@ -443,18 +454,7 @@ impl Attempt {
             let HandshakeError::Tls { error, .. } = &error else {
                 return Err(Failure::Refused);
             };
-            self.reason = Reason::of(error, &self.transcript.received);
-            return Err(match hap_tls::client::name_mismatch(error) {
-                Some(true) => {
-                    self.error = ErrorCode::SslMismatchSni;
-                    Failure::WrongName
-                }
-                Some(false) => {
-                    self.error = ErrorCode::SslMismatch;
-                    Failure::Refused
-                }
-                None => Failure::Refused,
-            });
+            return Err(self.refusal(error));
         }
         transport.set_tls_guard(Box::new(permit));
         let resumed = transport
@@ -462,6 +462,61 @@ impl Attempt {
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
         self.count(Some(resumed));
         Ok(())
+    }
+
+    /// The TLS side of a QUIC connection, which its transport drives, with
+    /// our transport parameters `params`.
+    pub(crate) fn quic(
+        &mut self,
+        version: rustls::quic::Version,
+        params: Vec<u8>,
+    ) -> Result<rustls::quic::ClientConnection, rustls::Error> {
+        let config = match &self.keys {
+            Some(keys) => self.connect.logging(keys.clone()),
+            None => self.connect.config.clone(),
+        };
+        let name = self.connect.name.clone();
+        self.connect.offer();
+        rustls::quic::ClientConnection::new(config, version, name, params)
+    }
+
+    /// What became of the handshake of [`Attempt::quic`]: what it saw, and
+    /// its connection once it has completed, else why it failed if TLS was
+    /// the reason.
+    pub(crate) fn quic_done(
+        &mut self,
+        transcript: Transcript,
+        completed: Option<&CommonState>,
+        failed: Option<&rustls::Error>,
+    ) -> Option<Failure> {
+        self.transcript = transcript;
+        if let Some(tls) = completed {
+            self.count(Some(tls.handshake_kind() == Some(HandshakeKind::Resumed)));
+            return None;
+        }
+        self.connect.failed();
+        self.count(None);
+        self.error = ErrorCode::SslHandshake;
+        Some(match failed {
+            Some(error) => self.refusal(error),
+            None => Failure::Refused,
+        })
+    }
+
+    /// The failure a handshake which TLS refused comes to.
+    fn refusal(&mut self, error: &rustls::Error) -> Failure {
+        self.reason = Reason::of(error, &self.transcript.received);
+        match hap_tls::client::name_mismatch(error) {
+            Some(true) => {
+                self.error = ErrorCode::SslMismatchSni;
+                Failure::WrongName
+            }
+            Some(false) => {
+                self.error = ErrorCode::SslMismatch;
+                Failure::Refused
+            }
+            None => Failure::Refused,
+        }
     }
 
     /// `conn->err_code` after [`Attempt::run`] has failed.
@@ -472,13 +527,22 @@ impl Attempt {
     /// What `ssl_bc_*` and `ssl_s_*` are told of the connection, `transport`
     /// if the handshake has completed. `None` if it never had TLS.
     pub fn data(&self, transport: Option<&Transport>, pending: bool) -> Option<ConnectionData> {
+        self.data_of(transport.and_then(Transport::tls).map(|c| &**c), pending)
+    }
+
+    /// [`Attempt::data`] for a connection which is not on a transport.
+    pub(crate) fn data_of(
+        &self,
+        connection: Option<&CommonState>,
+        pending: bool,
+    ) -> Option<ConnectionData> {
         if self.refused {
             return None;
         }
         let mut data = self.connect.data(Handshake {
             sent: &self.transcript.sent,
             received: &self.transcript.received,
-            connection: transport.and_then(Transport::tls),
+            connection,
             keys: self.keys.as_deref(),
         });
         data.pending = pending && !data.established;

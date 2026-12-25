@@ -25,7 +25,7 @@ pub struct Handshake<'a> {
     pub sent: &'a [u8],
     pub received: &'a [u8],
     /// Once it has completed.
-    pub connection: Option<&'a rustls::Connection>,
+    pub connection: Option<&'a rustls::CommonState>,
     /// With `tune.ssl.keylog`.
     pub keys: Option<&'a Keys>,
 }

@@ -68,6 +68,8 @@ pub struct ServerSpec<'a> {
     pub reuse: bool,
     /// Not with `no-tls-tickets`, which TLS 1.2 alone takes notice of.
     pub tickets: bool,
+    /// For QUIC, which is TLS 1.3 with suites that protect packets.
+    pub quic: bool,
 }
 
 #[derive(Debug)]
@@ -186,7 +188,7 @@ impl Client {
         if !spec.tls13 {
             tls13.clear();
         }
-        if !spec.tls12 {
+        if !spec.tls12 || spec.quic {
             tls12.clear();
         }
         let tls13 = support::of(tls13, &support::TLS13_SUITES);
@@ -227,6 +229,9 @@ impl Client {
                     .copied()
             })
             .collect();
+        if spec.quic {
+            provider.cipher_suites = crate::quic::suites(&provider.cipher_suites);
+        }
         if versions.is_empty() || provider.kx_groups.is_empty() {
             return Err(BuildError::Selection);
         }

@@ -46,7 +46,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("PROCCTL", false),
     ("PROMEX", false),
     ("PTHREAD_EMULATION", false),
-    ("QUIC", false),
+    ("QUIC", true),
     ("QUIC_OPENSSL_COMPAT", false),
     ("RT", false),
     ("SHM_OPEN", false),

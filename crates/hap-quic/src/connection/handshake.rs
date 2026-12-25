@@ -55,6 +55,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             Space::Handshake => TlsSpace::Handshake,
             Space::Application => TlsSpace::ApplicationData,
         };
+        if self.side == Side::Client && space == Space::Initial {
+            self.host.client_initial(false, data);
+        }
         let failed = match &mut self.tls {
             Tls::Hello(hello) => {
                 // A server has no other keys before the ClientHello.
@@ -66,10 +69,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 .read_hs_in_space(data, tls_space)
                 .is_err()
                 .then(|| tls.alert()),
-            Tls::Client(tls) => tls
-                .read_hs_in_space(data, tls_space)
-                .is_err()
-                .then(|| tls.alert()),
+            Tls::Client(tls) => match tls.read_hs_in_space(data, tls_space) {
+                Ok(()) => None,
+                Err(error) => {
+                    self.tls_error = Some(error);
+                    Some(tls.alert())
+                }
+            },
             Tls::Done => return,
         };
         if let Some(alert) = failed {
@@ -184,6 +190,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             // C: ha_quic_add_handshake_data(): once closing, nothing is kept.
             if wrote && self.side == Side::Server && self.tls_space == Space::Initial {
                 self.host.server_hello(&out);
+            }
+            if wrote && self.side == Side::Client && self.tls_space == Space::Initial {
+                self.host.client_initial(true, &out);
             }
             if wrote && !self.immediate_close {
                 self.crypto_out(self.tls_space, &out);

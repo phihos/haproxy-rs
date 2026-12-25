@@ -37,7 +37,7 @@ pub(super) struct Host {
 }
 
 /// `message`, a handshake message, in records.
-fn records(message: &[u8]) -> Vec<u8> {
+pub(super) fn records(message: &[u8]) -> Vec<u8> {
     let mut records = Vec::with_capacity(message.len() + 5);
     for payload in message.chunks(RECORD) {
         let [high, low] = (payload.len() as u16).to_be_bytes();

@@ -6,6 +6,7 @@
 use crate::checks::Observed;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -492,6 +493,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
     let options = connect_options(stream);
+    if backend.servers[server].settings.quic {
+        return connected_over_quic(stream, client, lease, tls, &options).await;
+    }
     // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
     // shared from here on.
     let server_line = &backend.servers[server];
@@ -639,6 +643,104 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     };
     let negotiated = tls_on && ssl.alpn.is_some();
     list(stream, &connection, negotiated);
+    Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
+}
+
+/// A new connection to a server over QUIC. As with ALPN over TCP, what it
+/// speaks is known once the handshake is done, and others find it then.
+async fn connected_over_quic<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    lease: Lease,
+    tls: Option<server::tls::Attempt>,
+    options: &ConnectOptions,
+) -> Connected {
+    let shared = stream.shared.clone();
+    let place = lease.place;
+    let thread = stream.session.thread;
+    let server_address = match lease.key.address {
+        Address::V4(ip) => Some((ip, lease.key.port).into()),
+        Address::V6(ip) => Some((ip, lease.key.port).into()),
+        _ => None,
+    };
+    stream.record.server_address = Some(server_address.map_or(LogAddress::Unix, LogAddress::Ip));
+    stream.count_connection(false);
+    let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
+    let limit = stream.timeouts.connect();
+    // `set server ... ssl off`, and no address of the internet.
+    let (Some(mut tls), Some(peer)) = (tls, server_address) else {
+        return connect_failed(stream, client, server::Failure::Refused).await;
+    };
+    let made = {
+        let (mut request, _) = client.split();
+        let dial = crate::quic::backend::Dial {
+            shared: &shared,
+            place,
+            peer,
+            options,
+        };
+        let attempt = async {
+            let attempt = crate::quic::backend::connect(dial, &mut tls);
+            match limit {
+                Some(limit) => timeout(limit, attempt)
+                    .await
+                    .unwrap_or_else(|_| Err(server::Failure::Timeout.into())),
+                None => attempt.await,
+            }
+        };
+        tokio::select! {
+            biased;
+            made = attempt => made,
+            // abortonclose, which HTTP has unless told otherwise
+            () = async {
+                if !expired {
+                    request.gone(None).await;
+                } else {
+                    std::future::pending().await
+                }
+            } => Err(server::Failure::Aborted.into()),
+        }
+    };
+    if expired && !matches!(&made, Err(e) if !matches!(e.failure, server::Failure::Aborted)) {
+        stream.end(b"cC");
+        stream.status = 400;
+        return Connected::Ended(refuse(stream, client, 400).await);
+    }
+    let (made, error) = match made {
+        Ok(made) => (Some(made), ErrorCode::None),
+        Err(refused) => {
+            stream.server_conn = Some(server::ServerConn {
+                glitches: None,
+                tls: tls.data_of(None, true).map(Arc::new),
+                error: Some(refused.error),
+            });
+            return connect_failed(stream, client, refused.failure).await;
+        }
+    };
+    let Some(made) = made else {
+        return connect_failed(stream, client, server::Failure::Refused).await;
+    };
+    let data = tls.data_of(made.tls(), false).map(Arc::new);
+    stream.record.source_address = made.local_address().map(LogAddress::Ip);
+    stream.server_established();
+    stream.server_conn = Some(server::ServerConn {
+        glitches: None,
+        tls: data.clone(),
+        error: Some(error),
+    });
+    stream.observe(Observed::Connected);
+    let mut lease = lease;
+    lease.tls = data;
+    lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+    // Its task stays on this thread.
+    lease.bound = true;
+    let connection = made.launch(&shared, lease);
+    let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
+    let Some((handle, connection)) = attached else {
+        stream.end(b"SC");
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+    };
+    list(stream, &connection, true);
     Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
 }
 

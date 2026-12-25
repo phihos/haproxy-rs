@@ -297,6 +297,8 @@ pub struct ServerSettings {
     pub backup: bool,
     /// Starts in maintenance.
     pub disabled: bool,
+    /// The address is one of QUIC (`srv_is_quic()`).
+    pub quic: bool,
 
     pub max_conn: u32,
     pub min_conn: u32,
@@ -384,6 +386,7 @@ impl Default for ServerSettings {
             weight: 1,
             backup: false,
             disabled: false,
+            quic: false,
             max_conn: 0,
             min_conn: 0,
             max_queue: 0,

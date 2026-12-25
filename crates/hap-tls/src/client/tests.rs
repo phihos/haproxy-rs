@@ -239,7 +239,7 @@ fn seen(server: &Arc<ServerConfig>, client: &Client) -> (ConnectionData, Option<
     let data = connect.data(Handshake {
         sent: &sent,
         received: &received,
-        connection: failed.is_none().then_some(&near),
+        connection: failed.is_none().then_some(&*near),
         keys: None,
     });
     (data, reason)

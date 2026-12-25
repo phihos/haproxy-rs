@@ -85,6 +85,10 @@ pub trait Host {
     /// What a server's TLS side sends in Initial packets: the ServerHello,
     /// or what asks for another ClientHello.
     fn server_hello(&mut self, _message: &[u8]) {}
+
+    /// The handshake messages of a client's Initial packets, sent (the
+    /// ClientHello) or received (the ServerHello), for the fetches.
+    fn client_initial(&mut self, _sent: bool, _data: &[u8]) {}
 }
 
 /// What [`Host::accept_tls`] gives.
@@ -205,6 +209,8 @@ pub struct Connection<S: Streams, H: Host> {
     local_params: TransportParameters,
     peer_params: TransportParameters,
     tls: Tls,
+    /// What the TLS side of a client refused the server's handshake for.
+    tls_error: Option<rustls::Error>,
     /// The space TLS writes to.
     tls_space: recovery::Space,
     initial: Option<Keys>,
@@ -410,6 +416,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             local_params,
             peer_params: TransportParameters::defaults(),
             tls,
+            tls_error: None,
             tls_space: recovery::Space::Initial,
             initial: Some(initial_keys(version.tls(), &odcid, side)),
             negotiated_initial: None,
@@ -507,6 +514,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
         &mut self.streams
     }
 
+    pub fn streams_ref(&self) -> &S {
+        &self.streams
+    }
+
     pub fn host(&mut self) -> &mut H {
         &mut self.host
     }
@@ -518,6 +529,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             Tls::Client(tls) => Some(tls),
             Tls::Hello(_) | Tls::Done => None,
         }
+    }
+
+    /// Why a client closed the connection with an alert of TLS, if it did.
+    pub fn tls_error(&self) -> Option<&rustls::Error> {
+        self.tls_error.as_ref()
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
