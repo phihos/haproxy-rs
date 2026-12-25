@@ -204,6 +204,8 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
     .union(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
     .union(Flags::DISABLE_H2_UPGRADE)
+    // served by the health checks
+    .union(Flags::LOG_HEALTH_CHECKS)
     // served by the logs
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)

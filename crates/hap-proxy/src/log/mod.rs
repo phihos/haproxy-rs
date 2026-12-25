@@ -21,10 +21,11 @@ use parking_lot::Mutex;
 pub(crate) use needs::Needs;
 pub(crate) use record::{Counted, Record, payload};
 pub(crate) use stream::{
-    accepted, address, connection_error, handshake_error, proxy_event, request_processed,
+    accepted, address, compiled, connection_error, handshake_error, proxy_event, request_processed,
     request_read, response_read, server_connected, session_error, stream_ended, unique_id,
 };
 
+pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
 
 /// The levels of syslog the proxy uses.

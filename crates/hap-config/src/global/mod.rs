@@ -237,7 +237,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("grace", stopping::grace),
     keyword("hard-stop-after", stopping::hard_stop_after),
     keyword("close-spread-time", stopping::close_spread_time),
-    unserved(
+    keyword(
         "tune.max-checks-per-thread",
         services::max_checks_per_thread,
     ),

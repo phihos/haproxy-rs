@@ -172,6 +172,7 @@ pub(super) fn id(line: &mut Line) -> Outcome {
     // meets the first one whatever it says.
     let again = line.proxy.uuid != 0;
     line.proxy.uuid = number;
+    line.proxy.forced_uuid = true;
     let others = &line.context.proxies.list;
     let own = again.then_some(&*line.proxy);
     let other = others.iter().find(|p| p.uuid == number).or(own);

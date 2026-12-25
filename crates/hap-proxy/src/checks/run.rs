@@ -1,0 +1,990 @@
+//! One run of a check: the steps of a ruleset against one server, each within
+//! the time the check has left, ending with a status.
+//! C: tcpcheck.c: tcpcheck_main(), tcpcheck_eval_connect(), _send(), _recv(),
+//! check.c: chk_report_conn_err()
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use hap_config::proxy::checks::{Action, Connect, Protocol, Ruleset, Send, ServerCheck, Step};
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::server::ProxyProtocol;
+use hap_core::addr::Address;
+use hap_http::h1::Parser;
+use hap_http::message::Message;
+use hap_http::method::Method;
+use hap_net::{ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transport};
+use hap_sample::{Data, SmpType, opt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::{Instant, sleep_until, timeout_at};
+
+use super::context::CheckContext;
+use super::expect::{self, About, Eval};
+use super::request::{self, Request};
+use super::status::{Outcome, Status};
+use crate::runtime::Shared;
+use crate::server::state::Operational;
+use crate::server::{destination, millis, tls};
+
+/// What one run has to say, recorded as C records it: possibly more than once.
+pub trait Recorder {
+    /// Takes a result with the code and what came with it.
+    fn record(&mut self, status: Status, description: &[u8], code: i32);
+}
+
+/// Where the connection of the check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Connecting,
+    Handshake,
+    Up,
+}
+
+/// Why the connection failed.
+#[derive(Debug, Default, Clone, Copy)]
+struct Fault {
+    /// `conn_err_code_str()`
+    code: Option<&'static str>,
+    errno: Option<i32>,
+}
+
+/// `conn_set_errno()`
+fn code_of(errno: i32) -> &'static str {
+    match errno {
+        libc::ECONNREFUSED => "ECONNREFUSED returned by OS",
+        libc::ECONNRESET => "ECONNRESET returned by OS",
+        libc::EHOSTUNREACH | libc::ENETUNREACH => "ENETUNREACH returned by OS",
+        libc::ENOMEM => "ENOMEM returned by OS",
+        libc::EBADF => "EBADF returned by OS",
+        libc::EFAULT => "EFAULT returned by OS",
+        libc::EINVAL => "EINVAL returned by OS",
+        libc::ENOTCONN => "ENCONN returned by OS",
+        libc::ENOTSOCK => "ENSOCK returned by OS",
+        libc::ENOBUFS => "ENOBUFS returned by OS",
+        libc::EPIPE => "EPIPE returned by OS",
+        _ => "General socket error",
+    }
+}
+
+/// `strerror()`
+fn strerror(errno: i32) -> String {
+    let mut text = io::Error::from_raw_os_error(errno).to_string();
+    if let Some(at) = text.rfind(" (os error ") {
+        text.truncate(at);
+    }
+    text
+}
+
+impl Fault {
+    fn of(error: &io::Error) -> Fault {
+        let errno = error.raw_os_error();
+        Fault {
+            code: errno.map(code_of),
+            errno,
+        }
+    }
+
+    /// The text of the error, with `step` behind it.
+    fn message(self, step: &[u8]) -> Vec<u8> {
+        let mut text = match (self.code, self.errno) {
+            (Some(code), Some(errno)) => format!("{code} ({})", strerror(errno)),
+            (Some(code), None) => code.to_string(),
+            (None, Some(errno)) => strerror(errno),
+            (None, None) => String::new(),
+        }
+        .into_bytes();
+        text.extend_from_slice(step);
+        text
+    }
+}
+
+/// How a step ends the run, or not.
+enum Flow {
+    Next,
+    /// The run is over: the result is recorded.
+    Stop,
+    /// Go back to this step, to read more.
+    Again(usize),
+}
+
+pub struct Run<'a, R: Recorder> {
+    shared: &'a Shared,
+    check: &'a ServerCheck,
+    rules: &'a Ruleset,
+    pub ctx: CheckContext<'a>,
+    recorder: R,
+    connection: Option<Transport>,
+    stage: Stage,
+    /// The connection is encrypted.
+    secure: bool,
+    deadline: Instant,
+    /// The step under way, which messages name.
+    at: Option<usize>,
+    code: i32,
+    /// The first result which says something.
+    pub result: Option<Outcome>,
+    /// The response of an HTTP check as far as it has come.
+    parser: Option<Parser>,
+    unparsed: Vec<u8>,
+    invalid: bool,
+    /// Nothing has been read since the last send or connect.
+    must_read: bool,
+}
+
+/// What `send-state` tells the server (`httpchk_build_status_header`).
+fn state_header(shared: &Shared, backend: usize, server: usize) -> Vec<u8> {
+    let proxy = &shared.proxies[backend];
+    let state = &shared.states[backend];
+    let run = &state.servers[server];
+    let check = run.health.snapshot();
+    let settings = run.settings();
+    let mut out = if !check.enabled {
+        "no check".to_string()
+    } else if settings.operational != Operational::Stopped {
+        let full = check.health == check.rise + check.fall - 1;
+        let what = if settings.operational == Operational::Stopping {
+            "NOLB"
+        } else {
+            "UP"
+        };
+        if full {
+            what.to_string()
+        } else {
+            let now = check.health - check.rise + 1;
+            format!("{what} {now}/{}", check.fall)
+        }
+    } else if check.health != 0 {
+        format!("DOWN {}/{}", check.health, check.rise)
+    } else {
+        "DOWN".to_string()
+    };
+    let (address, port) = match settings.address {
+        Address::V4(ip) => (ip.to_string(), settings.port.to_string()),
+        Address::V6(ip) => (
+            hap_core::ip::format_ip(ip.into()),
+            settings.port.to_string(),
+        ),
+        _ => (String::new(), String::new()),
+    };
+    let node = shared.global.node.as_deref().unwrap_or(&shared.hostname);
+    let totals = crate::server::state::totals(proxy, state);
+    let weight = state.balancer.weight(server, settings.weight);
+    let queued = state.balancer.load().queued(server);
+    let backend_streams = state.current.load(Ordering::Relaxed);
+    let sessions = run.current.load(Ordering::Relaxed);
+    out.push_str(&format!(
+        "; address={address}; port={port}; name={}/{}; node={}; weight={weight}/{}; \
+         scur={sessions}/{}; qcur={queued}",
+        String::from_utf8_lossy(&proxy.name),
+        String::from_utf8_lossy(&proxy.servers[server].name),
+        String::from_utf8_lossy(node),
+        totals.weight,
+        backend_streams.saturating_sub(state.balancer.load().backend_queued()),
+    ));
+    let slow = run.settings().warming;
+    if let Some(warming) = slow {
+        let ratio = warming.percent().max(1);
+        out.push_str(&format!("; throttle={ratio}%"));
+    }
+    out.into_bytes()
+}
+
+impl<'a, R: Recorder> Run<'a, R> {
+    pub fn new(
+        check: &'a ServerCheck,
+        rules: &'a Ruleset,
+        ctx: CheckContext<'a>,
+        recorder: R,
+    ) -> Run<'a, R> {
+        Run {
+            shared: ctx.shared,
+            check,
+            rules,
+            ctx,
+            recorder,
+            connection: None,
+            stage: Stage::Connecting,
+            secure: false,
+            deadline: Instant::now(),
+            at: None,
+            code: 0,
+            result: None,
+            parser: None,
+            unparsed: Vec::new(),
+            invalid: false,
+            must_read: true,
+        }
+    }
+
+    fn record(&mut self, status: Status, description: &[u8]) {
+        if let Some(outcome) = status.outcome() {
+            self.result = Some(outcome);
+        }
+        self.recorder.record(status, description, self.code);
+    }
+
+    fn backend(&self) -> &'a hap_config::proxy::Proxy {
+        &self.shared.proxies[self.ctx.backend]
+    }
+
+    fn http(&self) -> bool {
+        self.rules.protocol == Protocol::Http
+    }
+
+    /// The first step at `from` or later which talks to the server.
+    fn talking(&self, from: usize) -> Option<usize> {
+        let steps = &self.rules.steps;
+        (from..steps.len())
+            .find(|&i| !matches!(steps[i].action, Action::Variable(_) | Action::Comment(_)))
+    }
+
+    /// Where in a `tcp-check` ruleset a connection failed.
+    fn step_text(&self) -> Vec<u8> {
+        if self.rules.protocol != Protocol::Tcp {
+            return Vec::new();
+        }
+        let step = self.at.map(|at| &self.rules.steps[at]);
+        let number = step.map_or(1, |step| {
+            let implicit = matches!(&step.action, Action::Connect(c) if c.implicit);
+            expect::step_id(step, implicit)
+        });
+        let Some(step) = step.filter(|_| number != 0) else {
+            return b" at initial connection step of tcp-check".to_vec();
+        };
+        let mut text = format!(" at step {number} of tcp-check").into_bytes();
+        match &step.action {
+            Action::Connect(connect) if connect.port != 0 => {
+                text.extend_from_slice(format!(" (connect port {})", connect.port).as_bytes());
+            }
+            Action::Connect(_) => text.extend_from_slice(b" (connect)"),
+            Action::Expect(rule) => describe(&mut text, &rule.matcher),
+            Action::Send(_) => text.extend_from_slice(b" (send)"),
+            _ => {}
+        }
+        if let Some(comment) = &step.comment {
+            text.extend_from_slice(b" comment: '");
+            text.extend_from_slice(comment);
+            text.push(b'\'');
+        }
+        text
+    }
+
+    /// The connection failed, or with `expired` the time ran out
+    /// (`chk_report_conn_err`).
+    fn failed(&mut self, fault: Fault, expired: bool) {
+        if self.result.is_some() {
+            return;
+        }
+        let message = fault.message(&self.step_text());
+        let status = match (self.stage, expired) {
+            (Stage::Connecting, false) => Status::L4Connection,
+            (Stage::Connecting, true) => Status::L4Timeout,
+            (Stage::Handshake, false) => Status::L6Response,
+            (Stage::Handshake, true) => Status::L6Timeout,
+            (Stage::Up, false) => Status::SocketError,
+            (Stage::Up, true) => {
+                let step = self.at.map(|at| &self.rules.steps[at].action);
+                match step {
+                    Some(Action::Expect(rule)) => {
+                        rule.timeout_status.map_or(Status::L7Timeout, Status::from)
+                    }
+                    _ => Status::L7Timeout,
+                }
+            }
+        };
+        self.record(status, &message);
+    }
+
+    fn expired(&mut self) -> Flow {
+        self.failed(Fault::default(), true);
+        Flow::Stop
+    }
+
+    /// Closes the connection as C does: a reset, unless the server has closed
+    /// or the step says `linger`.
+    fn close(&mut self) {
+        if let Some(mut connection) = self.connection.take() {
+            // What is there is drained, which finds the end of the stream.
+            let mut scratch = [0; 1024];
+            for _ in 0..8 {
+                match connection.try_read(&mut scratch) {
+                    Ok(n) if n > 0 => {}
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    /// The server's port for a `connect` step.
+    fn port(&mut self, connect: &Connect, server_port: u16) -> u16 {
+        let settings = &self.backend().servers[self.ctx.server].settings;
+        let inet = |address: Option<&hap_core::addr::ParsedAddr>| {
+            address
+                .filter(|a| a.address.ip().is_some_and(|ip| !ip.is_unspecified()))
+                .map_or(0, |a| a.port as u16)
+        };
+        if connect.port != 0 {
+            return connect.port;
+        }
+        if let Some(expr) = &connect.port_expr
+            && let Some(sample) =
+                expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Sint, &mut self.ctx)
+            && let Data::Sint(port) = sample.data
+            && port as u16 != 0
+        {
+            return port as u16;
+        }
+        let checked = self.shared.states[self.ctx.backend].servers[self.ctx.server]
+            .health
+            .lock()
+            .port;
+        [
+            inet(connect.address.as_ref()),
+            checked,
+            inet(settings.check.address.as_ref()),
+        ]
+        .into_iter()
+        .find(|&port| port != 0)
+        .unwrap_or(server_port)
+    }
+
+    /// The server name of a `connect` step with TLS.
+    fn server_name(&mut self, connect: &Connect) -> Option<Vec<u8>> {
+        if let Some(name) = &connect.sni {
+            return Some(name.clone());
+        }
+        if connect.default
+            && let Some(name) = &self.check.sni
+        {
+            return Some(name.clone());
+        }
+        let server = &self.backend().servers[self.ctx.server];
+        if server.settings.ssl.no_check_auto_sni {
+            return None;
+        }
+        // The `Host` header of the request, without its port.
+        let format = connect.sni_format.as_ref()?;
+        let size = self.ctx.bufsize();
+        let mut name = format.render(&mut self.ctx, size);
+        if let Some(at) = name.iter().rposition(|&c| c == b':' || c == b']')
+            && name[at] == b':'
+        {
+            name.truncate(at);
+        }
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// The PROXY protocol header of a check's own connection.
+    fn proxy_header(&mut self) -> Vec<u8> {
+        let server = &self.backend().servers[self.ctx.server];
+        let options = server.settings.proxy_protocol;
+        let addresses = self.ctx.local.zip(self.ctx.peer);
+        let limit = self.ctx.bufsize();
+        let header = if !options.contains(ProxyProtocol::V2) {
+            hap_net::make_proxy_v1(addresses, limit)
+        } else {
+            let values: Vec<(u8, Option<Vec<u8>>)> = server
+                .settings
+                .tlvs
+                .iter()
+                .map(|tlv| {
+                    let format = tlv.compiled.as_deref();
+                    (tlv.id, format.map(|f| f.render(&mut self.ctx, limit)))
+                })
+                .collect();
+            let custom: Vec<(u8, Option<&[u8]>)> = values
+                .iter()
+                .map(|(id, value)| (*id, value.as_deref()))
+                .collect();
+            hap_net::make_proxy_v2(
+                &ProxyV2 {
+                    // Our own connections are `LOCAL` ones.
+                    addresses: addresses.filter(|_| self.shared.global.pp2_never_send_local),
+                    custom: &custom,
+                    crc32c: options.contains(ProxyProtocol::CRC32C),
+                    ssl: options.contains(ProxyProtocol::SSL).then(SslTlv::default),
+                    ..ProxyV2::default()
+                },
+                limit,
+            )
+        };
+        header.unwrap_or_default()
+    }
+
+    /// Runs a `connect` step: the connection, the PROXY header and TLS.
+    async fn connect(&mut self, at: usize, connect: &'a Connect) -> Flow {
+        self.close();
+        let shared = self.shared;
+        let proxy = self.backend();
+        let server = &proxy.servers[self.ctx.server];
+        let run = &shared.states[self.ctx.backend].servers[self.ctx.server];
+        let settings = run.settings();
+        self.stage = Stage::Connecting;
+        self.secure = false;
+        self.ctx.received.clear();
+        self.ctx.ended = false;
+        (self.ctx.local, self.ctx.peer) = (None, None);
+        self.reset_response();
+        self.must_read = true;
+
+        let check = run.health.snapshot();
+        let usable = |a: &Address| match a {
+            Address::Unresolved(_) => false,
+            _ => a.ip().is_none_or(|ip| !ip.is_unspecified()),
+        };
+        let configured = server.settings.check.address.as_ref().map(|a| &a.address);
+        let address = [
+            connect.address.as_ref().map(|a| &a.address),
+            check.address.as_ref().or(configured),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|a| usable(a))
+        .map_or_else(|| destination(&settings, None).0, Address::clone);
+        let port = self.port(connect, settings.port);
+
+        // `timeout connect` bounds this only when `timeout check` is there for
+        // the rest.
+        let mut limit = Duration::from_millis(check.inter.into());
+        let connect_limit = millis(proxy.timeouts.connect);
+        if let (Some(_), Some(connect_limit)) = (millis(proxy.timeouts.check), connect_limit) {
+            limit = limit.min(connect_limit);
+        }
+        self.deadline = Instant::now() + limit;
+
+        let tls = connect.tls || connect.default && self.check.tls;
+        let client = tls::check_alpn(server, connect).and_then(|alpn| {
+            shared
+                .tls
+                .servers
+                .of_check(self.ctx.backend, self.ctx.server, alpn)
+        });
+        let name = client.as_ref().and_then(|_| self.server_name(connect));
+        let send_proxy = connect.send_proxy || connect.default && self.check.send_proxy;
+
+        let size = |value: u32| (value != 0).then_some(value as i32);
+        let tune = &shared.global.tune;
+        let next = self.talking(at + 1);
+        let options = ConnectOptions {
+            keepalive: crate::stream::options::server_keep_alive(proxy),
+            sndbuf: size(tune.server_sndbuf),
+            rcvbuf: size(tune.server_rcvbuf),
+            max_fd: shared.max_fd,
+            // The first acknowledgement waits for data, which a check that
+            // only connects never sends.
+            delay_ack: next.is_none() || connect.has_data,
+            ..ConnectOptions::default()
+        };
+        let connecting = match hap_net::connect(&address, port, &options) {
+            Ok(connecting) => connecting,
+            Err(error) => {
+                let fault = match error.0 {
+                    ConnectErrorKind::Refused(errno) => Fault {
+                        code: Some("General socket error"),
+                        errno: Some(errno),
+                    },
+                    ConnectErrorKind::TimedOut => Fault {
+                        code: Some("General socket error"),
+                        errno: Some(libc::ETIMEDOUT),
+                    },
+                    _ => Fault {
+                        code: Some("General socket error"),
+                        errno: None,
+                    },
+                };
+                self.failed(fault, false);
+                return Flow::Stop;
+            }
+        };
+        self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
+        self.ctx.peer = match address {
+            Address::V4(ip) => Some(SocketAddr::new(ip.into(), port)),
+            Address::V6(ip) => Some(SocketAddr::new(ip.into(), port)),
+            _ => None,
+        };
+        let mut connection = match timeout_at(self.deadline, connecting.established()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(error)) => {
+                let fault = match error.0 {
+                    ConnectErrorKind::Failed(errno) => Fault {
+                        code: Some(code_of(errno)),
+                        errno: Some(errno),
+                    },
+                    _ => Fault::default(),
+                };
+                self.failed(fault, false);
+                return Flow::Stop;
+            }
+            Err(_) => return self.expired(),
+        };
+        if connect.linger {
+            connection.set_linger_risk(false);
+        }
+        self.stage = Stage::Handshake;
+        if send_proxy {
+            let header = self.proxy_header();
+            match timeout_at(self.deadline, connection.write_all(&header)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    self.failed(Fault::of(&error), false);
+                    return Flow::Stop;
+                }
+                Err(_) => return self.expired(),
+            }
+        }
+        if tls {
+            let Some(client) = client else {
+                self.failed(Fault::default(), false);
+                return Flow::Stop;
+            };
+            let Some(permit) = shared.tls.connections.take() else {
+                let fault = Fault {
+                    code: Some("Too many SSL connections"),
+                    errno: None,
+                };
+                self.failed(fault, false);
+                return Flow::Stop;
+            };
+            let with = client.connect(name.as_deref());
+            let handshake = connection.connect_tls(with.config.clone(), with.name.clone());
+            match timeout_at(self.deadline, handshake).await {
+                Ok(Ok(())) => {
+                    connection.set_tls_guard(Box::new(permit));
+                    self.secure = true;
+                }
+                Ok(Err(error)) => {
+                    with.failed();
+                    let fault = match &error {
+                        HandshakeError::Io { error, .. } => Fault {
+                            code: Some("SSL handshake failure"),
+                            errno: error.raw_os_error(),
+                        },
+                        HandshakeError::Tls { error, .. }
+                            if hap_tls::client::name_mismatch(error) == Some(true) =>
+                        {
+                            Fault {
+                                code: Some(
+                                    "Server presented an SSL certificate different from the \
+                                     expected one",
+                                ),
+                                errno: None,
+                            }
+                        }
+                        _ => Fault {
+                            code: Some("SSL handshake failure"),
+                            errno: None,
+                        },
+                    };
+                    self.failed(fault, false);
+                    return Flow::Stop;
+                }
+                Err(_) => return self.expired(),
+            }
+        }
+        self.stage = Stage::Up;
+        self.connection = Some(connection);
+        if let Some(limit) = millis(proxy.timeouts.check) {
+            self.deadline = Instant::now() + limit;
+        }
+        Flow::Next
+    }
+
+    fn reset_response(&mut self) {
+        self.unparsed.clear();
+        self.invalid = false;
+        self.parser = None;
+        self.ctx.response = None;
+    }
+
+    /// What a `send` step writes.
+    fn outgoing(&mut self, send: &Send) -> Result<Request, (Status, Vec<u8>)> {
+        let at = self.at.unwrap_or_default();
+        let number = self.rules.steps[at].index + 1;
+        let size = self.ctx.bufsize();
+        let bytes = |bytes| Request { bytes, head: false };
+        match send {
+            Send::Data(data) if data.len() >= size => Err((
+                Status::L7Response,
+                format!(
+                    "tcp-check send : string too large ({}) for buffer size ({size}) at step \
+                     {number}",
+                    data.len()
+                )
+                .into_bytes(),
+            )),
+            Send::Data(data) => Ok(bytes(data.clone())),
+            Send::Format { format, binary } => {
+                let text = format.render(&mut self.ctx, size);
+                if !binary || text.is_empty() {
+                    return Ok(bytes(text));
+                }
+                expect::parse_hexadecimal(&text)
+                    .filter(|b| b.len() <= size)
+                    .map(bytes)
+                    .ok_or_else(|| {
+                        let why = format!(
+                            "tcp-check send : failed to build log-format string at step {number}"
+                        );
+                        (Status::L7Response, why.into_bytes())
+                    })
+            }
+            Send::Http(send) => {
+                let state = self
+                    .rules
+                    .send_state
+                    .then(|| state_header(self.shared, self.ctx.backend, self.ctx.server));
+                let parts = request::parts(send, state, &mut self.ctx);
+                let adjust = self
+                    .backend()
+                    .options
+                    .on
+                    .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER);
+                let case = adjust.then(|| &*self.shared.case_map);
+                let request = request::write(&parts, case);
+                if request.bytes.len() >= size {
+                    let why =
+                        format!("tcp-check send : failed to build HTTP request at step {number}");
+                    return Err((Status::L7Response, why.into_bytes()));
+                }
+                Ok(request)
+            }
+        }
+    }
+
+    async fn send(&mut self, send: &Send) -> Flow {
+        let request = match self.outgoing(send) {
+            Ok(request) => request,
+            Err((status, why)) => {
+                self.record(status, &why);
+                return Flow::Stop;
+            }
+        };
+        self.ctx.received.clear();
+        self.reset_response();
+        self.must_read = true;
+        if self.http() {
+            let method = if request.head {
+                Method::Head
+            } else {
+                Method::Options
+            };
+            self.parser = Some(Parser::response(self.shared.server_parser, method, None));
+            self.ctx.response = Some(Message::new(self.shared.message_capacity()));
+        }
+        let deadline = self.deadline;
+        let Some(connection) = &mut self.connection else {
+            return Flow::Stop;
+        };
+        match timeout_at(deadline, connection.write_all(&request.bytes)).await {
+            Ok(Ok(())) => Flow::Next,
+            Ok(Err(error)) => {
+                self.failed(Fault::of(&error), false);
+                Flow::Stop
+            }
+            Err(_) => self.expired(),
+        }
+    }
+
+    /// Waits for more from the server. `Err` ends the run.
+    async fn receive(&mut self) -> Result<(), Flow> {
+        let size = self.ctx.bufsize();
+        let have = if self.http() {
+            self.unparsed.len()
+        } else {
+            self.ctx.received.len()
+        };
+        let Some(connection) = &mut self.connection else {
+            return Err(Flow::Stop);
+        };
+        // Once the server has said all it will, only the time can go on.
+        if self.ctx.ended || have >= size {
+            sleep_until(self.deadline).await;
+            return Err(self.expired());
+        }
+        let mut block = vec![0; (size - have).min(16384)];
+        let mut got = Vec::new();
+        let mut fault = None;
+        match timeout_at(self.deadline, connection.read(&mut block)).await {
+            Err(_) => return Err(self.expired()),
+            Ok(Ok(0)) => {
+                connection.set_linger_risk(false);
+                self.ctx.ended = true;
+            }
+            Ok(Ok(n)) => {
+                got.extend_from_slice(&block[..n]);
+                // What else has come is taken with it.
+                while have + got.len() < size {
+                    let room = (size - have - got.len()).min(block.len());
+                    match connection.try_read(&mut block[..room]) {
+                        Ok(0) => {
+                            self.ctx.ended = true;
+                            break;
+                        }
+                        Ok(n) => got.extend_from_slice(&block[..n]),
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(error) => {
+                            fault = Some(Fault::of(&error));
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(Err(error)) => fault = Some(Fault::of(&error)),
+        }
+        if fault.is_some() {
+            self.ctx.ended = true;
+        }
+        let nothing = if self.http() {
+            self.parse(&got);
+            let response = self.ctx.response.as_ref();
+            response.is_none_or(|r| r.is_empty()) && !self.invalid
+        } else {
+            self.ctx.received.extend_from_slice(&got);
+            self.ctx.received.is_empty()
+        };
+        // Without anything, a failed connection says why. An HTTP response
+        // which stops in its head is a failed connection too.
+        if nothing && (fault.is_some() || self.http() && self.ctx.ended) {
+            self.failed(fault.unwrap_or_default(), false);
+            return Err(Flow::Stop);
+        }
+        Ok(())
+    }
+
+    fn parse(&mut self, got: &[u8]) {
+        self.unparsed.extend_from_slice(got);
+        let limit = self.shared.message_capacity();
+        let (Some(parser), Some(message)) = (&mut self.parser, &mut self.ctx.response) else {
+            return;
+        };
+        if self.invalid {
+            return;
+        }
+        match parser.parse(&mut self.unparsed, message, limit) {
+            Ok(parsed) => {
+                self.unparsed.drain(..parsed.consumed);
+                if self.ctx.ended {
+                    parser.end_of_input(message);
+                }
+            }
+            Err(_) => self.invalid = true,
+        }
+    }
+
+    /// Whether nothing more will come to the expect rules.
+    fn last_read(&self) -> bool {
+        let size = self.ctx.bufsize();
+        match &self.parser {
+            Some(parser) => {
+                let full = self
+                    .ctx
+                    .response
+                    .as_ref()
+                    .is_some_and(|m| m.free_data() == 0);
+                self.ctx.ended || parser.is_done() || full || self.unparsed.len() >= size
+            }
+            None => self.ctx.ended,
+        }
+    }
+
+    /// Runs an `expect` step.
+    async fn expect(&mut self, at: usize) -> Flow {
+        let step = &self.rules.steps[at];
+        let Action::Expect(rule) = &step.action else {
+            return Flow::Next;
+        };
+        if self.must_read {
+            if let Err(flow) = self.receive().await {
+                return flow;
+            }
+            self.must_read = false;
+        }
+        let about = About {
+            step,
+            expect: rule,
+            protocol: self.rules.protocol,
+            last_step: self.talking(at + 1).is_none(),
+        };
+        let last = self.last_read();
+        let eval = if self.http() {
+            self.expect_http(about, last)
+        } else {
+            expect::raw(about, &mut self.ctx, last, &mut self.code)
+        };
+        if let Some((status, message)) = &eval.report {
+            self.record(*status, message);
+        }
+        if eval.stop {
+            Flow::Stop
+        } else if eval.wait {
+            self.must_read = true;
+            Flow::Again(rule.head)
+        } else {
+            Flow::Next
+        }
+    }
+
+    fn expect_http(&mut self, about: About<'_>, last: bool) -> Eval {
+        let empty = self.ctx.response.as_ref().is_none_or(Message::is_empty);
+        if self.invalid {
+            let message =
+                expect::failure_message(about, &mut self.ctx, false, b"", empty, &mut self.code);
+            return Eval::fail(Status::L7Response, message);
+        }
+        if !empty && self.disabled_by_404() {
+            return Eval::next();
+        }
+        expect::http(about, &mut self.ctx, last, &mut self.code)
+    }
+
+    /// Takes the status of the response for the code, and says whether it is
+    /// the 404 of a server which is to get no new load
+    /// (`http-check disable-on-404`).
+    fn disabled_by_404(&mut self) -> bool {
+        let line = self.ctx.response.as_ref().and_then(Message::status_line);
+        let Some(line) = line else {
+            return false;
+        };
+        self.code = i32::from(line.status);
+        self.rules.disable_on_404 && self.code == 404 && self.up()
+    }
+
+    fn up(&self) -> bool {
+        let state = &self.shared.states[self.ctx.backend];
+        state.servers[self.ctx.server].settings().operational != Operational::Stopped
+    }
+
+    /// The result of a ruleset whose steps have all passed.
+    fn passed(&mut self) {
+        let Some(at) = self.at else {
+            self.record(Status::L7Ok, b"(tcp-check)");
+            return;
+        };
+        let step: &Step = &self.rules.steps[at];
+        match &step.action {
+            Action::Expect(rule) => {
+                if self.rules.disable_on_404 && self.code == 404 && self.up() {
+                    self.record(Status::L7OkConditional, b"");
+                    return;
+                }
+                let about = About {
+                    step,
+                    expect: rule,
+                    protocol: self.rules.protocol,
+                    last_step: true,
+                };
+                let message = expect::success_message(about, &mut self.ctx, &mut self.code);
+                self.record(rule.ok_status.map_or(Status::L7Ok, Status::from), &message);
+            }
+            Action::Connect(connect) => {
+                let status = if self.secure {
+                    Status::L6Ok
+                } else {
+                    Status::L4Ok
+                };
+                let message: &[u8] = if connect.implicit {
+                    b""
+                } else {
+                    b"(tcp-check)"
+                };
+                self.record(status, message);
+            }
+            _ => self.record(Status::L7Ok, b"(tcp-check)"),
+        }
+    }
+
+    /// Runs the steps and closes the connection.
+    pub async fn run(mut self) -> (Option<Outcome>, R) {
+        let rules = self.rules;
+        let mut at = 0;
+        let mut stopped = false;
+        while let Some(step) = rules.steps.get(at) {
+            self.code = 0;
+            let flow = match &step.action {
+                Action::Connect(connect) => {
+                    self.at = Some(at);
+                    self.connect(at, connect).await
+                }
+                Action::Send(send) => {
+                    self.at = Some(at);
+                    self.send(send).await
+                }
+                Action::Expect(_) => {
+                    self.at = Some(at);
+                    self.expect(at).await
+                }
+                Action::Variable(_) => {
+                    self.ctx.run_variable(step);
+                    Flow::Next
+                }
+                Action::Comment(_) => Flow::Next,
+            };
+            match flow {
+                Flow::Next => at += 1,
+                Flow::Again(head) => at = head,
+                Flow::Stop => {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        if !stopped {
+            self.passed();
+        }
+        self.close();
+        (self.result, self.recorder)
+    }
+}
+
+/// What a `tcp-check` expect rule was waiting for, when its connection failed.
+fn describe(text: &mut Vec<u8>, matcher: &hap_config::proxy::checks::Matcher) {
+    use hap_config::proxy::checks::Matcher as M;
+    let mut quoted = |what: &str, data: &[u8]| {
+        text.extend_from_slice(format!(" ({what} '").as_bytes());
+        text.extend_from_slice(data);
+        text.extend_from_slice(b"')");
+    };
+    match matcher {
+        M::String(data) => quoted("expect string", data),
+        M::Binary(data) => {
+            let digits: String = data.iter().map(|b| format!("{b:02X}")).collect();
+            quoted("expect binary", digits.as_bytes());
+        }
+        M::Body(data) => quoted("expect HTTP body content", data),
+        other => {
+            let what: &[u8] = match other {
+                M::StringRegex(_) => b" (expect regex)",
+                M::BinaryRegex(_) => b" (expect binary regex)",
+                M::StringFormat(_) => b" (expect log-format string)",
+                M::BinaryFormat(_) => b" (expect log-format binary)",
+                M::Status(_) => b" (expect HTTP status codes)",
+                M::StatusRegex(_) => b" (expect HTTP status regex)",
+                M::Header(_) => b" (expect HTTP header pattern)",
+                M::BodyRegex(_) => b" (expect HTTP body regex)",
+                M::BodyFormat(_) => b" (expect log-format HTTP body)",
+                _ => b" (expect custom function)",
+            };
+            text.extend_from_slice(what);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_says_the_code_and_the_error() {
+        let refused = Fault {
+            code: Some(code_of(libc::ECONNREFUSED)),
+            errno: Some(libc::ECONNREFUSED),
+        };
+        assert_eq!(
+            refused.message(b" at step 1"),
+            b"ECONNREFUSED returned by OS (Connection refused) at step 1"
+        );
+        assert_eq!(Fault::default().message(b" at step 1"), b" at step 1");
+    }
+}

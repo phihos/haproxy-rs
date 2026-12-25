@@ -147,7 +147,8 @@ fn messages_of_the_checks() {
 #[test]
 fn settings_nobody_serves() {
     let (parser, messages) = load(
-        "backend b\n default-server check\n server a 127.0.0.1:80 weight 2 check-ssl verify none\n",
+        "backend b\n default-server agent-check agent-port 1\n \
+         server a 127.0.0.1:80 weight 2 check-ssl verify none\n",
     );
     assert_eq!(messages, [""; 0]);
     let names: Vec<_> = parser
@@ -156,7 +157,7 @@ fn settings_nobody_serves() {
         .iter()
         .map(|s| lossy(&s.keyword).into_owned())
         .collect();
-    assert_eq!(names, ["default-server check", "server check-ssl"]);
+    assert_eq!(names, ["default-server agent-check"]);
 }
 
 #[test]

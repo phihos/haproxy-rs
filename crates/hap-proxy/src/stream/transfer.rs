@@ -3,6 +3,7 @@
 //! C: http_ana.c: http_wait_for_response, http_process_res_common,
 //! http_{request,response}_forward_body, http_return_srv_error
 
+use crate::checks::Observed;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -351,6 +352,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.record.connect = stream.elapsed();
         stream.record.reused = true;
         stream.count_connection(true);
+        stream.observe(Observed::Connected);
         return Connected::To(Box::new(transport), Box::new(lease), true);
     }
     if !state.servers[server].may_connect(&backend.servers[server]) {
@@ -397,6 +399,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         }
     }
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+    stream.observe(Observed::Connected);
     Connected::To(Box::new(transport), Box::new(lease), false)
 }
 
@@ -987,6 +990,16 @@ async fn response_failed<C: Client>(
             return phases::answer(stream, client, intercept).await;
         }
     };
+    if !started {
+        match error {
+            ResponseError::ServerClosed => stream.observe(Observed::Closed),
+            ResponseError::ServerTimeout => stream.observe(Observed::ReadTimeout),
+            ResponseError::Invalid | ResponseError::Truncated => {
+                stream.observe(Observed::InvalidHeaders);
+            }
+            _ => {}
+        }
+    }
     stream.end(&[cause, phase]);
     match local {
         // Nothing can be said once the response is under way.
@@ -1278,6 +1291,7 @@ async fn receive_response<'r>(
                 return Err(ResponseError::Status);
             }
             head_done = true;
+            stream.observe(Observed::of_status(status));
             stream.status = status;
             if ties_connection(status, &stream.response) {
                 stream.server_private = true;

@@ -296,6 +296,10 @@ pub struct Backend {
     pub last_change: u64,
     pub times: Times,
     pub down_transitions: u64,
+    /// Health checks which failed (`chkfail`) and errors `observe` acted on
+    /// (`hanafail`).
+    pub failed_checks: u64,
+    pub failed_hana: u64,
 }
 
 impl Backend {

@@ -391,11 +391,24 @@ impl Balancer {
     /// The server at `server` may now be chosen with `weight`, or not at all.
     /// Whether it is a backup never changes.
     pub fn update(&self, server: usize, weight: Option<u16>) {
+        let new = weight.map_or(0, |w| (u32::from(w) * self.scale).div_ceil(self.divisor));
+        self.set_effective(server, new, weight.is_some());
+    }
+
+    /// The server may be chosen with `part` of a weight, in sixteenths: what
+    /// its slowstart has given it. For the algorithms which take any weight.
+    pub fn update_part(&self, server: usize, part: u32) {
+        let new = part
+            .saturating_mul(self.scale)
+            .div_ceil(SCALE * self.divisor);
+        self.set_effective(server, new, true);
+    }
+
+    fn set_effective(&self, server: usize, new: u32, usable: bool) {
         let mut members = self.members.write();
         let members = &mut *members;
-        let new = weight.map_or(0, |w| (u32::from(w) * self.scale).div_ceil(self.divisor));
         let member = &mut members.all[server];
-        if weight.is_some() {
+        if usable {
             member.current = new;
         }
         let (old, backup, id) = (member.weight, member.backup, member.id);

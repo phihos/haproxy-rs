@@ -7,25 +7,45 @@ use std::sync::atomic::Ordering;
 use hap_config::proxy::{Caps, Proxy, Target};
 use hap_sample::{ProxyValue, ServerValue};
 
+use crate::runtime::Shared;
+use crate::server::state::Operational;
 use crate::stream::Stream;
 
-/// The proxy of `name` which has `side`, or with an empty name the stream's.
-fn find(stream: &Stream<'_>, name: &[u8], side: Caps) -> Option<usize> {
+/// Who asks: the proxies an empty name stands for.
+#[derive(Clone, Copy)]
+pub struct Asking<'a> {
+    pub shared: &'a Shared,
+    pub backend: usize,
+    pub frontend: usize,
+}
+
+impl<'a> From<&'a Stream<'_>> for Asking<'a> {
+    fn from(stream: &'a Stream<'_>) -> Asking<'a> {
+        Asking {
+            shared: &stream.shared,
+            backend: stream.backend,
+            frontend: stream.session.frontend,
+        }
+    }
+}
+
+/// The proxy of `name` which has `side`, or with an empty name the asker's.
+fn find(asking: Asking<'_>, name: &[u8], side: Caps) -> Option<usize> {
     if name.is_empty() {
         return Some(if side == Caps::BE {
-            stream.backend
+            asking.backend
         } else {
-            stream.session.frontend
+            asking.frontend
         });
     }
-    stream
+    asking
         .shared
         .proxies
         .iter()
         .position(|p| p.caps.contains(side) && p.name == name)
 }
 
-pub fn proxy_value(stream: &Stream<'_>, name: &[u8], what: ProxyValue) -> Option<i64> {
+pub fn proxy_value(asking: Asking<'_>, name: &[u8], what: ProxyValue) -> Option<i64> {
     use ProxyValue as V;
     let side = match what {
         V::FrontendConnections
@@ -35,8 +55,8 @@ pub fn proxy_value(stream: &Stream<'_>, name: &[u8], what: ProxyValue) -> Option
         | V::FrontendTarpitTimeout => Caps::FE,
         _ => Caps::BE,
     };
-    let at = find(stream, name, side)?;
-    let shared = &stream.shared;
+    let at = find(asking, name, side)?;
+    let shared = asking.shared;
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let now = || shared.clock.now();
@@ -48,9 +68,9 @@ pub fn proxy_value(stream: &Stream<'_>, name: &[u8], what: ProxyValue) -> Option
     match what {
         V::UsableServers => count(usable().into()),
         V::BackendConnections => count(state.current.load(Ordering::Relaxed).into()),
-        V::BackendFreeConnections => Some(free_connections(stream, at)),
+        V::BackendFreeConnections => Some(free_connections(shared, at)),
         V::BackendSessionRate => count(state.back.lock().session_rate.now.read(now())),
-        V::ConnectionSlots => Some(connection_slots(stream, at)),
+        V::ConnectionSlots => Some(connection_slots(shared, at)),
         V::Queued => count(state.balancer.load().total_queued().into()),
         V::QueuedPerServer => {
             // Without a server, twice the queue, as if half of one ran.
@@ -74,9 +94,9 @@ pub fn proxy_value(stream: &Stream<'_>, name: &[u8], what: ProxyValue) -> Option
 }
 
 /// Connections the servers that serve may still take, -1 without a limit.
-fn free_connections(stream: &Stream<'_>, at: usize) -> i64 {
-    let proxy = &stream.shared.proxies[at];
-    let state = &stream.shared.states[at];
+fn free_connections(shared: &Shared, at: usize) -> i64 {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
     let mut free = 0;
     for (server, (configured, run)) in proxy.servers.iter().zip(&state.servers).enumerate() {
         let settings = run.settings();
@@ -94,13 +114,13 @@ fn free_connections(stream: &Stream<'_>, at: usize) -> i64 {
 }
 
 /// `connslots`: room on the servers and in their queues.
-fn connection_slots(stream: &Stream<'_>, at: usize) -> i64 {
-    let proxy: &Proxy = &stream.shared.proxies[at];
-    let state = &stream.shared.states[at];
+fn connection_slots(shared: &Shared, at: usize) -> i64 {
+    let proxy: &Proxy = &shared.proxies[at];
+    let state = &shared.states[at];
     let mut slots = 0;
     for (server, (configured, run)) in proxy.servers.iter().zip(&state.servers).enumerate() {
         let settings = run.settings();
-        if settings.operational == crate::server::state::Operational::Stopped {
+        if settings.operational == Operational::Stopped {
             continue;
         }
         let queue = configured.settings.max_queue;
@@ -115,17 +135,17 @@ fn connection_slots(stream: &Stream<'_>, at: usize) -> i64 {
 }
 
 pub fn server_value(
-    stream: &Stream<'_>,
+    asking: Asking<'_>,
     backend: &[u8],
     server: &[u8],
     what: ServerValue,
 ) -> Option<i64> {
     use ServerValue as V;
-    let at = find(stream, backend, Caps::BE)?;
-    let proxy = &stream.shared.proxies[at];
+    let at = find(asking, backend, Caps::BE)?;
+    let proxy = &asking.shared.proxies[at];
     let number = proxy.servers.iter().position(|s| s.name == server)?;
     let configured = &proxy.servers[number].settings;
-    let state = &stream.shared.states[at];
+    let state = &asking.shared.states[at];
     let run = &state.servers[number];
     let settings = run.settings();
     let current = run.current.load(Ordering::Relaxed);
@@ -134,12 +154,11 @@ pub fn server_value(
         V::Connections => current.into(),
         V::FreeConnections if settings.max_conn == 0 => -1,
         V::FreeConnections => load.dynamic_max(number).saturating_sub(current).into(),
-        // Without health checks only maintenance takes a server down.
-        V::Up => (!settings.maint).into(),
+        V::Up => (settings.operational != Operational::Stopped).into(),
         V::Queued => load.queued(number).into(),
         V::SessionRate => {
             let counters = run.counters.lock();
-            counters.session_rate.now.read(stream.shared.clock.now()) as i64
+            counters.session_rate.now.read(asking.shared.clock.now()) as i64
         }
         V::Weight => state.balancer.weight(number, settings.weight).into(),
         V::InitialWeight => configured.weight.into(),

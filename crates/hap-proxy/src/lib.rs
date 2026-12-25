@@ -14,6 +14,7 @@
 //! - [`http_rules`]: the actions of `http-request` and `http-response`.
 //! - [`balance`]: choosing the server.
 //! - [`server`]: connecting, timeouts and retries.
+//! - [`checks`]: health checks; they change what `balance` may choose.
 //! - [`errors`]: the responses the proxy makes itself.
 //! - [`log`]: the `log` lines and the logging of streams.
 //! - [`cli`]: `stats socket`: the command line interface, `show stat` and
@@ -25,10 +26,10 @@
 //!
 //! - `stats`: counters and the statistics page; `runtime::ProxyState` holds
 //!   the counters, the page intercepts in `stream::phases`.
-//! - `check`: health checks; they change what `balance` may choose.
 //! - `stick_table`: tables and tracked counters, fed from the phases.
 
 mod balance;
+mod checks;
 mod cli;
 mod errors;
 mod filters;
@@ -209,6 +210,7 @@ fn declared(names: &[VarDesc], mut vars: Vars, limits: &VarLimits) -> Vars {
             sess: None,
             txn: None,
             reqres: None,
+            check: None,
         };
         scopes.set(name, None, cond::CREATEONLY | cond::PERMANENT, limits);
     }
@@ -223,6 +225,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .map(|proxy| ProxyState::new(proxy, groups))
         .collect();
     set_full_conn(&proxies, &mut states, setup.max_conn);
+    checks::prepare(&proxies, &mut states);
     let max_rewrite = global.tune.max_rewrite.max(0) as usize;
     let limits = Limits {
         buffer_size: global.tune.bufsize as usize,
@@ -243,6 +246,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .max_accept
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     Shared {
+        changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         quiet: setup.quiet,
         logs: log::Logs::new(&global, &proxies),

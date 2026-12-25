@@ -153,7 +153,7 @@ pub(super) fn message<'c>(
     ctx: &'c dyn Context,
     side: Direction,
 ) -> Option<&'c Message> {
-    if Direction::of(smp.opt) != side {
+    if Direction::of(smp.opt) != side && !ctx.one_sided() {
         return None;
     }
     let msg = ctx.message(side)?;

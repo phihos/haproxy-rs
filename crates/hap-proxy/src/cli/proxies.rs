@@ -65,7 +65,7 @@ pub(super) fn find(shared: &Shared, name: &[u8], caps: Caps) -> Option<usize> {
 
 /// Says something about `proxy` on the standard error and to its logs
 /// (`ha_warning`, `ha_alert`, `send_log`).
-pub(super) fn announce(
+pub(crate) fn announce(
     shared: &Shared,
     proxy: &Proxy,
     alert: bool,

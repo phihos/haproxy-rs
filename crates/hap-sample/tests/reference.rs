@@ -97,6 +97,7 @@ impl Context for Ctx {
             sess: Some(&mut self.sess),
             txn: Some(&mut self.txn),
             reqres: Some(&mut self.reqres),
+            check: None,
         };
         f(&mut scopes, &VarLimits::default())
     }

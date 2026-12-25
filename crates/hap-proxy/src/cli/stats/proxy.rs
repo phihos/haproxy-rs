@@ -4,18 +4,21 @@
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::options::Flags;
+use hap_config::proxy::server::Observe;
 use hap_config::proxy::{Balance, Caps, Mode, Proxy};
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
 
 use super::columns::{self, BE, FE, LI, PROXY, SV, px};
 use super::{
-    AVERAGE, COUNTER, Field, Form, Format, GAUGE, MAXIMUM, RATE, Row, Selection, Tags, Value,
+    AVERAGE, COUNTER, DURATION, Field, Form, Format, GAUGE, MAXIMUM, OUTPUT, RATE, Row, Selection,
+    Tags, Value,
 };
 use crate::Owner;
+use crate::checks::health::CheckState;
 use crate::runtime::counters::{Backend, Frontend, epoch_seconds};
 use crate::runtime::{ProxyState, Shared, Status};
-use crate::server::state::{self, Operational, Settings};
+use crate::server::state::{self, Operational, Settings, warming_weight};
 
 const KEY: Tags = *b"KGP";
 const KEY_OF_SERVICE: Tags = *b"KGS";
@@ -258,8 +261,8 @@ fn back_counter(at: usize, c: &Backend, now: u64, http: bool) -> Option<Field> {
         px::COMP_OUT => count(c.compressed_out),
         px::COMP_BYP => count(c.bypassed),
         px::COMP_RSP => count(c.compressed_responses),
-        // Checks are not there.
-        px::CHKFAIL | px::HANAFAIL => None,
+        px::CHKFAIL => count(c.failed_checks),
+        px::HANAFAIL => count(c.failed_hana),
         _ => count(0),
     }
 }
@@ -385,17 +388,91 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     line
 }
 
-/// The status of a server (`srv_hlt_st`), none of which has checks.
-fn server_status(settings: &Settings) -> &'static str {
+/// The status of a server (`srv_hlt_st`). `check` is that of the server at
+/// the end of its tracking chain, `via` names the one it tracks.
+fn server_status(settings: &Settings, check: &CheckState, via: Option<&str>) -> String {
+    if settings.inherited_maint {
+        return format!("MAINT (via {})", via.unwrap_or_default());
+    }
     if settings.maint {
-        return "MAINT";
+        return "MAINT".to_string();
     }
+    let full = check.health == check.rise + check.fall - 1;
+    let going = |what: &str, now: i32, of: i32| format!("{what} {now}/{of}");
+    let up = check.health - check.rise + 1;
     match settings.operational {
-        Operational::Running if settings.drain => "DRAIN",
-        Operational::Running => "no check",
-        Operational::Stopping => "NOLB",
-        Operational::Stopped => "DOWN",
+        Operational::Running => {
+            let falling = check.enabled && check.health < check.rise + check.fall - 1;
+            match (settings.drain, falling) {
+                (true, true) => going("DRAIN", up, check.fall),
+                (true, false) => "DRAIN".to_string(),
+                (false, true) => going("UP", up, check.fall),
+                (false, false) if check.enabled => "UP".to_string(),
+                (false, false) => "no check".to_string(),
+            }
+        }
+        Operational::Stopping if !check.enabled && via.is_none() || full => "NOLB".to_string(),
+        Operational::Stopping => going("NOLB", up, check.fall),
+        Operational::Stopped if check.enabled && check.health != 0 => {
+            going("DOWN", check.health, check.rise)
+        }
+        Operational::Stopped => "DOWN".to_string(),
     }
+}
+
+/// The server at the end of the tracking chain of the one at `server`.
+fn followed_to_the_end(shared: &Shared, mut at: (usize, usize)) -> (usize, usize) {
+    while let Some(next) = shared.proxies[at.0].servers[at.1].tracked {
+        at = next;
+    }
+    at
+}
+
+/// The columns about the health check of a server.
+fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
+    let own = shared.states[at].servers[server].health.snapshot();
+    let end = followed_to_the_end(shared, (at, server));
+    let reference = shared.states[end.0].servers[end.1].health.snapshot();
+    if shared.proxies[end.0].servers[end.1].settings.observe == Observe::None {
+        line.fields[px::HANAFAIL] = None;
+    }
+    if !own.enabled {
+        line.fields[px::CHKFAIL] = None;
+        line.fields[px::CHKDOWN] = None;
+        return;
+    }
+    let run = &shared.states[at].servers[server];
+    let settings = run.settings();
+    let mut down = settings.down_time;
+    let since = run.counters.lock().last_change;
+    if settings.operational == Operational::Stopped {
+        down += epoch_seconds().saturating_sub(since);
+    }
+    line.set(px::DOWNTIME, Field::u32(COUNTER, down));
+    if own.paused {
+        return;
+    }
+    let output = |text: &[u8]| Field::str(OUTPUT, text.to_vec());
+    let info = own.status.info();
+    let status = if own.in_progress {
+        format!("* {info}")
+    } else {
+        info.to_string()
+    };
+    line.set(px::CHECK_STATUS, output(status.as_bytes()));
+    if own.status.has_code() {
+        line.set(px::CHECK_CODE, Field::u32(OUTPUT, own.code.max(0) as u64));
+    }
+    if !matches!(own.status, crate::checks::status::Status::Initializing) {
+        let duration = own.duration.max(0) as u64;
+        line.set(px::CHECK_DURATION, Field::u64(DURATION, duration));
+    }
+    line.set(px::CHECK_DESC, output(own.status.description().as_bytes()));
+    line.set(px::LAST_CHK, output(&own.description));
+    let limit = |value: i32| Field::u32(SETTING, value.max(0) as u64);
+    line.set(px::CHECK_RISE, limit(reference.rise));
+    line.set(px::CHECK_FALL, limit(reference.fall));
+    line.set(px::CHECK_HEALTH, limit(reference.health));
 }
 
 /// The times of requests and their highest, after `samples` of them.
@@ -424,8 +501,22 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
     let mut line = Line::new(proxy, TYPE_SV, config.id);
     let http = proxy.mode == Mode::Http;
     line.counters(SV, |column| back_counter(column, &c, now, http));
-    // Without a check there is no count of failures.
-    line.fields[px::CHKDOWN] = None;
+    check_columns(shared, at, server, &mut line);
+    if let Some((p, s)) = config.tracked {
+        let followed = &shared.proxies[p];
+        let name = [&followed.name[..], b"/", &followed.servers[s].name].concat();
+        line.set(px::TRACKED, Field::str(NAME, name));
+    }
+    if let Some(warming) = settings.warming.filter(|_| !settings.drain) {
+        let balancer = &shared.states[at].balancer;
+        let dynamic = balancer.takes_any_weight();
+        let part = warming_weight(settings.weight, warming, false).filter(|_| dynamic);
+        let percent = match (part, settings.weight) {
+            (Some(part), weight @ 1..) => (100 * u64::from(part)).div_ceil(16 * u64::from(weight)),
+            _ => 100,
+        };
+        line.set(px::THROTTLE, Field::u32(AVERAGE, percent));
+    }
     line.set(px::SVNAME, Field::str(NAME, config.name.clone()));
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
     line.set(
@@ -438,7 +529,18 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
     if settings.max_conn != 0 {
         line.set(px::SLIM, Field::u32(LIMIT, settings.max_conn.into()));
     }
-    line.set(px::STATUS, Field::str(STATUS, server_status(&settings)));
+    let via = config.tracked.map(|(p, s)| {
+        let followed = &shared.proxies[p];
+        format!(
+            "{}/{}",
+            String::from_utf8_lossy(&followed.name),
+            String::from_utf8_lossy(&followed.servers[s].name)
+        )
+    });
+    let end = followed_to_the_end(shared, (at, server));
+    let reference = shared.states[end.0].servers[end.1].health.snapshot();
+    let status = server_status(&settings, &reference, via.as_deref());
+    line.set(px::STATUS, Field::str(STATUS, status));
     let balancer = &shared.states[at].balancer;
     let weight = balancer.weight(server, settings.weight);
     line.set(px::WEIGHT, Field::u32(AVERAGE, weight.into()));

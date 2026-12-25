@@ -190,11 +190,11 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn proxy_value(&self, name: &[u8], what: ProxyValue) -> Option<i64> {
-        info::proxy_value(self, name, what)
+        info::proxy_value(self.into(), name, what)
     }
 
     fn server_value(&self, backend: &[u8], server: &[u8], what: ServerValue) -> Option<i64> {
-        info::server_value(self, backend, server, what)
+        info::server_value(self.into(), backend, server, what)
     }
 
     fn default_backend(&self) -> Option<&[u8]> {
@@ -244,6 +244,7 @@ impl hap_sample::Context for Stream<'_> {
             sess: Some(&mut self.session.vars.borrow_mut()),
             txn: Some(&mut self.vars),
             reqres: Some(&mut self.message_vars),
+            check: None,
         };
         f(&mut scopes, &self.shared.var_limits);
     }

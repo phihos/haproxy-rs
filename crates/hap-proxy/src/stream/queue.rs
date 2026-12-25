@@ -3,6 +3,7 @@
 //! C: backend.c: assign_server_and_queue, back_try_conn_req; queue.c:
 //! process_srv_queue, pendconn_redistribute
 
+use crate::checks::Observed;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -300,7 +301,15 @@ impl Stream<'_> {
 
     /// An attempt to connect has failed (`back_handle_st_cer`). `reused` tells
     /// of a connection which had served before.
+    /// Tells `observe` what the traffic showed of the stream's server.
+    pub(crate) fn observe(&self, observed: Observed) {
+        if let Some(server) = self.server {
+            crate::checks::observe(&self.shared, self.backend, server, observed);
+        }
+    }
+
     pub(crate) fn connect_failed(&mut self, failure: Failure) -> Retry {
+        self.observe(Observed::ConnectFailed);
         self.count_disconnection();
         let first = *self.record.failure.get_or_insert(failure);
         let backend = &self.shared.proxies[self.backend];

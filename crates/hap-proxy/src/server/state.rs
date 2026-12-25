@@ -6,11 +6,13 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::options::Flags;
+use hap_config::proxy::server::InitState;
 use hap_config::proxy::{Caps, Proxy, Server};
 use hap_core::addr::Address;
 use parking_lot::Mutex;
 
 use super::{idle, shutdown};
+use crate::checks::health::Health;
 use crate::runtime::ProxyState;
 use crate::runtime::counters::{self, epoch_seconds};
 use crate::stream::queue;
@@ -35,16 +37,57 @@ pub struct Settings {
     pub weight: u16,
     /// 0 is none.
     pub max_conn: u32,
-    /// In forced maintenance (`SRV_ADMF_FMAINT`).
+    /// In maintenance, forced or inherited (`SRV_ADMF_MAINT`).
     pub maint: bool,
-    /// In forced drain (`SRV_ADMF_FDRAIN`).
+    /// In drain, forced or inherited (`SRV_ADMF_DRAIN`).
     pub drain: bool,
+    /// What commands said (`FMAINT`, `FDRAIN`).
+    pub forced_maint: bool,
+    pub forced_drain: bool,
+    /// What the tracked server passes on (`IMAINT`, `IDRAIN`).
+    pub inherited_maint: bool,
+    pub inherited_drain: bool,
     pub operational: Operational,
+    /// The server is up but in its `slowstart` (`SRV_ST_STARTING`).
+    pub warming: Option<Warming>,
     /// Counts changes of the address, which connections kept for later must
     /// not outlive.
     pub generation: u32,
     /// Seconds spent down, without the current time down.
     pub down_time: u64,
+}
+
+/// A `slowstart` under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Warming {
+    /// Seconds since the epoch.
+    pub since: u64,
+    /// Seconds the whole takes.
+    pub length: u32,
+}
+
+impl Warming {
+    /// The part of the time gone by (`server_warmup`, `srv_dynamic_maxconn`).
+    pub fn percent(self) -> u64 {
+        let gone = epoch_seconds().saturating_sub(self.since);
+        gone.saturating_mul(100) / u64::from(self.length.max(1))
+    }
+}
+
+/// The weight a server in its slowstart has, in sixteenths of a unit
+/// (`server_recalc_eweight`); `None` once it has its whole weight.
+/// `from_down`: it starts from being down.
+pub fn warming_weight(weight: u16, warming: Warming, from_down: bool) -> Option<u32> {
+    let gone = epoch_seconds().saturating_sub(warming.since);
+    if gone >= u64::from(warming.length) {
+        return None;
+    }
+    let step = if from_down {
+        1
+    } else {
+        (16 * gone + u64::from(warming.length)) / u64::from(warming.length.max(1))
+    };
+    Some(u32::from(weight).saturating_mul(step as u32))
 }
 
 pub struct ServerState {
@@ -56,6 +99,11 @@ pub struct ServerState {
     pub idle: idle::Pool,
     /// The streams which `on-marked-down` or `on-marked-up` may end.
     pub holders: shutdown::Holders,
+    /// What the health check knows.
+    pub health: Health,
+    /// The servers which track this one, as proxy and server, in the order C
+    /// goes through them.
+    pub trackers: Vec<(usize, usize)>,
 }
 
 impl ServerState {
@@ -66,6 +114,10 @@ impl ServerState {
             None => server.address.address.clone(),
         };
         let disabled = server.settings.disabled;
+        let down = matches!(
+            server.settings.init_state,
+            InitState::Down | InitState::FullyDown
+        );
         ServerState {
             settings: Mutex::new(Settings {
                 address,
@@ -75,7 +127,12 @@ impl ServerState {
                 max_conn: server.settings.max_conn,
                 maint: disabled,
                 drain: false,
-                operational: if disabled {
+                forced_maint: disabled,
+                forced_drain: false,
+                inherited_maint: false,
+                inherited_drain: false,
+                warming: None,
+                operational: if disabled || down {
                     Operational::Stopped
                 } else {
                     Operational::Running
@@ -90,6 +147,8 @@ impl ServerState {
             current: AtomicU32::new(0),
             idle: idle::Pool::default(),
             holders: shutdown::Holders::default(),
+            health: Health::new(server),
+            trackers: Vec::new(),
         }
     }
 
@@ -184,11 +243,27 @@ pub fn totals(proxy: &Proxy, state: &ProxyState) -> Totals {
 /// A change of state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
+    /// Maintenance forced by a command.
     Maint(bool),
     Drain(bool),
-    /// `set server ... health`
+    /// Maintenance and drain passed on by the tracked server.
+    InheritedMaint(bool),
+    InheritedDrain(bool),
+    /// The server is up, stopping or down, as a check, a command or the
+    /// tracked server says (`srv_set_running` and its like).
     Health(Operational),
     Weight(u16),
+}
+
+/// What a change needs to be made and said.
+#[derive(Debug, Clone, Default)]
+pub struct Cause<'a> {
+    /// What the message of a change of health says of its reason.
+    pub reason: &'a [u8],
+    /// The state of the tracked server, if the server has one.
+    pub followed: Option<Operational>,
+    /// The tracked server as `proxy/server`, empty without one.
+    pub via: &'a str,
 }
 
 /// Something to be said, at `alert` or warning level.
@@ -300,42 +375,133 @@ fn requeue(
     requeued
 }
 
-/// Makes `change` to the server at `at` and returns what is to be said about
-/// it. The caller holds [`ProxyState::administration`].
-pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Vec<Event> {
-    let server = &proxy.servers[at];
-    let run = &state.servers[at];
-    let before = run.settings();
+/// What the server's state becomes under `change`; `None` if that is nothing.
+fn changed(
+    server: &Server,
+    before: &Settings,
+    change: Change,
+    cause: &Cause<'_>,
+    good: bool,
+) -> Option<Settings> {
     let mut after = before.clone();
     match change {
         // Setting what is set, and clearing what is not, is nothing.
-        Change::Maint(on) if before.maint != on => {
-            after.maint = on;
-            if on {
-                after.operational = Operational::Stopped;
-            } else {
-                after.operational = Operational::Running;
-            }
+        Change::Maint(on) if before.forced_maint != on => after.forced_maint = on,
+        Change::InheritedMaint(on) if before.inherited_maint != on => after.inherited_maint = on,
+        Change::Drain(on) if before.forced_drain != on => after.forced_drain = on,
+        Change::InheritedDrain(on) if before.inherited_drain != on => after.inherited_drain = on,
+        Change::Health(to) if !before.maint && before.operational != to => {
+            // One which is up does not start anew.
+            after.operational = to;
         }
-        Change::Drain(on) if before.drain != on => after.drain = on,
-        Change::Health(to) if !before.maint && before.operational != to => after.operational = to,
         Change::Weight(weight) => after.weight = weight,
-        _ => return Vec::new(),
+        _ => return None,
+    }
+    after.maint = after.forced_maint || after.inherited_maint;
+    after.drain = after.forced_drain || after.inherited_drain;
+    if !before.maint && after.maint {
+        after.operational = Operational::Stopped;
+    } else if before.maint && !after.maint {
+        // Out of maintenance a server is up if nothing speaks against it.
+        let init = server.settings.init_state;
+        let followed = cause.followed;
+        let up = match init {
+            InitState::None => followed != Some(Operational::Stopped) && good,
+            InitState::FullyUp | InitState::Up => true,
+            InitState::Down | InitState::FullyDown => false,
+        };
+        after.operational = if !up {
+            Operational::Stopped
+        } else if followed == Some(Operational::Stopping) {
+            Operational::Stopping
+        } else {
+            Operational::Running
+        };
+    }
+    Some(after)
+}
+
+/// Makes `change` to the server at `at` and returns what is to be said about
+/// it, and whether the trackers are to be told. The caller holds
+/// [`Shared::changes`](crate::runtime::Shared).
+pub fn apply(
+    proxy: &Proxy,
+    state: &ProxyState,
+    at: usize,
+    change: Change,
+    cause: &Cause<'_>,
+) -> (Vec<Event>, bool) {
+    let server = &proxy.servers[at];
+    let run = &state.servers[at];
+    let before = run.settings();
+    let good = {
+        let mut check = run.health.lock();
+        match change {
+            // Maintenance stops the checks, and leaving it starts them as
+            // good as they may be to be run at once.
+            Change::Maint(true) | Change::InheritedMaint(true) if !before.maint => {
+                if check.enabled {
+                    check.paused = true;
+                }
+                check.health = 0;
+            }
+            Change::Maint(false) | Change::InheritedMaint(false)
+                if before.maint
+                    && !(change == Change::Maint(false) && before.inherited_maint
+                        || change != Change::Maint(false) && before.forced_maint) =>
+            {
+                check.paused = false;
+                check.health = check.rise;
+                match server.settings.init_state {
+                    InitState::None => {}
+                    InitState::FullyUp => check.health = check.rise + check.fall - 1,
+                    InitState::Up => check.health = check.rise,
+                    InitState::Down => check.health = check.rise - 1,
+                    InitState::FullyDown => check.health = 0,
+                }
+            }
+            _ => {}
+        }
+        !check.enabled || check.good()
+    };
+    let Some(mut after) = changed(server, &before, change, cause, good) else {
+        return (Vec::new(), false);
+    };
+    // A slowstart starts when the server comes up.
+    let came_up =
+        after.operational == Operational::Running && before.operational != Operational::Running;
+    if came_up {
+        let length = server.settings.slow_start;
+        after.warming = (length != 0).then(|| Warming {
+            since: epoch_seconds(),
+            length,
+        });
+    } else if after.operational != Operational::Running {
+        after.warming = None;
     }
     let had = totals(proxy, state);
     // Not the whole: another command may be changing the address.
     run.change(|settings| {
         settings.maint = after.maint;
         settings.drain = after.drain;
+        settings.forced_maint = after.forced_maint;
+        settings.forced_drain = after.forced_drain;
+        settings.inherited_maint = after.inherited_maint;
+        settings.inherited_drain = after.inherited_drain;
         settings.operational = after.operational;
+        settings.warming = after.warming;
         settings.weight = after.weight;
     });
-    if matches!(change, Change::Maint(true)) {
+    if !before.maint && after.maint {
         run.idle.clear();
     }
-    state
-        .balancer
-        .update(at, after.usable().then_some(after.weight));
+    reweigh(
+        proxy,
+        state,
+        at,
+        &after,
+        before.operational == Operational::Stopped,
+    );
     if let Change::Weight(weight) = change {
         state.balancer.reweighed(at, weight);
     }
@@ -385,65 +551,149 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
     let was_stopping = before.operational == Operational::Stopping || before.drain;
     let stopped = after.operational == Operational::Stopped;
     let up = if stopped { "DOWN" } else { "UP" };
+    // The server whose state this one follows, unless a command spoke.
+    let tracked = |forced: bool| match cause.via {
+        "" => String::new(),
+        _ if forced => String::new(),
+        via => format!(" via {via}"),
+    };
+    let reason = String::from_utf8_lossy(cause.reason);
+    let mode = |drain: bool| if drain { "DRAIN" } else { "READY" };
     match change {
         Change::Health(to) => {
-            let cause = ", changed from CLI";
             let (what, level) = match to {
                 Operational::Stopped if was_stopping => ("is DOWN", NOTICE),
                 Operational::Stopped => ("is DOWN", ALERT),
                 Operational::Stopping => ("is stopping", NOTICE),
                 Operational::Running => ("is UP", NOTICE),
             };
-            say(level, format!("{name} {what}{cause}{}", more(stopped)));
-        }
-        Change::Maint(true) if before.operational == Operational::Stopped => {
-            say(
-                NOTICE,
-                format!("{name} was DOWN and now enters maintenance"),
-            );
-        }
-        Change::Maint(true) => {
-            let level = if was_stopping { NOTICE } else { ALERT };
+            let via = tracked(false);
             say(
                 level,
-                format!("{name} is going DOWN for maintenance{}", more(true)),
+                format!("{name} {what}{reason}{via}{}", more(stopped)),
+            );
+        }
+        Change::Maint(true) | Change::InheritedMaint(true) if !before.maint => {
+            let forced = after.forced_maint;
+            if before.operational == Operational::Stopped {
+                let via = tracked(forced);
+                say(
+                    NOTICE,
+                    format!("{name} was DOWN and now enters maintenance{via}"),
+                );
+            } else {
+                let level = if was_stopping { NOTICE } else { ALERT };
+                let via = tracked(forced);
+                say(
+                    level,
+                    format!("{name} is going DOWN for maintenance{via}{}", more(true)),
+                );
+            }
+        }
+        Change::Maint(false) if !after.maint => {
+            say(
+                NOTICE,
+                format!(
+                    "{name} is {up}/{} (leaving forced maintenance)",
+                    mode(after.drain)
+                ),
+            );
+        }
+        Change::InheritedMaint(false) if !after.maint => {
+            say(
+                NOTICE,
+                format!("{name} is {up}/{} (leaving maintenance)", mode(after.drain)),
             );
         }
         Change::Maint(false) => {
-            let drain = if after.drain { "DRAIN" } else { "READY" };
+            let via = tracked(false);
             say(
                 NOTICE,
-                format!("{name} is {up}/{drain} (leaving forced maintenance)"),
+                format!("{name} is leaving forced maintenance but remains in maintenance{via}"),
             );
         }
-        Change::Drain(_) | Change::Weight(_) => {}
+        Change::InheritedMaint(false) => {
+            say(NOTICE, format!("{name} remains in forced maintenance"));
+        }
+        _ => {}
     }
     if !after.maint {
         match (before.drain, after.drain) {
-            (false, true) => say(
-                NOTICE,
-                format!("{name} enters drain state{}", more(stopped)),
-            ),
-            (true, false) => say(NOTICE, format!("{name} is {up} (leaving forced drain)")),
-            // Still draining after leaving maintenance.
-            (true, true) if change == Change::Maint(false) => {
-                say(NOTICE, format!("{name} remains in forced drain mode"));
+            (false, true) => {
+                let via = tracked(after.forced_drain);
+                say(
+                    NOTICE,
+                    format!("{name} enters drain state{via}{}", more(stopped)),
+                );
+            }
+            (true, false) if before.forced_drain => {
+                say(NOTICE, format!("{name} is {up} (leaving forced drain)"));
+            }
+            (true, false) => {
+                let via = tracked(false);
+                say(NOTICE, format!("{name} is {up} (leaving drain){via}"));
+            }
+            // Still draining after leaving maintenance, or one kind of drain.
+            (true, true) if !matches!(change, Change::Health(_) | Change::Weight(_)) => {
+                if after.forced_drain {
+                    say(NOTICE, format!("{name} remains in forced drain mode"));
+                } else {
+                    let via = tracked(false);
+                    say(NOTICE, format!("{name} remains in drain mode{via}"));
+                }
             }
             _ => {}
         }
     }
-    let mut counters = run.counters.lock();
-    if before.operational != after.operational {
+    let changed_state = before.operational != after.operational
+        || before.warming.is_some() != after.warming.is_some();
+    if changed_state {
+        let mut counters = run.counters.lock();
         let now_seconds = epoch_seconds();
-        if before.operational == Operational::Stopped {
+        if before.operational == Operational::Stopped && after.operational != before.operational {
             let down = now_seconds.saturating_sub(counters.last_change);
             run.change(|settings| settings.down_time += down);
-        } else if after.operational == Operational::Stopped {
+        } else if after.operational == Operational::Stopped
+            && before.operational != after.operational
+        {
             counters.down_transitions += 1;
         }
         counters.last_change = now_seconds;
     }
-    drop(counters);
+    count_backend(proxy, state, had, &mut events);
+    // Trackers follow a change of state, or one of the flags which hold them.
+    let passed = match change {
+        Change::Health(_) => before.operational != after.operational,
+        Change::Maint(_) | Change::InheritedMaint(_) => before.maint != after.maint,
+        Change::Drain(_) | Change::InheritedDrain(_) => before.drain != after.drain,
+        Change::Weight(_) => false,
+    };
+    (events, passed)
+}
+
+/// Gives the balancer the weight the server now has.
+fn reweigh(proxy: &Proxy, state: &ProxyState, at: usize, settings: &Settings, from_down: bool) {
+    if !settings.usable() {
+        state.balancer.update(at, None);
+        state.balancer.load().set_warming(at, None);
+        return;
+    }
+    let dynamic = state.balancer.takes_any_weight();
+    let part = settings
+        .warming
+        .filter(|_| dynamic)
+        .and_then(|warming| warming_weight(settings.weight, warming, from_down));
+    state.balancer.load().set_warming(at, settings.warming);
+    match part {
+        Some(part) => state.balancer.update_part(at, part),
+        None => state.balancer.update(at, Some(settings.weight)),
+    }
+    let _ = proxy;
+}
+
+/// What the backend says when it loses its last server or gets one again.
+fn count_backend(proxy: &Proxy, state: &ProxyState, had: Totals, events: &mut Vec<Event>) {
+    let now = totals(proxy, state);
     let count = |t: Totals| t.active + t.backup;
     if count(had) != 0 && count(now) == 0 {
         let mut backend = state.back.lock();
@@ -472,5 +722,27 @@ pub fn apply(proxy: &Proxy, state: &ProxyState, at: usize, change: Change) -> Ve
         drop(backend);
         *state.down_time.lock() += down;
     }
-    events
+}
+
+/// Gives a server in its slowstart the weight of this moment, and ends the
+/// slowstart once its time is over. False when there is none left.
+/// C: server_warmup
+pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize) -> bool {
+    let run = &state.servers[at];
+    let settings = run.settings();
+    let Some(warming) = settings.warming else {
+        return false;
+    };
+    if settings.maint {
+        return false;
+    }
+    let over = epoch_seconds() >= warming.since + u64::from(warming.length);
+    if over {
+        run.change(|s| s.warming = None);
+        run.counters.lock().last_change = epoch_seconds();
+    }
+    reweigh(proxy, state, at, &run.settings(), false);
+    let mut queues = state.queues.lock();
+    queue::dequeue(state, &mut queues, at);
+    !over
 }

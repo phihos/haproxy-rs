@@ -215,6 +215,8 @@ pub struct VarScopes<'a> {
     pub txn: Option<&'a mut Vars>,
     /// Shared by the `req` and `res` scopes.
     pub reqres: Option<&'a mut Vars>,
+    /// Those of a health check.
+    pub check: Option<&'a mut Vars>,
 }
 
 impl VarScopes<'_> {
@@ -224,7 +226,7 @@ impl VarScopes<'_> {
             Scope::Sess => self.sess.as_deref_mut(),
             Scope::Txn => self.txn.as_deref_mut(),
             Scope::Req | Scope::Res => self.reqres.as_deref_mut(),
-            Scope::Check => None,
+            Scope::Check => self.check.as_deref_mut(),
         }
     }
 
@@ -240,6 +242,7 @@ impl VarScopes<'_> {
         if (narrow && over(&self.reqres, limits.reqres))
             || (txn && over(&self.txn, limits.txn))
             || (sess && over(&self.sess, limits.sess))
+            || (scope == Scope::Check && over(&self.check, limits.check))
             || [limits.proc, limits.global]
                 .iter()
                 .any(|&limit| limit != 0 && self.proc.size + size > limit)
@@ -267,6 +270,9 @@ impl VarScopes<'_> {
         }
         if sess && limits.sess != 0 {
             add(self.sess.as_deref_mut());
+        }
+        if scope == Scope::Check && limits.check != 0 {
+            add(self.check.as_deref_mut());
         }
         if limits.proc != 0 || limits.global != 0 {
             add(Some(self.proc));
@@ -394,7 +400,7 @@ pub fn fetch(
 ) -> bool {
     let mut found = false;
     ctx.with_vars(&mut |scopes, _| {
-        if desc.scope == Scope::Check || (!desc.parent && scopes.list(desc.scope).is_none()) {
+        if !desc.parent && scopes.list(desc.scope).is_none() {
             return;
         }
         if let Some(data) = scopes.get(desc) {
@@ -440,6 +446,7 @@ mod tests {
             sess: Some(&mut sess),
             txn: Some(&mut txn),
             reqres: Some(&mut reqres),
+            check: None,
         };
         let a = VarDesc::parse(b"txn.a").expect("name");
         let b = VarDesc::parse(b"sess.b").expect("name");

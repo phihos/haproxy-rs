@@ -1,0 +1,199 @@
+//! Health checks: every server with `check` is connected to from time to time
+//! by a task of one thread, which runs the steps of its ruleset and makes of
+//! the result the state of the server and of those which track it.
+//! C: check.c, tcpcheck.c, server.c: srv_set_*()
+//!
+//! [`run`] is one run of the steps, [`health`] what is kept between runs,
+//! [`schedule`] when the runs are.
+
+mod context;
+mod custom;
+mod expect;
+pub mod health;
+mod observe;
+mod request;
+mod run;
+mod schedule;
+pub mod status;
+
+use std::sync::Arc;
+
+use hap_config::proxy::Proxy;
+use hap_config::proxy::checks::{Action, CheckTarget, Protocol};
+use hap_config::proxy::http_rules::Action as Rule;
+use hap_config::proxy::server::Mux;
+
+pub use observe::{Observed, observe};
+pub use schedule::start;
+
+use crate::cli::announce;
+use crate::runtime::{ProxyState, Shared};
+use crate::server::state::{self, Cause, Change, Operational};
+
+/// What a check asks for which the runtime does not have, as the start says
+/// it.
+pub fn refusal(proxies: &[Proxy]) -> Result<(), String> {
+    for proxy in proxies.iter().filter(|p| !p.disabled) {
+        for server in &proxy.servers {
+            let Some(check) = &server.check else {
+                continue;
+            };
+            let CheckTarget::Rules(rules) = &check.target else {
+                continue;
+            };
+            let other = |mux: Option<&Mux>| {
+                mux.filter(|m| !matches!(m.name, "h1" | "spop" | "none"))
+                    .map(|m| format!("checks over '{}'", m.name))
+            };
+            let mut why = other(check.mux);
+            if check.reuse_pool && rules.protocol == Protocol::Http {
+                why = why.or(Some("'check-reuse-pool'".to_string()));
+            }
+            if rules.protocol == Protocol::Agent {
+                why = why.or(Some("an agent check as health check".to_string()));
+            }
+            for step in &rules.steps {
+                why = why.or(match &step.action {
+                    Action::Connect(connect) => other(connect.mux),
+                    Action::Variable(rule) => {
+                        (!matches!(**rule, Rule::SetVar { .. } | Rule::UnsetVar(_)))
+                            .then(|| "'set-var-from-map' in check rules".to_string())
+                    }
+                    _ => None,
+                });
+            }
+            if let Some(why) = why {
+                return Err(format!(
+                    "Proxy '{}': cannot serve the check of server '{}' at [{}:{}]: {why}.",
+                    String::from_utf8_lossy(&proxy.name),
+                    String::from_utf8_lossy(&server.name),
+                    String::from_utf8_lossy(&server.file),
+                    server.line
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Links the trackers to what they follow and passes on the state the
+/// configuration gives the followed servers (`srv_propagate_admin_state`).
+pub fn prepare(proxies: &[Proxy], states: &mut [ProxyState]) {
+    for (at, proxy) in proxies.iter().enumerate() {
+        for (number, server) in proxy.servers.iter().enumerate() {
+            if let Some((followed, of)) = server.tracked
+                && let Some(state) = states.get_mut(followed)
+                && let Some(run) = state.servers.get_mut(of)
+            {
+                // Each is put in front of those before it.
+                run.trackers.insert(0, (at, number));
+            }
+        }
+    }
+    for (at, proxy) in proxies.iter().enumerate() {
+        for number in 0..proxy.servers.len() {
+            inherit(states, (at, number));
+        }
+    }
+    // What is down from the start is none the balancer may choose.
+    for (proxy, state) in proxies.iter().zip(states.iter()) {
+        for (number, _) in proxy.servers.iter().enumerate() {
+            if !state.servers[number].settings().usable() {
+                state.balancer.update(number, None);
+            }
+        }
+    }
+}
+
+fn inherit(states: &[ProxyState], (at, number): (usize, usize)) {
+    let settings = states[at].servers[number].settings();
+    for &(proxy, server) in &states[at].servers[number].trackers {
+        let run = &states[proxy].servers[server];
+        let before = run.settings();
+        run.change(|s| {
+            s.inherited_maint |= settings.maint;
+            s.inherited_drain |= settings.drain;
+            s.maint |= settings.maint;
+            s.drain |= settings.drain;
+            if settings.maint {
+                s.operational = Operational::Stopped;
+            }
+        });
+        if before.maint != run.settings().maint || before.drain != run.settings().drain {
+            inherit(states, (proxy, server));
+        }
+    }
+}
+
+/// `proxy/server`
+fn path(shared: &Shared, (at, number): (usize, usize)) -> String {
+    let proxy = &shared.proxies[at];
+    format!(
+        "{}/{}",
+        String::from_utf8_lossy(&proxy.name),
+        String::from_utf8_lossy(&proxy.servers[number].name)
+    )
+}
+
+/// Makes a change to a server and, where C does, to those which track it.
+/// The caller holds [`Shared::changes`]. `reason` is what the message of this
+/// server says of why.
+fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, reason: &[u8]) {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
+    let tracked = proxy.servers[number].tracked;
+    let followed = tracked.map(|(p, s)| shared.states[p].servers[s].settings().operational);
+    let via = tracked.map(|t| path(shared, t)).unwrap_or_default();
+    let cause = Cause {
+        reason,
+        followed,
+        via: &via,
+    };
+    let warming = state.servers[number].settings().warming;
+    let (events, passed) = state::apply(proxy, state, number, change, &cause);
+    for event in events {
+        let logged = event.logged.as_deref();
+        announce(
+            shared,
+            proxy,
+            event.alert,
+            event.level,
+            &event.message,
+            logged,
+        );
+    }
+    if warming.is_none() && state.servers[number].settings().warming.is_some() {
+        schedule::warm_up(shared.clone(), (at, number));
+    }
+    if !passed {
+        return;
+    }
+    let inherited = match change {
+        Change::Maint(on) => Change::InheritedMaint(on),
+        Change::Drain(on) => Change::InheritedDrain(on),
+        other => other,
+    };
+    for &tracker in &state.servers[number].trackers {
+        pass_on(shared, tracker, inherited, b"");
+    }
+}
+
+/// What a command asks of a server.
+pub fn command(shared: &Arc<Shared>, server: (usize, usize), changes: &[Change]) {
+    let _one_at_a_time = shared.changes.lock();
+    for &change in changes {
+        // `set server ... health` sets the health with the state.
+        if let Change::Health(to) = change {
+            let mut check = shared.states[server.0].servers[server.1].health.lock();
+            check.health = match to {
+                Operational::Stopped => 0,
+                _ => check.rise + check.fall - 1,
+            };
+        }
+        let reason: &[u8] = match change {
+            Change::Health(_) => b", changed from CLI",
+            _ => b"",
+        };
+        pass_on(shared, server, change, reason);
+    }
+}

@@ -17,6 +17,8 @@ hap-lua = { path = "../hap-lua" }
 hap-net = { path = "../hap-net" }
 hap-sample = { path = "../hap-sample" }
 hap-tls = { path = "../hap-tls" }
+libc = "0.2"
+memchr = "2"
 nix = { version = "0.32", features = ["signal"] }
 parking_lot = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }

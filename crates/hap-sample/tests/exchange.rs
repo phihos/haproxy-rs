@@ -61,6 +61,7 @@ impl Context for Ctx {
             sess: Some(sess),
             txn: Some(txn),
             reqres: Some(reqres),
+            check: None,
         };
         f(&mut scopes, &VarLimits::default())
     }

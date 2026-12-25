@@ -6,10 +6,12 @@
 //! ssl_sock_handshake(); backend.c: connect_server()
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::global::{Global, ServerVerify};
+use hap_config::proxy::checks::{Action, CheckTarget, Connect};
 use hap_config::proxy::server::{SslSettings, Verify};
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_net::{HandshakeError, Transport};
@@ -25,7 +27,11 @@ use crate::stream::Stream;
 
 /// The clients of the `server` lines with `ssl`, by backend and server.
 #[derive(Debug, Default)]
-pub struct Clients(HashMap<(usize, usize), Arc<Client>>);
+pub struct Clients {
+    traffic: HashMap<(usize, usize), Arc<Client>>,
+    /// Those of health checks, which offer protocols of their own.
+    checks: HashMap<(usize, usize, Vec<u8>), Arc<Client>>,
+}
 
 /// The names of a protocol list in its wire form.
 fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
@@ -54,7 +60,12 @@ fn alpn(mode: Mode, wire: Option<&[u8]>) -> Result<Vec<Vec<u8>>, &'static str> {
     Ok(names)
 }
 
-fn client(global: &Global, proxy: &Proxy, server: &Server) -> Result<Client, String> {
+fn client(
+    global: &Global,
+    proxy: &Proxy,
+    server: &Server,
+    offered: Option<&[u8]>,
+) -> Result<Client, String> {
     let ssl: &SslSettings = &server.settings.ssl;
     // It selects among OpenSSL's providers, which are not there.
     if global.ssl.property_query.is_some() {
@@ -90,7 +101,7 @@ fn client(global: &Global, proxy: &Proxy, server: &Server) -> Result<Client, Str
         Verify::Unset => global.ssl_server_verify == ServerVerify::Required,
     };
     let (tls12, tls13) = ssl.versions.served();
-    let alpn = alpn(proxy.mode, ssl.alpn.as_deref())?;
+    let alpn = alpn(proxy.mode, offered)?;
     let max_record = [global.ssl.hard_max_record, global.ssl.max_record]
         .into_iter()
         .filter(|&n| n > 0)
@@ -119,6 +130,35 @@ fn client(global: &Global, proxy: &Proxy, server: &Server) -> Result<Client, Str
     .map_err(|why| why.to_string())
 }
 
+/// The protocols a `connect` step of the server's check offers: its own, else
+/// for a default one `check-alpn`, else the server's. `None` without TLS.
+pub fn check_alpn<'a>(server: &'a Server, connect: &'a Connect) -> Option<&'a [u8]> {
+    let check = server.check.as_ref()?;
+    if !(connect.tls || connect.default && check.tls) {
+        return None;
+    }
+    let own = connect.alpn.as_deref();
+    let check = check.alpn.as_deref().filter(|_| connect.default);
+    Some(
+        own.or(check)
+            .or(server.settings.ssl.alpn.as_deref())
+            .unwrap_or_default(),
+    )
+}
+
+/// The `connect` steps of a server's check.
+fn connects(server: &Server) -> impl Iterator<Item = &Connect> {
+    let target = server.check.as_ref().map(|check| &check.target);
+    let steps = match target {
+        Some(CheckTarget::Rules(rules)) => rules.steps.as_slice(),
+        _ => &[],
+    };
+    steps.iter().filter_map(|step| match &step.action {
+        Action::Connect(connect) => Some(&**connect),
+        _ => None,
+    })
+}
+
 /// Whether a server is connected to with TLS.
 fn used(server: &Server) -> bool {
     server.settings.ssl.enabled == 1
@@ -133,10 +173,7 @@ impl Clients {
                 continue;
             }
             for (number, server) in proxy.servers.iter().enumerate() {
-                if !used(server) {
-                    continue;
-                }
-                let made = client(global, proxy, server).map_err(|why| {
+                let refused = |why: String| {
                     format!(
                         "Proxy '{}': cannot serve server '{}' at [{}:{}]: {why}.",
                         String::from_utf8_lossy(&proxy.name),
@@ -144,11 +181,30 @@ impl Clients {
                         String::from_utf8_lossy(&server.file),
                         server.line
                     )
-                })?;
-                clients.0.insert((at, number), Arc::new(made));
+                };
+                if used(server) {
+                    let offered = server.settings.ssl.alpn.as_deref();
+                    let made = client(global, proxy, server, offered).map_err(refused)?;
+                    clients.traffic.insert((at, number), Arc::new(made));
+                }
+                for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
+                    let key = (at, number, offered.to_vec());
+                    if let Entry::Vacant(entry) = clients.checks.entry(key) {
+                        let offered = (!offered.is_empty()).then_some(offered);
+                        let made = client(global, proxy, server, offered).map_err(refused)?;
+                        entry.insert(Arc::new(made));
+                    }
+                }
             }
         }
         Ok(clients)
+    }
+}
+
+impl Clients {
+    /// What a check of the server offering `alpn` connects with.
+    pub fn of_check(&self, backend: usize, server: usize, alpn: &[u8]) -> Option<Arc<Client>> {
+        self.checks.get(&(backend, server, alpn.to_vec())).cloned()
     }
 }
 
@@ -172,7 +228,7 @@ pub fn attempt(
     header: &[u8],
 ) -> Option<Attempt> {
     let backend = stream.backend;
-    let client = shared.tls.servers.0.get(&(backend, server))?.clone();
+    let client = shared.tls.servers.traffic.get(&(backend, server))?.clone();
     let name = shared.proxies[backend].servers[server]
         .sni
         .as_ref()

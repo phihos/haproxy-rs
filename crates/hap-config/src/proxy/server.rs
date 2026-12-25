@@ -50,6 +50,8 @@ pub struct Server {
     pub name: Vec<u8>,
     /// The number within its backend (`puid`).
     pub id: u32,
+    /// `id` gave it.
+    pub forced_id: bool,
     pub file: Vec<u8>,
     pub line: u32,
     /// `address` and `port` as parsed; a host name is in `fqdn`.
@@ -213,6 +215,8 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
             if outcome.is_ok() {
                 weight_diagnostic(line, &mut prefix, parsed.settings.weight);
             }
+            // The copies of it start healthy (`srv_settings_cpy`).
+            parsed.settings.starts_at_rise = true;
             match named {
                 Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
                 None => line.proxy.server_defaults = parsed.settings,
@@ -451,7 +455,10 @@ fn from(
         (Some(found.inherit()), false)
     } else if let Some(server) = value.strip_prefix(b"srv:") {
         match find_server(line, server) {
-            Ok((found, map_ports)) => (Some(found), map_ports),
+            Ok((mut found, map_ports)) => {
+                found.starts_at_rise = true;
+                (Some(found), map_ports)
+            }
             Err(why) => {
                 let message = [b"from: ", &why[..], b"."].concat();
                 return Err(reject(line, prefix, &message));
@@ -768,6 +775,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         line.proxy.servers.push(Server {
             name,
             id: if number == 0 { parsed.id } else { 0 },
+            forced_id: number == 0 && parsed.id != 0,
             file: line.context.file.to_vec(),
             line: line.context.line,
             map_ports: parsed.map_ports,

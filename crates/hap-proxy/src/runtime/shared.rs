@@ -62,8 +62,6 @@ pub struct ProxyState {
     pub down_time: Mutex<u64>,
     /// The streams which wait for a server.
     pub queues: Mutex<Queues>,
-    /// Held while a server's state is changed.
-    pub administration: Mutex<()>,
     /// `fullconn`
     pub full_conn: u32,
     /// `set maxconn frontend`; 0 is the global limit.
@@ -100,7 +98,6 @@ impl ProxyState {
             servers: proxy.servers.iter().map(ServerState::new).collect(),
             down_time: Mutex::new(0),
             queues: Mutex::new(Queues::new(proxy.servers.len())),
-            administration: Mutex::new(()),
             full_conn: proxy.connections.full_conn,
             max_conn: AtomicU32::new(proxy.max_conn),
             status: AtomicU8::new(0),
@@ -161,6 +158,9 @@ pub struct Totals {
 }
 
 pub struct Shared {
+    /// Held while the state of a server changes: of that one and, in the same
+    /// hold, of those which track it.
+    pub changes: Mutex<()>,
     pub global: Global,
     /// The Lua states.
     pub(crate) lua: crate::lua::Engine,

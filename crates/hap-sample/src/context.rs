@@ -155,6 +155,12 @@ pub trait Context {
         None
     }
 
+    /// Whether there is one buffer only, which the fetches of requests and of
+    /// responses both read whenever they run: a health check's.
+    fn one_sided(&self) -> bool {
+        false
+    }
+
     /// Whether this is the first request of its connection.
     fn first_request(&self) -> bool {
         true

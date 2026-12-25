@@ -186,6 +186,8 @@ pub struct Proxy {
     pub line: u32,
     /// The number `show stat` and `be_id` know it by.
     pub uuid: u32,
+    /// An `id` line gave the number.
+    pub forced_uuid: bool,
     pub mode: Mode,
     /// A `mode` line said so, here or in the defaults.
     pub explicit_mode: bool,
@@ -270,6 +272,7 @@ impl Proxy {
             file: Vec::new(),
             line: 0,
             uuid: 0,
+            forced_uuid: false,
             mode: Mode::default(),
             explicit_mode: false,
             disabled: false,

@@ -60,7 +60,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("check-alpn", 1, ssl::check_alpn).served(),
     keyword("check-sni", 1, ssl::check_sni).served(),
     keyword("check-sni-auto", 0, ssl::check_sni_auto).served(),
-    keyword("check-ssl", 0, ssl::check_ssl),
+    keyword("check-ssl", 0, ssl::check_ssl).served(),
     keyword("ciphers", 1, ssl::ciphers).served(),
     keyword("ciphersuites", 1, ssl::ciphersuites).served(),
     keyword("client-sigalgs", 1, ssl::client_sigalgs).served(),
@@ -125,7 +125,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("id", 1, id).served().not_in_default_server(),
     keyword("idle-ping", 1, idle_ping).served(),
     keyword("init-addr", 1, init_addr).served(),
-    keyword("init-state", 1, init_state),
+    keyword("init-state", 1, init_state).served(),
     keyword("log-bufsize", 1, log_bufsize),
     keyword("log-proto", 1, log_proto),
     keyword("maxconn", 1, max_conn).served(),
@@ -140,7 +140,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("no-send-proxy-v2", 0, network::no_send_proxy_v2).served(),
     keyword("no-tfo", 0, no_tfo).served(),
     keyword("non-stick", 0, non_stick).served(),
-    keyword("observe", 1, observe),
+    keyword("observe", 1, observe).served(),
     keyword("on-error", 1, on_error).served(),
     keyword("on-marked-down", 1, on_marked_down).served(),
     keyword("on-marked-up", 1, on_marked_up).served(),
@@ -160,24 +160,24 @@ pub(super) const OPTIONS: &[Keyword] = &[
     // With the value it consumes on its own.
     keyword("set-proxy-v2-tlv-fmt", 1, network::tlv_format).served(),
     keyword("shard", 1, shard).served(),
-    keyword("slowstart", 1, slow_start),
+    keyword("slowstart", 1, slow_start).served(),
     // It moves past its words itself.
     keyword("source", 0, network::source),
     keyword("stick", 0, stick).served(),
     keyword("strict-maxconn", 0, strict_max_conn).served(),
     keyword("tfo", 0, tfo),
-    keyword("track", 1, track),
+    keyword("track", 1, track).served(),
     keyword("socks4", 1, network::socks4),
     keyword("usesrc", 0, usesrc).served(),
     keyword("weight", 1, weight).served(),
-    keyword("healthcheck", 1, check::healthcheck),
+    keyword("healthcheck", 1, check::healthcheck).served(),
     keyword("addr", 1, check::addr).served(),
     keyword("agent-addr", 1, check::agent_addr).served(),
     keyword("agent-check", 0, check::agent_check),
     keyword("agent-inter", 1, check::agent_inter).served(),
     keyword("agent-port", 1, check::agent_port).served(),
     keyword("agent-send", 1, check::agent_send).served(),
-    keyword("check", 0, check::check),
+    keyword("check", 0, check::check).served(),
     keyword("check-pool-conn-name", 1, check::pool_conn_name).served(),
     keyword("check-proto", 1, check::proto).served(),
     keyword("check-reuse-pool", 0, check::reuse_pool).served(),
@@ -233,6 +233,7 @@ fn disabled(t: &mut Target) -> Result<(), Problem> {
 
 fn enabled(t: &mut Target) -> Result<(), Problem> {
     t.settings.disabled = false;
+    t.settings.starts_at_rise = true;
     Ok(())
 }
 

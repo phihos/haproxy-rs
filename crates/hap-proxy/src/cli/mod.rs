@@ -15,6 +15,7 @@ mod proxies;
 mod servers;
 mod stats;
 
+pub(crate) use proxies::announce;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;

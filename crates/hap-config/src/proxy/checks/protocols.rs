@@ -160,7 +160,6 @@ pub(crate) fn option(line: &mut Line, kind: Kind) -> Outcome {
         ),
         None => own_ruleset(line.context, line.proxy, kind.protocol()),
     };
-    line.context.not_served(&[b"option ", name].concat());
     apply(line.context, line.proxy, line.statement, kind, id)
         .map_err(|message| alert(&[&message]))?;
     if warned { Err(Failure::Warned) } else { Ok(()) }

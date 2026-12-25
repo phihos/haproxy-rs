@@ -6,10 +6,12 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use hap_config::proxy::Server;
 use tokio::sync::oneshot;
+
+use super::state::Warming;
 
 /// The limits of one server, of which commands change `maxconn`.
 #[derive(Debug, Default)]
@@ -22,6 +24,10 @@ struct Limits {
     served: AtomicU32,
     /// Streams waiting in the server's queue (`queueslength`).
     queued: AtomicU32,
+    /// When its `slowstart` began, in seconds since the epoch, 0 for none,
+    /// and how long it takes.
+    warm_since: AtomicU64,
+    warm_length: AtomicU32,
 }
 
 /// The load of the servers of a backend. It is read without a lock; what
@@ -110,6 +116,13 @@ impl Load {
         }
     }
 
+    pub fn set_warming(&self, server: usize, warming: Option<Warming>) {
+        let limits = &self.servers[server];
+        let (since, length) = warming.map_or((0, 0), |w| (w.since, w.length));
+        limits.warm_length.store(length, Ordering::Relaxed);
+        limits.warm_since.store(since, Ordering::Relaxed);
+    }
+
     pub fn set_full_conn(&self, value: u32) {
         self.full_conn.store(value, Ordering::Relaxed);
     }
@@ -122,12 +135,25 @@ impl Load {
         let min = limits.min_conn.load(Ordering::Relaxed);
         let streams = self.streams.load(Ordering::Relaxed);
         let full = self.full_conn.load(Ordering::Relaxed);
-        if min == max || streams >= full {
+        let max = if min == max || streams >= full {
             max
         } else {
             // C multiplies in 32 bits.
             min.max(streams.wrapping_mul(max) / full)
+        };
+        let since = limits.warm_since.load(Ordering::Relaxed);
+        if since == 0 {
+            return max;
         }
+        let warming = Warming {
+            since,
+            length: limits.warm_length.load(Ordering::Relaxed),
+        };
+        let percent = warming.percent();
+        if percent >= 100 {
+            return max;
+        }
+        1.max((u64::from(max) * percent / 100) as u32)
     }
 
     /// Whether a queued stream may be given a slot of the server.

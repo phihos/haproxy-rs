@@ -68,6 +68,7 @@ impl SampleContext for Parsing<'_> {
             sess: None,
             txn: None,
             reqres: None,
+            check: None,
         };
         f(&mut scopes, &self.limits);
     }

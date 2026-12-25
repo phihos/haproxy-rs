@@ -1,0 +1,203 @@
+//! The HTTP request of `http-check send` and `option httpchk`, as the server
+//! receives it.
+//! C: tcpcheck.c: tcpcheck_eval_send() (`TCPCHK_SEND_HTTP`),
+//! mux_h1.c: h1_make_headers()
+
+use hap_config::proxy::checks::{HttpSend, Text};
+use hap_http::h1::serialize::{self, CaseMap};
+
+use super::context::CheckContext;
+
+/// A request as it is written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    pub bytes: Vec<u8>,
+    /// Its method is `HEAD`, so the response has no body.
+    pub head: bool,
+}
+
+/// What `send` says, with its formats rendered.
+pub struct Parts {
+    pub method: Vec<u8>,
+    pub uri: Vec<u8>,
+    pub version: Vec<u8>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
+}
+
+fn render(text: &Text, ctx: &mut CheckContext<'_>) -> Vec<u8> {
+    match text {
+        Text::Plain(text) => text.clone(),
+        Text::Format(format) => {
+            let size = ctx.bufsize();
+            format.render(ctx, size)
+        }
+    }
+}
+
+/// `state`: what `send-state` adds.
+pub fn parts(send: &HttpSend, state: Option<Vec<u8>>, ctx: &mut CheckContext<'_>) -> Parts {
+    let uri = send.uri.as_ref().map(|uri| render(uri, ctx));
+    let uri = uri
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| b"/".to_vec());
+    let size = ctx.bufsize();
+    let mut headers = Vec::new();
+    for (name, format) in &send.headers {
+        let value = format.render(ctx, size);
+        if !value.is_empty() {
+            headers.push((name.clone(), value));
+        }
+    }
+    if let Some(state) = state {
+        headers.push((b"x-haproxy-server-state".to_vec(), state));
+    }
+    let body = send.body.as_ref().map(|body| render(body, ctx));
+    Parts {
+        method: send.method.clone().unwrap_or_else(|| b"OPTIONS".to_vec()),
+        uri,
+        version: send.version.clone().unwrap_or_else(|| b"HTTP/1.0".to_vec()),
+        headers,
+        body: body.unwrap_or_default(),
+    }
+}
+
+/// Whether the version is 1.1 or later.
+fn is_11(version: &[u8]) -> bool {
+    match version {
+        [_, _, _, _, _, major] => *major == b'2',
+        [_, _, _, _, _, major, _, minor] => *major > b'1' || *major == b'1' && *minor >= b'1',
+        _ => false,
+    }
+}
+
+/// An absolute URI with `authority` as its authority
+/// (`http_update_authority`).
+fn with_authority(uri: &[u8], authority: &[u8]) -> Option<Vec<u8>> {
+    let scheme = uri.windows(3).position(|w| w == b"://")?;
+    let valid = |c: &u8| c.is_ascii_alphanumeric() || b"+-.".contains(c);
+    if scheme == 0 || !uri[..scheme].iter().all(valid) {
+        return None;
+    }
+    let start = scheme + 3;
+    let end = uri[start..]
+        .iter()
+        .position(|c| b"/?#".contains(c))
+        .map_or(uri.len(), |at| start + at);
+    Some([&uri[..start], authority, &uri[end..]].concat())
+}
+
+/// The bytes on the wire, header names spelled as `case` says.
+pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
+    let version_11 = is_11(&parts.version);
+    let mut uri = parts.uri.clone();
+    let mut connection = None;
+    let mut head = Vec::new();
+    for (name, value) in &parts.headers {
+        let lower = name.to_ascii_lowercase();
+        match &lower[..] {
+            // The length is the body's.
+            b"content-length" | b"transfer-encoding" => continue,
+            b"host" => {
+                if let Some(changed) = with_authority(&uri, value) {
+                    uri = changed;
+                }
+            }
+            b"connection" => {
+                let has = |token: &[u8]| {
+                    value
+                        .split(|&c| c == b',')
+                        .any(|t| t.trim_ascii().eq_ignore_ascii_case(token))
+                };
+                if !has(b"upgrade") {
+                    connection = Some((has(b"close"), has(b"keep-alive")));
+                    continue;
+                }
+                connection = Some((false, false));
+            }
+            _ => {}
+        }
+        serialize::header(&lower, value, case, &mut head);
+    }
+    let bodyless = matches!(&parts.method[..], b"OPTIONS" | b"GET" | b"HEAD" | b"DELETE");
+    let mut add = |name: &[u8], value: &[u8]| serialize::header(name, value, case, &mut head);
+    if !bodyless || !parts.body.is_empty() {
+        add(b"content-length", parts.body.len().to_string().as_bytes());
+    }
+    // Without a header of the rules the connection is to be closed, which
+    // HTTP/1.0 does unsaid.
+    let (close, keep_alive) = connection.unwrap_or((true, false));
+    if version_11 && close {
+        add(b"connection", b"close");
+    } else if !version_11 && keep_alive {
+        add(b"connection", b"keep-alive");
+    }
+    let version: &[u8] = if version_11 { b"HTTP/1.1" } else { b"HTTP/1.0" };
+    let mut bytes = [&parts.method[..], b" ", &uri, b" ", version, b"\r\n"].concat();
+    bytes.extend(head);
+    bytes.extend_from_slice(b"\r\n");
+    bytes.extend_from_slice(&parts.body);
+    Request {
+        bytes,
+        head: parts.method == b"HEAD",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(method: &str, version: &str, headers: &[(&str, &str)], body: &str) -> String {
+        let parts = Parts {
+            method: method.into(),
+            uri: b"/p".to_vec(),
+            version: version.into(),
+            headers: headers.iter().map(|&(n, v)| (n.into(), v.into())).collect(),
+            body: body.into(),
+        };
+        let request = write(&parts, None);
+        String::from_utf8(request.bytes).expect("text")
+    }
+
+    #[test]
+    fn the_framing_headers_are_the_proxys() {
+        assert_eq!(
+            written("OPTIONS", "HTTP/1.0", &[], ""),
+            "OPTIONS /p HTTP/1.0\r\n\r\n"
+        );
+        assert_eq!(
+            written(
+                "PUT",
+                "HTTP/1.1",
+                &[("Content-Length", "7"), ("X-A", "1")],
+                "abc"
+            ),
+            "PUT /p HTTP/1.1\r\nx-a: 1\r\ncontent-length: 3\r\nconnection: close\r\n\r\nabc"
+        );
+        assert_eq!(
+            written(
+                "POST",
+                "HTTP/1.0",
+                &[("connection", "keep-alive"), ("a", "b")],
+                ""
+            ),
+            "POST /p HTTP/1.0\r\na: b\r\ncontent-length: 0\r\nconnection: keep-alive\r\n\r\n"
+        );
+        assert_eq!(
+            written(
+                "GET",
+                "HTTP/2.0",
+                &[("connection", "Upgrade"), ("a", "b")],
+                ""
+            ),
+            "GET /p HTTP/1.1\r\nconnection: Upgrade\r\na: b\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn a_host_header_rewrites_an_absolute_uri() {
+        let changed = with_authority(b"http://x:1/p?q", b"h.example").expect("absolute");
+        assert_eq!(changed, b"http://h.example/p?q");
+        assert_eq!(with_authority(b"/a://b", b"h"), None);
+    }
+}

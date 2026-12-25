@@ -4,6 +4,7 @@
 //! C: stream.c: process_stream, process_switching_rules;
 //! backend.c: connect_server, back_handle_st_con
 
+use crate::checks::Observed;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -463,6 +464,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     pipe.set_tunnel(millis(backend.timeouts.tunnel));
     pipe.connect(transport, timeouts);
     stream.record.connect = stream.elapsed();
+    stream.observe(Observed::Connected);
     *held = Some(Held { _connection: lease });
     Next::Go
 }

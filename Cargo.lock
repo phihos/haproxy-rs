@@ -453,6 +453,8 @@ dependencies = [
  "hap-net",
  "hap-sample",
  "hap-tls",
+ "libc",
+ "memchr",
  "nix",
  "parking_lot",
  "rustls",

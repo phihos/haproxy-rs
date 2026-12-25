@@ -183,7 +183,7 @@ pub(crate) fn client_keep_alive(frontend: &Proxy) -> Option<KeepAlive> {
 
 /// The same of the connections to the servers of `backend` (`option
 /// srvtcpka`).
-pub(super) fn server_keep_alive(backend: &Proxy) -> Option<KeepAlive> {
+pub(crate) fn server_keep_alive(backend: &Proxy) -> Option<KeepAlive> {
     let set = &backend.connections.server_keep_alive;
     backend
         .options

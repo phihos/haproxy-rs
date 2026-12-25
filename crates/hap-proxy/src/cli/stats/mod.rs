@@ -65,6 +65,8 @@ const RATE: Tags = *b"MRP";
 const MAXIMUM: Tags = *b"MMP";
 const AVERAGE: Tags = *b"MaP";
 const DURATION: Tags = *b"MDP";
+/// Text which is no key and no metric (`FN_OUTPUT`).
+const OUTPUT: Tags = *b"MOP";
 
 impl Field {
     /// The values of C's `mkf_u32`, which cuts to 32 bits.

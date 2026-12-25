@@ -11,12 +11,30 @@ use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
-use super::proxies::{announce, find};
-use crate::runtime::Status;
-use crate::server::state::{self, Change, Operational};
+use super::proxies::find;
+use crate::checks;
+use crate::runtime::counters::epoch_seconds;
+use crate::runtime::{Shared, Status};
+use crate::server::state::{Change, Operational};
 use crate::stream::queue;
 
 pub(super) const COMMANDS: &[Command] = &[
+    Command::new(
+        &["disable", "health"],
+        "disable health                          : disable health checks",
+        disable_health,
+    ),
+    Command::new(
+        &["enable", "health"],
+        "enable health                           : enable health checks",
+        enable_health,
+    ),
+    Command::new(
+        &["show", "servers", "state"],
+        "show servers state [<backend>]          : dump volatile server information (all or for \
+         a single backend)",
+        show_state,
+    ),
     Command::new(
         &["disable", "server"],
         "disable server (DEPRECATED)             : disable a server for maintenance (use 'set \
@@ -97,23 +115,7 @@ pub(super) fn target(client: &Client, text: &[u8]) -> Result<Target, Reply> {
 
 /// Changes the state of a server and says what follows.
 fn change(client: &Client, target: Target, changes: &[Change]) {
-    let shared = &client.shared;
-    let proxy = &shared.proxies[target.proxy];
-    let state = &shared.states[target.proxy];
-    let _one_at_a_time = state.administration.lock();
-    for &change in changes {
-        for event in state::apply(proxy, state, target.server, change) {
-            let logged = event.logged.as_deref();
-            announce(
-                shared,
-                proxy,
-                event.alert,
-                event.level,
-                &event.message,
-                logged,
-            );
-        }
-    }
+    checks::command(&client.shared, (target.proxy, target.server), changes);
 }
 
 const READY: [Change; 2] = [Change::Drain(false), Change::Maint(false)];
@@ -173,6 +175,141 @@ fn get_weight(client: &mut Client, args: &Args<'_>) -> Answer {
     Ok(Reply::Output(
         format!("{now} (initial {initial})\n").into_bytes(),
     ))
+}
+
+/// `SRV_STATE_FILE_FIELD_NAMES`, after the version of the format.
+const STATE_HEADER: &str = "1\n# be_id be_name srv_id srv_name srv_addr srv_op_state \
+    srv_admin_state srv_uweight srv_iweight srv_time_since_last_change srv_check_status \
+    srv_check_result srv_check_health srv_check_state srv_agent_state bk_f_forced_id \
+    srv_f_forced_id srv_fqdn srv_port srvrecord srv_use_ssl srv_check_port srv_check_addr \
+    srv_agent_addr srv_agent_port\n";
+
+/// An address of the dump, `-` for one which is not of the network.
+fn dumped(address: Option<&Address>) -> String {
+    let text = address.map(address_text).unwrap_or_default();
+    if text.is_empty() {
+        "-".to_string()
+    } else {
+        text
+    }
+}
+
+/// The lines of `show servers state` for the servers of one backend.
+fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
+    for (server, run) in proxy.servers.iter().zip(&state.servers) {
+        let settings = run.settings();
+        let check = run.health.snapshot();
+        let operational = match settings.operational {
+            Operational::Stopped => 0,
+            Operational::Running if settings.warming.is_some() => 1,
+            Operational::Running => 2,
+            Operational::Stopping => 3,
+        };
+        // `SRV_ADMF_*`
+        let admin = [
+            (settings.forced_maint, 0x01),
+            (settings.inherited_maint, 0x02),
+            (settings.forced_maint && server.settings.disabled, 0x04),
+            (settings.forced_drain, 0x08),
+            (settings.inherited_drain, 0x10),
+        ]
+        .into_iter()
+        .filter(|&(set, _)| set)
+        .fold(0, |all, (_, bit)| all | bit);
+        // `CHK_ST_*`
+        let check_state = [
+            (check.in_progress, 0x01),
+            (check.configured, 0x02),
+            (check.enabled, 0x04),
+            (check.paused, 0x08),
+        ]
+        .into_iter()
+        .filter(|&(set, _)| set)
+        .fold(0, |all, (_, bit)| all | bit);
+        let since = run.counters.lock().last_change;
+        let configured = server.settings.check.address.as_ref().map(|a| &a.address);
+        let line = format!(
+            "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} 0 {} {} {} {} \
+             - {} {} {} {} {}\n",
+            proxy.uuid,
+            String::from_utf8_lossy(&proxy.name),
+            server.id,
+            String::from_utf8_lossy(&server.name),
+            dumped(Some(&settings.address)),
+            settings.weight,
+            server.settings.weight,
+            epoch_seconds().saturating_sub(since),
+            check.status.number(),
+            check.result,
+            check.health,
+            u8::from(proxy.forced_uuid),
+            u8::from(server.forced_id),
+            server.address.fqdn.as_ref().map_or_else(
+                || "-".to_string(),
+                |n| String::from_utf8_lossy(n).into_owned()
+            ),
+            settings.port,
+            server.settings.ssl.enabled,
+            check.port,
+            dumped(check.address.as_ref().or(configured)),
+            dumped(
+                server
+                    .settings
+                    .agent
+                    .address
+                    .map(|ip| match ip {
+                        IpAddr::V4(ip) => Address::V4(ip),
+                        IpAddr::V6(ip) => Address::V6(ip),
+                    })
+                    .as_ref()
+            ),
+            server.settings.agent.port,
+        );
+        out.extend_from_slice(line.as_bytes());
+    }
+}
+
+fn show_state(client: &mut Client, args: &Args<'_>) -> Answer {
+    let shared = &client.shared;
+    let name = args.get(3);
+    let only = if name.is_empty() {
+        None
+    } else {
+        Some(find(shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?)
+    };
+    let mut out = STATE_HEADER.as_bytes().to_vec();
+    for (at, proxy) in shared.proxies.iter().enumerate() {
+        if proxy.caps.contains(Caps::BE) && only.is_none_or(|only| only == at) {
+            state_lines(shared, at, &mut out);
+        }
+    }
+    Ok(Reply::Output(out))
+}
+
+fn disable_health(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let at = target(client, args.get(2))?;
+    client.shared.states[at.proxy].servers[at.server]
+        .health
+        .lock()
+        .enabled = false;
+    Ok(Reply::Silent)
+}
+
+fn enable_health(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let at = target(client, args.get(2))?;
+    let run = &client.shared.states[at.proxy].servers[at.server];
+    let mut check = run.health.lock();
+    if !check.configured {
+        return Err(error(
+            "Health check was not configured on this server, cannot enable.\n",
+        ));
+    }
+    check.enabled = true;
+    Ok(Reply::Silent)
 }
 
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -279,6 +416,49 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
     format!("{} by 'stats socket command'", changes.join(", ")).into_bytes()
 }
 
+/// `srv_update_check_addr_port`: where the checks of a server go.
+fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Option<&[u8]>) -> Reply {
+    let warning = |message: String| Reply::Message(Severity::Warning, message.into());
+    let run = &client.shared.states[at.proxy].servers[at.server];
+    if !run.health.lock().enabled {
+        return warning("health checks are not enabled on this server".to_string());
+    }
+    let ip = match address {
+        Some(text) => match parse_ip(text, None, None) {
+            Some(ip) => Some(ip),
+            None => {
+                let shown = String::from_utf8_lossy(text);
+                return warning(format!("invalid addr '{shown}'"));
+            }
+        },
+        None => None,
+    };
+    let new_port = match port {
+        Some(text) => {
+            let (value, used) = strtol(text, 10);
+            if used != text.len() || text.is_empty() {
+                return warning("provided port is not an integer".to_string());
+            }
+            if !(0..=65535).contains(&value) {
+                return warning("provided port is invalid".to_string());
+            }
+            Some(value as u16)
+        }
+        None => None,
+    };
+    let mut check = run.health.lock();
+    if let Some(ip) = ip {
+        check.address = Some(match ip {
+            IpAddr::V4(ip) => Address::V4(ip),
+            IpAddr::V6(ip) => Address::V6(ip),
+        });
+    }
+    if let Some(port) = new_port {
+        check.port = port;
+    }
+    warning("health check address updated".to_string())
+}
+
 const SET_SERVER: &str = "usage: set server <backend>/<server> addr | agent | agent-addr | \
      agent-port | agent-send | check-addr | check-port | fqdn | health | name | ssl | state | \
      weight\n";
@@ -311,6 +491,10 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
             change(client, at, &changes);
         }
         b"health" => {
+            let proxy = &client.shared.proxies[at.proxy];
+            if proxy.servers[at.server].tracked.is_some() {
+                return Err(error("cannot change health on a tracking server.\n"));
+            }
             let to = match value {
                 b"up" => Operational::Running,
                 b"stopping" => Operational::Stopping,
@@ -337,11 +521,12 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
         }
         b"check-addr" => {
             needs("set server <b>/<s> check-addr requires an address and optionally a port.\n")?;
-            return Ok(warning("health checks are not enabled on this server"));
+            let port = (args.get(5) == b"port").then(|| args.get(6));
+            return Ok(check_target(client, at, Some(value), port));
         }
         b"check-port" => {
             needs("set server <b>/<s> check-port requires a port.\n")?;
-            return Ok(warning("health checks are not enabled on this server"));
+            return Ok(check_target(client, at, None, Some(value)));
         }
         b"addr" => {
             needs("set server <b>/<s> addr requires an address and optionally a port.\n")?;

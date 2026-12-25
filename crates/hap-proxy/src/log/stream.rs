@@ -26,9 +26,11 @@ use crate::stream::Stream;
 const NO_STRUCTURED_DATA: &[u8] = b"- ";
 
 /// The room of a unique id, with the zero C ends it with (`UNIQUEID_LEN`).
-const UNIQUE_ID_SIZE: usize = 128;
+pub(crate) const UNIQUE_ID_SIZE: usize = 128;
 
-fn compiled(line: &Option<hap_config::proxy::logging::FormatLine>) -> Option<&LogFormat> {
+pub(crate) fn compiled(
+    line: &Option<hap_config::proxy::logging::FormatLine>,
+) -> Option<&LogFormat> {
     line.as_ref()?.compiled.as_deref().filter(|f| !f.is_empty())
 }
 
@@ -489,6 +491,7 @@ impl Context for Failed<'_> {
             sess: Some(&mut self.session.vars.borrow_mut()),
             txn: None,
             reqres: None,
+            check: None,
         };
         f(&mut scopes, &self.shared.var_limits);
     }

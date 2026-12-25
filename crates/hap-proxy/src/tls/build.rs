@@ -219,6 +219,7 @@ impl Tls {
                 tls.lines.insert((at, number), server);
             }
         }
+        crate::checks::refusal(proxies)?;
         tls.servers = Clients::new(global, proxies)?;
         Ok(tls)
     }

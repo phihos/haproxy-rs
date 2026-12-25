@@ -309,6 +309,10 @@ pub struct ServerSettings {
     pub strict_max_conn: bool,
     pub fast_open: bool,
 
+    /// Its health starts at `rise` and not at none: a `default-server` line
+    /// gave the settings, or `enabled` did.
+    pub starts_at_rise: bool,
+
     pub observe: Observe,
     pub on_error: OnError,
     pub error_limit: i32,
@@ -370,6 +374,7 @@ impl Default for ServerSettings {
             non_stick: false,
             strict_max_conn: false,
             fast_open: false,
+            starts_at_rise: false,
             observe: Observe::default(),
             on_error: OnError::default(),
             error_limit: 10,
@@ -461,6 +466,7 @@ impl ServerSettings {
         self.check.rise = fresh.check.rise;
         self.check.fall = fresh.check.fall;
         self.check.port = 0;
+        self.starts_at_rise = false;
         self.check.reuse_pool = false;
         self.agent.inter = fresh.agent.inter;
         self.agent.port = 0;
