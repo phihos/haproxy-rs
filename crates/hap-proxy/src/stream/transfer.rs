@@ -201,6 +201,8 @@ fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Mess
 fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message> {
     let (mut status, mut message) = build_message(stream, local);
     stream.record.answered = true;
+    // C: `http_forward_proxy_resp()`; no server has given a status.
+    stream.record.server_status.get_or_insert(0);
     let mut rules = true;
     loop {
         stream.status = status;

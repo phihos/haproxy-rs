@@ -314,7 +314,7 @@ fn mux(shared: &Shared, session: &Session, bind: usize, negotiated: bool) -> Mux
 }
 
 /// Counts a request which never made a stream (`h1_handle_bad_req`).
-fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool) {
+fn count_refused(shared: &Shared, session: &Session, status: u16) {
     let now = shared.clock.now();
     for counters in [
         &shared.states[session.frontend].front,
@@ -323,10 +323,9 @@ fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool
         let mut counters = counters.lock();
         counters.failed_requests += 1;
         counters.responses[crate::stream::class(status)] += 1;
-        if received {
-            counters.requests[1] += 1;
-            counters.request_rate.count(now);
-        }
+        // A connection which closes without a word has made a request too.
+        counters.requests[1] += 1;
+        counters.request_rate.count(now);
     }
 }
 
@@ -437,7 +436,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                 let reply = errors::raw(status, proxy, shared.limits, case);
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
-                count_refused(&shared, &session, status, received);
+                count_refused(&shared, &session, status);
                 // `session_inc_http_req_ctr` and, for what the client got
                 // wrong, `session_inc_http_err_ctr`.
                 session.counters.count(Event::HttpReq, shared.clock);
