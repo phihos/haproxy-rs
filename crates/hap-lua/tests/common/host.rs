@@ -12,6 +12,26 @@ pub type Sink = Arc<Mutex<dyn Write + Send>>;
 
 pub struct Host {
     pub out: Sink,
+    /// The names given by `os.tmpname`, whose files a script may leave behind.
+    temporaries: Vec<Vec<u8>>,
+}
+
+impl Host {
+    pub fn new(out: Sink) -> Self {
+        Host {
+            out,
+            temporaries: Vec::new(),
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        for name in &self.temporaries {
+            // Gone already where the script was tidy.
+            let _ = std::fs::remove_file(path(name));
+        }
+    }
 }
 
 fn error(e: std::io::Error) -> SysError {
@@ -171,10 +191,19 @@ impl System for Host {
 
     fn temporary_name(&mut self) -> Result<Vec<u8>, SysError> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = format!("/tmp/lua_{}_{n}", std::process::id());
-        std::fs::File::create_new(&name).map_err(error)?;
-        Ok(name.into_bytes())
+        // Process numbers come round again: a name an earlier run left is passed over.
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = format!("/tmp/lua_{}_{n}", std::process::id());
+            match std::fs::File::create_new(&name) {
+                Ok(_) => {
+                    self.temporaries.push(name.clone().into_bytes());
+                    return Ok(name.into_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(error(e)),
+            }
+        }
     }
 
     fn execute(&mut self, command: Option<&[u8]>) -> Result<Status, SysError> {

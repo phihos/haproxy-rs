@@ -23,7 +23,7 @@ fn run(source: &[u8]) -> Vec<u8> {
     let mut lua = Lua::new();
     let sink = out.clone();
     lua.set_print(move |s| sink.lock().unwrap().extend_from_slice(s));
-    lua.set_system(host::Host { out: out.clone() });
+    lua.set_system(host::Host::new(out.clone()));
     lua.open_all().unwrap();
     let end = match lua.load(source, b"=case") {
         Err(e) => Some([b"syntax: ".to_vec(), message(&lua, e)].concat()),

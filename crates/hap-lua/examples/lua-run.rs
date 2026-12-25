@@ -38,7 +38,7 @@ fn main() {
     let mut lua = Lua::new();
     lua.set_print(say);
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
-    lua.set_system(host::Host { out });
+    lua.set_system(host::Host::new(out));
     if let Err(e) = lua.open_all() {
         say(&message(&lua, e));
         return;
