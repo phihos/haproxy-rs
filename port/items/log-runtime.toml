@@ -16,4 +16,5 @@ From config-log-sections: sections.rings.list[] (Ring with proxy, servers and ti
 ring_number; a start refuses ring, log-forward, mode log, `log ring@`, `log backend@`, `log profile` and stream servers as targets. Not compared yet: a backing file written by one proxy and read by the other, and "'backing-file' already specified" (only with fresh files
 in a directory of the run: the setting renames what it finds, at -c too).
 From actions-rest: `do-log profile ...` and `do-log to ...` refuse the start (HTTP and TCP rules) until this item serves profiles and loggers: lift that here.
+log/log_forward.vtc belongs here as well.
 """
