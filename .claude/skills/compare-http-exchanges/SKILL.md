@@ -35,6 +35,12 @@ HTTP/2 servers and `mode tcp`, in request and response rules and in the log, and
 `--show` prints what the reference says. The reference is the HTTP/3 client (a `quic4@` gateway). `fc_unacked` and what
 follows from it in the size of headers may differ from run to run.
 
+`scripts/htxblocks.py SEED` rewrites headers and the request line at random and diffs every block as `internal.htx*`
+shows it, which tells whether our message has C's layout.
+
+- Allocate all ports of one configuration while holding the sockets: two equal ports make `SO_REUSEPORT` answer with
+  the other frontend, which looks like a random difference.
+
 ## Stick tables
 
 ```sh
