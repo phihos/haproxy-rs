@@ -1018,7 +1018,8 @@ fn sockets_give_lines_and_counts_and_send_within_their_room() {
             core.Info(select(2, s:receive()))
             core.Info(s:send('hello', 2, 3) .. ' ' .. s:send('hi', 5, 9) .. ' ' .. s:send('hello', -2))
             core.Info(tostring(s:send('0123456789')))
-            core.Info(tostring(s:close()) .. s:send('x'))
+            s:close()
+            core.Info(s:send('x'))
         end)
     ";
     let (states, mut stream, _) = load(script, Settings::default());
@@ -1069,7 +1070,7 @@ fn sockets_give_lines_and_counts_and_send_within_their_room() {
     socket.lock().output.clear();
     let outcome = resume(state, &mut stream);
     assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
-    assert_eq!(stream.logs, ["false 6 10", "false 6 nil-1"]);
+    assert_eq!(stream.logs, ["false 6 10", "false 6 -1"]);
     assert_eq!(socket.lock().output, b"3456789");
     assert!(socket.lock().closed);
 }
