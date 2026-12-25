@@ -1,5 +1,5 @@
 title = "Parsing of the acme section, state files, the jwt globals, setcap and ssl-f-use"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["config-app-sections", "tls-certificates"]
 touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-config/src/global/jwt.rs", "crates/hap-config/src/global/state_files.rs"]
