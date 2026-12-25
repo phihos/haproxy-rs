@@ -138,8 +138,13 @@ const ANSWERED: &[(&str, &str)] = &[
          map_dom_key map_end_key map_reg_key map_int_key map_ip_key",
     ),
     (
-        "when(stopping) and when(acl) ask nothing of the stream themselves",
-        "when",
+        "what has happened to the stream, and the sinks",
+        "when debug",
+    ),
+    (
+        "the timeouts of the stream",
+        "cur_client_timeout cur_connect_timeout cur_queue_timeout cur_server_timeout \
+         cur_tarpit_timeout cur_tunnel_timeout",
     ),
     (
         "aliases: what the stream keeps for its log, or what C writes too without TLS, queues \
@@ -265,7 +270,6 @@ fn what_asks_for_a_missing_method_is_listed() {
         let mut sample = Sample::new(opt::DIR_REQ | opt::FINAL);
         sample.set_str(b"x".to_vec());
         run(&[], &mut sample, &mut context);
-        // `when` needs arguments to ask anything
         assert!(
             !context.asked.get() || unanswered(name).is_some(),
             "{name} asks for what nobody implements"
@@ -341,11 +345,7 @@ fn each_use_is_noted() {
     for &(_, names) in UNANSWERED {
         for &name in names {
             let mut env = env();
-            let text = if let Some(condition) = name.strip_prefix("when(") {
-                format!("str(x),when({condition}")
-            } else if name == "debug" {
-                "str(x),debug".to_string()
-            } else if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name) {
+            let text = if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name) {
                 format!("{},{name}{}", subject_of(name), arguments(name))
             } else if name.starts_with('%') {
                 let format = logformat::compile(name.as_bytes(), &mut env, 0, val::FE_LOG_END);
@@ -368,11 +368,11 @@ fn acls_log_formats_and_other_conditions() {
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[lat_ns_avg] %[str(a),debug]";
+    let format = b"%[lat_ns_avg] %[str(a),ungrpc(1)]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["worker_id", "cpu_calls", "lat_ns_avg", "debug"]
+        ["worker_id", "cpu_calls", "lat_ns_avg", "ungrpc"]
     );
 
     env.unanswered.clear();

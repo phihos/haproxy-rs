@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{
-    Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, Service, VarValue,
+    Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, Service,
+    TimeoutKind, VarValue,
 };
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_lua::api::RuleKind;
@@ -148,6 +149,8 @@ pub trait Target: LogContext {
     fn client_mut(&mut self) -> &mut hap_sample::Addresses;
     /// `set-retries`
     fn set_retries(&mut self, retries: i64);
+    /// `set-timeout`, in milliseconds.
+    fn set_timeout(&mut self, kind: TimeoutKind, millis: u32);
     /// `disable-l7-retry`
     fn disable_l7_retry(&mut self);
     /// The class, or else the offset, by which the stream is queued.
@@ -472,6 +475,22 @@ fn apply<'a>(
             tcp::rules::set_address_from(target, *part, value, phase.options());
         }
         Action::DisableL7Retry => target.disable_l7_retry(),
+        Action::SetTimeout { kind, value } => {
+            let millis = match value {
+                Delay::Millis(millis) => Some(*millis),
+                // A negative one is over before it starts.
+                Delay::Expression(expr) => expr
+                    .fetch_as(opt::FINAL, SmpType::Sint, as_context(target))
+                    .map(|sample| match sample.data {
+                        Data::Sint(time) if time < 0 => 1,
+                        Data::Sint(time) => time.min(i64::from(i32::MAX)) as u32,
+                        _ => 0,
+                    }),
+            };
+            if let Some(millis) = millis {
+                target.set_timeout(*kind, millis);
+            }
+        }
         Action::SetRetries(value) => set_retries(target, value, phase.options()),
         Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
             let class = matches!(action, Action::SetPriorityClass(_));

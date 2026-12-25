@@ -239,11 +239,14 @@ pub(super) async fn run(
 ) -> Outcome {
     let shared = stream.shared.clone();
     let timeouts = shared.proxies[stream.backend].timeouts;
-    let limit = millis(timeouts.tunnel).or_else(|| {
-        let client = shared.proxies[stream.session.frontend].timeouts.client;
-        millis(client).max(millis(timeouts.server))
+    stream.timeouts.tunnelled();
+    let limit = stream.timeouts.tunnel(&timeouts).or_else(|| {
+        stream
+            .timeouts
+            .client()
+            .max(stream.timeouts.server(&timeouts))
     });
-    let fin = millis(timeouts.server_fin).or_else(|| millis(timeouts.server));
+    let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
     client_request.tunnel();
     if let Server::H1(_, parser, _) = &mut server {
         parser.set_tunnel();

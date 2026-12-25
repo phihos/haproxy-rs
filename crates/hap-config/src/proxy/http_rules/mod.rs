@@ -679,6 +679,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetBandwidthLimit(_)
             | Action::UseService(Service::Lua(_))
             | Action::Pause(_)
+            | Action::SetTimeout { .. }
             | Action::UpdateMap { .. }
             | Action::Capture { .. }
             | Action::SetAddress { .. }

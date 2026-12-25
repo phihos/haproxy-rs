@@ -5,13 +5,28 @@
 //! stream.c, http_htx.c, queue.c
 
 use crate::args::{Arg, ArgType, ArgType as A, Args, NONE, Spec};
-use crate::context::{Context, Names};
+use crate::context::{Context, Names, ProxyValue};
 use crate::expr::ParseEnv;
 use crate::place::{use_, use_ as U};
 use crate::registry::{Fetch, later_fetch, new_fetch as fetch, spec};
 use crate::sample::{Cursor, Data, Sample, SmpType as T, flag};
 use hap_core::number::{read_uint, strtol};
 use std::net::{IpAddr, SocketAddr};
+
+/// A timeout of the stream itself, as `set-timeout` leaves it.
+macro_rules! current_timeout {
+    ($name:literal, $use:expr, $value:ident) => {{
+        fn run(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+            let Some(value) = ctx.current_timeout(ProxyValue::$value) else {
+                return false;
+            };
+            smp.set_sint(value);
+            smp.flags = flag::VOL_TXN;
+            true
+        }
+        fetch($name, NONE, None, T::Sint, $use, run)
+    }};
+}
 
 const PP2_AUTHORITY: u8 = 0x02;
 const PP2_UNIQUE_ID: u8 = 0x05;
@@ -390,12 +405,12 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("fs.id", NONE, None, T::Str, U::L5CLI),
     later_fetch("fs.rst_code", NONE, None, T::Sint, U::L5CLI),
     // src/stream.c
-    later_fetch("cur_client_timeout", NONE, None, T::Sint, U::FTEND),
-    later_fetch("cur_connect_timeout", NONE, None, T::Sint, U::BKEND),
-    later_fetch("cur_queue_timeout", NONE, None, T::Sint, U::BKEND),
-    later_fetch("cur_server_timeout", NONE, None, T::Sint, U::BKEND),
-    later_fetch("cur_tarpit_timeout", NONE, None, T::Sint, U::FTEND | U::BKEND),
-    later_fetch("cur_tunnel_timeout", NONE, None, T::Sint, U::BKEND),
+    current_timeout!("cur_client_timeout", U::FTEND, ClientTimeout),
+    current_timeout!("cur_connect_timeout", U::BKEND, ConnectTimeout),
+    current_timeout!("cur_queue_timeout", U::BKEND, QueueTimeout),
+    current_timeout!("cur_server_timeout", U::BKEND, ServerTimeout),
+    current_timeout!("cur_tarpit_timeout", U::FTEND | U::BKEND, BackendTarpitTimeout),
+    current_timeout!("cur_tunnel_timeout", U::BKEND, TunnelTimeout),
     later_fetch("last_entity", NONE, None, T::Str, U::INTRN),
     later_fetch("last_rule_file", NONE, None, T::Str, U::INTRN),
     later_fetch("last_rule_line", NONE, None, T::Sint, U::INTRN),

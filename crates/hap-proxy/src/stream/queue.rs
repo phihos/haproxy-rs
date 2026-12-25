@@ -21,7 +21,7 @@ use crate::runtime::{ProxyState, Shared};
 use crate::server::queue::{Grant, Key, Queues};
 use crate::server::shutdown::Kill;
 use crate::server::state::Operational;
-use crate::server::{Failure, millis};
+use crate::server::Failure;
 
 /// A server's slot (`s->srv_conn`), given back on drop to whoever waits.
 pub(crate) struct Slot {
@@ -321,7 +321,7 @@ impl Stream<'_> {
         let first = *self.record.failure.get_or_insert(failure);
         let backend = &self.shared.proxies[self.backend];
         let retries = backend.connections.retry_on.contains(RetryOn::CONN_FAILED);
-        let connect = backend.timeouts.connect;
+        let connect = self.timeouts.connect(&backend.timeouts);
         // The attempts left are used up without being made or counted, so
         // that the client cannot have the server asked over and over.
         if failure == Failure::WrongName {
@@ -337,7 +337,7 @@ impl Stream<'_> {
         let alone = self.shared.states[self.backend].balancer.active_servers() <= 1;
         let delay = (failure == Failure::Refused && (!choose || alone)).then(|| {
             let second = Duration::from_secs(1);
-            millis(connect).map_or(second, |limit| limit.min(second))
+            connect.map_or(second, |limit| limit.min(second))
         });
         Retry::Again { delay, choose }
     }
@@ -553,6 +553,6 @@ impl Stream<'_> {
 
     /// `timeout queue`, which defaults to `timeout connect`.
     pub(crate) fn queue_timeout(&self) -> Option<Duration> {
-        millis(self.shared.proxies[self.backend].timeouts.queue)
+        self.timeouts.queue()
     }
 }

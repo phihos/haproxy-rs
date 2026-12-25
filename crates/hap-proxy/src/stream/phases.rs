@@ -233,11 +233,10 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
 
 /// The service takes over once the rules are done (`http_process_req_common`, `back_handle_st_req`).
 async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    let shared = stream.shared.clone();
     if stream.backend == stream.session.frontend {
         stream.front(|c| c.intercepted += 1);
     }
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     if let Err(intercept) = expect_continue(stream, client, timeout).await {
         return answer(stream, client, intercept).await;
     }
@@ -312,7 +311,7 @@ async fn forward_abandoned<C: Client>(stream: &mut Stream<'_>, client: &mut C) -
     if !shared.proxies[stream.backend].servers.is_empty() {
         return transfer::run(stream, client).await;
     }
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     {
         let (mut request, _) = client.split();
         tokio::select! {
@@ -326,7 +325,11 @@ async fn forward_abandoned<C: Client>(stream: &mut Stream<'_>, client: &mut C) -
 /// Holds a request for `timeout tarpit`. False if the client has left.
 async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
     let timeouts = &stream.shared.proxies[stream.backend].timeouts;
-    let Some(delay) = millis(timeouts.tarpit).or_else(|| millis(timeouts.connect)) else {
+    let Some(delay) = stream
+        .timeouts
+        .tarpit(timeouts)
+        .or_else(|| millis(timeouts.connect))
+    else {
         return true;
     };
     let (mut request, _) = client.split();
@@ -661,7 +664,7 @@ pub(super) async fn lua_wait<'a, C: Client>(
     client_deadline: &mut Option<Instant>,
 ) -> Result<Woken, Intercept<'a>> {
     let shared = stream.shared.clone();
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     let (mut request, _) = client.split();
     let until = match wake {
         Wake::Now => {
@@ -745,7 +748,7 @@ async fn hold_request<'a, C: Client>(
     wait: Wait,
 ) -> Result<(), Intercept<'a>> {
     let shared = stream.shared.clone();
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     let gone = Intercept::Abort(*b"CR");
     let left = |stream: &mut Stream<'_>| stream.record.request = stream.elapsed();
     match wait {

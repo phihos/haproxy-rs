@@ -379,6 +379,12 @@ pub trait Context {
         None
     }
 
+    /// One of the stream's own timeouts in milliseconds, which `set-timeout`
+    /// changes (`cur_client_timeout` and its siblings).
+    fn current_timeout(&self, _what: ProxyValue) -> Option<i64> {
+        None
+    }
+
     /// What has happened to the stream, for the `when` converter.
     fn condition(&self, _what: Condition) -> bool {
         false

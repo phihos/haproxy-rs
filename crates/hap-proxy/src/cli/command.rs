@@ -8,7 +8,7 @@ use hap_config::bind::{AccessLevel, SeverityOutput};
 use hap_core::fingerprint::Fingerprint;
 
 use super::input::{self, Command as Line};
-use super::{cache, filters, general, patterns, persistence, proxies, servers, ssl, stats};
+use super::{cache, filters, general, patterns, persistence, proxies, servers, ssl, stats, events::{self, Follow}};
 use crate::runtime::Shared;
 
 /// The levels of syslog messages have.
@@ -31,6 +31,8 @@ pub(super) enum Reply {
     Output(Vec<u8>),
     /// A dump which is made as it is sent.
     Dump(Dump),
+    /// The messages of a ring, followed if asked.
+    Follow(Follow),
 }
 
 /// What makes a long answer a part at a time.
@@ -129,6 +131,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     cache::COMMANDS,
     filters::COMMANDS,
     persistence::COMMANDS,
+    events::COMMANDS,
     ssl::COMMANDS,
 ];
 

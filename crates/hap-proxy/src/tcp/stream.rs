@@ -380,14 +380,15 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         let opened = if !allowed {
             Err(server::Failure::Refused)
         } else {
+            let connect_limit = stream.timeouts.connect(&backend.timeouts);
             let Stream { record, pipe, .. } = &mut *stream;
             let open = server::open(
-                backend,
                 &settings,
                 destination,
                 &options,
                 record,
                 &mut opening,
+                connect_limit,
                 std::future::pending(),
             );
             tokio::pin!(open);
@@ -454,23 +455,24 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     let header = &lease.key.proxy;
     // With TLS it went out ahead of the handshake.
     if !with_tls && !header.is_empty() {
-        let limit = millis(backend.timeouts.connect);
+        let limit = stream.timeouts.connect(&backend.timeouts);
         if write_all(&mut transport, header, limit).await.is_err() {
             end(stream, b'S', b'C');
             return Next::End;
         }
     }
     let timeouts = Timeouts {
-        idle: millis(backend.timeouts.server),
+        idle: stream.timeouts.server(&backend.timeouts),
         fin: millis(backend.timeouts.server_fin),
         independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
     };
+    let tunnel = stream.timeouts.tunnel(&backend.timeouts);
     let Some(pipe) = pipe(stream) else {
         return Next::End;
     };
-    pipe.set_tunnel(millis(backend.timeouts.tunnel));
+    pipe.set_tunnel(tunnel);
     pipe.connect(transport, timeouts);
-    stream.record.connect = stream.elapsed();
+    stream.server_established();
     stream.observe(Observed::Connected);
     *held = Some(Held { _connection: lease });
     Next::Go

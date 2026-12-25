@@ -161,12 +161,12 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
 /// `abort` completes first. Retrying is the caller's, which may choose another
 /// server for it. With TLS the handshake is part of the attempt.
 pub async fn open(
-    backend: &Proxy,
     server: &Settings,
     client_destination: Option<SocketAddr>,
     options: &ConnectOptions,
     record: &mut Record,
     opening: &mut Opening,
+    limit: Option<Duration>,
     abort: impl Future<Output = ()>,
 ) -> Result<Transport, Failure> {
     let (address, port) = destination(server, client_destination);
@@ -175,7 +175,6 @@ pub async fn open(
         Address::V6(ip) => LogAddress::Ip((ip, port).into()),
         _ => LogAddress::Unix,
     });
-    let limit = millis(backend.timeouts.connect);
     let attempt = async {
         match connect(&address, port, options) {
             Ok(connecting) => {

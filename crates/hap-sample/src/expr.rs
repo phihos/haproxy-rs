@@ -510,10 +510,7 @@ impl Expr {
                     format!("invalid args in converter '{}' : {e}", conv.name)
                 })?;
             }
-            match crate::conv::condition_of(conv, &list) {
-                Some(condition) => env.note_use(&format!("when({condition})")),
-                None => env.note_use(conv.name),
-            }
+            env.note_use(conv.name);
             self.convs.push(Converter { conv, args: list });
         }
         Ok(pos)

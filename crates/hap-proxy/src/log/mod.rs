@@ -7,6 +7,7 @@
 mod header;
 mod needs;
 mod record;
+mod sink;
 mod stream;
 mod target;
 
@@ -27,6 +28,7 @@ pub(crate) use stream::{
 
 pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
+pub(crate) use sink::{SINKS, Sinks};
 
 /// The levels of syslog the proxy uses.
 pub(crate) const ERR: u8 = 3;
@@ -95,6 +97,8 @@ pub(crate) struct Logs {
     tag: Vec<u8>,
     /// `log-send-hostname`
     host: Option<Vec<u8>>,
+    /// The event sinks `debug` writes to and `show events` reads.
+    pub sinks: Sinks,
     /// Numbers of streams and of sessions that fail without one
     /// (`global.req_count`).
     pub requests: AtomicU32,
@@ -119,6 +123,7 @@ impl Logs {
             .map(|l| l.max_len as usize)
             .fold(DEFAULT_LENGTH, usize::max);
         Logs {
+            sinks: Sinks::default(),
             proxies: proxies
                 .iter()
                 .map(|proxy| ProxyLog {
@@ -154,6 +159,28 @@ impl Logs {
     ) {
         let targets = &self.proxies[proxy].targets;
         self.send_to(targets, level, tag, message, structured, local_time);
+    }
+
+    /// A line for the sink `name`, which rings keep with priority and date.
+    pub fn event(&self, name: &[u8], message: &[u8], local_time: fn(i64) -> LocalTime) {
+        self.sinks.write(name, message, || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let date = header::Date {
+                local: local_time(now.as_secs() as i64),
+                micros: now.subsec_micros(),
+            };
+            let meta = header::Metadata {
+                host: None,
+                tag: b"",
+                pid: 0,
+                structured: b"",
+            };
+            let mut out = Vec::new();
+            header::build(&mut out, WireFormat::Timed, (0, 0), &meta, &date);
+            out
+        });
     }
 
     /// [`Logs::send`] to the `log` lines of `global`.

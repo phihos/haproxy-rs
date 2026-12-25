@@ -16,7 +16,6 @@ mod var;
 
 use crate::registry::Conv;
 
-pub(crate) use control::condition_of;
 pub(crate) use http::check_date_unit;
 
 pub(crate) const TABLES: &[&[Conv]] = &[

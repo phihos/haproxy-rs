@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::Mode;
+use hap_config::proxy::http_rules::TimeoutKind;
 use hap_config::proxy::persistence::CookieFlags;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
 use hap_net::ErrorCode;
-use hap_sample::Sample;
+use hap_sample::{Condition, Sample};
 use hap_sample::args::Arg;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
@@ -35,6 +36,40 @@ impl Stream<'_> {
 }
 
 impl hap_sample::Context for Stream<'_> {
+    fn current_timeout(&self, what: ProxyValue) -> Option<i64> {
+        use ProxyValue as V;
+        let kind = match what {
+            V::ClientTimeout => TimeoutKind::Client,
+            V::ServerTimeout => TimeoutKind::Server,
+            V::ConnectTimeout => TimeoutKind::Connect,
+            V::QueueTimeout => TimeoutKind::Queue,
+            V::TunnelTimeout => TimeoutKind::Tunnel,
+            V::BackendTarpitTimeout => TimeoutKind::Tarpit,
+            _ => return None,
+        };
+        let backend = &self.shared.proxies[self.backend].timeouts;
+        Some(self.timeouts.current(kind, backend).into())
+    }
+
+    fn condition(&self, what: Condition) -> bool {
+        match what {
+            Condition::Error => {
+                let http = self.shared.proxies[self.session.frontend].mode == Mode::Http;
+                self.record.redispatched
+                    || !matches!(self.termination[0], b'-' | b'L')
+                    || (self.termination[0] == b'-' && self.record.retries > 0)
+                    || (http && self.status >= 500)
+            }
+            Condition::Forwarded => self.server_conn.is_some(),
+            Condition::Applet => self.service_name.is_some(),
+        }
+    }
+
+    fn debug_event(&mut self, sink: &[u8], line: &[u8]) {
+        let logs = &self.shared.logs;
+        logs.event(sink, line, self.shared.local_time);
+    }
+
     fn lua_fetch(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
         crate::lua::run_fetch(self, name.as_bytes(), args, smp)
     }
@@ -473,6 +508,10 @@ impl Target for Stream<'_> {
 
     fn set_retries(&mut self, retries: i64) {
         self.max_retries = u32::try_from(retries).ok();
+    }
+
+    fn set_timeout(&mut self, kind: TimeoutKind, millis: u32) {
+        self.timeouts.set(kind, millis);
     }
 
     fn disable_l7_retry(&mut self) {

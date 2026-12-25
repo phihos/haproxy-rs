@@ -8,6 +8,7 @@
 
 mod cache;
 mod command;
+mod events;
 mod filters;
 mod general;
 mod input;
@@ -72,6 +73,35 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                 for command in line.commands() {
                     let last = command.last;
                     let mut out = match client.execute(&command) {
+                        Reply::Follow(mut follow) => {
+                            let waited = loop {
+                                let mut part = Vec::new();
+                                let ring = client.shared.logs.sinks.ring(&follow.sink);
+                                let added = ring.map(|ring| ring.added.notified());
+                                follow.read(&client.shared, &mut part);
+                                if !follow.wait {
+                                    break Ok(part);
+                                }
+                                if write_all(&mut writer, &part, client.timeout).await.is_err() {
+                                    break Err(());
+                                }
+                                let Some(added) = added else {
+                                    break Ok(Vec::new());
+                                };
+                                tokio::select! {
+                                    () = added => {}
+                                    // Any key stops it, as does the end.
+                                    read = reader.read(&mut chunk) => match read {
+                                        Ok(n) if n > 0 && follow.uninterruptible => {}
+                                        _ => break Err(()),
+                                    },
+                                }
+                            };
+                            match waited {
+                                Ok(out) => out,
+                                Err(()) => break 'connection,
+                            }
+                        }
                         Reply::Silent => Vec::new(),
                         Reply::Message(severity, text) => message(&client, severity, &text),
                         Reply::Output(out) => out,

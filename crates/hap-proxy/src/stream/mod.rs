@@ -24,6 +24,7 @@ pub(crate) mod options;
 mod phases;
 pub(crate) mod queue;
 mod service;
+mod timeouts;
 mod transfer;
 mod tunnel;
 mod upstream;
@@ -119,6 +120,7 @@ pub struct Stream<'a> {
     pub(crate) no_credentials: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
+    pub(crate) timeouts: timeouts::Timeouts,
     /// The request asks for a WebSocket (`SF_WEBSOCKET`).
     pub(crate) websocket: bool,
     /// The client left while its request was awaited. The rules still run,
@@ -223,6 +225,7 @@ impl<'a> Stream<'a> {
         let frontend = &shared.proxies[session.frontend];
         let client_version = request.request_line().map(|line| line.version.clone());
         let captured = Captured::new(frontend);
+        let timeouts = timeouts::Timeouts::new(&frontend.timeouts);
         let client = Addresses {
             source: session.source,
             destination: session.destination,
@@ -251,6 +254,7 @@ impl<'a> Stream<'a> {
             early: 0,
             hardening: [None; 2],
             first,
+            timeouts,
             to_proxy: false,
             no_credentials: false,
             client_left: false,
@@ -329,6 +333,13 @@ impl<'a> Stream<'a> {
         self.session.accepted_at.elapsed().as_millis() as i64
     }
 
+    /// A server has the stream: the timeouts no rule has set are the backend's.
+    pub(crate) fn server_established(&mut self) {
+        self.record.connect = self.elapsed();
+        let timeouts = &self.shared.proxies[self.backend].timeouts;
+        self.timeouts.connected(timeouts);
+    }
+
     /// The backend is chosen and counts the stream from now on.
     pub(crate) fn assign_backend(&mut self) {
         let state = &self.shared.states[self.backend];
@@ -336,9 +347,12 @@ impl<'a> Stream<'a> {
         state.current.fetch_add(1, Ordering::Relaxed);
         self.assigned = true;
         // Another backend than the frontend brings its own `retries`.
-        if self.backend != self.session.frontend {
+        let another = self.backend != self.session.frontend;
+        if another {
             self.max_retries = None;
         }
+        let timeouts = &self.shared.proxies[self.backend].timeouts;
+        self.timeouts.assign(timeouts, another);
         self.count_backend();
     }
 

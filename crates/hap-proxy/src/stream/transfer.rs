@@ -227,7 +227,7 @@ pub(super) async fn answer<C: Client>(
     }
     client.notice_early().await;
     let shared = stream.shared.clone();
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     let drains = client.drains();
     let complete = {
         let (mut request, mut response) = client.split();
@@ -408,7 +408,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             }
             Found::Stream(handle) => {
                 // Another stream may still be making the connection.
-                let limit = millis(backend.timeouts.connect);
+                let limit = stream.timeouts.connect(&backend.timeouts);
                 let ready = {
                     let (mut request, _) = client.split();
                     let ready = async {
@@ -437,7 +437,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             }
         };
         (stream.record.source_address, stream.record.server_address) = addresses;
-        stream.record.connect = stream.elapsed();
+        stream.server_established();
         stream.record.reused = true;
         stream.server_conn = Some(server::ServerConn {
             tls,
@@ -484,7 +484,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             stream.record.source_address =
                 Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
         }
-        stream.record.connect = stream.elapsed();
+        stream.server_established();
         let mut lease = lease;
         lease.log_addresses = (stream.record.source_address, stream.record.server_address);
         let connection =
@@ -521,12 +521,12 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let opened = {
         let (mut request, _) = client.split();
         server::open(
-            backend,
             &settings,
             stream.client.destination,
             &options,
             &mut stream.record,
             &mut opening,
+            stream.timeouts.connect(&backend.timeouts),
             // abortonclose, which HTTP has unless told otherwise
             request.gone(None),
         )
@@ -536,7 +536,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     let mut transport = match opened {
         Ok(transport) => {
-            stream.record.connect = stream.elapsed();
+            stream.server_established();
             transport
         }
         Err(failure) => {
@@ -545,7 +545,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         }
     };
     if opening.tls.is_none() && !proxy_header.is_empty() {
-        let limit = millis(backend.timeouts.connect);
+        let limit = stream.timeouts.connect(&backend.timeouts);
         if write_all(&mut transport, &proxy_header, limit)
             .await
             .is_err()
@@ -818,7 +818,7 @@ async fn forward<C: Client>(
                     .is_err()
                 {
                     // The server has what preceded the fault.
-                    let timeout = millis(backend.timeouts.server);
+                    let timeout = stream.timeouts.server(&backend.timeouts);
                     let _ = write_all(writer, &head, timeout).await;
                     server.close(true).await;
                     stream.end(b"IH");
@@ -883,9 +883,10 @@ async fn forward<C: Client>(
         retry_on,
         ..Progress::default()
     };
-    let frontend = &shared.proxies[stream.session.frontend];
-    let client_timeout = millis(frontend.timeouts.client);
-    let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
+    let client_timeout = stream.timeouts.client();
+    let server_timeout = stream
+        .timeouts
+        .server(&shared.proxies[stream.backend].timeouts);
     let server_name = backend
         .connections
         .server_name_header
@@ -1841,8 +1842,8 @@ async fn receive_response<'r>(
     }
     let mut started = false;
     let mut filtered_head = false;
-    let server_timeout = millis(backend.timeouts.server);
-    let client_timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let mut server_timeout = stream.timeouts.server(&backend.timeouts);
+    let mut client_timeout = stream.timeouts.client();
     let mut closed = false;
     let mut head_done = false;
     let mut counted = false;
@@ -2089,6 +2090,9 @@ async fn receive_response<'r>(
                 log::response_read(stream);
             }
         }
+        // `set-timeout` of a response rule.
+        server_timeout = stream.timeouts.server(&backend.timeouts);
+        client_timeout = stream.timeouts.client();
         // Whether a filter of the response waits, and whether it has let something go.
         let mut filter_waits = false;
         let mut went = false;

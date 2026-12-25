@@ -8,12 +8,10 @@
 //! [`ParseEnv::unanswered`]: crate::expr::ParseEnv::unanswered
 
 /// What is missing, and the keywords that wait for it. Aliases of log-formats
-/// are written `%name`, and `when` with the condition it asks about.
+/// are written `%name`.
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Context::process_uuid for the worker", &["worker_id"]),
-    ("Context::condition", &["when(normal)", "when(error)", "when(forwarded)", "when(toapplet)", "when(processed)"]),
-    ("Context::debug_event", &["debug"]),
     ("Context::measure: CpuCalls, CpuTime, Latency", &["cpu_calls", "cpu_ns_avg", "cpu_ns_tot", "lat_ns_avg", "lat_ns_tot"]),
     ("Context::measure: CpuUsageThread, CpuUsageGroup, CpuUsageProcess", &["cpu_usage_grp", "cpu_usage_proc", "cpu_usage_thr"]),
     ("TLS: the sample data of the connections (samples-tls)", &[
@@ -66,8 +64,7 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "accept_date", "bc_dst", "bc_dst_port",
         "bc_glitches", "bc_http_major", "bc_nb_streams", "bc_rtt", "bc_rttvar",
         "bc_settings_streams_limit", "bc_src", "bc_src_port", "bs.aborted", "bs.debug_str", "bs.id",
-        "bs.rst_code", "cur_client_timeout", "cur_connect_timeout",
-        "cur_queue_timeout", "cur_server_timeout", "cur_tarpit_timeout", "cur_tunnel_timeout",
+        "bs.rst_code",
         "dst_conn", "dst_is_local", "fc_dst_is_local", "fc_fackets", "fc_glitches", "fc_http_major", "fc_lost",
         "fc_nb_streams", "fc_rcvd_proxy", "fc_reordering",
         "fc_retrans", "fc_rtt", "fc_rttvar", "fc_sacked", "fc_saved_syn",

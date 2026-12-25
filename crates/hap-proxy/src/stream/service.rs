@@ -16,7 +16,6 @@ use super::{Outcome, Stream};
 use crate::filters::{Facts, Failed, Filters, Step as FilterStep, Which};
 use crate::log;
 use crate::lua::Wake;
-use crate::server::millis;
 use crate::service::{Io, Service, Step};
 use crate::tcp::content::{Look, ResponseContent};
 use crate::{errors, runtime::Shared};
@@ -334,7 +333,7 @@ pub(super) async fn run<C: Client>(
     mut service: Box<dyn Service>,
 ) -> Outcome {
     let shared = stream.shared.clone();
-    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let timeout = stream.timeouts.client();
     let capacity = shared.message_capacity();
     let bufsize = shared.global.tune.bufsize as usize;
     let limit = bufsize.saturating_sub(shared.global.tune.max_rewrite.max(0) as usize);
