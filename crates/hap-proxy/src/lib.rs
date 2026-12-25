@@ -97,6 +97,9 @@ pub enum Owner {
     Frontend { proxy: usize, bind: usize },
     /// A `stats socket` line.
     Cli { bind: usize },
+    /// The `bind` or `dgram-bind` line at `bind` of the `log-forward` section
+    /// at `section`.
+    Forward { section: usize, bind: usize },
 }
 
 /// What start-up knows of the process, which `show info` reports.
@@ -173,6 +176,7 @@ pub struct LogSections {
     /// All sinks in the order they were named.
     pub sinks: hap_config::sections::ring::Sinks,
     pub rings: Vec<hap_config::sections::ring::Ring>,
+    pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -284,6 +288,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         logs: log::Logs::new(
             &global,
             &proxies,
+            std::mem::take(&mut setup.log_sections.forwards),
             log::Sinks::new(&setup.log_sections.sinks, &setup.log_sections.rings),
         ),
         client_parser: parser_options(&global, true),
@@ -353,6 +358,9 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
     let line = match owner {
         Owner::Frontend { proxy, bind } => &shared.proxies[proxy].binds[bind],
         Owner::Cli { bind } => &shared.global.stats.sockets[bind],
+        Owner::Forward { section, bind } => {
+            &shared.logs.forward_sections[section].proxy.binds[bind]
+        }
     };
     let bases: Vec<usize> = (0..=threads.iter().map(|t| t.group).max().unwrap_or(0))
         .map(|group| threads.iter().filter(|t| t.group < group).count())
@@ -381,10 +389,7 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
 type Prepared = (Arc<Shared>, Vec<(Socket, Receiver)>);
 
 /// The shared state and the sockets as the threads take them.
-fn prepare(
-    setup: &mut Setup,
-    threads: &[ThreadInfo],
-) -> Result<Prepared, String> {
+fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String> {
     let mut global = std::mem::take(&mut setup.global);
     // Rules never get more than half of a buffer (`init`).
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
@@ -404,6 +409,10 @@ fn prepare(
             Owner::Cli { bind } => {
                 command_sockets += 1;
                 (shared.global.stats.sockets[bind].max_conn, command_sockets)
+            }
+            Owner::Forward { section, bind } => {
+                let line = &shared.logs.forward_sections[section].proxy.binds[bind];
+                (line.max_conn, line.id.unwrap_or(bind as u32 + 1))
             }
         };
         let connections = Arc::new(AtomicU32::new(0));
@@ -497,23 +506,36 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
 /// first, then the others.
 fn soft_stop(shared: &Arc<Shared>, warn: &mut dyn FnMut(String)) {
     shared.state.send_replace(State::Stopping);
-    let listens = |p: &Proxy| p.caps.contains(Caps::FE) && !p.binds.is_empty();
-    let order = [true, false].into_iter().flat_map(|wanted| {
-        shared
-            .proxies
+    // Those of the `log-forward` sections are among the others in the order
+    // the file declares them.
+    let mut all: Vec<(&Proxy, u64, u64)> = shared
+        .proxies
+        .iter()
+        .zip(&shared.states)
+        // One that `shutdown frontend` stopped has said so.
+        .filter(|(p, state)| !p.disabled && state.status() != Status::Stopped)
+        .map(|(p, state)| {
+            let accepted = state.accepted.load(Ordering::Relaxed);
+            (p, accepted, state.streams.load(Ordering::Relaxed))
+        })
+        .collect();
+    for section in &shared.logs.forward_sections {
+        let (file, line) = (&section.proxy.file, section.proxy.line);
+        let same = |(p, ..): &(&Proxy, u64, u64)| p.file == *file;
+        let at = all
             .iter()
-            .zip(&shared.states)
-            // One that `shutdown frontend` stopped has said so.
-            .filter(move |(p, state)| {
-                !p.disabled && state.status() != Status::Stopped && listens(p) == wanted
-            })
-    });
-    for (proxy, state) in order {
+            .position(|other| same(other) && other.0.line > line)
+            .or_else(|| all.iter().rposition(same).map(|at| at + 1))
+            .unwrap_or(all.len());
+        let accepted = section.accepted.load(Ordering::Relaxed);
+        all.insert(at, (&section.proxy, accepted, 0));
+    }
+    let listens = |p: &Proxy| p.caps.contains(Caps::FE) && !p.binds.is_empty();
+    all.sort_by_key(|(proxy, ..)| !listens(proxy));
+    for (proxy, accepted, streams) in all {
         let message = format!(
-            "Proxy {} stopped (cumulated conns: FE: {}, BE: {}).",
+            "Proxy {} stopped (cumulated conns: FE: {accepted}, BE: {streams}).",
             String::from_utf8_lossy(&proxy.name),
-            state.accepted.load(Ordering::Relaxed),
-            state.streams.load(Ordering::Relaxed),
         );
         log::proxy_event(shared, proxy, log::WARNING, &message);
         warn(message);

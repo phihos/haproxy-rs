@@ -237,7 +237,10 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, 0));
     set(inf::BYTES_OUT_RATE, Field::u64(RATE, 0));
     set(inf::DEBUG_COMMANDS_ISSUED, Field::u32(GAUGE, 0));
-    set(inf::CUM_LOG_MSGS, Field::u32(COUNTER, 0));
+    set(
+        inf::CUM_LOG_MSGS,
+        Field::u32(COUNTER, shared.logs.received.load(Ordering::Relaxed)),
+    );
     set(inf::TAINTED, Field::str(*b"SGP", "0"));
     set(inf::WARNINGS, Field::u32(COUNTER, load(&shared.warnings)));
     set(

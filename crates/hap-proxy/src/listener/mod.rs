@@ -74,6 +74,12 @@ impl Counts {
             }
             // `stats socket` is not held to `global.maxconn`, and has the
             // limit of the CLI's frontend.
+            Owner::Forward { section, .. } => {
+                let section = &shared.logs.forward_sections[section];
+                let frontend = Count::take(&section.connections, section.proxy.max_conn)?;
+                let limit = shared.max_connections.load(Ordering::Relaxed);
+                (frontend, Some(Count::take(&shared.connections, limit)?))
+            }
             Owner::Cli { .. } => {
                 let limit = shared.global.stats.max_conn.max(0) as u32;
                 (Count::take(&shared.cli_connections, limit)?, None)
@@ -221,7 +227,7 @@ fn accept(
     // Looked at again here: another thread may have taken what was left.
     let frontend = match socket.owner {
         Owner::Frontend { proxy, bind } => Some((proxy, bind)),
-        Owner::Cli { .. } => None,
+        Owner::Cli { .. } | Owner::Forward { .. } => None,
     };
     if let Some((proxy, bind)) = frontend
         && let Some(wait) = rate_wait(shared, proxy, bind)
@@ -295,12 +301,22 @@ fn count(shared: &Shared, socket: &Socket) {
     let mut totals = shared.totals.lock();
     totals.maxconn_reached += u32::from(reached);
     totals.connections += 1;
-    let Owner::Frontend { proxy, .. } = socket.owner else {
+    let proxy = match socket.owner {
+        Owner::Frontend { proxy, .. } => proxy,
         // The connection is a stream of the command line's own.
-        totals.streams += 1;
-        totals.current_streams += 1;
-        shared.logs.requests.fetch_add(1, Ordering::Relaxed);
-        return;
+        Owner::Cli { .. } => {
+            totals.streams += 1;
+            totals.current_streams += 1;
+            shared.logs.requests.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        // Its stream comes after its handshakes.
+        Owner::Forward { section, .. } => {
+            totals.conn_rate.count(now);
+            let section = &shared.logs.forward_sections[section];
+            section.accepted.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
     };
     totals.conn_rate.count(now);
     drop(totals);
@@ -385,6 +401,9 @@ pub async fn run(
     receiver: Receiver,
 ) {
     if receiver.endpoint().datagram {
+        if let Owner::Forward { section, .. } = socket.owner {
+            return crate::log::receive::datagrams(shared, section, receiver).await;
+        }
         return crate::quic::listen(shared, thread, socket, receiver).await;
     }
     let mut registered = Some(register(&receiver));
@@ -542,6 +561,20 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
         return;
     };
     match socket.owner {
+        Owner::Forward { section, bind } => {
+            transport.apply_client_options(&ClientOptions {
+                sndbuf: size(shared.global.tune.client_sndbuf),
+                rcvbuf: size(shared.global.tune.client_rcvbuf),
+                ..ClientOptions::default()
+            });
+            let source = peer.inet().map(|a| a.ip());
+            spawn_local(async move {
+                crate::log::receive::connection(shared.clone(), section, bind, transport, source)
+                    .await;
+                shared.totals.lock().current_streams -= 1;
+                drop(slot);
+            });
+        }
         Owner::Cli { bind } => {
             spawn_local(async move {
                 cli::run(shared, bind, transport).await;

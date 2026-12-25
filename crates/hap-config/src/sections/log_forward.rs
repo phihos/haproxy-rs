@@ -229,7 +229,6 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     let forwards = &mut context.sections.log_forwards;
     forwards.current = Some(Current::Section(forwards.list.len()));
     forwards.list.push(*forward);
-    context.not_served(b"log-forward");
     status
 }
 

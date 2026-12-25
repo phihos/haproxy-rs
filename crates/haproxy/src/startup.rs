@@ -27,6 +27,7 @@ use crate::listeners::{self, OldProcesses};
 use crate::output;
 use crate::privileges::{self, OldPids, Root};
 use crate::process::{self, OpenFiles, Readiness, Restrictions};
+use hap_config::bind::BindLine;
 
 /// What the start needs.
 pub struct Start<'a> {
@@ -47,6 +48,7 @@ pub struct Start<'a> {
     pub caches: Vec<CacheSection>,
     /// The `ring` sections.
     pub rings: Vec<hap_config::sections::ring::Ring>,
+    pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -76,6 +78,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         userlists,
         caches,
         rings,
+        forwards,
         mailers,
         env,
         unserved,
@@ -96,7 +99,13 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    let tls = match hap_proxy::tls::Tls::new(&global, &proxies.list, &ticket_files(&proxies)) {
+    let of_forwards: Vec<&hap_config::proxy::Proxy> = forwards.iter().map(|f| &*f.proxy).collect();
+    let tls = hap_proxy::tls::Tls::new(&global, &proxies.list, &ticket_files(&proxies));
+    let tls = tls.and_then(|mut tls| {
+        tls.add_forwards(&global, &of_forwards)?;
+        Ok(tls)
+    });
+    let tls = match tls {
         Ok(tls) => tls,
         Err(message) => {
             diag.alert(message);
@@ -104,7 +113,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         }
     };
     // The sockets of proxies count, though the runtime will bind them.
-    let listening = listeners::count(&global) + proxies.sockets();
+    let forwarding: usize = forwards
+        .iter()
+        .flat_map(|f| &f.proxy.binds)
+        .map(BindLine::sockets)
+        .sum();
+    let listening = listeners::count(&global) + forwarding + proxies.sockets();
     let mut input = Input::new(
         &global,
         process::descriptor_limits_at_boot(),
@@ -168,7 +182,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
     let Some(bound) = listeners::bind_all(
         &global,
-        &proxies.list,
+        (&proxies.list, &forwards),
         max_conn,
         limits.maxsock,
         &mut old,
@@ -342,6 +356,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let log_sections = hap_proxy::LogSections {
         sinks: std::mem::take(&mut proxies.sample.sinks),
         rings,
+        forwards,
     };
     let list = std::mem::take(&mut proxies.list);
     let vars = std::mem::take(&mut proxies.sample.vars);

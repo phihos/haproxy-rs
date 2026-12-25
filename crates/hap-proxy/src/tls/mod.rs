@@ -91,6 +91,11 @@ impl Tls {
         Some(self.lines.get(&(frontend, bind))?.read().clone())
     }
 
+    /// [`Tls::line`] of a `log-forward` section.
+    pub(crate) fn forward_line(&self, section: usize, bind: usize) -> Option<Arc<Server>> {
+        self.line(forward_key(section), bind)
+    }
+
     /// Puts `server` where the line is read from: handshakes that begin now
     /// see all of it.
     pub(crate) fn replace(&self, frontend: usize, bind: usize, server: Arc<Server>) {
@@ -98,6 +103,12 @@ impl Tls {
             *line.write() = server;
         }
     }
+}
+
+/// Where the lines of a `log-forward` section are among those of the
+/// frontends, which it is none of.
+fn forward_key(section: usize) -> usize {
+    usize::MAX - section
 }
 
 /// Whether the `bind` line of the session has TLS (`conn_is_ssl()` of its

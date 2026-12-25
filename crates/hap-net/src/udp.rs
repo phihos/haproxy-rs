@@ -3,14 +3,14 @@
 
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 
 use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg,
 };
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::Interest;
-use tokio::net::UdpSocket;
+use tokio::net::{UdpSocket, UnixDatagram};
 
 use crate::connect::PortLease;
 use crate::listen::{BindOptions, Receiver};
@@ -86,6 +86,16 @@ impl Receiver {
             port,
             _lease: None,
         })
+    }
+}
+
+impl Receiver {
+    /// The same of a UNIX socket of datagrams.
+    pub fn unix_datagrams(&self) -> io::Result<UnixDatagram> {
+        let socket =
+            std::os::unix::net::UnixDatagram::from(OwnedFd::from(self.socket.try_clone()?));
+        socket.set_nonblocking(true)?;
+        UnixDatagram::from_std(socket)
     }
 }
 

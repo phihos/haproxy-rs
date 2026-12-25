@@ -7,9 +7,11 @@
 pub(crate) mod forward;
 mod header;
 mod needs;
+pub(crate) mod receive;
 mod record;
 mod sink;
 mod stream;
+mod syslog;
 mod target;
 
 use hap_core::slots::Slots;
@@ -18,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::logging::{LogTarget, Logger, WireFormat};
+use hap_config::sections::log_forward::LogForward;
 use hap_sample::LocalTime;
 use parking_lot::Mutex;
 
@@ -150,6 +153,10 @@ pub(crate) struct Logs {
     pub sinks: Sinks,
     /// The servers of the rings.
     pub forwarders: Vec<forward::Forwarder>,
+    /// The `log-forward` sections.
+    pub forward_sections: Vec<receive::Section>,
+    /// The messages they have received.
+    pub received: AtomicU64,
     /// Numbers of streams and of sessions that fail without one
     /// (`global.req_count`).
     pub requests: AtomicU32,
@@ -166,7 +173,12 @@ fn program_name() -> Vec<u8> {
 }
 
 impl Logs {
-    pub fn new(global: &Global, proxies: &Slots<Proxy>, mut sinks: Sinks) -> Logs {
+    pub fn new(
+        global: &Global,
+        proxies: &Slots<Proxy>,
+        forwards: Vec<LogForward>,
+        mut sinks: Sinks,
+    ) -> Logs {
         let longest = global
             .loggers
             .iter()
@@ -175,10 +187,25 @@ impl Logs {
             .fold(DEFAULT_LENGTH, usize::max);
         // The order in which `show events` lists them.
         let of_proxies = || proxies.iter().flat_map(|p| &p.logging.loggers);
-        implicit_rings(&mut sinks, global.loggers.iter().chain(of_proxies()));
-        let forwarders = implicit_servers(&sinks, global.loggers.iter().chain(of_proxies()));
+        // Those of the `log-forward` sections come last first.
+        let of_forwards = || forwards.iter().rev().flat_map(|f| &f.proxy.logging.loggers);
+        let all = || {
+            global
+                .loggers
+                .iter()
+                .chain(of_proxies())
+                .chain(of_forwards())
+        };
+        implicit_rings(&mut sinks, all());
+        let forwarders = implicit_servers(&sinks, all());
+        let forward_sections = forwards
+            .into_iter()
+            .map(|f| receive::Section::new(f, |loggers| targets(loggers, &sinks)))
+            .collect();
         Logs {
             forwarders,
+            forward_sections,
+            received: AtomicU64::new(0),
             proxies: proxies.iter().map(|p| ProxyLog::new(p, &sinks)).collect(),
             global: targets(&global.loggers, &sinks),
             sinks,
@@ -239,9 +266,6 @@ impl Logs {
         structured: &[u8],
         local_time: fn(i64) -> LocalTime,
     ) {
-        // historically some messages end with newlines or zeros
-        let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
-        let message = &message[..end.map_or(0, |at| at + 1)];
         let pid = std::process::id().to_string();
         // Trailing spaces of the structured data are dropped.
         let end = structured.iter().rposition(|&c| c != b' ');
@@ -253,24 +277,45 @@ impl Logs {
             ..Metadata::default()
         };
         let clock = Clock::now(local_time);
+        self.deliver(targets, (Some(level), None), &meta, clock, message);
+    }
+
+    /// Sends a message to those of `targets` which want its level. One
+    /// without a level passes all of them, and one without a facility has that
+    /// of the `log` line.
+    fn deliver(
+        &self,
+        targets: &[Target],
+        (level, facility): (Option<u8>, Option<u8>),
+        meta: &Metadata<'_>,
+        clock: Clock,
+        message: &[u8],
+    ) {
+        let empty = message.is_empty();
+        // historically some messages end with newlines or zeros
+        let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
+        let message = &message[..end.map_or(0, |at| at + 1)];
         let mut number = 0;
         for target in targets {
             let logger = &target.logger;
-            if level > logger.level || !target.takes() {
+            if level.is_some_and(|level| level > logger.level) || !target.takes() {
                 continue;
             }
             number += 1;
-            if message.is_empty() {
+            if empty {
                 continue;
             }
-            let priority = (logger.facility, level.max(logger.min_level));
+            let priority = (
+                facility.unwrap_or(logger.facility),
+                level.map_or(logger.min_level, |level| level.max(logger.min_level)),
+            );
             if let Destination::Ring(at) = target.destination {
                 if let Some(sink) = self.sinks.get(at) {
                     let header = Header {
                         format: logger.format,
                         facility: priority.0,
                         level: priority.1,
-                        meta,
+                        meta: *meta,
                         clock,
                     };
                     // Room is left for the line feed a forwarder may add.
@@ -280,7 +325,7 @@ impl Logs {
                 continue;
             }
             let mut line = Vec::new();
-            header::build(&mut line, logger.format, priority, &meta, &clock);
+            header::build(&mut line, logger.format, priority, meta, &clock);
             line.extend_from_slice(message);
             line.truncate((logger.max_len as usize).saturating_sub(1));
             line.push(b'\n');

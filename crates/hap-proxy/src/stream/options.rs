@@ -200,7 +200,7 @@ pub(crate) fn listener_name<'a>(shared: &'a Shared, session: &Session) -> &'a [u
             .name
             .as_deref()
             .unwrap_or_default(),
-        crate::Owner::Cli { .. } => &[],
+        crate::Owner::Cli { .. } | crate::Owner::Forward { .. } => &[],
     }
 }
 

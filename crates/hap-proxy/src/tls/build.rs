@@ -13,7 +13,7 @@ use hap_tls::server::{
 };
 use hap_tls::store::{CaFile, CertificateData};
 
-use super::Tls;
+use super::{Tls, forward_key};
 use crate::server::tls::Clients;
 
 /// `bufsize` below which C does not offer HTTP/2 on its own.
@@ -223,6 +223,40 @@ fn line(
 }
 
 impl Tls {
+    /// Makes what the `bind` lines with `ssl` of the `log-forward` sections
+    /// serve, `sections` being theirs in order.
+    pub fn add_forwards(&mut self, global: &Global, sections: &[&Proxy]) -> Result<(), String> {
+        for (at, proxy) in sections.iter().enumerate() {
+            for (number, bind) in proxy.binds.iter().enumerate() {
+                if !bind.tls.enabled {
+                    continue;
+                }
+                let keys = TicketKeys::random().map(Arc::new);
+                let keys = keys.ok_or("Cannot get random numbers for TLS tickets.")?;
+                let server = line(
+                    global,
+                    proxy,
+                    bind,
+                    &self.sessions,
+                    &keys,
+                    &self.ticket_files,
+                )
+                .map_err(|why| {
+                    format!(
+                        "Proxy '{}': cannot serve bind '{}' at [{}:{}]: {why}.",
+                        String::from_utf8_lossy(&proxy.name),
+                        String::from_utf8_lossy(&bind.argument),
+                        String::from_utf8_lossy(&bind.file),
+                        bind.line
+                    )
+                })?;
+                let server = parking_lot::RwLock::new(Arc::new(server));
+                self.lines.insert((forward_key(at), number), server);
+            }
+        }
+        Ok(())
+    }
+
     /// Makes what every `bind` line with `ssl` of `proxies` serves.
     /// `ticket_files` has the content of each `tls-ticket-keys` file. The
     /// error is what the start says.

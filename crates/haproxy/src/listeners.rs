@@ -10,6 +10,7 @@ use std::time::Duration;
 use hap_config::diag::Diagnostics;
 use hap_config::global::{BindLine, Global};
 use hap_config::proxy::Proxy;
+use hap_config::sections::log_forward::LogForward;
 use hap_core::addr::{Address, Protocol};
 use hap_net::{
     BindOptions, Endpoint, ErrorFlags, InheritedFds, Receiver, Status, bind_receiver,
@@ -46,11 +47,16 @@ struct Listener<'a> {
 
 /// The number of sockets `global` listens on.
 pub fn count(global: &Global) -> usize {
-    listeners(global, &[], 0).len()
+    listeners(global, &[], &[], 0).len()
 }
 
 /// Every socket to bind, `max_conn` being what a proxy without `maxconn` gets.
-fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec<Listener<'a>> {
+fn listeners<'a>(
+    global: &'a Global,
+    proxies: &'a [Proxy],
+    forwards: &'a [LogForward],
+    max_conn: u32,
+) -> Vec<Listener<'a>> {
     let mut all = Vec::new();
     let mut add = |line: &'a BindLine, owner, frontend, backlog| {
         // `tune.quic.listen off` leaves them unbound.
@@ -78,7 +84,16 @@ fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec
                         address: parsed.address.clone(),
                         port: port as u16,
                         mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
-                        datagram: matches!(protocol, Protocol::Quic4 | Protocol::Quic6),
+                        datagram: matches!(
+                            protocol,
+                            Protocol::Quic4
+                                | Protocol::Quic6
+                                | Protocol::Udp4
+                                | Protocol::Udp6
+                                | Protocol::UnixDgram
+                                | Protocol::AbnsDgram
+                                | Protocol::AbnszDgram
+                        ),
                     },
                     inherited,
                     bound: None,
@@ -102,6 +117,14 @@ fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec
             let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, own);
             let frontend = (p.type_name(), p.name.as_slice());
             add(line, Owner::Frontend { proxy, bind }, frontend, backlog);
+        }
+    }
+    for (section, f) in forwards.iter().enumerate() {
+        let p = &f.proxy;
+        for (bind, line) in p.binds.iter().enumerate() {
+            let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, p.max_conn);
+            let frontend = ("frontend", p.name.as_slice());
+            add(line, Owner::Forward { section, bind }, frontend, backlog);
         }
     }
     // C binds protocol by protocol, in this order.
@@ -203,7 +226,7 @@ fn bind_once(
 /// alerts of a failure.
 pub fn bind_all(
     global: &Global,
-    proxies: &[Proxy],
+    (proxies, forwards): (&[Proxy], &[LogForward]),
     max_conn: u32,
     max_fd: i64,
     old: &mut dyn OldProcesses,
@@ -232,7 +255,7 @@ pub fn bind_all(
             ..BindOptions::default()
         }
     };
-    let mut all = listeners(global, proxies, max_conn);
+    let mut all = listeners(global, proxies, forwards, max_conn);
     let mut inherited = InheritedFds::default();
     let mut retry = RETRIES;
     let flags = loop {

@@ -547,7 +547,12 @@ fn create_unix(
     options: &BindOptions,
     replacement: Option<&Replacement>,
 ) -> Result<Socket, Failure> {
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).map_err(|e| {
+    let kind = if endpoint.datagram {
+        Type::DGRAM
+    } else {
+        Type::STREAM
+    };
+    let socket = Socket::new(Domain::UNIX, kind, None).map_err(|e| {
         Failure(
             FATAL_ALERT,
             format!("cannot create receiving socket ({})", sys::error_text(&e)),
@@ -609,7 +614,8 @@ impl Receiver {
     }
 
     fn listen_unix(self, options: &BindOptions) -> (Status, Option<Self>) {
-        if !accepting(self.as_raw_fd())
+        if !self.endpoint.datagram
+            && !accepting(self.as_raw_fd())
             && let Err(e) = self.socket.listen(backlog(options))
         {
             let status = Status {
