@@ -544,7 +544,11 @@ async fn request_rules<'a, C: Client>(
                     // The function has one more turn, and may still say what happens.
                     Woken::Late => *b"cR",
                 };
+                // With the client gone or late C's function still counts as
+                // the one which waits.
+                let entities = stream.entities.save();
                 let verdict = http_rules::run(sets, name, Phase::Request, stream, &mut at);
+                stream.entities.restore(entities);
                 if woken == Woken::Late
                     && let Some(end) = intercept(verdict, Phase::Request)
                 {
@@ -555,7 +559,9 @@ async fn request_rules<'a, C: Client>(
             }
             Verdict::Wait(wait) => {
                 hold_request(stream, client, wait).await?;
-                stream.entities.resume();
+                if !stream.client_left {
+                    stream.entities.resume();
+                }
             }
             Verdict::Done => return Ok(false),
             Verdict::Abandon => {
@@ -846,7 +852,12 @@ async fn hold_request<'a, C: Client>(
                 let held = log::payload(&stream.request);
                 let received = tokio::select! {
                     received = request.receive(&mut stream.request, timeout) => received,
-                    () = expired => Err(RequestError::TimedOut),
+                    () = expired => {
+                        if !no_fail {
+                            stream.entities.gave_up(false);
+                        }
+                        Err(RequestError::TimedOut)
+                    }
                 };
                 stream.body_sizes[0] = request.body_size();
                 stream.hardening[0] = Some(request.hardening());
@@ -854,7 +865,10 @@ async fn hold_request<'a, C: Client>(
                 match received {
                     Ok(()) => {}
                     Err(RequestError::TimedOut) if no_fail => break,
-                    Err(RequestError::TimedOut) => return Err(Intercept::Error(408, *b"cR")),
+                    Err(RequestError::TimedOut) => {
+                        stream.entities.gave_up(true);
+                        return Err(Intercept::Error(408, *b"cR"));
+                    }
                     // The analysis goes on; what would be sent is lost
                     // and no server is connected to.
                     Err(RequestError::Closed | RequestError::Reset) => {
@@ -862,6 +876,7 @@ async fn hold_request<'a, C: Client>(
                         break;
                     }
                     Err(RequestError::Invalid(status)) => {
+                        stream.entities.gave_up(false);
                         return Err(Intercept::Error(status, *b"PR"));
                     }
                 }

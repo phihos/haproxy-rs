@@ -58,6 +58,30 @@ impl Entities {
         self.waiting.borrow_mut().take();
     }
 
+    /// The action of the rule which waits has given up: it has interrupted,
+    /// and stays known as waiting if a side of the stream failed and not its
+    /// own time (`http_action_wait_for_body`). What waits for the body by
+    /// itself is no rule.
+    pub fn gave_up(&self, side_failed: bool) {
+        let rule = self.waiting.borrow().clone();
+        if let Some(rule @ Entity::Rule { .. }) = rule {
+            self.interrupted(rule);
+            if !side_failed {
+                self.resume();
+            }
+        }
+    }
+
+    /// Both as they are, to put back what a last turn of a script changes.
+    pub fn save(&self) -> (Option<Entity>, Option<Entity>) {
+        (self.last.borrow().clone(), self.waiting.borrow().clone())
+    }
+
+    pub fn restore(&self, (last, waiting): (Option<Entity>, Option<Entity>)) {
+        *self.last.borrow_mut() = last;
+        *self.waiting.borrow_mut() = waiting;
+    }
+
     /// The same, if a filter is what waited.
     pub fn resume_filters(&self) {
         let mut waiting = self.waiting.borrow_mut();

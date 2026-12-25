@@ -2556,7 +2556,9 @@ async fn receive_response<'r>(
                 if content.expired() || content.wake().is_some_and(|at| at <= Instant::now()) => {}
             Some(Err(ReadError::TimedOut)) => match rules.waiting {
                 Some(wait) if wait.no_fail => rules.waiting = None,
-                Some(_) => {
+                Some(wait) => {
+                    let own_time = wait.deadline.is_some_and(|at| at <= Instant::now());
+                    stream.entities.gave_up(!own_time);
                     let late = Intercept::Error(504, *b"sH");
                     return Err(ResponseError::Rule(late));
                 }
