@@ -5,7 +5,7 @@ depends_on = ["compression", "lua-filters"]
 touches = ["crates/hap-proxy/src/filters/"]
 subsystems = []
 upstream = ["src/flt_bwlim.c", "src/flt_trace.c", "src/filters.c: the calls of the analyzers"]
-vtc = ["reg-tests/filters/global-order.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc"]
+vtc = ["reg-tests/filters/global-order.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc", "reg-tests/filters/legacy-implicit-order.vtc", "reg-tests/filters/bwlim-trailers.vtc", "reg-tests/filters/random-forwarding.vtc"]
 details = """
 config-bwlim parses them and a start refuses them (Context::not_served). bwlim-in and bwlim-out per stream and shared through a stick table, set-bandwidth-limit in the four rule sets, min-size, periods; the trace filter
 with quiet, random-forwarding and hexdump. compression builds the way filters see a stream: use it, for HTTP and TCP and in the order of Proxy::filters.
