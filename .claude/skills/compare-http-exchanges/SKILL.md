@@ -125,6 +125,24 @@ that part (`sed '/^syslog/,/^} -start/d; /^\s*log\b/d'`) and run `HAPROXY_PROGRA
 
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 
+## The cache
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain vary evict hints comp two]
+python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/debug/haproxy 20 1 [hints|vary]   # once per proxy
+```
+
+`cache.py` sends random requests, each naming the response the server is to give, so hits show by the server's number;
+it compares what the client and the server see and then `show cache` and the counters. `SECONDS_LIMIT=90` bounds a run;
+several seeds run side by side. Run both after any change to what may be stored or served. What it taught:
+
+- C counts a connection closed without a byte in the frontend's `req_tot`: wait for a proxy to start on its stats
+  socket, not on its port, before comparing counters.
+- The reference stores a response whatever `Set-Cookie` says, and `public` makes the answer to a request with
+  `Authorization` storable. Ask it before assuming a cache rule from the RFCs.
+- What a body takes in blocks depends on how the pieces arrive (4 bytes a block of C's buffer): send a response in one
+  write where sizes are compared.
+
 ## Connection ends
 
 `ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the

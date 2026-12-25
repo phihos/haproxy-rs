@@ -463,6 +463,11 @@ pub(super) async fn run<C: Client>(
             return Outcome::Close;
         }
         stream.record.bytes_in += transfer::drain_request(&mut request, &shared, timeout).await;
+        // A client which leaves instead of sending the rest has aborted, however complete the answer
+        // (`http_request_forward_body`).
+        if !request.complete() {
+            stream.both(|c| c.client_aborts += 1);
+        }
         request.complete()
     };
     if complete && client.keeps_alive() {
