@@ -6,6 +6,7 @@ touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-config/src/glob
 subsystems = []
 upstream = ["src/acme.c: cfg_parse_acme(), cfg_parse_acme_kws(), cfg_parse_acme_vars_provider(), cfg_parse_acme_cfg_key(), cfg_precheck_acme(), cfg_postsection_acme(), cfg_postparser_acme()", "src/jwt.c: cfg_parse_global_jwt_none_alg()", "src/jwe.c: jwe_parse_global_alg_enc_list()", "src/cfgparse-global.c: cfg_parse_global_state_files(), shm-stats-file", "src/linuxcap.c: setcap", "src/cfgparse-ssl.c: proxy_parse_ssl_f_use()"]
 vtc = []
+strict = ["kw:acme.", "kw:global.jwt.", "kw:global.server-state-", "kw:global.setcap", "kw:global.shm-stats-file", "kw:global.stats-file", "kw:listen.ssl-f-use", "mut:global.stats-file.", "mut:backend.guid.", "mut:backend.server.guid.", "mut:frontend.bind.guid-prefix.", "mut:frontend.guid.", "mut:frontend.option.socket-stats"]
 details = """
 What config-app-sections left; only reading and checking, a start refuses and names what does not run (Context::not_served). Strictness cases that wait, by gap_areas.py: jwt 19 alone and 166 with others, acme 90, state files 56, setcap 5, ssl-f-use 5. By size: jwt globals first.
 jwt.allow_none_alg (jwt.c:820), jwt.decrypt_alg_list and jwt.decrypt_enc_list (jwe.c, about line 2263).
