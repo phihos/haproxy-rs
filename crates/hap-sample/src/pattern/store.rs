@@ -231,6 +231,7 @@ pub fn http_client_acls() -> Vec<Arc<File>> {
     let parser = Parser {
         bufsize: 0,
         resolve: &|_| None,
+        deferred: false,
     };
     for _ in 0..6 {
         let file = store.inline();

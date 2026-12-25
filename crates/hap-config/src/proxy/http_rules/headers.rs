@@ -70,6 +70,18 @@ pub(super) fn set_headers_bin(a: &mut Args) -> Parsed {
 
 /// How the `-m` argument says to compare names, if it is a method for them.
 /// A regex is not one of these.
+/// Compiles the regex of a rule.
+fn regex(a: &mut Args, source: &[u8]) -> Result<Arc<Regex>, Vec<u8>> {
+    let regex = Regex::new(source, false)?;
+    if regex.unrunnable() {
+        let context = &mut *a.context;
+        context
+            .unserved
+            .add_regex(source, context.file, context.line);
+    }
+    Ok(Arc::new(regex))
+}
+
 fn matching(word: &[u8]) -> Result<NameMatch, Vec<u8>> {
     Ok(match word {
         b"str" => NameMatch::Exact,
@@ -92,7 +104,7 @@ pub(super) fn del_header(a: &mut Args) -> Parsed {
         how = match a.peek(0) {
             b"" => return Err(b"-m flag expects exactly 1 argument".to_vec()),
             // The name is the expression.
-            b"reg" => NameMatch::Regex(Arc::new(Regex::new(name, false)?)),
+            b"reg" => NameMatch::Regex(regex(a, name)?),
             word => matching(word)?,
         };
     }
@@ -137,7 +149,7 @@ pub(super) fn replace_header(a: &mut Args) -> Parsed {
     if name.is_empty() || source.is_empty() || text.is_empty() {
         return Err(b"expects exactly 3 arguments".to_vec());
     }
-    let regex = Arc::new(Regex::new(source, false)?);
+    let regex = regex(a, source)?;
     let value = a.http_format(text)?;
     a.at += 3;
     Ok(Action::ReplaceHeader {
@@ -163,13 +175,12 @@ pub(super) fn replace_line(a: &mut Args) -> Parsed {
     if source.is_empty() || text.is_empty() || !a.ends(2) {
         return Err(b"expects exactly 2 arguments <match-regex> and <replace-format>".to_vec());
     }
-    let regex =
-        Regex::new(source, false).map_err(|error| msg!("failed to parse the regex : {}", error))?;
+    let regex = regex(a, source).map_err(|error| msg!("failed to parse the regex : {}", error))?;
     let value = a.http_format(text)?;
     a.at += 2;
     Ok(Action::ReplaceLine {
         part: line_part(a.action()),
-        regex: Arc::new(regex),
+        regex,
         value,
     })
 }

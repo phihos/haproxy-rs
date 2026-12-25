@@ -8,6 +8,7 @@ use super::core::{self, Method, Outcome as Step, add, c_string, check_args, noth
 use super::run::Callback;
 use super::txn::{self, check_stream, on_txn};
 use super::{Host, NoHost, Shared, State, StreamContext, c_bytes, http, lock};
+use crate::api::core::not_served;
 use crate::api::{Edit, Outcome, Part};
 
 use crate::error::{ErrorKind, LuaError};
@@ -633,6 +634,9 @@ fn replace(lua: &mut Lua, data: &Shared, name: &str, whole: bool) -> Step {
     let Ok(regex) = hap_sample::regex::Regex::new(&pattern, false) else {
         return Err(lua.arg_error(3, "invalid regex"));
     };
+    if regex.unrunnable() {
+        return Err(lua.error_from_host(not_served("this regex")));
+    }
     let edit = Edit::ReplaceHeader {
         name: header,
         regex: Box::new(regex),

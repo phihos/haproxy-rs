@@ -1,5 +1,6 @@
 //! The HTTP class of `txn.http` (`hlua_http_*`).
 
+use crate::api::core::not_served;
 use hap_sample::regex::Regex;
 
 use super::core::{Method, Outcome, c_string, check_args};
@@ -124,6 +125,9 @@ fn replace(lua: &mut Lua, data: &Shared, response: bool, name: &str, whole: bool
     let Ok(regex) = Regex::new(&pattern, false) else {
         return Err(lua.arg_error(3, "invalid regex"));
     };
+    if regex.unrunnable() {
+        return Err(lua.error_from_host(not_served("this regex")));
+    }
     edit(
         response,
         Edit::ReplaceHeader {

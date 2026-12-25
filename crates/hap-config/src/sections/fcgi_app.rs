@@ -296,6 +296,11 @@ fn path_info(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     match Regex::new(value, false) {
         Ok(regex) => {
+            if regex.unrunnable() {
+                context
+                    .unserved
+                    .add_regex(value, context.file, context.line);
+            }
             current(context).path_info = Some(Arc::new(regex));
             ErrorCode::empty()
         }

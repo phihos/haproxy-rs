@@ -289,6 +289,12 @@ impl Parser {
             let what = [&b"the elliptic curve of the JWT key of "[..], name].concat();
             self.unserved.add(&what, b"configuration", 0);
         }
+        // ACLs and maps have compiled their patterns by now.
+        for file in self.proxies.sample.patterns.files() {
+            if let Some((pattern, file, line)) = file.unrunnable() {
+                self.unserved.add_regex(&pattern, &file, line);
+            }
+        }
         // Some expressions are only compiled by the checks.
         let expressions = std::mem::take(&mut self.proxies.sample.unserved);
         self.unserved.append(expressions);

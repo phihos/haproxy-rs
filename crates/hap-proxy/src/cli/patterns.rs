@@ -370,6 +370,7 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
     let parser = Parser {
         bufsize: bufsize(client),
         resolve: &resolve,
+        deferred: false,
     };
     let add = |key: &[u8], value: Option<&[u8]>| {
         match version {

@@ -49,6 +49,9 @@ enum Engine {
     Plain(::regex::bytes::Regex),
     /// Works on text, so pattern and subject are given one character per byte.
     Fancy(Box<fancy_regex::Regex>),
+    /// A pattern C takes and neither library builds. It matches nothing, so
+    /// whoever compiles one has to ask [`Regex::unrunnable`].
+    Unrunnable,
 }
 
 #[derive(Debug, Clone)]
@@ -144,15 +147,14 @@ impl Regex {
 
     fn compile(source: &[u8], ignore_case: bool, captures: bool) -> Result<Regex, Vec<u8>> {
         let source = c_string(source);
-        let invalid = |why: &str, offset: usize| {
+        pcre2_compile(source, ignore_case, captures).map_err(|e| {
             msg!(
                 "regex '{}' is invalid (error={}, erroffset={})",
                 source,
-                why,
-                offset
+                e.text,
+                e.offset
             )
-        };
-        pcre2_compile(source, ignore_case, captures).map_err(|e| invalid(e.text, e.offset))?;
+        })?;
         let plain =
             ::regex::bytes::RegexBuilder::new(&translate(source, |b| format!("\\x{b:02X}")))
                 .case_insensitive(ignore_case)
@@ -164,22 +166,22 @@ impl Regex {
             .enumerate()
             .any(|(i, &c)| c == b'^' && (i == 0 || !matches!(source[i - 1], b'[' | b'\\')));
         let with = |engine| Regex { engine, anchored };
-        let error = match plain {
-            Ok(r) => return Ok(with(Engine::Plain(r))),
-            Err(e) => e,
-        };
+        if let Ok(r) = plain {
+            return Ok(with(Engine::Plain(r)));
+        }
         let text = translate(source, |b| format!("\\x{{{:X}}}", u32::from(stand_in(b))));
         let mut fancy = fancy_regex::RegexBuilder::new(&text);
         fancy.case_insensitive(ignore_case);
-        match fancy.build() {
-            Ok(r) => Ok(with(Engine::Fancy(Box::new(r)))),
-            Err(_) => {
-                let why = error.to_string();
-                let why = why.lines().last().unwrap_or_default();
-                let why = why.strip_prefix("error: ").unwrap_or(why);
-                Err(invalid(why, 0))
-            }
-        }
+        Ok(with(match fancy.build() {
+            Ok(r) => Engine::Fancy(Box::new(r)),
+            Err(_) => Engine::Unrunnable,
+        }))
+    }
+
+    /// Whether the pattern is valid but cannot be run here. A start has to
+    /// refuse a configuration with one, and a runtime request has to fail.
+    pub fn unrunnable(&self) -> bool {
+        matches!(self.engine, Engine::Unrunnable)
     }
 
     /// Whether the expression cares where the text begins.
@@ -195,6 +197,7 @@ impl Regex {
     pub fn captures_at(&self, text: &[u8], from: usize) -> Option<Captures> {
         let mut out: Captures = [None; MAX_MATCH];
         match &self.engine {
+            Engine::Unrunnable => return None,
             Engine::Plain(r) => {
                 let found = r.captures_at(text, from)?;
                 for (slot, m) in out.iter_mut().zip(found.iter()) {
@@ -288,6 +291,13 @@ mod tests {
                 .is_match(b"a")
         );
         assert!(Regex::new(b"(", false).is_err());
+    }
+
+    #[test]
+    fn valid_patterns_nothing_can_run() {
+        let r = Regex::new(b"(*MARK:x)(*F)", false).expect("C takes it");
+        assert!(r.unrunnable() && !r.is_match(b"x"));
+        assert!(!Regex::new(b"a(?=b)", false).expect("regex").unrunnable());
     }
 
     #[test]

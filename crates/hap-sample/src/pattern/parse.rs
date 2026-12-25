@@ -170,11 +170,20 @@ impl IndexKind {
                 }
                 Shape::Listed(Listed::Text(bytes))
             }
-            Match::Reg => Shape::Listed(Listed::Regex(Regex::without_captures(
-                key,
-                self.flags.ignore_case,
-            )?)),
-            Match::Regm => Shape::Listed(Listed::Regex(Regex::new(key, self.flags.ignore_case)?)),
+            Match::Reg | Match::Regm => {
+                let regex = if self.method == Match::Reg {
+                    Regex::without_captures(key, self.flags.ignore_case)?
+                } else {
+                    Regex::new(key, self.flags.ignore_case)?
+                };
+                if regex.unrunnable() && !parser.deferred {
+                    return Err(msg!(
+                        "regex '{}' is not served yet by this implementation",
+                        key
+                    ));
+                }
+                Shape::Listed(Listed::Regex(regex))
+            }
             Match::Meth => Shape::Listed(Listed::Meth(Meth::new(key))),
             Match::Ip if self.flags.no_dns => parse_network(key, &|_| None)?,
             Match::Ip => parse_network(key, parser.resolve)?,

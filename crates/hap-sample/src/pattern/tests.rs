@@ -2,6 +2,7 @@ use super::store::parse_file;
 use super::*;
 
 const PARSER: Parser<'static> = Parser {
+    deferred: false,
     bufsize: 16384,
     resolve: &|_| None,
 };

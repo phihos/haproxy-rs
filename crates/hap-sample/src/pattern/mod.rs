@@ -119,6 +119,9 @@ pub struct Parser<'a> {
     /// `tune.bufsize`, which bounds binary patterns.
     pub bufsize: usize,
     pub resolve: Resolver<'a>,
+    /// A regex which cannot be run is taken: the configuration is being read,
+    /// and the start refuses it then. Else the entry is refused.
+    pub deferred: bool,
 }
 
 /// One pattern as an index gives it out.

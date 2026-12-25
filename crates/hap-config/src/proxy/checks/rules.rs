@@ -53,6 +53,17 @@ fn fail<T>(parts: &[&[u8]]) -> Result<T, Vec<u8>> {
 }
 
 impl<'s> Source<'_, '_, 's> {
+    fn regex(&mut self, source: &[u8], ignore_case: bool) -> Result<Arc<Regex>, Vec<u8>> {
+        let regex = Regex::without_captures(source, ignore_case)?;
+        let context = &mut *self.context;
+        if regex.unrunnable() {
+            context
+                .unserved
+                .add_regex(source, context.file, context.line);
+        }
+        Ok(Arc::new(regex))
+    }
+
     /// Word `i` of the line, empty past the last one.
     pub fn arg(&self, i: usize) -> &'s [u8] {
         self.statement.arg(i)
@@ -408,7 +419,7 @@ impl<'s> Source<'_, '_, 's> {
     }
 
     fn matcher(&mut self, kind: Kind, pattern: &[u8]) -> Result<Matcher, Vec<u8>> {
-        let regex = |source: &[u8]| Regex::without_captures(source, false).map(Arc::new);
+        let mut regex = |source: &[u8]| self.regex(source, false);
         Ok(match kind {
             Kind::Custom => Matcher::Custom(Custom::Unset),
             Kind::Status => Matcher::Status(status_ranges(pattern)?),
@@ -430,7 +441,7 @@ impl<'s> Source<'_, '_, 's> {
 
     fn header(&mut self, words: &HeaderWords<'s>) -> Result<HeaderMatch, Vec<u8>> {
         let name = match words.name_method {
-            None => HeaderName::Regex(Arc::new(Regex::without_captures(words.name, true)?)),
+            None => HeaderName::Regex(self.regex(words.name, true)?),
             Some(method) if words.name_format => {
                 HeaderName::Compare(method, Text::Format(self.quoted_format(words.name)?))
             }
@@ -438,9 +449,7 @@ impl<'s> Source<'_, '_, 's> {
         };
         let value = match words.value {
             None => None,
-            Some((None, _, text)) => Some(HeaderValue::Regex(Arc::new(Regex::without_captures(
-                text, false,
-            )?))),
+            Some((None, _, text)) => Some(HeaderValue::Regex(self.regex(text, false)?)),
             Some((Some(method), true, text)) => Some(HeaderValue::Compare(
                 method,
                 Text::Format(self.quoted_format(text)?),

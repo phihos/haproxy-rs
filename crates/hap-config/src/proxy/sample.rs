@@ -149,6 +149,9 @@ impl Surroundings<'_> {
         for keyword in env.unanswered.drain(..) {
             state.unserved.add(keyword.as_bytes(), self.file, self.line);
         }
+        for pattern in env.unrunnable.drain(..) {
+            state.unserved.add_regex(&pattern, self.file, self.line);
+        }
 
         state.patterns = std::mem::take(&mut env.patterns);
         state.vars = std::mem::take(&mut env.vars);

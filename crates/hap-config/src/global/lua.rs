@@ -105,6 +105,19 @@ pub fn change_pattern(
     value: &[u8],
     buffer_size: usize,
 ) -> Result<(), PatternError> {
+    let parser = (buffer_size, false);
+    change(files, op, name, key, value, parser)
+}
+
+/// [`change_pattern`], with whether a regex which cannot be run is taken.
+fn change(
+    files: &[Arc<File>],
+    op: PatternOp,
+    name: &[u8],
+    key: &[u8],
+    value: &[u8],
+    (buffer_size, deferred): (usize, bool),
+) -> Result<(), PatternError> {
     let path = match name {
         [b'f', b'i', b'l', b'e', b'@', path @ ..] | [b'o', b'p', b't', b'@', path @ ..]
             if !path.is_empty() =>
@@ -122,6 +135,7 @@ pub fn change_pattern(
     let parser = Parser {
         bufsize: buffer_size,
         resolve: &resolve,
+        deferred,
     };
     // A value the matching method cannot read is dropped without a word.
     match op {
@@ -178,14 +192,8 @@ impl Host for Loader<'_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<(), PatternError> {
-        change_pattern(
-            self.patterns.files(),
-            op,
-            file,
-            key,
-            value,
-            self.buffer_size,
-        )
+        let parser = (self.buffer_size, true);
+        change(self.patterns.files(), op, file, key, value, parser)
     }
 
     fn load_map(
@@ -206,6 +214,7 @@ impl Host for Loader<'_> {
         let parser = Parser {
             bufsize: self.buffer_size,
             resolve: &resolve,
+            deferred: true,
         };
         let kind = IndexKind {
             method,

@@ -112,6 +112,8 @@ impl Generation {
 struct Contents {
     /// Where it was loaded from, for `show map`.
     display: Vec<u8>,
+    /// The first configuration line that uses it.
+    first_use: Option<(Vec<u8>, u32)>,
     usage: (bool, bool),
     /// The generation in use.
     current: u32,
@@ -311,12 +313,24 @@ impl File {
         self.id.store(id, Ordering::Relaxed);
     }
 
+    /// A pattern of an index which is a regular expression that cannot be
+    /// run, with the first configuration line that uses the file.
+    pub fn unrunnable(&self) -> Option<(Vec<u8>, Vec<u8>, u32)> {
+        let contents = self.lock();
+        let pattern = contents.indexes.iter().find_map(|i| i.unrunnable())?;
+        let (file, line) = contents.first_use.clone().unwrap_or_default();
+        Some((pattern, file, line))
+    }
+
     /// Records a configuration line that uses the file `name`
     /// (`pattern_read_from_file`).
     pub fn used_by(&self, usage: Usage, name: &[u8], config: &[u8], line: u32) {
         let mut contents = self.lock();
         let what = if usage.map { "map" } else { "acl" };
         let by = msg!("{} at file '{}' line {}", what, config, line);
+        contents
+            .first_use
+            .get_or_insert_with(|| (config.to_vec(), line));
         if contents.display.is_empty() {
             contents.display = [b"pattern loaded from file '", name, b"' used by "].concat();
         } else {
@@ -347,6 +361,9 @@ impl File {
     pub(crate) fn inline_of(&self, keyword: &str, config: &[u8], line: u32) {
         let mut contents = self.lock();
         contents.display = msg!("acl '{}' file '{}' line {}", keyword, config, line);
+        contents
+            .first_use
+            .get_or_insert_with(|| (config.to_vec(), line));
         contents.usage.1 = true;
     }
 

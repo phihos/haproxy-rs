@@ -27,6 +27,11 @@ impl Unserved {
         });
     }
 
+    /// A regular expression which C takes and nothing here can run.
+    pub fn add_regex(&mut self, pattern: &[u8], file: &[u8], line: u32) {
+        self.add(&[b"regex ", pattern].concat(), file, line);
+    }
+
     /// Takes over the entries of `other` that are not there yet. A line of a
     /// `defaults` section is compiled once for each proxy that uses it.
     pub fn append(&mut self, other: Unserved) {
