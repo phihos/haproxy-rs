@@ -63,6 +63,7 @@ impl Stream<'_> {
         let now = self.shared.clock.now();
         let version = match self.request.request_line() {
             Some(line) if line.version.starts_with(b"HTTP/2") => 2,
+            None if self.bad_head => 2,
             _ => 1,
         };
         self.front(|counters| {

@@ -362,9 +362,17 @@ impl Conn {
         self.frame(frame_type::SETTINGS, flag::ACK, 0, &[]);
     }
 
+    /// RST_STREAM in answer to a frame, which the statistics count
+    /// (`h2c_send_rst_stream`).
     pub fn rst(&mut self, sid: u32, code: ErrorCode) {
-        self.frame(frame_type::RST_STREAM, 0, sid, &code.code().to_be_bytes());
+        self.end_reset(sid, code);
         self.count(h2::RST_SENT);
+    }
+
+    /// RST_STREAM as a stream of the application ends
+    /// (`h2s_send_rst_stream`).
+    pub fn end_reset(&mut self, sid: u32, code: ErrorCode) {
+        self.frame(frame_type::RST_STREAM, 0, sid, &code.code().to_be_bytes());
     }
 
     /// Says goodbye (`h2c_send_goaway_error`).

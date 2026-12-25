@@ -781,7 +781,10 @@ impl Demux {
         );
         let tunnel = flags.has(MsgFlags::BODY_TUNNEL);
         let declared = !end && flags.has(MsgFlags::BODY_CL);
-        let ok = converted.is_ok_and(|r| !r.parsing_error)
+        // A request line which cannot be is refused by the stream with a 400,
+        // not reset.
+        let malformed = converted.is_ok_and(|r| r.parsing_error);
+        let ok = converted.is_ok()
             && message.free() >= parsing.max_rewrite + BLOCK_OVERHEAD
             && !(end && flags.has(MsgFlags::BODY_CL) && body_len > 0);
         // The glitch is counted ahead of the stream id, which from here on is
@@ -824,7 +827,7 @@ impl Demux {
             rx: Received::default(),
             started: false,
             gone: false,
-            malformed: false,
+            malformed,
             readable: Default::default(),
             writable: Default::default(),
         };

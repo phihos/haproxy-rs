@@ -352,6 +352,9 @@ async fn content_rules<'a, C: Client>(
 /// The checks on a complete request head (`http_wait_for_request`).
 fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     let bad = Intercept::Error(400, *b"PR");
+    if stream.bad_head {
+        stream.front(|c| c.failed_requests += 1);
+    }
     let Some(line) = stream.request.request_line() else {
         return Err(bad);
     };

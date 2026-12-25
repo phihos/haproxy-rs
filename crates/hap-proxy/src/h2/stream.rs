@@ -675,6 +675,9 @@ pub async fn serve(
         head.message
     };
     let mut stream = Stream::new(shared, &mut session, message, false);
+    if malformed {
+        stream.refuse_head();
+    }
     // The client has given up before the request was looked at: the rules run
     // but nothing is sent.
     if gone && !malformed {
@@ -701,11 +704,11 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
         let flags = stream.flags;
         if kill && !conn.goaway_sent && !conn.goaway_failed {
             conn.fail(ErrorCode::EnhanceYourCalm);
-            conn.rst(sid, ErrorCode::EnhanceYourCalm);
+            conn.end_reset(sid, ErrorCode::EnhanceYourCalm);
             conn.close(sid);
         } else if stream.state == State::Error {
             let code = stream.error;
-            conn.rst(sid, code);
+            conn.end_reset(sid, code);
             conn.close(sid);
         } else if !flags.end_sent {
             if flags.headers_sent && !flags.more_data {
@@ -717,7 +720,7 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
                 } else {
                     ErrorCode::RefusedStream
                 };
-                conn.rst(sid, code);
+                conn.end_reset(sid, code);
                 conn.close(sid);
             }
         }
@@ -727,7 +730,7 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
             .get(&sid)
             .is_some_and(|s| s.state == State::HalfClosedLocal)
         {
-            conn.rst(sid, ErrorCode::NoError);
+            conn.end_reset(sid, ErrorCode::NoError);
             conn.close(sid);
         }
     }

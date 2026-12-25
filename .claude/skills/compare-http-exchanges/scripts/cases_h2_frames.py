@@ -92,6 +92,13 @@ CASES = [
     e("cl-bad", headers(1, extra=[("content-length", "a")])),
     e("big-header", headers(1, extra=[("x", "a" * 16000)])),
     e("too-big-header", frame(HEADERS, ES, 1, block(extra=[("x", "a" * 16000)])[:16000]), frame(CONT, EH, 1, block(extra=[("x", "a" * 16000)])[16000:])),
+    # a request line which cannot be is a 400, not a reset
+    e("path-del", headers(1, path="/\x7f")),
+    e("method-space", headers(1, method="G T")),
+    e("method-empty", headers(1, method="")),
+    e("scheme-empty", headers(1, scheme="")),
+    e("scheme-bad", headers(1, scheme="://x")),
+    e("bad-line-post", headers(1, method="G T", es=False)),
     e("goaway-then-headers", goaway(), GET),
     e("after-error", data(9, b"x"), GET),
 ]

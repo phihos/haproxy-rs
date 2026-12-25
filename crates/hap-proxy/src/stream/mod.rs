@@ -112,6 +112,9 @@ pub struct Stream<'a> {
     /// The client gave up on a complete request before anything was looked at:
     /// nothing was said, and no status is logged.
     pub(crate) unanswered: bool,
+    /// The head of a multiplexed request was taken in and marked as bad: there
+    /// is nothing of it to see (`HTX_FL_PARSING_ERROR`).
+    pub(crate) bad_head: bool,
     /// The request line for logs.
     pub uri: Option<Vec<u8>>,
     /// The status the client gets.
@@ -219,6 +222,7 @@ impl<'a> Stream<'a> {
             client_left: false,
             cacheable_method: false,
             unanswered: false,
+            bad_head: false,
             uri,
             status: 0,
             termination: *b"--",
@@ -241,6 +245,11 @@ impl<'a> Stream<'a> {
             service_name: None,
             unlogged: false,
         }
+    }
+
+    /// The request of this multiplexed stream is one which cannot be.
+    pub(crate) fn refuse_head(&mut self) {
+        self.bad_head = true;
     }
 
     /// The client gave up before its request was looked at, with all of it
