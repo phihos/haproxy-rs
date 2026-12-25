@@ -3,8 +3,43 @@
 //! for lookaround and backreferences, which `fancy-regex` adds.
 
 use hap_core::msg;
+
+mod compile;
+mod errors;
+mod parse;
+#[cfg(test)]
+mod recorded;
+mod ucp;
+
+pub use errors::Error;
+
 /// Capture groups that replacements can use (`MAX_MATCH`).
 pub const MAX_MATCH: usize = 10;
+
+/// `regex_comp()` as far as it is `pcre2_compile()`: reads `source` up to its
+/// first NUL, with the options HAProxy sets.
+fn pcre2_compile(source: &[u8], ignore_case: bool, captures: bool) -> Result<parse::Parsed, Error> {
+    let mut options = 0;
+    if ignore_case {
+        options |= parse::CASELESS;
+    }
+    if !captures {
+        options |= parse::NO_AUTO_CAPTURE;
+    }
+    let mut parsed = parse::parse(source, options)?;
+    compile::check(source, &mut parsed)?;
+    Ok(parsed)
+}
+
+/// What C says about the pattern `source`, if it refuses it.
+pub fn check(source: &[u8], ignore_case: bool, captures: bool) -> Result<(), Error> {
+    pcre2_compile(c_string(source), ignore_case, captures).map(|_| ())
+}
+
+/// `source` as C sees it, which ends at the first NUL.
+fn c_string(source: &[u8]) -> &[u8] {
+    source.split(|&c| c == 0).next().unwrap_or_default()
+}
 
 /// The offsets of a match and its first captures.
 pub type Captures = [Option<(usize, usize)>; MAX_MATCH];
@@ -98,6 +133,26 @@ fn translate(source: &[u8], high: fn(u8) -> String) -> String {
 impl Regex {
     /// Compiles `source`. The error is a complete message.
     pub fn new(source: &[u8], ignore_case: bool) -> Result<Regex, Vec<u8>> {
+        Regex::compile(source, ignore_case, true)
+    }
+
+    /// As [`Regex::new`] where C asks for no captures (`PCRE2_NO_AUTO_CAPTURE`),
+    /// with which plain parentheses cannot be referred to.
+    pub fn without_captures(source: &[u8], ignore_case: bool) -> Result<Regex, Vec<u8>> {
+        Regex::compile(source, ignore_case, false)
+    }
+
+    fn compile(source: &[u8], ignore_case: bool, captures: bool) -> Result<Regex, Vec<u8>> {
+        let source = c_string(source);
+        let invalid = |why: &str, offset: usize| {
+            msg!(
+                "regex '{}' is invalid (error={}, erroffset={})",
+                source,
+                why,
+                offset
+            )
+        };
+        pcre2_compile(source, ignore_case, captures).map_err(|e| invalid(e.text, e.offset))?;
         let plain =
             ::regex::bytes::RegexBuilder::new(&translate(source, |b| format!("\\x{b:02X}")))
                 .case_insensitive(ignore_case)
@@ -122,11 +177,7 @@ impl Regex {
                 let why = error.to_string();
                 let why = why.lines().last().unwrap_or_default();
                 let why = why.strip_prefix("error: ").unwrap_or(why);
-                Err(msg!(
-                    "regex '{}' is invalid (error={}, erroffset=0)",
-                    source,
-                    why
-                ))
+                Err(invalid(why, 0))
             }
         }
     }

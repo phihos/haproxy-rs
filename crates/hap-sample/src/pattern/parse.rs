@@ -170,9 +170,11 @@ impl IndexKind {
                 }
                 Shape::Listed(Listed::Text(bytes))
             }
-            Match::Reg | Match::Regm => {
-                Shape::Listed(Listed::Regex(Regex::new(key, self.flags.ignore_case)?))
-            }
+            Match::Reg => Shape::Listed(Listed::Regex(Regex::without_captures(
+                key,
+                self.flags.ignore_case,
+            )?)),
+            Match::Regm => Shape::Listed(Listed::Regex(Regex::new(key, self.flags.ignore_case)?)),
             Match::Meth => Shape::Listed(Listed::Meth(Meth::new(key))),
             Match::Ip if self.flags.no_dns => parse_network(key, &|_| None)?,
             Match::Ip => parse_network(key, parser.resolve)?,

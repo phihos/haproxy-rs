@@ -408,7 +408,7 @@ impl<'s> Source<'_, '_, 's> {
     }
 
     fn matcher(&mut self, kind: Kind, pattern: &[u8]) -> Result<Matcher, Vec<u8>> {
-        let regex = |source: &[u8]| Regex::new(source, false).map(Arc::new);
+        let regex = |source: &[u8]| Regex::without_captures(source, false).map(Arc::new);
         Ok(match kind {
             Kind::Custom => Matcher::Custom(Custom::Unset),
             Kind::Status => Matcher::Status(status_ranges(pattern)?),
@@ -430,7 +430,7 @@ impl<'s> Source<'_, '_, 's> {
 
     fn header(&mut self, words: &HeaderWords<'s>) -> Result<HeaderMatch, Vec<u8>> {
         let name = match words.name_method {
-            None => HeaderName::Regex(Arc::new(Regex::new(words.name, true)?)),
+            None => HeaderName::Regex(Arc::new(Regex::without_captures(words.name, true)?)),
             Some(method) if words.name_format => {
                 HeaderName::Compare(method, Text::Format(self.quoted_format(words.name)?))
             }
@@ -438,7 +438,9 @@ impl<'s> Source<'_, '_, 's> {
         };
         let value = match words.value {
             None => None,
-            Some((None, _, text)) => Some(HeaderValue::Regex(Arc::new(Regex::new(text, false)?))),
+            Some((None, _, text)) => Some(HeaderValue::Regex(Arc::new(Regex::without_captures(
+                text, false,
+            )?))),
             Some((Some(method), true, text)) => Some(HeaderValue::Compare(
                 method,
                 Text::Format(self.quoted_format(text)?),
