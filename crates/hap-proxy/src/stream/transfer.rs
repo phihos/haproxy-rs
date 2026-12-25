@@ -166,6 +166,10 @@ struct Progress {
     client_hardening: Cell<Option<(Hardening, Hardening)>>,
     /// `tcp-response content close` has run.
     server_closed: Cell<bool>,
+    /// `timeout server` as it applies to what is sent to the server, which a
+    /// response rule may change while the upload goes on.
+    server_timeout: Cell<Option<Duration>>,
+    server_timeout_changed: Notify,
     /// A Lua function of the response rules waits: it is told when the client fails, and has one more turn.
     script_waits: Cell<bool>,
     /// Why the client's side ended while a function waited: `C` or `c`.
@@ -1110,6 +1114,7 @@ async fn forward<C: Client>(
     if backend.options.on.contains(Flags::HTTP_NO_DELAY) {
         client_response.no_delay();
     }
+    progress.server_timeout.set(server_timeout);
     let cell = RefCell::new(&mut *stream);
     // The response was through before the request.
     let mut answered_early = false;
@@ -1160,7 +1165,7 @@ async fn forward<C: Client>(
             &mut client_request,
             sink,
             &progress,
-            (client_timeout, server_timeout),
+            client_timeout,
         );
         let response = receive_response(
             &shared,
@@ -1758,7 +1763,7 @@ async fn send_request(
     client: &mut impl Request,
     mut server: Sink<'_>,
     progress: &Progress,
-    (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
+    client_timeout: Option<Duration>,
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
     let mut first_chunk = progress.body_follows_head;
@@ -1769,7 +1774,7 @@ async fn send_request(
             writer,
             ..
         } => {
-            forward_to(server, head, server_timeout, &mut server_reads).await?;
+            forward_to(server, head, progress, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
             *head = Vec::new();
@@ -1783,11 +1788,16 @@ async fn send_request(
         } => {
             let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
             let mut result = stream
-                .send_head(first, name, *max_headers, server_timeout)
+                .send_head(first, name, *max_headers, progress.server_timeout.get())
                 .await;
             if result.is_ok() {
                 result = stream
-                    .send_body(first, *drop_trailers, *max_headers, server_timeout)
+                    .send_body(
+                        first,
+                        *drop_trailers,
+                        *max_headers,
+                        progress.server_timeout.get(),
+                    )
                     .await;
             }
             server_reads = written(result)?;
@@ -1846,7 +1856,7 @@ async fn send_request(
                             progress.request_cut.set(true);
                         }
                         // What could be written before a fault still goes out.
-                        forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        forward_to(server, &out, progress, &mut server_reads).await?;
                         if !server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);
                         }
@@ -1869,7 +1879,12 @@ async fn send_request(
                     } => {
                         if server_reads {
                             let result = stream
-                                .send_body(body, *drop_trailers, *max_headers, server_timeout)
+                                .send_body(
+                                    body,
+                                    *drop_trailers,
+                                    *max_headers,
+                                    progress.server_timeout.get(),
+                                )
                                 .await;
                             server_reads = written(result)?;
                         }
@@ -1911,7 +1926,9 @@ async fn send_request(
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
-                () = client.gone(None), if server_timeout.is_none() => Err(RequestError::Closed),
+                () = client.gone(None), if progress.server_timeout.get().is_none() => {
+                    Err(RequestError::Closed)
+                }
             }
         };
         progress.client_hardening.set(Some(client.hardening()));
@@ -2003,23 +2020,34 @@ fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
 /// still answer, so after an error nothing more is written.
 async fn forward_to(
     server: &mut WriteHalf<Transport>,
-    data: &[u8],
-    timeout: Option<Duration>,
+    mut data: &[u8],
+    progress: &Progress,
     reads: &mut bool,
 ) -> Result<(), UploadError> {
-    if !*reads || data.is_empty() {
-        return Ok(());
-    }
-    match write_all(server, data, timeout).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-            Err(UploadError::ServerStalled)
+    // When the server last took something.
+    let mut since = Instant::now();
+    while *reads && !data.is_empty() {
+        let limit = progress.server_timeout.get();
+        let expired = async {
+            match limit {
+                Some(limit) => sleep_until(since + limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            written = server.write(data) => match written {
+                Ok(0) | Err(_) => *reads = false,
+                Ok(written) => {
+                    data = &data[written..];
+                    since = Instant::now();
+                }
+            },
+            () = expired => return Err(UploadError::ServerStalled),
+            () = progress.server_timeout_changed.notified() => {}
         }
-        Err(_) => {
-            *reads = false;
-            Ok(())
-        }
     }
+    Ok(())
 }
 
 /// [`Request::receive`] with `timeout client`, which what the client takes of
@@ -2355,6 +2383,9 @@ async fn receive_response<'r>(
         }
         // `set-timeout` of a response rule.
         server_timeout = stream.timeouts.server(&backend.timeouts);
+        if progress.server_timeout.replace(server_timeout) != server_timeout {
+            progress.server_timeout_changed.notify_one();
+        }
         client_timeout = stream.timeouts.client();
         // Whether a filter of the response waits, and whether it has let something go.
         let mut filter_waits = false;
