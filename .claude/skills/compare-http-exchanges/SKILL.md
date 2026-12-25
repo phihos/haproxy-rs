@@ -256,6 +256,23 @@ single exchanges. What C does, where guessing goes wrong:
 - Behind a `CONNECT` or upgrade, data is the tunnel's: it counts in `req.len` and `%U`, holds off `abortonclose`, and
   makes a refusal close an HTTP/1 client connection; HTTP/2 keeps serving, and the server connection is kept.
 
+## Answers before the request has ended
+
+```sh
+S=.claude/skills/compare-http-exchanges/scripts
+STAT=1 python3 -B $S/timeline.py $S/cases_timeline.py [name-part]    # OURS= a build without the fix, SHOW=1
+```
+
+`timeline.py` prints, on a time line, what the client gets, when each log line comes and what it says, what the server
+reads and `show stat`; use it wherever the moment matters. What C does (`h1_detach`, `http_end_request`):
+
+- The stream ends (log, counters, server slot) as soon as a response of its own is out; the connection then reads the
+  rest of an HTTP/1 request for the frontend's `timeout client` of silence. A client seen to have closed by then keeps
+  nothing, whatever it sent behind the request.
+- After a server's response the upload goes on. A server which closed is found at a later write (`SL`), which one
+  depends on whether the close was read: with a close right behind the response the reference itself varies.
+- A server whose script closes with unread data resets; time the script's `close` accordingly.
+
 ## Connection ends
 
 `ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the
@@ -375,7 +392,6 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
 - `capture.req.*` give nothing in C unless something in the frontend's formats wants the request line. A case which
   checks them with a header rule alone, without a `log-format`, still has it (the format of the rule asks).
 - Left to expect in `cases_waitbody.py`: how much of a large buffer a single read filled (`x-len` of the `-large`
-  cases), and where the compressed output is cut. In `cases_timeouts.py` under `exchange.py`: after an error reply
-  to a half-sent request the reference closes later.
+  cases), and where the compressed output is cut. 
 - `silentdrop.py`, the cases dropped by `tcp-request connection` and `session`: the client's first bytes race the drop,
   and whether it then sees a reset or silence varies from run to run in both.
