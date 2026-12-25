@@ -650,6 +650,8 @@ pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnost
     let place = format!(":{}] : ", server.line);
     let mut prefix = Prefix::new([b"[", &server.file[..], place.as_bytes()].concat());
     let address = &server.address;
+    // Only an unusable family keeps the PROXY protocol from being looked at.
+    let mut failed = false;
     // The internal proxies of sinks are of mode log too, for the type only.
     if proxy.mode == Mode::Log && !proxy.caps.contains(Caps::INT) {
         if !matches!(
@@ -667,7 +669,7 @@ pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnost
                 diag,
                 b"log server address type not supported for log backend server.",
             );
-            return true;
+            failed = true;
         }
     } else if address.transport != SockType::Stream {
         let message = format!(
@@ -675,7 +677,7 @@ pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnost
             proxy.mode.name()
         );
         prefix.alert(diag, message.as_bytes());
-        return true;
+        failed = true;
     }
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http) && !server.settings.proxy_protocol.is_empty() {
         server.settings.proxy_protocol = ProxyProtocol::empty();
@@ -684,7 +686,7 @@ pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnost
             b"'send-proxy*' server option is unsupported there, ignoring it",
         );
     }
-    false
+    failed
 }
 
 /// The checks that follow all others, for one proxy that is not disabled.
