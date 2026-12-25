@@ -1,5 +1,5 @@
 title = "Fetches about TLS connections to servers"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["samples-tls", "tls-backend"]
 touches = ["crates/hap-sample/src/fetch/tls.rs", "crates/hap-tls/src/client/", "crates/hap-tls/src/connection.rs"]
