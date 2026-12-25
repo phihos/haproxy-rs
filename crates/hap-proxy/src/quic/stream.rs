@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::conn::Link;
+use hap_quic::recovery::Time;
 use super::streams::Head;
 use crate::runtime::Shared;
 use crate::session::Session;
@@ -58,6 +59,10 @@ struct H3Client {
     length: Option<u64>,
     received: u64,
     hardening: (Hardening, Hardening),
+    /// `tune.maxrewrite`
+    rewrite: usize,
+    /// What was decoded together with the head, not yet given out.
+    early: Message,
     /// Request data which did not fit into the message it was taken for.
     left: Vec<u8>,
     response: Sent,
@@ -78,8 +83,11 @@ impl Client for H3Client {
             length: self.length,
             received: &mut self.received,
             hardening: self.hardening,
+            early: &mut self.early,
             left: &mut self.left,
-            reserve: 0,
+            // A request which is not yet forwarded keeps room for rules to
+            // write into (`channel_recv_max()`).
+            reserve: self.rewrite,
         };
         let response = H3Response {
             link: self.link.clone(),
@@ -125,6 +133,7 @@ struct H3Request<'a> {
     length: Option<u64>,
     received: &'a mut u64,
     hardening: (Hardening, Hardening),
+    early: &'a mut Message,
     left: &'a mut Vec<u8>,
     /// Room which data leaves free in a message.
     reserve: usize,
@@ -160,7 +169,11 @@ impl H3Request<'_> {
                     break;
                 }
             }
-            let Some(block) = stream.message.pop_front() else {
+            let Some(block) = self
+                .early
+                .pop_front()
+                .or_else(|| stream.message.pop_front())
+            else {
                 break;
             };
             match block {
@@ -177,7 +190,8 @@ impl H3Request<'_> {
             }
         }
         *self.received += moved as u64;
-        let rest = !self.left.is_empty() || !stream.message.is_empty();
+        let rest =
+            !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
         let ended = stream.message.eom() || stream.ended && !*self.tunnel;
         let reset = stream.reset || stream.failed;
         let readable = stream.readable.clone();
@@ -475,6 +489,24 @@ impl Response for H3Response<'_> {
     }
 }
 
+/// Parts `message` behind its head.
+fn split(mut message: Message, capacity: usize) -> (Message, Message) {
+    let mut head = Message::new(capacity.max(message.used()));
+    while let Some(block) = message.pop_front() {
+        let last = block == Block::EndOfHeaders;
+        // They are taken from a message which held them.
+        let pushed = head.push(block);
+        debug_assert!(pushed.is_ok());
+        if last {
+            break;
+        }
+    }
+    if message.is_empty() && message.eom() {
+        head.set_eom();
+    }
+    (head, message)
+}
+
 /// Serves the request `head` and then lets its stream go.
 pub(super) async fn serve(
     link: Link,
@@ -497,12 +529,13 @@ pub(super) async fn serve(
     let method = message
         .request_line()
         .map_or(Method::Other, |line| line.method);
+    // The stream starts with the head; what was decoded behind it comes as
+    // the body does, which leaves rules their room.
+    let (message, early) = split(message, shared.message_capacity());
     let complete = message.eom();
-    let received = message.blocks().fold(0, |n, block| match block {
-        Block::Data(data) => n + data.len() as u64,
-        _ => n,
-    });
+    let rewrite = shared.global.tune.max_rewrite.max(0) as usize;
     let mut client = H3Client {
+        rewrite,
         link: link.clone(),
         id,
         sending,
@@ -510,12 +543,14 @@ pub(super) async fn serve(
         tunnel: false,
         method,
         length,
-        received,
+        received: 0,
+        early,
         hardening,
         left: Vec::new(),
         response: Sent::default(),
         kill: false,
     };
+    let clock = shared.clone();
     let mut stream = Stream::new(shared, &mut session, message, false);
     // The client has given up before the request was looked at: the rules run
     // but nothing is sent.
@@ -523,23 +558,23 @@ pub(super) async fn serve(
         stream.abandoned_by_client(complete);
     }
     let outcome = stream.run(&mut client).await;
-    detach(&link, &client, outcome);
+    let time = super::conn::now(&clock);
+    detach(&link, &client, outcome, time);
 }
 
 /// The stream of the application is over (`h3_lclose()`,
 /// `qcm_strm_detach()`): the client is told how, if it does not know.
-fn detach(link: &Link, client: &H3Client, outcome: Outcome) {
+fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     let mut link = link.borrow_mut();
     let conn = &mut *link;
     conn.wake.notify_one();
     if let Outcome::Drop(_) = outcome {
         conn.silent = true;
     }
-    let Some(app) = conn.app.as_mut() else {
+    let Some(mut app) = conn.app.take() else {
         return;
     };
     let id = client.id;
-    let mux = conn.quic.streams();
     let sent = client.response;
     let ended = app.streams.get(&id).is_none_or(|s| s.ended);
     if !sent.done && !conn.silent {
@@ -552,21 +587,26 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome) {
         };
         match h3::local_close(why) {
             LocalAction::Finish => {
-                mux.write(id, &[], true);
+                conn.quic.streams().write(id, &[], true);
             }
-            LocalAction::Reset(code) => mux.reset(id, code.0),
+            LocalAction::Reset(code) => conn.quic.streams().reset(id, code.0),
             LocalAction::ResetAndClose(code) => {
-                mux.reset(id, code.0);
+                conn.quic.streams().reset(id, code.0);
                 conn.closing = Some(code);
             }
-            LocalAction::StopReading(code) => mux.stop_sending(id, code.0),
+            LocalAction::StopReading(code) => conn.quic.streams().stop_sending(id, code.0),
         }
     }
     // What is left of the request is not wanted.
-    if !ended && !conn.silent
+    if !ended
+        && !conn.silent
         && let LocalAction::StopReading(code) = h3::local_close(LocalClose::Read)
     {
-        mux.stop_sending(id, code.0);
+        // What the response ended with leaves first: a client which is told to
+        // stop sending may look at nothing that comes later.
+        conn.flush(time);
+        conn.quic.streams().stop_sending(id, code.0);
     }
-    app.detach(mux, id);
+    app.detach(conn.quic.streams(), id);
+    conn.app = Some(app);
 }

@@ -56,8 +56,6 @@ pub(super) struct New {
     /// The address the client sent to.
     pub(super) destination: Option<SocketAddr>,
     pub(super) inbox: mpsc::Sender<Datagram>,
-    /// Its place in `maxsslconn`, while it lasts.
-    pub(super) _tls: Permit,
 }
 
 /// A connection as its task and those of its requests share it.
@@ -73,9 +71,39 @@ pub(super) struct Conn {
     pub(super) closing: Option<Code>,
     /// `silent-drop`: nothing more is said.
     pub(super) silent: bool,
+    /// Datagrams which are to leave.
+    pub(super) out: Vec<Vec<u8>>,
+    /// When the pacer lets more go.
+    pub(super) pace: Option<Instant>,
 }
 
 pub(super) type Link = Rc<RefCell<Conn>>;
+
+impl Conn {
+    /// Gathers what is to be sent now, as the pacer allows.
+    pub(super) fn flush(&mut self, time: Time) {
+        let paced = self.quic.recovery().pacing();
+        let limit = if paced {
+            self.quic.recovery().pace(time, 0) as usize
+        } else {
+            usize::MAX
+        };
+        let datagrams = self.quic.transmit(time, limit);
+        self.pace = None;
+        if paced {
+            let sent = datagrams.len().min(limit);
+            self.quic.recovery().paced(sent as u32);
+            if datagrams.len() >= limit
+                && self.quic.streams().wants_to_send()
+                && self.quic.recovery().room() > 0
+            {
+                let delay = self.quic.recovery().pacing_delay_ms();
+                self.pace = Some(Instant::now() + Duration::from_millis(delay.into()));
+            }
+        }
+        self.out.extend(datagrams);
+    }
+}
 
 /// One of the counts a connection is in until it leaves a stage.
 struct Gauge {
@@ -114,7 +142,7 @@ impl Drop for Gauge {
 }
 
 /// The clock of a connection.
-fn now(shared: &Shared) -> Time {
+pub(super) fn now(shared: &Shared) -> Time {
     Time {
         ms: shared.clock.now() as u32,
         ns: u64::try_from(shared.started.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -321,6 +349,7 @@ struct Task {
     process: Option<Reserved>,
     /// The counts of an accepted connection.
     slot: Option<Admitted>,
+    tls: Option<Permit>,
     handshake: Gauge,
     unaccepted: Gauge,
     half_open: Gauge,
@@ -333,8 +362,6 @@ struct Task {
     retry: Option<Instant>,
     /// When something was last received or sent, for `timeout client`.
     active: Instant,
-    /// When the pacer lets more go.
-    pace: Option<Instant>,
     /// The glitches of the connection which have been counted.
     glitches: u32,
 }
@@ -429,11 +456,12 @@ impl Task {
             return None;
         }
         // What the streams have said leaves before the connection closes.
-        self.flush(conn, time, &mut turn.datagrams);
+        conn.flush(time);
         if let Some(code) = conn.closing.take() {
             conn.quic.close(ConnectionError::application(code.0));
-            self.flush(conn, time, &mut turn.datagrams);
+            conn.flush(time);
         }
+        turn.datagrams = std::mem::take(&mut conn.out);
         let phase = conn.quic.phase();
         if phase != Phase::Open
             && !conn.gone
@@ -441,6 +469,12 @@ impl Task {
         {
             conn.gone = true;
             app.abandon();
+        }
+        // What the connection counts in is free as soon as it is closed and its
+        // requests are over: the transport alone lasts for the closing period
+        // (`quic_conn_release()`).
+        if phase != Phase::Open && conn.app.as_ref().is_none_or(|app| app.attached == 0) {
+            self.release();
         }
         if phase == Phase::Dead {
             // The last words are still to be sent.
@@ -455,11 +489,21 @@ impl Task {
             let sending = conn.quic.streams().wants_to_send();
             app.deadline(&self.timeouts, sending, self.active)
         });
-        turn.deadline = [transport, mux, self.pace, self.retry]
+        turn.deadline = [transport, mux, conn.pace, self.retry]
             .into_iter()
             .flatten()
             .min();
         Some(turn)
+    }
+
+    /// Leaves the counts of the process, the listener and the frontend.
+    fn release(&mut self) {
+        self.process = None;
+        self.slot = None;
+        self.tls = None;
+        self.handshake.leave();
+        self.unaccepted.leave();
+        self.half_open.leave();
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
@@ -493,30 +537,6 @@ impl Task {
         }
     }
 
-    /// Gathers what is to be sent now, as the pacer allows.
-    fn flush(&mut self, conn: &mut Conn, time: Time, out: &mut Vec<Vec<u8>>) {
-        let paced = conn.quic.recovery().pacing();
-        let limit = if paced {
-            conn.quic.recovery().pace(time, 0) as usize
-        } else {
-            usize::MAX
-        };
-        let datagrams = conn.quic.transmit(time, limit);
-        self.pace = None;
-        if paced {
-            let sent = datagrams.len().min(limit);
-            conn.quic.recovery().paced(sent as u32);
-            if datagrams.len() >= limit
-                && conn.quic.streams().wants_to_send()
-                && conn.quic.recovery().room() > 0
-            {
-                let delay = conn.quic.recovery().pacing_delay_ms();
-                self.pace = Some(Instant::now() + Duration::from_millis(delay.into()));
-            }
-        }
-        out.extend(datagrams);
-    }
-
     /// Gives the transport a datagram and those which wait behind it.
     fn receive(&mut self, first: Datagram, inbox: &mut mpsc::Receiver<Datagram>) {
         let time = now(&self.new.shared);
@@ -547,7 +567,7 @@ impl Task {
 }
 
 /// Drives the connection until it is over.
-pub(super) async fn run(new: New, process: Reserved, mut inbox: mpsc::Receiver<Datagram>) {
+pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mpsc::Receiver<Datagram>) {
     let shared = new.shared.clone();
     let proxy = &shared.proxies[new.proxy];
     let wake: Rc<Notify> = Rc::default();
@@ -558,6 +578,8 @@ pub(super) async fn run(new: New, process: Reserved, mut inbox: mpsc::Receiver<D
         gone: false,
         closing: None,
         silent: false,
+        out: Vec::new(),
+        pace: None,
     }));
     let client = millis(proxy.timeouts.client);
     let mut half_open = Gauge::new(new.frontend.clone(), |f| &f.half_open);
@@ -570,6 +592,7 @@ pub(super) async fn run(new: New, process: Reserved, mut inbox: mpsc::Receiver<D
         link,
         process: Some(process),
         slot: None,
+        tls: Some(tls),
         handshake,
         unaccepted: Gauge::new(new.listening.clone(), |l| &l.unaccepted),
         half_open,
@@ -591,7 +614,6 @@ pub(super) async fn run(new: New, process: Reserved, mut inbox: mpsc::Receiver<D
         full: false,
         retry: None,
         active: Instant::now(),
-        pace: None,
         glitches: 0,
         new,
     };

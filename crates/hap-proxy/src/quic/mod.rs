@@ -365,9 +365,9 @@ impl Listener {
                 peer: from,
                 destination,
                 inbox,
-                _tls: tls,
             },
             process,
+            tls,
             received,
         ));
     }
