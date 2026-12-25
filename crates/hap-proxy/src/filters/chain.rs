@@ -22,7 +22,10 @@ use tokio::time::Instant;
 
 use super::analysers::{self as ana, Brought, StreamInfo};
 use super::body::Body;
-use super::{Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, lua, trace};
+use super::{
+    Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, decompression, lua,
+    trace,
+};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 use crate::stream::context::Entities;
@@ -344,13 +347,15 @@ impl Chain {
                         )))
                     }
                     FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name, shared),
+                    FilterConfig::DecompRequest => proxy.decompression.as_ref().and_then(|d| {
+                        decompression::attach(shared, Direction::Request, &d.request)
+                    }),
+                    FilterConfig::DecompResponse => proxy.decompression.as_ref().and_then(|d| {
+                        decompression::attach(shared, Direction::Response, &d.response)
+                    }),
                     _ if !http => None,
-                    // A start refuses `decompression`, `fcgi-app` and `spoe`, whose filters do
-                    // not run yet.
-                    FilterConfig::DecompRequest
-                    | FilterConfig::DecompResponse
-                    | FilterConfig::Spoe(_)
-                    | FilterConfig::Fcgi(_) => None,
+                    // A start refuses `fcgi-app` and `spoe`, whose filters do not run yet.
+                    FilterConfig::Spoe(_) | FilterConfig::Fcgi(_) => None,
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
@@ -498,14 +503,40 @@ impl Chain {
         }
     }
 
-    pub fn response_received(&self, response: &Message, mut facts: Facts) {
+    pub fn response_received(
+        &self,
+        response: &mut Message,
+        mut facts: Facts,
+    ) -> Result<(), Failed> {
         for at in self.order(Direction::Response) {
-            if let Some(filter) = self.filter(at) {
-                let mut filter = filter.borrow_mut();
+            if let Some(slot) = self.filter(at) {
+                let mut filter = slot.borrow_mut();
+                if let Err(failed) = filter.analyze_response(response, facts) {
+                    drop(filter);
+                    self.entities.interrupted(entity(&slot));
+                    return Err(failed);
+                }
                 filter.response_received(response, facts);
                 facts.compressing |= filter.response_compression().is_some();
             }
         }
+        Ok(())
+    }
+
+    /// Whether a data filter of `direction` may give more than it takes.
+    pub fn expands(&self, direction: Direction) -> bool {
+        self.data_filters(direction).iter().any(|&at| {
+            self.filter(at)
+                .is_some_and(|f| f.borrow().expands(direction))
+        })
+    }
+
+    /// Whether a filter of `direction` still has something of its body.
+    pub fn holds_end(&self, direction: Direction) -> bool {
+        self.data_filters(direction).iter().any(|&at| {
+            self.filter(at)
+                .is_some_and(|f| f.borrow().holds_end(direction))
+        })
     }
 
     /// Those which see the body of `direction`, in its order.
@@ -600,6 +631,9 @@ impl Chain {
         let before = list.last().map_or(0, |&at| passed[at]);
         let mut upto = body.len();
         let mut failed = None;
+        // The end is hidden from the filters behind one which holds it.
+        let ends = body.ended;
+        let (mut held_end, mut again) = (false, false);
         // The fetches of the first call still find the head in the stream.
         let shown = match &mut target {
             Some(target) if headers > 0 => Some(std::mem::replace(
@@ -618,6 +652,7 @@ impl Chain {
                 len: upto - from,
             };
             let before = body.len();
+            body.ended = ends && !held_end;
             let result = filter.borrow_mut().payload(
                 direction,
                 &mut body,
@@ -640,6 +675,9 @@ impl Chain {
                     }
                     upto = end.min(body.len());
                     passed[at] = upto;
+                    let filter = filter.borrow();
+                    held_end |= filter.holds_end(direction);
+                    again |= filter.again(direction);
                 }
                 Err(error) => {
                     self.entities.interrupted(entity(&filter));
@@ -661,8 +699,9 @@ impl Chain {
         for passed in &mut passed {
             *passed = passed.saturating_sub(gone);
         }
-        let moved = failed.is_none() && upto > before;
-        let complete = body.ended && body.len() == 0 && failed.is_none();
+        body.ended = ends;
+        let moved = failed.is_none() && (upto > before || again);
+        let complete = ends && !held_end && body.len() == 0 && failed.is_none();
         let already = {
             let mut state = self.state.borrow_mut();
             let flow = &mut state.flows[side];

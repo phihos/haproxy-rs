@@ -161,7 +161,12 @@ pub(super) async fn body<'a, C: Client>(
     }
     // What has been passed on makes room, for which the filters are asked again.
     let passed = log::payload(&stream.request) > 0;
-    if passed && !client.split().0.complete() && !filters.sent_end(Direction::Request) {
+    // One which gives more than it takes has filled the room there is.
+    if passed
+        && !filters.expands(Direction::Request)
+        && !client.split().0.complete()
+        && !filters.sent_end(Direction::Request)
+    {
         let mut empty = Message::new(0);
         match filters.payload(Direction::Request, &mut empty, Some(stream), false) {
             Ok(Some(mut given)) => {

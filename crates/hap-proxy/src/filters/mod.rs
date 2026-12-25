@@ -9,6 +9,7 @@ pub(crate) mod bwlim;
 pub(crate) mod cache;
 mod chain;
 mod compression;
+mod decompression;
 pub(crate) mod load;
 pub(crate) mod lua;
 pub(crate) mod trace;
@@ -177,6 +178,28 @@ pub(crate) trait Filter {
     /// (`AN_RES_WAIT_HTTP`).
     fn response_received(&mut self, _response: &Message, _facts: Facts) {}
 
+    /// The same, for one which changes the head then
+    /// (`channel_post_analyze` of `decomp-res`).
+    fn analyze_response(&mut self, _: &mut Message, _: Facts) -> Result<(), Failed> {
+        Ok(())
+    }
+
+    /// Whether it still has something of the body of `direction`, without which
+    /// the message does not end.
+    fn holds_end(&self, _direction: Direction) -> bool {
+        false
+    }
+
+    /// Whether it wants to be called again as soon as what it passed on is out.
+    fn again(&self, _direction: Direction) -> bool {
+        false
+    }
+
+    /// Whether it may give more than it takes, up to the room there is.
+    fn expands(&self, _direction: Direction) -> bool {
+        false
+    }
+
     /// The head of the message of `direction` which the stream has is about to be forwarded, after its rules.
     fn headers(
         &mut self,
@@ -211,7 +234,8 @@ pub(crate) trait Filter {
         }
         let data_end = body.data_len();
         let end = window.end().saturating_add_signed(delta);
-        if last || end > data_end {
+        // Also one whose end comes without data, after a filter which held it.
+        if last || end > data_end || body.ended && end == body.len() && to == from {
             let added = self.finish(direction)?;
             let at = end.min(data_end);
             body.splice(at, at, &added);

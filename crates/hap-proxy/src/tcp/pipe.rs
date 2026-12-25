@@ -129,6 +129,8 @@ struct End {
     shut_wanted: bool,
     /// The sending side is closed.
     shut: bool,
+    /// A filter still has something of what this side has sent.
+    held_by_filter: bool,
     no_linger: bool,
     /// The connection is closed.
     closed: bool,
@@ -190,6 +192,8 @@ pub struct Pipe {
     response_held: bool,
     /// Filters decide what goes on of what the client and the server send.
     filtered: [bool; 2],
+    /// Room for what a filter adds is kept free of what the sides send.
+    reserved: [bool; 2],
     tunnel: Option<Duration>,
     /// Who ended it first, as the first letter of a termination state: `C`
     /// and `S` for the connection of the client or server failing, `c` and `s`
@@ -225,6 +229,7 @@ impl Pipe {
             request_held: true,
             response_held: false,
             filtered: [false; 2],
+            reserved: [false; 2],
             tunnel: None,
             cause: None,
         }
@@ -352,7 +357,7 @@ impl Pipe {
             Side::Client => self.request_held || !self.connected(),
             Side::Server => self.response_held,
         };
-        if held {
+        if held || self.reserved[side as usize] {
             self.bufsize - self.reserve
         } else {
             self.bufsize
@@ -378,6 +383,20 @@ impl Pipe {
     pub fn release_response(&mut self) {
         self.response_held = false;
         self.settle();
+    }
+
+    /// Keeps `tune.maxrewrite` free of what `side` sends.
+    pub fn reserve_room(&mut self, side: Side) {
+        self.reserved[side as usize] = true;
+    }
+
+    /// Whether a filter still has something of what `side` has sent, whose end
+    /// is not passed on before.
+    pub fn hold_end(&mut self, side: Side, held: bool) {
+        let end = self.end_mut(side);
+        if std::mem::replace(&mut end.held_by_filter, held) != held {
+            self.settle();
+        }
     }
 
     /// From now on only what [`Pipe::forward`] names goes on of what `side` sends.
@@ -542,7 +561,8 @@ impl Pipe {
                 if !held && end.ended() && !peer.shut {
                     peer.shut_wanted = true;
                 }
-                if peer.shut_wanted && !peer.shut && end.received.is_empty() {
+                if peer.shut_wanted && !peer.shut && end.received.is_empty() && !end.held_by_filter
+                {
                     self.shut(other);
                 }
                 // Nothing more can be written to `side`, so what the other one

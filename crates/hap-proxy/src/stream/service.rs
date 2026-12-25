@@ -149,7 +149,9 @@ impl Outgoing<'_> {
             self.facts.status = status;
             if let Some(filters) = &self.filters {
                 self.facts.body_size = 0;
-                filters.response_received(&stream.response, self.facts);
+                filters
+                    .response_received(&mut stream.response, self.facts)
+                    .map_err(End::Filter)?;
             }
         }
         let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
@@ -370,15 +372,19 @@ pub(super) async fn run<C: Client>(
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
     let mut chunk = Message::new(capacity);
-    let held_back =
-        |filters: &Option<Filters>| filters.as_ref().map_or(0, |f| f.held(Direction::Request));
+    // Also what a filter has not handed out yet.
+    let held_back = |filters: &Option<Filters>| {
+        filters.as_ref().map_or(0, |f| {
+            f.held(Direction::Request) + usize::from(f.holds_end(Direction::Request))
+        })
+    };
     let end = {
         let (mut request, mut response) = client.split();
         io.input_ended = request.complete() && held_back(&filters) == 0;
         loop {
             // What the filters held back goes to the service as it takes what it has.
             if let Some(filters) = &filters
-                && filters.held(Direction::Request) > 0
+                && (filters.held(Direction::Request) > 0 || filters.holds_end(Direction::Request))
                 && !io.input_full()
             {
                 let mut empty = Message::new(0);
@@ -393,7 +399,9 @@ pub(super) async fn run<C: Client>(
                         }
                     }
                 }
-                io.input_ended = request.complete() && filters.held(Direction::Request) == 0;
+                io.input_ended = request.complete()
+                    && filters.held(Direction::Request) == 0
+                    && !filters.holds_end(Direction::Request);
                 if filters.sent_end(Direction::Request) {
                     let step = filters.http_end(Direction::Request, stream);
                     if step.is_err() {

@@ -1,8 +1,5 @@
 //! The `decompression` keyword and the filters `decomp-req` and `decomp-res`.
 //! C: flt_decomp.c
-//!
-//! Only reading and checking: what runs later takes over [`Decompression`], and
-//! until then a start refuses these settings.
 
 use super::{Filter, FilterClass, FilterConfig, Filters};
 use crate::proxy::keywords::{Line, Outcome, Table, alert};
@@ -80,7 +77,6 @@ pub struct Decompression {
 
 /// `decompression algo-req|algo-res|mode-req|mode-res`
 fn keyword(line: &mut Line) -> Outcome {
-    line.context.not_served(b"decompression");
     let (name, what) = (line.statement.arg(0), line.statement.arg(1));
     let both = [b"'", name, b" ", what, b"'"].concat();
     let request = matches!(what, b"algo-req" | b"mode-req");

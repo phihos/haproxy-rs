@@ -2241,7 +2241,9 @@ async fn receive_response<'r>(
             facts.status = status;
             if let Some(filters) = &filters {
                 facts.body_size = source.body_len();
-                filters.response_received(&stream.response, facts);
+                filters
+                    .response_received(&mut stream.response, facts)
+                    .map_err(|failed| ResponseError::Filter(failed, Stage::Headers))?;
                 filters.after(ana::RES_INSPECT);
                 filters.passes(ana::RES_WAIT_HTTP);
                 filters.passes(ana::RES_STORE_RULES);

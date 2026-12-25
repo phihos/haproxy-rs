@@ -152,7 +152,6 @@ fn filter(line: &mut Line) -> Outcome {
         if let Some(&extra) = words.get(1) {
             return Err(leftover(name, extra));
         }
-        line.context.not_served(&[b"filter ", keyword].concat());
         let (file, number) = (line.context.file.to_vec(), line.context.line);
         line.proxy.filters.push(config, &file, number);
         return Ok(());

@@ -115,6 +115,7 @@ fn pass(stream: &mut Stream<'_>, chain: &Filters, direction: Direction) -> Resul
     let count = chain.tcp_payload(direction, stream, held)?;
     if let Some(pipe) = &mut stream.pipe {
         pipe.forward(side, count);
+        pipe.hold_end(side, chain.holds_end(direction));
     }
     Ok(count)
 }
@@ -192,7 +193,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 return;
             };
             // Nothing more will come, and all of it is out.
-            if pipe.ended(side) && pipe.received(side).is_empty() {
+            if pipe.ended(side) && pipe.received(side).is_empty() && !chain.holds_end(direction) {
                 over[at] = true;
                 if let Ok(Step::Done) = chain.end_analyze(direction, stream) {
                     chain.close(direction);
