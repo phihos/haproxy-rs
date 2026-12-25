@@ -113,8 +113,12 @@ pub struct ParseState {
     /// An SPOE file could not be opened: C leaves its sections in the place of
     /// all others, and the section name it had, which stays.
     pub(crate) sections_lost: Option<Option<&'static str>>,
-    /// C forgets the section's name, and the file's, when a file read for a
-    /// filter ends.
+    /// What `${.SECTION}` expands to (`cfg_curr_section`). C forgets it only
+    /// where it reaches the end of a file: one whose reading is aborted leaves
+    /// its last section to what is read next.
+    section_name: Option<Vec<u8>>,
+    /// C forgets the section its messages name (`cursection`), and the file
+    /// that `${.FILE}` names, however a file read for a filter ends.
     pub(crate) section_lost: bool,
     file_lost: bool,
     /// The hint about empty arguments is given once.
@@ -214,8 +218,6 @@ struct File<'p, 'c> {
     section: Option<&'static Section>,
     /// The section whose end has not been handled.
     previous: Option<&'static Section>,
-    /// What `${.SECTION}` expands to.
-    section_name: Option<Vec<u8>>,
     /// The words buffer, which only grows.
     out: Vec<u8>,
     out_size: usize,
@@ -365,7 +367,6 @@ impl Parser {
             blocks: Vec::new(),
             section: None,
             previous: None,
-            section_name: None,
             out: Vec::new(),
             out_size: 0,
         };
@@ -382,6 +383,7 @@ impl Parser {
         file.context.state.file_lost = false;
         file.context.state.section_lost = false;
         file.run(content);
+        file.context.state.scope = None;
         let errors = file.errors;
         if file
             .context
@@ -401,13 +403,7 @@ impl Parser {
 
 /// Reads the file a filter names, with the sections which SPOE adds
 /// (`parse_cfg()` while `parse_spoe_flt()` runs).
-pub(crate) fn read_nested(
-    context: &mut Context,
-    name: &[u8],
-    content: &[u8],
-    // What `${.SECTION}` says until the file opens a section.
-    section_name: Option<Vec<u8>>,
-) -> ErrorCode {
+pub(crate) fn read_nested(context: &mut Context, name: &[u8], content: &[u8]) -> ErrorCode {
     let mut non_global_section_seen = true;
     let mut file = File {
         dump: None,
@@ -434,7 +430,6 @@ pub(crate) fn read_nested(
         blocks: Vec::new(),
         section: None,
         previous: None,
-        section_name,
         out: Vec::new(),
         out_size: 0,
     };
@@ -530,6 +525,8 @@ impl File<'_, '_> {
             );
             self.fail(&[message.as_bytes()]);
         }
+        // Not reached where a line aborted the file.
+        self.context.state.section_name = None;
         if let Some(section) = self.section
             && !self.context.discovery
             && !self.end_section(section)
@@ -600,8 +597,7 @@ impl File<'_, '_> {
                 let env = &*self.context.env;
                 let file = self.context.file;
                 let lost = &*self.context.state;
-                let section = self.section_name.as_deref();
-                let section = section.filter(|_| !lost.section_lost);
+                let section = lost.section_name.as_deref();
                 let file_lost = lost.file_lost && !self.nested;
                 let lookup = |name: &[u8]| match name {
                     b".LINE" => Ok(Some(number.clone())),
@@ -955,7 +951,7 @@ impl File<'_, '_> {
                 [] => keyword,
                 name => name,
             };
-            self.section_name = Some(name.to_vec());
+            self.context.state.section_name = Some(name.to_vec());
             self.context.state.section_lost = false;
             if section.name != "global" {
                 *self.non_global_section_seen = true;

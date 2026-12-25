@@ -4,13 +4,14 @@
 
 use hap_core::number::atol;
 use hap_core::text::invalid_name_char;
-use hap_core::units::{TimeError, TimeUnit, parse_time};
+use hap_core::units::TimeError;
 use hap_sample::Expr;
 use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::ArgContext;
 
 use super::{Agent, Declared, Event, Message};
 use crate::diag::ErrorCode;
+use crate::global::time;
 use crate::parse::{Context, Modifier, Section, Statement};
 use crate::proxy::Proxy;
 use crate::proxy::logging::parse_logger;
@@ -253,10 +254,8 @@ fn timeout(context: &mut Context, statement: &Statement) -> ErrorCode {
         ];
         return fail(context, &parts);
     }
-    let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        context.diag.warning(warning);
-    }
+    // It gives the warning about a unit with more after it.
+    let parsed = time(context, value);
     let out_of_range = |which: &str, limit: &str| {
         let head = format!(": timer {which} in argument <");
         [
@@ -269,7 +268,7 @@ fn timeout(context: &mut Context, statement: &Statement) -> ErrorCode {
         ]
         .concat()
     };
-    match parsed.value {
+    match parsed {
         Ok(milliseconds) => {
             if let Some(agent) = &mut context.state.spoe.agent {
                 agent.processing = milliseconds;
