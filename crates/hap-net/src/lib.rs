@@ -1,5 +1,5 @@
-//! Sockets, addresses and transports of TCP and UNIX streams, inherited
-//! descriptors and the PROXY protocol.
+//! Sockets, addresses and transports of TCP and UNIX streams, datagram
+//! sockets, inherited descriptors and the PROXY protocol.
 
 mod accept;
 mod code;
@@ -15,6 +15,7 @@ mod sockpair;
 mod sys;
 mod tls;
 mod transport;
+mod udp;
 
 pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener, Pending};
 pub use code::ErrorCode;
@@ -35,3 +36,4 @@ pub use sockpair::{recv_fd, send_fd};
 pub use sys::{error_text, write_line};
 pub use tls::{HandshakeError, Transcript};
 pub use transport::{ClientOptions, Detached, Transport};
+pub use udp::{Datagrams, Received};

@@ -118,6 +118,7 @@ fn dead_port() -> (u16, impl Sized) {
         address: Address::V4([127, 0, 0, 1].into()),
         port,
         mptcp: false,
+        datagram: false,
     };
     let (status, socket) = bind_receiver(&endpoint, None, &BindOptions::default());
     (port, socket.unwrap_or_else(|| panic!("{status:?}")))
@@ -160,6 +161,7 @@ impl Proxying {
                     address: address.address.clone(),
                     port: address.port_low as u16,
                     mptcp: false,
+                    datagram: false,
                 };
                 let options = BindOptions {
                     backlog: 64,
@@ -178,6 +180,7 @@ impl Proxying {
                 address: line.listen[0].address.address.clone(),
                 port: 0,
                 mptcp: false,
+                datagram: false,
             };
             let options = BindOptions {
                 backlog: 64,

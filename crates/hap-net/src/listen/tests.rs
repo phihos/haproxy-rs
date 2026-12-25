@@ -16,6 +16,7 @@ fn inet(port: u16) -> Endpoint {
         address: Address::V4(Ipv4Addr::LOCALHOST),
         port,
         mptcp: false,
+        datagram: false,
     }
 }
 
@@ -111,6 +112,7 @@ fn unix(path: &std::path::Path) -> Endpoint {
         address: Address::Unix(path.as_os_str().as_bytes().to_vec()),
         port: 0,
         mptcp: false,
+        datagram: false,
     }
 }
 
@@ -161,6 +163,7 @@ fn abstract_names() {
         address,
         port: 0,
         mptcp: false,
+        datagram: false,
     };
     // The same name is two different addresses in the two families.
     let _abns = start(&endpoint(Address::Abns(name.clone())), &options());

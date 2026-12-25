@@ -40,6 +40,8 @@ pub struct Endpoint {
     pub address: Address,
     pub port: u16,
     pub mptcp: bool,
+    /// A socket of datagrams, for QUIC.
+    pub datagram: bool,
 }
 
 /// The `bind` line options that act on the socket.
@@ -66,6 +68,10 @@ pub struct BindOptions {
     pub no_quickack: bool,
     /// Global `noreuseport`.
     pub no_reuseport: bool,
+    /// `tune.rcvbuf.frontend` and `tune.sndbuf.frontend`, 0 to leave them;
+    /// used for datagrams only.
+    pub rcvbuf: u32,
+    pub sndbuf: u32,
     /// Owner of a UNIX socket.
     pub uid: Option<u32>,
     pub gid: Option<u32>,
@@ -109,6 +115,9 @@ impl Receiver {
     /// Makes a TCP socket refuse connections until [`Receiver::resume`]
     /// (`tcp_suspend_receiver`). Others are only no longer accepted from.
     pub fn suspend(&self) -> std::io::Result<()> {
+        if self.endpoint.datagram {
+            return Ok(());
+        }
         match self.endpoint.address {
             Address::V4(_) | Address::V6(_) => sys::disconnect(self.as_raw_fd()),
             _ => Ok(()),
@@ -117,6 +126,9 @@ impl Receiver {
 
     /// Listens again after [`Receiver::suspend`].
     pub fn resume(&self, backlog: u32) -> std::io::Result<()> {
+        if self.endpoint.datagram {
+            return Ok(());
+        }
         match self.endpoint.address {
             Address::V4(_) | Address::V6(_) => {
                 self.socket.listen(backlog.min(i32::MAX as u32) as i32)
@@ -320,7 +332,11 @@ fn open_inet(
         Some(owned) => Socket::from(owned),
         None => Socket::new(
             domain(&endpoint.address),
-            Type::STREAM,
+            if endpoint.datagram {
+                Type::DGRAM
+            } else {
+                Type::STREAM
+            },
             mptcp_protocol(endpoint.mptcp),
         )
         .map_err(cannot_create)?,
@@ -607,6 +623,10 @@ impl Receiver {
 
     /// `tcp_bind_listener()`.
     fn listen_inet(self, options: &BindOptions) -> (Status, Option<Self>) {
+        if self.endpoint.datagram {
+            crate::udp::listen(&self, options);
+            return (Status::default(), Some(self));
+        }
         const TCP: i32 = libc::IPPROTO_TCP;
         let fd = self.as_raw_fd();
         let mut problems = Problems::default();

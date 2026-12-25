@@ -74,6 +74,7 @@ fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec
                         address: parsed.address.clone(),
                         port: port as u16,
                         mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
+                        datagram: matches!(protocol, Protocol::Quic4 | Protocol::Quic6),
                     },
                     inherited,
                     bound: None,
@@ -107,16 +108,18 @@ fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec
 /// The place of a protocol in C's list, and its name in messages.
 fn rank(protocol: Protocol) -> (u8, &'static str) {
     match protocol {
-        Protocol::Mptcp6 => (0, "mptcpv6"),
-        Protocol::Mptcp4 => (1, "mptcpv4"),
-        Protocol::Tcp6 => (2, "tcpv6"),
-        Protocol::Tcp4 => (3, "tcpv4"),
-        Protocol::AbnszStream => (4, "abnsz_stream"),
-        Protocol::AbnsStream => (5, "abns_stream"),
-        Protocol::UnixStream => (6, "unix_stream"),
-        Protocol::Sockpair => (7, "sockpair"),
+        Protocol::Quic6 => (0, "quic6"),
+        Protocol::Quic4 => (1, "quic4"),
+        Protocol::Mptcp6 => (2, "mptcpv6"),
+        Protocol::Mptcp4 => (3, "mptcpv4"),
+        Protocol::Tcp6 => (4, "tcpv6"),
+        Protocol::Tcp4 => (5, "tcpv4"),
+        Protocol::AbnszStream => (6, "abnsz_stream"),
+        Protocol::AbnsStream => (7, "abns_stream"),
+        Protocol::UnixStream => (8, "unix_stream"),
+        Protocol::Sockpair => (9, "sockpair"),
         // Stats sockets are streams.
-        _ => (8, "stream"),
+        _ => (10, "stream"),
     }
 }
 
@@ -219,6 +222,8 @@ pub fn bind_all(
             transparent: line.transparent,
             interface: line.interface.clone(),
             mss: line.mss,
+            rcvbuf: global.tune.frontend_rcvbuf,
+            sndbuf: global.tune.frontend_sndbuf,
             defer_accept: line.defer_accept,
             tfo: line.tfo,
             tcp_user_timeout: line.tcp_user_timeout,

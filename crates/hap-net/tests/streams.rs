@@ -31,6 +31,7 @@ fn listener(address: Address, inherited: Option<OwnedFd>) -> Listener {
         address,
         port: 0,
         mptcp: false,
+        datagram: false,
     };
     let (_, receiver) = bind_receiver(&endpoint, inherited, &options);
     let (_, receiver) = receiver.expect("bound").listen(&options);
@@ -191,6 +192,7 @@ fn a_socket_disconnected_while_watched_is_registered_anew() {
             address: LOCALHOST,
             port: 0,
             mptcp: false,
+            datagram: false,
         };
         let (_, receiver) = bind_receiver(&endpoint, None, &options);
         let (_, receiver) = receiver.expect("bound").listen(&options);

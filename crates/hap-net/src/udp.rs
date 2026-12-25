@@ -1,0 +1,218 @@
+//! Sockets of datagrams, with the local address each one came to: what
+//! `quic_sock.c` needs of the system.
+
+use std::io::{self, IoSlice, IoSliceMut};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::os::fd::AsRawFd;
+
+use nix::sys::socket::{
+    ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg,
+};
+use tokio::io::Interest;
+use tokio::net::UdpSocket;
+
+use crate::listen::{BindOptions, Receiver};
+use crate::sys;
+
+/// The options of a socket of datagrams which `quic_bind_listener()` sets.
+pub(crate) fn listen(receiver: &Receiver, options: &BindOptions) {
+    let fd = receiver.as_raw_fd();
+    // Failures pass in silence, as in C.
+    match receiver.endpoint().address {
+        hap_core::addr::Address::V4(_) => {
+            let _ = sys::set_int(fd, libc::IPPROTO_IP, libc::IP_PKTINFO, 1);
+        }
+        hap_core::addr::Address::V6(_) => {
+            let _ = sys::set_int(fd, libc::IPPROTO_IPV6, libc::IPV6_RECVPKTINFO, 1);
+        }
+        _ => {}
+    }
+    for (name, size) in [
+        (libc::SO_RCVBUF, options.rcvbuf),
+        (libc::SO_SNDBUF, options.sndbuf),
+    ] {
+        if size > 0 {
+            let size = i32::try_from(size).unwrap_or(i32::MAX);
+            let _ = sys::set_int(fd, libc::SOL_SOCKET, name, size);
+        }
+    }
+}
+
+/// A datagram which was read.
+#[derive(Clone, Copy, Debug)]
+pub struct Received {
+    pub length: usize,
+    pub from: SocketAddr,
+    /// The address it was sent to, if the system told it.
+    pub to: Option<IpAddr>,
+}
+
+/// A socket of datagrams in the runtime of the calling thread.
+#[derive(Debug)]
+pub struct Datagrams {
+    socket: UdpSocket,
+    /// The port it is bound to.
+    port: u16,
+}
+
+fn address(storage: &SockaddrStorage) -> Option<SocketAddr> {
+    if let Some(v4) = storage.as_sockaddr_in() {
+        return Some(SocketAddr::V4(SocketAddrV4::new(v4.ip(), v4.port())));
+    }
+    let v6 = storage.as_sockaddr_in6()?;
+    Some(SocketAddr::V6(SocketAddrV6::new(
+        v6.ip(),
+        v6.port(),
+        v6.flowinfo(),
+        v6.scope_id(),
+    )))
+}
+
+impl Receiver {
+    /// Another descriptor of the socket of datagrams, for the calling thread.
+    pub fn datagrams(&self) -> io::Result<Datagrams> {
+        let socket = std::net::UdpSocket::from(self.socket.try_clone()?);
+        socket.set_nonblocking(true)?;
+        let port = socket.local_addr()?.port();
+        Ok(Datagrams {
+            socket: UdpSocket::from_std(socket)?,
+            port,
+        })
+    }
+}
+
+impl Datagrams {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Waits until a datagram can be read.
+    pub async fn readable(&self) -> io::Result<()> {
+        self.socket.readable().await
+    }
+
+    /// Reads one datagram into `buffer`, cutting what does not fit. `None` if
+    /// there is none to read now.
+    pub fn try_receive(&self, buffer: &mut [u8]) -> io::Result<Option<Received>> {
+        let read = self.socket.try_io(Interest::READABLE, || {
+            let mut control = nix::cmsg_space!(libc::in_pktinfo, libc::in6_pktinfo);
+            let mut iov = [IoSliceMut::new(buffer)];
+            let message = recvmsg::<SockaddrStorage>(
+                self.socket.as_raw_fd(),
+                &mut iov,
+                Some(&mut control),
+                MsgFlags::empty(),
+            )?;
+            let mut to = None;
+            for item in message.cmsgs().into_iter().flatten() {
+                match item {
+                    ControlMessageOwned::Ipv4PacketInfo(info) => {
+                        let bits = u32::from_be(info.ipi_addr.s_addr);
+                        to = Some(IpAddr::V4(Ipv4Addr::from(bits)));
+                    }
+                    ControlMessageOwned::Ipv6PacketInfo(info) => {
+                        to = Some(IpAddr::V6(Ipv6Addr::from(info.ipi6_addr.s6_addr)));
+                    }
+                    _ => {}
+                }
+            }
+            let from = message.address.as_ref().and_then(address);
+            Ok((message.bytes, from, to))
+        });
+        match read {
+            Ok((length, Some(from), to)) => Ok(Some(Received { length, from, to })),
+            Ok((_, None, _)) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Sends a datagram to `to`, with `from` as its source address where the
+    /// socket is bound to none. Waits for room in the socket's buffer.
+    pub async fn send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
+        self.socket
+            .async_io(Interest::WRITABLE, || self.send_now(data, to, from))
+            .await
+    }
+
+    /// The same, giving up instead of waiting.
+    pub fn try_send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
+        self.socket
+            .try_io(Interest::WRITABLE, || self.send_now(data, to, from))
+    }
+
+    fn send_now(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
+        let iov = [IoSlice::new(data)];
+        let to = SockaddrStorage::from(to);
+        let fd = self.socket.as_raw_fd();
+        let flags = MsgFlags::MSG_DONTWAIT;
+        match from {
+            Some(IpAddr::V4(from)) => {
+                let info = libc::in_pktinfo {
+                    ipi_ifindex: 0,
+                    ipi_spec_dst: libc::in_addr {
+                        s_addr: u32::from(from).to_be(),
+                    },
+                    ipi_addr: libc::in_addr { s_addr: 0 },
+                };
+                let control = [ControlMessage::Ipv4PacketInfo(&info)];
+                sendmsg(fd, &iov, &control, flags, Some(&to))?;
+            }
+            Some(IpAddr::V6(from)) => {
+                let info = libc::in6_pktinfo {
+                    ipi6_addr: libc::in6_addr {
+                        s6_addr: from.octets(),
+                    },
+                    ipi6_ifindex: 0,
+                };
+                let control = [ControlMessage::Ipv6PacketInfo(&info)];
+                sendmsg(fd, &iov, &control, flags, Some(&to))?;
+            }
+            None => {
+                sendmsg(fd, &iov, &[], flags, Some(&to))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hap_core::addr::Address;
+
+    use super::*;
+    use crate::listen::{Endpoint, bind_receiver};
+
+    #[tokio::test]
+    async fn a_wildcard_socket_answers_from_the_address_asked() {
+        let endpoint = Endpoint {
+            address: Address::V4(Ipv4Addr::UNSPECIFIED),
+            port: 0,
+            mptcp: false,
+            datagram: true,
+        };
+        let options = BindOptions::default();
+        let (status, receiver) = bind_receiver(&endpoint, None, &options);
+        assert_eq!(status.message, None);
+        let (_, receiver) = receiver.expect("bound").listen(&options);
+        let ours = receiver.expect("listens").datagrams().expect("socket");
+        let peer = std::net::UdpSocket::bind("127.0.0.1:0").expect("peer");
+        peer.send_to(b"ping", ("127.0.0.2", ours.port()))
+            .expect("sent");
+        let mut buffer = [0; 3];
+        let got = loop {
+            ours.readable().await.expect("readable");
+            if let Some(got) = ours.try_receive(&mut buffer).expect("read") {
+                break got;
+            }
+        };
+        // Cut to the buffer.
+        assert_eq!((got.length, &buffer), (3, b"pin"));
+        assert_eq!(got.to, Some("127.0.0.2".parse().expect("address")));
+        ours.send(b"pong", got.from, got.to).await.expect("sent");
+        let mut answer = [0; 16];
+        let (length, from) = peer.recv_from(&mut answer).expect("answer");
+        assert_eq!(&answer[..length], b"pong");
+        assert_eq!(from.to_string(), format!("127.0.0.2:{}", ours.port()));
+    }
+}
