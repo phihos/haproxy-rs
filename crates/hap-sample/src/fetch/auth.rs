@@ -46,10 +46,38 @@ fn authorization<'c>(ctx: &'c dyn Context, msg: &'c Message) -> Option<(&'c [u8]
     Some((&value[..space], &rest[spaces..]))
 }
 
+/// What `get_http_auth()` finds in the header.
+enum Credentials {
+    Basic(Vec<u8>, Vec<u8>),
+    Bearer(Vec<u8>),
+}
+
+/// The credentials of the request. Once none are found, the header is not
+/// read again in the transaction, whatever rules make of it.
+fn credentials(smp: &mut Sample, ctx: &mut dyn Context) -> Option<Credentials> {
+    let msg = message(smp, ctx, Q)?;
+    if ctx.no_credentials() {
+        return None;
+    }
+    let found = basic_credentials(ctx, msg)
+        .map(|(user, password)| Credentials::Basic(user, password))
+        .or_else(|| {
+            let (scheme, data) = authorization(ctx, msg)?;
+            let bearer = scheme.eq_ignore_ascii_case(b"bearer");
+            bearer.then(|| Credentials::Bearer(data.to_vec()))
+        });
+    if found.is_none() {
+        ctx.set_no_credentials();
+    }
+    found
+}
+
 /// The user and password of `Basic` authentication.
 fn basic(smp: &mut Sample, ctx: &mut dyn Context) -> Option<(Vec<u8>, Vec<u8>)> {
-    let msg = message(smp, ctx, Q)?;
-    basic_credentials(ctx, msg)
+    match credentials(smp, ctx)? {
+        Credentials::Basic(user, password) => Some((user, password)),
+        Credentials::Bearer(_) => None,
+    }
 }
 
 /// The user and password which the request's `Authorization` header gives in
@@ -66,17 +94,10 @@ pub fn basic_credentials(ctx: &dyn Context, msg: &Message) -> Option<(Vec<u8>, V
 }
 
 fn auth_type(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let is_basic = basic(smp, ctx).is_some();
-    let kind: &[u8] = if is_basic {
-        b"Basic"
-    } else {
-        let bearer = message(smp, ctx, Q)
-            .and_then(|m| authorization(ctx, m))
-            .is_some_and(|(s, _)| s.eq_ignore_ascii_case(b"bearer"));
-        if !bearer {
-            return false;
-        }
-        b"Bearer"
+    let kind: &[u8] = match credentials(smp, ctx) {
+        Some(Credentials::Basic(..)) => b"Basic",
+        Some(Credentials::Bearer(_)) => b"Bearer",
+        None => return false,
     };
     smp.set_str(kind);
     smp.flags = flag::CONST;
@@ -98,12 +119,10 @@ fn auth_pass(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn auth_bearer(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let Some(msg) = message(smp, ctx, Q) else {
-        return false;
-    };
     let token = match args.str_at(0) {
         // any header, read as `Bearer <token>`
-        Some(name) => msg.find_header(name, None, false).and_then(|pos| {
+        Some(name) => message(smp, ctx, Q).and_then(|msg| {
+            let pos = msg.find_header(name, None, false)?;
             let value = msg.header_value(&pos);
             let space = value.iter().position(|&c| c == b' ').filter(|&i| i > 0)?;
             if !value[..space].eq_ignore_ascii_case(b"bearer") {
@@ -111,13 +130,14 @@ fn auth_bearer(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             }
             let rest = &value[space + 1..];
             let spaces = rest.iter().take_while(|&&c| c == b' ').count();
-            Some(&rest[spaces..])
+            Some(rest[spaces..].to_vec())
         }),
-        None => authorization(ctx, msg)
-            .filter(|(s, _)| s.eq_ignore_ascii_case(b"bearer"))
-            .map(|(_, data)| data),
+        None => match credentials(smp, ctx) {
+            Some(Credentials::Bearer(token)) => Some(token),
+            _ => None,
+        },
     };
-    match token.map(<[u8]>::to_vec) {
+    match token {
         Some(token) => set_const(smp, token, 0),
         None => false,
     }
@@ -141,4 +161,50 @@ fn auth_group(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         return false;
     };
     ctx.check_user(list, &user, &pass) && set_const(smp, user, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hap_http::message::{Block, LineFlags, RequestLine};
+
+    struct Request(Message, bool);
+
+    impl Context for Request {
+        fn message(&self, _: Direction) -> Option<&Message> {
+            Some(&self.0)
+        }
+        fn no_credentials(&self) -> bool {
+            self.1
+        }
+        fn set_no_credentials(&mut self) {
+            self.1 = true;
+        }
+    }
+
+    /// C: get_http_auth() does not look again once it has found nothing.
+    #[test]
+    fn a_header_added_later_is_not_read() {
+        let mut message = Message::new(16384);
+        let line = RequestLine {
+            flags: LineFlags(0),
+            name: b"GET".to_vec(),
+            method: hap_http::method::Method::Get,
+            uri: b"/".to_vec(),
+            version: b"HTTP/1.1".to_vec(),
+        };
+        message.push(Block::Request(line)).expect("room");
+        let mut request = Request(message, false);
+        let mut sample = Sample::new(0);
+        assert!(basic(&mut sample, &mut request).is_none());
+        let value = b"Basic dTpw";
+        request
+            .0
+            .add_header(b"authorization", value, false)
+            .expect("room");
+        assert!(basic(&mut sample, &mut request).is_none());
+        request.1 = false;
+        let found = basic(&mut sample, &mut request);
+        assert_eq!(found, Some((b"u".to_vec(), b"p".to_vec())));
+    }
 }

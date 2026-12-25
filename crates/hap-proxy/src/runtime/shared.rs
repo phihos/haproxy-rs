@@ -174,6 +174,7 @@ pub struct Shared {
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// Nothing but logs goes to standard error (`-q`, or in the background).
     pub quiet: bool,
+    pub accounts: crate::auth::Accounts,
     pub logs: Logs,
     pub proxies: Vec<Proxy>,
     pub states: Vec<ProxyState>,

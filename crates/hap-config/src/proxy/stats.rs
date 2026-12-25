@@ -18,6 +18,10 @@ pub(super) const KEYWORDS: Table = &[("stats", stats)];
 
 /// The page without `stats uri` (`STATS_DEFAULT_URI`).
 pub const DEFAULT_URI: &[u8] = b"/haproxy?stats";
+/// The name under which rules of the proxy may name the accounts of `stats
+/// auth`, before a `userlist` section of that name.
+pub const STATS_USERLIST: &[u8] = b".internal-stats-userlist";
+
 /// The realm of an `auth` which names none (`STATS_DEFAULT_REALM`).
 pub const DEFAULT_REALM: &[u8] = b"HAProxy Statistics";
 

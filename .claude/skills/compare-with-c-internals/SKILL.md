@@ -99,7 +99,11 @@ algorithm never sets. Check which field a C function tests before porting its br
 
 ## System libraries the reference links (libcrypt)
 
-No harness is needed: call them with `ctypes` (`ctypes.CDLL("libcrypt.so.1")`). For a private Rust function, append a
+No harness is needed: call them with `ctypes` (`ctypes.CDLL("libcrypt.so.1")`). `crates/hap-core/src/crypt/tests/record.py` does
+so for `crypt()`, with a probe binary fed over a pipe. A random setting may ask for any amount of memory or time: set
+`RLIMIT_AS` in the script (the probe inherits it; without it the kernel killed a process holding 12 GB of a shared
+machine) and filter costs before the call, also those of damaged settings. Trace the case before each call, since a
+call which takes for ever cannot be interrupted from Python. For a private Rust function, append a
 temporary `#[test] #[ignore]` that reads cases from a file in `/tmp` and writes one answer per line, run it with
 `cargo test -p <crate> <name> -- --ignored` from the driver, and delete it afterwards. Mutating a few valid seeds found
 rules (length limits of the output buffer) that reading libxcrypt's source had missed. The source of the library's

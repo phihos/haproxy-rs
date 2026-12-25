@@ -61,11 +61,8 @@ pub(crate) fn refusal(page: &StatsPage, stream: &mut dyn Target) -> Option<Resul
         let context: &dyn Context = stream;
         hap_sample::basic_credentials(context, &request)
     };
-    let known = account.is_some_and(|(user, password)| {
-        page.users
-            .iter()
-            .any(|(name, secret)| *name == user && *secret == password)
-    });
+    let known =
+        account.is_some_and(|(user, password)| crate::auth::page_account(page, &user, &password));
     let realm = page.realm.as_deref().unwrap_or(DEFAULT_REALM);
     (!known).then(|| challenge(realm, stream).map_err(|_| ()))
 }

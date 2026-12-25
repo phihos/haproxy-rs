@@ -28,6 +28,7 @@
 //!   the counters, the page intercepts in `stream::phases`.
 //! - `stick_table`: tables and tracked counters, fed from the phases.
 
+mod auth;
 mod balance;
 mod checks;
 mod cli;
@@ -137,6 +138,8 @@ pub struct Setup {
     pub patterns: Vec<Arc<PatternFile>>,
     /// The `http-errors` sections, which replies name.
     pub http_errors: HttpErrors,
+    /// The `userlist` sections.
+    pub userlists: hap_config::sections::userlist::Userlists,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
@@ -258,6 +261,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         default_filters: std::mem::take(&mut setup.default_filters),
         quiet: setup.quiet,
+        accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
         logs: log::Logs::new(&global, &proxies),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),

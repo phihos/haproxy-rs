@@ -26,6 +26,14 @@ use crate::runtime::{Shared, is_untrusted};
 use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
 
+impl Stream<'_> {
+    /// The statistics page of the proxy whose rules run, whose accounts they
+    /// may name: the backend is the frontend until one is chosen.
+    fn stats_page_of_rules(&self) -> Option<&hap_config::proxy::StatsPage> {
+        self.shared.proxies[self.backend].stats.as_deref()
+    }
+}
+
 impl hap_sample::Context for Stream<'_> {
     fn lua_fetch(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
         crate::lua::run_fetch(self, name.as_bytes(), args, smp)
@@ -37,6 +45,32 @@ impl hap_sample::Context for Stream<'_> {
 
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
+    }
+
+    fn proxy_connection(&self) -> bool {
+        self.to_proxy
+    }
+
+    fn no_credentials(&self) -> bool {
+        self.no_credentials
+    }
+
+    fn set_no_credentials(&mut self) {
+        self.no_credentials = true;
+    }
+
+    fn check_user(&mut self, list: &[u8], user: &[u8], password: &[u8]) -> bool {
+        let before = std::time::Instant::now();
+        let page = self.stats_page_of_rules();
+        let known = self.shared.accounts.check(list, page, user, password);
+        self.session.held_thread |= before.elapsed().as_millis() > 0;
+        known
+    }
+
+    fn user_groups(&self, list: &[u8], user: &[u8]) -> Vec<Vec<u8>> {
+        self.shared
+            .accounts
+            .groups(list, self.stats_page_of_rules(), user)
     }
 
     fn client_is_tls(&self) -> bool {

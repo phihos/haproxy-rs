@@ -11,7 +11,6 @@
 /// are written `%name`, and `when` with the condition it asks about.
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
-    ("Context::check_user, Context::user_groups", &["http_auth", "http_auth_group"]),
     ("Context::process_uuid for the worker", &["worker_id"]),
     ("Context::condition", &["when(normal)", "when(error)", "when(forwarded)", "when(toapplet)", "when(processed)"]),
     ("Context::debug_event", &["debug"]),

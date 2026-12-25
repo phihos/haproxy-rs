@@ -1,8 +1,9 @@
 //! `userlist` sections: users, groups and passwords.
 //! C: cfgparse.c: cfg_parse_users(), auth.c: userlist_postinit()
 
-mod crypt;
+use std::time::Instant;
 
+use hap_core::crypt::crypt;
 use hap_core::text::invalid_name_char;
 
 use super::too_many_args;
@@ -33,11 +34,33 @@ pub struct User {
     wanted_groups: Option<Vec<u8>>,
 }
 
+impl User {
+    /// A user of no group.
+    pub fn new(name: Vec<u8>, password: Option<Vec<u8>>, insecure: bool) -> User {
+        User {
+            name,
+            password,
+            insecure,
+            groups: Vec::new(),
+            wanted_groups: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub name: Vec<u8>,
     /// The `users` option as written.
     wanted_users: Option<Vec<u8>>,
+}
+
+impl Group {
+    pub fn new(name: Vec<u8>) -> Group {
+        Group {
+            name,
+            wanted_users: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,8 +150,22 @@ impl Userlist {
     }
 }
 
+/// How many milliseconds it takes to check a password against `setting`,
+/// `None` if `crypt()` refuses it.
+fn verification_time(setting: &[u8]) -> Option<u64> {
+    let before = Instant::now();
+    crypt(b"", setting)?;
+    Some(u64::try_from(before.elapsed().as_millis()).unwrap_or(u64::MAX))
+}
+
+/// A word as C keeps it: up to its first NUL byte.
+fn word(statement: &Statement, at: usize) -> &[u8] {
+    let word = statement.arg(at);
+    word.split(|&c| c == 0).next().unwrap_or_default()
+}
+
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
-    match statement.arg(0) {
+    match word(statement, 0) {
         b"userlist" => header(context, statement),
         b"group" => group(context, statement),
         b"user" => user(context, statement),
@@ -140,7 +177,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
 }
 
 fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
-    let (keyword, name) = (statement.arg(0), statement.arg(1));
+    let (keyword, name) = (word(statement, 0), word(statement, 1));
     if name.is_empty() {
         context.alert(&[b": '", keyword, b"' expects <name> as arguments."]);
         return ErrorCode::ALERT_FATAL;
@@ -175,7 +212,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
 
 /// `group <name> [users <user>[,...]]`
 fn group(context: &mut Context, statement: &Statement) -> ErrorCode {
-    let (keyword, name) = (statement.arg(0), statement.arg(1));
+    let (keyword, name) = (word(statement, 0), word(statement, 1));
     if name.is_empty() {
         context.alert(&[b": '", keyword, b"' expects <name> as arguments."]);
         return ErrorCode::ALERT_FATAL;
@@ -208,9 +245,9 @@ fn group(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     let mut users = None;
     for at in (2..).step_by(2) {
-        match statement.arg(at) {
+        match word(statement, at) {
             [] => break,
-            b"users" if users.is_none() => users = Some(statement.arg(at + 1).to_vec()),
+            b"users" if users.is_none() => users = Some(word(statement, at + 1).to_vec()),
             b"users" => {
                 context.alert(&[
                     b": 'users' option already defined in '",
@@ -238,7 +275,7 @@ fn group(context: &mut Context, statement: &Statement) -> ErrorCode {
 
 /// `user <name> [password|insecure-password <word>] [groups <group>[,...]]`
 fn user(context: &mut Context, statement: &Statement) -> ErrorCode {
-    let (keyword, name) = (statement.arg(0), statement.arg(1));
+    let (keyword, name) = (word(statement, 0), word(statement, 1));
     if name.is_empty() {
         context.alert(&[b": '", keyword, b"' expects <name> as arguments."]);
         return ErrorCode::ALERT_FATAL;
@@ -275,11 +312,11 @@ fn user(context: &mut Context, statement: &Statement) -> ErrorCode {
 fn options(context: &mut Context, statement: &Statement, user: &mut User) -> ErrorCode {
     let mut status = ErrorCode::empty();
     for at in (2..).step_by(2) {
-        let value = statement.arg(at + 1);
-        match statement.arg(at) {
+        let value = word(statement, at + 1);
+        match word(statement, at) {
             [] => break,
             b"password" => {
-                let Some(milliseconds) = crypt::check(value) else {
+                let Some(milliseconds) = verification_time(value) else {
                     context.alert(&[
                         b": the encrypted password used for user '",
                         &user.name,
@@ -307,7 +344,7 @@ fn options(context: &mut Context, statement: &Statement, user: &mut User) -> Err
             _ => {
                 context.alert(&[
                     b": '",
-                    statement.arg(0),
+                    word(statement, 0),
                     b"' only supports 'password', 'insecure-password' and 'groups' options.",
                 ]);
                 return status | ErrorCode::ALERT_FATAL;

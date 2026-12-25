@@ -112,6 +112,9 @@ pub struct Stream<'a> {
     /// The request named a scheme or an authority where the frontend asks
     /// for proxy headers then (`option http-use-proxy-header`).
     pub(crate) to_proxy: bool,
+    /// The request's `Authorization` header gave nothing when it was first
+    /// read, which holds for the whole transaction (`HTTP_AUTH_WRONG`).
+    pub(crate) no_credentials: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
     /// The client left while its request was awaited. The rules still run,
@@ -244,6 +247,7 @@ impl<'a> Stream<'a> {
             hardening: [None; 2],
             first,
             to_proxy: false,
+            no_credentials: false,
             client_left: false,
             unanswered: false,
             bad_head: false,

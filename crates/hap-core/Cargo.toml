@@ -9,4 +9,12 @@ workspace = true
 
 [dependencies]
 bitflags = "2"
+# crypt(3): the primitives of the password hashes.
+blowfish = { version = "0.10", features = ["bcrypt"] }
+hmac = "0.13"
+md-5 = "0.11"
+md4 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+streebog = "0.11"
 xxhash-rust = { version = "0.8", features = ["xxh3", "xxh32", "xxh64"] }

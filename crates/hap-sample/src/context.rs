@@ -172,6 +172,14 @@ pub trait Context {
         false
     }
 
+    /// Whether the request's `Authorization` header has been found to give no
+    /// credentials, which then holds for the transaction.
+    fn no_credentials(&self) -> bool {
+        false
+    }
+
+    fn set_no_credentials(&mut self) {}
+
     /// The addresses of the client connection.
     fn client(&self) -> Addresses {
         Addresses::default()

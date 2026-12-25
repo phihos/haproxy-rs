@@ -219,6 +219,7 @@ impl Proxying {
             on_threads_started: Box::new(|| {}),
             patterns: Vec::new(),
             http_errors: std::mem::take(&mut parser.sections.http_errors),
+            userlists: std::mem::take(&mut parser.sections.userlists),
             caches: std::mem::take(&mut parser.sections.caches.list),
             seed: 1,
         };

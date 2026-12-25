@@ -243,6 +243,17 @@ HAPROXY_PROGRAM=<worktree>/target/debug/haproxy <vtest, same> -t 10 reg-tests/ht
 
 A test that sends two requests to one `rxreq; txresp; rxreq` server needs the server connection to be kept.
 
+## A driver of your own
+
+- Both proxies bind with `SO_REUSEPORT`, so a server left behind by a run which crashed keeps the port and answers part
+  of the next run with the old configuration: differences which make no sense, also between two answers of the
+  reference. Stop the servers in a `finally`, and look with `ps` before believing them.
+- Latency under load: give each thread the same number of busy connections (ask `%[thread]` in a response header, or
+  `bind ... thread N` lines on one port), else the spread of connections over threads is all that is measured. Ours
+  does not balance accepted connections over threads as C does, and does not serve `bind ... shards`.
+- A connection whose next request is there when the last one ends never yields in a tokio task. Anything which holds
+  the thread for milliseconds per request needs a `yield_now` after it (`Session::held_thread`).
+
 ## Differences that are not yours
 
 - After `http-request return` C counts the request in `intercepted` and `%[server_status]` logs `0`; ours does not

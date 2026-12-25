@@ -7,6 +7,7 @@ pub mod anon;
 pub mod args;
 pub mod base64;
 pub mod cbor;
+pub mod crypt;
 pub mod dump;
 pub mod encode;
 pub mod env;

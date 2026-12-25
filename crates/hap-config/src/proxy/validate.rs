@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use hap_http::error_file::ErrorsSection;
 use hap_sample::Objects;
-use hap_sample::acl::{AclSet, Condition};
+use hap_sample::acl::Condition;
 use hap_sample::expr::ArgContext;
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
 use hap_sample::place::{use_, val};
@@ -27,6 +27,7 @@ use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::filters::{self, FilterConfig, bwlim};
 use crate::global::{Global, System};
+use crate::proxy::stats::STATS_USERLIST;
 use crate::sections::Sections;
 use crate::sections::cache::Caches;
 use crate::sections::mailers::Mailers;
@@ -86,6 +87,41 @@ impl Objects for Declared {
     fn has_userlist(&self, name: &[u8]) -> bool {
         self.userlists.contains(name)
     }
+}
+
+/// What the arguments of one proxy may name: with `stats auth` also the
+/// accounts of its page.
+struct Own<'a> {
+    declared: &'a Declared,
+    accounts: bool,
+}
+
+impl Objects for Own<'_> {
+    fn has_frontend(&self, name: &[u8]) -> bool {
+        self.declared.has_frontend(name)
+    }
+
+    fn has_backend(&self, name: &[u8]) -> bool {
+        self.declared.has_backend(name)
+    }
+
+    fn has_table(&self, name: &[u8]) -> bool {
+        self.declared.has_table(name)
+    }
+
+    fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
+        self.declared.has_server(backend, server)
+    }
+
+    fn has_userlist(&self, name: &[u8]) -> bool {
+        self.accounts && name == STATS_USERLIST || self.declared.has_userlist(name)
+    }
+}
+
+/// Whether the proxy has a page with accounts, before the pages are attached.
+fn has_accounts(proxy: &Proxy, pages: &[StatsPage]) -> bool {
+    let page = proxy.stats_index.and_then(|at| pages.get(at));
+    page.is_some_and(|page| !page.users.is_empty())
 }
 
 struct Checks<'a> {
@@ -153,8 +189,9 @@ pub(crate) fn check(
             &defaults.proxy,
             caps,
         );
-        let errors =
-            errors + check_arguments(&defaults.proxy, &declared, &sections.userlists, diag);
+        let accounts = has_accounts(&defaults.proxy, &proxies.stats_pages);
+        let lists = &sections.userlists;
+        let errors = errors + check_arguments(&defaults.proxy, &declared, accounts, lists, diag);
         if errors > 0 {
             status |= ErrorCode::ALERT_FATAL;
         }
@@ -180,7 +217,13 @@ pub(crate) fn check(
         }
         if tcpchecks_at == Some(at)
             && let Some(tcpchecks) = &proxies.tcpchecks
-            && check_arguments(&tcpchecks.proxy, &declared, &sections.userlists, diag) > 0
+            && check_arguments(
+                &tcpchecks.proxy,
+                &declared,
+                false,
+                &sections.userlists,
+                diag,
+            ) > 0
         {
             global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
@@ -421,33 +464,37 @@ fn assign_numbers(proxies: &mut [Proxy]) {
 fn check_arguments(
     proxy: &Proxy,
     declared: &Declared,
+    accounts: bool,
     userlists: &Userlists,
     diag: &mut Diagnostics,
 ) -> usize {
-    match resolve_arguments(proxy, declared, diag) {
-        0 => check_groups(&proxy.name, &proxy.acls, userlists, diag),
+    let names = Own { declared, accounts };
+    match resolve_arguments(proxy, &names, diag) {
+        0 => check_groups(proxy, accounts, userlists, diag),
         errors => errors,
     }
 }
 
 /// `acl_find_targets()`: the groups of `http_auth_group` must exist.
 fn check_groups(
-    proxy: &[u8],
-    acls: &AclSet,
+    proxy: &Proxy,
+    accounts: bool,
     userlists: &Userlists,
     diag: &mut Diagnostics,
 ) -> usize {
     let mut errors = 0;
-    for acl in acls.iter() {
+    for acl in proxy.acls.iter() {
         for expr in acl.exprs() {
             let Some((list, patterns)) = expr.userlist_groups() else {
                 continue;
             };
-            let list = userlists.find(list);
+            // The accounts of the page are in no group.
+            let own = accounts && list == STATS_USERLIST;
+            let list = userlists.find(list).filter(|_| !own);
             let mut say = |what: &[u8]| {
                 let message = [
                     b"proxy ",
-                    proxy,
+                    &proxy.name[..],
                     b": acl ",
                     &acl.name,
                     b" ",
@@ -476,7 +523,7 @@ fn check_groups(
 
 /// `smp_resolve_args()`: unknown names, and the regular expressions that did
 /// not compile.
-fn resolve_arguments(proxy: &Proxy, declared: &Declared, diag: &mut Diagnostics) -> usize {
+fn resolve_arguments(proxy: &Proxy, names: &Own, diag: &mut Diagnostics) -> usize {
     let name = String::from_utf8_lossy(&proxy.name);
     let described = hap_sample::Proxy {
         name: &name,
@@ -487,7 +534,7 @@ fn resolve_arguments(proxy: &Proxy, declared: &Declared, diag: &mut Diagnostics)
     let messages: Vec<String> = proxy
         .bad_regexes
         .iter()
-        .filter_map(|b| b.resolve(described, declared))
+        .filter_map(|b| b.resolve(described, names))
         .collect();
     match messages.as_slice() {
         [] => {}
@@ -597,7 +644,8 @@ impl Checks<'_> {
         let (global, system) = (self.global, self.system);
         errors += logging::compile(global, system, self.state, self.diag, proxy);
         errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
-        errors += check_arguments(proxy, self.declared, self.userlists, self.diag);
+        let accounts = has_accounts(proxy, self.stats_pages);
+        errors += check_arguments(proxy, self.declared, accounts, self.userlists, self.diag);
 
         let t = &proxy.timeouts;
         let http = proxy.mode == Mode::Http;

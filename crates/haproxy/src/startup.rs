@@ -39,6 +39,8 @@ pub struct Start<'a> {
     pub proxies: Proxies,
     /// The `http-errors` sections.
     pub http_errors: HttpErrors,
+    /// The `userlist` sections.
+    pub userlists: hap_config::sections::userlist::Userlists,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
     /// The environment as the configuration left it.
@@ -64,6 +66,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         global,
         mut proxies,
         http_errors,
+        userlists,
         caches,
         env,
         unserved,
@@ -305,6 +308,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         proc_vars: std::mem::take(&mut proxies.sample.proc_vars),
         patterns,
         http_errors,
+        userlists,
         caches,
         default_filters: proxies.default_filters(),
         proxies: proxies.list,

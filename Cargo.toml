@@ -17,3 +17,20 @@ unwrap_used = "warn"
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
+
+# Password hashes are slow by design: without optimisation a check takes many
+# times as long as in C, and `-c` warns of hashes that C takes without a word.
+[profile.dev.package.hap-core]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+[profile.dev.package.md-5]
+opt-level = 3
+[profile.dev.package.md4]
+opt-level = 3
+[profile.dev.package.sha1]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.streebog]
+opt-level = 3

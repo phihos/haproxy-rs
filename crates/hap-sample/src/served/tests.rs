@@ -63,6 +63,10 @@ const ANSWERED: &[(&str, &str)] = &[
          srv_uweight fe_exists",
     ),
     (
+        "the userlists and the accounts of the statistics page",
+        "http_auth http_auth_group",
+    ),
+    (
         "the client's addresses",
         "src src_port dst dst_port base32+src url32+src",
     ),
@@ -218,14 +222,6 @@ impl Context for Nothing {
         (direction == Direction::Request).then_some(&self.request)
     }
 
-    fn check_user(&mut self, _: &[u8], _: &[u8], _: &[u8]) -> bool {
-        self.ask()
-    }
-
-    fn user_groups(&self, _: &[u8], _: &[u8]) -> Vec<Vec<u8>> {
-        self.ask()
-    }
-
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
         // the master's identifier is missing in C too
         if master { None } else { self.ask() }
@@ -343,8 +339,6 @@ fn each_use_is_noted() {
                 "str(x),debug".to_string()
             } else if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name) {
                 format!("{},{name}{}", subject_of(name), arguments(name))
-            } else if name.starts_with("http_auth") {
-                format!("{name}(list)")
             } else if name.starts_with('%') {
                 let format = logformat::compile(name.as_bytes(), &mut env, 0, val::FE_LOG_END);
                 format.expect("alias");
@@ -362,15 +356,15 @@ fn each_use_is_noted() {
 #[test]
 fn acls_log_formats_and_other_conditions() {
     let mut env = env();
-    let words: [&[u8]; 3] = [b"admins", b"http_auth_group(list)", b"admins"];
-    AclSet::parse(&words, &mut env).expect("ACL keyword");
+    let words: [&[u8]; 3] = [b"admins", b"worker_id", b"1"];
+    AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
     let format = b"%[lat_ns_avg] %[str(a),debug]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["http_auth_group", "cpu_calls", "lat_ns_avg", "debug"]
+        ["worker_id", "cpu_calls", "lat_ns_avg", "debug"]
     );
 
     env.unanswered.clear();

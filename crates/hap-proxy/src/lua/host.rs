@@ -187,6 +187,14 @@ impl Host for StreamHost<'_> {
 
 /// What the arguments of a fetch may name.
 impl Objects for StreamHost<'_> {
+    fn has_userlist(&self, name: &[u8]) -> bool {
+        let shared = self.target.shared();
+        let page = shared.proxies[self.rules].stats.as_ref();
+        let accounts = page.is_some_and(|p| !p.users.is_empty());
+        accounts && name == hap_config::proxy::stats::STATS_USERLIST
+            || shared.accounts.has_list(name)
+    }
+
     fn has_frontend(&self, name: &[u8]) -> bool {
         self.proxy_with(name, Caps::FE).is_some()
     }

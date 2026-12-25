@@ -58,6 +58,9 @@ pub struct Session {
     /// A server asked for authentication which ties it to the connection:
     /// the next request goes there too (`SESS_FL_PREFER_LAST`).
     pub prefer_last: Rc<Cell<bool>>,
+    /// A request has held the thread for long (a password hash was computed):
+    /// the others get their turn before the next one of the connection.
+    pub held_thread: bool,
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
@@ -452,6 +455,11 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             }
         }
         first = false;
+        // A client which sends its next request at once would otherwise keep
+        // the thread; C queues the connection behind what is ready.
+        if std::mem::take(&mut session.held_thread) {
+            tokio::task::yield_now().await;
+        }
         session.accepted = now();
         session.accepted_at = Instant::now();
         session.handshake = 0;

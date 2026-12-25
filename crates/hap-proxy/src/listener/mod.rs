@@ -421,6 +421,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     vars: Default::default(),
                     private: Default::default(),
                     prefer_last: Default::default(),
+                    held_thread: false,
                     tlvs: Vec::new(),
                     tls: None,
                 };
