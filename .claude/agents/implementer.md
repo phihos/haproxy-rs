@@ -63,3 +63,5 @@ skills before you start; they hold what others learned.
 Final message, with one line starting `Improvement:` (the skill you changed, a proposal for files you may not change, or why
 nothing is needed): the commit, what works now, what in the item is still missing (be exact, do not round up), and behaviour
 that differs from C only because Rust-only dependencies leave no alternative.
+- The configuration check of `port/configs/lua-keywords.cfg` prints a clock time (`358/030344`), which differs when the second changes between the two runs. If that
+  is the only difference, run `port.py check` again; leave the case and the gate as they are. Every other difference there is real.
