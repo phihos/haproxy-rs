@@ -222,7 +222,9 @@ fn so_id(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 
 /// A `bind` line without a `name` has none.
 fn so_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    name(smp, ctx, |n| n.listener.filter(|(name, _)| !name.is_empty()))
+    name(smp, ctx, |n| {
+        n.listener.filter(|(name, _)| !name.is_empty())
+    })
 }
 object!(frontend, fe_id, fe_name);
 object!(backend, be_id, be_name);

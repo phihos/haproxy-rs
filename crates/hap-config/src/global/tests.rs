@@ -777,3 +777,19 @@ fn tls_keywords() {
         ("ssl-propquery a=1,b=2,c=3 x", "(null)"),
     ]);
 }
+
+#[test]
+fn global_variables_are_kept_in_order() {
+    let text = "global\n set-var proc.a int(1)\n set-var-fmt proc.b,ifexists x%[var(proc.a)]\n";
+    let messages = crate::proxy::tests::messages(text);
+    assert!(
+        !messages.iter().any(|m| m.contains("set-var")),
+        "{messages:?}"
+    );
+    let messages = crate::proxy::tests::messages("global\n set-var txn.a int(1)\n");
+    assert_eq!(
+        messages[0],
+        "parsing [t.cfg:2] : 'set-var': cannot set variable 'txn.a', only scope 'proc' is \
+         permitted in the global section."
+    );
+}

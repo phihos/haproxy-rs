@@ -115,3 +115,17 @@ fn a_body_behind_an_interim_status_is_not_written() {
     let head = write(&mut Writer::new(true), &mut exchange, &mut message).expect_err("refused");
     assert_eq!(head, "HTTP/1.1 102 Processing\r\ncontent-length: 2\r\n\r\n");
 }
+
+#[test]
+fn only_the_proxy_names_the_server() {
+    let mut message = request("GET / HTTP/1.1\r\nX-Srv: evil\r\nB: 2\r\n\r\n");
+    let mut writer = Writer::new(false);
+    writer.server_name = Some(Arc::from(&b"x-srv"[..]));
+    let mut out = Vec::new();
+    writer
+        .write(&mut Exchange::default(), &mut message, 0, false, &mut out)
+        .expect("written");
+    let at = writer.server_name_at.expect("a place for the name");
+    assert_eq!(&out[..at], b"GET / HTTP/1.1\r\nb: 2\r\n");
+    assert_eq!(&out[at..], b"\r\n");
+}

@@ -11,10 +11,10 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::VarValue;
 use hap_config::proxy::options::{AddressHeader, Flags, Network, RestrictNames};
 use hap_core::ip::format_ip;
-use hap_http::message::NameMatch;
+use hap_http::message::{Message, NameMatch};
 use hap_http::method::Method;
-use hap_sample::logformat::LogContext;
 use hap_net::KeepAlive;
+use hap_sample::logformat::LogContext;
 use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, cond};
 use hap_sample::{Context, LocalTime, Measure, Names, Sample, opt};
 
@@ -122,8 +122,7 @@ pub(super) fn cacheable_method(method: Method) -> bool {
 /// Whether `option checkcache` blocks the response: a cookie which a shared
 /// cache could store.
 /// C: http_ana.c: http_check_response_for_cacheability()
-fn cacheable_cookie(stream: &Stream<'_>) -> bool {
-    let response = &stream.response;
+fn cacheable_cookie(response: &Message, method_cacheable: bool, sent: Option<u16>) -> bool {
     let Some(status) = response.status_line().map(|line| line.status) else {
         return false;
     };
@@ -131,24 +130,24 @@ fn cacheable_cookie(stream: &Stream<'_>) -> bool {
     if status < 200 || response.find_header(b"set-cookie", None, true).is_none() {
         return false;
     }
-    let mut after = None;
-    while let Some(at) = response.find_header(b"pragma", after.as_ref(), true) {
-        if response.header_value(&at).eq_ignore_ascii_case(b"no-cache") {
-            return false;
-        }
-        // C looks at the first one only.
-        break;
+    // C looks at the first one only.
+    if response
+        .find_header(b"pragma", None, true)
+        .is_some_and(|at| response.header_value(&at).eq_ignore_ascii_case(b"no-cache"))
+    {
+        return false;
     }
     // By method and the status the server sent (`txn->flags`), until a
     // `public` says otherwise.
-    let by_default = stream.cacheable_method
+    let by_default = method_cacheable
         && matches!(
-            stream.record.server_status,
+            sent,
             Some(200 | 203 | 204 | 206 | 300 | 301 | 404 | 405 | 410 | 414 | 501)
         );
     let (mut cacheable, mut cookie) = (by_default, by_default);
     let (mut fresh, mut null_max_age, mut shared_max_age) = (false, false, false);
     let (mut forbidden, mut cookie_forbidden) = (false, false);
+    let mut after = None;
     while let Some(at) = response.find_header(b"cache-control", after.as_ref(), false) {
         let value = response.header_value(&at);
         let is = |word: &str| value.eq_ignore_ascii_case(word.as_bytes());
@@ -196,7 +195,13 @@ fn cacheable_cookie(stream: &Stream<'_>) -> bool {
 pub(super) fn blocks_response(stream: &Stream<'_>) -> bool {
     let shared = &stream.shared;
     let backend = &shared.proxies[stream.backend];
-    if !backend.options.on.contains(Flags::CHECKCACHE) || !cacheable_cookie(stream) {
+    if !backend.options.on.contains(Flags::CHECKCACHE)
+        || !cacheable_cookie(
+            &stream.response,
+            stream.cacheable_method,
+            stream.record.server_status,
+        )
+    {
         return false;
     }
     let server = stream
@@ -366,5 +371,89 @@ pub(crate) fn start_variables(shared: &Shared) {
                 scopes.set(&set.var, Some(&data), set.conditions, limits);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    use hap_http::message::{Block, LineFlags, StatusLine};
+
+    use super::*;
+
+    fn header(name: &[u8], except: Option<Network>) -> AddressHeader {
+        AddressHeader {
+            name: name.to_vec(),
+            except,
+            if_none: false,
+        }
+    }
+
+    #[test]
+    fn the_backend_names_the_header_and_either_except_holds_it_back() {
+        let net = Network::V4(Ipv4Addr::new(10, 0, 0, 0), Ipv4Addr::new(255, 0, 0, 0));
+        let fe = header(b"x-fe", Some(net));
+        let be = header(b"x-be", None);
+        let inside = Some(SocketAddr::from(([10, 1, 2, 3], 1)));
+        let outside = Some(SocketAddr::from(([11, 1, 2, 3], 1)));
+        assert_eq!(address_value(Some(&fe), Some(&be), inside), None);
+        assert_eq!(
+            address_value(Some(&fe), Some(&be), outside),
+            Some((&b"x-be"[..], b"11.1.2.3".to_vec()))
+        );
+        assert_eq!(address_value(Some(&fe), Some(&be), None), None);
+        // Another family is never in the network, and glibc writes the old
+        // IPv4-compatible form.
+        let old = Some(SocketAddr::from((Ipv6Addr::from(0x0102_0304_u128), 1)));
+        assert_eq!(
+            address_value(Some(&fe), None, old),
+            Some((&b"x-fe"[..], b"::1.2.3.4".to_vec()))
+        );
+    }
+
+    fn response(headers: &[(&str, &str)]) -> Message {
+        let mut message = Message::new(16384);
+        let status = StatusLine {
+            flags: LineFlags(LineFlags::IS_RESP),
+            status: 200,
+            version: b"HTTP/1.1".to_vec(),
+            code: b"200".to_vec(),
+            reason: b"OK".to_vec(),
+        };
+        message.push(Block::Response(status)).expect("room");
+        for (name, value) in headers {
+            message
+                .add_header(name.as_bytes(), value.as_bytes(), false)
+                .expect("room");
+        }
+        message
+    }
+
+    #[test]
+    fn which_cookies_a_cache_could_store() {
+        let stored = |headers: &[(&str, &str)], method: bool| {
+            let mut all = vec![("set-cookie", "a=1")];
+            all.extend_from_slice(headers);
+            cacheable_cookie(&response(&all), method, Some(200))
+        };
+        let fresh = ("cache-control", "max-age=60");
+        assert!(stored(&[fresh], true));
+        assert!(!stored(&[], true));
+        assert!(!stored(&[fresh], false));
+        assert!(stored(&[fresh, ("cache-control", "public")], false));
+        assert!(!stored(&[("cache-control", "public")], true));
+        for forbidding in [
+            "private",
+            "no-store",
+            "max-age=0",
+            "no-cache=\"set-cookie\"",
+        ] {
+            let directive = ("cache-control", forbidding);
+            assert!(!stored(&[directive, ("etag", "x")], true), "{forbidding}");
+        }
+        assert!(!stored(&[fresh, ("pragma", "no-cache")], true));
+        let without = response(&[fresh]);
+        assert!(!cacheable_cookie(&without, true, Some(200)));
     }
 }

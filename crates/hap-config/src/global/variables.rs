@@ -59,7 +59,8 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
         .map_err(|error| alert(&[error.as_bytes()]))?;
         if expr.fetch.places() & val::CFG_PARSER == 0 {
             let from = source_names(expr.fetch.use_bits);
-            let tail = format!("' extracts information from '{from}', none of which is available here");
+            let tail =
+                format!("' extracts information from '{from}', none of which is available here");
             return Err(alert(&[b"fetch method '", &action, tail.as_bytes()]));
         }
         VarValue::Expression(Box::new(expr))

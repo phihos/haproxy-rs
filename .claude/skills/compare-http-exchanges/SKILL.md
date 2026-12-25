@@ -17,6 +17,13 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slo
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 ```
 
+## Options that change headers
+
+`exchange.py cases_options.py` (address headers, `except`, header name restrictions, `http-send-name-header`,
+`checkcache`, retries) and `cases_options_proxy.py` (the addresses of the PROXY protocol). A case's `config` may open a
+`bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
+There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
+
 ## Load balancing
 
 `balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread

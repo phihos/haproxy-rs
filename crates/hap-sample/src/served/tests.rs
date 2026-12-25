@@ -24,6 +24,7 @@ const ANSWERED: &[(&str, &str)] = &[
         "env date date_us hostname pid thread tgroup rand stopping uptime uuid",
     ),
     ("the variables", "var dump_all_vars set-var unset-var"),
+    ("the connections of the process", "act_conn"),
     (
         "what is known of the client's TLS and the error of its connection",
         "ssl_c_der ssl_f_der ssl_c_i_dn ssl_f_i_dn ssl_c_key_alg ssl_f_key_alg ssl_c_notafter \
@@ -60,7 +61,7 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     (
         "the names and ids of the stream; so_id is the listener's",
-        "so_id fe_id fe_name be_id be_name srv_id srv_name",
+        "so_id so_name fe_id fe_name be_id be_name srv_id srv_name",
     ),
     (
         "the request or response alone",
@@ -231,6 +232,7 @@ impl Context for Nothing {
         match what {
             Measure::H2Enabled
             | Measure::QuicEnabled
+            | Measure::Connections
             | Measure::RequestBytesIn
             | Measure::RequestBytesOut
             | Measure::ResponseBytesIn
@@ -351,7 +353,7 @@ fn acls_log_formats_and_other_conditions() {
     let mut env = env();
     let words: [&[u8]; 3] = [b"admins", b"http_auth_group(list)", b"admins"];
     AclSet::parse(&words, &mut env).expect("ACL keyword");
-    let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"a"];
+    let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
     let format = b"%[lat_ns_avg] %[str(a),debug]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
