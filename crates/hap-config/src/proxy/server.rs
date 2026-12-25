@@ -730,6 +730,7 @@ fn apply_options(
             name: parsed.name.as_deref(),
             id: &mut parsed.id,
             inet,
+            added: kind == Kind::Dynamic,
             prefix: &mut *prefix,
         };
         let result = (keyword.apply)(&mut target);

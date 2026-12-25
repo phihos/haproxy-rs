@@ -270,7 +270,7 @@ impl State {
         let certificates = self.certificates.iter();
         let ca_files = self.ca_files.iter();
         into.replace_loaded(
-            certificates.filter_map(|(name, c)| Some((name.as_slice(), c.data.clone()?))),
+            certificates.map(|(name, c)| (name.as_slice(), c.data.clone())),
             ca_files.filter_map(|(name, c)| Some((name.as_slice(), c.file.clone()?))),
         );
     }

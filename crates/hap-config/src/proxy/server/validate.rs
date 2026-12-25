@@ -72,9 +72,14 @@ pub(in crate::proxy) fn check_servers(
             });
             if found.is_none() {
                 let place = format!(":{}]: healthcheck section '", server.line);
+                // One added at run time has no file, as C prints one.
+                let file = match &server.file[..] {
+                    b"" => &b"(null)"[..],
+                    file => file,
+                };
                 let message = [
                     b"parsing [",
-                    &server.file[..],
+                    file,
                     place.as_bytes(),
                     name,
                     b"' not found for server '",
@@ -312,7 +317,30 @@ fn check_tls(
     diag: &mut Diagnostics,
 ) -> usize {
     let mut errors = 0;
-    if let Some(certificate) = &ssl.client_crt {
+    // For one added at run time, which has no file, only what is loaded
+    // already will do.
+    if server.file.is_empty()
+        && let Some(certificate) = &ssl.client_crt
+        && store.certificate(certificate).is_none()
+    {
+        // One made and never filled fails as it is used.
+        let lines: &[(&str, &str)] = if store.knows_certificate(certificate) {
+            &[
+                ("unable to load SSL private key into SSL Context", "."),
+                (
+                    "unable to load SSL certificate into SSL Context",
+                    ": passed a null parameter.",
+                ),
+            ]
+        } else {
+            &[("unable to stat SSL certificate", ".")]
+        };
+        for (head, tail) in lines {
+            let parts = [head.as_bytes(), b" '", certificate, b"'", tail.as_bytes()];
+            prefix.alert(diag, &parts.concat());
+        }
+        errors += 1;
+    } else if let Some(certificate) = &ssl.client_crt {
         let mut reports = Vec::new();
         let loaded = store.server_certificate(&files, certificate, &mut reports);
         for report in reports {

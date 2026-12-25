@@ -36,6 +36,7 @@ const REFUSED: &[&str] = &[
     "no-send-proxy-v2-ssl-cn",
     "no-ssl",
     "non-stick",
+    "quic-cc-algo",
     "redir",
     "resolve-net",
     "resolve-opts",

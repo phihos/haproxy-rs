@@ -128,7 +128,11 @@ fn store(t: &mut Target, what: &str, kind: CaKind) -> Result<Vec<u8>, Problem> {
     };
     let mut reports = Vec::new();
     let store = &mut t.context.global.tls.store;
-    let loaded = store.load_ca_file(&files, &value, kind, &mut reports);
+    // For one added at run time only what is loaded already will do.
+    let loaded = match t.added {
+        true => store.ca_file(&value).is_some(),
+        false => store.load_ca_file(&files, &value, kind, &mut reports),
+    };
     for report in reports {
         let message = certificates::message(&report.message);
         if report.alert {

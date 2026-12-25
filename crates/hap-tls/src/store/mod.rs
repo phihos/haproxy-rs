@@ -190,13 +190,18 @@ impl Store {
     /// the command line may have changed since they were read.
     pub fn replace_loaded<'a>(
         &mut self,
-        certificates: impl Iterator<Item = (&'a [u8], Arc<CertificateData>)>,
+        certificates: impl Iterator<Item = (&'a [u8], Option<Arc<CertificateData>>)>,
         ca_files: impl Iterator<Item = (&'a [u8], Arc<CaFile>)>,
     ) {
         self.certificates = certificates
-            .map(|(name, data)| (name.to_vec(), Some(data)))
+            .map(|(name, data)| (name.to_vec(), data))
             .collect();
         self.ca_files = ca_files.map(|(name, file)| (name.to_vec(), file)).collect();
+    }
+
+    /// Whether something was entered under the name, complete or not.
+    pub fn knows_certificate(&self, path: &[u8]) -> bool {
+        self.certificates.contains_key(path)
     }
 
     /// Every certificate with what it was described with, by name.

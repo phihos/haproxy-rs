@@ -67,6 +67,8 @@ pub(super) struct Target<'a, 'c> {
     pub id: &'a mut u32,
     /// The server has an IP address.
     pub inet: bool,
+    /// The server is added at run time, when no file may be read.
+    pub added: bool,
     pub prefix: &'a mut Prefix,
 }
 
