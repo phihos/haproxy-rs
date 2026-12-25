@@ -302,6 +302,17 @@ impl Mux {
     /// if `fin`. Returns the bytes taken, of which the first ones may pass the
     /// flow control limits. After a reset all is taken and dropped.
     pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
+        self.write_as(id, data, fin, false)
+    }
+
+    /// [`Self::write`] for the frame which holds the head of a message: a new
+    /// buffer for it is a small one if it fits (`h3_resp_headers_send()`), so
+    /// that many responses fit the congestion window.
+    pub fn write_head(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
+        self.write_as(id, data, fin, true)
+    }
+
+    fn write_as(&mut self, id: u64, data: &[u8], fin: bool, head: bool) -> usize {
         if self.error.is_some() {
             return 0;
         }
@@ -330,7 +341,7 @@ impl Mux {
             if stream.credit.soft_blocked() || stream.flags.blocked_room {
                 return 0;
             }
-            taken = self.buffer_data(id, data);
+            taken = self.buffer_data(id, data, head);
         }
         let fin = fin && taken == data.len();
         let Some(stream) = self.streams.get_mut(&id) else {
@@ -351,8 +362,13 @@ impl Mux {
     }
 
     /// Copies what there is room for into send buffers.
-    fn buffer_data(&mut self, id: u64, data: &[u8]) -> usize {
-        let size = self.settings.bufsize as usize;
+    fn buffer_data(&mut self, id: u64, data: &[u8], head: bool) -> usize {
+        let small = self.settings.small;
+        let size = if head && small != 0 && data.len() <= small as usize {
+            small
+        } else {
+            self.settings.bufsize
+        };
         let mut taken = 0;
         while taken < data.len() {
             let Some(stream) = self.streams.get_mut(&id) else {
@@ -369,17 +385,21 @@ impl Mux {
                         stream.room_wait_at = Some(self.room_waiters.push_back(id));
                         break;
                     }
-                    self.in_flight += size as u64;
+                    self.in_flight += u64::from(size);
                 }
                 // What is waiting in this call comes before.
-                desc.alloc(sent + taken as u64);
+                desc.alloc(sent + taken as u64, size);
             }
             // Bytes of this call are not sent, so they keep the buffer.
             let unsent = desc.unsent(sent);
             let Some(buffer) = desc.active_buffer_mut() else {
                 break;
             };
-            let room = size.saturating_sub(buffer.data.len());
+            let mut room = (buffer.size as usize).saturating_sub(buffer.data.len());
+            // A head is not split: what is left of this buffer is not used.
+            if head && room < data.len() - taken {
+                room = 0;
+            }
             if room == 0 {
                 if unsent != 0 {
                     stream.flags.blocked_room = true;

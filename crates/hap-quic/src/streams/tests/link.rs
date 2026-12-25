@@ -179,6 +179,7 @@ fn run(seed: u64, requests: usize, link: Link, resets: u64) -> Option<(usize, us
             &limits,
             &limits,
             Settings {
+                small: 0,
                 bufsize: link.bufsize,
                 ..settings()
             },

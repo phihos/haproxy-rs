@@ -40,6 +40,7 @@ impl TestStreams {
     pub fn new(side: Side) -> Self {
         let settings = streams::Settings {
             bufsize: 16384,
+            small: 1024,
             // As the networks here are worse than any limit allows for.
             max_frame_loss: 1000,
             max_total_streams: 0,

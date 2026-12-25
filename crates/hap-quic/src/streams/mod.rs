@@ -47,6 +47,9 @@ use tx::TxStream;
 pub struct Settings {
     /// `tune.bufsize`
     pub bufsize: u32,
+    /// `tune.bufsize.small`, the buffers for the head of a message; 0 has
+    /// none.
+    pub small: u32,
     /// `tune.quic.*.cc.max-frame-loss`
     pub max_frame_loss: u32,
     /// `tune.quic.fe.stream.max-total`, frontend only; 0 is no limit.

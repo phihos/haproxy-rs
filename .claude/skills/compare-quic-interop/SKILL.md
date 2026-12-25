@@ -60,3 +60,20 @@ download with `curl -X GET --data-binary @file http://127.0.0.1:18080/x`. A refe
 a restarted server of ours first sees datagrams of it and answers with stateless resets: restart the reference too.
 
 The client driver reads all datagrams which are there before it sends: reading one a turn, the kernel drops some.
+
+## The runtime: `runtime/`
+
+The scripts start both servers themselves (run from the repository root; `OURS` and `W` override the binary and the
+scratch directory). The client of the HTTP scripts is the reference with a `quic4@` server line.
+
+- `exchanges.py`: requests of all shapes one after another; answers and server log lines.
+- `streams.py`: many streams at once (`N=`, `P=`, `BIND=`, `EXTRA=`; argument `ref` or `ours` for one side).
+- `cancel.py`, `stop.py`: clients which leave or stall; soft stop with requests under way.
+- `probe.py`: a raw QUIC client (`reg-tests/quic/qclient`) which prints frames and their times: timeouts, GOAWAY and
+  CONNECTION_CLOSE with their codes, rules, limits, Retry, ALPN. Needs `python3-cryptography`.
+- `reg_clients.py both`: the Python clients of `reg-tests/quic`.
+
+Two answers differ from run to run in the reference itself: a backend which closes short of its `content-length` or
+breaks a chunk at once gives a 502 or a cut response, as the pieces arrive. A difference of this kind which only shows
+under load is usually order within one turn: C flushes between what a stream's task says and what follows from its end,
+and sends `CONNECTION_CLOSE` only once the stream data is acknowledged.

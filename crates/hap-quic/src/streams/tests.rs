@@ -15,6 +15,7 @@ const BUFSIZE: u32 = 1024;
 
 fn settings() -> Settings {
     Settings {
+        small: 0,
         bufsize: BUFSIZE,
         max_frame_loss: 10,
         max_total_streams: 0,
@@ -215,4 +216,27 @@ fn the_last_stream_of_a_connection_is_told() {
             .expect("opens it");
         assert_eq!(server.attach(id), last);
     }
+}
+
+#[test]
+fn heads_take_small_buffers_of_the_window() {
+    let limits = parameters(100_000, 10_000, 8);
+    let small = Settings {
+        small: 100,
+        ..settings()
+    };
+    let mut client = mux(Side::Client, &limits, &limits, small);
+    client.set_window(u64::from(BUFSIZE));
+    // Ten small buffers fit the window, but one of `tune.bufsize`.
+    let ids: Vec<u64> = (0..3).filter_map(|_| client.open(true)).collect();
+    for &id in &ids {
+        assert_eq!(client.write_head(id, &[1; 50], true), 50);
+    }
+    // A head which does not fit a small buffer takes a full one.
+    let big = client.open(true).expect("a stream");
+    assert_eq!(client.write_head(big, &[1; 500], false), 500);
+    let waiting = client.open(true).expect("a stream");
+    assert_eq!(client.write(waiting, &[1; 500], false), 500);
+    let blocked = client.open(true).expect("a stream");
+    assert_eq!(client.write_head(blocked, &[1; 50], true), 0);
 }

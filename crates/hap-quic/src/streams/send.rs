@@ -386,7 +386,6 @@ impl Mux {
 
     /// New data of `id` from `offset` is on its way (`qcm_ctrl_send()`).
     fn sent_data(&mut self, id: u64, offset: u64, length: u64) {
-        let size = self.settings.bufsize as usize;
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
         };
@@ -404,7 +403,7 @@ impl Mux {
                 .tx
                 .get(&id)
                 .and_then(|d| d.active_buffer())
-                .is_some_and(|b| b.data.len() >= size);
+                .is_some_and(|b| b.data.len() >= b.size as usize);
             if self.unsent(id) == 0 && (full || blocked) {
                 self.release_buffer(id);
                 if let Some(stream) = self.streams.get_mut(&id) {

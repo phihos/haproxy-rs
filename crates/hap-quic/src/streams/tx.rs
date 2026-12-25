@@ -1,5 +1,6 @@
 //! The data sent on a stream until it is acknowledged (`struct
-//! qc_stream_desc`), in buffers of `tune.bufsize` bytes.
+//! qc_stream_desc`), in buffers of `tune.bufsize` bytes, or of
+//! `tune.bufsize.small` for a head which fits one.
 //!
 //! A buffer takes data until it has no room and all of it is sent; then it is
 //! released, and another one can be had. The connection's buffers together
@@ -14,6 +15,8 @@ use super::Mux;
 pub(super) struct TxBuf {
     /// The stream offset it was made for.
     offset: u64,
+    /// The bytes it holds at most.
+    pub size: u32,
     /// What is not acknowledged in order: from the later of `offset` and the
     /// acknowledged offset of the stream.
     pub data: VecDeque<u8>,
@@ -76,9 +79,10 @@ impl TxStream {
         buffer.data.make_contiguous().get(from..to)
     }
 
-    pub fn alloc(&mut self, offset: u64) {
+    pub fn alloc(&mut self, offset: u64, size: u32) {
         self.buffers.push_back(TxBuf {
             offset,
+            size,
             ..TxBuf::default()
         });
         self.active = true;
@@ -139,14 +143,13 @@ impl Mux {
 
     /// The current buffer takes no more data (`qc_stream_buf_release()`).
     pub(super) fn release_buffer(&mut self, id: u64) {
-        let size = u64::from(self.settings.bufsize);
         let Some(desc) = self.tx.get_mut(&id) else {
             return;
         };
         let Some(buffer) = desc.active_buffer() else {
             return;
         };
-        let room = size.saturating_sub(buffer.data.len() as u64) + buffer.room;
+        let room = u64::from(buffer.size).saturating_sub(buffer.data.len() as u64) + buffer.room;
         desc.active = false;
         if !desc.unrestricted && room != 0 {
             self.room_freed(room);
@@ -155,7 +158,6 @@ impl Mux {
 
     /// Removes the buffer at `at` (`qc_stream_buf_free()`).
     fn free_buffer(&mut self, id: u64, at: usize) {
-        let size = u64::from(self.settings.bufsize);
         let Some(desc) = self.tx.get_mut(&id) else {
             return;
         };
@@ -165,7 +167,7 @@ impl Mux {
         };
         let room = if current {
             desc.active = false;
-            size
+            u64::from(buffer.size)
         } else {
             buffer.data.len() as u64
         };

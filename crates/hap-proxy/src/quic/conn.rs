@@ -225,6 +225,7 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         &local,
         MuxSettings {
             bufsize,
+            small: global.tune.bufsize_small,
             max_frame_loss: tune.max_frame_loss,
             max_total_streams: u64::from(global.quic.max_total_streams),
             elasticity,
@@ -644,6 +645,12 @@ impl Task {
     /// Gives the transport a datagram and those which wait behind it.
     fn receive(&mut self, first: Datagram, inbox: &mut mpsc::Receiver<Datagram>) {
         let time = now(&self.new.shared);
+        eprintln!(
+            "DBG recv {:p} {} {}",
+            &*self.link,
+            self.new.shared.clock.now(),
+            first.bytes.len()
+        );
         let mut conn = self.link.borrow_mut();
         conn.quic.receive(&first.bytes, first.from, time);
         for _ in 1..BURST {
@@ -741,6 +748,15 @@ pub(super) async fn run(
         let Some(turn) = task.turn() else {
             break;
         };
+        eprintln!(
+            "DBG turn {:p} {} d={:?} r={} dl={:?}",
+            &*task.link,
+            shared.clock.now(),
+            turn.datagrams.iter().map(Vec::len).collect::<Vec<_>>(),
+            turn.requests.len(),
+            turn.deadline
+                .map(|d| d.saturating_duration_since(Instant::now()).as_millis())
+        );
         for (head, session) in turn.requests {
             spawn_local(stream::serve(
                 task.link.clone(),

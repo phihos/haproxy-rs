@@ -294,6 +294,18 @@ async fn write(
     fin: bool,
     inactivity: Option<Duration>,
 ) -> Result<(), SendError> {
+    write_part(link, id, data, fin, inactivity, false).await
+}
+
+/// [`write`]; `head` says that `data` is the head of the response.
+async fn write_part(
+    link: &Link,
+    id: u64,
+    data: &[u8],
+    fin: bool,
+    inactivity: Option<Duration>,
+    head: bool,
+) -> Result<(), SendError> {
     let mut at = 0;
     loop {
         let notify = {
@@ -304,7 +316,12 @@ async fn write(
                 return Err(SendError::Gone);
             };
             let writable = stream.writable.clone();
-            let taken = conn.quic.streams().write(id, &data[at..], fin);
+            let streams = conn.quic.streams();
+            let taken = if head && at == 0 {
+                streams.write_head(id, data, fin)
+            } else {
+                streams.write(id, &data[at..], fin)
+            };
             at += taken;
             conn.wake.notify_one();
             if at == data.len() && (taken != 0 || data.is_empty()) {
@@ -363,7 +380,7 @@ impl H3Response<'_> {
         }
         let tunnel = self.method == Method::Connect && (200..300).contains(&status);
         let end = ended && last && !interim && !tunnel;
-        write(&self.link, self.id, &frame, end, inactivity).await?;
+        write_part(&self.link, self.id, &frame, end, inactivity, true).await?;
         self.sent.any = true;
         if !interim {
             self.sent.head = true;

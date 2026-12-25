@@ -58,6 +58,7 @@ fn setup(bufsize: u32, words: &[u64]) -> Peer {
         Side::Server
     };
     let settings = Settings {
+        small: 0,
         bufsize,
         max_frame_loss: 1000,
         max_total_streams: total,
