@@ -1136,10 +1136,11 @@ async fn send_request(
     let mut out = Vec::new();
     while !client.complete() {
         let held = log::payload(&message);
-        receive(client, &mut message, client_timeout, progress).await?;
+        let received = receive(client, &mut message, client_timeout, progress).await;
+        progress.client_hardening.set(Some(client.hardening()));
+        received?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
-        progress.client_hardening.set(Some(client.hardening()));
         out.clear();
         let mut filtered = filter_body(filters, Direction::Request, &mut message)
             .map_err(|_| RequestError::Invalid(500))?;
@@ -1296,17 +1297,17 @@ async fn receive_response<'r>(
     loop {
         let used = stream.response.used();
         let held = log::payload(&stream.response);
-        let parsed = parser
-            .parse(
-                &mut reader.buffer,
-                &mut stream.response,
-                shared.payload_limit().saturating_sub(used),
-            )
-            .map_err(|_| ResponseError::Invalid)?;
+        let parsed = parser.parse(
+            &mut reader.buffer,
+            &mut stream.response,
+            shared.payload_limit().saturating_sub(used),
+        );
+        // What refused a message is what the log is to name.
+        stream.hardening[1] = Some(parser.hardening_report());
+        let parsed = parsed.map_err(|_| ResponseError::Invalid)?;
         stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
         reader.buffer.drain(..parsed.consumed);
         stream.body_sizes[1] = parser.body_len();
-        stream.hardening[1] = Some(parser.hardening_report());
         if let Some(report) = progress.client_hardening.get() {
             stream.hardening[0] = Some(report);
         }
