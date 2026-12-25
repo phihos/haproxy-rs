@@ -14,4 +14,5 @@ Proof: the tests, compare-cli, and adding and removing servers for a minute unde
 reg-tests/filters/legacy-mode.vtc waits for `add backend` too: take it into `vtc` if it needs nothing else.
 ssl/dynamic_server_ssl.vtc: servers added at run time with ssl and `set server ... ssl`; take it into `vtc` if it needs nothing else.
 These need running checks as well: server/cli_add_track_server, cli_purge_all_servers, cli_add_check_server, cli_add_ssl_server, proxy/cli_del_backend; and use-server of persistence: cli_delete_server, cli_set_server_name. Take into `vtc` what passes.
+proxy/cli_add_backend.vtc needs force-be-switch of persistence and `add backend`: take it into `vtc` then.
 """

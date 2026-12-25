@@ -5,10 +5,11 @@ depends_on = ["server-queues"]
 touches = ["crates/hap-proxy/src/persistence/"]
 subsystems = []
 upstream = ["src/http_ana.c: http_manage_client_side_cookies(), http_manage_server_side_cookies()", "src/tcp_rules.c, src/backend.c: tcp_persist_rdp_cookie(), use-server", "src/server.c: srv_set_dyncookie()"]
-vtc = []
+vtc = ["reg-tests/http-cookies/cookie_insert_indirect.vtc", "reg-tests/ssl/ssl_alpn.vtc"]
 details = """
 `cookie` with every mode (rewrite, insert, prefix, indirect, nocache, postonly, preserve, httponly, secure, domain, maxidle, maxlife, dynamic, attr), dynamic-cookie-key, `persist rdp-cookie`, use-server, force-persist,
 ignore-persist, force-be-switch, redispatch when the server of a cookie is down, the log flags and %CC, %CS, the CLI commands on dynamic cookies. Sites keep logged-in users on one server with this: a client never lands on another
 server without C doing so too, and a cookie of one user never reaches another. Cookies come from the network: compare odd and damaged ones (exchange.py). Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 checks/tcp-check-client-hello.vtc needs use-server and running checks.
+stream/test_content_switching.vtc needs force-be-switch and the refused setting be-unpublished: take it if that is part of this. Only two tests cover cookies, so the comparison with the reference is the proof.
 """
