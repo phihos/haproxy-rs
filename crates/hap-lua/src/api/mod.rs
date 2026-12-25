@@ -14,6 +14,7 @@ mod filter;
 mod http;
 mod load;
 mod map;
+mod queue;
 mod run;
 mod samples;
 mod states;
@@ -281,8 +282,17 @@ pub trait Txn: Objects {
     fn done(&mut self, reply: Option<Reply>) -> bool;
 }
 
+/// Wakes a function which waits, from another function or an event.
+pub trait Signal: Send + Sync {
+    fn raise(&self);
+}
+
 /// What a script asks of the process.
 pub trait Host {
+    /// What wakes the running function; `None` where nothing but its own events can.
+    fn signal(&mut self) -> Option<Arc<dyn Signal>> {
+        None
+    }
     /// A line of `core.log` and the like, or of the stream's `txn:log`: printable, not yet cut to size.
     fn log(&mut self, of_stream: bool, level: u8, message: &[u8]);
     /// A warning (`ha_warning`).
@@ -398,6 +408,8 @@ pub(crate) struct Data {
     pub tasks: Vec<Coroutine>,
     /// `core.register_*` calls which nothing serves yet.
     pub unserved: Vec<&'static str>,
+    /// `core.use_native_mailers_config` has been called.
+    pub native_mailers: bool,
     pub inits: Vec<Ref>,
     /// A function is running for a stream or a task: C's `hlua_gethlua()`.
     pub running: Option<run::Running>,

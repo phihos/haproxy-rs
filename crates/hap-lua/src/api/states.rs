@@ -213,6 +213,13 @@ impl States {
         names
     }
 
+    /// Whether a script has said that it sends the mails of the `mailers` sections.
+    pub fn native_mailers(&self) -> bool {
+        [&self.shared, &self.first]
+            .into_iter()
+            .any(|state| lock(&state.data).native_mailers)
+    }
+
     /// What has been registered that nothing serves yet; each is given once.
     pub fn take_unserved(&mut self) -> Vec<&'static str> {
         let mut all = Vec::new();

@@ -74,6 +74,7 @@ struct Stream {
     input: Vec<u8>,
     context: Nothing,
     service: Fed,
+    signal: Option<Arc<dyn Signal>>,
 }
 
 /// A stream which knows nothing of itself.
@@ -101,6 +102,9 @@ impl Host for Stream {
     }
     fn now(&mut self) -> (i64, u32) {
         (7, 8)
+    }
+    fn signal(&mut self) -> Option<Arc<dyn Signal>> {
+        self.signal.clone()
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
@@ -787,4 +791,67 @@ fn a_filter_is_registered_parsed_and_run() {
     );
     assert!(call(state, Callback::HttpEnd, &mut stream).is_none());
     state.release_filter(object);
+}
+
+struct Raised(std::sync::atomic::AtomicUsize);
+
+impl Signal for Raised {
+    fn raise(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_queue_gives_in_order_and_wakes_who_waits() {
+    let script = "
+        local q = core.queue()
+        core.register_task(function()
+            core.Info(tostring(q))
+            core.Info(tostring(q:pop()))
+            core.Info(tostring(q:push(1)) .. q:size())
+            q:push({ 2 })
+            core.Info(q:pop() .. ' ' .. q:pop()[1] .. ' ' .. q:size())
+            core.Info(select(2, pcall(q.push, q, nil)))
+            core.Info(select(2, pcall(q.push, {}, 1)))
+            core.Info(q:pop_wait())
+        end)
+        core.register_task(function() q:push('woken') end)
+        core.Info(select(2, pcall(q.pop_wait, q)))
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let states = states.expect("loads");
+    assert!(
+        stream.logs[0]
+            .ends_with("pop_wait() may only be used within task context (requires yielding)")
+    );
+    stream.logs.clear();
+    let mut all = states.post_init(1, &mut stream).expect("starts");
+    let state = &mut all[0];
+    let mut tasks = state.take_tasks();
+    let [waiter, pusher] = &mut tasks[..] else {
+        panic!("two tasks");
+    };
+    let raised = Arc::new(Raised(Default::default()));
+    stream.signal = Some(raised.clone());
+    let mut context = StreamContext::default();
+    let outcome = state.resume(waiter, &mut context, &mut stream, true);
+    assert_eq!(outcome, Outcome::Again(Wake::Event));
+    assert_eq!(
+        stream.logs[..4],
+        [
+            "false 6 HAProxy class Queue",
+            "false 6 nil",
+            "false 6 true1",
+            "false 6 1 2 0",
+        ]
+    );
+    assert!(stream.logs[4].ends_with("unexpected argument"));
+    assert!(stream.logs[5].ends_with("bad argument #1 to '?' ((null))"));
+    stream.logs.clear();
+    assert_eq!(raised.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    state.resume(pusher, &mut StreamContext::default(), &mut stream, true);
+    assert_eq!(raised.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let outcome = state.resume(waiter, &mut context, &mut stream, true);
+    assert!(matches!(outcome, Outcome::Done { .. }));
+    assert_eq!(stream.logs, ["false 6 woken"]);
 }

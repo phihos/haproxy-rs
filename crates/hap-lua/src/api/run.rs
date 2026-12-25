@@ -9,7 +9,7 @@ use hap_sample::args::Arg;
 
 use super::applet::{self, ServiceCall};
 use super::samples;
-use super::{Host, Platform, RuleKind, State, lock};
+use super::{Host, Platform, RuleKind, Signal, State, lock};
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{ThreadRef, Value};
 use crate::vm::{Hook, Ref, Resume};
@@ -200,7 +200,7 @@ pub(super) enum End {
 }
 
 /// The state of the function that is running.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Running {
     pub private: Option<Ref>,
     /// `done()` was called: the error that follows is the way out.
@@ -215,6 +215,8 @@ pub(crate) struct Running {
     pub wake: Option<u64>,
     /// What a filter's callback has registered, for requests and responses.
     pub data: [Option<bool>; 2],
+    /// Its host's.
+    pub signal: Option<Arc<dyn Signal>>,
 }
 
 /// The timers of one call of [`State::resume`].
@@ -507,6 +509,7 @@ impl State {
         lock(&self.data).running = Some(Running {
             may_yield,
             private: context.private.take(),
+            signal: host.signal(),
             ..Running::default()
         });
         let end = loop {

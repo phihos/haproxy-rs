@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
-    Service, Shared, c_bytes, concat, filter, lock, run::act,
+    Service, Shared, c_bytes, concat, filter, lock, queue, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -650,7 +650,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     for (level, name) in LEVELS.iter().enumerate() {
         constant(lua, core, name, level as i64)?;
     }
-    let functions: [(&str, Method); 29] = [
+    let functions: [(&str, Method); 30] = [
         ("register_init", register_init),
         ("register_task", register_task),
         ("register_fetches", register_fetches),
@@ -679,6 +679,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         ("http_date", http_date),
         ("tokenize", tokenize),
         ("concat", concat::new),
+        ("queue", queue::new),
         ("use_native_mailers_config", use_native_mailers_config),
     ];
     for (name, function) in functions {
@@ -708,5 +709,6 @@ fn use_native_mailers_config(lua: &mut Lua, data: &Shared) -> Outcome {
         let message = "use_native_mailers_config: not available outside of body context";
         return Err(lua.error_from_host(message));
     }
-    unserved(data, "core.use_native_mailers_config")
+    lock(data).native_mailers = true;
+    nothing()
 }

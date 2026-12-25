@@ -315,7 +315,9 @@ impl Parser {
         }
         proxy::post_check(&self.proxies, &self.global, diag);
         let sinks = self.proxies.sample.sinks.check(diag);
-        proxy::checks::email_without_mailers(&self.sections.mailers, diag);
+        if !self.lua.as_ref().is_some_and(|lua| lua.native_mailers()) {
+            proxy::checks::email_without_mailers(&self.sections.mailers, diag);
+        }
         sinks && ssl
     }
 
