@@ -9,7 +9,7 @@ use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use crate::log;
-use crate::runtime::{Shared, Status};
+use crate::runtime::{Shared, Status, control};
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -83,12 +83,6 @@ pub(crate) fn announce(
     log::proxy_event(shared, proxy, level, logged.unwrap_or(message));
 }
 
-/// Wakes the listeners, which look again at what they may do.
-fn wake(shared: &Shared) {
-    shared.state.send_modify(|_| {});
-    shared.released.notify_waiters();
-}
-
 fn kind(proxy: &Proxy) -> &'static str {
     if proxy.caps.contains(Caps::LISTEN) {
         "proxy"
@@ -125,23 +119,6 @@ fn sockets(shared: &Shared, proxy: usize) -> impl Iterator<Item = usize> {
         .map(|(at, _)| at)
 }
 
-/// Stops the socket at `listener` from accepting at once (`suspend_listener`).
-/// One handed down is shared with the process which did: it is only left
-/// alone.
-fn disconnect(shared: &Shared, listener: usize) {
-    let listener = &shared.listeners[listener];
-    let crate::Owner::Frontend { proxy, bind } = listener.owner else {
-        return;
-    };
-    let inherited = shared.proxies[proxy].binds[bind]
-        .argument
-        .starts_with(b"fd@");
-    if !inherited && let Some(socket) = listener.socket.lock().as_ref() {
-        // What cannot be stopped is no longer accepted from.
-        let _ = socket.suspend();
-    }
-}
-
 fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = frontend(client, args.get(2))?;
@@ -154,18 +131,11 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     if shared.states[at].status() == Status::Paused || sockets(shared, at).next().is_none() {
         return Ok(notice("All sockets are already disabled.\n"));
     }
-    shared.states[at].set_status(Status::Paused);
+    // What cannot be stopped goes on accepting.
     for socket in sockets(shared, at) {
-        disconnect(shared, socket);
+        control::suspend_listener(shared, socket);
     }
-    wake(shared);
-    let proxy = &shared.proxies[at];
-    let message = format!(
-        "Paused {} {}.",
-        kind(proxy),
-        String::from_utf8_lossy(&proxy.name)
-    );
-    announce(shared, proxy, false, log::WARNING, &message, None);
+    control::wake(shared);
     Ok(Reply::Silent)
 }
 
@@ -182,23 +152,8 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     let proxy = &shared.proxies[at];
     let name = String::from_utf8_lossy(&proxy.name);
     for socket in sockets(shared, at) {
-        let listener = &shared.listeners[socket];
-        let crate::Owner::Frontend { bind, .. } = listener.owner else {
-            continue;
-        };
-        let line = &proxy.binds[bind];
-        let backlog = hap_net::listener_backlog(
-            line.backlog,
-            proxy.backlog,
-            line.max_conn,
-            shared.frontend_limit(at),
-        );
-        let resumed = listener
-            .socket
-            .lock()
-            .as_ref()
-            .map_or(Ok(()), |socket| socket.resume(backlog));
-        if resumed.is_err() {
+        if !control::resume_listener(shared, socket) {
+            let listener = &shared.listeners[socket];
             let port = listener.endpoint.port;
             let what = if port != 0 {
                 format!("Port {port} busy")
@@ -207,15 +162,17 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
             };
             let message = format!("{what} while trying to enable {} {name}.", kind(proxy));
             announce(shared, proxy, false, log::WARNING, &message, None);
+            // What another port had enabled is paused again (`resume_proxy`).
+            for socket in sockets(shared, at) {
+                control::suspend_listener(shared, socket);
+            }
+            control::wake(shared);
             return Err(error(
                 "Failed to resume frontend, check logs for precise cause (port conflict?).\n",
             ));
         }
     }
-    shared.states[at].set_status(Status::Open);
-    wake(shared);
-    let message = format!("Resumed {} {name}.", kind(proxy));
-    announce(shared, proxy, false, log::WARNING, &message, None);
+    control::wake(shared);
     Ok(Reply::Silent)
 }
 
@@ -229,10 +186,10 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
     shared.states[at].set_status(Status::Stopped);
     // The threads drop their descriptors, and with this one the socket goes.
     for socket in sockets(shared, at) {
-        disconnect(shared, socket);
+        control::suspend_socket(shared, socket);
         shared.listeners[socket].socket.lock().take();
     }
-    wake(shared);
+    control::wake(shared);
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let message = format!(
@@ -260,7 +217,7 @@ fn set_maxconn_frontend(client: &mut Client, args: &Args<'_>) -> Answer {
     client.shared.states[at]
         .max_conn
         .store(value, Ordering::Relaxed);
-    wake(&client.shared);
+    control::wake(&client.shared);
     Ok(Reply::Silent)
 }
 
@@ -282,7 +239,7 @@ fn set_maxconn_global(client: &mut Client, args: &Args<'_>) -> Answer {
         .shared
         .max_connections
         .store(value, Ordering::Relaxed);
-    wake(&client.shared);
+    control::wake(&client.shared);
     Ok(Reply::Silent)
 }
 
@@ -308,6 +265,6 @@ fn set_rate_limit(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     let value = u32::try_from(atoi(args.get(4))).map_err(|_| error("Value out of range.\n"))?;
     limit.store(value.wrapping_mul(factor), Ordering::Relaxed);
-    wake(shared);
+    control::wake(shared);
     Ok(Reply::Silent)
 }

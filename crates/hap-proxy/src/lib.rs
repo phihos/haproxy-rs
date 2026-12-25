@@ -58,7 +58,7 @@ mod usermsgs;
 
 use hap_core::slots::Slots;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::time::Instant;
 
 use hap_config::bind::ThreadGroup;
@@ -87,8 +87,7 @@ pub use stream::context::utc;
 
 use listener::Socket;
 use runtime::counters::Clock;
-use runtime::{ListenerState, ProxyState, Shared, Status};
-use runtime::{Signals, State};
+use runtime::{ListenerState, ProxyState, Shared, State};
 
 /// What a socket listens for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -305,6 +304,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         removed_servers: AtomicU32::new(0),
         next_backend: AtomicU32::new(2),
         state: watch::Sender::new(State::Running),
+        close_spread_end: Mutex::default(),
+        cli_paused: AtomicBool::new(false),
         released: Notify::new(),
         connections: Arc::new(AtomicU32::new(0)),
         cli_connections: Arc::new(AtomicU32::new(0)),
@@ -434,6 +435,8 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             counters: Mutex::default(),
             connections,
             max_connections: limit,
+            suspended: AtomicBool::new(false),
+            unbound: Mutex::default(),
         });
     }
     let servers = log::forward::of_rings(&shared, &setup.log_sections.rings)?;
@@ -462,6 +465,14 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
         return 1;
     }
     filters::trace::initialized(&shared.proxies);
+    // Before the restrictions of `on_threads_started`.
+    let signals = match runtime::Signals::new() {
+        Ok(signals) => signals,
+        Err(error) => {
+            warn(format!("Cannot take signals: {error}"));
+            return 1;
+        }
+    };
     let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
     let running = match runtime::start(&shared, &threads, sockets, on_thread_start) {
         Ok(running) => running,
@@ -471,73 +482,7 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
         }
     };
     on_threads_started();
-    loop {
-        match Signals::wait() {
-            Signals::SoftStop => break,
-            Signals::Pause => {
-                shared.state.send_replace(State::Paused);
-            }
-            Signals::Resume => {
-                shared.state.send_replace(State::Running);
-            }
-            Signals::Ignored => {}
-        }
-    }
-    soft_stop(&shared, warn);
-    // `hard-stop-after` ends what has not ended by itself.
-    let limit = crate::server::millis(shared.global.hard_stop_after_ms);
-    if !running.wait(limit) {
-        warn("soft-stop running for too long, performing a hard-stop.".to_string());
-        for (proxy, state) in shared.proxies.iter().zip(&shared.states) {
-            let left = state.connections.load(Ordering::Relaxed);
-            if left != 0 {
-                warn(format!(
-                    "Proxy {} hard-stopped ({left} remaining conns will be closed).",
-                    String::from_utf8_lossy(&proxy.name)
-                ));
-            }
-        }
-    }
+    runtime::supervise(&shared, running, &signals);
     filters::trace::deinitialized(shared.proxies.live().map(|(_, p)| p));
     0
-}
-
-/// Stops accepting and says which proxies have stopped: those that listened
-/// first, then the others.
-fn soft_stop(shared: &Arc<Shared>, warn: &mut dyn FnMut(String)) {
-    shared.state.send_replace(State::Stopping);
-    // Those of the `log-forward` sections are among the others in the order
-    // the file declares them.
-    let mut all: Vec<(&Proxy, u64, u64)> = shared
-        .proxies
-        .iter()
-        .zip(&shared.states)
-        // One that `shutdown frontend` stopped has said so.
-        .filter(|(p, state)| !p.disabled && state.status() != Status::Stopped)
-        .map(|(p, state)| {
-            let accepted = state.accepted.load(Ordering::Relaxed);
-            (p, accepted, state.streams.load(Ordering::Relaxed))
-        })
-        .collect();
-    for section in &shared.logs.forward_sections {
-        let (file, line) = (&section.proxy.file, section.proxy.line);
-        let same = |(p, ..): &(&Proxy, u64, u64)| p.file == *file;
-        let at = all
-            .iter()
-            .position(|other| same(other) && other.0.line > line)
-            .or_else(|| all.iter().rposition(same).map(|at| at + 1))
-            .unwrap_or(all.len());
-        let accepted = section.accepted.load(Ordering::Relaxed);
-        all.insert(at, (&section.proxy, accepted, 0));
-    }
-    let listens = |p: &Proxy| p.caps.contains(Caps::FE) && !p.binds.is_empty();
-    all.sort_by_key(|(proxy, ..)| !listens(proxy));
-    for (proxy, accepted, streams) in all {
-        let message = format!(
-            "Proxy {} stopped (cumulated conns: FE: {accepted}, BE: {streams}).",
-            String::from_utf8_lossy(&proxy.name),
-        );
-        log::proxy_event(shared, proxy, log::WARNING, &message);
-        warn(message);
-    }
 }

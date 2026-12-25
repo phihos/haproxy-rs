@@ -21,7 +21,7 @@ hap-stick = { path = "../hap-stick" }
 hap-tls = { path = "../hap-tls" }
 libc = "0.2"
 memchr = "2"
-nix = { version = "0.32", features = ["signal"] }
+nix = { version = "0.32", features = ["poll", "signal"] }
 parking_lot = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

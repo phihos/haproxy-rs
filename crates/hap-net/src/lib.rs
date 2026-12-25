@@ -25,7 +25,8 @@ pub use connect::{
 };
 pub use inherited::{InheritedFds, socket_info};
 pub use listen::{
-    BindOptions, Endpoint, ErrorFlags, Receiver, Status, bind_receiver, listener_backlog,
+    BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
+    listener_backlog, rebind,
 };
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
 pub use options::{Probe, SocketOptions, TcpInfo, is_local};

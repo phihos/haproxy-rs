@@ -6,7 +6,7 @@
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
@@ -21,7 +21,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::{Clock, Target, syslog};
-use crate::runtime::{Shared, State};
+use crate::runtime::Shared;
 use crate::server::millis;
 
 /// One section at work.
@@ -34,9 +34,16 @@ pub(crate) struct Section {
     pub connections: Arc<AtomicU32>,
     /// The connections it has had.
     pub accepted: AtomicU64,
+    /// Every listener of it is paused.
+    pub paused: AtomicBool,
 }
 
 impl Section {
+    /// Its `log` lines.
+    pub(super) fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+
     pub(super) fn new(section: LogForward, targets: impl Fn(&[Logger]) -> Vec<Target>) -> Section {
         Section {
             targets: targets(&section.proxy.logging.loggers),
@@ -44,6 +51,7 @@ impl Section {
             host: section.host,
             connections: Arc::default(),
             accepted: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
         }
     }
 }
@@ -110,10 +118,11 @@ fn flatten(bytes: &mut [u8]) {
     }
 }
 
-/// Takes the datagrams of a `dgram-bind` line until the process stops.
-pub(crate) async fn datagrams(shared: Arc<Shared>, at: usize, receiver: Receiver) {
+/// Takes the datagrams of a `dgram-bind` line, the listener at `listener`,
+/// until the process stops.
+pub(crate) async fn datagrams(shared: Arc<Shared>, at: usize, listener: usize, receiver: Receiver) {
     let section = &shared.logs.forward_sections[at];
-    let socket = match Socket::of(&receiver) {
+    let register = |receiver: &Receiver| match Socket::of(receiver) {
         Ok(socket) => socket,
         Err(error) => {
             // Without it the process would look alive and serve nothing.
@@ -121,12 +130,35 @@ pub(crate) async fn datagrams(shared: Arc<Shared>, at: usize, receiver: Receiver
             std::process::exit(1);
         }
     };
+    // Gone while the listener is paused, so that the socket can be unbound.
+    let mut held = Some(register(&receiver));
+    drop(receiver);
     let mut state = shared.state.subscribe();
     let mut buffer = vec![0; shared.global.tune.bufsize as usize];
     loop {
-        if *state.borrow_and_update() == State::Stopping {
+        state.borrow_and_update();
+        if shared.stops_proxies() {
             return;
         }
+        let state_of = &shared.listeners[listener];
+        if state_of.suspended.load(Ordering::Acquire) {
+            held = None;
+            if state.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        if held.is_none() {
+            let shared_socket = state_of.socket.lock();
+            held = shared_socket.as_ref().map(&register);
+        }
+        let Some(socket) = &held else {
+            // Resumed and paused again before this thread saw it.
+            if state.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
         tokio::select! {
             readable = socket.readable() => {
                 if readable.is_err() {

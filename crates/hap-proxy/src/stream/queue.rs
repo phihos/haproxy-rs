@@ -562,7 +562,8 @@ impl Stream<'_> {
     /// marked up: the stream ends where it is (`stream_shutdown`).
     pub(crate) fn shut_down(&mut self, cause: u8) {
         self.end(&[cause, b'C']);
-        if self.status == 0 && self.pipe.is_none() {
+        // `srv_error` of an HTTP stream sets it, whatever was sent.
+        if self.pipe.is_none() {
             self.status = 500;
         }
     }

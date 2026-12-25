@@ -10,12 +10,13 @@ use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::sections::http_errors::HttpErrors;
+use hap_core::addr::Address;
 use hap_core::slots::Slots;
 use hap_http::error_file::Limits;
 use hap_http::h1::Options;
 use hap_http::h1::serialize::CaseMap;
 use hap_http::message::BUFFER_HEADER_SIZE;
-use hap_net::{Endpoint, Receiver};
+use hap_net::{BindOptions, Endpoint, Receiver};
 use hap_sample::LocalTime;
 use hap_sample::pattern::File;
 use hap_sample::vars::{VarLimits, Vars};
@@ -152,6 +153,30 @@ pub struct ListenerState {
     /// Connections it has now.
     pub connections: Arc<AtomicU32>,
     pub max_connections: u32,
+    /// Paused: nothing is accepted from it until it is resumed.
+    pub suspended: AtomicBool,
+    /// What to bind it again with, while an abstract socket is unbound.
+    pub unbound: Mutex<Option<Arc<BindOptions>>>,
+}
+
+impl ListenerState {
+    /// The name of its protocol.
+    pub fn protocol(&self) -> &'static str {
+        let datagram = self.endpoint.datagram;
+        let mptcp = self.endpoint.mptcp;
+        match self.endpoint.address {
+            Address::V4(_) if datagram => "quic4",
+            Address::V6(_) if datagram => "quic6",
+            Address::V4(_) if mptcp => "mptcpv4",
+            Address::V6(_) if mptcp => "mptcpv6",
+            Address::V4(_) => "tcpv4",
+            Address::V6(_) => "tcpv6",
+            Address::Sockpair(_) => "sockpair",
+            Address::Abns(_) => "abns_stream",
+            Address::Abnsz(_) => "abnsz_stream",
+            _ => "unix_stream",
+        }
+    }
 }
 
 /// What the process counts as a whole.
@@ -205,6 +230,11 @@ pub struct Shared {
     /// (`dynpx_next_id`).
     pub next_backend: AtomicU32,
     pub state: watch::Sender<State>,
+    /// Until when a soft stop spreads the closing of idle connections
+    /// (`close_spread_end`), with `close-spread-time`.
+    pub close_spread_end: Mutex<Option<Instant>>,
+    /// Every listener of `GLOBAL` is paused.
+    pub cli_paused: AtomicBool,
     /// Told when a connection ends.
     pub released: Notify,
     /// Client connections of all proxies (`actconn`).
@@ -278,15 +308,21 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// `stopping`, which is set during `grace` already.
     pub fn stopping(&self) -> bool {
-        *self.state.borrow() == State::Stopping
+        *self.state.borrow() != State::Running
+    }
+
+    /// Whether the soft stop has stopped listeners and proxies.
+    pub fn stops_proxies(&self) -> bool {
+        *self.state.borrow() >= State::Stopping
     }
 
     /// Whether connections of the proxy are no longer to be kept: the process
     /// is stopping or `shutdown frontend` has stopped the proxy
     /// (`PR_FL_STOPPED`). A paused one keeps them.
     pub fn closing(&self, proxy: usize) -> bool {
-        self.stopping() || self.states[proxy].status() == Status::Stopped
+        self.stops_proxies() || self.states[proxy].status() == Status::Stopped
     }
 
     /// The room of a message: a buffer less its header.

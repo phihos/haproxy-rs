@@ -23,7 +23,8 @@ use hap_net::{
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep};
 
-use crate::runtime::{Shared, State, Status, ThreadInfo};
+use crate::runtime::hard_stopped;
+use crate::runtime::{Shared, Status, ThreadInfo};
 use crate::session::{self, ClientMux, Session};
 use crate::stream::options;
 use crate::{Owner, cli};
@@ -308,6 +309,8 @@ fn count(shared: &Shared, socket: &Socket) {
             totals.streams += 1;
             totals.current_streams += 1;
             shared.logs.requests.fetch_add(1, Ordering::Relaxed);
+            drop(totals);
+            shared.listeners[socket.at].counters.lock().connections += 1;
             return;
         }
         // Its stream comes after its handshakes.
@@ -402,11 +405,13 @@ pub async fn run(
 ) {
     if receiver.endpoint().datagram {
         if let Owner::Forward { section, .. } = socket.owner {
-            return crate::log::receive::datagrams(shared, section, receiver).await;
+            return crate::log::receive::datagrams(shared, section, socket.at, receiver).await;
         }
         return crate::quic::listen(shared, thread, socket, receiver).await;
     }
     let mut registered = Some(register(&receiver));
+    // Gone while the listener is paused, so that the socket can be unbound.
+    let mut held = Some(receiver);
     let destination = registered
         .as_ref()
         .and_then(|l| l.local_address().ok())
@@ -418,29 +423,28 @@ pub async fn run(
     let mut state = shared.state.subscribe();
     let mut burst = 0;
     loop {
-        let now = *state.borrow_and_update();
-        match now {
-            State::Stopping => return,
-            State::Paused => {
-                if state.changed().await.is_err() {
-                    return;
-                }
-                continue;
+        state.borrow_and_update();
+        if shared.stops_proxies() {
+            return;
+        }
+        if shared.listeners[socket.at]
+            .suspended
+            .load(Ordering::Acquire)
+        {
+            registered = None;
+            held = None;
+            if state.changed().await.is_err() {
+                return;
             }
-            State::Running => {}
+            continue;
         }
         if let Owner::Frontend { proxy, bind } = socket.owner {
             match shared.states[proxy].status() {
-                Status::Open => {}
+                // A paused proxy may have a listener which is not: one which
+                // could be resumed when others could not.
+                Status::Open | Status::Paused => {}
                 // The socket goes with the last thread's descriptor.
                 Status::Stopped => return,
-                Status::Paused => {
-                    registered = None;
-                    if state.changed().await.is_err() {
-                        return;
-                    }
-                    continue;
-                }
             }
             if let Some(wait) = rate_wait(&shared, proxy, bind) {
                 tokio::select! {
@@ -450,7 +454,18 @@ pub async fn run(
                 continue;
             }
         }
-        let listener = registered.get_or_insert_with(|| register(&receiver));
+        if held.is_none() {
+            let shared_socket = shared.listeners[socket.at].socket.lock();
+            held = shared_socket.as_ref().and_then(|s| s.try_clone().ok());
+        }
+        let Some(receiver) = &held else {
+            // Resumed and paused again before this thread saw it.
+            if state.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
+        let listener = registered.get_or_insert_with(|| register(receiver));
         let pending = tokio::select! {
             pending = listener.pending() => pending,
             _ = state.changed() => continue,
@@ -569,15 +584,29 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             });
             let source = peer.inet().map(|a| a.ip());
             spawn_local(async move {
-                crate::log::receive::connection(shared.clone(), section, bind, transport, source)
-                    .await;
+                let serving = crate::log::receive::connection(
+                    shared.clone(),
+                    section,
+                    bind,
+                    transport,
+                    source,
+                );
+                tokio::select! {
+                    () = serving => {}
+                    () = hard_stopped() => {}
+                }
                 shared.totals.lock().current_streams -= 1;
                 drop(slot);
             });
         }
         Owner::Cli { bind } => {
             spawn_local(async move {
-                cli::run(shared, bind, transport).await;
+                // A command line connection is a stream, which a hard stop
+                // ends.
+                tokio::select! {
+                    () = cli::run(shared, bind, transport) => {}
+                    () = hard_stopped() => {}
+                }
                 drop(slot);
             });
         }
@@ -680,7 +709,11 @@ pub async fn serve_queue(
 /// Waits for the soft stop and then for the last connection.
 async fn ended(shared: &Shared) {
     let mut state = shared.state.subscribe();
-    while *state.borrow_and_update() != State::Stopping {
+    loop {
+        state.borrow_and_update();
+        if shared.stops_proxies() {
+            break;
+        }
         if state.changed().await.is_err() {
             return;
         }

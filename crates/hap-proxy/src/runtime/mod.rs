@@ -5,37 +5,66 @@
 //! it. The main thread waits for signals.
 //! C: haproxy.c: run_poll_loop, proxy.c: soft_stop
 
+pub mod control;
 pub mod counters;
 mod shared;
 mod signals;
 
 use std::cell::Cell;
+use std::io::PipeReader;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hap_net::Receiver;
+use tokio::sync::Notify;
 use tokio::task::{LocalSet, spawn_local};
 
 pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, is_untrusted};
 
-pub use signals::{Signals, block_signals};
+use signals::Event;
+pub(crate) use signals::Signals;
+pub use signals::block_signals;
 
 use crate::filters;
 use crate::listener::{self, Inbox, Queues, Socket};
 
-/// What the process is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the process is doing. Paused listeners are not a state of the
+/// process: see [`control::pause_all`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
     Running,
-    /// `SIGTTOU`: not accepting, until `SIGTTIN`.
-    Paused,
-    /// `SIGUSR1`: no new connections; the process ends with the last one.
+    /// `SIGUSR1` with `grace`: stopping, though everything still serves.
+    Grace,
+    /// No new connections; the process ends with the last one.
     Stopping,
+    /// `hard-stop-after`: every stream is ended.
+    HardStop,
+}
+
+/// Completes once the calling thread is told to stop hard, when every stream
+/// of it is to end.
+pub(crate) async fn hard_stopped() {
+    let (stopped, told) = HARD_STOP.with(|(stopped, told)| (stopped.clone(), told.clone()));
+    loop {
+        let told = told.notified();
+        if stopped.get() {
+            return;
+        }
+        told.await;
+    }
+}
+
+fn stop_hard() {
+    HARD_STOP.with(|(stopped, told)| {
+        stopped.set(true);
+        told.notify_waiters();
+    });
 }
 
 thread_local! {
+    static HARD_STOP: (Rc<Cell<bool>>, Rc<Notify>) = Default::default();
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
 
@@ -57,28 +86,73 @@ pub fn random() -> u32 {
 /// The threads that serve.
 pub(crate) struct Running {
     handles: Vec<thread::JoinHandle<()>>,
-    /// Disconnected once every thread is gone.
-    ended: mpsc::Receiver<()>,
+    /// Closed at the other end once every thread is gone.
+    ended: PipeReader,
 }
 
-impl Running {
-    /// Waits for the threads, for at most `limit` if there is one. False if
-    /// some still run.
-    pub fn wait(self, limit: Option<Duration>) -> bool {
-        let done = match limit {
-            Some(limit) => !matches!(
-                self.ended.recv_timeout(limit),
-                Err(RecvTimeoutError::Timeout)
-            ),
-            None => self.ended.recv().is_err(),
-        };
-        if done || limit.is_none() {
-            for handle in self.handles {
-                let _ = handle.join();
+/// Takes the signals until the process is to end: the threads have ended
+/// after a soft stop, or a hard stop has not ended all.
+pub(crate) fn supervise(shared: &Arc<Shared>, running: Running, signals: &Signals) {
+    /// What the time `due` is for.
+    enum Timer {
+        Grace,
+        HardStop,
+        Resisted,
+    }
+    let mut timer: Option<(Instant, Timer)> = None;
+    let hard_stop_after = |shared: &Shared| {
+        let limit = crate::server::millis(shared.global.hard_stop_after_ms)?;
+        Some((Instant::now() + limit, Timer::HardStop))
+    };
+    // A second `SIGUSR1` finds no handler.
+    let mut stopping = false;
+    loop {
+        let due = timer.as_ref().map(|(due, _)| *due);
+        match signals.wait(&running.ended, due) {
+            Event::SoftStop if !stopping => {
+                stopping = true;
+                timer = match control::soft_stop(shared) {
+                    Some(grace) => Some((Instant::now() + grace, Timer::Grace)),
+                    None => hard_stop_after(shared),
+                };
             }
-            return true;
+            Event::SoftStop => {}
+            Event::Pause => {
+                if !control::pause_all(shared) {
+                    control::refused_pause(shared);
+                    if !stopping {
+                        stopping = true;
+                        timer = match control::soft_stop(shared) {
+                            Some(grace) => Some((Instant::now() + grace, Timer::Grace)),
+                            None => hard_stop_after(shared),
+                        };
+                    }
+                }
+            }
+            Event::Resume => control::resume_all(shared),
+            Event::Dump => control::dump_state(shared),
+            Event::Due => {
+                timer = match timer.map(|(_, timer)| timer) {
+                    Some(Timer::Grace) => {
+                        control::grace_expired(shared);
+                        hard_stop_after(shared)
+                    }
+                    Some(Timer::HardStop) => {
+                        control::hard_stop(shared);
+                        Some((Instant::now() + Duration::from_secs(1), Timer::Resisted))
+                    }
+                    Some(Timer::Resisted) => {
+                        control::resisted(shared);
+                        return;
+                    }
+                    None => None,
+                };
+            }
+            Event::Ended => break,
         }
-        false
+    }
+    for handle in running.handles {
+        let _ = handle.join();
     }
 }
 
@@ -91,7 +165,8 @@ pub(crate) fn start(
     on_thread_start: Arc<dyn Fn(usize) + Send + Sync>,
 ) -> std::io::Result<Running> {
     let mut handles = Vec::new();
-    let (alive, ended) = mpsc::channel();
+    let (ended, alive) = std::io::pipe()?;
+    let alive = Arc::new(alive);
     let all: Arc<[ThreadInfo]> = places.into();
     let (queues, inboxes) = listener::queues(places.len());
     for (&place, inbox) in places.iter().zip(inboxes) {
@@ -171,11 +246,19 @@ fn run_thread(
             ));
         }
         let mut state = shared.state.subscribe();
-        while *state.borrow_and_update() != State::Stopping {
+        while *state.borrow_and_update() < State::Stopping {
             if state.changed().await.is_err() {
                 return;
             }
         }
+        spawn_local(async move {
+            while *state.borrow_and_update() != State::HardStop {
+                if state.changed().await.is_err() {
+                    return;
+                }
+            }
+            stop_hard();
+        });
         // Takes what is still on its way, then closes the queue.
         let _ = handed.await;
         for forwarder in forwarders {

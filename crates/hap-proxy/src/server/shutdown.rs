@@ -16,8 +16,16 @@ pub struct Kill {
 }
 
 impl Kill {
-    /// Completes with the cause of the termination state, `D` or `U`.
+    /// Completes with the cause of the termination state: `D` or `U`, and `K`
+    /// for the hard stop, which ends every stream.
     pub async fn told(&self) -> u8 {
+        tokio::select! {
+            cause = self.marked() => cause,
+            () = crate::runtime::hard_stopped() => b'K',
+        }
+    }
+
+    async fn marked(&self) -> u8 {
         loop {
             let cause = self.cause.load(Ordering::Acquire);
             if cause != 0 {

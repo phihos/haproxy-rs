@@ -49,6 +49,19 @@ pub(crate) fn proxy_event(shared: &Shared, proxy: &Proxy, level: u8, message: &s
     say(shared, at, level, &line);
 }
 
+/// `send_log()` of the proxy at `at`, in whatever mode it is.
+pub(crate) fn proxy_line(shared: &Shared, at: usize, level: u8, message: &[u8]) {
+    say(shared, at, level, &[message, b"\n"].concat());
+}
+
+/// `send_log()` of the `log-forward` section at `at`.
+pub(crate) fn forward_line(shared: &Shared, at: usize, level: u8, message: &[u8]) {
+    let line = [message, b"\n"].concat();
+    shared
+        .logs
+        .send_forward(at, level, &line, shared.local_time);
+}
+
 /// A message of the proxy's own, cut to the longest line.
 fn say(shared: &Shared, at: usize, level: u8, message: &[u8]) {
     let cut = message.len().min(shared.logs.size.saturating_sub(1));

@@ -27,9 +27,9 @@ use parking_lot::Mutex;
 pub(crate) use needs::Needs;
 pub(crate) use record::{Counted, Record, payload};
 pub(crate) use stream::{
-    accepted, address, compiled, connection_error, handshake_error, proxy_event, request_processed,
-    request_read, response_read, rule_log, server_connected, session_error, session_rule_log,
-    stream_ended, unique_id,
+    accepted, address, compiled, connection_error, forward_line, handshake_error, proxy_event,
+    proxy_line, request_processed, request_read, response_read, rule_log, server_connected,
+    session_error, session_rule_log, stream_ended, unique_id,
 };
 
 pub(crate) use header::{Clock, Metadata};
@@ -40,6 +40,7 @@ use target::Destination;
 /// The levels of syslog the proxy uses.
 pub(crate) const ERR: u8 = 3;
 pub(crate) const WARNING: u8 = 4;
+pub(crate) const NOTICE: u8 = 5;
 pub(crate) const INFO: u8 = 6;
 
 /// `MAX_SYSLOG_LEN`
@@ -235,6 +236,21 @@ impl Logs {
     ) {
         let targets = &self.proxies[proxy].targets;
         self.send_to(targets, level, tag, message, structured, local_time);
+    }
+
+    /// [`Logs::send`] to the `log` lines of the `log-forward` section at
+    /// `section`.
+    pub fn send_forward(
+        &self,
+        section: usize,
+        level: u8,
+        message: &[u8],
+        local_time: fn(i64) -> LocalTime,
+    ) {
+        let section = &self.forward_sections[section];
+        let tag = section.proxy.logging.tag.as_deref();
+        let cut = &message[..message.len().min(self.size.saturating_sub(1))];
+        self.send_to(section.targets(), level, tag, cut, b"- ", local_time);
     }
 
     /// A line for the sink `name`, without any metadata (`LOG_HEADER_NONE`).

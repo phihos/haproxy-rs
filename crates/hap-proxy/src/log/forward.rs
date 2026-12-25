@@ -156,14 +156,17 @@ pub(crate) fn start(shared: &Arc<Shared>, index: usize, threads: usize) -> Vec<J
                 let Some(reader) = forwarder.reader.lock().take() else {
                     return;
                 };
-                serve(&shared, &forwarder.peer, reader).await;
+                tokio::select! {
+                    () = serve(&shared, &forwarder.peer, reader) => {}
+                    () = crate::runtime::hard_stopped() => {}
+                }
             })
         })
         .collect()
 }
 
 async fn stopping(state: &mut watch::Receiver<State>) {
-    let _ = state.wait_for(|s| *s == State::Stopping).await;
+    let _ = state.wait_for(|s| *s != State::Running).await;
 }
 
 async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
@@ -314,7 +317,7 @@ async fn send(
         added.as_mut().enable();
         // Seen before the ring is read again: what the stop itself logs is
         // not sent.
-        closing |= *state.borrow() == State::Stopping;
+        closing |= *state.borrow() != State::Running;
         if closing && out.is_empty() {
             if !shut {
                 if to.shutdown().await.is_err() {

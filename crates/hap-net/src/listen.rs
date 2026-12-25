@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bitflags::bitflags;
 use hap_core::addr::Address;
@@ -104,32 +104,69 @@ pub fn listener_backlog(
 pub struct Receiver {
     pub(crate) socket: Socket,
     pub(crate) endpoint: Endpoint,
+    /// What [`Receiver::listen`] was given, for [`Receiver::rebind`].
+    pub(crate) options: Arc<BindOptions>,
+    /// The socket was handed down by the parent (`fd@`, `sockpair@`), which
+    /// may still use it: it is never suspended (`RX_F_INHERITED_SOCK`).
+    pub(crate) inherited: bool,
+}
+
+/// What suspending a receiver came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Suspended {
+    /// It keeps its socket, which is only no longer to be accepted from.
+    Paused,
+    /// An abstract socket cannot be paused: every descriptor of it is to be
+    /// closed, and [`Receiver::rebind`] makes another.
+    Unbound,
 }
 
 impl Receiver {
+    fn new(socket: Socket, endpoint: &Endpoint, inherited: bool) -> Receiver {
+        Receiver {
+            socket,
+            endpoint: endpoint.clone(),
+            options: Arc::default(),
+            inherited,
+        }
+    }
+
     /// Where it listens.
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
 
-    /// Makes a TCP socket refuse connections until [`Receiver::resume`]
-    /// (`tcp_suspend_receiver`). Others are only no longer accepted from.
-    pub fn suspend(&self) -> std::io::Result<()> {
-        if self.endpoint.datagram {
-            return Ok(());
-        }
+    /// Makes a TCP socket refuse connections, and a socket of datagrams get
+    /// none, until [`Receiver::resume`] (`tcp_suspend_receiver`,
+    /// `udp_suspend_receiver`, `uxst_suspend_receiver`). An error says that
+    /// it still listens.
+    pub fn suspend(&self) -> io::Result<Suspended> {
         match self.endpoint.address {
-            Address::V4(_) | Address::V6(_) => sys::disconnect(self.as_raw_fd()),
-            _ => Ok(()),
+            Address::Abns(_) | Address::Abnsz(_) => return Ok(Suspended::Unbound),
+            _ if self.inherited => {}
+            Address::V4(_) | Address::V6(_) if self.endpoint.datagram => {
+                // Connected to itself it gets nobody else's datagrams.
+                self.socket.connect(&self.socket.local_addr()?)?;
+            }
+            Address::V4(_) | Address::V6(_) => {
+                if let Err(e) = sys::disconnect(self.as_raw_fd())
+                    && accepting(self.as_raw_fd())
+                {
+                    return Err(e);
+                }
+            }
+            _ => {}
         }
+        Ok(Suspended::Paused)
     }
 
     /// Listens again after [`Receiver::suspend`].
-    pub fn resume(&self, backlog: u32) -> std::io::Result<()> {
-        if self.endpoint.datagram {
-            return Ok(());
-        }
+    pub fn resume(&self, backlog: u32) -> io::Result<()> {
         match self.endpoint.address {
+            Address::V4(_) | Address::V6(_) if self.inherited => Ok(()),
+            Address::V4(_) | Address::V6(_) if self.endpoint.datagram => {
+                sys::disconnect(self.as_raw_fd())
+            }
             Address::V4(_) | Address::V6(_) => {
                 self.socket.listen(backlog.min(i32::MAX as u32) as i32)
             }
@@ -137,11 +174,18 @@ impl Receiver {
         }
     }
 
+    /// What it listens with.
+    pub fn options(&self) -> Arc<BindOptions> {
+        self.options.clone()
+    }
+
     /// Another descriptor of the same socket, for a thread to accept on.
     pub fn try_clone(&self) -> std::io::Result<Receiver> {
         Ok(Receiver {
             socket: self.socket.try_clone()?,
             endpoint: self.endpoint.clone(),
+            options: self.options.clone(),
+            inherited: self.inherited,
         })
     }
 }
@@ -240,6 +284,30 @@ struct Failure(ErrorFlags, String);
 const FATAL_ALERT: ErrorFlags = ErrorFlags::FATAL.union(ErrorFlags::ALERT);
 const RETRY_ALERT: ErrorFlags = ErrorFlags::RETRYABLE.union(ErrorFlags::ALERT);
 
+/// Binds and listens anew where [`Receiver::suspend`] has unbound, with what
+/// each of the two steps has to say (`default_resume_listener`). The receiver
+/// is there if it listens.
+pub fn rebind(endpoint: &Endpoint, options: &BindOptions) -> (Vec<Status>, Option<Receiver>) {
+    let (status, bound) = bind_receiver(endpoint, None, options);
+    let Some(bound) = bound else {
+        // C goes on to listen on what it could not bind.
+        let unbound = Status {
+            flags: FATAL_ALERT,
+            message: Some(
+                [
+                    &b"receiving socket not bound for ["[..],
+                    &unix_name(&endpoint.address),
+                    b"]",
+                ]
+                .concat(),
+            ),
+        };
+        return (vec![status, unbound], None);
+    };
+    let (listening, bound) = bound.listen(options);
+    (vec![status, listening], bound)
+}
+
 /// The checks every receiver gets once it has a descriptor.
 fn prepare(socket: &Socket, options: &BindOptions) -> Result<(), Failure> {
     if options.max_fd.is_some_and(|max| socket.as_raw_fd() >= max) {
@@ -272,10 +340,7 @@ fn bind_sockpair(
     match result {
         Ok(socket) => (
             Status::default(),
-            Some(Receiver {
-                socket,
-                endpoint: endpoint.clone(),
-            }),
+            Some(Receiver::new(socket, endpoint, true)),
         ),
         Err(Failure(flags, message)) => (
             Status {
@@ -293,6 +358,7 @@ fn bind_inet(
     options: &BindOptions,
 ) -> (Status, Option<Receiver>) {
     let mut status = Status::default();
+    let external = inherited.is_some();
     let result = open_inet(endpoint, inherited, options, &mut status);
     let socket = match result {
         Ok(socket) => Some(socket),
@@ -305,10 +371,7 @@ fn bind_inet(
     if let Some(message) = &mut status.message {
         message.extend_from_slice(format!(" for {}", inet_name(endpoint)).as_bytes());
     }
-    let receiver = socket.map(|socket| Receiver {
-        socket,
-        endpoint: endpoint.clone(),
-    });
+    let receiver = socket.map(|socket| Receiver::new(socket, endpoint, external));
     (status, receiver)
 }
 
@@ -400,10 +463,7 @@ fn bind_unix(
     match open_unix(endpoint, inherited, options) {
         Ok(socket) => (
             Status::default(),
-            Some(Receiver {
-                socket,
-                endpoint: endpoint.clone(),
-            }),
+            Some(Receiver::new(socket, endpoint, external.is_some())),
         ),
         Err(Failure(flags, message)) => {
             let message = match external {
@@ -605,7 +665,8 @@ fn accepting(fd: RawFd) -> bool {
 impl Receiver {
     /// Applies the listener options and listens, unless the parent process did
     /// already. On failure the socket is closed.
-    pub fn listen(self, options: &BindOptions) -> (Status, Option<Self>) {
+    pub fn listen(mut self, options: &BindOptions) -> (Status, Option<Self>) {
+        self.options = Arc::new(options.clone());
         match self.endpoint.address {
             Address::V4(_) | Address::V6(_) => self.listen_inet(options),
             Address::Sockpair(_) => (Status::default(), Some(self)),
