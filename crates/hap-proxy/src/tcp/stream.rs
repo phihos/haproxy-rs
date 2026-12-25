@@ -6,6 +6,7 @@
 
 use crate::checks::Observed;
 use crate::filters::analysers as ana;
+use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -484,7 +485,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         return Next::End;
     };
     pipe.set_tunnel(tunnel);
+    let server_fd = transport.as_raw_fd();
     pipe.connect(transport, timeouts);
+    stream.server_fd = Some(server_fd);
     stream.server_established();
     stream.observe(Observed::Connected);
     *held = Some(Held { _connection: lease });
@@ -623,6 +626,7 @@ pub(crate) async fn run(
     let mut stream = Stream::new(shared.clone(), session, Message::new(0), true);
     stream.pipe = Some(Box::new(pipe));
     stream.count_stream(true);
+    crate::stream::debug::accepted(&stream);
     log::accepted(&stream);
     let mut held = None;
     let kill = stream.kill.clone();
@@ -643,6 +647,10 @@ pub(crate) async fn run(
             stream.sent.req_out = pipe.written(Side::Server);
             stream.sent.res_out = pipe.written(Side::Client);
         }
+        // The two sides of a tunnel close in one go, the client's first,
+        // unless the server's has failed.
+        let client_first = !matches!(stream.termination[0], b'S' | b's');
+        crate::stream::debug::ended(&stream, client_first);
         stream.count_end();
         stream.release_backend();
         drop(held);

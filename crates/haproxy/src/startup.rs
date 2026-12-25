@@ -389,6 +389,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         local_time: process::local_time,
         lua,
         quiet: diag.quiet && !diag.verbose,
+        traces: options.debug && (!diag.quiet || diag.verbose),
         log_sections,
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
         on_threads_started: Box::new(move || after.seal_process()),

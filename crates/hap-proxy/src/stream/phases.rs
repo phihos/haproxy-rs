@@ -23,6 +23,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use super::analyse;
 use super::client::{Client, Request, RequestError, Response};
+use super::debug;
 use super::filtering;
 use super::options;
 use super::transfer::{self, Local};
@@ -96,6 +97,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     }
     if let Err(intercept) = filtering::start(stream, client).await {
         return answer(stream, client, intercept).await;
+    }
+    if !stream.bad_head {
+        debug::request(stream, &stream.request);
     }
     if !stream.upgraded {
         analyse::before(stream, ana::REQ_INSPECT_FE);

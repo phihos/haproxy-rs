@@ -164,6 +164,8 @@ pub struct Setup {
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// `-q`, or running in the background.
     pub quiet: bool,
+    /// `-d` without `-q`, or with `-V`.
+    pub traces: bool,
     /// The sinks, `ring` and `log-forward` sections.
     pub log_sections: LogSections,
 }
@@ -283,6 +285,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         default_filters: std::mem::take(&mut setup.default_filters),
         quiet: setup.quiet,
+        traces: setup.traces,
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
         logs: log::Logs::new(
             &global,

@@ -30,6 +30,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
+use super::debug;
 use super::phases::{self, Intercept, ResponseRules};
 use super::queue::{self, Refusal, Retry};
 use super::upstream::{Sink, Source};
@@ -52,6 +53,7 @@ use crate::stick;
 use crate::tcp::content::{Look, ResponseContent};
 use crate::tcp::header;
 use crate::{errors, runtime::Shared};
+use std::os::fd::AsRawFd as _;
 
 /// A response made by the proxy.
 #[derive(Debug)]
@@ -332,6 +334,8 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     loop {
         let choose = match connected(stream, client, server).await {
             Connected::To(mut upstream, reused) => {
+                // A reused connection's is not at hand.
+                stream.server_fd.get_or_insert(0);
                 describe(stream, &mut upstream);
                 match forward(stream, client, upstream, reused, &mut replay).await {
                     Some(outcome) => return outcome,
@@ -620,6 +624,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     let mut transport = match opened {
         Ok(transport) => {
+            stream.server_fd = Some(transport.as_raw_fd());
             stream.server_established();
             transport
         }
@@ -2223,6 +2228,7 @@ async fn receive_response<'r>(
                 stream.session.prefer_last.set(true);
             }
             stream.record.server_status = Some(status);
+            debug::response(stream);
             stream.cache.response_status(status);
             back.server_response(status, source.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();

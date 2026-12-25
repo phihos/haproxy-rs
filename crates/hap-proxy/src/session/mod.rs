@@ -54,6 +54,8 @@ pub struct Session {
     pub idle: Option<i64>,
     /// The client's socket, for `set-fc-mark` and `set-fc-tos`.
     pub client_socket: Option<hap_net::SocketOptions>,
+    /// The descriptor of the client's connection, for `-d`.
+    pub client_fd: Option<i32>,
     /// The number of the socket within the frontend.
     pub listener: i64,
     /// Its place in [`Shared::listeners`].

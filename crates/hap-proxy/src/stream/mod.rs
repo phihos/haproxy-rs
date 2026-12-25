@@ -19,6 +19,7 @@ mod captures;
 pub mod client;
 pub mod context;
 mod count;
+pub(crate) mod debug;
 mod filtering;
 pub(crate) mod options;
 mod phases;
@@ -211,6 +212,8 @@ pub struct Stream<'a> {
     pub(crate) unlogged: bool,
     /// What is left of the request is the connection's to read once the stream has ended.
     pub(crate) unread: bool,
+    /// The descriptor of the server connection once there is one, for `-d`.
+    pub(crate) server_fd: Option<i32>,
 }
 
 impl<'a> Stream<'a> {
@@ -317,6 +320,7 @@ impl<'a> Stream<'a> {
             server_cut: false,
             unlogged: false,
             unread: false,
+            server_fd: None,
         }
     }
 
@@ -434,6 +438,7 @@ impl<'a> Stream<'a> {
         // An upgraded stream has been counted and announced already.
         if !self.upgraded {
             self.count_stream(true);
+            debug::accepted(&self);
             log::accepted(&self);
         }
         let kill = self.kill.clone();
@@ -449,6 +454,8 @@ impl<'a> Stream<'a> {
         // What came for a tunnel which did not stand was still received.
         let early = client.split().0.early().min(self.request.free_data());
         self.record.bytes_in += early as u64;
+        let client_first = matches!(self.termination[0], b'C' | b'c');
+        debug::ended(&self, client_first);
         self.count_end();
         self.release_backend();
         if !self.unlogged {

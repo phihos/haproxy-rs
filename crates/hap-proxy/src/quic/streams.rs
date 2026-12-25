@@ -410,6 +410,7 @@ mod tests {
             handshake: 0,
             idle: None,
             client_socket: None,
+            client_fd: None,
             listener: 1,
             socket: 0,
             vars: Rc::default(),

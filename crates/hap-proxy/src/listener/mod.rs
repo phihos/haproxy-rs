@@ -9,6 +9,7 @@ mod spread;
 use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
 use std::future::{Future, poll_fn};
+use std::os::fd::AsRawFd as _;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -631,6 +632,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 handshake: 0,
                 idle: None,
                 client_socket: Some(transport.options()),
+                client_fd: Some(transport.as_raw_fd()),
                 listener: number,
                 socket: socket.at,
                 vars: Default::default(),

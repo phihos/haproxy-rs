@@ -341,6 +341,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         handshake: 0,
         idle: None,
         client_socket: None,
+        client_fd: None,
         listener: line.id.map_or(new.bind as i64 + 1, i64::from),
         socket: new.socket.place(),
         vars: Rc::default(),
