@@ -133,7 +133,12 @@ pub(in crate::proxy) fn check_servers(
 
 /// Whether the servers fit the proxy's mode, which C looks at after the rules.
 /// Returns the number of errors.
-pub(in crate::proxy) fn check_modes(proxy: &mut Proxy, diag: &mut Diagnostics) -> usize {
+/// What comes before the filters are checked; `Err` ends the checks of the
+/// proxy, the filters included.
+pub(in crate::proxy) fn check_modes(
+    proxy: &mut Proxy,
+    diag: &mut Diagnostics,
+) -> Result<usize, usize> {
     let mut errors = 0;
     let http = proxy.mode == Mode::Http;
     let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
@@ -174,10 +179,16 @@ pub(in crate::proxy) fn check_modes(proxy: &mut Proxy, diag: &mut Diagnostics) -
                  mode.",
                 lossy(&server.name)
             ));
-            return errors + 1;
+            return Err(errors + 1);
         }
     }
+    Ok(errors)
+}
 
+/// The protocols of the servers, which C checks after the filters.
+pub(in crate::proxy) fn check_muxes(proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+    let mut errors = 0;
+    let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
     let kind = match proxy.mode {
         Mode::Http => MuxMode::Http,
         Mode::Spop => MuxMode::Spop,

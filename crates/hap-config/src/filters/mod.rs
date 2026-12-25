@@ -144,6 +144,7 @@ impl FilterClass {
                 | FilterClass::CompResponse
                 | FilterClass::BwlimIn
                 | FilterClass::BwlimOut
+                | FilterClass::Fcgi
         )
     }
 
@@ -179,6 +180,8 @@ pub enum FilterConfig {
     DecompResponse,
     /// Stores responses in the `cache` section of this name.
     Cache(Vec<u8>),
+    /// The `fcgi-app` filter.
+    Fcgi(Box<crate::sections::fcgi_app::FcgiFilter>),
     /// A filter a script has registered.
     Lua(Box<lua::LuaFilter>),
 }
@@ -281,6 +284,48 @@ impl Filters {
         self.instances.extend(inherited);
         self.toggles.extend(from.toggles.iter().cloned());
         self.sequences.extend(from.sequences.iter().cloned());
+    }
+
+    /// Puts the implied `fcgi-app` filter of a proxy with `filter` lines where
+    /// it belongs: the last on requests, the first on responses
+    /// (`flt_order_class()`).
+    fn place_implied_fcgi(&mut self) {
+        let implied = |f: &Filter| !f.explicit && matches!(f.config, FilterConfig::Fcgi(_));
+        let Some(at) = self.all.iter().position(implied) else {
+            return;
+        };
+        let filter = self.all.remove(at);
+        let last = self.all.len();
+        self.all.push(filter);
+        for position in self.request.iter_mut().chain(&mut self.response) {
+            *position = match *position {
+                p if p == at => last,
+                p if p > at => p - 1,
+                p => p,
+            };
+        }
+        for (order, front) in [(&mut self.request, false), (&mut self.response, true)] {
+            order.retain(|&p| p != last);
+            order.insert(if front { 0 } else { order.len() }, last);
+        }
+    }
+
+    /// Removes the filter at `at` in `all`.
+    fn remove(&mut self, at: usize) {
+        self.all.remove(at);
+        for order in [&mut self.request, &mut self.response] {
+            order.retain(|&p| p != at);
+            order.iter_mut().filter(|p| **p > at).for_each(|p| *p -= 1);
+        }
+    }
+
+    /// Adds the filter another directive implies to a proxy with `filter`
+    /// lines.
+    pub(crate) fn push_implicit(&mut self, config: FilterConfig, file: &[u8], line: u32) {
+        self.push(config, file, line);
+        if let Some(filter) = self.all.last_mut() {
+            filter.explicit = false;
+        }
     }
 
     /// Adds the filter of a `filter` line.

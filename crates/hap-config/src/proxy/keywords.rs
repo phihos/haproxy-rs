@@ -107,6 +107,7 @@ const FAMILIES: &[Table] = &[
     errors::KEYWORDS,
     filters::KEYWORDS,
     filters::decompression::KEYWORDS,
+    crate::sections::fcgi_app::KEYWORDS,
     http_rules::KEYWORDS,
     logging::KEYWORDS,
     misc::KEYWORDS,

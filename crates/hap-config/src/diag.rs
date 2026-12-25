@@ -169,6 +169,13 @@ impl Diagnostics {
     }
 
     /// A notice after which the next output goes on the same line.
+    /// An alert which lost its line feed, as one does whose text holds a NUL.
+    pub fn alert_unterminated(&mut self, message: impl AsRef<[u8]>) {
+        self.show_exec_path();
+        self.unterminated = true;
+        self.print("ALERT", message.as_ref());
+    }
+
     pub fn notice_unterminated(&mut self, message: impl AsRef<[u8]>) {
         self.unterminated = true;
         self.notice(message);

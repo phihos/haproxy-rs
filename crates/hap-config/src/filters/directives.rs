@@ -14,6 +14,7 @@ use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, lua, tr
 use crate::proxy::Caps;
 use crate::proxy::keywords::{Failure, Line, Outcome, Table, alert};
 use crate::proxy::sample::with_env;
+use crate::sections::fcgi_app::FcgiFilter;
 
 /// The keywords of this module.
 pub(crate) const KEYWORDS: Table = &[
@@ -154,6 +155,9 @@ fn filter(line: &mut Line) -> Outcome {
         line.proxy.filters.push(config, &file, number);
         return Ok(());
     }
+    if keyword == b"fcgi-app" {
+        return fcgi_filter(line, &words);
+    }
     if keyword == b"cache" {
         let used = cache::filter_line(line, &words).map_err(failed)?;
         return match words.get(used) {
@@ -239,6 +243,38 @@ fn filter(line: &mut Line) -> Outcome {
     Ok(())
 }
 
+/// `filter fcgi-app <name>`, which takes the place of what `use-fcgi-app`
+/// implies for the same application.
+fn fcgi_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
+    let keyword = words.first().copied().unwrap_or_default();
+    let Some(&app) = words.get(1) else {
+        let tail = b" : expects a <name> argument";
+        return Err(alert(&[b"'filter' : ", keyword, tail]));
+    };
+    let declared = |f: &super::Filter| matches!(&f.config, FilterConfig::Fcgi(c) if c.app == app);
+    if let Some(at) = line.proxy.filters.all.iter().position(declared) {
+        if line.proxy.filters.all[at].explicit {
+            let parts = [
+                b"'filter' : ",
+                &line.proxy.name[..],
+                b": multiple explicit declarations of the fcgi-app filter '",
+                app,
+                b"'",
+            ];
+            return Err(alert(&parts));
+        }
+        line.proxy.filters.remove(at);
+    }
+    line.context.not_served(b"filter fcgi-app");
+    let (file, number) = (line.context.file.to_vec(), line.context.line);
+    let config = FilterConfig::Fcgi(Box::new(FcgiFilter::new(app)));
+    line.proxy.filters.push(config, &file, number);
+    match words.get(2) {
+        Some(&extra) => Err(leftover(keyword, extra)),
+        None => Ok(()),
+    }
+}
+
 fn leftover(name: &[u8], extra: &[u8]) -> Failure {
     alert(&[b"'filter ", name, b"' : unknown keyword '", extra, b"'."])
 }
@@ -252,6 +288,7 @@ fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
         | FilterConfig::DecompRequest
         | FilterConfig::DecompResponse
         | FilterConfig::Cache(_)
+        | FilterConfig::Fcgi(_)
         | FilterConfig::Lua(_) => None,
     }
 }

@@ -110,6 +110,7 @@ pub(crate) fn finalize(
             cache::add_to_filter_lines(proxy);
             compression::add_to_filter_lines(proxy);
             decompression::add_to_filter_lines(proxy);
+            proxy.filters.place_implied_fcgi();
             continue;
         }
         if !directives && proxy.filters.instances.is_empty() {
@@ -222,6 +223,7 @@ fn configure_one(
         }
         FilterClass::CacheStore => return cache::instance(instance),
         FilterClass::Lua => return lua::instance(instance, &state.lua_filters),
+        FilterClass::Fcgi => return fcgi(instance),
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
         // Only `trace` is left of those `is_implemented()` lets through.
@@ -286,6 +288,21 @@ fn configure_one(
         Some(word) => Err(leftover(word)),
         None => Ok(FilterConfig::Bwlim(Box::new(filter))),
     }
+}
+
+/// The instance of `filter-config fcgi`, whose id is the application's name.
+fn fcgi(instance: &Instance) -> Result<FilterConfig, Vec<u8>> {
+    if instance.id.is_empty() {
+        let message = b"'filter-config fcgi' : missing filter instance id, the fcgi-app name is \
+                        expected";
+        return Err(message.to_vec());
+    }
+    if let Some(word) = instance.args.first().filter(|w| !w.is_empty()) {
+        let head = b"'filter-config fcgi' : unexpected argument '";
+        return Err([&head[..], word, b"'"].concat());
+    }
+    let config = crate::sections::fcgi_app::FcgiFilter::new(&instance.id);
+    Ok(FilterConfig::Fcgi(Box::new(config)))
 }
 
 /// `filter-enable` and `filter-disable`, in the order written.

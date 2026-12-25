@@ -29,6 +29,7 @@ use crate::global::{Global, System};
 use crate::proxy::stats::STATS_USERLIST;
 use crate::sections::Sections;
 use crate::sections::cache::Caches;
+use crate::sections::fcgi_app::{self, FcgiApps};
 use crate::sections::mailers::Mailers;
 use crate::sections::userlist::Userlists;
 
@@ -135,6 +136,7 @@ struct Checks<'a> {
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
     named: checks::Sections<'a>,
+    fcgi_apps: &'a FcgiApps,
     caches: &'a Caches,
     /// What the checks found which does not end them.
     status: ErrorCode,
@@ -292,6 +294,7 @@ fn check_all(
                 loggers: &sections.loggers,
             },
             caches: &sections.caches,
+            fcgi_apps: &sections.fcgi_apps,
             status: ErrorCode::empty(),
             guids: &mut proxies.guids,
             experimental: &mut experimental,
@@ -331,7 +334,7 @@ fn check_all(
     status |= server::check_resolvers(&proxies.list, diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
-        status |= check_each(proxies, global, system, &sections.caches, diag);
+        status |= check_each(proxies, global, system, sections, diag);
     }
     if !status.contains(ErrorCode::FATAL) {
         for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
@@ -774,12 +777,32 @@ impl Checks<'_> {
         }
         let modes = server::check_modes(&mut list[at], self.diag);
         self.default_check(&mut list[at]);
-        match modes {
-            0 if list[at].filters.legacy => {
-                errors + check_filters(list, &list[at], self.caches, self.diag)
-            }
-            modes => errors + modes,
+        let (modes, stopped) = match modes {
+            Ok(errors) => (errors, false),
+            Err(errors) => (errors, true),
+        };
+        if stopped {
+            return errors + modes;
         }
+        let filters = if list[at].filters.legacy {
+            let compiler = fcgi_app::Compiler {
+                apps: self.fcgi_apps,
+                surroundings: Surroundings {
+                    system: self.system,
+                    gai: self.global.getaddrinfo,
+                    bufsize: self.global.tune.bufsize as usize,
+                    deprecated_allowed: self.global.deprecated_allowed,
+                    file: b"",
+                    line: 0,
+                },
+                state: self.state,
+            };
+            let fcgi = fcgi_app::compile(&mut list[at], compiler, self.diag);
+            check_filters(list, &list[at], self.caches, fcgi, self.diag)
+        } else {
+            0
+        };
+        errors + modes + filters + server::check_muxes(&list[at], self.diag)
     }
 
     /// Backends which chose no check connect and nothing more.
@@ -1027,7 +1050,13 @@ impl Checks<'_> {
 
 /// `flt_check()` and `flt_check_instances()`: alerts about every filter that
 /// cannot work and returns how many.
-fn check_filters(list: &[Proxy], proxy: &Proxy, caches: &Caches, diag: &mut Diagnostics) -> usize {
+fn check_filters(
+    list: &[Proxy],
+    proxy: &Proxy,
+    caches: &Caches,
+    fcgi: Vec<Option<Vec<u8>>>,
+    diag: &mut Diagnostics,
+) -> usize {
     let mut errors = 0;
     if proxy.filters.legacy
         && let Some(message) = filters::decompression::check_order(proxy)
@@ -1041,7 +1070,12 @@ fn check_filters(list: &[Proxy], proxy: &Proxy, caches: &Caches, diag: &mut Diag
         diag.alert(message);
         errors += 1;
     }
+    let mut fcgi = fcgi.into_iter();
     for (at, filter) in proxy.filters.all.iter().enumerate() {
+        if let Some(message) = fcgi.next().flatten() {
+            diag.alert(message);
+            errors += 1;
+        }
         if let FilterConfig::Cache(name) = &filter.config
             && let Err(message) = filters::cache::check(proxy, caches, at, name)
         {
@@ -1244,7 +1278,7 @@ fn check_each(
     proxies: &mut Proxies,
     global: &Global,
     system: &dyn System,
-    caches: &Caches,
+    sections: &Sections,
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let state = &mut proxies.sample;
@@ -1269,16 +1303,37 @@ fn check_each(
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
-        status |= log_backend::post_check(proxy, global, system, state, diag);
-        if status.contains(ErrorCode::FATAL) {
-            diag.alert("Fatal errors found in configuration.");
-            return status;
-        }
-        finalize_ruleset(&proxies.list[at], rulesets);
-        let proxy = &proxies.list[at];
-        if !proxy.filters.legacy && check_filters(&proxies.list, proxy, caches, diag) > 0 {
+        // The first of C's checks of a proxy.
+        if let Some(message) = fcgi_app::check_proxy(&proxies.list[at]) {
+            diag.alert(message);
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
+        }
+        status |= log_backend::post_check(&mut proxies.list[at], global, system, state, diag);
+        if status.contains(ErrorCode::FATAL) {
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
+        }
+        finalize_ruleset(&proxies.list[at], rulesets);
+        if !proxies.list[at].filters.legacy {
+            let compiler = fcgi_app::Compiler {
+                apps: &sections.fcgi_apps,
+                surroundings: Surroundings {
+                    system,
+                    gai: global.getaddrinfo,
+                    bufsize: global.tune.bufsize as usize,
+                    deprecated_allowed: global.deprecated_allowed,
+                    file: b"",
+                    line: 0,
+                },
+                state,
+            };
+            let fcgi = fcgi_app::compile(&mut proxies.list[at], compiler, diag);
+            let (proxy, caches) = (&proxies.list[at], &sections.caches);
+            if check_filters(&proxies.list, proxy, caches, fcgi, diag) > 0 {
+                diag.alert("Fatal errors found in configuration.");
+                return ErrorCode::ALERT_FATAL;
+            }
         }
         let proxy = &mut proxies.list[at];
         let gai = global.getaddrinfo;

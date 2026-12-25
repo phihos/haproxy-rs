@@ -34,7 +34,8 @@ use options::{EXTRA, OPTIONS};
 pub use settings::*;
 use target::{Prefix, Problem, Target, lossy};
 pub(super) use validate::{
-    HTTP_CLIENT, check_http_clients, check_modes, check_resolvers, check_servers, post_check,
+    HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_resolvers, check_servers,
+    post_check,
 };
 
 /// The keywords of this module.
