@@ -86,6 +86,8 @@ pub struct Demux {
     /// A HEADERS frame waits until a stream of the application is gone
     /// (`H2_CF_DEM_TOOMANY`).
     pub too_many: bool,
+    /// A frame is all there and waits until a stream has taken what it holds.
+    pub held_up: bool,
     /// The header block being joined, and whether its last frame is in.
     block: Vec<u8>,
     joining: bool,
@@ -126,6 +128,7 @@ impl Demux {
         if conn.phase >= Phase::Error {
             return;
         }
+        self.held_up = false;
         let mut at = 0;
         if conn.phase == Phase::Preface {
             let have = &self.buffer[..self.buffer.len().min(PREFACE.len())];
@@ -581,6 +584,7 @@ impl Demux {
                 .get(&sid)
                 .is_none_or(|s| s.received_offset + length as u64 <= s.advertised);
         if conn.held != 0 && conn.held + length > budget && !within {
+            self.held_up = back;
             return Step::Wait;
         }
         let end = current.flags & flag::END_STREAM != 0;
@@ -712,6 +716,7 @@ impl Demux {
                 .get(&sid)
                 .is_some_and(|s| s.state < State::Error && !s.rx.heads.is_empty())
         {
+            self.held_up = true;
             return Step::Wait;
         }
         conn.count(h2::HEADERS_RECEIVED);

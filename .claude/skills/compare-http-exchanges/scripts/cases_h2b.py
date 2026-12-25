@@ -102,4 +102,8 @@ CASES = [
     c("103x40x1000", [[REQ, both(*[r(103, [("x", "y" * 1000)])] * 40, r(), d())]]),
     c("103x3000", [[REQ, both(*[r(103)] * 3000, r(), d())]], clients=[[GET, ("wait", 1.5)]]),
     c("103-trailers", [[REQ, both(r(103), r(103), r(), d(es=False), trailers())]]),
+    # What is held back must still arrive when the server closes behind it.
+    c("trailers-then-close", [[REQ, both(r(), d(es=False), trailers()), CLOSE]]),
+    c("103-then-close", [[REQ, both(*[r(103)] * 50, r(), d()), CLOSE]]),
+    c("h2-trailers-then-close", [[REQ, both(r(), d(es=False), trailers()), CLOSE]], h2=True),
 ]

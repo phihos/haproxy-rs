@@ -220,6 +220,7 @@ fn a_head_waits_until_the_last_one_is_taken() {
     bytes.extend(head(3, flag::END_HEADERS, &[(":status", "200")]));
     feed(&mut conn, &mut demux, &bytes);
     // The connection is held up, the other stream included.
+    assert!(demux.held_up);
     assert_eq!(conn.streams[&1].rx.heads.len(), 1);
     assert!(conn.streams[&3].rx.heads.is_empty());
     for _ in 0..3 {

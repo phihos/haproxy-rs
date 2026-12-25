@@ -291,7 +291,11 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
                 conn.goaway();
                 conn.phase = Phase::Failed;
             }
-            if !aborted && (closed || conn.phase == Phase::Failed || conn.goaway_failed) {
+            // The server's close, and a write it no longer takes, count once
+            // what it sent before has been gone through
+            // (`H2_CF_END_REACHED`).
+            let ended = (closed || conn.goaway_failed) && !demux.held_up;
+            if !aborted && (ended || conn.phase == Phase::Failed) {
                 aborted = true;
                 conn.abort_streams(conn.phase == Phase::Failed);
             }
@@ -312,7 +316,8 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
         let (done, attached) = {
             let conn = link.borrow();
             let closing = conn.server.as_ref().is_none_or(|s| s.closing);
-            let gone = closed || conn.phase == Phase::Failed || conn.goaway_failed;
+            let gone =
+                (closed || conn.goaway_failed) && !demux.held_up || conn.phase == Phase::Failed;
             // A server which has said goodbye is left once nothing of ours
             // waits for it.
             let done =
