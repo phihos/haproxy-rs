@@ -14,8 +14,8 @@
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/cli/unintr.vtc"
+   "reg-tests/cli/runtime_settings.vtc",
+   "reg-tests/cli/show_commands.vtc"
   ],
   "tests": 27
  },
@@ -272,9 +272,9 @@
  },
  {
   "alone": 1,
-  "cause": "refused: backend 'be' has no server available!",
+  "cause": "refused: backend 'test' has no server available!",
   "examples": [
-   "reg-tests/cli/runtime_settings.vtc"
+   "reg-tests/ssl/dynamic_server_ssl.vtc"
   ],
   "tests": 1
  },
@@ -291,14 +291,6 @@
   "cause": "refused: config : parsing # : Lua runtime error: #: attempt to call a nil value (field 'queue')",
   "examples": [
    "reg-tests/mailers/healthcheckmail.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "unknown keyword: 'stats-file'",
-  "examples": [
-   "reg-tests/stats/stats-file.vtc"
   ],
   "tests": 1
  },
@@ -1026,6 +1018,14 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'server guid'",
+  "examples": [
+   "reg-tests/stats/stats-file.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'server proto fcgi'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc"
@@ -1069,6 +1069,14 @@
   "cause": "not served: 'ssl_fc_unique_id'",
   "examples": [
    "reg-tests/ssl/ssl_conn_samples.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'stats-file'",
+  "examples": [
+   "reg-tests/stats/stats-file.vtc"
   ],
   "tests": 1
  },
@@ -1181,22 +1189,6 @@
   "cause": "unknown keyword: 'hold'",
   "examples": [
    "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'jwt.allow_none_alg'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'jwt.decrypt_alg_list'",
-  "examples": [
-   "reg-tests/jwt/jwt_decrypt.vtc"
   ],
   "tests": 1
  },
