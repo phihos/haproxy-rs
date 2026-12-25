@@ -95,7 +95,7 @@ pub(super) const TABLE: &[Fetch] = &[
     fetch("srv_name", NONE, None, T::Str, use_::SERVR, srv_name),
 ];
 
-fn address(smp: &mut Sample, addr: Option<SocketAddr>) -> bool {
+pub(super) fn address(smp: &mut Sample, addr: Option<SocketAddr>) -> bool {
     match addr.map(|a| a.ip()) {
         Some(IpAddr::V4(a)) => smp.data = Data::Ipv4(a),
         Some(IpAddr::V6(a)) => smp.data = Data::Ipv6(a),

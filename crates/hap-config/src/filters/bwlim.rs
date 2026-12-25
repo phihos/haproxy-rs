@@ -9,7 +9,7 @@ use hap_sample::place::{source_names, val};
 use crate::diag::Diagnostics;
 use crate::proxy::http_rules::actions::{Args, Parsed};
 use crate::proxy::http_rules::{Action, RuleSet};
-use crate::proxy::stick::{DataType, find_table};
+use crate::proxy::stick::{DataType, accepts, find_table};
 use crate::proxy::{Caps, Proxy};
 
 /// What a filter limits.
@@ -242,7 +242,7 @@ pub(crate) fn check_filter(
         ];
         return Err(say(b"stick-table '", &after.concat()));
     }
-    if !found.key_type.accepts(key) {
+    if !accepts(found.key_type, key) {
         let after = [
             b"' uses a key type incompatible with bwlim filter '",
             &filter.name[..],

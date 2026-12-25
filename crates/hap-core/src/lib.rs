@@ -13,6 +13,7 @@ pub mod encode;
 pub mod env;
 pub mod features;
 pub mod fingerprint;
+pub mod freq;
 pub mod hash;
 pub mod ip;
 pub mod number;

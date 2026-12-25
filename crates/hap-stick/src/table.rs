@@ -1,0 +1,381 @@
+//! The entries of a table, in buckets with one lock each.
+//! C: stick_table.c: stktable_get_entry(), stktable_lookup_key(),
+//! stksess_new(), stktable_trash_oldest(), process_tables_expire()
+
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use hap_core::freq::tick;
+use parking_lot::{RwLock, RwLockWriteGuard};
+use xxhash_rust::xxh32::xxh32;
+use xxhash_rust::xxh64::xxh64;
+
+use crate::entry::{Entry, EntryRef};
+use crate::key::Key;
+use crate::settings::{DataType, Settings};
+use crate::values::Layout;
+
+/// `CONFIG_HAP_TBL_BUCKETS` of the reference. `show table` lists bucket by
+/// bucket, so the number and the hash are part of its output.
+const BUCKETS: usize = 64;
+/// `STKTABLE_MAX_UPDATES_AT_ONCE`
+const AT_ONCE: usize = 100;
+
+/// An entry in the set of a bucket, ordered by its key.
+#[derive(Debug)]
+struct ByKey(Arc<Entry>);
+
+impl Borrow<[u8]> for ByKey {
+    fn borrow(&self) -> &[u8] {
+        &self.0.key
+    }
+}
+
+impl PartialEq for ByKey {
+    fn eq(&self, other: &ByKey) -> bool {
+        self.0.key == other.0.key
+    }
+}
+
+impl Eq for ByKey {}
+
+impl PartialOrd for ByKey {
+    fn partial_cmp(&self, other: &ByKey) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ByKey {
+    fn cmp(&self, other: &ByKey) -> std::cmp::Ordering {
+        self.0.key.cmp(&other.0.key)
+    }
+}
+
+/// A place in the queue of expirations: the tick, then the order of queuing.
+type Place = (u32, u64);
+
+#[derive(Debug, Default)]
+struct Bucket {
+    keys: BTreeSet<ByKey>,
+    queue: BTreeMap<Place, Arc<Entry>>,
+}
+
+impl Bucket {
+    /// The first place at `from` or later.
+    fn place_from(&self, from: Place) -> Option<Place> {
+        self.queue.range(from..).next().map(|(&place, _)| place)
+    }
+
+    /// The oldest place as seen at `now`: the ticks wrap, so what is up to
+    /// half their range behind comes first.
+    fn oldest(&self, now: u32) -> Option<Place> {
+        let from = (now.wrapping_sub(tick::LOOK_BACK), 0);
+        self.place_from(from).or_else(|| self.place_from((0, 0)))
+    }
+
+    fn remove(&mut self, entry: &Entry) {
+        let place = (
+            entry.queued_at.load(Ordering::Relaxed),
+            entry.queued_seq.load(Ordering::Relaxed),
+        );
+        self.queue.remove(&place);
+        self.keys.remove(&entry.key[..]);
+    }
+}
+
+/// A stick table.
+#[derive(Debug)]
+pub struct Table {
+    settings: Settings,
+    layout: Layout,
+    seed: u32,
+    buckets: Box<[RwLock<Bucket>]>,
+    /// Entries, those being made included (`current`).
+    used: AtomicU32,
+    /// Numbers the places in the queues.
+    queued: AtomicU64,
+    random: AtomicU32,
+}
+
+impl Table {
+    pub fn new(settings: Settings) -> Arc<Table> {
+        let layout = Layout::new(&settings.stores);
+        let seed = xxh64(&settings.name, 0) as u32;
+        Arc::new(Table {
+            layout,
+            seed,
+            buckets: (0..BUCKETS).map(|_| RwLock::default()).collect(),
+            used: AtomicU32::new(0),
+            queued: AtomicU64::new(0),
+            random: AtomicU32::new(seed | 1),
+            settings,
+        })
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub(crate) fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Whether entries hold `data`.
+    pub fn stores(&self, data: DataType) -> bool {
+        self.layout.has(data)
+    }
+
+    /// The number of elements of `data`, 0 if it is not stored.
+    pub fn elements(&self, data: DataType) -> u32 {
+        self.layout.elements(data)
+    }
+
+    /// The period of a rate in milliseconds.
+    pub fn period(&self, data: DataType) -> u32 {
+        self.layout.period(data)
+    }
+
+    /// The number of entries (`used`).
+    pub fn used(&self) -> u32 {
+        self.used.load(Ordering::Relaxed)
+    }
+
+    fn bucket_of(&self, key: &[u8]) -> usize {
+        xxh32(key, self.seed) as usize % BUCKETS
+    }
+
+    /// The entry of `key`, if there is one. Looking does not keep it alive.
+    pub fn lookup(self: &Arc<Self>, key: &Key) -> Option<EntryRef> {
+        self.find(key.bytes())
+    }
+
+    /// The entry with the key of `other`, an entry of a table with the same
+    /// type and size of keys (`stktable_lookup`).
+    pub fn lookup_same(self: &Arc<Self>, other: &EntryRef) -> Option<EntryRef> {
+        self.find(other.key())
+    }
+
+    fn find(self: &Arc<Self>, key: &[u8]) -> Option<EntryRef> {
+        let bucket = self.buckets[self.bucket_of(key)].read();
+        let found = bucket.keys.get(key)?;
+        Some(EntryRef::hold(self, &found.0))
+    }
+
+    /// The entry of `key`, made if there is none (`stktable_get_entry`). A
+    /// full table drops its oldest entries for a new one; `None` if it cannot:
+    /// with `nopurge`, or if it finds only entries which are held.
+    pub fn entry(self: &Arc<Self>, key: &Key, now: u32) -> Option<EntryRef> {
+        let at = self.bucket_of(key.bytes());
+        if let Some(found) = self.find(key.bytes()) {
+            return Some(found);
+        }
+        // Room first, then the entry: the count bounds the table.
+        let before = self.used.fetch_add(1, Ordering::Relaxed);
+        if before >= self.settings.size && (self.settings.no_purge || self.evict(now) == 0) {
+            self.used.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        let stored = self.stored(key.bytes());
+        // C: the bucket is that of the key asked for, even where the stored
+        // one is shorter.
+        let mut bucket = self.buckets[at].write();
+        if let Some(found) = bucket.keys.get(stored) {
+            // made by another thread meanwhile
+            self.used.fetch_sub(1, Ordering::Relaxed);
+            return Some(EntryRef::hold(self, &found.0));
+        }
+        let expire = tick::add(now, self.settings.expire);
+        let entry = Arc::new(Entry {
+            key: stored.into(),
+            bucket: at as u8,
+            refs: AtomicU32::new(0),
+            expire: AtomicU32::new(expire),
+            queued_at: AtomicU32::new(0),
+            queued_seq: AtomicU64::new(0),
+            data: RwLock::new(self.layout.empty()),
+        });
+        self.queue(&mut bucket, &entry, expire);
+        bucket.keys.insert(ByKey(entry.clone()));
+        Some(EntryRef::hold(self, &entry))
+    }
+
+    /// Puts `entry` in the queue of its bucket, behind those of the same tick.
+    fn queue(&self, bucket: &mut Bucket, entry: &Arc<Entry>, at: u32) -> Place {
+        let place = (at, self.queued.fetch_add(1, Ordering::Relaxed));
+        entry.queued_at.store(place.0, Ordering::Relaxed);
+        entry.queued_seq.store(place.1, Ordering::Relaxed);
+        bucket.queue.insert(place, entry.clone());
+        place
+    }
+
+    /// Removes `entry` once `release` has given up the caller's hold, unless
+    /// somebody else holds it.
+    pub(crate) fn remove_after(
+        &self,
+        entry: &Arc<Entry>,
+        release: impl FnOnce(),
+        wanted: impl FnOnce(&Entry) -> bool,
+    ) -> bool {
+        let mut bucket = self.buckets[usize::from(entry.bucket)].write();
+        release();
+        // Only the entry which is still the key's: it may have been removed
+        // and the key used again.
+        let there = bucket
+            .keys
+            .get(&entry.key[..])
+            .is_some_and(|found| Arc::ptr_eq(&found.0, entry));
+        if !there || entry.refs.load(Ordering::Acquire) != 0 || !wanted(entry) {
+            return false;
+        }
+        bucket.remove(entry);
+        self.used.fetch_sub(1, Ordering::Relaxed);
+        true
+    }
+
+    fn random(&self, below: u32) -> u32 {
+        let mut x = self.random.load(Ordering::Relaxed);
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.random.store(x, Ordering::Relaxed);
+        ((u64::from(x) * u64::from(below)) >> 32) as u32
+    }
+
+    /// Makes room in a full table (`stktable_trash_oldest`): from a random
+    /// bucket on, the first which has something to drop gives its oldest
+    /// entries that nobody holds, at most two of them, and at most 200 entries
+    /// are looked at. Returns how many it removed.
+    fn evict(&self, now: u32) -> usize {
+        let per_bucket = AT_ONCE.div_ceil(BUCKETS);
+        let mut search = 2 * AT_ONCE;
+        let first = self.random(BUCKETS as u32 - 1) as usize;
+        let mut removed = 0;
+        let mut waited = false;
+        for turn in 0..BUCKETS {
+            let at = (first + turn) % BUCKETS;
+            let mut bucket = match self.buckets[at].try_write() {
+                Some(bucket) => bucket,
+                None if waited => break,
+                None => {
+                    waited = true;
+                    self.buckets[at].write()
+                }
+            };
+            let mut next = bucket.oldest(now);
+            let mut wrapped = false;
+            while removed < per_bucket {
+                let Some(place) = next.or_else(|| {
+                    let again = !std::mem::replace(&mut wrapped, true);
+                    again.then(|| bucket.place_from((0, 0))).flatten()
+                }) else {
+                    break;
+                };
+                if search == 0 {
+                    break;
+                }
+                search -= 1;
+                let Some(entry) = bucket.queue.remove(&place) else {
+                    break;
+                };
+                next = bucket.place_from((place.0, place.1.wrapping_add(1)));
+                let expire = entry.expire.load(Ordering::Relaxed);
+                let held = entry.refs.load(Ordering::Acquire) != 0;
+                if expire != place.0 || held {
+                    // used since it was queued, or in use: queue it again
+                    let again = self.queue(&mut bucket, &entry, expire);
+                    // One that was touched may still be the oldest.
+                    if !held && next.is_none_or(|n| tick::is_before(again.0, n.0)) {
+                        next = Some(again);
+                    }
+                } else {
+                    bucket.keys.remove(&entry.key[..]);
+                    self.used.fetch_sub(1, Ordering::Relaxed);
+                    removed += 1;
+                }
+                if waited {
+                    break;
+                }
+            }
+            if removed > 0 || search == 0 {
+                break;
+            }
+        }
+        removed
+    }
+
+    /// Removes what has expired, about a hundred entries per bucket at most
+    /// (`process_tables_expire`). Returns when to call it again: a tick not
+    /// after `now` if there is more to do, and never one later than `expire`
+    /// from now, so that entries made meanwhile need no wake-up. `None` for a
+    /// table without `expire`.
+    pub fn expire(&self, now: u32) -> Option<u32> {
+        let lifetime = self.settings.expire;
+        if lifetime == 0 {
+            return None;
+        }
+        let mut next = tick::add(now, lifetime);
+        for bucket in &self.buckets {
+            if let Some(at) = self.expire_bucket(bucket.write(), now)
+                && tick::is_before(at, next)
+            {
+                next = at;
+            }
+        }
+        Some(next)
+    }
+
+    /// Returns when the bucket's oldest entry is due.
+    fn expire_bucket(&self, mut bucket: RwLockWriteGuard<'_, Bucket>, now: u32) -> Option<u32> {
+        for _ in 0..=AT_ONCE {
+            let place = bucket.oldest(now)?;
+            if tick::is_before(now, place.0) {
+                return Some(place.0);
+            }
+            let entry = bucket.queue.remove(&place)?;
+            let held = entry.refs.load(Ordering::Acquire) != 0;
+            let mut expire = entry.expire.load(Ordering::Relaxed);
+            if held && tick::is_expired(expire, now) {
+                expire = tick::add(now, self.settings.expire);
+                entry.expire.store(expire, Ordering::Relaxed);
+            }
+            if tick::is_expired(expire, now) {
+                bucket.keys.remove(&entry.key[..]);
+                self.used.fetch_sub(1, Ordering::Relaxed);
+            } else {
+                self.queue(&mut bucket, &entry, expire);
+            }
+        }
+        bucket.oldest(now).map(|place| place.0)
+    }
+
+    /// The entry after `after`, the first one without it: bucket by bucket,
+    /// in the order of the keys in each, which is the order of `show table`.
+    /// The table may change between the calls; hold the last entry to keep the
+    /// place.
+    pub fn walk(self: &Arc<Self>, after: Option<&EntryRef>) -> Option<EntryRef> {
+        let (first, mut key) = match after {
+            Some(entry) => (usize::from(entry.entry.bucket), Some(entry.key())),
+            None => (0, None),
+        };
+        for at in first..BUCKETS {
+            let bucket = self.buckets[at].read();
+            let found = match key.take() {
+                Some(key) => bucket
+                    .keys
+                    .range::<[u8], _>((Bound::Excluded(key), Bound::Unbounded))
+                    .next(),
+                None => bucket.keys.first(),
+            };
+            if let Some(found) = found {
+                return Some(EntryRef::hold(self, &found.0));
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests;

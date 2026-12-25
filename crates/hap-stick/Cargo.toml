@@ -1,0 +1,13 @@
+[package]
+name = "hap-stick"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hap-core = { path = "../hap-core" }
+parking_lot = "0.12"
+xxhash-rust = { version = "0.8", features = ["xxh32", "xxh64"] }

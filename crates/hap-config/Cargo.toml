@@ -12,5 +12,6 @@ hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
 hap-lua = { path = "../hap-lua" }
 hap-sample = { path = "../hap-sample" }
+hap-stick = { path = "../hap-stick" }
 hap-tls = { path = "../hap-tls" }
 bitflags = "2"

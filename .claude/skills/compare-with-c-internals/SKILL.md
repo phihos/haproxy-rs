@@ -54,6 +54,17 @@ One case is a line of operations applied to one object, both sides printing afte
 - Generate only calls a real caller makes (no request-line setter on a response).
 - Use small buffer sizes (100-900) so that "no room" and compaction are common.
 
+## Static state and the clock (`crates/hap-stick/tests/record.py`)
+
+- `#include "stick_table.c"` in the harness and leave its object out (`link-harness.sh h.c out src/stick_table.o`):
+  static variables and functions (`per_bucket`, `process_tables_expire`) are then reachable. Parse the object with the
+  C parser (`parse_stick_table`, `stktable_init`) instead of filling the struct.
+- Time: `uint gnow; global_now_ms = &gnow;` and set `now_ms = gnow = t` per operation. Start near 2^32 and 2^31 too.
+- Tasks are never run: call their functions yourself. What earlier cases registered with them stays (a table in the
+  expiration tree of another clock stops the walk): take the old object out before the next case.
+- Random choices (the bucket eviction starts at) drop out when every key is in one bucket.
+- A difference you keep on purpose: change our code back to C's behaviour once and see that nothing else differs.
+
 ## Self-contained C (slz and the like)
 
 - Link only the objects it needs (`cc h.c src/slz.o src/slz_common.o -Iinclude`), which builds in a second, and use a

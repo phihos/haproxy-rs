@@ -11,7 +11,7 @@ use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use crate::diag::Diagnostics;
 use crate::filters::bwlim;
 use crate::global::Global;
-use crate::proxy::stick::find_table;
+use crate::proxy::stick::{accepts, find_table};
 use crate::proxy::{Caps, Mode, Proxy};
 
 /// The message about a rule that cannot work in `proxy`, which can do `caps`.
@@ -136,7 +136,7 @@ fn track(
         let tail = format!("' referenced by track-sc{counter}");
         return Err([b"unable to find table '", name, tail.as_bytes()].concat());
     };
-    if !target.key_type.accepts(key) {
+    if !accepts(target.key_type, key) {
         let tail = format!("' uses a type incompatible with the 'track-sc{counter}' rule");
         return Err([b"stick-table '", name, tail.as_bytes()].concat());
     }

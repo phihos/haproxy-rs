@@ -4,7 +4,7 @@
 //! C: the `action_kw_list` tables of http_act.c, tcp_act.c and vars.c
 
 use hap_sample::acl::Condition;
-use hap_sample::expr::Expr;
+use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::logformat::{self, LogFormat, options};
 use hap_sample::place::source_names;
 
@@ -175,7 +175,13 @@ impl<'w> Args<'_, '_, 'w> {
 
     /// Parses the sample expression that starts at the next word.
     pub fn expression(&mut self) -> Result<Box<Expr>, Vec<u8>> {
-        let arguments = self.set.arguments();
+        // C: most action parsers set no context, so late messages name what
+        // the proxy's last expression was in: `Acl` leaves that as it is.
+        self.expression_in(ArgContext::Acl)
+    }
+
+    /// The same where late messages call the place `arguments`.
+    fn expression_in(&mut self, arguments: ArgContext) -> Result<Box<Expr>, Vec<u8>> {
         let (words, mut at) = (self.words, self.at);
         let parsed = with_env(self.context, self.proxy, arguments, |env| {
             Expr::parse(words, &mut at, env)
@@ -191,7 +197,17 @@ impl<'w> Args<'_, '_, 'w> {
         places: u32,
         name: Option<&[u8]>,
     ) -> Result<Box<Expr>, Vec<u8>> {
-        let expr = self.expression()?;
+        self.expression_of(ArgContext::Acl, places, name)
+    }
+
+    /// [`Args::expression_at`] where late messages call the place `arguments`.
+    pub fn expression_of(
+        &mut self,
+        arguments: ArgContext,
+        places: u32,
+        name: Option<&[u8]>,
+    ) -> Result<Box<Expr>, Vec<u8>> {
+        let expr = self.expression_in(arguments)?;
         if expr.fetch.places() & places == 0 {
             let name = name.unwrap_or_else(|| self.word(self.at.saturating_sub(1)));
             let tail = format!(

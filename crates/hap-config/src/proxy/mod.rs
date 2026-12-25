@@ -25,7 +25,7 @@ mod validate;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use hap_sample::expr::Expr;
+use hap_sample::expr::{ArgContext, Expr};
 use std::sync::Arc;
 
 use bitflags::bitflags;
@@ -255,6 +255,9 @@ pub struct Proxy {
     pub rules_from: Option<Arc<Proxy>>,
     /// Regular expressions that did not compile; reported at the end.
     bad_regexes: Vec<BadRegex>,
+    /// The context of the last expression (`px->conf.args.ctx`), which late
+    /// messages name where a keyword sets none.
+    arguments: ArgContext,
     /// Some backend it may switch to speaks HTTP.
     pub http_upgrade: bool,
     /// The statistics page, once everything has been read.
@@ -326,6 +329,7 @@ impl Proxy {
             last_line: 0,
             rules_from: None,
             bad_regexes: Vec::new(),
+            arguments: ArgContext::Acl,
             stats: None,
             stats_index: None,
             inherited_stats: None,

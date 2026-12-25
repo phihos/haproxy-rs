@@ -34,7 +34,7 @@ pub(crate) const TABLES: &[&[Conv]] = &[
     crypto::LATER,
     packet::LATER,
     protocols::LATER,
-    table::LATER,
+    table::TABLE,
 ];
 
 /// An argument as C's string functions see it: up to a NUL.

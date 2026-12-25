@@ -25,6 +25,7 @@ pub mod registry;
 mod sample;
 mod served;
 mod strftime;
+pub mod table;
 pub mod vars;
 
 pub use context::{

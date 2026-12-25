@@ -4,11 +4,12 @@
 
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, parse_size_u32};
+use hap_sample::Cast;
 use hap_sample::Expr;
 use hap_sample::acl::Condition;
 use hap_sample::expr::ArgContext;
 use hap_sample::place::{source_names, val};
-use hap_sample::{Cast, SmpType};
+use hap_stick::Kind;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::sample::with_env;
@@ -20,179 +21,33 @@ use crate::parse::{Context, Statement};
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[("stick-table", stick_table), ("stick", stick)];
 
-/// What the keys of a table are (`stktable_types`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyType {
-    Integer,
-    Ip,
-    Ipv6,
-    Str,
-    Binary,
+pub use hap_stick::{DataType, KeyType, ServerKeyType, Store};
+
+/// The type a word after `type` names.
+fn key_type(word: &[u8]) -> Option<KeyType> {
+    Some(match word {
+        b"integer" => KeyType::Integer,
+        b"ip" | b"ipv4" => KeyType::Ip,
+        b"ipv6" => KeyType::Ipv6,
+        b"string" => KeyType::Str,
+        b"binary" => KeyType::Binary,
+        _ => return None,
+    })
 }
 
-impl KeyType {
-    pub fn name(self) -> &'static str {
-        match self {
-            KeyType::Integer => "integer",
-            KeyType::Ip => "ip",
-            KeyType::Ipv6 => "ipv6",
-            KeyType::Str => "string",
-            KeyType::Binary => "binary",
-        }
-    }
-
-    /// The sample type a value has as a key.
-    pub fn sample_type(self) -> SmpType {
-        match self {
-            KeyType::Integer => SmpType::Sint,
-            KeyType::Ip => SmpType::Ipv4,
-            KeyType::Ipv6 => SmpType::Ipv6,
-            KeyType::Str => SmpType::Str,
-            KeyType::Binary => SmpType::Bin,
-        }
-    }
-
-    fn of(word: &[u8]) -> Option<KeyType> {
-        Some(match word {
-            b"integer" => KeyType::Integer,
-            b"ip" | b"ipv4" => KeyType::Ip,
-            b"ipv6" => KeyType::Ipv6,
-            b"string" => KeyType::Str,
-            b"binary" => KeyType::Binary,
-            _ => return None,
-        })
-    }
-
-    /// The key size without `len`, and whether `len` may change it.
-    fn size(self) -> (u64, bool) {
-        match self {
-            KeyType::Integer | KeyType::Ip => (4, false),
-            KeyType::Ipv6 => (16, false),
-            KeyType::Str | KeyType::Binary => (32, true),
-        }
-    }
-
-    /// Whether values of `expr` can be keys (`stktable_compatible_sample()`).
-    pub(crate) fn accepts(self, expr: &Expr) -> bool {
-        expr.output_type().cast_to(self.sample_type()) != Cast::No
-    }
+/// Whether values of `expr` can be keys (`stktable_compatible_sample()`).
+pub(crate) fn accepts(key_type: KeyType, expr: &Expr) -> bool {
+    let wanted = hap_sample::table::key_sample_type(key_type);
+    expr.output_type().cast_to(wanted) != Cast::No
 }
 
-/// What an entry of a table can hold, in the order of the reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DataType {
-    ServerId,
-    Gpt0,
-    Gpc0,
-    Gpc0Rate,
-    ConnCnt,
-    ConnRate,
-    ConnCur,
-    SessCnt,
-    SessRate,
-    HttpReqCnt,
-    HttpReqRate,
-    HttpErrCnt,
-    HttpErrRate,
-    BytesInCnt,
-    BytesInRate,
-    BytesOutCnt,
-    BytesOutRate,
-    Gpc1,
-    Gpc1Rate,
-    ServerKey,
-    HttpFailCnt,
-    HttpFailRate,
-    Gpt,
-    Gpc,
-    GpcRate,
-    GlitchCnt,
-    GlitchRate,
-}
-
-impl DataType {
-    /// The most bytes one element takes in a message between peers.
-    fn wire_size(self) -> u32 {
-        use DataType as D;
-        match self {
-            D::Gpc0Rate
-            | D::ConnRate
-            | D::SessRate
-            | D::HttpReqRate
-            | D::HttpErrRate
-            | D::BytesInRate
-            | D::BytesOutRate
-            | D::Gpc1Rate
-            | D::HttpFailRate
-            | D::GpcRate
-            | D::GlitchRate => 15,
-            D::BytesInCnt | D::BytesOutCnt => 9,
-            _ => 5,
-        }
+/// The most bytes one element takes in a message between peers.
+fn wire_size(data: DataType) -> u32 {
+    match data.kind() {
+        Kind::Rate => 15,
+        Kind::Ull => 9,
+        Kind::Sint | Kind::Uint | Kind::Dictionary => 5,
     }
-}
-
-/// The argument a data type takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Takes {
-    Nothing,
-    /// The period of a rate.
-    Period,
-    /// A number of elements.
-    Elements,
-    ElementsAndPeriod,
-}
-
-const DATA_TYPES: &[(&str, DataType, Takes)] = {
-    use DataType as D;
-    use Takes::{Elements, ElementsAndPeriod, Nothing, Period};
-    &[
-        ("server_id", D::ServerId, Nothing),
-        ("gpt0", D::Gpt0, Nothing),
-        ("gpc0", D::Gpc0, Nothing),
-        ("gpc0_rate", D::Gpc0Rate, Period),
-        ("conn_cnt", D::ConnCnt, Nothing),
-        ("conn_rate", D::ConnRate, Period),
-        ("conn_cur", D::ConnCur, Nothing),
-        ("sess_cnt", D::SessCnt, Nothing),
-        ("sess_rate", D::SessRate, Period),
-        ("http_req_cnt", D::HttpReqCnt, Nothing),
-        ("http_req_rate", D::HttpReqRate, Period),
-        ("http_err_cnt", D::HttpErrCnt, Nothing),
-        ("http_err_rate", D::HttpErrRate, Period),
-        ("bytes_in_cnt", D::BytesInCnt, Nothing),
-        ("bytes_in_rate", D::BytesInRate, Period),
-        ("bytes_out_cnt", D::BytesOutCnt, Nothing),
-        ("bytes_out_rate", D::BytesOutRate, Period),
-        ("gpc1", D::Gpc1, Nothing),
-        ("gpc1_rate", D::Gpc1Rate, Period),
-        ("server_key", D::ServerKey, Nothing),
-        ("http_fail_cnt", D::HttpFailCnt, Nothing),
-        ("http_fail_rate", D::HttpFailRate, Period),
-        ("gpt", D::Gpt, Elements),
-        ("gpc", D::Gpc, Elements),
-        ("gpc_rate", D::GpcRate, ElementsAndPeriod),
-        ("glitch_cnt", D::GlitchCnt, Nothing),
-        ("glitch_rate", D::GlitchRate, Period),
-    ]
-};
-
-/// One data type a table stores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Store {
-    pub data: DataType,
-    /// 1 but for the arrays.
-    pub elements: u32,
-    /// Of a rate, in milliseconds.
-    pub period: u32,
-}
-
-/// How `srvkey` names the servers in entries.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ServerKeyType {
-    #[default]
-    Name,
-    Address,
 }
 
 /// A `stick-table`.
@@ -223,11 +78,25 @@ impl StickTable {
     /// arguments).
     pub(crate) fn also_store(&mut self, data: DataType) {
         if !self.stores(data) {
-            self.stores.push(Store {
-                data,
-                elements: 1,
-                period: 0,
-            });
+            self.stores.push(Store::one(data));
+        }
+    }
+
+    /// What the table itself is made from, with the `tune.bufsize` of the
+    /// configuration.
+    pub fn settings(&self, bufsize: u32) -> hap_stick::Settings {
+        hap_stick::Settings {
+            name: self.name.clone(),
+            key_type: self.key_type,
+            key_size: self.key_size,
+            size: self.size,
+            expire: self.expire,
+            no_purge: self.no_purge,
+            server_key: self.server_key,
+            bytes_rate_factor: self.bytes_rate_factor,
+            stores: self.stores.clone(),
+            bufsize,
+            message_size: self.message_size() as u32,
         }
     }
 
@@ -237,7 +106,7 @@ impl StickTable {
         let data: u32 = self
             .stores
             .iter()
-            .map(|s| s.elements * s.data.wire_size())
+            .map(|s| s.elements * wire_size(s.data))
             .sum();
         // The header, the update and expiry numbers, and the length of the
         // whole and of a string.
@@ -385,7 +254,7 @@ fn table_options(
             b"nopurge" => table.no_purge = true,
             b"recv-only" => table.receive_only = true,
             b"type" => {
-                let Some(key_type) = KeyType::of(value) else {
+                let Some(key_type) = key_type(value) else {
                     let tail = [b"unknown type '", value, b"'."].concat();
                     return Err(lines.refuse(&[&tail]));
                 };
@@ -554,8 +423,10 @@ fn store(
     } else {
         name
     };
-    let found = DATA_TYPES.iter().find(|(n, ..)| n.as_bytes() == wanted);
-    let Some(&(_, data, takes)) = found else {
+    let found = DataType::ALL
+        .into_iter()
+        .find(|data| data.name().as_bytes() == wanted);
+    let Some(data) = found else {
         return Err(lines.refuse(&[b"unknown store option '", name, b"'."]));
     };
     if table.stores(data) {
@@ -573,7 +444,7 @@ fn store(
     let option = |what: &str| [what.as_bytes(), b" store option '", name, b"'."].concat();
     let mut arg = first;
     let mut elements = 1;
-    if matches!(takes, Takes::Elements | Takes::ElementsAndPeriod) {
+    if data.is_array() {
         let Some(count) = arg else {
             return Err(lines.refuse(&[&option("missing argument to")]));
         };
@@ -584,7 +455,7 @@ fn store(
         arg = second;
     }
     let mut period = 0;
-    if matches!(takes, Takes::Period | Takes::ElementsAndPeriod) {
+    if data.kind() == Kind::Rate {
         let Some(text) = arg else {
             return Err(lines.refuse(&[&option("missing argument to")]));
         };

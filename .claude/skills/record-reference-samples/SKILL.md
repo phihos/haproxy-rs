@@ -55,6 +55,20 @@ Add a message or a case to its lists; a new `Context` method needs its stand-in 
 - Default ACLs (`WAIT_END`, `RDP_COOKIE`, ...) are not words of an `acl` line: ask `%[acl(WAIT_END)]`.
 - `url32` hashes the query, `base32` does not. `worker_id` is random in every process.
 
+## Stick tables (`data/record_tables.py`, `tests/tables.rs`)
+
+```sh
+python3 -I crates/hap-sample/tests/data/record_tables.py && cargo test -p hap-sample --test tables
+```
+
+Values with state: one running proxy, a sequence of requests which track keys and evaluate `table_*`, `sc*_` and
+`src_*`, and `show table` of every table at the end. Larger runs: `--seed N --requests 1500 --out FILE`, then
+`HAP_TABLE_RECORDS=FILE`. Rates over `1d` and `expire 1h` make the values independent of when they are read. The
+replay emulates what tracking counts; a runtime which tracks itself can be held to the same file over HTTP.
+
+- A header built by `http-request return hdr` has control bytes as `%XX`, other bytes as they are.
+- `-c` refuses `track-sc` whose key type cannot be the table's: generate only convertible pairs.
+
 ## Keyword tables
 
 `crates/hap-sample/tests/keywords.rs` holds the registry and the ACL keywords to C's tables: names, argument types and

@@ -232,6 +232,7 @@ impl<'a> ParseEnv<'a> {
             match kind {
                 ArgType::Fe if name.is_empty() && own.frontend => name.clone_from(&own.name),
                 ArgType::Be if name.is_empty() && own.backend => name.clone_from(&own.name),
+                ArgType::Tab if name.is_empty() => name.clone_from(&own.name),
                 ArgType::Srv if own.backend && !name.is_empty() && !name.contains(&b'/') => {
                     *name = [&own.name[..], b"/", name].concat();
                 }
@@ -460,6 +461,7 @@ impl Expr {
             })?;
             pos += parsed.end;
             let mut list = parsed.args;
+            env.own_names(conv.args, &mut list);
             let queued = env.bad_regexes.len();
             env.names(conv.args, &list);
             if let Some(check) = conv.check {

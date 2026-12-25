@@ -8,8 +8,10 @@ use crate::sample::{Sample, opt};
 use crate::vars::{VarLimits, VarScopes};
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
+use hap_stick::{EntryRef, Table};
 use hap_tls::connection::ConnectionData;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 /// The half of a transaction a fetch reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +283,24 @@ pub trait Context {
     /// Whether it has gone to another server than it was given.
     fn redispatched(&self) -> Option<bool> {
         None
+    }
+
+    /// The stick table `name`.
+    fn table(&self, _name: &[u8]) -> Option<Arc<Table>> {
+        None
+    }
+
+    /// The entry that counter `number` tracks, the stream's or else the
+    /// session's; `None` from `tune.stick-counters` on. `sc*_trackers` count
+    /// the [`EntryRef`]s of an entry, so keep one per counter which tracks it.
+    fn tracked(&self, _number: u32) -> Option<&EntryRef> {
+        None
+    }
+
+    /// The millisecond tick tables and rates count in
+    /// (`hap_core::freq::tick`).
+    fn ticks(&self) -> u32 {
+        0
     }
 
     /// The stream's priority class and offset in queues, `None` without a

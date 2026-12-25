@@ -79,7 +79,12 @@ impl Surroundings<'_> {
         let mut env = ParseEnv::new(&resolve, &read);
         env.file = String::from_utf8_lossy(self.file).into_owned();
         env.line = self.line;
-        env.context = arguments;
+        // No caller says `Acl` for the C context of that name, which only the
+        // ACL parser sets: it stands for the context left from before.
+        env.context = match arguments {
+            ArgContext::Acl => proxy.arguments,
+            other => other,
+        };
         env.own = (!proxy.caps.contains(Caps::DEF)).then(|| Own {
             name: proxy.name.clone(),
             frontend: proxy.caps.contains(Caps::FE),
@@ -101,6 +106,7 @@ impl Surroundings<'_> {
         state.patterns = std::mem::take(&mut env.patterns);
         state.proc_vars = std::mem::take(&mut env.proc_vars);
         proxy.acls = std::mem::take(&mut env.acls);
+        proxy.arguments = env.context;
         proxy.bad_regexes.append(&mut env.bad_regexes);
         print(diag, env.warnings);
         result

@@ -222,6 +222,14 @@ impl Context for Nothing {
         (direction == Direction::Request).then_some(&self.request)
     }
 
+    fn table(&self, _: &[u8]) -> Option<std::sync::Arc<hap_stick::Table>> {
+        self.ask()
+    }
+
+    fn tracked(&self, _: u32) -> Option<&hap_stick::EntryRef> {
+        self.ask()
+    }
+
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
         // the master's identifier is missing in C too
         if master { None } else { self.ask() }

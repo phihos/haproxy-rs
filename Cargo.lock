@@ -414,6 +414,7 @@ dependencies = [
  "hap-http",
  "hap-lua",
  "hap-sample",
+ "hap-stick",
  "hap-tls",
 ]
 
@@ -491,9 +492,19 @@ dependencies = [
  "fancy-regex",
  "hap-core",
  "hap-http",
+ "hap-stick",
  "hap-tls",
  "regex",
  "sha1",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "hap-stick"
+version = "0.1.0"
+dependencies = [
+ "hap-core",
+ "parking_lot",
  "xxhash-rust",
 ]
 

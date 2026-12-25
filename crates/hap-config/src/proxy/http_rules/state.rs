@@ -90,7 +90,8 @@ pub(super) fn variable(a: &mut Args) -> Parsed {
         VarValue::Format(value)
     } else {
         let places = a.set.places(a.proxy.caps);
-        VarValue::Expression(a.expression_at(places, Some(action))?)
+        let arguments = a.set.arguments();
+        VarValue::Expression(a.expression_of(arguments, places, Some(action))?)
     };
     Ok(Action::SetVar {
         var,
@@ -280,5 +281,7 @@ pub(super) fn capture(a: &mut Args) -> Parsed {
     } else {
         return Err([b"expects 'id', found '", keyword, b"'"].concat());
     };
+    // C sets it once the expression has been parsed.
+    a.proxy.arguments = ArgContext::Cap;
     Ok(Action::Capture { expr, slot })
 }

@@ -10,7 +10,7 @@ mod process;
 mod proxies;
 mod services;
 mod stream;
-mod table;
+pub(crate) mod table;
 mod tls;
 mod txn;
 mod vars;
@@ -20,7 +20,6 @@ use crate::registry::Fetch;
 pub use auth::basic_credentials;
 pub use payload::{TooShort, find_cookie};
 pub(crate) use proxies::CONVERTERS as PROXY_CONVERTERS;
-pub(crate) use table::check_index;
 
 pub(crate) const TABLES: &[&[Fetch]] = &[
     basic::TABLE,
@@ -36,7 +35,7 @@ pub(crate) const TABLES: &[&[Fetch]] = &[
     vars::TABLE,
     proxies::TABLE,
     stream::LATER,
-    table::LATER,
+    table::TABLE,
     tls::TABLE,
     tls::LATER,
     services::LATER,

@@ -16,7 +16,7 @@ use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
 use super::stats::StatsPage;
-use super::stick::{DataType, StickTable, find_table};
+use super::stick::{self, DataType, StickTable, find_table};
 use super::{
     Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections,
     errors, logging, misc, options, persistence,
@@ -877,7 +877,7 @@ impl Checks<'_> {
             let name = rule.table.as_deref().unwrap_or(&proxy.name);
             let problem: Option<&[u8]> = match find_table(list, proxy, rule.table.as_deref()) {
                 None => Some(b"unable to find stick-table '"),
-                Some(table) if !table.key_type.accepts(&rule.key) => {
+                Some(table) if !stick::accepts(table.key_type, &rule.key) => {
                     Some(b"type of fetch not usable with type of stick-table '")
                 }
                 Some(_) => None,

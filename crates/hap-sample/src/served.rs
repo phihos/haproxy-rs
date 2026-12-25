@@ -20,7 +20,7 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "ocsp_check_err_str", "ssl_bc_session_key",
         "ssl_bc_unique_id", "ssl_fc_session_key", "ssl_fc_unique_id",
     ]),
-    ("Stick tables and tracked counters (stick-table-store)", &[
+    ("Context::table, Context::tracked, Context::ticks (stick-table-runtime)", &[
         "in_table", "sc0_bytes_in_rate", "sc0_bytes_out_rate", "sc0_clr_gpc0", "sc0_clr_gpc1",
         "sc0_conn_cnt", "sc0_conn_cur", "sc0_conn_rate", "sc0_get_gpc0", "sc0_get_gpc1",
         "sc0_get_gpt0", "sc0_glitch_cnt", "sc0_glitch_rate", "sc0_gpc0_rate", "sc0_gpc1_rate",
