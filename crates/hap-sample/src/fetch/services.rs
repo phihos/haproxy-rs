@@ -1,6 +1,6 @@
-//! Fetches of the cache, FastCGI and SPOE. Declared only:
+//! Fetches of FastCGI and SPOE. Declared only:
 //! `served.rs` has them.
-//! C: cache.c, flt_http_comp.c, fcgi-app.c, flt_spoe.c
+//! C: fcgi-app.c, flt_spoe.c
 
 use crate::args::NONE;
 use crate::place::use_ as U;
@@ -9,9 +9,6 @@ use crate::sample::SmpType as T;
 
 #[rustfmt::skip]
 pub(super) const LATER: &[Fetch] = &[
-    // src/cache.c
-    fetch("res.cache_hit", NONE, None, T::Bool, U::HRSHP),
-    fetch("res.cache_name", NONE, None, T::Str, U::HRSHP),
     // src/fcgi-app.c
     fetch("fcgi.docroot", NONE, None, T::Str, U::HRQHV),
     fetch("fcgi.index", NONE, None, T::Str, U::HRQHV),

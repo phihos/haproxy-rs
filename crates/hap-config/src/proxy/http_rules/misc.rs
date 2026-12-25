@@ -7,6 +7,7 @@ use hap_sample::place::val;
 
 use super::actions::{Args, Parsed};
 use super::{Action, AddressPart, Delay, IntValue, Normalizer, TimeoutKind};
+use crate::filters::cache;
 use crate::global::time;
 use crate::proxy::Caps;
 
@@ -360,4 +361,30 @@ pub(super) fn silent_drop(a: &mut Args) -> Parsed {
         a.at += 2;
     }
     Ok(Action::SilentDrop { rst_ttl })
+}
+
+/// The cache a `cache-use` or `cache-store` rule names, which it declares a
+/// filter for (`parse_cache_rule()`).
+fn cache_name(a: &mut Args) -> Result<Vec<u8>, Vec<u8>> {
+    let name = a.peek(0);
+    if matches!(name, b"" | b"if" | b"unless") {
+        return Err(b"expects a cache name".to_vec());
+    }
+    a.at += 1;
+    cache::declare(a.proxy, name, a.context.file, a.context.line);
+    Ok(name.to_vec())
+}
+
+pub(super) fn cache_use(a: &mut Args) -> Parsed {
+    let cache = cache_name(a)?;
+    let no_early_hints = a.peek(0) == b"no-early-hints";
+    a.at += usize::from(no_early_hints);
+    Ok(Action::CacheUse {
+        cache,
+        no_early_hints,
+    })
+}
+
+pub(super) fn cache_store(a: &mut Args) -> Parsed {
+    Ok(Action::CacheStore(cache_name(a)?))
 }

@@ -25,6 +25,7 @@ use crate::certificates::{self, Certificates, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::filters::{self, FilterConfig, bwlim};
+use crate::sections::cache::Caches;
 use crate::global::{Global, System};
 use crate::sections::Sections;
 use crate::sections::mailers::Mailers;
@@ -98,6 +99,7 @@ struct Checks<'a> {
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
     http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
+    caches: &'a Caches,
     /// What the checks found which does not end them.
     status: ErrorCode,
     guids: &'a mut Vec<(Vec<u8>, Vec<u8>)>,
@@ -195,6 +197,7 @@ pub(crate) fn check(
             diag,
             state: &mut proxies.sample,
             http_errors: &sections.http_errors,
+            caches: &sections.caches,
             status: ErrorCode::empty(),
             guids: &mut proxies.guids,
             experimental: &mut experimental,
@@ -230,7 +233,7 @@ pub(crate) fn check(
     status |= server::check_resolvers(&proxies.list, diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
-        status |= check_each(proxies, global, system, diag);
+        status |= check_each(proxies, global, system, &sections.caches, diag);
     }
     if !status.contains(ErrorCode::FATAL) {
         for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
@@ -642,7 +645,9 @@ impl Checks<'_> {
         let modes = server::check_modes(&mut list[at], self.diag);
         self.default_check(&mut list[at]);
         match modes {
-            0 if list[at].filters.legacy => errors + check_filters(list, &list[at], self.diag),
+            0 if list[at].filters.legacy => {
+                errors + check_filters(list, &list[at], self.caches, self.diag)
+            }
             modes => errors + modes,
         }
     }
@@ -892,9 +897,26 @@ impl Checks<'_> {
 
 /// `flt_check()` and `flt_check_instances()`: alerts about every filter that
 /// cannot work and returns how many.
-fn check_filters(list: &[Proxy], proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+fn check_filters(
+    list: &[Proxy],
+    proxy: &Proxy,
+    caches: &Caches,
+    diag: &mut Diagnostics,
+) -> usize {
     let mut errors = 0;
-    for filter in &proxy.filters.all {
+    if proxy.filters.legacy
+        && let Some(message) = filters::cache::check_compression(proxy)
+    {
+        diag.alert(message);
+        errors += 1;
+    }
+    for (at, filter) in proxy.filters.all.iter().enumerate() {
+        if let FilterConfig::Cache(name) = &filter.config
+            && let Err(message) = filters::cache::check(proxy, caches, at, name)
+        {
+            diag.alert(message);
+            errors += 1;
+        }
         if let FilterConfig::Bwlim(bwlim) = &filter.config
             && let Err(message) = bwlim::check_filter(list, proxy, bwlim)
         {
@@ -1083,6 +1105,7 @@ fn check_each(
     proxies: &mut Proxies,
     global: &Global,
     system: &dyn System,
+    caches: &Caches,
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let state = &mut proxies.sample;
@@ -1109,7 +1132,7 @@ fn check_each(
         proxies.check_sockets += sockets;
         finalize_ruleset(&proxies.list[at], rulesets);
         let proxy = &proxies.list[at];
-        if !proxy.filters.legacy && check_filters(&proxies.list, proxy, diag) > 0 {
+        if !proxy.filters.legacy && check_filters(&proxies.list, proxy, caches, diag) > 0 {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         }

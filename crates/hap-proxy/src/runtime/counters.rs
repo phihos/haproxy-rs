@@ -174,6 +174,11 @@ impl std::ops::AddAssign for Bytes {
 /// Of a frontend or a listener (`struct fe_counters`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Frontend {
+    /// Requests the cache was asked about, those it answered, and those it
+    /// sent hints for.
+    pub cache_lookups: u64,
+    pub cache_hits: u64,
+    pub cache_hint_hits: u64,
     /// Response bytes compressed, what came of them, and those left alone.
     pub compressed_in: u64,
     pub compressed_out: u64,
@@ -247,6 +252,11 @@ pub const H2_COUNTERS: usize = 13;
 /// Of a backend or a server (`struct be_counters`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Backend {
+    /// Requests the cache was asked about, those it answered, and those it
+    /// sent hints for.
+    pub cache_lookups: u64,
+    pub cache_hits: u64,
+    pub cache_hint_hits: u64,
     /// Response bytes compressed, what came of them, and those left alone.
     pub compressed_in: u64,
     pub compressed_out: u64,

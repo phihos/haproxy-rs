@@ -1284,6 +1284,7 @@ async fn receive_response<'r>(
                 stream.session.prefer_last.set(true);
             }
             stream.record.server_status = Some(status);
+            stream.cache.response_status(status);
             back.server_response(status, parser.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
@@ -1326,6 +1327,7 @@ async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(cause)));
             }
             Look::CloseServer => {
+                stream.server_cut |= !parser.flags().has(MsgFlags::XFER_LEN);
                 closed = true;
                 back.want = Want::Close;
                 progress.server_closed.set(true);

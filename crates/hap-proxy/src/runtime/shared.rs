@@ -25,6 +25,7 @@ use super::State;
 use super::counters::{self, Clock};
 use crate::balance::Balancer;
 use crate::filters::Rates;
+use crate::filters::cache::Caches;
 use crate::log::Logs;
 use crate::server::queue::Queues;
 use crate::server::state::ServerState;
@@ -195,6 +196,8 @@ pub struct Shared {
     /// `set rate-limit http-compression global`, in bytes a second.
     pub compression_rate_limit: AtomicU32,
     pub compression: Rates,
+    /// The `cache` sections.
+    pub(crate) caches: Caches,
     /// `set anon global-key`
     pub anon_key: AtomicU32,
     pub listeners: Vec<ListenerState>,

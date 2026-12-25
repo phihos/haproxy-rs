@@ -242,6 +242,11 @@ pub trait Context {
         None
     }
 
+    /// The cache the response comes from, if it comes from one.
+    fn cache_name(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// Whether the response is being compressed (`HTTP_MSGF_COMPRESSING`).
     fn response_compressed(&self) -> bool {
         false

@@ -11,6 +11,7 @@
 
 pub mod bwlim;
 pub mod compression;
+pub mod cache;
 mod directives;
 mod instances;
 pub mod trace;
@@ -133,6 +134,7 @@ impl FilterClass {
         matches!(
             self,
             FilterClass::Trace
+                | FilterClass::CacheStore
                 | FilterClass::CompRequest
                 | FilterClass::CompResponse
                 | FilterClass::BwlimIn
@@ -164,6 +166,8 @@ pub enum FilterConfig {
     CompRequest,
     /// Compression of responses.
     CompResponse,
+    /// Stores responses in the `cache` section of this name.
+    Cache(Vec<u8>),
 }
 
 /// A configured filter.
@@ -172,6 +176,8 @@ pub struct Filter {
     pub config: FilterConfig,
     /// Attached to streams; `filter` lines always are.
     pub enabled: bool,
+    /// Declared rather than implied by another line (`FLT_CFG_FL_EXPLICIT`).
+    pub explicit: bool,
     pub file: Vec<u8>,
     pub line: u32,
 }
@@ -204,14 +210,15 @@ impl Filters {
     }
 
     /// Declares a filter another directive implies, which any declaration of
-    /// its class wins over (`flt_add_implicit_instance()`).
-    fn add_implicit(&mut self, class: FilterClass, file: &[u8], line: u32) {
-        if self.instances.iter().any(|i| i.class == class) {
+    /// its class and id wins over (`flt_add_implicit_instance()`).
+    pub(crate) fn add_implicit(&mut self, class: FilterClass, id: &[u8], file: &[u8], line: u32) {
+        let same = |i: &Instance| i.class == class && (!class.has_several() || i.id == id);
+        if self.instances.iter().any(same) {
             return;
         }
         self.instances.push(Instance {
             class,
-            id: Vec::new(),
+            id: id.to_vec(),
             enabled: true,
             inherited: false,
             implicit: true,
@@ -237,6 +244,7 @@ impl Filters {
         self.all.push(Filter {
             config,
             enabled: true,
+            explicit: true,
             file: file.to_vec(),
             line,
         });

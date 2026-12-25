@@ -13,6 +13,7 @@ use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Mode, Proxies};
+use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
@@ -38,6 +39,8 @@ pub struct Start<'a> {
     pub proxies: Proxies,
     /// The `http-errors` sections.
     pub http_errors: HttpErrors,
+    /// The `cache` sections.
+    pub caches: Vec<CacheSection>,
     /// The environment as the configuration left it.
     pub env: &'a Environment,
     pub unserved: &'a Unserved,
@@ -61,6 +64,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         global,
         mut proxies,
         http_errors,
+        caches,
         env,
         unserved,
         lua,
@@ -301,6 +305,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         proc_vars: std::mem::take(&mut proxies.sample.proc_vars),
         patterns,
         http_errors,
+        caches,
         proxies: proxies.list,
         env,
         hostname,

@@ -94,6 +94,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
     }
+    stream.cache = filters::cache::transaction(&stream.request);
     stream
         .captured
         .headers(frontend, Direction::Request, &stream.request);

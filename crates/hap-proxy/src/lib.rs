@@ -55,6 +55,7 @@ use std::time::Instant;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy, Target};
+use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::serialize::CaseMap;
@@ -132,6 +133,8 @@ pub struct Setup {
     pub patterns: Vec<Arc<PatternFile>>,
     /// The `http-errors` sections, which replies name.
     pub http_errors: HttpErrors,
+    /// The `cache` sections.
+    pub caches: Vec<CacheSection>,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
     pub lua: Vec<hap_lua::api::State>,
     /// `-q`, or running in the background.
@@ -264,6 +267,11 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         arriving: AtomicU32::new(0),
         compression_rate_limit: AtomicU32::new(global.max_comp_rate.max(0) as u32),
         compression: Default::default(),
+        caches: filters::cache::Caches::new(
+            std::mem::take(&mut setup.caches),
+            global.tune.bufsize as usize,
+            setup.seed,
+        ),
         anon_key: AtomicU32::new(0),
         listeners: Vec::new(),
         threads: threads.len() as u32,

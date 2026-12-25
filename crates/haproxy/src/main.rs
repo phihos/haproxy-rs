@@ -308,6 +308,7 @@ fn finish(
         global: std::mem::take(&mut parser.global),
         proxies: std::mem::take(&mut parser.proxies),
         http_errors: std::mem::take(&mut parser.sections.http_errors),
+        caches: std::mem::take(&mut parser.sections.caches.list),
         env,
         unserved: &parser.unserved,
         lua: parser.lua.take(),

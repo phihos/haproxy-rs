@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 bitflags = "2"
+hap-cache = { path = "../hap-cache" }
 hap-config = { path = "../hap-config" }
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }

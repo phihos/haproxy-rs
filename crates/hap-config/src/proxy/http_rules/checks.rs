@@ -27,6 +27,14 @@ pub(crate) fn check(
     rule: &HttpRule,
 ) -> Result<(), Vec<u8>> {
     match &rule.action {
+        Action::CacheUse { .. } | Action::CacheStore(_) if proxy.caps.contains(Caps::DEF) => {
+            let keyword = match rule.action {
+                Action::CacheUse { .. } => "cache-use",
+                _ => "cache-store",
+            };
+            let message = format!("'{keyword}' rules are not supported in a defaults section");
+            return Err(message.into_bytes());
+        }
         Action::SetBandwidthLimit(rule) => bwlim::check_rule(diag, proxy, caps, rule)?,
         Action::AttachSrv { server, name } => attach_server(list, proxy, server, name.is_some())?,
         Action::TrackSc {

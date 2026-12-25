@@ -218,6 +218,7 @@ impl Proxying {
             on_threads_started: Box::new(|| {}),
             patterns: Vec::new(),
             http_errors: std::mem::take(&mut parser.sections.http_errors),
+            caches: std::mem::take(&mut parser.sections.caches.list),
             seed: 1,
         };
         let threads: Vec<ThreadInfo> = (0..threads)

@@ -42,6 +42,8 @@ pub(super) const TABLE: &[Fetch] = &[
     capture("capture.res.hdr", use_::HRSHP, response_capture),
     // C declares it as reading the request
     plain("capture.res.ver", T::Str, use_::HRQHP, response_version),
+    plain("res.cache_hit", T::Bool, use_::HRSHP, cache_hit),
+    plain("res.cache_name", T::Str, use_::HRSHP, cache_name),
     plain("res.comp", T::Bool, use_::HRSHP, response_compressed),
     plain("res.comp_algo", T::Str, use_::HRSHP, response_algorithm),
     plain("server_status", T::Sint, use_::HRSHP, server_status),
@@ -102,6 +104,20 @@ fn response_algorithm(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> boo
         return false;
     };
     smp.set_str(name.as_bytes().to_vec());
+    true
+}
+
+fn cache_hit(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    let hit = ctx.cache_name().is_some();
+    smp.set_bool(hit);
+    true
+}
+
+fn cache_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    let Some(name) = ctx.cache_name() else {
+        return false;
+    };
+    smp.set_str(name.to_vec());
     true
 }
 

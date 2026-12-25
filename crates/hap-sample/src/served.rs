@@ -91,9 +91,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "term_events", "txn.id32", "txn.sess_term_state",
         "waiting_entity",
     ]),
-    ("The cache", &[
-        "res.cache_hit", "res.cache_name",
-    ]),
     ("FastCGI applications", &[
         "fcgi.docroot", "fcgi.index",
     ]),

@@ -49,6 +49,8 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "allow" => |_| Ok(Action::Allow),
         "attach-srv" => stream::attach_server,
         "auth" => misc::auth,
+        "cache-store" => misc::cache_store,
+        "cache-use" => misc::cache_use,
         "capture" => state::capture,
         "del-header" => headers::del_header,
         "del-headers-bin" => headers::del_headers_bin,

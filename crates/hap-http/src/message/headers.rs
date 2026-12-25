@@ -255,6 +255,15 @@ impl Message {
         Ok(())
     }
 
+    /// Makes the value at `pos` lower case where it stands.
+    pub fn lowercase_header_value(&mut self, pos: &HeaderPos) {
+        if let Some(Block::Header(field)) = self.store.get_mut(pos.block)
+            && let Some(value) = field.value.get_mut(pos.value.clone())
+        {
+            value.make_ascii_lowercase();
+        }
+    }
+
     /// Replaces the whole field at `pos`, name and value. A search can go on from
     /// `pos`, which looks at the new field again.
     pub fn replace_header(

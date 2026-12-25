@@ -157,6 +157,13 @@ pub struct Stream<'a> {
     pub(crate) service: Option<Box<dyn crate::service::Service>>,
     /// Its name, which logs show in the server's place.
     pub(crate) service_name: Option<Vec<u8>>,
+    /// What the transaction says about caching.
+    pub(crate) cache: hap_cache::Txn,
+    /// The cache which answers it.
+    pub(crate) cached: Option<Arc<hap_cache::Cache>>,
+    /// A rule has closed the server connection inside a response which only
+    /// the end of the connection delimits.
+    pub(crate) server_cut: bool,
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
     pub(crate) unlogged: bool,
@@ -247,6 +254,9 @@ impl<'a> Stream<'a> {
             filters: None,
             service: None,
             service_name: None,
+            cache: hap_cache::Txn::default(),
+            cached: None,
+            server_cut: false,
             unlogged: false,
         }
     }

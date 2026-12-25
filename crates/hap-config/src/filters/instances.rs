@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
-use super::{Filter, FilterClass, FilterConfig, Side, compression, trace};
+use super::{Filter, FilterClass, FilterConfig, Side, cache, compression, trace};
 use crate::diag::Diagnostics;
 use crate::proxy::Proxy;
 use crate::proxy::sample::{SampleState, Surroundings};
@@ -91,6 +91,7 @@ pub(crate) fn finalize(
         let directives = proxy.filters.has_directives();
         if proxy.filters.legacy || downgraded && !directives {
             proxy.filters.instances.clear();
+            cache::add_to_filter_lines(proxy);
             compression::add_to_filter_lines(proxy);
             continue;
         }
@@ -199,6 +200,7 @@ fn configure_one(
         FilterClass::CompRequest | FilterClass::CompResponse => {
             return compression::instance(proxy, class, instance.implicit, &instance.args);
         }
+        FilterClass::CacheStore => return cache::instance(instance),
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
         // Only `trace` is left of those `is_implemented()` lets through.
@@ -499,6 +501,7 @@ fn flatten(proxy: &mut Proxy, mut configs: Vec<Option<FilterConfig>>, orders: [V
             Some(Filter {
                 config: configs[i].take()?,
                 enabled: instance.enabled,
+                explicit: !instance.implicit,
                 file: instance.file.clone(),
                 line: instance.line,
             })

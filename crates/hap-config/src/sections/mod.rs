@@ -1,5 +1,6 @@
 //! The sections other than `global` and the proxies, one module each.
 
+pub mod cache;
 pub mod hardening;
 pub mod healthcheck;
 pub mod http_errors;
@@ -14,6 +15,7 @@ use crate::parse::{Context, Statement};
 /// What these sections configure.
 #[derive(Debug, Default)]
 pub struct Sections {
+    pub caches: cache::Caches,
     pub hardening: hardening::Profiles,
     pub http_errors: http_errors::HttpErrors,
     pub mailers: mailers::Mailers,

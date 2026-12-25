@@ -114,6 +114,7 @@ impl Outgoing<'_> {
             self.head_done = true;
             stream.status = status;
             stream.record.server_status = Some(status);
+            stream.cache.response_status(status);
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             let frontend = &shared.proxies[stream.session.frontend];

@@ -173,7 +173,7 @@ pub(super) fn keyword(line: &mut Line) -> Outcome {
         (responses, FilterClass::CompResponse),
     ] {
         if wanted {
-            line.proxy.filters.add_implicit(class, &file, number);
+            line.proxy.filters.add_implicit(class, b"", &file, number);
         }
     }
     warning.map_or(Ok(()), |w: Failure| match w {

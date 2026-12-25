@@ -176,6 +176,11 @@ pub trait Target: LogContext {
     fn to_proxy(&self) -> bool;
     /// `use-service`: the service answers in place of a server.
     fn use_service(&mut self, service: Box<dyn crate::service::Service>);
+    /// `cache-use`: answers from the cache if it can, else returns the `103`
+    /// to send if the cache has hints.
+    fn cache_use(&mut self, cache: &[u8], no_early_hints: bool) -> Option<Box<Message>>;
+    /// `cache-store`, a rule of `proxy`.
+    fn cache_store(&mut self, proxy: &[u8], cache: &[u8]);
 }
 
 /// Why a rule could not be applied.
@@ -273,6 +278,14 @@ fn apply<'a>(
             target.use_service(service);
             return Ok(Some(Verdict::Stop));
         }
+        Action::CacheUse {
+            cache,
+            no_early_hints,
+        } => {
+            let hints = target.cache_use(cache, *no_early_hints);
+            return Ok(hints.map(|hints| Verdict::Wait(Wait::Interim(hints))));
+        }
+        Action::CacheStore(cache) => target.cache_store(proxy, cache),
         Action::Allow => return Ok(Some(Verdict::Stop)),
         Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),
         Action::Tarpit(reply) => return Ok(Some(Verdict::Tarpit(reply))),

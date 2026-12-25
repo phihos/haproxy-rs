@@ -7,7 +7,7 @@ use hap_config::filters::compression::{Algorithm, Compression};
 use hap_core::slz::{ContentType, Format, Stream};
 use hap_http::chars::{is_lws, is_token};
 use hap_http::header::parse_qvalue;
-use hap_http::message::{HeaderPos, LineFlags, Message};
+use hap_http::message::{Block, HeaderPos, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use parking_lot::Mutex;
@@ -605,7 +605,11 @@ impl Filter for CompressionFilter {
         Ok(out)
     }
 
-    fn passed(&mut self, _direction: Direction, size: u64) {
+    fn passed(&mut self, _direction: Direction, block: &Block) {
+        let size = match block {
+            Block::Trailer(field) => (field.name.len() + field.value.len()) as u64,
+            _ => 1,
+        };
         (self.taken, self.given) = (size, size);
         self.count();
     }

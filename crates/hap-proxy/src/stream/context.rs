@@ -126,6 +126,10 @@ impl hap_sample::Context for Stream<'_> {
         (self.status != 0).then_some(self.status)
     }
 
+    fn cache_name(&self) -> Option<&[u8]> {
+        self.cached.as_ref().map(|cache| cache.name())
+    }
+
     fn response_compressed(&self) -> bool {
         let filters = self.filters.as_ref();
         filters.is_some_and(|f| f.borrow().response_compressed())
@@ -370,6 +374,14 @@ impl LogContext for Stream<'_> {
 }
 
 impl Target for Stream<'_> {
+    fn cache_use(&mut self, cache: &[u8], no_early_hints: bool) -> Option<Box<Message>> {
+        crate::filters::cache::use_rule(self, cache, no_early_hints)
+    }
+
+    fn cache_store(&mut self, proxy: &[u8], cache: &[u8]) {
+        crate::filters::cache::store_rule(self, proxy, cache);
+    }
+
     fn use_service(&mut self, service: Box<dyn crate::service::Service>) {
         self.service_name = Some(service.name().to_vec());
         // A rule of a `tcp-request` set intercepts where it stands (`process_use_service`).

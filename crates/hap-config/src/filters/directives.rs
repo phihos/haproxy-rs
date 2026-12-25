@@ -5,6 +5,7 @@ use hap_core::text::invalid_prefix_char;
 use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
+use super::cache;
 use super::compression::{self, Declared};
 use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, trace};
 use crate::proxy::Caps;
@@ -121,6 +122,13 @@ fn filter(line: &mut Line) -> Outcome {
         }
         return Ok(());
     }
+    if keyword == b"cache" {
+        let used = cache::filter_line(line, &words).map_err(failed)?;
+        return match words.get(used) {
+            Some(&extra) => Err(leftover(name, extra)),
+            None => Ok(()),
+        };
+    }
     let (config, used) = match keyword {
         b"trace" => {
             // `trace(x)` is found but takes nothing, and so is unknown.
@@ -186,7 +194,10 @@ fn leftover(name: &[u8], extra: &[u8]) -> Failure {
 fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
     match &filter.config {
         FilterConfig::Bwlim(bwlim) => Some(bwlim.name.clone()),
-        FilterConfig::Trace(_) | FilterConfig::CompRequest | FilterConfig::CompResponse => None,
+        FilterConfig::Trace(_)
+        | FilterConfig::CompRequest
+        | FilterConfig::CompResponse
+        | FilterConfig::Cache(_) => None,
     }
 }
 
@@ -276,7 +287,11 @@ fn config(line: &mut Line) -> Outcome {
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    if !matches!(class, FilterClass::CompRequest | FilterClass::CompResponse) {
+    let served = matches!(
+        class,
+        FilterClass::CompRequest | FilterClass::CompResponse | FilterClass::CacheStore
+    );
+    if !served {
         let what = [b"filter-config ", class_name].concat();
         line.context.not_served(&what);
     }

@@ -380,6 +380,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hap-cache"
+version = "0.1.0"
+dependencies = [
+ "hap-core",
+ "hap-http",
+ "parking_lot",
+ "sha1",
+]
+
+[[package]]
 name = "hap-config"
 version = "0.1.0"
 dependencies = [
@@ -435,6 +445,7 @@ name = "hap-proxy"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "hap-cache",
  "hap-config",
  "hap-core",
  "hap-http",

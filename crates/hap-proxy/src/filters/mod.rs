@@ -4,6 +4,7 @@
 //! C: filters.c: flt_stream_add_proxy_filters, flt_post_analyze,
 //! flt_analyze_http_headers, flt_http_payload, flt_http_end
 
+pub(crate) mod cache;
 mod compression;
 pub(crate) mod load;
 
@@ -65,8 +66,16 @@ pub(crate) trait Filter {
     /// added to it.
     fn finish(&mut self, direction: Direction) -> Result<Vec<u8>, Failed>;
 
-    /// `size` bytes of the message which are not data have gone past.
-    fn passed(&mut self, _direction: Direction, _size: u64) {}
+    /// A block of the message which is not data has gone past.
+    fn passed(&mut self, _direction: Direction, _block: &Block) {}
+
+    /// The last of the message has come to the filter.
+    fn ended(&mut self, _direction: Direction) {}
+
+    /// This as the cache's filter, if it is one.
+    fn as_cache(&mut self) -> Option<&mut cache::CacheFilter> {
+        None
+    }
 
     /// The whole message has been forwarded (`http_end`).
     fn completed(&mut self, _direction: Direction) {}
@@ -133,7 +142,8 @@ pub(crate) fn attach(shared: &Arc<Shared>, frontend: usize, backend: usize) -> O
                 if !filter.enabled {
                     return None;
                 }
-                let filter = match filter.config {
+                let filter = match &filter.config {
+                    FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
                     }
@@ -218,12 +228,8 @@ impl Chain {
                         let data = self.finish(direction)?;
                         push_data(&mut out, data)?;
                     }
-                    let size = match &block {
-                        Block::Trailer(field) => (field.name.len() + field.value.len()) as u64,
-                        _ => 1,
-                    };
                     for &at in &self.data[side(direction)] {
-                        self.filters[at].passed(direction, size);
+                        self.filters[at].passed(direction, &block);
                     }
                     out.push(block).map_err(|_| Failed)?;
                 }
@@ -232,6 +238,9 @@ impl Chain {
         }
         if ended {
             out.set_eom();
+            for &at in &self.data[side(direction)] {
+                self.filters[at].ended(direction);
+            }
         }
         Ok(Some(out))
     }
@@ -266,6 +275,18 @@ impl Chain {
         for &at in &self.order[side(direction)] {
             self.filters[at].completed(direction);
         }
+    }
+
+    /// The cache filter which the rules of `proxy` store with.
+    pub fn cache(
+        &mut self,
+        proxy: &[u8],
+        cache: &Arc<hap_cache::Cache>,
+    ) -> Option<&mut cache::CacheFilter> {
+        self.filters
+            .iter_mut()
+            .filter_map(|filter| filter.as_cache())
+            .find(|filter| filter.is(proxy, cache))
     }
 
     /// Both messages are through: what is asked from now on, by the log,

@@ -140,6 +140,14 @@ pub enum Action {
         no_fail: bool,
     },
     DisableL7Retry,
+    /// `cache-use`: answers from the `cache` section if it can.
+    CacheUse {
+        cache: Vec<u8>,
+        /// `no-early-hints`
+        no_early_hints: bool,
+    },
+    /// `cache-store`
+    CacheStore(Vec<u8>),
     DoLog {
         profile: Option<Vec<u8>>,
         /// Names of `loggers` sections, separated by commas.
@@ -675,6 +683,8 @@ fn is_served(action: &Action) -> bool {
             | Action::SetAddress { .. }
             | Action::SetRetries(_)
             | Action::DisableL7Retry
+            | Action::CacheUse { .. }
+            | Action::CacheStore(_)
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
             | Action::WaitForBody {

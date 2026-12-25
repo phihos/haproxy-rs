@@ -22,6 +22,7 @@ pub fn sections() -> &'static [Section] {
         sections::hardening::SECTION,
         sections::http_errors::SECTION,
         sections::healthcheck::SECTION,
+        sections::cache::SECTION,
     ];
     SECTIONS
 }
