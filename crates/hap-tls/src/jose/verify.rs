@@ -307,8 +307,9 @@ fn rsa_public_operation(n: &[u8], e: &[u8], signature: &[u8]) -> Option<Vec<u8>>
     }
     let modulus = Option::from(Odd::new(modulus))?;
     let params = BoxedMontyParams::new_vartime(modulus);
+    // The key is public: only as many steps as its exponent has bits.
     let result = BoxedMontyForm::new(value, &params)
-        .pow(&exponent)
+        .pow_bounded_exp(&exponent, exponent_bits.max(1))
         .retrieve();
     fixed(&result.to_be_bytes(), size)
 }
@@ -455,7 +456,7 @@ fn dsa_numbers([p, q, g, y]: [&Vec<u8>; 4], digest: &[u8], signature: &[u8]) -> 
     let params = BoxedMontyParams::new_vartime(Option::from(Odd::new(modulus.clone()))?);
     let power = |base: &[u8], exponent: &BoxedUint| {
         let base = number(base, precision).filter(|b| *b < modulus)?;
-        Some(BoxedMontyForm::new(base, &params).pow(exponent))
+        Some(BoxedMontyForm::new(base, &params).pow_bounded_exp(exponent, order_bits))
     };
     let product = power(g, &first)?.mul(&power(y, &second)?).retrieve();
     Some(product.rem_vartime(&order) == r)
