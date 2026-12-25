@@ -13,4 +13,6 @@ Ta are held as long.
 What belongs to the stream ends with it: log line, times, counters, the server's slot, filters, cache. The connection then drains with C's limits (bytes and time), and the next request of the connection waits for it.
 Also: an extended CONNECT tunnel through an HTTP/1 server that `timeout client` ends logs cD-- in C and sends an empty DATA with END_STREAM and RST_STREAM; ours logs ---- and sends neither.
 Proof: a client that uploads slowly, stops, closes or sends the next request at once, for each kind of early answer, on HTTP/1 and HTTP/2: when the log line comes, what it says (Ta, bytes, termination state), and what the client sees, on both proxies.
+Also, unrelated and small: temporary_name() of crates/hap-lua/tests/common/host.rs names files after the process number, which wraps at 32768, and leaves them in /tmp; a merge was refused because one was there. Try the next name when one exists, and remove what
+the cases leave behind.
 """
