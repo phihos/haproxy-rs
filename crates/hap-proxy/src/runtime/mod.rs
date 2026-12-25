@@ -145,7 +145,7 @@ fn run_thread(
     let proxies = shared.clone();
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
-        crate::log::forward::start(&shared, place.index, places.len());
+        let forwarders = crate::log::forward::start(&shared, place.index, places.len());
         crate::checks::start(&shared, place);
         // One thread looks after the tables, which all share.
         if place.index == 0 {
@@ -178,6 +178,9 @@ fn run_thread(
         }
         // Takes what is still on its way, then closes the queue.
         let _ = handed.await;
+        for forwarder in forwarders {
+            let _ = forwarder.await;
+        }
         // The last connections end the process.
         loop {
             let released = shared.released.notified();

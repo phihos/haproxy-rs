@@ -17,6 +17,8 @@ use hap_sample::{Context, SmpType, opt};
 use hap_tls::client::Client;
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::sink::Sinks;
@@ -142,36 +144,54 @@ fn server_name(server: &Server) -> Option<Vec<u8>> {
 }
 
 /// Serves the forwarders which fall to the thread `index` of `threads` until
-/// the process stops.
-pub(crate) fn start(shared: &Arc<Shared>, index: usize, threads: usize) {
-    for at in (0..shared.logs.forwarders.len()).filter(|at| at % threads == index) {
-        let shared = shared.clone();
-        tokio::task::spawn_local(async move {
-            let Some(reader) = shared.logs.forwarders[at].reader.lock().take() else {
-                return;
-            };
-            let mut state = shared.state.subscribe();
-            let stopping = async move {
-                let _ = state.wait_for(|s| *s == State::Stopping).await;
-            };
-            // Whatever is under way ends at once, and what is left in the ring
-            // stays there.
-            tokio::select! {
-                biased;
-                () = stopping => {}
-                () = serve(&shared, &shared.logs.forwarders[at].peer, reader) => {}
-            }
-        });
-    }
+/// the process stops. The thread has to wait for what is returned: a soft stop
+/// lasts until the servers connected to have closed.
+pub(crate) fn start(shared: &Arc<Shared>, index: usize, threads: usize) -> Vec<JoinHandle<()>> {
+    (0..shared.logs.forwarders.len())
+        .filter(|at| at % threads == index)
+        .map(|at| {
+            let shared = shared.clone();
+            tokio::task::spawn_local(async move {
+                let forwarder = &shared.logs.forwarders[at];
+                let Some(reader) = forwarder.reader.lock().take() else {
+                    return;
+                };
+                serve(&shared, &forwarder.peer, reader).await;
+            })
+        })
+        .collect()
+}
+
+async fn stopping(state: &mut watch::Receiver<State>) {
+    let _ = state.wait_for(|s| *s == State::Stopping).await;
 }
 
 async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
+    let mut state = shared.state.subscribe();
     let mut processed: u64 = 0;
     loop {
-        if let Some(transport) = open(shared, peer).await {
-            send(shared, peer, transport, &mut reader, &mut processed).await;
+        // What is left in the ring when the process stops stays there.
+        let opened = tokio::select! {
+            biased;
+            () = stopping(&mut state) => return,
+            opened = open(shared, peer) => opened,
+        };
+        if let Some(transport) = opened {
+            send(
+                shared,
+                peer,
+                transport,
+                &mut reader,
+                &mut processed,
+                &mut state,
+            )
+            .await;
         }
-        sleep(AGAIN).await;
+        tokio::select! {
+            biased;
+            () = stopping(&mut state) => return,
+            () = sleep(AGAIN) => {}
+        }
     }
 }
 
@@ -264,13 +284,15 @@ fn frame(out: &mut Vec<u8>, message: &[u8], counted: bool, room: usize) -> Took 
 }
 
 /// Sends what the ring gets over `transport` until the connection is of no
-/// more use.
+/// more use. When the process stops, it sends what it has taken, ends its side
+/// and waits for the server to end its own.
 async fn send(
     shared: &Shared,
     peer: &Peer,
     mut transport: Transport,
     reader: &mut Reader,
     processed: &mut u64,
+    state: &mut watch::Receiver<State>,
 ) {
     // Reset rather than closed if it ends for what the server did not take.
     transport.set_linger_risk(false);
@@ -283,11 +305,28 @@ async fn send(
     let mut ended = false;
     let mut spent = false;
     let mut deadline = None;
+    let mut closing = false;
+    // Our side has been ended for the stop.
+    let mut shut = false;
     loop {
         let added = ring.added.notified();
         tokio::pin!(added);
         added.as_mut().enable();
-        if out.is_empty() {
+        // Seen before the ring is read again: what the stop itself logs is
+        // not sent.
+        closing |= *state.borrow() == State::Stopping;
+        if closing && out.is_empty() {
+            if !shut {
+                if to.shutdown().await.is_err() {
+                    return;
+                }
+                shut = true;
+            }
+            if ended {
+                return;
+            }
+        }
+        if out.is_empty() && !closing {
             let before = *processed;
             reader.read(false, |message| {
                 let took = frame(&mut out, message, peer.counted, room);
@@ -325,7 +364,8 @@ async fn send(
                 }
                 _ => return,
             },
-            () = added, if out.is_empty() => {}
+            () = added, if out.is_empty() && !closing => {}
+            () = stopping(state), if !closing => closing = true,
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                 let mut transport = from.unsplit(to);
                 transport.set_linger_risk(true);
