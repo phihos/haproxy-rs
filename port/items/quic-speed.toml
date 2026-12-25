@@ -1,0 +1,14 @@
+title = "QUIC: CPU per request, large downloads, heads that need a larger buffer"
+status = "ready"
+priority = 9
+depends_on = ["quic-backend"]
+touches = ["crates/hap-quic/src/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/quic_tx.c, src/quic_rx.c, src/mux_quic.c, src/h3.c: what is done per packet and per request", "src/h3.c: large buffers for heads"]
+vtc = []
+details = """
+Measured with release builds, 100 byte responses over 32 connections, one thread: 23.7 us of CPU per request for our listener (C 7.1), 29.5 for our server side (C 14.6); over HTTP/2 the factor is 1.2. Find where it goes with perf or sampling (callgrind
+cannot run graviola here): allocations per packet, encryption one packet at a time, a system call per datagram, timers, waking tasks. Goal: a factor below 1.5 on both sides, with memory as it is (half of C's).
+Also: the tail latency of large downloads; a head that does not fit is tried again with a larger buffer (tune.bufsize.large); tune.quic.fe.stream elasticity shared with HTTP/2.
+Proof: the numbers before and after, and all runtime scripts of compare-quic-interop with leak.py and servers_leak.py unchanged.
+"""

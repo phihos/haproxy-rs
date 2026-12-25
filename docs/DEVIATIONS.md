@@ -19,6 +19,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - A cache takes its memory as it fills, up to `total-max-size`, where C maps all of it at the start and refuses to start with "Unable to allocate cache." if it cannot.
 
 - QUIC bind lines: rustls sends no session ticket to a client whose ClientHello lacks `psk_key_exchange_modes`, OpenSSL does; such a client could not use it.
+- QUIC to servers: TLS_AES_128_GCM_SHA256 is always offered, last, because rustls builds no QUIC ClientHello without it. A connection which agrees on it although the `server` line leaves it out fails.
 - QUIC to servers: a rustls connection cannot change its version, so `version_information` offers a server only the version in use, not V1, V2 and draft29.
 - Tasks have no priority here: `set-nice` and `nice` are read and change nothing; `tune.max-rules-at-once` neither, rules run through without a pause.
 
@@ -68,6 +69,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Health checks (`checks-agent`): `check-reuse-pool`, `set-var-from-map` in check rules, agent and external checks refuse the start, checks over HTTP/2 (`h2-backend`) and FastCGI (`fastcgi`) too. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
+- `allow-0rtt` never sends early data to servers, over QUIC too (`tls-details`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
 - PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
 - Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.

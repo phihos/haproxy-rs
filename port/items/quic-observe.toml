@@ -11,4 +11,6 @@ Evaluation of `quic-initial` rules, `show quic` in all its forms and `clear` of 
 Left by quic-frontend, differences in logs and answers: %B of a download that was aborted, %U of a POST denied at its head, `CH--` for a client that goes silent before its request, SETTINGS sent before CONNECTION_CLOSE when tune.h3 glitches-threshold is 1,
 `allow-0rtt` on QUIC bind lines (refuses the start), hq-interop (not served).
 Mux::gap_limit() of hap-quic feeds quic_ncbuf_gap_limit.
+Left by quic-backend: `alpn hq-interop` without h3 to servers refuses the start; the NEW_TOKEN kept for a server (TOKENS in quic/backend/mod.rs) stays when `del server` and `add server` put another one into its place, C begins with none; under load with
+tune.quic.fe.stream.max-total C logs 1 to 2% of complete responses as SD--, ours ----. Not tried: loss towards servers, key update by the peer, a change of address, IPv6. A stream refused with H3_REQUEST_REJECTED: is it tried again as in C?
 """

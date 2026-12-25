@@ -5,11 +5,12 @@ depends_on = ["config-ocsp", "http-client", "cli-ssl"]
 touches = ["crates/hap-tls/src/ocsp.rs", "crates/hap-proxy/src/ocsp/"]
 subsystems = []
 upstream = ["src/ssl_ocsp.c"]
-vtc = ["reg-tests/ssl/show_ssl_ocspresponse.vtc"]
+vtc = ["reg-tests/ssl/show_ssl_ocspresponse.vtc", "reg-tests/quic/show_ssl_ocspresponse.vtc"]
 details = """
 Requests and answers checked as OpenSSL does, the update task with its delays, the log lines, ocsp commands of the runtime API, stapling in handshakes. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/ocsp_auto_update.vtc, ssl/ocsp_client_check.vtc.
 From cli-ssl: set, show and update ssl ocsp-response, show ssl ocsp-updates; the line `OCSP Response Key` in show ssl cert and `show ssl cert x.ocsp`; `ocsp-update on` in add ssl crt-list.
 From config-ocsp: C keeps one response per certificate ID, shared by all stores (cert_ocsp_tree); ours decides per loaded file (hap_tls::ocsp::staple()), so of two files with the same certificate only the one with a good response has it stapled. Make the
 shared table here. Settings are in hap_config::global::OcspUpdate; Context::not_served() holds back `ocsp-update` and `do-ocsp-request`. Not yet run: handshakes in single bytes or stalled, and resumption, together with stapling.
+`show ssl ocsp-response` is what quic/show_ssl_ocspresponse.vtc lacks.
 """

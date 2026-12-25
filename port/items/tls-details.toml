@@ -5,7 +5,7 @@ depends_on = ["tls-backend"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/"]
 subsystems = []
 upstream = ["src/ssl_sock.c: maxrecord, keyupdate limit, certificate compression, sctl", "OpenSSL 3.5: ssl/statem"]
-vtc = []
+vtc = ["reg-tests/quic/ssl_crt-list_ciphersuites.vtc"]
 details = """
 The entries on TLS details in docs/DEVIATIONS.md, one by one, each removed or explained in one sentence as impossible with rustls: certificate compression (rustls has the hooks), ssl-mode-async, tune.ssl.keyupdate-rate-limit,
 signed certificate timestamps (.sctl), tune.ssl.maxrecord which C lifts while streaming, the alert for a missing client certificate in TLS 1.2, the choice of a key share among several groups of a tuple.
@@ -19,4 +19,7 @@ in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Re
 (ssl/tls12_0rtt_*.vtc, tls13_0rtt_*.vtc), generate-certificates (ssl/ssl_generate_certificate.vtc).
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/tls12_0rtt_stateful.vtc, ssl/tls12_0rtt_stateless.vtc, ssl/tls13_0rtt_stateful.vtc, ssl/tls13_0rtt_stateless.vtc.
 From cli-ssl: add ssl crt-list takes `allow-0rtt` with a warning and offers no early data, and refuses npn and ktls: bring them in line when 0-RTT is served.
+QUIC to servers: rustls builds no QUIC ClientHello without TLS_AES_128_GCM_SHA256, because it takes the keys of Initial packets from that suite. Ours offers it last and refuses a connection that agrees on it, so a server which prefers it fails a
+line that leaves it out (quic/ssl_crt-list_ciphersuites.vtc). hap-quic makes its own Initial keys: find out whether a small change of rustls (a patched copy in the tree is Rust too), or a crypto provider that hides the suite, takes it off the offer.
+Early data to servers and from clients (`allow-0rtt`) is open over TCP and QUIC.
 """
