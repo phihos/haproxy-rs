@@ -380,8 +380,10 @@ struct Task {
     /// for a limit on a rate.
     full: bool,
     retry: Option<Instant>,
-    /// When something was last received or sent, for `timeout client`.
+    /// When the streams last had something, for `timeout client`.
     active: Instant,
+    /// When a datagram last came.
+    heard: Instant,
     /// The glitches of the connection which have been counted.
     glitches: u32,
 }
@@ -436,8 +438,17 @@ impl Task {
         }
         if let Some(app) = conn.app.as_mut() {
             if conn.quic.phase() == Phase::Open {
-                if let Err(code) = app.process(conn.quic.streams()) {
-                    conn.closing.get_or_insert(code);
+                match app.process(conn.quic.streams()) {
+                    // Acknowledgements alone renew nothing; with output
+                    // waiting they let it move.
+                    Ok(any) => {
+                        if any || conn.quic.streams().wants_to_send() {
+                            self.active = self.heard;
+                        }
+                    }
+                    Err(code) => {
+                        conn.closing.get_or_insert(code);
+                    }
                 }
                 for head in std::mem::take(&mut app.heads) {
                     turn.requests.push((head, app.session.for_stream()));
@@ -620,7 +631,7 @@ impl Task {
             };
             conn.quic.receive(&datagram.bytes, datagram.from, time);
         }
-        self.active = Instant::now();
+        self.heard = Instant::now();
     }
 
     /// Takes the connection out of the table.
@@ -688,6 +699,7 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
         full: false,
         retry: None,
         active: Instant::now(),
+        heard: Instant::now(),
         glitches: 0,
         new,
     };

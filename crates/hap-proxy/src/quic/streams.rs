@@ -127,8 +127,11 @@ impl App {
     }
 
     /// Acts on what the mux has to tell. An error closes the connection.
-    pub(super) fn process(&mut self, mux: &mut Mux) -> Result<(), Code> {
+    /// True if there was something, which renews `timeout client`.
+    pub(super) fn process(&mut self, mux: &mut Mux) -> Result<bool, Code> {
+        let mut any = false;
         while let Some(event) = mux.poll_event() {
+            any = true;
             match event {
                 Event::Opened(id) => self.open(mux, id)?,
                 Event::Readable(id) => self.receive(mux, id)?,
@@ -156,7 +159,7 @@ impl App {
             }
         }
         mux.process();
-        Ok(())
+        Ok(any)
     }
 
     fn open(&mut self, mux: &mut Mux, id: u64) -> Result<(), Code> {
