@@ -19,6 +19,7 @@ mod proxy;
 mod queue;
 mod run;
 mod samples;
+mod socket;
 mod states;
 mod trace;
 mod txn;
@@ -49,6 +50,7 @@ pub use filter::{
 };
 pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
+pub use socket::{Phase, RECEIVE_LIMIT, Socket, SocketState};
 pub use states::{PostInit, States};
 pub use world::{MailersInfo, ProxyInfo, ServerInfo, World};
 
@@ -330,6 +332,12 @@ pub trait Host {
     fn spawn(&mut self, _task: Coroutine) {}
     /// Takes a subscription a function has made, to handle its events on the calling thread.
     fn subscribe(&mut self, _subscribed: Subscribed) {}
+    /// Whether a function may have a `core.tcp()` socket here.
+    fn sockets(&mut self) -> bool {
+        false
+    }
+    /// Makes the connection of a socket and drives it until it ends.
+    fn connect_socket(&mut self, _socket: Arc<Socket>, _to: std::net::SocketAddr) {}
     /// The buffers of the service the function is.
     fn applet(&mut self) -> Option<&mut dyn Applet> {
         None
@@ -422,6 +430,8 @@ pub(crate) struct Data {
     pub native_mailers: bool,
     /// Events subscribed to while the configuration was read.
     pub subscriptions: Vec<events::Subscribed>,
+    /// The sockets there are objects for.
+    pub sockets: Arc<std::sync::atomic::AtomicUsize>,
     /// The proxies of the process, once they can be asked.
     pub world: Option<Arc<dyn World>>,
     pub inits: Vec<Ref>,

@@ -1,0 +1,627 @@
+//! `core.tcp()` and the Socket class (`hlua_socket_*`), for tasks and event handlers.
+//!
+//! The connection is made and driven by the host ([`Host::connect_socket`]); what the script and the host share
+//! is a [`Socket`]: what is to be sent, what has come, and whom to wake. Each direction holds at most the
+//! buffer size the host names, as the buffers of C's stream do.
+
+use std::collections::VecDeque;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use hap_core::addr::{AddrEnv, AddrOpts, AddrRequest, Address, IpFamily, SocketInfo};
+
+use super::core::{Outcome, add, c_string, check_args, not_served, nothing};
+use super::{Shared, Signal, lock};
+use crate::error::LuaError;
+use crate::value::{TableRef, Value};
+use crate::vm::{Action, Lua};
+
+/// The most one `receive` gathers.
+pub const RECEIVE_LIMIT: usize = 64 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Phase {
+    /// Nothing has been asked for.
+    #[default]
+    Idle,
+    Connecting,
+    Connected,
+    /// The connection is over, or was never made.
+    Gone,
+}
+
+/// What a socket's two sides know.
+#[derive(Default)]
+pub struct SocketState {
+    pub phase: Phase,
+    /// The script has closed it, or let go of it.
+    pub closed: bool,
+    /// What has come and no `receive` has taken.
+    pub input: VecDeque<u8>,
+    /// Nothing more comes.
+    pub input_over: bool,
+    /// What is still to be sent.
+    pub output: VecDeque<u8>,
+    /// Nothing more can be sent.
+    pub output_over: bool,
+    /// The room of each direction.
+    pub room: usize,
+    /// `settimeout`, in milliseconds: for connecting and for silence of either side.
+    pub timeout: Option<u32>,
+    /// The ends, as `getpeername` and `getsockname` give them.
+    pub peer: Option<String>,
+    pub local: Option<String>,
+    /// What the running `receive` has so far (`socket->b`).
+    gathered: Vec<u8>,
+    script: Option<Arc<dyn Signal>>,
+    io: Option<Arc<dyn Signal>>,
+}
+
+#[derive(Default)]
+pub struct Socket {
+    state: Mutex<SocketState>,
+}
+
+impl Socket {
+    pub fn lock(&self) -> MutexGuard<'_, SocketState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wakes the function which waits for the socket.
+    pub fn wake_script(&self) {
+        let signal = self.lock().script.clone();
+        if let Some(signal) = signal {
+            signal.raise();
+        }
+    }
+
+    /// What wakes the host's side.
+    pub fn attend(&self, signal: Arc<dyn Signal>) {
+        self.lock().io = Some(signal);
+    }
+
+    fn wake_io(&self) {
+        let signal = self.lock().io.clone();
+        if let Some(signal) = signal {
+            signal.raise();
+        }
+    }
+
+    fn close(&self) {
+        {
+            let mut state = self.lock();
+            state.closed = true;
+            state.input = VecDeque::new();
+            state.input_over = true;
+            state.script = None;
+        }
+        self.wake_io();
+    }
+}
+
+impl SocketState {
+    /// `peer` of C's xref is gone: closed, or over without having been made.
+    fn is_gone(&self) -> bool {
+        self.closed || self.phase == Phase::Gone && self.peer.is_none()
+    }
+}
+
+/// The userdata: the socket is closed with the object.
+struct Handle {
+    socket: Arc<Socket>,
+    live: Arc<AtomicUsize>,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::Relaxed);
+        self.socket.close();
+    }
+}
+
+const CLASS: &str = "Socket";
+
+type Method = fn(&mut Lua, &Shared) -> Outcome;
+
+fn class(lua: &mut Lua, data: &Shared) -> Result<TableRef, LuaError> {
+    let registry = lua.registry;
+    if let Value::Table(class) = lua.get_field(registry, CLASS)? {
+        return Ok(class);
+    }
+    let class = lua.create_table(0, 2)?;
+    let index = lua.create_table(0, 8)?;
+    lua.set_field(class, "__index", Value::Table(index))?;
+    let methods: [(&str, Method); 8] = [
+        ("connect_ssl", connect_ssl),
+        ("connect", connect),
+        ("send", send),
+        ("receive", receive),
+        ("close", close),
+        ("getpeername", getpeername),
+        ("getsockname", getsockname),
+        ("settimeout", settimeout),
+    ];
+    for (name, method) in methods {
+        add(lua, data, index, name, method)?;
+    }
+    add(lua, data, index, "setoption", setoption)?;
+    let tostring = lua.create_function(Vec::new(), |lua| {
+        let text = lua.new_string("HAProxy class Socket")?;
+        lua.push(text)?;
+        Ok(Action::Return(1))
+    })?;
+    lua.set_field(class, "__tostring", tostring)?;
+    lua.set_field(registry, CLASS, Value::Table(class))?;
+    Ok(class)
+}
+
+/// `core.tcp()`: nothing outside of a function which runs.
+pub(super) fn tcp(_: &mut Lua, data: &Shared) -> Outcome {
+    if lock(data).running.is_none() {
+        return nothing();
+    }
+    let data = data.clone();
+    Ok(Action::Host(Box::new(move |lua, host| {
+        if !host.sockets() {
+            let message = not_served("core.tcp outside of tasks and event handlers");
+            return Err(lua.error_from_host(message));
+        }
+        let live = lock(&data).sockets.clone();
+        live.fetch_add(1, Ordering::Relaxed);
+        let handle = Handle {
+            socket: Arc::default(),
+            live,
+        };
+        let class = class(lua, &data)?;
+        let object = lua.create_table(0, 0)?;
+        lua.set_metatable(Value::Table(object), Some(class));
+        let held = lua.create_userdata(handle, 256)?;
+        lua.raw_set(object, Value::Int(0), held)?;
+        returns(lua, Value::Table(object))
+    })))
+}
+
+/// `hlua_checksocket`
+fn check(lua: &mut Lua) -> Result<Arc<Socket>, LuaError> {
+    let object = lua.arg(1);
+    let registry = lua.registry;
+    let class = lua.get_field(registry, CLASS)?;
+    if let (Value::Table(table), Value::Table(class)) = (object, class)
+        && lua.metatable(object) == Some(class)
+    {
+        let held = lua.raw_get(table, Value::Int(0));
+        if let Some(handle) = lua.userdata::<Handle>(held) {
+            return Ok(handle.socket.clone());
+        }
+    }
+    Err(lua.arg_error(1, "(null)"))
+}
+
+fn returns(lua: &mut Lua, value: Value) -> Outcome {
+    lua.push(value)?;
+    Ok(Action::Return(1))
+}
+
+fn returns_failure(lua: &mut Lua, message: &str) -> Outcome {
+    lua.push(Value::Nil)?;
+    let message = lua.new_string(message)?;
+    lua.push(message)?;
+    Ok(Action::Return(2))
+}
+
+/// Gives up the turn until the host's side wakes the function, then goes on with `then`.
+fn wait(
+    lua: &mut Lua,
+    data: &Shared,
+    socket: &Socket,
+    then: impl FnOnce(&mut Lua) -> Outcome + Send + 'static,
+) -> Outcome {
+    let signal = lock(data).running.as_ref().and_then(|r| {
+        let signal = r.signal.clone();
+        signal.filter(|_| r.may_yield)
+    });
+    let Some(signal) = signal else {
+        return Err(lua.error_from_host("socket: this function cannot wait"));
+    };
+    socket.lock().script = Some(signal);
+    Ok(Action::Yield {
+        values: 0,
+        then: Some(Box::new(move |lua, _| then(lua))),
+    })
+}
+
+/// What `str2sa_range` asks of the process for the address of a `connect`.
+struct Environment(Vec<(Vec<u8>, Vec<u8>)>);
+
+impl AddrEnv for Environment {
+    fn var(&self, name: &[u8]) -> Option<Vec<u8>> {
+        let found = self.0.iter().find(|(n, _)| n == name);
+        found.map(|(_, value)| value.clone())
+    }
+
+    fn resolve(&self, _: &[u8], _: Option<IpFamily>) -> Option<IpAddr> {
+        None
+    }
+
+    fn socket(&self, _: i32) -> Result<SocketInfo, String> {
+        Err("Bad file descriptor".to_string())
+    }
+}
+
+/// Where `connect` is to go: `None` for an address nothing can be connected to.
+fn destination(lua: &mut Lua, text: &[u8], port: i32) -> Result<Option<SocketAddr>, LuaError> {
+    let request = AddrRequest {
+        opts: AddrOpts::PORT_OK | AddrOpts::STREAM,
+        want_protocol: false,
+        want_fqdn: false,
+        path_prefix: None,
+        experimental: false,
+    };
+    let Ok(parsed) = hap_core::addr::parse_address(text, &request, &Environment(Vec::new())) else {
+        let shown = String::from_utf8_lossy(text);
+        let message = format!("connect: cannot parse destination address '{shown}'");
+        return Err(lua.error_from_host(message));
+    };
+    let ip = match parsed.address {
+        Address::V4(ip) => IpAddr::V4(ip),
+        Address::V6(ip) => IpAddr::V6(ip),
+        _ => return Ok(None),
+    };
+    let port = match parsed.port_low {
+        0 if port == -1 => return Err(lua.error_from_host("connect: port missing")),
+        0 => port as u16,
+        _ => parsed.port as u16,
+    };
+    Ok(Some(SocketAddr::new(ip, port)))
+}
+
+fn connected(lua: &mut Lua, data: Shared, socket: Arc<Socket>) -> Outcome {
+    let (phase, closed, made) = {
+        let state = socket.lock();
+        (state.phase, state.closed, state.peer.is_some())
+    };
+    match phase {
+        _ if closed => returns_failure(lua, "Can't connect"),
+        Phase::Connected => returns(lua, Value::Int(1)),
+        // One which has ended already was still made.
+        Phase::Gone if made => returns(lua, Value::Int(1)),
+        Phase::Gone => returns_failure(lua, "Can't connect"),
+        Phase::Idle | Phase::Connecting => {
+            let (again, held) = (data.clone(), socket.clone());
+            wait(lua, &data, &socket, move |lua| connected(lua, again, held))
+        }
+    }
+}
+
+fn connect(lua: &mut Lua, data: &Shared) -> Outcome {
+    if lock(data).running.is_none() {
+        return nothing();
+    }
+    if lua.top() < 2 {
+        return Err(lua.error_from_host("connect: need at least 2 arguments"));
+    }
+    let socket = check(lua)?;
+    let mut address = c_string(lua, 2)?;
+    let mut port = -1;
+    if lua.top() >= 3 {
+        port = lua.check_integer(3)? as i32;
+        // IPv6 addresses need not be in brackets so.
+        if port > 0 {
+            address.extend_from_slice(format!(":{port}").as_bytes());
+        }
+    }
+    if socket.lock().is_gone() {
+        return returns(lua, Value::Nil);
+    }
+    let destination = destination(lua, &address, port)?;
+    if socket.lock().phase != Phase::Idle {
+        return Err(lua.error_from_host("connect: connect already performed\n"));
+    }
+    let data = data.clone();
+    Ok(Action::Host(Box::new(move |lua, host| {
+        {
+            let mut state = socket.lock();
+            match destination {
+                Some(_) => state.phase = Phase::Connecting,
+                None => state.phase = Phase::Gone,
+            }
+        }
+        if let Some(to) = destination {
+            host.connect_socket(socket.clone(), to);
+        }
+        connected(lua, data.clone(), socket.clone())
+    })))
+}
+
+fn connect_ssl(lua: &mut Lua, _: &Shared) -> Outcome {
+    check_args(lua, 3, "connect_ssl")?;
+    check(lua)?;
+    Err(lua.error_from_host(not_served("Socket:connect_ssl")))
+}
+
+/// What `receive` is to gather.
+#[derive(Clone, Copy)]
+enum Wanted {
+    Line,
+    All,
+    /// A count; a negative one takes what is there.
+    Count(i32),
+}
+
+/// Takes `count` bytes of the input.
+fn take(state: &mut SocketState, count: usize) {
+    let room = RECEIVE_LIMIT.saturating_sub(state.gathered.len());
+    let count = count.min(state.input.len()).min(room);
+    state.gathered.extend(state.input.drain(..count));
+}
+
+/// One look at what has come: whether `receive` has its result.
+fn gather(state: &mut SocketState, wanted: Wanted) -> Option<bool> {
+    let over = state.closed || state.phase != Phase::Connected && state.phase != Phase::Gone;
+    if over {
+        return Some(false);
+    }
+    let ended = state.input_over || state.phase == Phase::Gone;
+    if state.input.is_empty() {
+        return ended.then_some(false);
+    }
+    match wanted {
+        Wanted::Line => {
+            let newline = state.input.iter().position(|&c| c == b'\n');
+            match newline {
+                Some(at) => {
+                    take(state, at);
+                    state.input.pop_front();
+                    if at > 0 && state.gathered.last() == Some(&b'\r') {
+                        state.gathered.pop();
+                    }
+                    Some(true)
+                }
+                // A full buffer, or the last of the data, is given as it is.
+                None if ended || state.input.len() >= state.room => {
+                    take(state, usize::MAX);
+                    Some(true)
+                }
+                None => None,
+            }
+        }
+        Wanted::All => {
+            take(state, usize::MAX);
+            (state.gathered.len() >= RECEIVE_LIMIT).then_some(true)
+        }
+        Wanted::Count(count) => {
+            let missing = i64::from(count) - state.gathered.len() as i64;
+            take(state, usize::try_from(missing).unwrap_or(usize::MAX));
+            let short = count >= 0 && state.gathered.len() < count as usize;
+            (!short || state.gathered.len() >= RECEIVE_LIMIT).then_some(true)
+        }
+    }
+}
+
+fn received(lua: &mut Lua, data: Shared, socket: Arc<Socket>, wanted: Wanted) -> Outcome {
+    let (result, gathered, taken) = {
+        let mut state = socket.lock();
+        let before = state.input.len();
+        let result = gather(&mut state, wanted);
+        let gathered = result.map(|_| std::mem::take(&mut state.gathered));
+        (result, gathered, state.input.len() != before)
+    };
+    if taken {
+        // There is room again.
+        socket.wake_io();
+    }
+    match (result, gathered) {
+        (Some(complete), Some(bytes)) if complete || !bytes.is_empty() => {
+            let text = lua.new_string(&bytes)?;
+            returns(lua, text)
+        }
+        (Some(_), _) => returns_failure(lua, "connection closed."),
+        _ => {
+            let (again, held) = (data.clone(), socket.clone());
+            wait(lua, &data, &socket, move |lua| {
+                received(lua, again, held, wanted)
+            })
+        }
+    }
+}
+
+/// `strtoll` of a whole string, cut to an `int`.
+fn whole_number(text: &[u8]) -> Option<i32> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    let start = text.iter().position(|c| !b" \t\n\x0b\x0c\r".contains(c))?;
+    let rest = &text[start..];
+    let (negative, digits) = match rest.first() {
+        Some(b'-') => (true, &rest[1..]),
+        Some(b'+') => (false, &rest[1..]),
+        _ => (false, rest),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let value = digits.iter().fold(0i64, |v, d| {
+        v.saturating_mul(10).saturating_add(i64::from(d - b'0'))
+    });
+    let value = if negative { -value } else { value };
+    Some(value as i32)
+}
+
+fn receive(lua: &mut Lua, data: &Shared) -> Outcome {
+    let count = lua.top();
+    if !(1..=3).contains(&count) {
+        let message = "The 'receive' function requires between 1 and 3 arguments.";
+        return Err(lua.error_from_host(message));
+    }
+    let socket = check(lua)?;
+    let mut wanted = -1;
+    if count >= 2 {
+        match lua.arg(2) {
+            Value::Str(_) => {
+                let pattern = c_string(lua, 2)?;
+                wanted = match &pattern[..] {
+                    b"*a" => -2,
+                    b"*l" => -1,
+                    text => match whole_number(text) {
+                        Some(number) => number,
+                        None => return Err(lua.error_from_host("Unsupported pattern.")),
+                    },
+                };
+            }
+            Value::Int(_) | Value::Float(_) => {
+                wanted = lua.check_number(2)? as i64 as i32;
+                if wanted < 0 {
+                    return Err(lua.error_from_host("Unsupported size."));
+                }
+            }
+            _ => {}
+        }
+    }
+    let wanted = match wanted {
+        -1 => Wanted::Line,
+        -2 => Wanted::All,
+        number => Wanted::Count(number),
+    };
+    let mut prefix = Vec::new();
+    if count >= 3 {
+        match lua.arg(3) {
+            Value::Str(_) => prefix = lua.check_string(3)?.to_vec(),
+            _ => return Err(lua.error_from_host("Expect a 'string' for the prefix")),
+        }
+    }
+    if lock(data).running.is_none() {
+        let message = "The 'receive' function is only allowed in 'frontend', 'backend' or 'task'";
+        return Err(lua.error_from_host(message));
+    }
+    socket.lock().gathered = prefix;
+    received(lua, data.clone(), socket, wanted)
+}
+
+fn sent(lua: &mut Lua, data: Shared, socket: Arc<Socket>, bytes: Vec<u8>, at: usize) -> Outcome {
+    let (at, done) = {
+        let mut state = socket.lock();
+        if state.closed || state.phase != Phase::Connected || state.output_over {
+            (at, Some(-1))
+        } else {
+            let room = state.room.saturating_sub(state.output.len());
+            let taken = room.min(bytes.len() - at);
+            state.output.extend(&bytes[at..at + taken]);
+            let at = at + taken;
+            (at, (at == bytes.len()).then_some(at as i64))
+        }
+    };
+    socket.wake_io();
+    match done {
+        Some(count) => returns(lua, Value::Int(count)),
+        None => {
+            let (again, held) = (data.clone(), socket.clone());
+            wait(lua, &data, &socket, move |lua| {
+                sent(lua, again, held, bytes, at)
+            })
+        }
+    }
+}
+
+fn send(lua: &mut Lua, data: &Shared) -> Outcome {
+    let count = lua.top();
+    if !(2..=4).contains(&count) {
+        return Err(lua.error_from_host("'send' needs between 2 and 4 arguments"));
+    }
+    let mut bytes = lua.check_string(2)?.to_vec();
+    let length = bytes.len() as i64;
+    let bound = |lua: &mut Lua, index: usize| -> Result<i64, LuaError> {
+        let mut at = i64::from(lua.check_integer(index)? as i32);
+        if at < 0 {
+            at += length + 1;
+        }
+        Ok(at.min(length + 1))
+    };
+    let mut last = length;
+    if count == 4 {
+        last = bound(lua, 4)?;
+    }
+    let mut first = 1;
+    if count >= 3 {
+        first = bound(lua, 3)?;
+    }
+    if first > last || first == 0 && last == 0 {
+        return returns(lua, Value::Int(0));
+    }
+    let last = if last == 0 { 1 } else { last };
+    // C reads in front of the string for a place before its start: nothing is taken from there.
+    let first = first.max(1);
+    if last < first {
+        return returns(lua, Value::Int(0));
+    }
+    // The place after the end holds the byte which ends every string.
+    bytes.push(0);
+    let bytes = bytes[first as usize - 1..last as usize].to_vec();
+    let socket = check(lua)?;
+    if lock(data).running.is_none() {
+        let message = "The 'write' function is only allowed in 'frontend', 'backend' or 'task'";
+        return Err(lua.error_from_host(message));
+    }
+    sent(lua, data.clone(), socket, bytes, 0)
+}
+
+fn close(lua: &mut Lua, data: &Shared) -> Outcome {
+    check_args(lua, 1, "close")?;
+    if lock(data).running.is_none() {
+        return nothing();
+    }
+    check(lua)?.close();
+    nothing()
+}
+
+fn end_name(lua: &mut Lua, name: &str, pick: fn(&SocketState) -> Option<String>) -> Outcome {
+    check_args(lua, 1, name)?;
+    let socket = check(lua)?;
+    let end = {
+        let state = socket.lock();
+        pick(&state).filter(|_| state.phase == Phase::Connected && !state.closed)
+    };
+    match end {
+        Some(end) => {
+            let text = lua.new_string(&end)?;
+            returns(lua, text)
+        }
+        None => returns(lua, Value::Nil),
+    }
+}
+
+fn getpeername(lua: &mut Lua, _: &Shared) -> Outcome {
+    end_name(lua, "getpeername", |state| state.peer.clone())
+}
+
+fn getsockname(lua: &mut Lua, _: &Shared) -> Outcome {
+    end_name(lua, "getsockname", |state| state.local.clone())
+}
+
+fn setoption(_: &mut Lua, _: &Shared) -> Outcome {
+    nothing()
+}
+
+fn settimeout(lua: &mut Lua, _: &Shared) -> Outcome {
+    check_args(lua, 2, "settimeout")?;
+    let socket = check(lua)?;
+    let millis = lua.check_number(2)? * 1000.0;
+    if millis < 0.0 {
+        return Err(lua.error_from_host("settimeout: cannot set negatives values"));
+    }
+    if millis > f64::from(i32::MAX) {
+        let message = format!("settimeout: cannot set values larger than {} ms", i32::MAX);
+        return Err(lua.error_from_host(message));
+    }
+    {
+        let mut state = socket.lock();
+        if state.is_gone() {
+            drop(state);
+            let message = "socket: not yet initialised, you can't set timeouts.";
+            return Err(lua.error_from_host(message));
+        }
+        state.timeout = Some((millis as u32).max(1));
+    }
+    socket.wake_io();
+    nothing()
+}

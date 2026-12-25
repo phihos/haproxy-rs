@@ -726,7 +726,14 @@ impl State {
 
     /// Forgets a call, ended or not.
     pub fn finish(&mut self, coroutine: Coroutine) {
-        self.with_memory(|state| state.lua.release(coroutine.anchor));
+        self.with_memory(|state| {
+            state.lua.release(coroutine.anchor);
+            // A socket nothing holds any more is closed with the function, not at some later collection.
+            let sockets = lock(&state.data).sockets.clone();
+            if sockets.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                state.lua.collect_garbage();
+            }
+        });
     }
 
     /// Forgets what a stream kept.

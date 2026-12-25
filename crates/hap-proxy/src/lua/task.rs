@@ -1,11 +1,12 @@
 //! The tasks of `core.register_task`: coroutines of their own, which no stream waits for (`hlua_process_task`).
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    Coroutine, Host, Outcome, PatternError, PatternOp, Scalar, Signal, StreamContext, Subscribed,
-    Wake,
+    Coroutine, Host, Outcome, PatternError, PatternOp, Scalar, Signal, Socket, StreamContext,
+    Subscribed, Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
@@ -65,6 +66,14 @@ impl Host for TaskHost<'_> {
 
     fn subscribe(&mut self, subscribed: Subscribed) {
         events::subscribe(self.shared, subscribed);
+    }
+
+    fn sockets(&mut self) -> bool {
+        true
+    }
+
+    fn connect_socket(&mut self, socket: Arc<Socket>, to: SocketAddr) {
+        super::socket::connect(self.shared, socket, to);
     }
 }
 
