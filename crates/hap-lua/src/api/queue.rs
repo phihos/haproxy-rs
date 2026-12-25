@@ -190,7 +190,8 @@ pub(super) fn new(lua: &mut Lua, data: &Shared) -> Outcome {
     lua.set_metatable(Value::Table(object), Some(class));
     let queue = lua.create_userdata(Queue::default(), 0)?;
     lua.raw_set(object, Value::Int(0), queue)?;
-    let plain: [(&str, fn(&mut Lua) -> Outcome); 2] = [("size", size), ("pop", pop)];
+    type Plain = fn(&mut Lua) -> Outcome;
+    let plain: [(&str, Plain); 2] = [("size", size), ("pop", pop)];
     for (name, function) in plain {
         let function = lua.create_function(Vec::new(), function)?;
         lua.set_field(object, name, function)?;

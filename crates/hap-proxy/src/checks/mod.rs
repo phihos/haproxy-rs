@@ -162,8 +162,9 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
         followed,
         via: &via,
     };
-    let warming = state.servers[number].settings().warming;
-    let (events, passed) = state::apply(proxy, state, number, change, &cause);
+    let before = state.servers[number].settings();
+    let warming = before.warming;
+    let (events, passed, requeued) = state::apply(proxy, state, number, change, &cause);
     for event in events {
         let logged = event.logged.as_deref();
         announce(
@@ -177,6 +178,10 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
     }
     if warming.is_none() && state.servers[number].settings().warming.is_some() {
         schedule::warm_up(shared.clone(), (at, number));
+    }
+    if shared.lua.events.wanted() {
+        let at = (at, number);
+        crate::lua::events::changed(shared, at, &before, change, reason, requeued);
     }
     if !passed {
         return;

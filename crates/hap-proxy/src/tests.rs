@@ -203,6 +203,7 @@ impl Proxying {
             states.post_init(threads, &mut host).expect("Lua post-init")
         });
         let mut setup = Setup {
+            mailers: Vec::new(),
             tls: Default::default(),
             lua,
             proc_vars: std::mem::take(&mut parser.proxies.sample.proc_vars),

@@ -464,7 +464,7 @@ pub fn apply(
     at: usize,
     change: Change,
     cause: &Cause<'_>,
-) -> (Vec<Event>, bool) {
+) -> (Vec<Event>, bool, u32) {
     let server = &proxy.servers[at];
     let run = &state.servers[at];
     let before = run.settings();
@@ -505,7 +505,7 @@ pub fn apply(
         !check.enabled || check.good()
     };
     let Some(mut after) = changed(server, &before, change, cause, good) else {
-        return (Vec::new(), false);
+        return (Vec::new(), false, 0);
     };
     // A slowstart starts when the server comes up.
     let came_up =
@@ -710,7 +710,7 @@ pub fn apply(
         Change::Drain(_) | Change::InheritedDrain(_) => before.drain != after.drain,
         Change::Weight(_) => false,
     };
-    (events, passed)
+    (events, passed, requeued)
 }
 
 /// Gives the balancer the weight the server now has.

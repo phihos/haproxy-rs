@@ -39,6 +39,9 @@ pub fn record(
     if recorded.failed {
         run.counters.lock().failed_checks += 1;
     }
+    if recorded.report {
+        crate::lua::events::checked(shared, (at, number));
+    }
     if !recorded.report || !proxy.options.on.contains(Flags::LOG_HEALTH_CHECKS) {
         return;
     }
@@ -324,6 +327,10 @@ pub fn warm_up(shared: Arc<Shared>, (at, number): (usize, usize)) {
                 .map(|followed| super::path(&shared, followed))
                 .unwrap_or_default();
             let (more, said) = state::warm(proxy, &shared.states[at], number, &via);
+            let over = shared.states[at].servers[number].settings().warming;
+            if now.is_some() && over.is_none() {
+                crate::lua::events::warmed(&shared, (at, number));
+            }
             if let Some(event) = said {
                 let (alert, level) = (event.alert, event.level);
                 crate::cli::announce(&shared, proxy, alert, level, &event.message, None);

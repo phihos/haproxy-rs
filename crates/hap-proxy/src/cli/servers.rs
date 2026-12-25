@@ -487,6 +487,8 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
     client.shared.states[at.proxy]
         .cookies
         .moved(proxy, at.server, ip, new_port.into());
+    let server = (at.proxy, at.server);
+    crate::lua::events::altered(&client.shared, server, hap_lua::api::kind::SERVER_INETADDR);
     format!("{} by 'stats socket command'", changes.join(", ")).into_bytes()
 }
 

@@ -318,6 +318,7 @@ fn finish(
         http_errors: std::mem::take(&mut parser.sections.http_errors),
         userlists: std::mem::take(&mut parser.sections.userlists),
         caches: std::mem::take(&mut parser.sections.caches.list),
+        mailers: std::mem::take(&mut parser.sections.mailers.sections),
         env,
         unserved: &parser.unserved,
         lua: parser.lua.take(),

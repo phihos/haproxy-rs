@@ -93,6 +93,7 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     state.cookies.add(proxy, &server, at);
     let listed = proxy.servers.add(server);
     debug_assert_eq!(listed, at);
+    crate::lua::events::added(shared, (backend, at));
     at
 }
 
@@ -163,6 +164,7 @@ pub fn rename(shared: &Shared, server: (usize, usize), to: &[u8]) -> Result<(), 
     }
     let old = current.to_vec();
     proxy.servers[at].name.rename(to.to_vec());
+    crate::lua::events::altered(shared, server, hap_lua::api::kind::SERVER_NAME);
     notice(
         shared,
         &format!(
@@ -211,6 +213,7 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
         let trackers = &shared.states[p].servers[s].trackers;
         trackers.lock().retain(|&t| t != (backend, at));
     }
+    crate::lua::events::removed(shared, (backend, at));
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);
     run.idle.clear();

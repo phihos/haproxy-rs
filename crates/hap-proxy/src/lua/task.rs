@@ -4,17 +4,21 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    Coroutine, Host, Outcome, PatternError, PatternOp, Scalar, StreamContext, Wake,
+    Coroutine, Host, Outcome, PatternError, PatternOp, Scalar, Signal, StreamContext, Subscribed,
+    Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
 
+use super::events::{self, Waker};
 use super::{host, send_error, send_line};
 use crate::runtime::Shared;
 
 /// What a task asks of the process.
-struct TaskHost<'a> {
-    shared: &'a Arc<Shared>,
+pub(super) struct TaskHost<'a> {
+    pub shared: &'a Arc<Shared>,
+    /// What wakes the function when it waits for something.
+    pub waker: &'a Arc<Waker>,
 }
 
 impl Host for TaskHost<'_> {
@@ -54,6 +58,14 @@ impl Host for TaskHost<'_> {
     fn spawn(&mut self, task: Coroutine) {
         spawn(self.shared.clone(), task);
     }
+
+    fn signal(&mut self) -> Option<Arc<dyn Signal>> {
+        Some(self.waker.clone())
+    }
+
+    fn subscribe(&mut self, subscribed: Subscribed) {
+        events::subscribe(self.shared, subscribed);
+    }
 }
 
 /// Runs `task` on the calling thread until it ends.
@@ -65,12 +77,16 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
     // The engine has the shared state first, as `core.thread` numbers them.
     let at = task.state() as usize;
     let mut context = StreamContext::default();
+    let waker = Arc::new(Waker::default());
     loop {
         let outcome = {
             let Some(mut state) = shared.lua.lock(at) else {
                 return;
             };
-            let mut host = TaskHost { shared: &shared };
+            let mut host = TaskHost {
+                shared: &shared,
+                waker: &waker,
+            };
             state.resume(&mut task, &mut context, &mut host, true)
         };
         let failure: &[u8] = match outcome {
@@ -79,11 +95,16 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
                 continue;
             }
             Outcome::Again(Wake::After(millis)) => {
-                sleep(Duration::from_millis(millis)).await;
+                tokio::select! {
+                    () = sleep(Duration::from_millis(millis)) => {}
+                    () = waker.raised() => {}
+                }
                 continue;
             }
-            // Nothing wakes a task which waits for no time.
-            Outcome::Again(Wake::Event | Wake::Sent) => std::future::pending().await,
+            Outcome::Again(Wake::Event | Wake::Sent) => {
+                waker.raised().await;
+                continue;
+            }
             Outcome::Done { .. } => b"",
             Outcome::Error(ref text) => text,
             Outcome::Timeout => b"execution timeout",

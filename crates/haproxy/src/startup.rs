@@ -45,6 +45,8 @@ pub struct Start<'a> {
     pub userlists: hap_config::sections::userlist::Userlists,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
+    /// The `mailers` sections.
+    pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
     pub env: &'a Environment,
     pub unserved: &'a Unserved,
@@ -71,6 +73,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         http_errors,
         userlists,
         caches,
+        mailers,
         env,
         unserved,
         lua,
@@ -148,6 +151,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
     // `hlua_post_init()`
     let patterns = &mut proxies.sample.patterns;
+    let hostname = process::host_name();
+    let mailers = hap_proxy::mailers(&proxies.list, &mailers, &hostname);
+    let mut lua = lua;
+    if let Some(states) = &mut lua {
+        states.set_world(hap_proxy::config_world(&proxies.list, mailers.clone()));
+    }
     let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
         return 1;
     };
@@ -300,7 +309,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         new_privileges: global.insecure_setuid,
         forks: global.insecure_fork,
     };
-    let hostname = process::host_name();
     let env = env.clone();
     let restrict = Arc::new(restrict);
     let on_thread = restrict.clone();
@@ -350,6 +358,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         runtime: Some(Box::new(runtime)),
         env,
         hostname,
+        mailers,
         threads: places,
         sockets: bound,
         max_conn,

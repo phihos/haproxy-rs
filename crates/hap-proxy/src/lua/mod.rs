@@ -5,10 +5,12 @@
 //! own for `lua-load-per-thread`. No lock is held while a function waits.
 
 mod action;
+pub(crate) mod events;
 mod filter;
 mod host;
 mod service;
 mod task;
+mod world;
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -16,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hap_lua::api::{FilterConf, KeywordKind, Outcome, RuleKind, State, StreamContext};
+use hap_lua::api::{FilterConf, KeywordKind, Outcome, RuleKind, State, StreamContext, Subscribed};
 use hap_sample::args::Arg;
 use hap_sample::{Data, Sample, flag, opt};
 use parking_lot::{Mutex, MutexGuard};
@@ -26,6 +28,7 @@ pub use hap_lua::api::Wake;
 use host::StreamHost;
 pub(crate) use host::{FilterView, pipe_side};
 pub(crate) use service::service;
+pub use world::{Mailers, config_world, mailers};
 
 use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
@@ -90,10 +93,22 @@ pub(crate) struct Engine {
     /// The copy of its class each `filter` line has, by state, proxy and the line's place among the proxy's
     /// filters.
     confs: parking_lot::RwLock<HashMap<(usize, usize, usize), Arc<FilterConf>>>,
+    pub(crate) events: events::Events,
+    /// Subscriptions made before the threads ran, whose tasks they start.
+    pending: Mutex<Vec<Subscribed>>,
 }
 
 impl Engine {
-    pub fn new(states: Vec<State>) -> Engine {
+    pub fn new(mut states: Vec<State>) -> Engine {
+        let events = events::Events::default();
+        let mut pending = Vec::new();
+        for state in &mut states {
+            for subscribed in state.take_subscriptions() {
+                // Whatever happens from now on is queued for them.
+                events.add(subscribed.subscription.clone());
+                pending.push(subscribed);
+            }
+        }
         let slot = |state: State| Slot {
             keywords: state.keywords(),
             filters: state.filter_names(),
@@ -103,6 +118,21 @@ impl Engine {
         Engine {
             states: states.into_iter().map(slot).collect(),
             confs: Default::default(),
+            events,
+            pending: Mutex::new(pending),
+        }
+    }
+
+    /// Lets the scripts ask about what the threads share.
+    pub fn attach(&self, shared: &Arc<Shared>, mailers: Mailers) {
+        let world = Arc::new(world::Running {
+            shared: Arc::downgrade(shared),
+            mailers,
+        });
+        for at in 0..self.states.len() {
+            if let Some(mut state) = self.lock(at) {
+                state.set_world(world.clone());
+            }
         }
     }
 
@@ -143,6 +173,11 @@ impl Engine {
             let tasks = self.lock(at).map(|mut state| state.take_tasks());
             for one in tasks.into_iter().flatten() {
                 task::spawn(shared.clone(), one);
+            }
+            let mine = |s: &mut Subscribed| s.state() as usize == at;
+            let subscriptions: Vec<Subscribed> = self.pending.lock().extract_if(.., mine).collect();
+            for one in subscriptions {
+                tokio::task::spawn_local(events::run(shared.clone(), one));
             }
         }
     }

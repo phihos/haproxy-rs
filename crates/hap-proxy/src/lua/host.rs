@@ -7,7 +7,7 @@ use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
     Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, MessageState, OwnProxy,
-    Part, PatternError, PatternOp, Reply, Scalar, Txn,
+    Part, PatternError, PatternOp, Reply, Scalar, Subscribed, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
@@ -143,6 +143,10 @@ impl Host for StreamHost<'_> {
 
     fn spawn(&mut self, task: Coroutine) {
         super::task::spawn(self.target.shared().clone(), task);
+    }
+
+    fn subscribe(&mut self, subscribed: Subscribed) {
+        super::events::subscribe(self.target.shared(), subscribed);
     }
 
     fn now(&mut self) -> (i64, u32) {

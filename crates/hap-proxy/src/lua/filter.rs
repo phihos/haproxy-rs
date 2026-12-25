@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hap_config::filters::FilterConfig;
 use hap_lua::api::{
     Callback, FilterError, FilterObject, FilterReturn, Host, PatternError, PatternOp, Scalar,
-    StreamContext,
+    StreamContext, Subscribed,
 };
 use hap_sample::Direction;
 
@@ -28,6 +28,13 @@ impl Host for StartHost<'_> {
 
     fn warning(&mut self, message: &[u8]) {
         warning(message);
+    }
+
+    fn subscribe(&mut self, subscribed: Subscribed) {
+        // Its task starts with the threads.
+        if super::events::register(self.shared, &subscribed) {
+            self.shared.lua.pending.lock().push(subscribed);
+        }
     }
 
     fn now(&mut self) -> (i64, u32) {

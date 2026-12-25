@@ -39,6 +39,7 @@ mod http_rules;
 mod listener;
 mod log;
 mod lua;
+pub use lua::{Mailers, config_world, mailers};
 mod persistence;
 mod quic;
 mod runtime;
@@ -154,6 +155,8 @@ pub struct Setup {
     pub caches: Vec<CacheSection>,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
     pub lua: Vec<hap_lua::api::State>,
+    /// What `get_mailers` says of each proxy.
+    pub mailers: lua::Mailers,
     /// The filters of the named `defaults` sections, which the CLI shows.
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// `-q`, or running in the background.
@@ -426,6 +429,9 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
     let on_thread_start = setup.on_thread_start.clone();
     let threads = std::mem::take(&mut setup.threads);
     let (shared, sockets) = prepare(&mut setup, &threads);
+    shared
+        .lua
+        .attach(&shared, std::mem::take(&mut setup.mailers));
     if shared.lua.init_filters(&shared, threads.len()).is_err() {
         return 1;
     }

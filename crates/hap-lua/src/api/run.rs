@@ -719,6 +719,11 @@ impl State {
         Outcome::Error(message)
     }
 
+    /// The stack of a call which waits, on one line (`hlua_traceback`).
+    pub fn trace_of(&self, coroutine: &Coroutine) -> Vec<u8> {
+        traceback(&self.lua, coroutine.thread)
+    }
+
     /// Forgets a call, ended or not.
     pub fn finish(&mut self, coroutine: Coroutine) {
         self.with_memory(|state| state.lua.release(coroutine.anchor));
