@@ -25,6 +25,8 @@ AREAS = [
 
 
 def main() -> None:
+    if Path(sys.argv[1]).name != "haproxy":
+        sys.exit("the binary must be called haproxy: its name is part of the messages (copy it into a directory of its own)")
     differ = {n: d for n, d in strict.compare(None, port.REFERENCE, Path(sys.argv[1]).resolve()).items() if d}
     alone, needed, rest = Counter(), Counter(), Counter()
     for text in differ.values():
