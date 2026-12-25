@@ -238,7 +238,9 @@ impl Parser {
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
         proxy::post_check(&self.proxies, &self.global, diag);
         let ssl = self.global.check_async_tables(diag);
-        self.sections.traces.check_sinks(diag) && ssl
+        let sinks = self.sections.traces.check_sinks(diag);
+        proxy::checks::email_without_mailers(&self.sections.mailers, diag);
+        sinks && ssl
     }
 
     /// Looks up the host names of server addresses. False ends the start.

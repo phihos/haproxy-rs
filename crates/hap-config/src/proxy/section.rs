@@ -3,7 +3,7 @@
 
 use hap_core::text::invalid_name_char;
 
-use super::options::Check;
+use super::checks::Protocol;
 use super::{Caps, Current, Proxy, Timeouts, keywords};
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Statement};
@@ -292,10 +292,7 @@ fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<()
         ));
     }
     // C: proxy_ref_defaults(): checks with rules of their own keep it too.
-    let checks = !matches!(
-        from.options.check,
-        None | Some(Check::Tcp | Check::External)
-    );
+    let checks = context.proxies.rulesets.protocol(from.checks.rules) != Protocol::None;
     entry.referenced |= checks && proxy.caps == Caps::BE;
     if !from.has_rules() {
         return Ok(());

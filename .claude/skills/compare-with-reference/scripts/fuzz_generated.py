@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Whole configurations from a generator of yours through `-c` of the reference and of ours.
 
-Usage: fuzz_generated.py GENERATOR FIRST LAST
+Usage: fuzz_generated.py GENERATOR FIRST LAST [ARGUMENT...]
+
+Further arguments go to the generator after the seed (such as a share of broken words).
 
 GENERATOR is a Python script which prints the configuration for the seed given as its argument. Seeds FIRST to
 LAST-1 are run; the smallest differing configuration of each kind of first differing message is printed, with only
-the lines the two sides do not share. Run `cargo build` first.
+the lines the two sides do not share. Cases where the reference dies with a signal are only counted: there is
+nothing to match. The share the reference accepts is printed, which says how far the generator gets. Run
+`cargo build` first.
 """
 import collections
 import concurrent.futures
@@ -25,13 +29,14 @@ def kind(line):
 
 def main():
     generator, first, last = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    extra = sys.argv[4:]
     where = subprocess.run([sys.executable, "-B", str(ROOT / ".claude/skills/catch-up/scripts/port.py"), "where"],
                            capture_output=True, text=True, check=True, cwd=ROOT).stdout
     reference = re.search(r"C reference.*: (\S+)", where).group(1) + "/haproxy"
     binaries = (reference, str(ROOT / "target/debug/haproxy"))
 
     def one(seed):
-        config = subprocess.run([sys.executable, "-I", generator, str(seed)], capture_output=True, text=True,
+        config = subprocess.run([sys.executable, "-I", generator, str(seed), *extra], capture_output=True, text=True,
                                 check=True).stdout
         results = []
         with tempfile.TemporaryDirectory() as directory:
@@ -44,12 +49,17 @@ def main():
                 results.append((done.returncode, lines))
         return config, results
 
-    seen, same, differ = {}, 0, 0
+    seen, same, differ, crashed, accepted = {}, 0, 0, 0, 0
     # How often the reference said each thing: tells whether the generator reaches what it is meant to.
     said = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for config, (theirs, ours) in pool.map(one, range(first, last)):
             said.update({kind(line) for line in theirs[1] if line.startswith("[")})
+            if theirs[0] < 0:
+                crashed += 1
+                continue
+            # 2 is a valid configuration without a listener.
+            accepted += theirs[0] in (0, 2)
             if theirs == ours:
                 same += 1
                 continue
@@ -58,7 +68,8 @@ def main():
             key = kind((only[0] + only[1] + ["order"])[0])
             if key not in seen or len(config) < len(seen[key][0]):
                 seen[key] = (config, theirs[0], ours[0], only)
-    print(f"{same} same, {differ} differ, {len(seen)} kinds")
+    print(f"{same} same, {differ} differ, {len(seen)} kinds; the reference accepts {accepted} and crashes on "
+          f"{crashed}")
     for config, a, b, only in list(seen.values())[:8]:
         print(f"===== exit {a} / {b}\n{config}")
         for name, lines in zip(("reference", "ours"), only):

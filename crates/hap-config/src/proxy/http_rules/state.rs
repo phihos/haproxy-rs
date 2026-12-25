@@ -2,19 +2,31 @@
 //! C: vars.c, http_act.c
 
 use hap_core::number::{atol, strtol};
+use hap_sample::expr::ArgContext;
 use hap_sample::place::val;
 use hap_sample::vars::{self, Scope, VarDesc};
 
 use super::actions::{Args, Parsed};
 use super::{Action, CaptureSlot, MapOp, MapValueType, RuleSet, VarValue};
-use crate::proxy::Caps;
+use crate::parse::Context;
 use crate::proxy::sample::with_env;
+use crate::proxy::{Caps, Proxy};
 
-/// `set-var(<name>[,<condition> ...]) <expression>` and its relatives.
-pub(super) fn variable(a: &mut Args) -> Parsed {
+/// What the name of a `set-var`, `set-var-fmt` or `unset-var` action says.
+pub(crate) struct VariableName {
+    pub var: VarDesc,
+    pub conditions: u32,
+    /// It sets the variable.
+    pub store: bool,
+    /// With a log-format string.
+    pub formatted: bool,
+}
+
+/// Reads `set-var(<name>[,<condition> ...])` and its relatives, declaring a
+/// `proc` variable.
+pub(crate) fn variable_name(context: &mut Context, action: &[u8]) -> Result<VariableName, Vec<u8>> {
     const EXPECTS: &[u8] =
         b"'. Expects 'set-var(<var-name>)', 'set-var-fmt(<var-name>)' or 'unset-var(<var-name>)'";
-    let action = a.action();
     let (skip, store, formatted) = if action.starts_with(b"set-var-fmt") {
         ("set-var-fmt".len(), true, true)
     } else if action.starts_with(b"set-var") {
@@ -49,8 +61,25 @@ pub(super) fn variable(a: &mut Args) -> Parsed {
         // C leaves no message for some names and prints the null pointer.
         .map_err(|error| error.map_or_else(|| b"(null)".to_vec(), String::into_bytes))?;
     if var.scope == Scope::Proc {
-        a.context.proxies.sample.proc_vars.push(var.clone());
+        context.proxies.sample.proc_vars.push(var.clone());
     }
+    Ok(VariableName {
+        var,
+        conditions,
+        store,
+        formatted,
+    })
+}
+
+/// `set-var(<name>[,<condition> ...]) <expression>` and its relatives.
+pub(super) fn variable(a: &mut Args) -> Parsed {
+    let action = a.action();
+    let VariableName {
+        var,
+        conditions,
+        store,
+        formatted,
+    } = variable_name(a.context, action)?;
     if !store {
         return Ok(Action::UnsetVar(var));
     }
@@ -72,8 +101,19 @@ pub(super) fn variable(a: &mut Args) -> Parsed {
 
 /// `set-vars-from-map(<scope>,<map-file>[,<type>]) ...`
 pub(super) fn variables_from_map(a: &mut Args) -> Parsed {
-    const EXPECTS: &[u8] = b"'. Expects 'set-vars-from-map(<scope>,<map-file>[,<type>])'";
     let action = a.action();
+    let arguments = a.set.arguments();
+    from_map(a.context, a.proxy, arguments, action)
+}
+
+/// The same outside the rules of requests and responses.
+pub(crate) fn from_map(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    arguments: ArgContext,
+    action: &[u8],
+) -> Parsed {
+    const EXPECTS: &[u8] = b"'. Expects 'set-vars-from-map(<scope>,<map-file>[,<type>])'";
     let Some(open) = action.iter().position(|&c| c == b'(') else {
         return Err([b"invalid or incomplete action '", action, EXPECTS].concat());
     };
@@ -122,8 +162,7 @@ pub(super) fn variables_from_map(a: &mut Args) -> Parsed {
         b"bool" => MapValueType::Bool,
         _ => return Err(bad("type", kind, "'. Expects 'str', 'int' or 'bool'")),
     };
-    let arguments = a.set.arguments();
-    with_env(a.context, a.proxy, arguments, |env| {
+    with_env(context, proxy, arguments, |env| {
         env.patterns
             .load_keeping(map, env.read_file)
             .map(|file| file.loaded_by_variables(map, &env.file, env.line))

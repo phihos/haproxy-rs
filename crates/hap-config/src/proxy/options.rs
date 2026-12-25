@@ -10,12 +10,10 @@ use super::logging::{Format, FormatLine};
 use super::{Caps, Proxy};
 use crate::diag::Diagnostics;
 use crate::parse::Modifier;
+use crate::proxy::checks::{Method, protocols};
 
-mod check;
 mod headers;
 
-pub use check::Check;
-use check::check_option;
 pub(super) use headers::check_headers;
 pub use headers::{AddressHeader, Forwarded, ForwardedValue, Network};
 use headers::{address_header, forwarded};
@@ -268,7 +266,6 @@ pub struct Options {
     pub forwarded: Option<Box<Forwarded>>,
     pub forwardfor: Option<AddressHeader>,
     pub originalto: Option<AddressHeader>,
-    pub check: Option<Check>,
 }
 
 impl Options {
@@ -313,11 +310,6 @@ fn at_most(line: &Line, max: usize) -> Outcome {
             b"'.",
         ])),
     }
-}
-
-/// An alert that goes out while the line goes on being parsed.
-fn say(line: &mut Line, parts: &[&[u8]]) {
-    line.context.alert(&[b" : ", &parts.concat()]);
 }
 
 /// What a line leaves behind once every warning is out.
@@ -501,10 +493,13 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
         }
         b"httpchk" | b"ssl-hello-chk" | b"smtpchk" | b"pgsql-check" | b"redis-check"
         | b"mysql-check" | b"ldap-check" | b"spop-check" | b"tcp-check" => {
-            check_option(line, state)
+            let Some(kind) = protocols::Kind::named(name) else {
+                return Err(unknown(name));
+            };
+            protocols::option(line, kind)
         }
         b"external-check" => {
-            line.proxy.options.check = Some(Check::External);
+            line.proxy.checks.method = Some(Method::External);
             at_most(line, 0)?;
             served_not(line, "external-check");
             state.outcome()

@@ -2,9 +2,7 @@
 //! C: proxy.c: proxy_finalize(), server.c: srv_apply_track(), srv_postinit(),
 //! check.c: init_srv_check(), ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx()
 
-use std::net::IpAddr;
-
-use hap_core::addr::{Address, ParsedAddr, SockType};
+use hap_core::addr::{Address, SockType};
 use hap_tls::algorithms;
 use hap_tls::store::Store;
 
@@ -14,8 +12,8 @@ use super::target::{Prefix, lossy};
 use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, ServerVerify};
+use crate::proxy::checks::{Rulesets, finalize, init_server_check};
 use crate::proxy::connections::RetryOn;
-use crate::proxy::options::Check;
 use crate::proxy::{Caps, Mode, Proxy};
 
 /// How the checks of a proxy's servers went.
@@ -32,6 +30,7 @@ pub(in crate::proxy) const HTTP_CLIENT: &[u8] = b"'server <HTTPCLIENT>/<HTTPCLIE
 /// fatal before, such as a `healthcheck` that was not found, after which every
 /// proxy gives up at its first server (`proxy_finalize()` looks at the error
 /// code it was handed); it is set when a check is not found here.
+#[expect(clippy::too_many_arguments, reason = "one borrow of each thing")]
 pub(in crate::proxy) fn check_servers(
     list: &mut [Proxy],
     at: usize,
@@ -40,6 +39,7 @@ pub(in crate::proxy) fn check_servers(
     store: &mut Store,
     diag: &mut Diagnostics,
     fatal: &mut bool,
+    rulesets: &mut Rulesets,
 ) -> Outcome {
     let mut errors = 0;
     let give_up = |errors| Outcome {
@@ -57,22 +57,33 @@ pub(in crate::proxy) fn check_servers(
         let server = &proxy.servers[index];
         let mut prefix = Prefix::new(server.label(&proxy.name));
 
-        if let Some(section) = &server.settings.check.healthcheck {
-            // There are no `healthcheck` sections yet.
-            let place = format!(":{}]: healthcheck section '", server.line);
-            let message = [
-                b"parsing [",
-                &server.file[..],
-                place.as_bytes(),
-                section,
-                b"' not found for server '",
-                &server.name,
-                b"'.",
-            ]
-            .concat();
-            prefix.alert(diag, &message);
-            *fatal = true;
-            return give_up(errors);
+        let mut uses_tls = proxy.checks.uses_tls;
+        let mut healthcheck = None;
+        if let Some(name) = &server.settings.check.healthcheck {
+            let found = rulesets.find(name).and_then(|id| {
+                let ruleset = rulesets.get_mut(id)?;
+                let section = ruleset.section.as_ref()?;
+                uses_tls = section.uses_tls;
+                finalize(ruleset);
+                Some(id)
+            });
+            if found.is_none() {
+                let place = format!(":{}]: healthcheck section '", server.line);
+                let message = [
+                    b"parsing [",
+                    &server.file[..],
+                    place.as_bytes(),
+                    name,
+                    b"' not found for server '",
+                    &server.name,
+                    b"'.",
+                ]
+                .concat();
+                prefix.alert(diag, &message);
+                *fatal = true;
+                return give_up(errors);
+            }
+            healthcheck = found;
         }
         if *fatal {
             // Nothing has used up what was to go in front of a message.
@@ -83,10 +94,15 @@ pub(in crate::proxy) fn check_servers(
         let ssl = &server.settings.ssl;
         if ssl.enabled == 1
             || server.settings.check.use_ssl == 1
+            || uses_tls
             || (ssl.inherited && ssl.enabled != 1)
         {
             errors += check_tls(proxy, server, global, files, store, &mut prefix, diag);
         }
+
+        proxy.servers[index].healthcheck = healthcheck;
+        let proxy = &list[at];
+        let server = &proxy.servers[index];
 
         let replayable = RetryOn::DISCONNECTED | RetryOn::TIMEOUT;
         if server.settings.fast_open && !proxy.connections.retry_on.contains(replayable) {
@@ -99,7 +115,7 @@ pub(in crate::proxy) fn check_servers(
         }
 
         if server.settings.track.is_some() {
-            match track(list, at, index) {
+            match track(list, at, index, rulesets) {
                 Ok(target) => list[at].servers[index].tracked = Some(target),
                 Err(message) => {
                     prefix.alert(diag, &message);
@@ -402,7 +418,12 @@ pub(in crate::proxy) fn check_http_clients(global: &Global, diag: &mut Diagnosti
 }
 
 /// `srv_apply_track()`: the server `list[at].servers[index]` follows.
-fn track(list: &[Proxy], at: usize, index: usize) -> Result<(usize, usize), Vec<u8>> {
+fn track(
+    list: &[Proxy],
+    at: usize,
+    index: usize,
+    rulesets: &Rulesets,
+) -> Result<(usize, usize), Vec<u8>> {
     let proxy = &list[at];
     let text = proxy.servers[index]
         .settings
@@ -474,44 +495,19 @@ fn track(list: &[Proxy], at: usize, index: usize) -> Result<(usize, usize), Vec<
         ]
         .concat());
     }
-    Ok((target, found))
-}
-
-/// `get_host_port()` of an address that may be absent.
-fn port_of(address: Option<&ParsedAddr>) -> i32 {
-    address
-        .filter(|a| a.address.ip().is_some())
-        .map_or(0, |a| a.port)
-}
-
-/// `is_addr()`: something that can be connected to without a port.
-fn is_address(address: Option<&ParsedAddr>) -> bool {
-    address.is_some_and(|a| match a.address {
-        Address::Unresolved(_) => false,
-        _ => a.address.ip().is_none_or(|ip| !ip.is_unspecified()),
-    })
-}
-
-/// `is_inet_addr()`
-fn is_inet(ip: Option<IpAddr>) -> bool {
-    ip.is_some_and(|ip| !ip.is_unspecified())
-}
-
-/// Whether a health check of the server knows where to go.
-fn has_check_port(server: &Server) -> bool {
-    let settings = &server.settings;
-    let check = settings.check.address.as_ref();
-    let port = if settings.check.port > 0 {
-        settings.check.port
-    } else if port_of(check) > 0 {
-        port_of(check)
-    } else if server.map_ports {
-        0
-    } else {
-        server.address.port
+    let graceful = |proxy: &Proxy| {
+        let ruleset = proxy.checks.rules.and_then(|id| rulesets.get(id));
+        ruleset.is_some_and(|r| r.disable_on_404)
     };
-    let check_is_inet = is_inet(check.and_then(|a| a.address.ip()));
-    port != 0 || (!check_is_inet && (is_address(check) || !is_inet(server.address.address.ip())))
+    if target != at && graceful(proxy) != graceful(other) {
+        return Err([
+            b"unable to use ",
+            &shown[..],
+            b" fortracking: disable-on-404 option inconsistency.",
+        ]
+        .concat());
+    }
+    Ok((target, found))
 }
 
 /// What `srv_postinit()` says about the proxy's mode. True on an error.
@@ -559,11 +555,11 @@ fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> boo
 /// Returns the sockets its checks need, or `None` if the start ends here.
 pub(in crate::proxy) fn post_check(
     proxy: &mut Proxy,
-    default_rules: bool,
+    rulesets: &Rulesets,
     diag: &mut Diagnostics,
 ) -> Option<usize> {
     let mut servers = std::mem::take(&mut proxy.servers);
-    let result = post_check_servers(proxy, &mut servers, default_rules, diag);
+    let result = post_check_servers(proxy, &mut servers, rulesets, diag);
     proxy.servers = servers;
     result
 }
@@ -571,7 +567,7 @@ pub(in crate::proxy) fn post_check(
 fn post_check_servers(
     proxy: &Proxy,
     servers: &mut [Server],
-    default_rules: bool,
+    rulesets: &Rulesets,
     diag: &mut Diagnostics,
 ) -> Option<usize> {
     for server in servers.iter_mut() {
@@ -582,51 +578,9 @@ fn post_check_servers(
     if !proxy.caps.contains(Caps::BE) {
         return Some(0);
     }
-    let about = format!(
-        "config: {} '{}': server '",
-        proxy.type_name(),
-        lossy(&proxy.name)
-    );
     let mut sockets = 0;
     for server in servers.iter().filter(|s| s.settings.check.enabled) {
-        // `option external-check` connects nowhere.
-        if matches!(proxy.options.check, Some(Check::External)) {
-            sockets += 1;
-            continue;
-        }
-        // C: init_srv_check(): HTTP and SPOP muxes serve their own checks
-        // only, and the TCP one all but HTTP checks.
-        let http = matches!(proxy.options.check, Some(Check::Http { .. }));
-        let spop = matches!(proxy.options.check, Some(Check::Spop));
-        let mux = server.settings.check.mux;
-        if mux.is_some_and(|m| match m.mode {
-            MuxMode::Http => !http,
-            MuxMode::Spop => !spop,
-            MuxMode::Tcp => http,
-        }) {
-            diag.alert(format!(
-                "{about}{}' uses an incompatible MUX protocol for the selected check type",
-                lossy(&server.name)
-            ));
-            return None;
-        }
-        if !has_check_port(server) {
-            // The rules of an option have a `connect` or a `send` of their
-            // own; `tcp-check` alone brings none.
-            let has_rules = match proxy.options.check {
-                None => default_rules,
-                Some(Check::Tcp) => false,
-                Some(_) => true,
-            };
-            let rules = if has_rules {
-                " nor tcp_check rule 'connect' with port information"
-            } else {
-                ""
-            };
-            diag.alert(format!(
-                "{about}{}' has neither service port nor check port{rules}.",
-                lossy(&server.name)
-            ));
+        if !init_server_check(proxy, server, rulesets, diag) {
             return None;
         }
         sockets += 1;

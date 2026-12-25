@@ -3,6 +3,7 @@
 
 pub mod balance;
 mod bind;
+pub mod checks;
 pub mod connections;
 pub mod errors;
 pub mod http_rules;
@@ -225,6 +226,9 @@ pub struct Proxy {
     pub request_captures: u32,
     pub response_captures: u32,
     pub options: options::Options,
+    /// How the servers are checked.
+    pub checks: checks::ProxyChecks,
+    pub email_alert: checks::EmailAlert,
     pub errors: errors::Errors,
     pub logging: logging::LogSettings,
     pub persistence: persistence::Persistence,
@@ -288,6 +292,8 @@ impl Proxy {
             request_captures: 0,
             response_captures: 0,
             options: options::Options::default(),
+            checks: checks::ProxyChecks::default(),
+            email_alert: checks::EmailAlert::default(),
             errors: errors::Errors::default(),
             logging: logging::LogSettings::default(),
             persistence: persistence::Persistence::default(),
@@ -307,6 +313,13 @@ impl Proxy {
         }
     }
 
+    /// The proxy of the `healthcheck` sections (`tcpchecks_proxy`).
+    pub(crate) fn tcpchecks(max_conn: u32) -> Box<Proxy> {
+        let mut proxy = Proxy::new(b"TCPCHECKS", Caps::BE, max_conn);
+        proxy.file = b"<internal>".to_vec();
+        Box::new(proxy)
+    }
+
     /// Takes over what the section before `from` sets (`proxy_defproxy_cpy()`).
     fn inherit(&mut self, from: &Proxy) {
         self.disabled = from.disabled;
@@ -314,6 +327,9 @@ impl Proxy {
         self.mode = from.mode;
         self.server_defaults = from.server_defaults.inherit();
         self.options.inherit(&from.options, self.caps);
+        self.checks
+            .inherit(&from.checks, self.caps.contains(Caps::BE));
+        self.email_alert.clone_from(&from.email_alert);
         self.logging.inherit(&from.logging, self.caps);
         self.errors.inherit(&from.errors);
         self.persistence.inherit(&from.persistence, self.caps);
@@ -389,6 +405,15 @@ struct Current {
     previous: Option<(Vec<u8>, u32)>,
 }
 
+/// The proxy C makes of the `healthcheck` sections, which the checks after
+/// reading look at among the others.
+#[derive(Debug)]
+pub(crate) struct TcpChecks {
+    /// How many proxies were declared before the first section.
+    pub after: usize,
+    pub proxy: Box<Proxy>,
+}
+
 /// All proxies of a configuration.
 #[derive(Debug, Default)]
 pub struct Proxies {
@@ -405,6 +430,10 @@ pub struct Proxies {
     guids: Vec<(Vec<u8>, Vec<u8>)>,
     /// Sockets of health and agent checks, which the descriptor limit counts.
     check_sockets: usize,
+    /// The steps of the health checks.
+    pub rulesets: checks::Rulesets,
+    /// What `healthcheck` sections are read into.
+    pub(crate) tcpchecks: Option<TcpChecks>,
 }
 
 impl Proxies {

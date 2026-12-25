@@ -1,6 +1,7 @@
 //! The sections other than `global` and the proxies, one module each.
 
 pub mod hardening;
+pub mod healthcheck;
 pub mod http_errors;
 pub mod mailers;
 pub mod namespaces;

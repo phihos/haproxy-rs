@@ -21,6 +21,7 @@ pub fn sections() -> &'static [Section] {
         sections::traces::SECTION,
         sections::hardening::SECTION,
         sections::http_errors::SECTION,
+        sections::healthcheck::SECTION,
     ];
     SECTIONS
 }

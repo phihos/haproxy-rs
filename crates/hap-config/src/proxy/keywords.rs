@@ -3,8 +3,8 @@
 use hap_core::fingerprint::best_match;
 
 use super::{
-    Proxy, Timeouts, balance, bind, connections, errors, http_rules, logging, misc, options,
-    persistence, server, settings, stick, switching, tcp_rules,
+    Proxy, Timeouts, balance, bind, checks, connections, errors, http_rules, logging, misc,
+    options, persistence, server, settings, stick, switching, tcp_rules,
 };
 use crate::diag::ErrorCode;
 use crate::filters;
@@ -102,6 +102,7 @@ pub(crate) type Table = &'static [(&'static str, Handler)];
 const FAMILIES: &[Table] = &[
     balance::KEYWORDS,
     bind::KEYWORDS,
+    checks::KEYWORDS,
     connections::KEYWORDS,
     errors::KEYWORDS,
     filters::KEYWORDS,

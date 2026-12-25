@@ -13,6 +13,9 @@ mod validate;
 
 use std::net::IpAddr;
 
+use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};
+use crate::proxy::persistence::Reuse;
+
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::fingerprint::best_match;
 use hap_core::number::atol;
@@ -64,6 +67,11 @@ pub struct Server {
     pub pool_conn_name: Option<Expr>,
     /// The proxy and server that `track` names.
     pub tracked: Option<(usize, usize)>,
+    /// The ruleset of the `healthcheck` section it names.
+    pub(crate) healthcheck: Option<RulesetId>,
+    /// The health check, if the server has one.
+    pub check: Option<Box<ServerCheck>>,
+    pub agent: Option<Box<AgentCheck>>,
     /// The prefix, for the first server of a `server-template` line.
     pub template: Option<Vec<u8>>,
 }
@@ -770,6 +778,9 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             sni: sni.clone(),
             pool_conn_name: pool_conn_name.clone(),
             tracked: None,
+            healthcheck: None,
+            check: None,
+            agent: None,
             template: (kind == Kind::Template && number == 0).then(|| statement.arg(1).to_vec()),
         });
     }
@@ -830,11 +841,16 @@ impl Proxies {
                     ));
                 }
                 if server.settings.check.enabled && server.settings.check.reuse_pool {
-                    // Checks are TCP ones; a disabled proxy has none set up.
-                    let why = if proxy.disabled {
+                    let rules = proxy.checks.rules.and_then(|id| self.rulesets.get(id));
+                    // Reverse HTTP always reuses.
+                    let reuses = server.address.address == Address::Rhttp
+                        || proxy.persistence.reuse >= Reuse::Aggressive;
+                    let why = if rules.is_some_and(|r| r.protocol != Protocol::Http) {
+                        "for non http-check rulesets"
+                    } else if !reuses {
                         "due to http-reuse policy"
                     } else {
-                        "for non http-check rulesets"
+                        continue;
                     };
                     diag.diag_warning(format!("{about}: check-reuse-pool is ineffective {why}."));
                 }

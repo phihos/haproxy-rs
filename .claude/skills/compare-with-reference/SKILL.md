@@ -85,7 +85,11 @@ cargo build
 python3 -B .claude/skills/compare-with-reference/scripts/fuzz_generated.py /tmp/gen.py 0 1500
 ```
 
-It ends with the messages the reference gave and how often: a check that is missing there was not reached.
+It ends with the messages the reference gave and how often: a check that is missing there was not reached. Further
+arguments go to the generator (`... 0 1500 0.12` for a share of broken words).
+
+To see where the reference crashes, run it under `gdb -batch -ex run -ex bt`: many random check configurations end
+in a null ruleset (`http-check` or `tcp-check` lines in a frontend that inherits `option httpchk`).
 
 - Write two generators: one that also makes broken lines, for the parse messages, and one whose lines all parse, for
   the checks after reading. In the first most cases stop at the first bad line.

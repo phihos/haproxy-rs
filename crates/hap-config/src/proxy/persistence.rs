@@ -24,7 +24,7 @@ pub(super) const KEYWORDS: Table = &[
 ];
 
 /// `http-reuse`: which requests may go over a connection another one opened.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reuse {
     Never,
     #[default]

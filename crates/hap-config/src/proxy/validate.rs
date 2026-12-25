@@ -11,6 +11,7 @@ use hap_sample::expr::ArgContext;
 use hap_sample::logformat::{self, LogFormat, LogProxy, Node};
 use hap_sample::place::{use_, val};
 
+use super::checks::{self as health, Method, Protocol, Rulesets};
 use super::http_rules::{Action, Body, HttpRule, RedirectText, VarValue, checks};
 use super::sample::{Surroundings, print};
 use super::server;
@@ -26,6 +27,7 @@ use crate::env::Environment;
 use crate::filters::{self, FilterConfig, bwlim};
 use crate::global::{Global, System};
 use crate::sections::Sections;
+use crate::sections::mailers::Mailers;
 use crate::sections::userlist::Userlists;
 
 /// The names arguments may refer to.
@@ -101,6 +103,8 @@ struct Checks<'a> {
     guids: &'a mut Vec<(Vec<u8>, Vec<u8>)>,
     /// Something experimental was used.
     experimental: &'a mut bool,
+    rulesets: &'a mut Rulesets,
+    mailers: &'a mut Mailers,
 }
 
 pub(crate) fn check(
@@ -157,6 +161,7 @@ pub(crate) fn check(
     assign_numbers(&mut proxies.list);
     // The CLI's frontend is checked where it was declared.
     let cli_at = global.stats.declared_after.min(proxies.list.len());
+    let tcpchecks_at = proxies.tcpchecks.as_ref().map(|c| c.after);
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
     // gives up at its first server.
@@ -166,6 +171,13 @@ pub(crate) fn check(
     certificates.store.options.buffer_size = global.tune.bufsize as usize;
     for at in 0..=proxies.list.len() {
         if at == cli_at && check_cli_binds(global, &mut proxies.guids, fatal, diag) > 0 {
+            global.tls = certificates;
+            return status | ErrorCode::ALERT_FATAL;
+        }
+        if tcpchecks_at == Some(at)
+            && let Some(tcpchecks) = &proxies.tcpchecks
+            && check_arguments(&tcpchecks.proxy, &declared, &sections.userlists, diag) > 0
+        {
             global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
         }
@@ -186,6 +198,8 @@ pub(crate) fn check(
             status: ErrorCode::empty(),
             guids: &mut proxies.guids,
             experimental: &mut experimental,
+            rulesets: &mut proxies.rulesets,
+            mailers: &mut sections.mailers,
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
@@ -222,6 +236,7 @@ pub(crate) fn check(
         for proxy in proxies.list.iter_mut().filter(|p| !p.disabled) {
             errors::finalize(&sections.http_errors, proxy);
         }
+        health::resolve(proxies, &surroundings, diag);
     }
     status
 }
@@ -507,7 +522,7 @@ impl Checks<'_> {
             ));
         }
 
-        errors += self.external_check(&list[at]);
+        errors += health::external_check(&mut list[at], self.global, self.diag);
         errors += self.default_backend(list, at);
         errors += self.switching_rules(list, at);
         errors += self.server_rules(&mut list[at]);
@@ -547,6 +562,7 @@ impl Checks<'_> {
             self.diag.alert([&head[..], &peers, b"'."].concat());
             errors += 1;
         }
+        errors += health::mailers_of(proxy, self.mailers, self.diag);
         let (global, system) = (self.global, self.system);
         errors += logging::compile(global, system, self.state, self.diag, proxy);
         errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
@@ -573,6 +589,12 @@ impl Checks<'_> {
         if proxy.caps.contains(Caps::BE) && proxy.timeouts.queue == 0 {
             proxy.timeouts.queue = proxy.timeouts.connect;
         }
+        if proxy.checks.unused_tcp {
+            self.diag.warning(format!(
+                "{kind} '{name}' uses tcp-check rules without 'option tcp-check', so the rules \
+                 are ignored."
+            ));
+        }
         proxy.number_servers();
         self.status |= misc::truncate_cookie(self.global, self.diag, proxy);
         self.status |= misc::finish_server_state(self.diag, proxy);
@@ -589,6 +611,7 @@ impl Checks<'_> {
             self.certificates,
             self.diag,
             self.fatal,
+            self.rulesets,
         );
         errors += outcome.errors;
         if outcome.stopped {
@@ -616,37 +639,22 @@ impl Checks<'_> {
             options::ignored_without_http(self.diag, &mut list[at]);
             connections::ignored_without_http(self.diag, &mut list[at]);
         }
-        match server::check_modes(&mut list[at], self.diag) {
+        let modes = server::check_modes(&mut list[at], self.diag);
+        self.default_check(&mut list[at]);
+        match modes {
             0 if list[at].filters.legacy => errors + check_filters(list, &list[at], self.diag),
             modes => errors + modes,
         }
     }
 
-    /// `option external-check` needs the global keyword and a command.
-    fn external_check(&mut self, proxy: &Proxy) -> usize {
-        let wanted = matches!(proxy.options.check, Some(options::Check::External));
-        // A frontend has it from its defaults section.
-        if !wanted {
-            return 0;
+    /// Backends which chose no check connect and nothing more.
+    fn default_check(&mut self, proxy: &mut Proxy) {
+        if !proxy.caps.contains(Caps::BE) || proxy.checks.method.is_some() {
+            return;
         }
-        let name = String::from_utf8_lossy(&proxy.name);
-        let missing = |what: &str| {
-            format!("Proxy '{name}' : 'option external-check' unable to find required '{what}'.")
-        };
-        let mut errors = 0;
-        if self.global.external_check.is_none() {
-            self.diag.alert(missing("global.external-check"));
-            errors += 1;
-        }
-        // `external-check command` belongs to the checks, which are not there.
-        self.diag.alert(missing("external-check command"));
-        if !self.global.insecure_fork {
-            self.diag.warning(format!(
-                "Proxy '{name}' : 'insecure-fork-wanted' not enabled in the global section, \
-                 'option external-check' will likely fail."
-            ));
-        }
-        errors + 1
+        proxy.checks.method = Some(Method::Rules);
+        proxy.checks.rules = Some(default_ruleset(self.rulesets));
+        proxy.checks.vars.clear();
     }
 
     /// The backend called `wanted` that `list[at]` may use, or what is wrong
@@ -897,6 +905,22 @@ fn check_filters(list: &[Proxy], proxy: &Proxy, diag: &mut Diagnostics) -> usize
     errors
 }
 
+/// The ruleset of backends which chose no check.
+fn default_ruleset(rulesets: &mut Rulesets) -> health::RulesetId {
+    rulesets.find_or_create(b"*tcp-check", Protocol::None, b"")
+}
+
+/// `check_proxy_tcpcheck()`: completes the steps a backend runs. Every backend
+/// does, so those checked later see the steps the earlier ones added.
+fn finalize_ruleset(proxy: &Proxy, rulesets: &mut Rulesets) {
+    if proxy.caps.contains(Caps::BE)
+        && proxy.checks.method == Some(Method::Rules)
+        && let Some(ruleset) = proxy.checks.rules.and_then(|id| rulesets.get_mut(id))
+    {
+        health::finalize(ruleset);
+    }
+}
+
 /// `proxy_be_by_name()`
 fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
     if let Some(number) = name.strip_prefix(b"#") {
@@ -1062,21 +1086,28 @@ fn check_each(
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let state = &mut proxies.sample;
-    // The implicit `tcp-check connect` rule that the first backend adds to the
-    // rules all backends share.
-    let mut default_rules = false;
+    let rulesets = &mut proxies.rulesets;
+    let tcpchecks_at = proxies.tcpchecks.as_ref().map(|c| c.after);
     let mut status = ErrorCode::empty();
-    for at in 0..proxies.list.len() {
-        if proxies.list[at].disabled {
+    for at in 0..=proxies.list.len() {
+        if tcpchecks_at == Some(at) {
+            // C's proxy for `healthcheck` sections is a backend without a
+            // check of its own.
+            let id = default_ruleset(rulesets);
+            if let Some(ruleset) = rulesets.get_mut(id) {
+                health::finalize(ruleset);
+            }
+        }
+        if proxies.list.get(at).is_none_or(|p| p.disabled) {
             continue;
         }
         let proxy = &mut proxies.list[at];
-        let Some(sockets) = server::post_check(proxy, default_rules, diag) else {
+        let Some(sockets) = server::post_check(proxy, rulesets, diag) else {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
-        default_rules |= proxy.caps.contains(Caps::BE) && proxy.options.check.is_none();
+        finalize_ruleset(&proxies.list[at], rulesets);
         let proxy = &proxies.list[at];
         if !proxy.filters.legacy && check_filters(&proxies.list, proxy, diag) > 0 {
             diag.alert("Fatal errors found in configuration.");
@@ -1145,6 +1176,11 @@ fn check_each(
                     if let Some(format) = &mut tlv.compiled {
                         Arc::make_mut(format).check(described, env);
                     }
+                }
+            }
+            for ruleset in rulesets.owned_by(described.id.as_bytes()) {
+                for format in ruleset.steps.iter_mut().flat_map(|s| s.formats()) {
+                    Arc::make_mut(format).check(described, env);
                 }
             }
             std::mem::take(&mut env.warnings)

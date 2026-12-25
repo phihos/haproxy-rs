@@ -8,7 +8,7 @@ pub(crate) mod misc;
 pub(crate) mod names;
 mod redirect;
 pub(crate) mod reply;
-mod state;
+pub(crate) mod state;
 
 use hap_lua::api::RuleKind;
 use std::sync::Arc;
