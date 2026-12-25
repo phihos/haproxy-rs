@@ -14,6 +14,7 @@ CASES.py defines CASES, a list of dicts, and may define CONFIG. A case:
   preface  False: the case sends its own preface and settings
   listen   a whole configuration instead of CONFIG
   unordered  True: only which frames, requests and lines there are counts
+  any_field_order  True: a Lua service's headers come in the order of a table
 The frames are made with the helpers here (headers(), data(), settings()...);
 a case file does `from h2frames import *`.
 """
@@ -292,6 +293,8 @@ def run(binary, case, config):
         log.seek(0)
         logged = [normal(x) for x in log.read().decode("latin-1").replace(f.name, "CFG").splitlines()]
     seen = [repr(x) for x in server.seen]
+    if case.get("any_field_order"):
+        out = [" ".join(x.split()[:4] + sorted(x.split()[4:])) if x.startswith("HEADERS") else x for x in out]
     if case.get("unordered"):
         out, seen, logged = sorted(out), sorted(seen), sorted(logged)
     if status is not None:

@@ -3,6 +3,7 @@
 every answer checked against its request.
 
     python3 -B h2load.py BINARY SECONDS SEED [listen lines...]
+    TLS=1 ...      over TLS, HTTP/2 agreed by ALPN, with a certificate made here
 
 4 threads, http-reuse always. The server answers GET /S/N/K with N bytes made
 from K, POST with what it was sent. Streams are reset at random, windows are
@@ -14,7 +15,9 @@ import asyncio
 import hashlib
 import os
 import random
+import ssl
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -83,8 +86,10 @@ class Stream:
         self.cl = self.post and rng.random() < 0.5
 
 
-async def connection(port, rng, stats, until, keys):
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+async def connection(port, rng, stats, until, keys, tls):
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=tls)
+    if tls:
+        assert writer.get_extra_info("ssl_object").selected_alpn_protocol() == "h2"
     initial = rng.choice([65535, 1000, 200000])
     queue = bytearray()
 
@@ -206,9 +211,19 @@ async def main():
     binary, seconds, seed = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
     server = await asyncio.start_server(serve, "127.0.0.1", 0)
     fe, sp = free_port(), server.sockets[0].getsockname()[1]
+    tls, bind = None, "proto h2"
+    if os.environ.get("TLS"):
+        here = tempfile.mkdtemp()
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                        "-keyout", here + "/key", "-out", here + "/crt"], check=True, capture_output=True)
+        with open(here + "/full", "w") as out:
+            out.write(open(here + "/crt").read() + open(here + "/key").read())
+        tls, bind = ssl.create_default_context(cafile=here + "/crt"), "ssl crt %s/full alpn h2,http/1.1" % here
+        tls.check_hostname = False
+        tls.set_alpn_protocols(["h2"])
     config = ("global\n    nbthread 4\ndefaults\n    mode http\n    timeout client 20s\n    timeout server 20s\n"
-              "    timeout connect 5s\n    http-reuse always\nlisten li\n    bind 127.0.0.1:%d proto h2\n"
-              "    server s1 127.0.0.1:%d\n" % (fe, sp)) + "".join("    %s\n" % x for x in sys.argv[4:])
+              "    timeout connect 5s\n    http-reuse always\nlisten li\n    bind 127.0.0.1:%d %s\n"
+              "    server s1 127.0.0.1:%d\n" % (fe, bind, sp)) + "".join("    %s\n" % x for x in sys.argv[4:])
     with tempfile.NamedTemporaryFile("w", suffix=".cfg") as f:
         f.write(config)
         f.flush()
@@ -226,7 +241,7 @@ async def main():
         watcher = asyncio.create_task(watch())
         rng = random.Random(seed)
         keys, until = [seed * 1000000], time.time() + seconds
-        await asyncio.gather(*[connection(fe, random.Random(rng.random()), stats, until, keys)
+        await asyncio.gather(*[connection(fe, random.Random(rng.random()), stats, until, keys, tls)
                                for _ in range(CONNECTIONS)])
         alive = proxy.returncode is None
         await asyncio.sleep(0.3)

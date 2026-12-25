@@ -40,8 +40,8 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/h2flood.py target/debug
 `h2frames.py` sends raw frames, so no HTTP/2 library is needed, and diffs frames, server and log lines. Case files:
 `cases_h2.py` (messages, timeouts, flow control), `_frames` (invalid ones), `_abort`, `_rules`, `_more` (header blocks,
 trailers, windows), `_stop` (soft stop, idle timers), `_upgrade`, `_streams`, `_filters` (Lua waits, compression,
-tunnels), `_tune`. Only `big`, `big-wu` and `max-frame` differ: how a body is cut into DATA frames follows the reads
-from the server. A field sent without Huffman and without the table keeps requests readable in a diff.
+tunnels), `_services` (Lua services), `_tune`. `TLS=1` runs `h2load.py` over ALPN. What differs for good: how a body is
+cut into DATA frames (`big`, `max-frame`, `large`), which follows the reads from the server. A field sent without Huffman and without the table keeps requests readable in a diff.
 
 What the reference does, where guessing goes wrong:
 

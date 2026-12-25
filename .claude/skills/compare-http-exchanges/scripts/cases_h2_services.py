@@ -56,7 +56,7 @@ COMP = "\n    filter compression\n    compression algo gzip\n    compression typ
 
 
 def c(name, service, steps, config="", **kw):
-    return dict(name=name, client=HI + steps, config=config + "\n    http-request use-service lua." + service, **kw)
+    return dict(name=name, any_field_order=True, client=HI + steps, config=config + "\n    http-request use-service lua." + service, **kw)
 
 
 CASES = [
