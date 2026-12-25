@@ -575,6 +575,39 @@ fn streams_and_failed_sessions_are_logged() {
     assert!(refused.ends_with("/0/0/0 \"<BADREQ>\"\n"), "{refused}");
 }
 
+#[test]
+fn a_stream_answered_early_ends_before_its_request_does() {
+    let syslog = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    syslog
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout");
+    let log = syslog.local_addr().expect("address").port();
+    let (answering, _seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let fe = free_port();
+    let _proxy = Proxying::start(&format!(
+        "{DEFAULTS}listen li\n    bind 127.0.0.1:{fe}\n    server s 127.0.0.1:{answering}\n    \
+         http-request deny if {{ path /deny }}\n    log 127.0.0.1:{log} format raw local0\n    \
+         log-format \"%ST %ts %b/%s\"\n"
+    ));
+    let line = || {
+        let mut buffer = [0; 1024];
+        let read = syslog
+            .recv(&mut buffer)
+            .expect("a line while the body is outstanding");
+        String::from_utf8_lossy(&buffer[..read]).into_owned()
+    };
+    let mut client = connect(fe);
+    let head = "POST /deny HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nab";
+    client.write_all(head.as_bytes()).expect("send");
+    assert_eq!(line(), "403 PR li/<NOSRV>\n");
+    // What is left is read, and the next request then served.
+    client
+        .write_all(b"cdGET /a HTTP/1.1\r\nHost: a\r\n\r\n")
+        .expect("send");
+    assert!(read_to(&mut client, "ok").contains("200 OK"));
+    assert_eq!(line(), "200 -- li/s\n");
+}
+
 /// What the command line at `path` answers to `commands`.
 pub(crate) fn command(path: &Path, commands: &str) -> String {
     let mut client = std::os::unix::net::UnixStream::connect(path).expect("connect");
