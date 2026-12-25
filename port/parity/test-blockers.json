@@ -154,14 +154,6 @@
  },
  {
   "alone": 1,
-  "cause": "feature PCRE2",
-  "examples": [
-   "reg-tests/http-rules/map_redirect.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "feature PROMEX",
   "examples": [
    "reg-tests/contrib/prometheus.vtc"
