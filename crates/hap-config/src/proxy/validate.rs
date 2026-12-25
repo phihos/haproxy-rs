@@ -25,9 +25,9 @@ use crate::certificates::{self, Certificates, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::filters::{self, FilterConfig, bwlim};
-use crate::sections::cache::Caches;
 use crate::global::{Global, System};
 use crate::sections::Sections;
+use crate::sections::cache::Caches;
 use crate::sections::mailers::Mailers;
 use crate::sections::userlist::Userlists;
 
@@ -897,12 +897,7 @@ impl Checks<'_> {
 
 /// `flt_check()` and `flt_check_instances()`: alerts about every filter that
 /// cannot work and returns how many.
-fn check_filters(
-    list: &[Proxy],
-    proxy: &Proxy,
-    caches: &Caches,
-    diag: &mut Diagnostics,
-) -> usize {
+fn check_filters(list: &[Proxy], proxy: &Proxy, caches: &Caches, diag: &mut Diagnostics) -> usize {
     let mut errors = 0;
     if proxy.filters.legacy
         && let Some(message) = filters::cache::check_compression(proxy)

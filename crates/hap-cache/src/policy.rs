@@ -10,7 +10,7 @@ use hap_http::method::Method;
 use sha1::{Digest, Sha1};
 
 use crate::date;
-use crate::vary::{SecondaryKey, SECONDARY_KEY_LEN};
+use crate::vary::{SECONDARY_KEY_LEN, SecondaryKey};
 
 /// `CACHE_ENTRY_MAX_AGE`
 pub(crate) const MAX_AGE: u32 = 2_147_483_648;
@@ -37,9 +37,7 @@ fn is(value: &[u8], word: &str) -> bool {
 }
 
 fn begins(value: &[u8], word: &str) -> bool {
-    value
-        .get(..word.len())
-        .is_some_and(|start| is(start, word))
+    value.get(..word.len()).is_some_and(|start| is(start, word))
 }
 
 /// What a transaction says about caching (`TX_CACHE*` and `TX_CACHEABLE`).
@@ -268,7 +266,8 @@ pub fn lifetime(response: &Message, max_age: u32, now: i64) -> Lifetime {
         }
     }
     let mut expires = None;
-    if shared.is_none() && private.is_none()
+    if shared.is_none()
+        && private.is_none()
         && let Some(value) = first(response, b"expires", true)
     {
         // A date in the past, or no date at all, is already expired.

@@ -71,7 +71,10 @@ fn parse_encoding(value: &[u8]) -> Option<(u32, bool)> {
         b'g' => &[(b"zip", encoding::GZIP)],
         b'i' => &[(b"dentity", encoding::IDENTITY)],
         b'p' => &[(b"ack200-gzip", encoding::PACK200_GZIP)],
-        b'x' => &[(b"-gzip", encoding::GZIP), (b"-compress", encoding::COMPRESS)],
+        b'x' => &[
+            (b"-gzip", encoding::GZIP),
+            (b"-compress", encoding::COMPRESS),
+        ],
         b'z' => &[(b"std", encoding::ZSTD)],
         b'*' => &[(b"", encoding::STAR)],
         _ => return None,
@@ -242,7 +245,10 @@ mod tests {
     #[test]
     fn encodings_are_read_by_their_beginning() {
         assert_eq!(parse_encoding(b"gzip"), Some((encoding::GZIP, false)));
-        assert_eq!(parse_encoding(b"x-compress"), Some((encoding::COMPRESS, false)));
+        assert_eq!(
+            parse_encoding(b"x-compress"),
+            Some((encoding::COMPRESS, false))
+        );
         assert_eq!(parse_encoding(b"bogus"), Some((0, false)));
         assert_eq!(parse_encoding(b"gzipp"), None);
         assert_eq!(parse_encoding(b"snappy"), None);

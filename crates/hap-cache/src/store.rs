@@ -44,6 +44,9 @@ pub struct Settings {
     pub early_hints_ratio: u8,
     /// Bytes of hints one response can give (`tune.bufsize`).
     pub hint_room: usize,
+    /// The body bytes C holds in one block of a message, for each of which it
+    /// counts four more.
+    pub data_block: usize,
 }
 
 /// Names and values one after the other.
@@ -53,7 +56,8 @@ struct Fields(Vec<u8>);
 impl Fields {
     fn push(&mut self, name: &[u8], value: &[u8]) {
         self.0.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        self.0.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        self.0
+            .extend_from_slice(&(value.len() as u32).to_le_bytes());
         self.0.extend_from_slice(name);
         self.0.extend_from_slice(value);
     }
@@ -267,7 +271,9 @@ impl State {
         if entry.signature == 0 {
             return None;
         }
-        let variants = self.index[tree(entry.tree_key)].get(&entry.tree_key)?.clone();
+        let variants = self.index[tree(entry.tree_key)]
+            .get(&entry.tree_key)?
+            .clone();
         let from = variants.iter().position(|&id| id == first)?;
         let mut found = None;
         for &id in &variants[from..] {
@@ -452,7 +458,11 @@ impl State {
     fn abort(&mut self, settings: &Settings, id: u64) {
         self.release_entry(id);
         self.reattach(settings, id);
-        if self.rows.get(&id).is_some_and(|r| r.holds == 0 && r.entry.tree_key == 0) {
+        if self
+            .rows
+            .get(&id)
+            .is_some_and(|r| r.holds == 0 && r.entry.tree_key == 0)
+        {
             self.evict(id);
         }
     }
@@ -486,12 +496,9 @@ impl State {
         // 64 bits: the product of two settings.
         let cap = u64::from(settings.blocks) * u64::from(settings.early_hints_ratio) / 100;
         let can_strip = u64::from(self.hints_blocks) < cap;
-        let cold = |rows: &HashMap<u64, Row>, id: &u64| {
-            rows.get(id).is_some_and(|row| row.holds == 0)
-        };
-        if !can_strip
-            && let Some(&id) = self.hints.values().find(|id| cold(&self.rows, id))
-        {
+        let cold =
+            |rows: &HashMap<u64, Row>, id: &u64| rows.get(id).is_some_and(|row| row.holds == 0);
+        if !can_strip && let Some(&id) = self.hints.values().find(|id| cold(&self.rows, id)) {
             self.evict(id);
             return true;
         }
@@ -728,6 +735,10 @@ pub struct Writer {
     cache: Arc<Cache>,
     row: u64,
     stored: Option<Stored>,
+    /// The bytes of the message in C's buffers so far, the head included, and
+    /// the blocks of body data counted for them.
+    filled: usize,
+    blocks: usize,
     done: bool,
 }
 
@@ -754,6 +765,8 @@ impl Writer {
             return false;
         }
         self.stored = Some(stored);
+        // The body begins in the buffer which has the head.
+        self.filled = length;
         self.date(meta, now);
         true
     }
@@ -801,12 +814,16 @@ impl Writer {
         }
     }
 
-    /// One block of the body.
+    /// Bytes of the body. They are counted as C holds them when they come as
+    /// fast as they can, whatever the pieces they arrive in here.
     #[must_use]
     pub fn data(&mut self, data: &[u8]) -> bool {
-        if !self.take(4 + data.len()) {
+        let filled = self.filled + data.len();
+        let blocks = filled.div_ceil(self.cache.settings.data_block.max(1));
+        if !self.take(4 * (blocks - self.blocks) + data.len()) {
             return false;
         }
+        (self.filled, self.blocks) = (filled, blocks);
         if let Some(stored) = &mut self.stored {
             stored.body.extend_from_slice(data);
         }
@@ -890,8 +907,10 @@ pub struct Shown {
 
 impl Cache {
     pub fn new(name: Vec<u8>, settings: Settings) -> Arc<Cache> {
-        let mut state = State::default();
-        state.available = settings.blocks;
+        let mut state = State {
+            available: settings.blocks,
+            ..State::default()
+        };
         state.push_back(Segment::Free(settings.blocks));
         Arc::new(Cache {
             name,
@@ -939,9 +958,7 @@ impl Cache {
                     found.hints = stored.hints(settings.hint_room);
                     let cap = u64::from(settings.blocks) * u64::from(settings.early_hints_ratio);
                     let cold = state.rows.get(&id).is_some_and(|r| r.holds == 0);
-                    if !found.hints.is_empty()
-                        && cold
-                        && u64::from(state.hints_blocks) < cap / 100
+                    if !found.hints.is_empty() && cold && u64::from(state.hints_blocks) < cap / 100
                     {
                         state.strip(id, found.hints.clone());
                     }
@@ -1061,6 +1078,8 @@ impl Cache {
             cache: self.clone(),
             row: id,
             stored: None,
+            filled: 0,
+            blocks: 0,
             done: false,
         })
     }
@@ -1075,7 +1094,10 @@ impl Cache {
         for part in from.tree..TREES {
             for (&at, list) in state.index[part].range(key..) {
                 if shown.len() >= most {
-                    let next = Position { tree: part, key: at };
+                    let next = Position {
+                        tree: part,
+                        key: at,
+                    };
                     return (shown, Some(next));
                 }
                 let Some(row) = list.first().and_then(|id| state.rows.get(id)) else {

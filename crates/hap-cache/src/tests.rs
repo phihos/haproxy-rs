@@ -14,6 +14,7 @@ fn settings(blocks: u32) -> Settings {
         early_hints: false,
         early_hints_ratio: 25,
         hint_room: 16384,
+        data_block: 15320,
     }
 }
 

@@ -270,6 +270,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         caches: filters::cache::Caches::new(
             std::mem::take(&mut setup.caches),
             global.tune.bufsize as usize,
+            max_rewrite,
             setup.seed,
         ),
         anon_key: AtomicU32::new(0),

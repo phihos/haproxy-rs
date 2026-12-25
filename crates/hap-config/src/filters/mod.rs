@@ -10,8 +10,8 @@
 //! [`Filters::all`], [`Filters::request`] and [`Filters::response`].
 
 pub mod bwlim;
-pub mod compression;
 pub mod cache;
+pub mod compression;
 mod directives;
 mod instances;
 pub mod trace;

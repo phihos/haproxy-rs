@@ -11,7 +11,7 @@ use hap_cache::{
     link_hints, not_modified, reduce, set_encoding, signature, stored_age,
 };
 use hap_config::sections::cache::{CacheSection, EarlyHints};
-use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
+use hap_http::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
 use hap_sample::Direction;
 
@@ -36,7 +36,12 @@ pub(crate) struct Caches {
 }
 
 impl Caches {
-    pub fn new(sections: Vec<CacheSection>, buffer_size: usize, seed: u64) -> Caches {
+    pub fn new(
+        sections: Vec<CacheSection>,
+        buffer_size: usize,
+        max_rewrite: usize,
+        seed: u64,
+    ) -> Caches {
         let list = sections
             .into_iter()
             .map(|config| {
@@ -47,6 +52,7 @@ impl Caches {
                     early_hints: config.early_hints != EarlyHints::Off,
                     early_hints_ratio: config.early_hints_ratio,
                     hint_room: buffer_size,
+                    data_block: buffer_size.saturating_sub(BUFFER_HEADER_SIZE + max_rewrite),
                 };
                 let cache = Cache::new(config.name.clone(), settings);
                 Entry { config, cache }
@@ -447,9 +453,7 @@ impl Delivery {
     /// Puts the head into the response.
     fn head(&self, response: &mut Message) -> Option<()> {
         let stored = &self.hit.stored;
-        response
-            .push(Block::Response(stored.status.clone()))
-            .ok()?;
+        response.push(Block::Response(stored.status.clone())).ok()?;
         for (name, value) in stored.headers() {
             let field = Field {
                 name: name.to_vec(),
