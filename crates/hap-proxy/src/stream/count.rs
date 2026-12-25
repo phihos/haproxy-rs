@@ -87,6 +87,12 @@ impl Stream<'_> {
     pub(super) fn count_verdict(&mut self, verdict: &Verdict<'_>, phase: Phase) {
         let request = phase == Phase::Request;
         match verdict {
+            // `silent-drop` refuses the request whichever way the rules run
+            // (`tcp_exec_action_silent_drop`).
+            Verdict::SilentDrop(_) if !request => {
+                self.response_refused = true;
+                self.count_content_refusal(true);
+            }
             Verdict::Deny(_)
             | Verdict::Forbid
             | Verdict::Tarpit(_)

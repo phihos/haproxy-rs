@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::acl::AclSet;
 use crate::args::ArgType;
-use crate::context::{Condition, Context, Direction, Measure};
+use crate::context::{Context, Direction, Measure};
 use crate::expr::{Expr, ParseEnv};
 use crate::logformat::{self, ALIASES};
 use crate::place::val;
@@ -238,14 +238,6 @@ impl Context for Nothing {
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
         // the master's identifier is missing in C too
         if master { None } else { self.ask() }
-    }
-
-    fn condition(&self, _: Condition) -> bool {
-        self.ask()
-    }
-
-    fn debug_event(&mut self, _: &[u8], _: &[u8]) {
-        self.ask()
     }
 
     fn measure(&self, what: Measure) -> Option<i64> {

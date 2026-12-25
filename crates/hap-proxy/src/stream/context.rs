@@ -352,8 +352,9 @@ impl LogContext for Stream<'_> {
 
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
         match end {
-            Endpoint::Client => log::address(self.session.source),
-            Endpoint::Frontend => log::address(self.session.destination),
+            // As `set-src` and `set-dst` have left them for this stream.
+            Endpoint::Client => log::address(self.client.source),
+            Endpoint::Frontend => log::address(self.client.destination),
             Endpoint::BackendSource => self.record.source_address,
             Endpoint::Server => self.record.server_address,
         }
