@@ -183,6 +183,11 @@ pub async fn open(
                     record.source_address =
                         Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
                 }
+                // A limit which has passed (`set-timeout connect` with a value
+                // past 31 bits) does not wait for what is under way.
+                if limit == Some(Duration::ZERO) {
+                    return Err(Failure::Timeout);
+                }
                 let mut transport = connecting.established().await.map_err(|why| {
                     opening.error = Some(why.code());
                     Failure::Refused

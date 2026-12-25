@@ -501,12 +501,11 @@ fn apply<'a>(
         Action::SetTimeout { kind, value } => {
             let millis = match value {
                 Delay::Millis(millis) => Some(*millis),
-                // A negative one is over before it starts.
+                // C keeps the low 32 bits of the number.
                 Delay::Expression(expr) => expr
                     .fetch_as(opt::FINAL, SmpType::Sint, as_context(target))
                     .map(|sample| match sample.data {
-                        Data::Sint(time) if time < 0 => 1,
-                        Data::Sint(time) => time.min(i64::from(i32::MAX)) as u32,
+                        Data::Sint(time) => time as u32,
                         _ => 0,
                     }),
             };

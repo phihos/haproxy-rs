@@ -382,7 +382,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         let opened = if !allowed {
             Err(server::Failure::Refused)
         } else {
-            let connect_limit = stream.timeouts.connect(&backend.timeouts);
+            let connect_limit = stream.timeouts.connect();
             let Stream { record, pipe, .. } = &mut *stream;
             let open = server::open(
                 &settings,
@@ -457,7 +457,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     let header = &lease.key.proxy;
     // With TLS it went out ahead of the handshake.
     if !with_tls && !header.is_empty() {
-        let limit = stream.timeouts.connect(&backend.timeouts);
+        let limit = stream.timeouts.connect();
         if write_all(&mut transport, header, limit).await.is_err() {
             end(stream, b'S', b'C');
             return Next::End;

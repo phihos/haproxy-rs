@@ -39,5 +39,14 @@ case("tunnel-short", ["http-request set-timeout tunnel 300ms"], TUN, serve=up, w
 case("tunnel-long", ["timeout tunnel 300ms", "http-request set-timeout tunnel 3s"], TUN, serve=up, wait=1.5)
 case("tunnel-response", ["http-response set-timeout tunnel 300ms"], TUN, serve=up, wait=1.5)
 case("other-backend", ["http-request set-timeout server 3s", "http-request set-timeout client 3s", "http-request set-timeout tunnel 3s", "http-request set-timeout queue 3s", "http-request set-timeout tarpit 3s", "http-request set-timeout connect 3s", "default_backend d", "backend d", "server x 127.0.0.1:{s1}"])
+# A value past 31 bits has expired before the wait.
+quick = ["req", OK] if False else ["req", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"]
+for value in ("int(-1)", "int(99999999999)", "int(2147483648)", "int(4294967296)"):
+    for kind in ("client", "server", "connect", "queue", "tunnel", "tarpit"):
+        rules = ["http-request set-timeout %s %s" % (kind, value)]
+        if kind == "tarpit":
+            rules.append("http-request tarpit")
+        send, serve = (P, quick) if kind == "client" else (TUN, up) if kind == "tunnel" else (G, late)
+        case("%s-%s" % (value, kind), rules, send, serve=serve, wait=1.5)
 case("return", ["http-request set-timeout server 3s", "http-request return status 200"])
 case("deny", ["http-request deny"])

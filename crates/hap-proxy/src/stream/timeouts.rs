@@ -10,7 +10,30 @@ use hap_config::proxy::http_rules::TimeoutKind;
 
 use crate::server::millis;
 
-/// Milliseconds; 0 is not set.
+/// C's ticks of 32 bits, for a timer which is set and looked at in the same
+/// millisecond (`timeout connect`, `queue` and `tarpit`): 0 is not set, and a
+/// value whose top bit is set puts the expiry in the past (`tick_add`,
+/// `tick_is_expired`), which is at once.
+fn ticks(value: u32) -> Option<Duration> {
+    if value.cast_signed() < 0 {
+        Some(Duration::ZERO)
+    } else {
+        millis(value)
+    }
+}
+
+/// The same for the two sides, whose timers count from the last traffic. The
+/// one value whose top bit is set and which lies ahead as soon as time has
+/// passed since then is 2^31: it is waited for.
+fn idle_ticks(value: u32) -> Option<Duration> {
+    if value == 1 << 31 {
+        millis(value)
+    } else {
+        ticks(value)
+    }
+}
+
+/// Milliseconds as `set-timeout` stored them; 0 is not set.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Timeouts {
     client: u32,
@@ -19,6 +42,9 @@ pub(crate) struct Timeouts {
     queue: u32,
     tunnel: u32,
     tarpit: u32,
+    /// A server has been connected: from then on a server side of 0 is what
+    /// a rule has asked for, no limit.
+    connected: bool,
 }
 
 impl Timeouts {
@@ -49,6 +75,7 @@ impl Timeouts {
 
     /// A server is connected: what no rule has set is the backend's.
     pub fn connected(&mut self, backend: &Configured) {
+        self.connected = true;
         if self.server == 0 {
             self.server = backend.server;
         }
@@ -66,6 +93,8 @@ impl Timeouts {
         }
     }
 
+    /// `set-timeout`: C keeps the low 32 bits of the number
+    /// (`stream_set_timeout`).
     pub fn set(&mut self, kind: TimeoutKind, millis: u32) {
         let slot = match kind {
             TimeoutKind::Client => &mut self.client,
@@ -78,51 +107,55 @@ impl Timeouts {
         *slot = millis;
     }
 
-    /// The value of `cur_<kind>_timeout`.
-    pub fn current(&self, kind: TimeoutKind, backend: &Configured) -> u32 {
+    /// The value of `cur_<kind>_timeout`. Those of the two sides are unsigned
+    /// in C (`ioto`), the others are not.
+    pub fn current(&self, kind: TimeoutKind, backend: &Configured) -> i64 {
+        let signed = |value: u32| i64::from(value.cast_signed());
         match kind {
-            TimeoutKind::Client => self.client,
-            TimeoutKind::Server => self.server,
-            TimeoutKind::Connect => self.connect,
-            TimeoutKind::Queue => self.queue,
-            TimeoutKind::Tunnel => self.tunnel,
-            TimeoutKind::Tarpit if self.tarpit != 0 => self.tarpit,
-            TimeoutKind::Tarpit => backend.tarpit,
+            TimeoutKind::Client => self.client.into(),
+            TimeoutKind::Server => self.server.into(),
+            TimeoutKind::Connect => signed(self.connect),
+            TimeoutKind::Queue => signed(self.queue),
+            TimeoutKind::Tunnel => signed(self.tunnel),
+            TimeoutKind::Tarpit if self.tarpit != 0 => signed(self.tarpit),
+            TimeoutKind::Tarpit => signed(backend.tarpit),
         }
     }
 
     pub fn client(&self) -> Option<Duration> {
-        millis(self.client)
+        idle_ticks(self.client)
     }
 
-    /// `timeout server` once the stream is past connecting.
+    /// `timeout server`; before a server is connected, what it will be.
     pub fn server(&self, backend: &Configured) -> Option<Duration> {
-        millis(match self.server {
-            0 => backend.server,
-            set => set,
-        })
+        idle_ticks(self.server_side(self.server, backend.server))
     }
 
-    pub fn connect(&self, backend: &Configured) -> Option<Duration> {
-        millis(match self.connect {
-            0 => backend.connect,
-            set => set,
-        })
-    }
-
-    pub fn queue(&self) -> Option<Duration> {
-        millis(self.queue)
-    }
-
+    /// `timeout tunnel`, likewise.
     pub fn tunnel(&self, backend: &Configured) -> Option<Duration> {
-        millis(match self.tunnel {
-            0 => backend.tunnel,
-            set => set,
-        })
+        idle_ticks(self.server_side(self.tunnel, backend.tunnel))
+    }
+
+    fn server_side(&self, set: u32, configured: u32) -> u32 {
+        if set == 0 && !self.connected {
+            configured
+        } else {
+            set
+        }
+    }
+
+    /// `timeout connect`, once the backend is chosen.
+    pub fn connect(&self) -> Option<Duration> {
+        ticks(self.connect)
+    }
+
+    /// `timeout queue`, likewise.
+    pub fn queue(&self) -> Option<Duration> {
+        ticks(self.queue)
     }
 
     pub fn tarpit(&self, backend: &Configured) -> Option<Duration> {
-        millis(match self.tarpit {
+        ticks(match self.tarpit {
             0 => backend.tarpit,
             set => set,
         })
@@ -184,5 +217,23 @@ mod tests {
         timeouts.tunnelled();
         assert_eq!(timeouts.current(TimeoutKind::Client, &proxy), 5);
         assert_eq!(timeouts.current(TimeoutKind::Server, &proxy), 5);
+    }
+
+    #[test]
+    fn a_value_past_31_bits_has_expired() {
+        let proxy = configured();
+        let mut timeouts = Timeouts::new(&proxy);
+        for kind in [TimeoutKind::Client, TimeoutKind::Tunnel] {
+            timeouts.set(kind, u32::MAX);
+        }
+        assert_eq!(timeouts.client(), Some(Duration::ZERO));
+        assert_eq!(timeouts.tunnel(&proxy), Some(Duration::ZERO));
+        assert_eq!(timeouts.current(TimeoutKind::Client, &proxy), 0xffff_ffff);
+        assert_eq!(timeouts.current(TimeoutKind::Tunnel, &proxy), -1);
+        timeouts.set(TimeoutKind::Client, 1 << 31);
+        assert_eq!(timeouts.client(), Some(Duration::from_millis(1 << 31)));
+        timeouts.connected(&proxy);
+        timeouts.set(TimeoutKind::Server, 0);
+        assert_eq!(timeouts.server(&proxy), None);
     }
 }

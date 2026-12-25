@@ -48,7 +48,7 @@ impl hap_sample::Context for Stream<'_> {
             _ => return None,
         };
         let backend = &self.shared.proxies[self.backend].timeouts;
-        Some(self.timeouts.current(kind, backend).into())
+        Some(self.timeouts.current(kind, backend))
     }
 
     fn condition(&self, what: Condition) -> bool {

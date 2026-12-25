@@ -416,7 +416,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             }
             Found::Stream(handle) => {
                 // Another stream may still be making the connection.
-                let limit = stream.timeouts.connect(&backend.timeouts);
+                let limit = stream.timeouts.connect();
                 let ready = {
                     let (mut request, _) = client.split();
                     let ready = async {
@@ -534,7 +534,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             &options,
             &mut stream.record,
             &mut opening,
-            stream.timeouts.connect(&backend.timeouts),
+            stream.timeouts.connect(),
             // abortonclose, which HTTP has unless told otherwise
             request.gone(None),
         )
@@ -553,7 +553,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         }
     };
     if opening.tls.is_none() && !proxy_header.is_empty() {
-        let limit = stream.timeouts.connect(&backend.timeouts);
+        let limit = stream.timeouts.connect();
         if write_all(&mut transport, &proxy_header, limit)
             .await
             .is_err()
@@ -2291,7 +2291,12 @@ async fn receive_response<'r>(
             .chain(content_waits)
             .chain(content.wake())
             .min();
+        // One which has expired before the wait (`set-timeout` with a value
+        // past 31 bits) does not look for what may still come.
+        let expired = timeout == Some(Duration::ZERO);
         let read = parked!(tokio::select! {
+            biased;
+            () = std::future::ready(()), if expired => Some(Err(ReadError::TimedOut)),
             read = source.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
         });
