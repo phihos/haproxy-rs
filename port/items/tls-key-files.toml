@@ -13,4 +13,6 @@ stays a deviation with that reason in one sentence. Until something works a star
 Private keys encrypted with PBES1, PKCS#12 PBE (RC2, RC4, 3DES), DES, Camellia and ARIA, also the old PEM form with DEK-Info. Reading a key at the start handles no attacker's input in time, but the result is a secret.
 Chains with the extensions of RFC 3779, name constraints on xn-- mail addresses, revocation lists with an extension that cannot be read: do what C does. See the last report of tls-frontend for what is missing.
 Proof: keys made by openssl with every algorithm it lists, compare-certificates, the certificate cases of compare-tls-handshakes.
+From cli-ssl: the pass phrase command is not run for payloads of set ssl cert, only phrases known from the start are tried; for some damaged .key payloads ours says "Transaction created", C "unsupported".
+The certificate and CRL reader takes some damaged files which C refuses (invalid utf8string is one), at -c too: ssl_fuzz.py of compare-cli and certfuzz.py find them. Accepting more than C is a fault here.
 """

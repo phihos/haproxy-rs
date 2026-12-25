@@ -18,4 +18,5 @@ After samples-tls-servers: ssl_bc_unique_id and ssl_bc_session_key like their fc
 in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Resumption towards servers happens less often than in C (2118 against 294 full handshakes in 20000 requests): keep a session per thread. allow-0rtt on both sides
 (ssl/tls12_0rtt_*.vtc, tls13_0rtt_*.vtc), generate-certificates (ssl/ssl_generate_certificate.vtc).
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/tls12_0rtt_stateful.vtc, ssl/tls12_0rtt_stateless.vtc, ssl/tls13_0rtt_stateful.vtc, ssl/tls13_0rtt_stateless.vtc.
+From cli-ssl: add ssl crt-list takes `allow-0rtt` with a warning and offers no early data, and refuses npn and ktls: bring them in line when 0-RTT is served.
 """

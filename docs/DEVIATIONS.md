@@ -54,3 +54,5 @@ Differences of today which are not forced. Each has a work item, and a start ref
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
+- Certificates over the CLI: the commands about OCSP are missing, `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
+  stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.

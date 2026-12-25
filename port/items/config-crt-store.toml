@@ -9,4 +9,5 @@ vtc = []
 details = """
 The section crt-store with crt-base, key-base, every option of `load`, names and aliases used by bind lines, crt-lists, servers, jwt_* converters and the runtime API (@store/name), and what C says about conflicts. 5 tests use it.
 Before the start: choose `vtc` and `strict` groups.
+From cli-ssl: certificates of crt-store sections have to be known to the ssl commands of the CLI, and `add ssl crt-list` takes their options.
 """

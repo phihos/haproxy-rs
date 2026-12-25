@@ -43,7 +43,7 @@ if sys.argv[1:] == ["--plan"]:
 UPSTREAM = (ROOT / "../upstream/ref").resolve()
 binary, only = Path(sys.argv[1]).resolve(), sys.argv[2:]
 items = {f.stem: tomllib.loads(f.read_text()) for f in sorted((ROOT / "port/items").glob("*.toml"))}
-wanted = {n: d for n, d in items.items() if d["status"] == "ready" and d["vtc"] and (not only or n in only)}
+wanted = {n: d for n, d in items.items() if (d["status"] == "ready" or n in only) and d["vtc"] and (not only or n in only)}
 tests = sorted({t for d in wanted.values() for t in d["vtc"]})
 found = vtc.run(tests, UPSTREAM, binary, UPSTREAM / "../bin/vtest", jobs=3, retry=False)
 for name, item in wanted.items():
