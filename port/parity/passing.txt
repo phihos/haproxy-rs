@@ -230,8 +230,15 @@ reg-tests/jwt/jwt_decrypt_direct_cek.vtc
 reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc
 reg-tests/log/last_rule.vtc
 reg-tests/log/load_balancing.vtc
+reg-tests/log/log_cbor.vtc
+reg-tests/log/log_escaping.vtc
 reg-tests/log/log_filtering.vtc
+reg-tests/log/log_forward.vtc
+reg-tests/log/log_forward_tcp_close.vtc
+reg-tests/log/log_json.vtc
 reg-tests/log/log_uri.vtc
+reg-tests/log/ring_sanitize.vtc
+reg-tests/log/ring_unix_log_forward.vtc
 reg-tests/log/wrong_ip_port_logging.vtc
 reg-tests/lua/applet_error.vtc
 reg-tests/lua/bad_http_clt_req_duration.vtc
@@ -324,6 +331,7 @@ reg-tests/ssl/del_ssl_crt-list.vtc
 reg-tests/ssl/dynamic_server_ssl.vtc
 reg-tests/ssl/h2_fe_enabled.vtc
 reg-tests/ssl/issuers_chain_path.vtc
+reg-tests/ssl/log_forward_ssl.vtc
 reg-tests/ssl/new_del_ssl_cafile.vtc
 reg-tests/ssl/new_del_ssl_crlfile.vtc
 reg-tests/ssl/ocsp_compat_check.vtc
