@@ -555,6 +555,13 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         single = Some(lease);
     }
     stream.count_connection(false);
+    // A client's time which has run out before the server is connected
+    // (`set-timeout client` with what becomes no time at all).
+    if stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete() {
+        stream.end(b"cC");
+        stream.status = 400;
+        return Connected::Ended(refuse(stream, client, 400).await);
+    }
     let mut opening = server::Opening::new(tls);
     let opened = {
         let (mut request, _) = client.split();
