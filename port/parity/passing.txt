@@ -146,6 +146,7 @@ reg-tests/http-messaging/h1_to_h2_upgrade.vtc
 reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc
 reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
+reg-tests/http-messaging/h2_1xx_clen_to_h1.vtc
 reg-tests/http-messaging/h2_connect_1xx.vtc
 reg-tests/http-messaging/h2_desync_attacks.vtc
 reg-tests/http-messaging/h2_to_h1.vtc
@@ -165,6 +166,7 @@ reg-tests/http-messaging/http_transfer_encoding.vtc
 reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
 reg-tests/http-messaging/httpclose.vtc
+reg-tests/http-messaging/protocol_upgrade.vtc
 reg-tests/http-messaging/scheme_based_normalize.vtc
 reg-tests/http-messaging/srv_ws.vtc
 reg-tests/http-messaging/truncated.vtc

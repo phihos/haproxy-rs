@@ -1,5 +1,5 @@
 title = "Three faults seen with HTTP/2 to servers and early answers"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["h2-backend"]
 touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-http/src/h2/"]
