@@ -4,12 +4,12 @@ priority = 5
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/listener/", "crates/hap-net/src/listen.rs"]
 subsystems = []
-upstream = ["src/listener.c: listener_accept(), the choice of the thread and accept_queue_*", "src/cfgparse-listen.c, src/listener.c: shards, tune.listener.multi-queue, tune.listener.default-shards"]
+upstream = ["src/listener.c: listener_accept(), the choice of the thread and accept_queue_*", "src/listener.c: tune.listener.multi-queue"]
 vtc = []
 details = """
 80 connections one after the other on 4 threads: C gives each thread 19 to 21, ours between 3 and 50, whichever thread wakes first. One thread then carries most of the load, and with HTTP/2 to servers most streams share one connection.
 Port the choice of listener_accept(): the two candidates, the load it compares (connections of the listener per thread and the length of the accept queue), the hand-over to the other thread's queue, `thread` on bind lines, thread groups,
-tune.listener.multi-queue on, fair and off, maxconn, maxaccept and rate limits counted as in C. `shards` on bind lines (by-thread, by-group, a number) refuse the start today and belong here.
+tune.listener.multi-queue on, fair and off, maxconn, maxaccept and rate limits counted as in C. `shards` on bind lines stay with frontend-details, which comes after this.
 A connection handed over wakes the other thread at once and is not lost when that thread stops or the listener closes.
 Proof: how 80 and 1000 connections spread with pauses of 0, 2 and 20 ms, idle and with one busy thread, on both proxies, connections kept open and short ones; requests per second and latency with 4 threads before and after, no worse for few connections;
 reload.py and topology.py of compare-with-reference.

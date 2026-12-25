@@ -1,7 +1,7 @@
 title = "Frontends: monitor-uri, shards, thread placement"
 status = "ready"
 priority = 9
-depends_on = ["h1-connections", "process-signals"]
+depends_on = ["h1-connections", "process-signals", "listener-spread"]
 touches = ["crates/hap-proxy/src/listener/shards.rs", "crates/hap-proxy/src/stream/monitor.rs"]
 subsystems = []
 upstream = ["src/http_ana.c: http_process_req_common() on monitors", "src/listener.c, src/protocol.c: shards, thread sets", "src/cpu_topo.c, src/thread.c"]
