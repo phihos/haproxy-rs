@@ -1,7 +1,7 @@
 //! One entry and the handle that holds it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use hap_core::freq::tick;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -24,6 +24,10 @@ pub(crate) struct Entry {
     pub(crate) queued_at: AtomicU32,
     pub(crate) queued_seq: AtomicU64,
     pub(crate) data: RwLock<Data>,
+    /// Its place in the order of updates and what is known of it, see
+    /// [`crate::sync`]. Changed under the lock of the updates.
+    pub(crate) update: AtomicU32,
+    pub(crate) update_state: AtomicU8,
 }
 
 /// Holds an entry of a table: it is neither evicted nor expired while this
@@ -101,6 +105,13 @@ impl EntryRef {
     pub fn touch(&self, now: u32) {
         let expire = tick::add(now, self.table.settings().expire);
         self.expire_at(expire);
+        self.table.updated_here(&self.entry);
+    }
+
+    /// An update from a peer has changed it (`stktable_touch_remote`): it
+    /// takes its place among the updates, if it has none.
+    pub fn touch_remote(&self) {
+        self.table.updated_there(&self.entry);
     }
 
     /// Sets the tick it expires at, as an update from a peer does

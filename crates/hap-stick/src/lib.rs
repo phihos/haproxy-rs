@@ -47,6 +47,7 @@ mod entry;
 mod key;
 mod ops;
 mod settings;
+mod sync;
 mod table;
 mod values;
 

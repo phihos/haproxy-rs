@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Bound;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use hap_core::freq::tick;
 use parking_lot::{RwLock, RwLockWriteGuard};
@@ -17,6 +17,7 @@ use xxhash_rust::xxh64::xxh64;
 use crate::entry::{Entry, EntryRef};
 use crate::key::Key;
 use crate::settings::{DataType, Settings};
+use crate::sync::Sync;
 use crate::values::Layout;
 
 /// `CONFIG_HAP_TBL_BUCKETS` of the reference. `show table` lists bucket by
@@ -99,6 +100,8 @@ pub struct Table {
     /// Numbers the places in the queues.
     queued: AtomicU64,
     random: AtomicU32,
+    /// The order of the updates, of a table which peers are told of.
+    pub(crate) sync: std::sync::OnceLock<Sync>,
 }
 
 impl Table {
@@ -114,6 +117,7 @@ impl Table {
             // As the reference, another walk in every process.
             random: AtomicU32::new(RandomState::new().hash_one(seed) as u32 | 1),
             settings,
+            sync: std::sync::OnceLock::new(),
         })
     }
 
@@ -170,38 +174,63 @@ impl Table {
     /// full table drops its oldest entries for a new one; `None` if it cannot:
     /// with `nopurge`, or if it finds only entries which are held.
     pub fn entry(self: &Arc<Self>, key: &Key, now: u32) -> Option<EntryRef> {
-        let at = self.bucket_of(key.bytes());
         if let Some(found) = self.find(key.bytes()) {
             return Some(found);
         }
         // Room first, then the entry: the count bounds the table.
-        let before = self.used.fetch_add(1, Ordering::Relaxed);
-        if before >= self.settings.size && (self.settings.no_purge || self.evict(now) == 0) {
-            self.used.fetch_sub(1, Ordering::Relaxed);
+        if !self.reserve(now) {
             return None;
         }
         let stored = self.stored(key.bytes());
         // C: the bucket is that of the key asked for, even where the stored
         // one is shorter.
-        let mut bucket = self.buckets[at].write();
-        if let Some(found) = bucket.keys.get(stored) {
-            // made by another thread meanwhile
-            self.used.fetch_sub(1, Ordering::Relaxed);
-            return Some(EntryRef::hold(self, &found.0));
+        let at = self.bucket_of(key.bytes());
+        Some(self.insert(at, stored, tick::add(now, self.settings.expire)))
+    }
+
+    /// What an update from a peer does before it looks for the key
+    /// (`stksess_new`, then `stktable_set_entry`): a full table makes room
+    /// even if it has the key. A new entry expires at `expire`.
+    pub fn entry_from_peer(self: &Arc<Self>, key: &[u8], now: u32, expire: u32) -> Option<EntryRef> {
+        if !self.reserve(now) {
+            return None;
         }
-        let expire = tick::add(now, self.settings.expire);
+        Some(self.insert(self.bucket_of(key), key, expire))
+    }
+
+    /// Takes the room of one entry.
+    fn reserve(&self, now: u32) -> bool {
+        let before = self.used.fetch_add(1, Ordering::Relaxed);
+        if before >= self.settings.size && (self.settings.no_purge || self.evict(now) == 0) {
+            self.used.fetch_sub(1, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
+    /// The entry of `key` in bucket `at`, made to expire at `expire` if there
+    /// is none. Room has been reserved for it.
+    fn insert(self: &Arc<Self>, at: usize, key: &[u8], expire: u32) -> EntryRef {
+        let mut bucket = self.buckets[at].write();
+        if let Some(found) = bucket.keys.get(key) {
+            // there already, or made by another thread meanwhile
+            self.used.fetch_sub(1, Ordering::Relaxed);
+            return EntryRef::hold(self, &found.0);
+        }
         let entry = Arc::new(Entry {
-            key: stored.into(),
+            key: key.into(),
             bucket: at as u8,
             refs: AtomicU32::new(0),
             expire: AtomicU32::new(expire),
             queued_at: AtomicU32::new(0),
             queued_seq: AtomicU64::new(0),
             data: RwLock::new(self.layout.empty()),
+            update: AtomicU32::new(0),
+            update_state: AtomicU8::new(0),
         });
         self.queue(&mut bucket, &entry, expire);
         bucket.keys.insert(ByKey(entry.clone()));
-        Some(EntryRef::hold(self, &entry))
+        EntryRef::hold(self, &entry)
     }
 
     /// Puts `entry` in the queue of its bucket, behind those of the same tick.
@@ -229,7 +258,8 @@ impl Table {
             .keys
             .get(&entry.key[..])
             .is_some_and(|found| Arc::ptr_eq(&found.0, entry));
-        if !there || entry.refs.load(Ordering::Acquire) != 0 || !wanted(entry) {
+        if !there || entry.refs.load(Ordering::Acquire) != 0 || !wanted(entry) || !self.forget(entry)
+        {
             return false;
         }
         bucket.remove(entry);
@@ -285,7 +315,7 @@ impl Table {
                 next = bucket.place_from((place.0, place.1.wrapping_add(1)));
                 let expire = entry.expire.load(Ordering::Relaxed);
                 let held = entry.refs.load(Ordering::Acquire) != 0;
-                if expire != place.0 || held {
+                if expire != place.0 || held || !self.forget(&entry) {
                     // used since it was queued, or in use: queue it again
                     let again = self.queue(&mut bucket, &entry, expire);
                     // It may still be the oldest, and is then the next one
@@ -345,7 +375,7 @@ impl Table {
                 expire = tick::add(now, self.settings.expire);
                 entry.expire.store(expire, Ordering::Relaxed);
             }
-            if tick::is_expired(expire, now) {
+            if tick::is_expired(expire, now) && self.forget(&entry) {
                 bucket.keys.remove(&entry.key[..]);
                 self.used.fetch_sub(1, Ordering::Relaxed);
             } else {
