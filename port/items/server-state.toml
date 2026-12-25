@@ -11,4 +11,5 @@ server-state-file, server-state-base, load-server-state-from-file, show servers 
 The keywords are read by config-state-acme.
 From config-state-acme, which reads and checks all of it (hap-config/src/global/state_load.rs): applying is left, and with it output of -c: C says "Server x/y is DOWN ..., changed from server-state after a reload" there when a file changes the state of a server; add port/configs
 cases for these messages. C also creates and writes the shm-stats-file at -c, ours only checks it. The SRV branches of the complaints were never compared, since they need resolvers.
+From cli-servers: with `init-state down rise 4` C applies the keywords of a configured server in order, and `show servers state` gives check health 4, ours 3.
 """

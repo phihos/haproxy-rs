@@ -13,4 +13,7 @@ Also here, planned nowhere before: HTTP/3 over TCP with TLS and in clear (qmux, 
 All of reg-tests/quic waits for this and quic-backend: take into `vtc` what passes, retry_wildcard, h3_unknown_length_req and stream_max_total first.
 quic-transport left for here and for the QUIC side of servers: a client's 0-RTT, and the store for each server of tokens (Event::NewToken, Connect.token) and 0-RTT parameters; sockets, pacing, the lists of connections, the CLI and the evaluation of quic-initial rules.
 Compare there: the TLS alert for transport parameters that cannot be read (112, from C's code only), a key update by the peer, draft29, many connections and speed. Skill: compare-quic-interop.
+From quic-streams (hap_quic::streams::Mux): Elasticity is not connected to the counts of the process (committed streams are shared with HTTP/2), and Mux::gap_limit() feeds no counter (quic_ncbuf_gap_limit).
+The end of the connection by the application is not there: qcc_app_shutdown(), GOAWAY, strm_reject and the hooks of h3 beyond set_critical(). C's zero-copy path (qcm_strm_nego_ff) is left out: measure speed before deciding whether anything takes its place. Streams were tried in one thread and at frame level only:
+stalling, half-closing and byte-splitting peers on real sockets belong here.
 """

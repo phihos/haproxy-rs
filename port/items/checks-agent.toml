@@ -14,4 +14,5 @@ max-spread-checks, check-via-socks4, failed verification of a check's TLS. crate
 The second check of a server resumes the TLS session of the first in ours (ssl_bc_is_resumed 1), not in C (0), seen with `http-check connect ssl sni ...`: find out when C offers a session in a check.
 C sometimes leaves out ` (Connection refused)` after `ECONNREFUSED returned by OS` in a health check message, by what errno happens to hold; ours always prints it: nothing to do unless a rule behind it shows.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: checks/tcp-checks-socks4.vtc, server/server_settings.vtc.
+From cli-servers: `agent-check` on servers added at run time (server/cli_add_check_server.vtc: take it into `vtc`), and max-checks-per-thread does not limit the checks of added servers.
 """

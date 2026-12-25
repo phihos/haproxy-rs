@@ -5,7 +5,7 @@ depends_on = ["cli-core", "server-queues", "balance-algorithms", "checks-runtime
 touches = ["crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/server/"]
 subsystems = []
 upstream = ["src/server.c: add server, del server, purge", "src/proxy.c: publish, unpublish and purge backend, add backend", "src/cli.c: wait"]
-vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc", "reg-tests/server/cli_set_ssl.vtc", "reg-tests/filters/dyn-backend.vtc"]
+vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc", "reg-tests/server/cli_set_ssl.vtc", "reg-tests/filters/dyn-backend.vtc", "reg-tests/filters/legacy-mode.vtc", "reg-tests/ssl/dynamic_server_ssl.vtc", "reg-tests/server/cli_add_track_server.vtc", "reg-tests/server/cli_purge_all_servers.vtc", "reg-tests/server/cli_add_ssl_server.vtc", "reg-tests/server/cli_delete_server.vtc", "reg-tests/server/cli_set_server_name.vtc", "reg-tests/proxy/cli_del_backend.vtc", "reg-tests/proxy/cli_add_backend.vtc"]
 details = """
 add, del, enable, disable and purge of servers, publish, unpublish, add and purge of backends, `wait` with its conditions, -u and kill unintr, show servers state and conn, set server name.
 Server and backend lists are fixed vectors indexed by number today (states, balancer members, idle pools, counters): decide first how they grow and shrink while other threads use them, without a lock on the way of each

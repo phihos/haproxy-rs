@@ -11,4 +11,5 @@ details = """
 client goes into the Key of idle connections (be_calculate_conn_hash()), or requests cross over; ppreuse.py shows the test. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: connection/http_reuse_be_transparent.vtc, connection/tcp_md5_signature.vtc.
 `usesrc` and `source` of a server with an address that set-src has changed: the action is there, its effect here is not.
+From cli-servers: `source` and `tfo` to servers do not exist, so `add server` refuses them as not served; make them work there too. Reuse of connections for websockets does not look at `set server ... ssl`.
 """
