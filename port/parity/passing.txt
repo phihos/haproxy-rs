@@ -137,6 +137,8 @@ reg-tests/sample_fetches/str_embedded_nul.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/spoe/wrong_init.vtc
+reg-tests/ssl/ssl_client_auth.vtc
+reg-tests/ssl/ssl_client_samples.vtc
 reg-tests/ssl/ssl_crt-list_curves.vtc
 reg-tests/ssl/ssl_simple_crt-list.vtc
 reg-tests/ssl/verifyhost_san.vtc
