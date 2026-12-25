@@ -616,6 +616,14 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'do-ocsp-request'",
+  "examples": [
+   "reg-tests/ssl/ocsp_client_check.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'dst_conn'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
@@ -811,6 +819,14 @@
   "cause": "not served: 'fs.rst_code'",
   "examples": [
    "reg-tests/sample_fetches/h2_stream_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'http-request do-ocsp-request'",
+  "examples": [
+   "reg-tests/ssl/ocsp_client_check.vtc"
   ],
   "tests": 1
  },
@@ -1096,6 +1112,14 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'tcp-request content do-ocsp-request'",
+  "examples": [
+   "reg-tests/ssl/ocsp_client_check.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'tcp-request content switch-mode'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
@@ -1163,38 +1187,6 @@
   "cause": "refused: backend 'be1' has no server available!",
   "examples": [
    "reg-tests/server/cli_add_check_server.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing # : # in section 'listen' : ",
-  "examples": [
-   "reg-tests/ssl/ocsp_compat_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing # : 'tcp-request content' expects 'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', 'track-sc0' ... 'track-sc2',",
-  "examples": [
-   "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
-  "examples": [
-   "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'ocsp-update.mode'",
-  "examples": [
-   "reg-tests/ssl/ocsp_compat_check.vtc"
   ],
   "tests": 1
  }

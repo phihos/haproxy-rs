@@ -244,6 +244,14 @@ port/configs/lua-load-errors.cfg
 port/configs/maps-converter-errors.cfg
 port/configs/missing-lf.cfg
 port/configs/no-prefix.cfg
+port/configs/ocsp-action.cfg
+port/configs/ocsp-bad-issuer.cfg
+port/configs/ocsp-globals.cfg
+port/configs/ocsp-noissuer.cfg
+port/configs/ocsp-read-error.cfg
+port/configs/ocsp-responses.cfg
+port/configs/ocsp-update-compat-on.cfg
+port/configs/ocsp-update-compat.cfg
 port/configs/option-address-headers.cfg
 port/configs/option-external-check-frontend.cfg
 port/configs/peers-bind-lines.cfg
