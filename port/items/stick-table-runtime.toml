@@ -1,5 +1,5 @@
 title = "Stick tables in the proxy: tracking, stickiness, counters"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["stick-table-store", "server-connections", "h2-frontend"]
 touches = ["crates/hap-proxy/src/stick/"]
