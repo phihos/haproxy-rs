@@ -58,8 +58,6 @@ try:
         # An empty line ends a payload.
         body = b"\n".join(line for line in body.split(b"\n") if line)
         path = b"{dir}/" + name.encode()
-        if name == "c.crl":
-            path = path
         commands = [b"set ssl %s %s%s <<\n%s\n\n" % (kind.encode(), path, suffix.encode(), body),
                     b"commit ssl %s %s\n" % (kind.encode(), path),
                     b"abort ssl %s %s\n" % (kind.encode(), path)]

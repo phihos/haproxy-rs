@@ -44,9 +44,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
-- Certificates over the CLI (`cli-ssl`): `add ssl crt-list` takes `allow-0rtt` and warns that no early data is offered, and refuses `npn`, `ktls` and keywords naming files (`key`, `ocsp`, `issuer`, `sctl`); `dump ssl cert` is unknown;
-  a payload key that rustls cannot sign with fails the commit; the pass phrase command is not run for payloads; `show ssl cert` has no `OCSP Response Key` line for a certificate with a stapled response and refuses the response's
-  details; `show ssl providers` names `default`.
 - TLS samples (`tls-details`): `ssl_fc_unique_id`, `ssl_fc_session_key`, `ssl_bc_unique_id` and `ssl_bc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
   handshake although `crt-ignore-err` ignores its size (`tls-algorithms`).
 - Samples of connections to servers (`tls-details`): `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`; `bc_err` does not
