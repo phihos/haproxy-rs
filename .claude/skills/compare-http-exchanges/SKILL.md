@@ -147,6 +147,25 @@ several seeds run side by side. Run both after any change to what may be stored 
 - C keeps times and lengths in `int` and `unsigned` where they meet, and the results show (an `Expires` in 2100 counts
   as none). Give every number and date of a random test values past 2^31 and 2^32, not only malformed ones.
 
+## Rules which change a message's length
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/resize.py target/debug/haproxy 45 1   # ours; several seeds side by side
+```
+
+Rules set and delete `content-length` and `transfer-encoding` over pooled connections with HTTP/1 and HTTP/2 clients;
+every body is made of requests nobody sends, so one byte read as a next request shows. Ours must give 0 wrong answers
+and 0 such requests. The reference does not survive it (it forwards such requests and dies within seconds), so compare
+single exchanges, not this. What C does, where guessing goes wrong:
+
+- The head goes out even when the data with it cannot (`IH` 500). Data which follows the head is copied straight from
+  HTTP/1 to HTTP/1 (fast-forward): a body which is short there goes out and the side written to is blamed (`SH` 502,
+  `CD`), a long one fails as before. Once the announced length has gone out in a later read, the rest is dropped in
+  silence. Filters, `tune.disable-fast-forward` and HTTP/2 switch the fast path off. So try every case with the body in
+  the same write as the head and after a pause.
+- Behind a `CONNECT` or upgrade, data is the tunnel's: it counts in `req.len` and `%U`, holds off `abortonclose`, and
+  makes a refusal close an HTTP/1 client connection; HTTP/2 keeps serving, and the server connection is kept.
+
 ## Connection ends
 
 `ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the
