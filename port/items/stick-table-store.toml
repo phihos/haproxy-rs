@@ -1,5 +1,5 @@
 title = "Stick tables: storage, keys, counters and expiry"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["core-values", "sample-engine"]
 touches = ["crates/hap-core/src/freq.rs", "crates/hap-stick/"]
