@@ -1010,7 +1010,7 @@ async fn forward<C: Client>(
                         &mut exchange,
                         &mut message,
                         announced,
-                        shared.closing(stream.backend),
+                        shared.closes(stream.backend),
                         &mut head,
                     )
                     .is_err()
@@ -1329,7 +1329,7 @@ async fn forward<C: Client>(
                 && progress.request_done.get()
                 && server.serves_again(&parser, exchange.want)
                 && !tunnelled
-                && !shared.closing(stream.backend);
+                && !shared.leaves(stream.backend);
             if reusable || matches!(server, Server::H2(_)) {
                 server.keep(stream);
             } else if !progress.server_closed.get() {
@@ -1377,7 +1377,7 @@ async fn forward<C: Client>(
                 && server.serves_again(&parser, exchange.want)
                 && progress.request_done.get()
                 && !tunnelled
-                && !shared.closing(stream.backend)
+                && !shared.leaves(stream.backend)
             {
                 server.keep(stream);
             } else {
@@ -1841,7 +1841,7 @@ async fn send_request(
                     } => {
                         out.clear();
                         let written =
-                            writer.write(exchange, body, more, shared.closing(backend), &mut out);
+                            writer.write(exchange, body, more, shared.closes(backend), &mut out);
                         if writer.cut || written.is_err() {
                             progress.request_cut.set(true);
                         }
@@ -2230,7 +2230,7 @@ async fn receive_response<'r>(
             stream.record.server_status = Some(status);
             debug::response(stream);
             stream.cache.response_status(status);
-            back.server_response(status, source.flags(), shared.closing(stream.backend));
+            back.server_response(status, source.flags(), shared.closes(stream.backend));
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             stream.captured.headers(

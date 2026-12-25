@@ -298,7 +298,7 @@ impl Response for H1Response<'_> {
         self.buffer.clear();
         let stopping = self
             .closing
-            .is_some_and(|(shared, proxy)| shared.closing(*proxy));
+            .is_some_and(|(shared, proxy)| shared.closes(*proxy));
         if message.status_line().is_some() && streams_events(message) {
             *self.no_delay = true;
         }

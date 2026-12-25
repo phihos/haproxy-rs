@@ -19,13 +19,13 @@ use hap_net::{Tlv, Transport};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep_until};
 
 use crate::errors;
 use crate::h1::{Front, ReadError, Reader, client_modes, client_violations, write_all};
 use crate::h2;
 use crate::log;
-use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
+use crate::runtime::{Shared, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stick;
 use crate::stream::{Outcome, Stream};
@@ -234,6 +234,10 @@ async fn read_request(
         .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
     let mut message = Message::new(shared.message_capacity());
     let mut state = shared.state.subscribe();
+    // When a soft stop wants this idle connection gone, and whether that has
+    // been decided.
+    let mut leave_by = None;
+    let mut looked = false;
     loop {
         // The preface of HTTP/2 may come where a request would.
         let preface = if message.is_empty() {
@@ -283,8 +287,18 @@ async fn read_request(
         }
         // A soft stop closes connections that wait for a next request, unless
         // `option idle-close-on-response` leaves that to the next response.
-        if waiting && closes_idle && *state.borrow_and_update() == State::Stopping {
-            return Request::Gone;
+        // With `close-spread-time` it takes them one by one.
+        state.borrow_and_update();
+        if waiting && closes_idle && !looked && shared.closing(frontend) {
+            looked = true;
+            if shared.closes_now() {
+                return Request::Gone;
+            }
+            let end = shared.close_spread_end.lock().map(Instant::from_std);
+            leave_by = end.map(|end| {
+                let now = Instant::now();
+                now + h2::within(end.saturating_duration_since(now))
+            });
         }
         // Without a deadline of its own an idle connection has that of the
         // client.
@@ -294,6 +308,9 @@ async fn read_request(
             client
         };
         let read = tokio::select! {
+            () = sleep_until(leave_by.unwrap_or_else(Instant::now)), if leave_by.is_some() => {
+                return Request::Gone;
+            }
             read = front.reader.fill_before(inactivity, deadline) => read,
             changed = state.changed(), if waiting && closes_idle => {
                 if changed.is_ok() {
@@ -551,7 +568,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             front.exchange.client_request(
                 line.method,
                 front.parser.flags(),
-                shared.closing(session.frontend),
+                shared.closes(session.frontend),
             );
         }
         if front.parser.is_done() && !front.reader.buffer.is_empty() {

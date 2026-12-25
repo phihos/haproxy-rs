@@ -4,7 +4,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::filters::load;
 use hap_config::env::Environment;
@@ -333,6 +333,30 @@ impl Shared {
             _ => return None,
         };
         Some(value.into())
+    }
+
+    /// Whether a connection of a stopping proxy is closed when it is looked
+    /// at now (`h1_process`, `h2_process`): always, or never where
+    /// `close-spread-time infinite` leaves that to the peer, or with a window
+    /// more likely the further it is gone.
+    pub fn closes_now(&self) -> bool {
+        let Some(end) = *self.close_spread_end.lock() else {
+            return self.global.active_close;
+        };
+        let remaining = end.saturating_duration_since(Instant::now());
+        let window = Duration::from_millis(self.global.close_spread_ms.into());
+        remaining.is_zero() || remaining <= crate::h2::within(window)
+    }
+
+    /// [`Shared::closing`] and [`Shared::closes_now`].
+    pub fn closes(&self, proxy: usize) -> bool {
+        self.closing(proxy) && self.closes_now()
+    }
+
+    /// Whether a stopping proxy keeps no connection to a server: not where
+    /// closing them is spread or left to the peers.
+    pub fn leaves(&self, proxy: usize) -> bool {
+        self.closing(proxy) && self.global.active_close && self.close_spread_end.lock().is_none()
     }
 
     /// `stopping`, which is set during `grace` already.

@@ -118,16 +118,11 @@ impl Timers {
         }
     }
 
-    /// Whether a connection of a stopping frontend says goodbye now: at once,
-    /// more likely the further the window of `close-spread-time` is gone, or
-    /// never where the client is to close (`h2_process`).
-    fn says_goodbye(&mut self, spread: Duration, active: bool) -> bool {
-        if spread.is_zero() {
-            return active;
-        }
-        let end = *self.spread_end.get_or_insert(Instant::now() + spread);
-        let remaining = end.saturating_duration_since(Instant::now());
-        remaining <= within(spread)
+    /// Whether a connection of a stopping frontend says goodbye now (see
+    /// [`Shared::closes_now`]), and if not, by when it is to be gone.
+    fn says_goodbye(&mut self, shared: &Shared) -> bool {
+        self.spread_end = shared.close_spread_end.lock().map(Instant::from_std);
+        shared.closes_now()
     }
 }
 
@@ -201,7 +196,6 @@ pub(crate) async fn run(
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
     // C looks at a soft stop when it wakes the connection for it, and at each
     // event of the connection.
-    let spread = Duration::from_millis(shared.global.close_spread_ms.into());
     let mut looks = true;
     loop {
         let mut events = Events::default();
@@ -215,7 +209,7 @@ pub(crate) async fn run(
             // A frontend which stops says so once.
             if std::mem::take(&mut looks)
                 && shared.closing(session.frontend)
-                && timers.says_goodbye(spread, shared.global.active_close)
+                && timers.says_goodbye(&shared)
                 && !conn.goaway_sent
                 && !conn.goaway_failed
                 && conn.phase < Phase::Error

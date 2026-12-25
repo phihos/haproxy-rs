@@ -287,18 +287,6 @@ fn connection(new: &New) -> Connection<Mux, Host> {
     quic
 }
 
-/// Whether a connection of a stopping frontend says goodbye now: at once,
-/// more likely the further the window of `close-spread-time` is gone, or never
-/// where the client is to close (`qcc_io_process()`).
-fn says_goodbye(shared: &Shared, spread_end: &mut Option<Instant>) -> bool {
-    let spread = Duration::from_millis(shared.global.close_spread_ms.into());
-    if spread.is_zero() {
-        return shared.global.active_close;
-    }
-    let end = *spread_end.get_or_insert(Instant::now() + spread);
-    end.saturating_duration_since(Instant::now()) <= within(spread)
-}
-
 /// What accepting came to.
 enum Taken {
     /// A limit is reached; the wait a limit on a rate asks for, if one does.
@@ -534,8 +522,11 @@ impl Task {
                     } else if self.own.is_none() {
                         app.shut_down(conn.quic.streams());
                         self.over = true;
-                    } else if says_goodbye(&shared, &mut self.spread_end) {
-                        app.shut_down(conn.quic.streams());
+                    } else {
+                        self.spread_end = shared.close_spread_end.lock().map(Into::into);
+                        if shared.closes_now() {
+                            app.shut_down(conn.quic.streams());
+                        }
                     }
                 }
                 // The connection closes once what was said has arrived
