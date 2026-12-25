@@ -8,11 +8,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use hap_cache::Txn;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::options::{AddressHeader, Flags, Network, RestrictNames};
 use hap_core::ip::format_ip;
 use hap_http::message::{Message, NameMatch};
-use hap_http::method::Method;
 use hap_net::KeepAlive;
 
 use super::Stream;
@@ -111,83 +111,19 @@ pub(super) fn restrict_names(stream: &mut Stream<'_>, proxy: &Proxy) -> Result<(
     Ok(())
 }
 
-/// Whether a response to `method` may be stored by a cache unless it says so.
-pub(super) fn cacheable_method(method: Method) -> bool {
-    matches!(
-        method,
-        Method::Get | Method::Head | Method::Options | Method::Trace
-    )
-}
-
 /// Whether `option checkcache` blocks the response: a cookie which a shared
-/// cache could store.
-/// C: http_ana.c: http_check_response_for_cacheability()
-fn cacheable_cookie(response: &Message, method_cacheable: bool, sent: Option<u16>) -> bool {
+/// cache could store. `txn` is what the transaction has said about caching so
+/// far, which the rules of the cache add to.
+/// C: http_ana.c: http_process_res_common()
+fn cacheable_cookie(mut txn: Txn, response: &Message) -> bool {
     let Some(status) = response.status_line().map(|line| line.status) else {
         return false;
     };
-    // Interim responses are not stored, and nothing of a tunnel is.
-    if status < 200 || response.find_header(b"set-cookie", None, true).is_none() {
+    if response.find_header(b"set-cookie", None, true).is_none() {
         return false;
     }
-    // C looks at the first one only.
-    if response
-        .find_header(b"pragma", None, true)
-        .is_some_and(|at| response.header_value(&at).eq_ignore_ascii_case(b"no-cache"))
-    {
-        return false;
-    }
-    // By method and the status the server sent (`txn->flags`), until a
-    // `public` says otherwise.
-    let by_default = method_cacheable
-        && matches!(
-            sent,
-            Some(200 | 203 | 204 | 206 | 300 | 301 | 404 | 405 | 410 | 414 | 501)
-        );
-    let (mut cacheable, mut cookie) = (by_default, by_default);
-    let (mut fresh, mut null_max_age, mut shared_max_age) = (false, false, false);
-    let (mut forbidden, mut cookie_forbidden) = (false, false);
-    let mut after = None;
-    while let Some(at) = response.find_header(b"cache-control", after.as_ref(), false) {
-        let value = response.header_value(&at);
-        let is = |word: &str| value.eq_ignore_ascii_case(word.as_bytes());
-        let starts = |word: &str| {
-            value
-                .get(..word.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(word.as_bytes()))
-        };
-        if is("public") {
-            (cacheable, cookie) = (true, true);
-        } else if is("max-age=0") {
-            null_max_age = true;
-        } else if is("no-cache=\"set-cookie\"") {
-            cookie_forbidden = true;
-        } else if is("private")
-            || starts("private=")
-            || is("no-cache")
-            || starts("no-cache=")
-            || is("no-store")
-            || starts("no-store=")
-            || is("s-maxage=0")
-        {
-            forbidden = true;
-        } else if starts("s-maxage") {
-            (fresh, shared_max_age) = (true, true);
-        } else if starts("max-age") {
-            fresh = true;
-        }
-        after = Some(at);
-    }
-    if null_max_age && !shared_max_age || forbidden {
-        (cacheable, cookie) = (false, false);
-    }
-    cookie &= !cookie_forbidden;
-    let has = |name: &[u8]| response.find_header(name, None, false).is_some();
-    fresh = fresh || has(b"expires");
-    if !fresh && !has(b"etag") && !has(b"last-modified") {
-        cacheable = false;
-    }
-    cacheable && cookie
+    txn.check_response(response, status);
+    txn.storable()
 }
 
 /// `option checkcache`: whether the response has to be replaced by a `502`,
@@ -196,11 +132,7 @@ pub(super) fn blocks_response(stream: &Stream<'_>) -> bool {
     let shared = &stream.shared;
     let backend = &shared.proxies[stream.backend];
     if !backend.options.on.contains(Flags::CHECKCACHE)
-        || !cacheable_cookie(
-            &stream.response,
-            stream.cacheable_method,
-            stream.record.server_status,
-        )
+        || !cacheable_cookie(stream.cache.clone(), &stream.response)
     {
         return false;
     }
@@ -301,6 +233,8 @@ mod tests {
 
     use hap_http::message::{Block, LineFlags, StatusLine};
 
+    use hap_http::method::Method;
+
     use super::*;
 
     fn header(name: &[u8], except: Option<Network>) -> AddressHeader {
@@ -353,10 +287,11 @@ mod tests {
 
     #[test]
     fn which_cookies_a_cache_could_store() {
-        let stored = |headers: &[(&str, &str)], method: bool| {
+        let stored = |headers: &[(&str, &str)], get: bool| {
             let mut all = vec![("set-cookie", "a=1")];
             all.extend_from_slice(headers);
-            cacheable_cookie(&response(&all), method, Some(200))
+            let method = if get { Method::Get } else { Method::Post };
+            cacheable_cookie(Txn::new(method, true), &response(&all))
         };
         let fresh = ("cache-control", "max-age=60");
         assert!(stored(&[fresh], true));
@@ -375,6 +310,7 @@ mod tests {
         }
         assert!(!stored(&[fresh, ("pragma", "no-cache")], true));
         let without = response(&[fresh]);
-        assert!(!cacheable_cookie(&without, true, Some(200)));
+        let get = Txn::new(Method::Get, true);
+        assert!(!cacheable_cookie(get, &without));
     }
 }

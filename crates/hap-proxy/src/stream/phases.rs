@@ -360,7 +360,6 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         return Err(bad);
     };
     let (method, flags) = (line.method, line.flags);
-    stream.cacheable_method = options::cacheable_method(method);
     let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         return Err(bad);

@@ -128,7 +128,7 @@ Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py`
 ## The cache
 
 ```sh
-python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain vary evict hints comp two]
+python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain check vary evict hints comp two]
 python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/debug/haproxy 20 1 [hints|vary]   # once per proxy
 ```
 

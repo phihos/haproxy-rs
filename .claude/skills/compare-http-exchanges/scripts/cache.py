@@ -2,7 +2,7 @@
 """Random requests and responses through the cache of the reference and ours, and diff what the client gets, what the
 server is asked, the statistics and `show cache`.
 
-    cache.py ROUNDS SEED [profile...]     profiles: plain vary evict hints comp two
+    cache.py ROUNDS SEED [profile...]     profiles: plain check vary evict hints comp two
     cache.py -v ...                       print the exchanges of a differing round
 
 A request carries the response the server is to give (X-Spec), and the server numbers its responses, so a body tells
@@ -114,6 +114,7 @@ def free_port():
 
 PROFILES = {
     "plain": dict(cache="total-max-size 1\n max-age 30", rules=""),
+    "check": dict(cache="total-max-size 1\n max-age 30", rules=" option checkcache\n"),
     "vary": dict(cache="total-max-size 1\n max-age 30\n process-vary on\n max-secondary-entries 3", rules=""),
     "evict": dict(cache="total-max-size 1\n max-age 30\n max-object-size 200000", rules=""),
     "hints": dict(cache="total-max-size 1\n max-age 30\n early-hints on ratio 10", rules=""),
@@ -181,7 +182,7 @@ def response_spec(rng, profile, now):
     h += [["Date", v] for v in pick(rng, 0.1, [date(0), "Sat, 01 Jan 2000 00:00:00 GMT", "x"])]
     h += [["Age", v] for v in pick(rng, 0.08, ["0", "5", "5000", "19", "20", "21", "100", "-1", "x", "1.5", "4294967296", "5, 7", "99999999999999999999"])]
     h += [["Pragma", v] for v in pick(rng, 0.04, ["no-cache", "No-Cache", "x", "no-cache, x"])]
-    h += [["Set-Cookie", v] for v in pick(rng, 0.08, ["a=b", "a=b; Secure"])]
+    h += [["Set-Cookie", v] for v in pick(rng, 0.4 if profile == "check" else 0.08, ["a=b", "a=b; Secure"])]
     if rng.random() < {"vary": 0.6, "two": 0.4, "comp": 0.3}.get(profile, 0.04):
         h.append(["Vary", rng.choice(["accept-encoding", "Accept-Encoding", "referer", "origin", "accept-encoding, referer",
                                       "origin,accept-encoding", "*", "cookie", "accept-encoding,", "", "referer, x-foo"])])

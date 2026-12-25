@@ -107,8 +107,6 @@ pub struct Stream<'a> {
     /// The client left while its request was awaited. The rules still run,
     /// but nothing is connected to or sent (`abortonclose`).
     pub(crate) client_left: bool,
-    /// Whether the request's method lets a cache store the response.
-    pub(crate) cacheable_method: bool,
     /// The client gave up on a complete request before anything was looked at:
     /// nothing was said, and no status is logged.
     pub(crate) unanswered: bool,
@@ -230,7 +228,6 @@ impl<'a> Stream<'a> {
             first,
             to_proxy: false,
             client_left: false,
-            cacheable_method: false,
             unanswered: false,
             bad_head: false,
             uri,
