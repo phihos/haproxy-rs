@@ -374,6 +374,10 @@ impl LogContext for Stream<'_> {
 }
 
 impl Target for Stream<'_> {
+    fn answered(&self) -> bool {
+        self.service.is_some()
+    }
+
     fn cache_use(&mut self, cache: &[u8], no_early_hints: bool) -> Option<Box<Message>> {
         crate::filters::cache::use_rule(self, cache, no_early_hints)
     }

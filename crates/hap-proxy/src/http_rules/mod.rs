@@ -176,6 +176,8 @@ pub trait Target: LogContext {
     fn to_proxy(&self) -> bool;
     /// `use-service`: the service answers in place of a server.
     fn use_service(&mut self, service: Box<dyn crate::service::Service>);
+    /// Whether something of the proxy's own is to answer already.
+    fn answered(&self) -> bool;
     /// `cache-use`: answers from the cache if it can, else returns the `103`
     /// to send if the cache has hints.
     fn cache_use(&mut self, cache: &[u8], no_early_hints: bool) -> Option<Box<Message>>;
@@ -274,6 +276,10 @@ fn apply<'a>(
             }));
         }
         Action::UseService(Service::Lua(name)) => {
+            // Where the cache answers already, C cannot attach another (`sc_applet_create`).
+            if target.answered() {
+                return Err(Error::Internal);
+            }
             let service = crate::lua::service(target, name).ok_or(Error::Internal)?;
             target.use_service(service);
             return Ok(Some(Verdict::Stop));
