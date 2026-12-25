@@ -20,4 +20,5 @@ Every message with a regular expression counts: ACLs, maps, rules, checks, expec
 Also here, the other gap that script found: `src 0x3` and `src 0x1.2.3.4` are refused by C ("is not a valid IPv4 or IPv6 address"), ours takes them, because the resolver of the C library behind ours reads hexadecimal and the one C asks
 there does not. Find which function C uses at each place that resolves a name (patterns, servers, bind, resolvers, Lua) and compare the odd spellings of addresses at each.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-rules/map_redirect.vtc.
+Done here: the check, its texts and offsets, and the addresses. The translation of valid patterns, those neither library builds, and the test are regex-translate.
 """

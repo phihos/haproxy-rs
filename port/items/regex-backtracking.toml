@@ -1,13 +1,13 @@
 title = "Regular expressions with recursion and backtracking verbs"
 status = "ready"
 priority = 15
-depends_on = ["regex-pcre2"]
+depends_on = ["regex-translate"]
 touches = ["crates/hap-sample/src/regex/"]
 subsystems = []
 upstream = ["PCRE2 10.42 or the version the reference links: pcre2_match.c", "src/regex.c, include/haproxy/regex.h: options and limits"]
 vtc = []
 details = """
-What regex-pcre2 accepts with -c and refuses at a start: (?R), (?1), (?&name), (*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*FAIL), (*ACCEPT), (*MARK), and whatever else its report names. A backtracking matcher of our own over
+What regex-translate accepts with -c and refuses at a start: (?R), (?1), (?&name), (*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*FAIL), (*ACCEPT), (*MARK), and whatever else its report names. A backtracking matcher of our own over
 the parsed form, used only for patterns that need it; the others stay with regex::bytes, which is linear.
 Subjects come from the network: depth on the heap, never the stack, PCRE2's match, depth and heap limits with their result (no match), and a long match must not stop other streams.
 Then drop the entry from docs/DEVIATIONS.md.

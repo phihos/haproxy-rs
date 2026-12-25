@@ -1,0 +1,20 @@
+title = "Regular expressions: every valid pattern is accepted, and means what it means in C"
+status = "ready"
+priority = 1
+depends_on = ["regex-pcre2"]
+touches = ["crates/hap-sample/src/regex.rs", "crates/hap-sample/src/regex/"]
+subsystems = []
+upstream = ["src/regex.c, include/haproxy/regex.h", "PCRE2 10.42 as the reference links it: pcre2_match.c, pcre2pattern(3)"]
+vtc = ["reg-tests/http-rules/map_redirect.vtc"]
+details = """
+regex-pcre2 refuses what C refuses, with C's text and offset. What is left is about valid patterns.
+1. First, and on its own commit: a pattern which C takes and neither regex::bytes nor fancy-regex builds is still refused at -c, with the library's text and erroffset=0. It has to be accepted by -c as in C, and make a start refuse, named like an
+   unserved setting. About a third of random valid patterns: \\N, \\R, \\X, \\H, \\h, \\8, \\g{..}, (?^), (?xx), (*MARK:x), (*F), references next to things only the plain library knows. Runtime commands (add acl, add map) answer something of ours for them.
+2. Then build from the parsed form of regex/parse.rs what the libraries run, instead of rewriting the text, so that patterns mean the same: `$` before a final newline, \\Z, \\R, \\h, dot and newlines, POSIX and \\w \\d \\s \\b classes over bytes, caseless over
+   bytes above 127, octal and control escapes, \\Q..\\E, the inline options, possessive and atomic groups, (*CR) and the other newline settings, (*UTF), (*UCP), \\K. Captures of repeated and alternative groups, up to MAX_MATCH, as pcre2_match() gives them.
+   What still cannot run (recursion, verbs, conditions perhaps) stays with regex-backtracking: list it.
+3. When 1 and 2 hold: feature PCRE2, with its lines in -vv (`Built with PCRE2 version`, JIT not set), which `.if feature(PCRE2)` and map_redirect.vtc ask for.
+Patterns regex::bytes can run stay linear. Compiling must not get slower than C by much: 10,000 expressions took 1.3 s; measure C.
+Proof: libpcre2 through ctypes (compare-with-c-internals says how): hundreds of thousands of random valid patterns with random subjects, bytes above 127, newlines and empty ones included, comparing match and captures; and -c over many patterns on
+both binaries, 24 to a file, because C stops at 50 errors.
+"""
