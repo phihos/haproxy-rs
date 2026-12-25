@@ -6,6 +6,7 @@
 use crate::checks::Observed;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
@@ -66,7 +67,19 @@ impl Drop for Slot {
         }
         let mut queues = state.queues.lock();
         state.balancer.give_back(self.server);
-        dequeue(state, &mut queues, self.server);
+        dequeue_after(state, &mut queues, self.server);
+    }
+}
+
+/// [`dequeue`] for a stream which has come or gone, which C only does while
+/// the server has fewer connections than it may have (`may_dequeue_tasks`).
+fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize) {
+    let load = state.balancer.load();
+    let connections = &state.servers[server].current;
+    if load.max_conn(server) == 0
+        || u64::from(connections.load(Ordering::Relaxed)) < u64::from(load.dynamic_max(server))
+    {
+        dequeue(state, queues, server);
     }
 }
 
@@ -430,15 +443,18 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         stream.count_queued(None, load.backend_queued());
         // Nobody is at work whose end would wake it (`ready_srv`).
         if load.total_served() == 0 {
-            for server in 0..proxy.servers.len() {
+            // Only one whose count is 0 says that it is ready.
+            for server in (0..proxy.servers.len()).filter(|&s| load.served(s) == 0) {
                 dequeue(state, &mut queues, server);
             }
         }
         return Assign::Wait(waiting);
     };
     stream.count_chosen(!named && preferred.is_none() && previous != Some(server));
-    // A server which only redirects takes no slot.
+    // A server which only redirects is not waited for, however full it is.
     if redirects(stream, proxy, server) {
+        balancer.take_uncounted(server);
+        stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
         return Assign::Ready(server);
     }
     if load.max_conn(server) == 0
@@ -465,7 +481,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     let waiting = ticket(Some(server), key, granted);
     balancer.load_changed(server);
     stream.count_queued(Some(server), load.queued(server));
-    dequeue(state, &mut queues, server);
+    dequeue_after(state, &mut queues, server);
     Assign::Wait(waiting)
 }
 

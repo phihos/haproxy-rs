@@ -395,6 +395,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let settings = state.servers[server].settings();
     stream.server_conn = None;
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
+        stream.count_redirected();
         return Connected::Ended(phases::answer(stream, client, redirect).await);
     }
 

@@ -21,8 +21,11 @@ struct Limits {
     min_conn: AtomicU32,
     /// 0 is none.
     max_queue: u32,
-    /// Streams holding one of the server's slots (`served`).
+    /// C's `served`, an `int` which is compared signed in some places and
+    /// unsigned in others, and so wraps here.
     served: AtomicU32,
+    /// Streams holding a slot, whatever `served` says.
+    held: AtomicU32,
     /// Streams waiting in the server's queue (`queueslength`).
     queued: AtomicU32,
     /// When its `slowstart` began, in seconds since the epoch, 0 for none,
@@ -81,12 +84,25 @@ impl Load {
         self.served.load(Ordering::Relaxed)
     }
 
+    /// Whether any stream holds a slot of the server.
+    pub fn is_held(&self, server: usize) -> bool {
+        self.servers[server].held.load(Ordering::Relaxed) != 0
+    }
+
     pub(crate) fn take(&self, server: usize) {
-        self.served.fetch_add(1, Ordering::Relaxed);
         self.servers[server].served.fetch_add(1, Ordering::Relaxed);
+        self.take_uncounted(server);
+    }
+
+    /// The slot of a stream which only redirects, which only the backend
+    /// counts. C: assign_server_and_queue, sess_change_server
+    pub(crate) fn take_uncounted(&self, server: usize) {
+        self.served.fetch_add(1, Ordering::Relaxed);
+        self.servers[server].held.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn give_back(&self, server: usize) {
+        self.servers[server].held.fetch_sub(1, Ordering::Relaxed);
         self.servers[server].served.fetch_sub(1, Ordering::Relaxed);
         self.served.fetch_sub(1, Ordering::Relaxed);
     }
@@ -168,8 +184,10 @@ impl Load {
     }
 
     /// Whether a queued stream may be given a slot of the server.
+    /// C: process_srv_queue, pendconn_process_next_strm, which compare signed
     pub fn has_slot(&self, server: usize) -> bool {
-        self.max_conn(server) == 0 || self.served(server) < self.dynamic_max(server)
+        self.max_conn(server) == 0
+            || (self.served(server) as i32) < (self.dynamic_max(server) as i32)
     }
 
     /// Whether a new stream may take one: nobody is to be served before it.
@@ -442,6 +460,14 @@ mod tests {
             ));
         }
         assert_eq!((load.queued(1), load.total_queued()), (0, 0));
+    }
+
+    #[test]
+    fn the_backend_counts_what_the_server_does_not() {
+        let load = load(1);
+        load.take_uncounted(0);
+        assert!(load.is_held(0));
+        assert_eq!((load.served(0), load.total_served()), (0, 1));
     }
 
     #[test]

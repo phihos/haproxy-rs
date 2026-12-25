@@ -482,7 +482,7 @@ impl Balancer {
                 }
             }
             Lookup::LeastConn(tree) => {
-                let inflight = self.served(server) + self.load.queued(server);
+                let inflight = self.served(server).wrapping_add(self.load.queued(server));
                 tree.get_mut().set_weight(server, new, inflight, random());
             }
             Lookup::Ring(ring) => ring.set_weight(server, new),
@@ -596,8 +596,14 @@ impl Balancer {
                     // Its queue may fill up too (`maxqueue`).
                     let may = |server| {
                         self.load.max_conn(server) == 0
-                            || self.load.served(server) + self.load.queued(server)
-                                < self.load.dynamic_max(server) + self.load.max_queue(server)
+                            || self
+                                .load
+                                .served(server)
+                                .wrapping_add(self.load.queued(server))
+                                < self
+                                    .load
+                                    .dynamic_max(server)
+                                    .wrapping_add(self.load.max_queue(server))
                     };
                     let backup = matches!(class, Class::Backups);
                     tree.lock().next(backup, request.random(), avoid, may)
@@ -700,8 +706,10 @@ impl Balancer {
             HashAffinity::MaxConn => load.served(server) >= load.dynamic_max(server),
             HashAffinity::MaxQueue => {
                 load.max_queue(server) != 0
-                    && load.served(server) + load.queued(server)
-                        >= load.dynamic_max(server) + load.max_queue(server)
+                    && load.served(server).wrapping_add(load.queued(server))
+                        >= load
+                            .dynamic_max(server)
+                            .wrapping_add(load.max_queue(server))
             }
         }
     }
@@ -754,9 +762,10 @@ impl Balancer {
                 && previous != current
             {
                 let weight = |server: usize| u64::from(members.all[server].weight);
-                let load = |server| u64::from(self.served(server));
-                let here = load(current) * weight(previous);
-                let there = load(previous) * weight(current);
+                // C widens its `int`, sign and all.
+                let load = |server| i64::from(self.served(server) as i32) as u64;
+                let here = load(current).wrapping_mul(weight(previous));
+                let there = load(previous).wrapping_mul(weight(current));
                 if here > there {
                     current = previous;
                 } else if here == there {
@@ -859,6 +868,12 @@ impl Balancer {
         self.load_changed(server);
     }
 
+    /// The slot of a stream which only redirects.
+    pub(crate) fn take_uncounted(&self, server: usize) {
+        self.load.take_uncounted(server);
+        self.load_changed(server);
+    }
+
     /// Takes the slot back.
     pub(crate) fn give_back(&self, server: usize) {
         self.load.give_back(server);
@@ -884,7 +899,7 @@ impl Balancer {
         if let Lookup::LeastConn(tree) = &self.members.read().lookup {
             let mut tree = tree.lock();
             // Read under the lock, so that the last to move a server sees all.
-            let inflight = self.served(server) + self.load.queued(server);
+            let inflight = self.served(server).wrapping_add(self.load.queued(server));
             tree.reposition(server, inflight, random());
         }
     }

@@ -38,7 +38,8 @@ pub(super) struct Fwlc {
 fn load(served: u32, weight: u32) -> u32 {
     match served {
         0 => 0,
-        _ => (u64::from(served + 1) * u64::from(MAX_WEIGHT) / u64::from(weight.max(1))) as u32,
+        // In 32 bits, as C: one below 0 counts as idle or as very busy.
+        _ => served.wrapping_add(1).wrapping_mul(MAX_WEIGHT) / weight.max(1),
     }
 }
 

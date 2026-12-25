@@ -113,7 +113,7 @@ fn in_use(shared: &Shared, (backend, at): (usize, usize)) -> bool {
     let run = &state.servers[at];
     let load = state.balancer.load();
     run.current.load(Ordering::Relaxed) != 0
-        || load.served(at) != 0
+        || load.is_held(at)
         || load.queued(at) != 0
         || run.idle.connections() != 0
 }

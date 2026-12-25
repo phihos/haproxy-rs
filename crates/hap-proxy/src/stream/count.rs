@@ -309,6 +309,16 @@ impl Stream<'_> {
         });
     }
 
+    /// The server has redirected the request (`http_perform_server_redirect`).
+    pub(crate) fn count_redirected(&self) {
+        let now = self.shared.clock.now();
+        self.server_counters(|counters| {
+            counters.sessions += 1;
+            counters.session_rate.count(now);
+            counters.last_session = epoch_seconds();
+        });
+    }
+
     /// The server has answered with `status`.
     pub(super) fn count_answer(&self, status: u16) {
         self.server_counters(|c| {
