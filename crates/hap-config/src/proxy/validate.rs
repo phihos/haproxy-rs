@@ -1030,6 +1030,12 @@ impl Checks<'_> {
 fn check_filters(list: &[Proxy], proxy: &Proxy, caches: &Caches, diag: &mut Diagnostics) -> usize {
     let mut errors = 0;
     if proxy.filters.legacy
+        && let Some(message) = filters::decompression::check_order(proxy)
+    {
+        diag.alert(message);
+        errors += 1;
+    }
+    if proxy.filters.legacy
         && let Some(message) = filters::cache::check_compression(proxy)
     {
         diag.alert(message);
@@ -1289,6 +1295,8 @@ fn check_each(
         if status.contains(ErrorCode::FATAL) {
             break;
         }
+        // The last of C's checks of a proxy; it ends the ones of all others.
+        let decompression = check_decompression(proxy);
         let mut request = std::mem::take(&mut proxy.http_request);
         let mut response = std::mem::take(&mut proxy.http_response);
         let mut after = std::mem::take(&mut proxy.http_after_response);
@@ -1353,6 +1361,29 @@ fn check_each(
         proxy.servers = servers;
         proxy.tcp = tcp;
         proxy.server_rules = server_rules;
+        if let Some(message) = decompression {
+            diag.alert(message);
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
+        }
     }
     status
+}
+
+/// `postcheck_decompression_options()`: `auto` needs HTTP.
+fn check_decompression(proxy: &Proxy) -> Option<Vec<u8>> {
+    let decompression = proxy.decompression.as_ref()?;
+    let auto = |caps, mode| {
+        proxy.caps.intersects(caps) && mode == filters::decompression::DecompressionMode::Auto
+    };
+    if proxy.mode == Mode::Http
+        || !(auto(Caps::FE, decompression.request.mode)
+            || auto(Caps::BE, decompression.response.mode))
+    {
+        return None;
+    }
+    let head = format!("{} '", proxy.type_name());
+    let tail = b"': cannot use 'auto' decompression mode with non HTTP proxy. Please review \
+                 decompression options on the proxy.";
+    Some([head.as_bytes(), &proxy.name, tail].concat())
 }

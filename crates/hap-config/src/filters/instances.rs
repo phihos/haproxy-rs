@@ -8,7 +8,8 @@ use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
 use super::{
-    Filter, FilterClass, FilterConfig, InstanceInfo, Listed, Side, cache, compression, lua, trace,
+    Filter, FilterClass, FilterConfig, InstanceInfo, Listed, Side, cache, compression,
+    decompression, lua, trace,
 };
 use crate::diag::Diagnostics;
 use crate::proxy::Proxy;
@@ -108,6 +109,7 @@ pub(crate) fn finalize(
             proxy.filters.instances.clear();
             cache::add_to_filter_lines(proxy);
             compression::add_to_filter_lines(proxy);
+            decompression::add_to_filter_lines(proxy);
             continue;
         }
         if !directives && proxy.filters.instances.is_empty() {
@@ -214,6 +216,9 @@ fn configure_one(
     let (direction, other) = match class {
         FilterClass::CompRequest | FilterClass::CompResponse => {
             return compression::instance(proxy, class, instance.implicit, &instance.args);
+        }
+        FilterClass::DecompRequest | FilterClass::DecompResponse => {
+            return decompression::instance(proxy, class, instance.inherited, &instance.args);
         }
         FilterClass::CacheStore => return cache::instance(instance),
         FilterClass::Lua => return lua::instance(instance, &state.lua_filters),

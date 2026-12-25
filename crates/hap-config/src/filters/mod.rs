@@ -12,6 +12,7 @@
 pub mod bwlim;
 pub mod cache;
 pub mod compression;
+pub mod decompression;
 mod directives;
 mod instances;
 pub mod lua;
@@ -135,6 +136,8 @@ impl FilterClass {
         matches!(
             self,
             FilterClass::Trace
+                | FilterClass::DecompRequest
+                | FilterClass::DecompResponse
                 | FilterClass::CacheStore
                 | FilterClass::Lua
                 | FilterClass::CompRequest
@@ -168,10 +171,26 @@ pub enum FilterConfig {
     CompRequest,
     /// Compression of responses.
     CompResponse,
+    /// Decompression of requests; what it does is in [`Proxy::decompression`].
+    ///
+    /// [`Proxy::decompression`]: crate::proxy::Proxy::decompression
+    DecompRequest,
+    /// Decompression of responses.
+    DecompResponse,
     /// Stores responses in the `cache` section of this name.
     Cache(Vec<u8>),
     /// A filter a script has registered.
     Lua(Box<lua::LuaFilter>),
+}
+
+impl FilterConfig {
+    fn is_comp_request(&self) -> bool {
+        matches!(self, FilterConfig::CompRequest)
+    }
+
+    fn is_comp_response(&self) -> bool {
+        matches!(self, FilterConfig::CompResponse)
+    }
 }
 
 /// A configured filter.

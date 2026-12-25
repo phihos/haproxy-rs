@@ -272,4 +272,8 @@ pub(super) fn add_to_filter_lines(proxy: &mut Proxy) {
         filters.request.retain(|&i| i != at);
         filters.request.push(at);
     }
+    let added = usize::from(request) + usize::from(response);
+    for filter in filters.all.iter_mut().rev().take(added) {
+        filter.explicit = false;
+    }
 }

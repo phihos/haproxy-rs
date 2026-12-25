@@ -180,6 +180,8 @@ fn compression_of(config: &str) -> (Compression, Vec<&'static str>) {
         FilterConfig::Bwlim(_) => "bwlim",
         FilterConfig::Cache(_) => "cache",
         FilterConfig::Lua(_) => "lua",
+        FilterConfig::DecompRequest => "decomp-req",
+        FilterConfig::DecompResponse => "decomp-res",
     };
     let mut order: Vec<_> = proxy.filters.request.iter().map(of).collect();
     order.push("/");

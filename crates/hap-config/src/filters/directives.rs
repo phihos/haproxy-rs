@@ -7,6 +7,7 @@ use hap_sample::expr::{ArgContext, Expr};
 use super::bwlim::{self, Direction, Sharing};
 use super::cache;
 use super::compression::{self, Declared};
+use super::decompression;
 use hap_lua::api::FilterClassInfo;
 
 use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, lua, trace};
@@ -139,6 +140,20 @@ fn filter(line: &mut Line) -> Outcome {
         }
         return Ok(());
     }
+    if let Some(class) = match keyword {
+        b"decomp-req" => Some(FilterClass::DecompRequest),
+        b"decomp-res" => Some(FilterClass::DecompResponse),
+        _ => None,
+    } {
+        let config = decompression::filter_line(line.proxy, class).map_err(failed)?;
+        if let Some(&extra) = words.get(1) {
+            return Err(leftover(name, extra));
+        }
+        line.context.not_served(&[b"filter ", keyword].concat());
+        let (file, number) = (line.context.file.to_vec(), line.context.line);
+        line.proxy.filters.push(config, &file, number);
+        return Ok(());
+    }
     if keyword == b"cache" {
         let used = cache::filter_line(line, &words).map_err(failed)?;
         return match words.get(used) {
@@ -234,6 +249,8 @@ fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
         FilterConfig::Trace(_)
         | FilterConfig::CompRequest
         | FilterConfig::CompResponse
+        | FilterConfig::DecompRequest
+        | FilterConfig::DecompResponse
         | FilterConfig::Cache(_)
         | FilterConfig::Lua(_) => None,
     }

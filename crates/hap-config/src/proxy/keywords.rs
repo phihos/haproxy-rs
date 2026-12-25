@@ -106,6 +106,7 @@ const FAMILIES: &[Table] = &[
     connections::KEYWORDS,
     errors::KEYWORDS,
     filters::KEYWORDS,
+    filters::decompression::KEYWORDS,
     http_rules::KEYWORDS,
     logging::KEYWORDS,
     misc::KEYWORDS,

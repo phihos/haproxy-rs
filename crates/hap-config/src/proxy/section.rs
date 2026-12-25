@@ -381,6 +381,7 @@ fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<
     }
     proxy.filters.inherit(&from.filters);
     proxy.compression.clone_from(&from.compression);
+    proxy.decompression.clone_from(&from.decompression);
     Ok(())
 }
 

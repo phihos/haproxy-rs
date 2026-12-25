@@ -135,5 +135,24 @@ pub(crate) fn check(proxy: &Proxy, caches: &Caches, at: usize, name: &[u8]) -> R
         ]
         .concat());
     }
+    // An explicit `decomp-res` may not come after an explicit cache either.
+    let explicit = |other: &usize| filters.all.get(*other).filter(|f| f.explicit);
+    let decompressed = explicit(&at).is_some()
+        && filters
+            .response
+            .iter()
+            .skip_while(|&&other| other != at)
+            .filter_map(explicit)
+            .any(|f| matches!(f.config, FilterConfig::DecompResponse));
+    if decompressed {
+        return Err([
+            head.as_bytes(),
+            &proxy.name,
+            b"': unable to enable the decomp-res filter after the cache '",
+            name,
+            b"'.",
+        ]
+        .concat());
+    }
     Ok(())
 }

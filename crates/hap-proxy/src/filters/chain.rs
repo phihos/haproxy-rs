@@ -336,6 +336,8 @@ impl Chain {
                     }
                     FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name),
                     _ if !http => None,
+                    // A start refuses `decompression`, whose filters do not run yet.
+                    FilterConfig::DecompRequest | FilterConfig::DecompResponse => None,
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
