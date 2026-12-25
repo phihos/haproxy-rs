@@ -1,13 +1,13 @@
 [
  {
-  "alone": 14,
+  "alone": 13,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/lua/early_hint_deny.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 14
+  "tests": 13
  },
  {
   "alone": 7,
@@ -87,16 +87,6 @@
    "reg-tests/decompression/http.vtc"
   ],
   "tests": 6
- },
- {
-  "alone": 1,
-  "cause": "not served: 'log-forward'",
-  "examples": [
-   "reg-tests/log/log_backend.vtc",
-   "reg-tests/log/log_forward.vtc",
-   "reg-tests/log/log_forward_tcp_close.vtc"
-  ],
-  "tests": 5
  },
  {
   "alone": 1,
@@ -211,26 +201,6 @@
    "reg-tests/cli/runtime_settings.vtc"
   ],
   "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'log ring@'",
-  "examples": [
-   "reg-tests/log/log_cbor.vtc",
-   "reg-tests/log/log_escaping.vtc",
-   "reg-tests/log/log_forward.vtc"
-  ],
-  "tests": 7
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ring'",
-  "examples": [
-   "reg-tests/log/log_cbor.vtc",
-   "reg-tests/log/log_escaping.vtc",
-   "reg-tests/log/log_forward.vtc"
-  ],
-  "tests": 7
  },
  {
   "alone": 0,
