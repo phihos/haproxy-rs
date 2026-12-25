@@ -1,0 +1,16 @@
+title = "Stick tables: counters while a stream runs, glitches, store-request in time"
+status = "ready"
+priority = 7
+depends_on = ["stick-table-cli"]
+touches = ["crates/hap-proxy/src/stick/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-stick/"]
+subsystems = ["stick-tables"]
+upstream = ["src/stream.c: stream_process_counters(), process_store_rules()", "src/mux_h1.c: h1_report_glitch()", "src/ssl_sock.c: glitches"]
+vtc = []
+details = """
+What stick-table-runtime and stick-table-cli left:
+- `option contstats`: bytes reach entries and the other counters only when a stream ends; C calls stream_process_counters() on every wake-up.
+- HTTP/1 glitches of what C accepts but counts (a missing websocket key, ignored parsing errors) and the TLS KeyUpdate glitch.
+- `store-request` makes its entry at the response, in C at the request, so table_cnt differs in between and a full table is judged later.
+- Not compared yet: IPv6 and unix addresses with `srvkey addr`, tune.stick-counters other than 3, tracking over TLS, eviction order over sockets, limits shared over HTTP/2 and QUIC.
+- CPU per request with two counters: about twice C's in a debug build. 50 streams under a shared limit: 1.4 times.
+"""
