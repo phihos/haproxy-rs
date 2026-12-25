@@ -556,12 +556,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     }
     stream.count_connection(false);
     // A client's time which has run out before the server is connected
-    // (`set-timeout client` with what becomes no time at all).
-    if stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete() {
-        stream.end(b"cC");
-        stream.status = 400;
-        return Connected::Ended(refuse(stream, client, 400).await);
-    }
+    // (`set-timeout client` with what becomes no time at all): the connection
+    // is begun and given up.
+    let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
     let mut opening = server::Opening::new(tls);
     let opened = {
         let (mut request, _) = client.split();
@@ -573,10 +570,19 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             &mut opening,
             stream.timeouts.connect(),
             // abortonclose, which HTTP has unless told otherwise
-            request.gone(None),
+            async {
+                if !expired {
+                    request.gone(None).await;
+                }
+            },
         )
         .await
     };
+    if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted)) {
+        stream.end(b"cC");
+        stream.status = 400;
+        return Connected::Ended(refuse(stream, client, 400).await);
+    }
     stream.server_conn = opening.connection(opened.as_ref().ok());
     let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     let mut transport = match opened {
