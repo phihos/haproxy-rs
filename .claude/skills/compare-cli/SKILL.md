@@ -110,6 +110,7 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 - Random sequences of commands (add, delete, rename, purge, set, wait) against both processes, stopping each pair at
   its first different answer and then dropping commands from the history while it still differs, find what tables of
   cases do not: the order of keywords on a server line, and what one command leaves to the next.
+  `scripts/cmd_random.py <reference> target/debug/haproxy <seed> 60` does it, about 8,000 commands a minute.
 - `help` in `cli_compare.py` is cut to the commands our `expert-mode on;help` lists: a line which differs only there
   usually means that we list a command twice.
 - Load it: keep-alive clients on several threads while other connections add, rename, disable, delete and purge

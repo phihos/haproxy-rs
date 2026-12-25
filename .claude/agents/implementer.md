@@ -22,6 +22,8 @@ effect, is named only in your report, marked private: not in code, tests, commit
 
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.
+- `port/items/`, `docs/DEVIATIONS.md`, `port/parity/` and the files already in `port/configs/` belong to the coordinator: a hand-in that changes them
+  is refused. Put the wanted text into the report.
 - Before you write a helper, search the crates below yours for the C function's name: ported functions name it in their
   doc comment. A second version of the same parser drifts from the first.
 - Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
@@ -73,7 +75,7 @@ that differs from C only because Rust-only dependencies leave no alternative.
 - The configuration check of `port/configs/auth-crypt-methods.cfg` warns about a slow hash only above ten milliseconds, which a busy machine can reach on one side alone. If that
   is the only difference, run `port.py check` again; leave the case and the gate as they are. Every other difference there is real.
 - This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
-  memory, requests or users mixed up), nothing in the repository describes it: no code comment, test, skill or commit message says more than that ours differs there. Put the
+  memory, requests or users mixed up), nothing in the repository describes it: ours does the same without a word about it, or, where it cannot (rule 1), says no more than that it differs there. Put the
   trigger and what you saw into your report. Faults that need a broken configuration may be described.
 - All agents share 15 GB. A script that may take much memory (hash functions with random settings, large generated inputs, thousands of connections) sets a limit for itself:
   `resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))`. One process with 12 GB got other people's work killed.

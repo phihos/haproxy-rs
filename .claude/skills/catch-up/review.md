@@ -36,6 +36,7 @@ Every comparison of yours prints how many cases got to the point in question (ac
 
 Reproduce a failing reference test with `vtc.py`, which sets the time limits of the gates. A hand-written `vtest -t 20` hid that a connection was
 closed only after five seconds. In comparisons of your own, print how long each step took on both sides.
+A fix is proven by a reproduction that still fails on the build without it: one that passed on both was taken for proof and showed nothing.
 
 A deviation is accepted only if it is impossible to avoid with Rust-only dependencies. That C is wrong is no reason: its mistakes are copied, without asking the owner (`docs/ARCHITECTURE.md`, rule 1). "Our library does not have it" is no such reason: ask whether the
 library takes it from outside, whether another crate has it, or whether we can write it. Until that is answered it is open work, with an item.
@@ -49,10 +50,11 @@ shows while others run load tests is measured again before it counts.
 goes on working there: the next part is an item of its own, with a new worktree.
 
 Before a merge, read the branch's skills, tests, comments and commit messages for faults of the reference that a remote peer could use. The repository is
-public: they are worded as "ours differs there", and the details go to the owner by message. The same holds for items, lessons and `docs/`.
+public: what is copied is copied without a word, what is not says no more than "ours differs there", and the details go into `.git/private-findings.md`. The same holds for items, lessons and `docs/`.
 
 Reviews do not hold up the loop. What takes over a minute (merges, load, long comparisons) runs in the background while the next hand-in is read. A new script first runs
 20 seconds with a few cases on both binaries; only when both give a result it runs long. After two failed attempts take the implementer's comparison with a new seed, or
 have the implementer write the test you describe. A child process whose output nobody reads blocks once the pipe is full: send it to a file.
 
+The file of an item that is being worked on is changed only once its branch is handed in, and its branch rebased then: both sides changing it refused a merge.
 `port merge` fails at its end if `main` has moved meanwhile. Commits and `port start` go between two merges, never into one.
