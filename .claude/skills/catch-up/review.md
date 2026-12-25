@@ -41,6 +41,7 @@ Count per kind (each algorithm, method, keyword), not in all: one kind that is o
 
 Three implementers and you share the ports of one machine: a script binds port 0 or asks for free ones, and checks before the first request that both of its own proxies still run.
 A proxy that could not bind leaves you talking to somebody else's. It ends its proxies in a `finally`, also after `timeout`.
+Two runs side by side need names of their own for every file they write.
 A test lost in `port parity` is first run a hundred times on both binaries under load: one that fails on the reference too is a race of the test.
 
 Reproduce a failing reference test with `vtc.py`, which sets the time limits of the gates. A hand-written `vtest -t 20` hid that a connection was
@@ -66,4 +67,5 @@ Reviews do not hold up the loop. What takes over a minute (merges, load, long co
 have the implementer write the test you describe. A child process whose output nobody reads blocks once the pipe is full: send it to a file.
 
 The file of an item that is being worked on is changed only once its branch is handed in, and its branch rebased then: both sides changing it refused a merge.
+Right before a merge is queued, `git rebase main` in the worktree and a `cargo check`: small conflicts take you a minute, a refused merge and its round take twenty.
 `port merge` fails at its end if `main` has moved meanwhile. Commits and `port start` go between two merges, never into one.

@@ -19,6 +19,8 @@ write idiomatic Rust, do not transliterate C.
 Mistakes of C are behaviour too: copy them, also where they look like bugs or weaken security, and do not ask whether to
 (`docs/ARCHITECTURE.md`, rule 1, with the only limit). One that a remote peer could use, or that leaves a protection without
 effect, is named only in your report, marked private: not in code, tests, commit messages, items or skills.
+A connection which stays open or a stream which waits in C because of a mistake is copied too, as long as `maxconn` or another limit bounds it;
+only the CPU it may burn there is not.
 
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.
@@ -57,6 +59,8 @@ effect, is named only in your report, marked private: not in code, tests, commit
   the item's VTCs, and everything that passed before. Logs: `target/vtc-logs/`. The same gates run by themselves when you hand in, and refuse with the
   reasons. So while you work run only what your change concerns (its crate's tests, its strictness groups, its VTCs); then commit and hand in, without a full check of the
   same commit first. If you do need a full one, run it as `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <id>`.
+- `main` moves about every half hour. Right before you hand in: `git rebase main`, keep the behaviour of both sides, build, and run your crate's tests once more. Two of
+  five merges were refused for a conflict which that would have shown.
 - Every run of the reference in a script has a limit (`timeout 10`): some inputs never return. Temporary files go into a directory of your own, named after the item:
   the scratchpad is shared by all.
 - Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
