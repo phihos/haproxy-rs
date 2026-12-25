@@ -5,14 +5,18 @@ depends_on = ["stick-table-store", "server-connections", "h2-frontend"]
 touches = ["crates/hap-proxy/src/stick/"]
 subsystems = []
 upstream = ["src/stick_table.c: the rules, sc-*, the CLI part", "src/stream.c, src/session.c: stick rules, tracking", "src/backend.c: persistence by table"]
-vtc = ["reg-tests/connection/h2_glitches.vtc"]
+vtc = ["reg-tests/connection/h2_glitches.vtc", "reg-tests/http-rules/http-err-fail.vtc", "reg-tests/stick-table/sc_counters.vtc", "reg-tests/stick-table/src_conn_rate.vtc", "reg-tests/stick-table/unknown_key.vtc"]
 details = """
-track-sc*, sc-add-gpc and relatives, stick on, match, store-request and store-response, tables of other proxies, the sc*_, src_* and table_* names of served.rs, show, set and clear table with filters, who counts what and when. Many clients on 4 threads with the counts compared at the end. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+Tables, tracking, counting and the rules: track-sc* in every rule set, sc-inc-gpc* and relatives, stick on, match, store-request and store-response, tables of other proxies, the sc*_, src_* and table_* names of served.rs, who counts what and when. The CLI and
+limits shared through a table are stick-table-cli.
+The order its author advises: one Arc<Table> per table at the start with a tick source as in C and one expiry task; Context::table, tracked and ticks in streams, sessions, logs and checks; then the lifetime of the slots per session and per stream, one EntryRef each,
+with C's points for connections, sessions, requests, errors, failures, bytes and glitches (keep-alive, tracking in the backend, HTTP/2 streams on one connection); then the rules, compared early by replaying crates/hap-sample/tests/data/tables.txt over HTTP.
+Many clients on 4 threads with the counts compared at the end; no hold is left when all have gone.
 h2_glitches.vtc: tcp-request session track-sc, fc_glitches, sc0_glitch_*.
 The fetches fc_glitches and bc_glitches are part of this item.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: cli/runtime_settings.vtc, http-messaging/http_fail_cnt_body.vtc, http-rules/converters_ipmask_concat_strcmp_field_word.vtc, http-rules/http-err-fail.vtc, stick-table/converteers_ref_cnt_never_dec.vtc, stick-table/sc_counters.vtc, stick-table/sc_gpc_gpt.vtc, stick-table/src_conn_rate.vtc, stick-table/unknown_key.vtc.
 The actions sc-inc-gpc, sc-inc-gpc0, sc-inc-gpc1, sc-add-gpc, sc-set-gpt and sc-set-gpt0 in every rule set that has them belong here: each refuses the start today.
 From stick-table-store: the crate hap-stick (Table, EntryRef; entry(), count(Event, now), increment(), expire(), walk()), Context::table(), tracked() and ticks() to implement, shown() in crates/hap-sample/tests/tables.rs as a start for `show table`.
 An EntryRef is one counter's hold; a held entry is never evicted. runtime/counters.rs has an approximate FreqCounter of its own: use hap_core::freq. Not compared: eviction over several buckets, more than 100 due entries per bucket, src_* with IPv6.
-From filters-runtime: `filter bwlim-*` and `filter-config` with a limit shared through a stick table are refused by name; filters/bwlim.rs has the arithmetic (use hap_core::freq there too).
+
+stick-table/sc_gpc_gpt.vtc was refused by our parser at the last measurement: find out why first, and make it pass if it is about tables.
 """

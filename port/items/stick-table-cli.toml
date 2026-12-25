@@ -1,0 +1,14 @@
+title = "Stick tables over the CLI, and bandwidth limits shared through one"
+status = "ready"
+priority = 6
+depends_on = ["stick-table-runtime", "filters-runtime", "cli-core"]
+touches = ["crates/hap-proxy/src/cli/tables.rs", "crates/hap-proxy/src/filters/bwlim.rs"]
+subsystems = ["stick-tables"]
+upstream = ["src/stick_table.c: cli_parse_table_req(), cli_io_handler_table(), table_dump_*()", "src/flt_bwlim.c: the shared limit"]
+vtc = ["reg-tests/http-messaging/http_fail_cnt_body.vtc", "reg-tests/http-rules/converters_ipmask_concat_strcmp_field_word.vtc", "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc"]
+details = """
+show, set and clear table with key, data filters (up to the number C allows), ptr, permissions, names cut and printed as in C, paging a table of 100,000 entries while it changes; Table::walk() and shown() of crates/hap-sample/tests/tables.rs are the start.
+`filter bwlim-*` and `filter-config` with a key and a table refuse the start today: one limit for all streams with the same key, on all threads, fair as in C; hap_core::freq has the arithmetic.
+cli/runtime_settings.vtc sends clear table and much else: take it if it needs nothing more.
+Proof: compare-cli with random filters on tables of every type, rate.py of compare-filters with 2 and 50 streams that share a limit.
+"""
