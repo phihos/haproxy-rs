@@ -13,7 +13,10 @@ from pathlib import Path
 
 # Only what differs between any two runs or builds.
 NOISE = [(re.compile(r"\(\d+\) : "), "(PID) : "), (re.compile(r"/\S*/haproxy\b"), "HAPROXY"),
-         (re.compile(r"0x[0-9a-f]{6,}"), "0xPTR")]
+         (re.compile(r"0x[0-9a-f]{6,}"), "0xPTR"),
+         # The clock, by decision of the owner: only the number, the text around it must still be equal.
+         (re.compile(r"(this password takes )\d+( milliseconds to verify)"), r"\1N\2"),
+         (re.compile(r"(?m)^(\[\w+\] +)\d{3}/\d{6} (?=\()"), r"\1DAY/TIME ")]
 
 
 def cases(upstream: Path, root: Path) -> dict[str, Path]:
