@@ -13,4 +13,8 @@ with quiet, random-forwarding and hexdump. compression builds the way filters se
 A bandwidth limit holds the stream without polling, and does not keep a stream whose client left. Compare the bytes per second with the reference, for one and for 200 streams.
 Limits per stream and trace first: five tests of reg-tests/filters need only those beside Lua. Limits shared through a stick table wait for stick-table-runtime: leave them refused by name until then.
 http-messaging/websocket.vtc needs bandwidth limits and HTTP/2 to servers: port parity adds it when both are on main.
+From lua-filters: the trait (filters/chain.rs, body.rs) keeps one buffer per direction and each filter's position; payload() returns how far a filter passes its window on, wake() when to ask it again, start(), headers(), http_end()
+may wait. A limit returns fewer bytes and a time. The skill compare-filters traces the callbacks of both binaries (drive.py).
+Left by it: responses of TCP use-service do not pass the response filters; a TCP to HTTP upgrade makes the filters anew (not compared); a bodyless request made chunked has `connection: close` after `transfer-encoding`, in C before; an
+HTTP/1.0 request made chunked goes out unframed in C; a filter that passes little of a chunked response with trailers logs cD in C, -- in ours; the number of payload calls differs with how reads split.
 """
