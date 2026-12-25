@@ -1,5 +1,5 @@
 title = "Runtime API: the ssl commands"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["cli-core", "tls-frontend", "samples-tls-servers"]
 touches = ["crates/hap-proxy/src/cli/ssl/"]

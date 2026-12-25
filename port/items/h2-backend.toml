@@ -1,5 +1,5 @@
 title = "HTTP/2 connections to servers, WebSocket over HTTP/2"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["h2-frontend", "server-queues", "config-server-options", "checks-runtime"]
 touches = ["crates/hap-proxy/src/h2/"]
