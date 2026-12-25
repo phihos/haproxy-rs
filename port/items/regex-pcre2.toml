@@ -1,5 +1,5 @@
 title = "Regular expressions: PCRE2's syntax check, error texts and offsets"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["samples-http-rest"]
 touches = ["crates/hap-sample/src/regex.rs", "crates/hap-sample/src/regex/"]
