@@ -493,6 +493,8 @@ dependencies = [
  "graviola",
  "hap-core",
  "hap-tls",
+ "rustls",
+ "rustls-graviola",
  "sha1",
  "thiserror",
 ]

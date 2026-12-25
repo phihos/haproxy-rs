@@ -11,5 +11,9 @@ workspace = true
 graviola = "0.4"
 hap-core = { path = "../hap-core" }
 hap-tls = { path = "../hap-tls" }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 sha1 = "0.11"
 thiserror = "2"
+
+[dev-dependencies]
+rustls-graviola = "0.4"

@@ -20,6 +20,7 @@ pub mod amplification;
 #[cfg(test)]
 mod c_compare;
 pub mod cid;
+pub mod connection;
 pub mod error;
 pub mod frame;
 pub mod packet;
