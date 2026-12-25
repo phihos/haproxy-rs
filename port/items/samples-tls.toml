@@ -1,5 +1,5 @@
 title = "Fetches about TLS connections and certificates"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["sample-registry", "tls-frontend"]
 touches = ["crates/hap-sample/src/fetch/tls.rs", "crates/hap-proxy/src/tls/"]
