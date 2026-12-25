@@ -4,6 +4,7 @@
 
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -110,7 +111,8 @@ impl Table {
             buckets: (0..BUCKETS).map(|_| RwLock::default()).collect(),
             used: AtomicU32::new(0),
             queued: AtomicU64::new(0),
-            random: AtomicU32::new(seed | 1),
+            // As the reference, another walk in every process.
+            random: AtomicU32::new(RandomState::new().hash_one(seed) as u32 | 1),
             settings,
         })
     }
