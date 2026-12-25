@@ -2,6 +2,8 @@
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
 use hap_core::msg;
+use hap_http::h1::parse_raw_response;
+use hap_http::status;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -281,12 +283,11 @@ fn check_all(
     // The CLI's frontend is checked where it was declared.
     let cli_at = global.stats.declared_after.min(proxies.list.len());
     let tcpchecks_at = proxies.tcpchecks.as_ref().map(|c| c.after);
+    // The built-in HTTP clients are the last of C's main list.
+    let clients_at = proxies.list.len();
     proxies.list.extend(forwards.into_iter().map(|p| *p));
     // These are numbered after the others, the internal ones not at all.
     assign_numbers(&mut proxies.list);
-    // The proxies of rings are on a list of their own, which C goes through
-    // after the one with the built-in HTTP clients.
-    let rings_at = proxies.list.len();
     proxies.list.extend(rings.into_iter().map(|p| *p));
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
@@ -301,7 +302,7 @@ fn check_all(
             global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
         }
-        if at == rings_at {
+        if at == clients_at {
             if !fatal && server::check_http_clients(global, diag) {
                 global.tls = certificates;
                 return status | ErrorCode::ALERT_FATAL;
@@ -406,6 +407,9 @@ fn check_all(
     status |= sections.resolvers.finalize(&proxies.list, system, diag);
     // C's postparser runs after everything, so that it stops no check.
     let acme = sections.acme.check(&proxies.sample.patterns, diag);
+    // Another postparser, so an error which ends the checks early leaves it
+    // out.
+    status |= default_messages_load(global, diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         status |= check_each(proxies, global, system, sections, diag);
@@ -419,6 +423,25 @@ fn check_all(
     attach_pages(proxies);
     mark_referred(&mut proxies.list, declared);
     status | acme
+}
+
+/// The default error messages must fit the configured limits
+/// (`http_htx_init`).
+fn default_messages_load(global: &Global, diag: &mut Diagnostics) -> ErrorCode {
+    let buffer = global.tune.bufsize as usize;
+    let headers = global.tune.max_http_headers.into();
+    let mut load = ErrorCode::empty();
+    for code in status::ERROR_CODES {
+        if let Err(why) = parse_raw_response(status::error_message(code), buffer, headers) {
+            diag.alert(msg!(
+                "Internal error: invalid default message for HTTP return code {}: {}.",
+                code,
+                why.to_string()
+            ));
+            load = ErrorCode::ALERT_FATAL;
+        }
+    }
+    load
 }
 
 /// Gives each proxy the statistics page it has.
