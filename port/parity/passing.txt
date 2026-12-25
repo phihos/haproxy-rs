@@ -204,6 +204,7 @@ reg-tests/http-rules/http_return.vtc
 reg-tests/http-rules/ifnone-forwardfor.vtc
 reg-tests/http-rules/map_acl_long_lines.vtc
 reg-tests/http-rules/map_ordering.vtc
+reg-tests/http-rules/map_redirect.vtc
 reg-tests/http-rules/map_regm_in_acl.vtc
 reg-tests/http-rules/map_regm_with_backref.vtc
 reg-tests/http-rules/normalize_uri.vtc

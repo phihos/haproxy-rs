@@ -1,5 +1,5 @@
 title = "Regular expressions: every valid pattern is accepted, and means what it means in C"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["regex-pcre2"]
 touches = ["crates/hap-sample/src/regex.rs", "crates/hap-sample/src/regex/"]
