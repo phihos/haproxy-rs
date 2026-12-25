@@ -75,6 +75,16 @@ scratch directory). The client of the HTTP scripts is the reference with a `quic
 - `leak.py KIND SECONDS`: streams which never become requests, by the ten thousand: memory and rate of both. Run it
   for every change of what is kept per stream.
 
+To servers (`server quic4@`, the proxy as the client; both against the reference's listener):
+
+- `servers.py [SCENARIO...]`: reuse, `max-reuse`, `maxconn` and the queue, retries, idle and purge timers: statuses,
+  which requests shared a connection, counters and termination flags.
+- `servers_leak.py KIND ROUNDS PER_ROUND`: requests which are reset, dropped, cut, stalled, timed out, abandoned or
+  answered before a GOAWAY, by the hundred: RSS, descriptors and sockets of the proxy.
+
+Of the reference as a client: a health check over QUIC is the handshake only (`option httpchk` ends in `Socket error`,
+a `tcp-check expect` or `send-proxy` kills it). Both log `502` with `SH--` or `----` for a server which closes before its head, from run to run.
+
 Two answers differ from run to run in the reference itself: a backend which closes short of its `content-length` or
 breaks a chunk at once gives a 502 or a cut response, as the pieces arrive. A difference of this kind which only shows
 under load is usually order within one turn: C flushes between what a stream's task says and what follows from its end,
