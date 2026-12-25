@@ -5,7 +5,7 @@ use hap_core::msg;
 use hap_core::text::invalid_prefix_char;
 use hap_sample::expr::{ArgContext, Expr};
 
-use super::bwlim::{self, Direction, Sharing};
+use super::bwlim::{self, Direction};
 use super::cache;
 use super::compression::{self, Declared};
 use super::decompression;
@@ -235,13 +235,6 @@ fn filter(line: &mut Line) -> Outcome {
     if let Some(&extra) = words.get(used) {
         return Err(leftover(name, extra));
     }
-    // Limits shared through a stick table wait for stick tables to count rates.
-    if let FilterConfig::Bwlim(bwlim) = &config
-        && matches!(bwlim.sharing, Sharing::Shared { .. })
-    {
-        let what = [b"filter ", keyword].concat();
-        line.context.not_served(&what);
-    }
     let (file, number) = (line.context.file.to_vec(), line.context.line);
     line.proxy.filters.push(config, &file, number);
     Ok(())
@@ -406,21 +399,16 @@ fn config(line: &mut Line) -> Outcome {
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    let shared = |arg: &Vec<u8>| matches!(&arg[..], b"key" | b"table" | b"limit");
-    let served = match class {
+    let served = matches!(
+        class,
         FilterClass::CompRequest
-        | FilterClass::CompResponse
-        | FilterClass::CacheStore
-        | FilterClass::Trace
-        | FilterClass::Lua => true,
-        // Those with a limit of each stream only.
-        FilterClass::BwlimIn | FilterClass::BwlimOut => !line
-            .statement
-            .args_from(at)
-            .map(<[u8]>::to_vec)
-            .any(|a| shared(&a)),
-        _ => false,
-    };
+            | FilterClass::CompResponse
+            | FilterClass::CacheStore
+            | FilterClass::Trace
+            | FilterClass::Lua
+            | FilterClass::BwlimIn
+            | FilterClass::BwlimOut
+    );
     if !served {
         let what = [b"filter-config ", class_name].concat();
         line.context.not_served(&what);

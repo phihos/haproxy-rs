@@ -16,7 +16,7 @@ pub(crate) mod trace;
 use hap_config::filters::bwlim::{Amount, SetBandwidthLimit};
 use hap_http::message::{Block, Message};
 use hap_http::method::Method;
-use hap_sample::{Context, Data, Direction, SmpType};
+use hap_sample::{Context, Data, Direction, SmpType, opt};
 use tokio::time::Instant;
 
 use crate::http_rules::Target;
@@ -24,8 +24,10 @@ use body::Body;
 pub(crate) use chain::{Filters, Which, attach, attach_backend};
 pub(crate) use compression::Rates;
 
-/// `set-bandwidth-limit`, a rule of `proxy`: the values are its own or what its expressions give now, with
-/// `options` for them; 0 is the filter's default.
+/// `set-bandwidth-limit`, a rule of `proxy` (`bwlim_set_limit`): a limit per
+/// stream takes the rule's values or what its expressions give now, 0 being the
+/// filter's default; a shared one takes the entry of the key as it is now.
+/// Expressions are evaluated with `options`.
 pub(crate) fn set_bandwidth_limit(
     proxy: &[u8],
     rule: &SetBandwidthLimit,
@@ -35,6 +37,28 @@ pub(crate) fn set_bandwidth_limit(
     let Some(filters) = target.filters() else {
         return;
     };
+    let Some(filter) = filters.bandwidth_limit(proxy, &rule.name) else {
+        return;
+    };
+    // Not held while expressions look at the stream.
+    let shared = filter.borrow_mut().as_bwlim().and_then(|b| b.shared());
+    if let Some((table, key, clock)) = shared {
+        let context: &mut dyn Context = target;
+        let wanted = hap_sample::table::key_sample_type(table.settings().key_type);
+        let Some(mut sample) = key.fetch_as(options | opt::FINAL, wanted, context) else {
+            return;
+        };
+        let Some(key) = hap_sample::table::key_of(&table, &mut sample.data) else {
+            return;
+        };
+        let Some(entry) = table.entry(&key, crate::stick::now(clock)) else {
+            return;
+        };
+        if let Some(found) = filter.borrow_mut().as_bwlim() {
+            found.share(entry);
+        }
+        return;
+    }
     let mut value = |amount: &Option<Amount>| match amount {
         None => 0,
         Some(Amount::Constant(value)) => *value,
@@ -50,7 +74,9 @@ pub(crate) fn set_bandwidth_limit(
         }
     };
     let (limit, period) = (value(&rule.limit), value(&rule.period));
-    filters.set_bandwidth_limit(proxy, &rule.name, limit, period);
+    if let Some(found) = filter.borrow_mut().as_bwlim() {
+        found.set(limit, period);
+    }
 }
 
 /// What a filter is told about the exchange besides the message at hand.

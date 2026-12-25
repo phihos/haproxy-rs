@@ -293,17 +293,18 @@ impl Chain {
         self.tell(&of_frontend, Event::Detached);
     }
 
-    /// Turns on the bandwidth limit `name` of `proxy` (`bwlim_set_limit`).
-    pub fn set_bandwidth_limit(&self, proxy: &[u8], name: &[u8], limit: u32, period: u32) {
-        let filters = self.filters.borrow().clone();
-        for filter in filters {
+    /// The filter which is the bandwidth limit `name` of `proxy`.
+    pub fn bandwidth_limit(
+        &self,
+        proxy: &[u8],
+        name: &[u8],
+    ) -> Option<Rc<RefCell<Box<dyn Filter>>>> {
+        let filters = self.filters.borrow();
+        let mut found = filters.iter().filter(|filter| {
             let mut filter = filter.borrow_mut();
-            if let Some(found) = filter.as_bwlim()
-                && found.set(proxy, name, limit, period)
-            {
-                return;
-            }
-        }
+            filter.as_bwlim().is_some_and(|b| b.is(proxy, name))
+        });
+        found.next().cloned()
     }
 
     fn add(
@@ -342,7 +343,7 @@ impl Chain {
                             of_backend,
                         )))
                     }
-                    FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name),
+                    FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name, shared),
                     _ if !http => None,
                     // A start refuses `decompression`, `fcgi-app` and `spoe`, whose filters do
                     // not run yet.

@@ -2,6 +2,8 @@
 //! `set-bandwidth-limit` action which turns one on for a stream.
 //! C: flt_bwlim.c
 
+use std::sync::Arc;
+
 use hap_core::msg;
 use hap_core::units::{TimeUnit, parse_size_u32, parse_time};
 use hap_sample::expr::Expr;
@@ -32,7 +34,7 @@ pub enum Sharing {
     },
     /// Streams with the same key share one, counted in a table.
     Shared {
-        key: Box<Expr>,
+        key: Arc<Expr>,
         /// The table, if not that of the proxy.
         table: Option<Vec<u8>>,
     },
@@ -168,7 +170,10 @@ pub(super) fn parse_filter(
         if limit == 0 {
             return Err(say(b"<limit> option is missing"));
         }
-        Sharing::Shared { key, table }
+        Sharing::Shared {
+            key: Arc::from(key),
+            table,
+        }
     } else {
         if period == 0 {
             return Err(say(b"<default-period> option is missing"));
