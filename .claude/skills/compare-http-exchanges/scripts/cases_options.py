@@ -150,3 +150,10 @@ case("cache-interim", CC, serve=[REQ, b"HTTP/1.1 103 Early\r\n" + COOKIE + b"\r\
 case("cache-local", rule("option checkcache", "http-request return status 200 hdr set-cookie a=1 hdr cache-control public"))
 case("cache-fe-only", split(["option forwardfor"], ["option checkcache"]), serve=answer(b"200 OK", COOKIE, FRESH))
 case("cache-keepalive", CC, [get(), 0.2, get()], serve=answer(b"200 OK", COOKIE, FRESH) + answer(b"200 OK"))
+# compressed exchanges
+GZ = rule("option forwardfor", "option checkcache", "http-send-name-header x-srv", "filter compression", "compression algo gzip", "compression type text/plain")
+for n, extra in [("plain", []), ("cookie", [b"Set-Cookie: a=1", b"Cache-Control: max-age=1"])]:
+    case("compress-" + n, GZ, get(b"/", b"Accept-Encoding: gzip"), serve=answer(b"200 OK", b"Content-Type: text/plain", *extra))
+case("compress-req", rule("option forwardfor", "http-send-name-header x-srv", "filter compression", "compression direction request",
+     "compression algo-req gzip", "compression type-req text/plain"),
+     get(b"/", b"Content-Type: text/plain", b"Content-Length: 4", m=b"POST", body=b"abcd"), wait=1)

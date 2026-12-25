@@ -86,9 +86,10 @@ impl Clock {
         Clock(Instant::now())
     }
 
-    /// Milliseconds, never 0.
+    /// Milliseconds, late enough for a counter nothing has counted to start
+    /// its second with its first event.
     pub fn now(&self) -> u64 {
-        self.0.elapsed().as_millis() as u64 + 1000
+        self.0.elapsed().as_millis() as u64 + 2 * FreqCounter::PERIOD
     }
 }
 

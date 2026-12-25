@@ -268,7 +268,7 @@ pub(crate) fn session_rate_wait(shared: &Shared, proxy: usize) -> Option<Duratio
         return None;
     }
     let now = shared.clock.now();
-    let rate = shared.states[proxy].front.lock().session_rate.now;
+    let rate = *shared.states[proxy].limited.lock();
     (rate.remain(now, limit.into()) == 0)
         .then(|| Duration::from_millis(u64::from(1000 / limit).max(1)))
 }

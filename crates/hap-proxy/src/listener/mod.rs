@@ -98,6 +98,8 @@ enum Taken {
     Connection(Accepted, Slot),
     /// A limit is reached: the connection waits in the backlog.
     Full,
+    /// `rate-limit sessions` allows no more this second.
+    Limited(Duration),
     /// Another thread took it.
     Nothing,
     Failed(AcceptError),
@@ -113,6 +115,14 @@ fn accept(
     options: &AcceptOptions,
 ) -> Taken {
     let _one_at_a_time = shared.accepting.lock();
+    // Looked at again here: another thread may have taken what was left.
+    let limited = match socket.owner {
+        Owner::Frontend { proxy, .. } => Some(proxy),
+        Owner::Cli { .. } => None,
+    };
+    if let Some(wait) = limited.and_then(|proxy| options::session_rate_wait(shared, proxy)) {
+        return Taken::Limited(wait);
+    }
     let Some(counts) = Counts::take(shared, socket) else {
         return Taken::Full;
     };
@@ -121,6 +131,12 @@ fn accept(
             shared.jobs.fetch_add(1, Ordering::AcqRel);
             // While no other thread holds counts it may give back.
             count(shared, socket);
+            if let Some(proxy) = limited {
+                shared.states[proxy]
+                    .limited
+                    .lock()
+                    .add(shared.clock.now(), 1);
+            }
             let slot = Slot {
                 shared: shared.clone(),
                 counts: Some(counts),
@@ -272,8 +288,8 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     continue;
                 }
             }
-            let tls = shared.proxies[proxy].binds[bind].tls.enabled;
             let wait = options::session_rate_wait(&shared, proxy);
+            let tls = shared.proxies[proxy].binds[bind].tls.enabled;
             if let Some(wait) = throttled(&shared, tls).max(wait) {
                 tokio::select! {
                     () = sleep(wait) => {}
@@ -298,6 +314,13 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
         let (mut accepted, slot) = match accept(&shared, &socket, pending, &options) {
             Taken::Connection(accepted, slot) => (accepted, slot),
             Taken::Nothing => continue,
+            Taken::Limited(wait) => {
+                tokio::select! {
+                    () = sleep(wait) => {}
+                    _ = state.changed() => {}
+                }
+                continue;
+            }
             Taken::Full => {
                 tokio::select! {
                     () = released => {}
@@ -371,12 +394,9 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 });
             }
         }
-        // Others get their turn after `tune.maxaccept` connections, and at
-        // once if the session has to be counted before the next is taken.
+        // Others get their turn after `tune.maxaccept` connections.
         burst += 1;
-        let limited = matches!(socket.owner, Owner::Frontend { proxy, .. }
-            if shared.proxies[proxy].connections.session_rate_limit != 0);
-        if limited || burst >= shared.max_accept {
+        if burst >= shared.max_accept {
             burst = 0;
             yield_now().await;
         }
