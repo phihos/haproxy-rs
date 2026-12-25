@@ -12,6 +12,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::Interest;
 use tokio::net::UdpSocket;
 
+use crate::connect::PortLease;
 use crate::listen::{BindOptions, Receiver};
 use crate::sys;
 
@@ -54,6 +55,8 @@ pub struct Datagrams {
     socket: UdpSocket,
     /// The port it is bound to.
     port: u16,
+    /// The port of a `source` range, given back with the socket.
+    _lease: Option<PortLease>,
 }
 
 fn address(storage: &SockaddrStorage) -> Option<SocketAddr> {
@@ -78,6 +81,7 @@ impl Receiver {
         Ok(Datagrams {
             socket: UdpSocket::from_std(socket)?,
             port,
+            _lease: None,
         })
     }
 }
@@ -100,7 +104,29 @@ impl Datagrams {
         Ok(Datagrams {
             socket: UdpSocket::from_std(socket.into())?,
             port: local.port(),
+            _lease: None,
         })
+    }
+
+    /// Takes a socket which is connected to its peer.
+    pub(crate) fn from_connected(
+        socket: Socket,
+        lease: Option<PortLease>,
+    ) -> io::Result<Datagrams> {
+        let port = socket
+            .local_addr()?
+            .as_socket()
+            .map_or(0, |address| address.port());
+        Ok(Datagrams {
+            socket: UdpSocket::from_std(socket.into())?,
+            port,
+            _lease: lease,
+        })
+    }
+
+    /// The address the socket is bound to.
+    pub fn local_address(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
     }
 
     pub fn port(&self) -> u16 {

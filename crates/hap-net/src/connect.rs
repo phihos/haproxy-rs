@@ -17,6 +17,7 @@ use crate::sockaddr::to_sockaddr;
 use crate::sockpair::send_fd;
 use crate::sys::{self, errno, strerror};
 use crate::transport::Transport;
+use crate::udp::Datagrams;
 
 /// The source ports of a `source` with a range, handed out in turn.
 #[derive(Debug)]
@@ -565,6 +566,43 @@ fn connect_inet(
     set_buffers(fd, options);
     let pending = connect_result(socket.connect(&destination), false)?;
     finish(socket, true, pending, lease)
+}
+
+/// The socket of a QUIC connection to a server (`quic_connect_server()`): of
+/// datagrams, bound to the source the server asks for and connected.
+pub fn connect_datagrams(
+    address: &Address,
+    port: u16,
+    options: &ConnectOptions,
+) -> Result<Datagrams, ConnectError> {
+    let fail = |kind| ConnectError(kind);
+    let other = |e: io::Error| fail(ConnectErrorKind::Socket(errno(&e)));
+    let socket = Socket::new_raw(inet_domain(address), Type::DGRAM, None).map_err(other)?;
+    let fd = socket.as_raw_fd();
+    if options.max_fd.is_some_and(|max| fd >= max) {
+        return Err(fail(ConnectErrorKind::MaxSock));
+    }
+    let setup = |_| fail(ConnectErrorKind::Setup);
+    socket.set_nonblocking(true).map_err(setup)?;
+    if options.cloexec {
+        socket.set_cloexec(true).map_err(setup)?;
+    }
+    if let Some(mark) = options.mark {
+        let _ = socket.set_mark(mark);
+    }
+    if let Some(tos) = options.tos {
+        set_tos(fd, address, tos);
+    }
+    let lease = match &options.source {
+        Some(source) => bind_from(&socket, source).map_err(fail)?,
+        None => None,
+    };
+    set_buffers(fd, options);
+    let destination = to_sockaddr(address, port).map_err(other)?;
+    socket
+        .connect(&destination)
+        .map_err(|e| fail(ConnectErrorKind::Refused(errno(&e))))?;
+    Datagrams::from_connected(socket, lease).map_err(other)
 }
 
 fn connect_unix(

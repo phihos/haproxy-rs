@@ -21,7 +21,7 @@ pub use accept::{AcceptAction, AcceptError, AcceptOptions, Accepted, Listener, P
 pub use code::ErrorCode;
 pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, KeepAlive, PortRange, Priority,
-    Report, SourceBind, StreamError, Transparent, connect,
+    Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
 pub use inherited::{InheritedFds, socket_info};
 pub use listen::{
