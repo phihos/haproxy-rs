@@ -1,5 +1,5 @@
 title = "The remaining request and connection actions"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["http-rules", "server-queues", "tcp-proxying", "logging-core", "stats-page"]
 touches = ["crates/hap-proxy/src/http_rules/"]

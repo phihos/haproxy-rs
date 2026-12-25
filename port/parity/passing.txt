@@ -55,6 +55,7 @@ reg-tests/cli/payload_parsing.vtc
 reg-tests/compression/basic.vtc
 reg-tests/compression/etags_conversion.vtc
 reg-tests/compression/filter-before-options.vtc
+reg-tests/compression/large_buffers.vtc
 reg-tests/compression/lua_validation.vtc
 reg-tests/compression/min_size.vtc
 reg-tests/compression/output_margin_buf.vtc
@@ -97,6 +98,7 @@ reg-tests/converter/strings.vtc
 reg-tests/converter/tr.vtc
 reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
+reg-tests/converter/when_debug.vtc
 reg-tests/converter/word.vtc
 reg-tests/filters/bwlim-trailers.vtc
 reg-tests/filters/config-mode.vtc
@@ -199,7 +201,10 @@ reg-tests/http-rules/replace_crlf_injection.vtc
 reg-tests/http-rules/replace_header_host_authority.vtc
 reg-tests/http-rules/replace_header_limits.vtc
 reg-tests/http-rules/replace_uri.vtc
+reg-tests/http-rules/set_timeout.vtc
+reg-tests/http-rules/set_vars_from_map.vtc
 reg-tests/http-rules/strict_rw_mode.vtc
+reg-tests/http-rules/tarpit_deny_drop.vtc
 reg-tests/log/load_balancing.vtc
 reg-tests/log/log_filtering.vtc
 reg-tests/log/log_uri.vtc
