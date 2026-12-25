@@ -10,8 +10,11 @@ use hap_http::h2::{
 use hap_http::header_list::{Checks, trailers_to_message};
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 
+use super::backend::receive;
 use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, Phase, Received, State};
+use crate::runtime::Shared;
 use crate::runtime::counters::h2;
+use crate::server::idle::Place;
 
 const HEADER: usize = hap_http::h2::FRAME_HEADER_SIZE;
 
@@ -42,6 +45,24 @@ pub struct Parsing {
     /// `tune.maxrewrite`
     pub max_rewrite: usize,
     pub capacity: usize,
+}
+
+impl Parsing {
+    /// Those of the responses of the server at `place`.
+    pub fn server(shared: &Shared, place: Place) -> Parsing {
+        let backend = &shared.proxies[place.backend];
+        Parsing {
+            options: crate::h1::response_options(
+                shared.server_parser,
+                backend,
+                backend.servers[place.server].settings.hardening,
+                &shared.global,
+            ),
+            relaxed: false,
+            max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
+            capacity: shared.message_capacity(),
+        }
+    }
 }
 
 /// The frame being worked on.
@@ -258,7 +279,12 @@ impl Demux {
             len: length,
             ..header
         };
-        if let Err(error) = check_frame(checked, Direction::Request, conn.config.bufsize as u32) {
+        let direction = if conn.config.back {
+            Direction::Response
+        } else {
+            Direction::Request
+        };
+        if let Err(error) = check_frame(checked, direction, conn.config.bufsize as u32) {
             conn.glitch(1);
             conn.fail(error);
             events.logs += 1;
@@ -353,6 +379,11 @@ impl Demux {
                         setting::MAX_FRAME_SIZE => conn.peer_frame_size = value,
                         setting::HEADER_TABLE_SIZE => conn.table_size_update = true,
                         setting::ENABLE_CONNECT_PROTOCOL if value == 1 => conn.peer_connect = true,
+                        setting::MAX_CONCURRENT_STREAMS => {
+                            if let Some(server) = &mut conn.server {
+                                server.set_limit(value);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -419,6 +450,11 @@ impl Demux {
                 if !whole {
                     return Step::Wait;
                 }
+                if conn.config.back {
+                    let last = self.word(*at) & 0x7fff_ffff;
+                    receive::goaway(conn, last, self.word(*at + 4));
+                    return self.drop_frame(at, current);
+                }
                 conn.error = ErrorCode::from_code(self.word(*at + 4)).unwrap_or(conn.error);
                 if conn.last_sid.is_none() {
                     conn.last_sid = Some(conn.max_id);
@@ -472,7 +508,8 @@ impl Demux {
         // client (`h2_closed_stream`).
         let (state, flags) = match lookup {
             Lookup::Idle => {
-                if ft != HEADERS && ft != PRIORITY {
+                // A server opens no streams.
+                if ft != HEADERS && ft != PRIORITY || conn.config.back && ft == HEADERS {
                     conn.glitch(1);
                     conn.count(h2::CONNECTION_ERRORS);
                     conn.fail(ErrorCode::ProtocolError);
@@ -504,12 +541,13 @@ impl Demux {
             return Err(Some(ErrorCode::StreamClosed));
         }
         if state == State::Closed && sid != 0 {
-            if head {
+            // The head of a server's response is decoded however late.
+            if head && !(conn.config.back && (flags.reset_sent || lookup == Lookup::Gone)) {
                 conn.glitch(1);
                 conn.fail(ErrorCode::StreamClosed);
                 return Err(None);
             }
-            if flags.reset_received && !harmless {
+            if flags.reset_received && !harmless && !(conn.config.back && head) {
                 if ft == DATA {
                     conn.unacked = conn.unacked.saturating_add(left as u32);
                 }
@@ -527,15 +565,22 @@ impl Demux {
     }
 
     fn data(&mut self, conn: &mut Conn, at: &mut usize, current: Current) -> Step {
+        let back = conn.config.back;
         let sid = current.sid;
         let length = current.left - current.pad.min(current.left);
         // With the whole frame the stream can take it all.
         if self.buffer.len() - *at < current.left {
             return Step::Wait;
         }
-        // Held data is bounded by the receive buffers of the connection.
+        // Held data is bounded by the receive buffers of the connection. A
+        // server which keeps to its windows is never held up.
         let budget = conn.config.rx_buffers as usize * conn.config.buffer_payload as usize;
-        if conn.held != 0 && conn.held + length > budget {
+        let within = back
+            && conn
+                .streams
+                .get(&sid)
+                .is_none_or(|s| s.received_offset + length as u64 <= s.advertised);
+        if conn.held != 0 && conn.held + length > budget && !within {
             return Step::Wait;
         }
         let end = current.flags & flag::END_STREAM != 0;
@@ -543,11 +588,17 @@ impl Demux {
             Some(s) if !matches!(s.state, State::Open | State::HalfClosedLocal) => {
                 Some(ErrorCode::StreamClosed)
             }
+            Some(s) if back && !s.flags.headers_received => {
+                conn.glitch(1);
+                Some(ErrorCode::ProtocolError)
+            }
             Some(s) if s.flags.content_length && length as u64 > s.body_len => {
                 conn.glitch(1);
                 Some(ErrorCode::ProtocolError)
             }
-            Some(s) if s.flags.tunnel_aborted && s.flags.end_sent && (length != 0 || !end) => {
+            Some(s)
+                if !back && s.flags.tunnel_aborted && s.flags.end_sent && (length != 0 || !end) =>
+            {
                 Some(ErrorCode::Cancel)
             }
             Some(_) => None,
@@ -571,11 +622,13 @@ impl Demux {
             stream.readable.notify_one();
         }
         if end {
-            conn.end_received(sid);
-            let short = conn
-                .streams
-                .get(&sid)
-                .is_some_and(|s| s.flags.content_length && s.body_len != 0);
+            let short = conn.streams.get(&sid).is_some_and(|s| {
+                s.flags.content_length && s.body_len != 0 && !(back && s.flags.bodyless_response)
+            });
+            // A response cut short never ends its message.
+            if !(back && short) {
+                conn.end_received(sid);
+            }
             if short {
                 conn.glitch(1);
                 stream_error(conn, sid, ErrorCode::ProtocolError);
@@ -644,6 +697,7 @@ impl Demux {
         let sid = current.sid;
         conn.count(h2::HEADERS_RECEIVED);
         let exists = sid <= conn.max_id;
+        let back = conn.config.back;
         if !exists {
             if sid & 1 == 0 {
                 conn.glitch(1);
@@ -666,6 +720,7 @@ impl Demux {
         // Trailers go into the stream's buffer once the data is out of it
         // (`H2_CF_DEM_SFULL`).
         if exists
+            && !back
             && conn
                 .streams
                 .get(&sid)
@@ -694,6 +749,13 @@ impl Demux {
             }
         };
         let block = std::mem::take(&mut self.block);
+        // However the frames arrived, a block has to fit in one buffer.
+        if block.len() >= conn.config.bufsize {
+            self.seen(conn, sid);
+            conn.fail(ErrorCode::InternalError);
+            events.logs += 1;
+            return Step::Stop;
+        }
         let mut fields = &block[..];
         if current.flags & flag::PRIORITY != 0 {
             let error = if fields.len() < 5 {
@@ -723,7 +785,9 @@ impl Demux {
         self.frame = None;
         let end = current.flags & flag::END_STREAM != 0;
         let mut checks = Checks::new(&parsing.options);
-        if exists {
+        if back {
+            receive::headers(conn, parsing, sid, &list, current.flags);
+        } else if exists {
             trailer_block(conn, sid, &list, end, &mut checks, parsing, events);
         } else {
             self.request(conn, parsing, sid, &list, end, &mut checks, events);
@@ -822,12 +886,15 @@ impl Demux {
             error: ErrorCode::NoError,
             window: 0,
             body_len: if declared { body_len } else { u64::MAX },
+            declared: None,
+            hardening: Default::default(),
             received_offset: 0,
             advertised: u64::from(conn.config.initial_window),
             rx: Received::default(),
             started: false,
             gone: false,
             malformed,
+            upgrade: Vec::new(),
             readable: Default::default(),
             writable: Default::default(),
         };

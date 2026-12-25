@@ -1,0 +1,208 @@
+//! A connection to a server without a socket. What is expected is what the
+//! reference does with the same frames.
+
+use hap_config::global::H2LogErrors;
+use hap_http::h1::Options;
+use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
+
+use super::super::conn::{Config, Conn, ErrorCode, H2s, Phase, State as StreamState};
+use super::super::demux::{Demux, Events, Parsing};
+use super::State;
+use crate::server::idle::Place;
+
+fn config() -> Config {
+    Config {
+        bufsize: 16384,
+        initial_window: 16384,
+        streams: 100,
+        frame_size: 16384,
+        table_size: 4096,
+        rx_buffers: 100,
+        buffer_payload: 16384,
+        glitches: 0,
+        glitch_max_idle: 100,
+        back: true,
+        max_total_streams: 0,
+        frames_at_once: 0,
+        rst_at_once: 0,
+        log: H2LogErrors::None,
+        websocket: true,
+    }
+}
+
+fn connection(max_reuse: i32) -> (Conn, Demux) {
+    let config = config();
+    let mut conn = Conn::new(config);
+    let place = Place {
+        backend: 0,
+        server: 0,
+    };
+    conn.server = Some(Box::new(State::new(&config, max_reuse, place, None)));
+    conn.preface_seen = true;
+    conn.phase = Phase::Settings;
+    (conn, Demux::new(Vec::new()))
+}
+
+/// A stream whose whole request has gone out.
+fn request(conn: &mut Conn, sid: u32) {
+    let stream = H2s::sent(conn.config.initial_window);
+    conn.streams.insert(sid, stream);
+    conn.max_id = sid;
+    conn.open += 1;
+    conn.attached += 1;
+}
+
+fn frame(ft: u8, flags: u8, sid: u32, payload: &[u8]) -> Vec<u8> {
+    let header = FrameHeader {
+        len: payload.len() as u32,
+        ft,
+        flags,
+        sid,
+    };
+    [header.to_bytes().as_slice(), payload].concat()
+}
+
+fn head(sid: u32, flags: u8, fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for (name, value) in fields {
+        block.push(0);
+        for part in [name, value] {
+            block.push(part.len() as u8);
+            block.extend_from_slice(part.as_bytes());
+        }
+    }
+    frame(frame_type::HEADERS, flags, sid, &block)
+}
+
+fn feed(conn: &mut Conn, demux: &mut Demux, bytes: &[u8]) {
+    let parsing = Parsing {
+        options: Options::default(),
+        relaxed: false,
+        max_rewrite: 1024,
+        capacity: 16344,
+    };
+    // One byte at a time: nothing depends on how it is cut.
+    for &byte in bytes {
+        demux.buffer.push(byte);
+        demux.run(conn, &parsing, false, &mut Events::default());
+    }
+}
+
+#[test]
+fn the_server_limits_the_streams() {
+    let (mut conn, mut demux) = connection(-1);
+    assert_eq!(conn.available(), 100);
+    let two = settings_frame(&[(setting::MAX_CONCURRENT_STREAMS, 2)]);
+    feed(&mut conn, &mut demux, &two);
+    assert_eq!(conn.available(), 2);
+    request(&mut conn, 1);
+    assert_eq!(conn.available(), 1);
+    // Never more than we would have open ourselves.
+    let many = settings_frame(&[(setting::MAX_CONCURRENT_STREAMS, 1000)]);
+    feed(&mut conn, &mut demux, &many);
+    assert_eq!(conn.available(), 99);
+}
+
+#[test]
+fn max_reuse_counts_the_streams_there_have_been() {
+    let (mut conn, _) = connection(0);
+    assert_eq!(conn.available(), 1);
+    conn.server.as_mut().expect("server").stream_count = 1;
+    assert_eq!(conn.available(), 0);
+}
+
+#[test]
+fn goaway_ends_the_streams_the_server_has_not_taken() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    request(&mut conn, 3);
+    let payload = [1u32.to_be_bytes(), 0u32.to_be_bytes()].concat();
+    feed(
+        &mut conn,
+        &mut demux,
+        &frame(frame_type::GOAWAY, 0, 0, &payload),
+    );
+    assert_eq!(conn.streams[&1].state, StreamState::HalfClosedLocal);
+    assert_eq!(conn.streams[&3].state, StreamState::Error);
+    assert_eq!(conn.available(), 0);
+}
+
+#[test]
+fn responses_go_to_their_streams() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    request(&mut conn, 3);
+    let ok = [(":status", "200"), ("content-length", "2")];
+    let mut bytes = head(3, flag::END_HEADERS, &ok);
+    bytes.extend(head(1, flag::END_HEADERS, &ok));
+    bytes.extend(frame(frame_type::DATA, flag::END_STREAM, 1, b"a1"));
+    bytes.extend(frame(frame_type::DATA, flag::END_STREAM, 3, b"c3"));
+    feed(&mut conn, &mut demux, &bytes);
+    for (sid, body) in [(1, b"a1"), (3, b"c3")] {
+        let stream = &conn.streams[&sid];
+        assert_eq!(
+            stream.rx.data.iter().flatten().copied().collect::<Vec<_>>(),
+            body
+        );
+        assert!(stream.flags.end_received);
+    }
+}
+
+#[test]
+fn a_body_short_of_its_length_does_not_end() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let mut bytes = head(
+        1,
+        flag::END_HEADERS,
+        &[(":status", "200"), ("content-length", "5")],
+    );
+    bytes.extend(frame(frame_type::DATA, flag::END_STREAM, 1, b"ab"));
+    feed(&mut conn, &mut demux, &bytes);
+    assert!(!conn.streams[&1].flags.end_received);
+    assert_eq!(conn.streams[&1].error, ErrorCode::ProtocolError);
+}
+
+#[test]
+fn a_stalled_stream_is_granted_no_more_than_its_window() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    feed(
+        &mut conn,
+        &mut demux,
+        &head(1, flag::END_HEADERS, &[(":status", "200")]),
+    );
+    let granted = conn.streams[&1].advertised;
+    // All of it arrives and nothing is taken.
+    let chunk = [0; 16000];
+    let mut sent = 0;
+    while sent + chunk.len() as u64 <= granted {
+        feed(
+            &mut conn,
+            &mut demux,
+            &frame(frame_type::DATA, 0, 1, &chunk),
+        );
+        sent += chunk.len() as u64;
+    }
+    let held = conn.streams[&1].rx.length as u64;
+    assert_eq!(held, sent);
+    assert!(conn.streams[&1].advertised - sent <= 2 * granted);
+    assert!(conn.streams[&1].advertised <= granted + 2 * 16384);
+}
+
+#[test]
+fn a_server_opens_no_streams() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    feed(
+        &mut conn,
+        &mut demux,
+        &head(2, flag::END_HEADERS, &[(":status", "200")]),
+    );
+    assert_eq!(conn.phase, Phase::Error);
+    assert_eq!(conn.error, ErrorCode::ProtocolError);
+}

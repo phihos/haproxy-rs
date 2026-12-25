@@ -120,7 +120,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("error-limit", 1, error_limit).served(),
     keyword("from", 1, from),
     keyword("guid", 1, guid).not_in_default_server(),
-    keyword("ws", 1, websocket),
+    keyword("ws", 1, websocket).served(),
     keyword("hash-key", 1, hash_key).served(),
     keyword("id", 1, id).served().not_in_default_server(),
     keyword("idle-ping", 1, idle_ping).served(),
@@ -148,7 +148,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("pool-low-conn", 1, pool_low_conn).served(),
     keyword("pool-max-conn", 1, pool_max_conn).served(),
     keyword("pool-purge-delay", 1, pool_purge_delay).served(),
-    keyword("proto", 1, proto),
+    keyword("proto", 1, proto).served(),
     keyword("proxy-v2-options", 1, network::proxy_v2_options).served(),
     keyword("redir", 1, redirect).served(),
     keyword("resolve-net", 1, network::resolve_net).served(),
@@ -707,6 +707,10 @@ fn proto(t: &mut Target) -> Result<(), Problem> {
         return fatal(format!("'{keyword}' :  unknown MUX protocol '{name}'"));
     };
     t.settings.mux = Some(mux);
+    if !matches!(mux.name, "h1" | "h2" | "none") {
+        let what = format!("server proto {}", mux.name);
+        t.context.not_served(what.as_bytes());
+    }
     if mux.experimental {
         if !t.context.global.experimental_allowed {
             return fatal(format!(

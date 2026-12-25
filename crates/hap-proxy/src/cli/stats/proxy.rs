@@ -150,10 +150,10 @@ impl Line {
         }
     }
 
-    /// What HTTP/2 has counted for a frontend.
-    fn http2(&mut self, c: &Frontend) {
+    /// What HTTP/2 has counted for a frontend or a backend.
+    fn http2(&mut self, counted: &[u64]) {
         // They are the first group.
-        for (at, (value, &(_, _, gauge))) in c.h2.iter().zip(columns::H2).enumerate() {
+        for (at, (value, &(_, _, gauge))) in counted.iter().zip(columns::H2).enumerate() {
             let tags = if gauge { GAUGE } else { COUNTER };
             self.fields[PROXY.len() + at] = Some(Field::u64(tags, *value));
         }
@@ -360,7 +360,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
         c.ssl_reused_sessions,
         c.ssl_failed_handshakes,
     );
-    line.http2(&c);
+    line.http2(&c.h2);
     line
 }
 
@@ -692,6 +692,7 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
         c.ssl_reused_sessions,
         c.ssl_failed_handshakes,
     );
+    line.http2(&c.h2);
     line
 }
 

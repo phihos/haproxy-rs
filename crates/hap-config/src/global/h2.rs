@@ -1,5 +1,4 @@
-//! `tune.h2.*`: what HTTP/2 connections are set up with. Those of the server
-//! side (`tune.h2.be.*`) are not served yet.
+//! `tune.h2.*`: what HTTP/2 connections are set up with.
 
 use hap_core::number::{parse_i32, parse_u32};
 use hap_core::units::parse_size_u32;

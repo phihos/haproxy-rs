@@ -6,8 +6,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use hap_config::global::H2LogErrors;
+use hap_http::h1::Hardening;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
 use hap_http::hpack::Decoder;
 use hap_http::message::Message;
@@ -41,6 +43,8 @@ pub struct Config {
     /// Bytes of request data a buffer takes.
     pub buffer_payload: u32,
     pub glitches: u32,
+    /// The connection is one to a server.
+    pub back: bool,
     /// The threshold kills the connection only while the thread is no more
     /// idle than this (`tune.glitches.kill.cpu-usage`).
     pub glitch_max_idle: u8,
@@ -79,6 +83,7 @@ impl Config {
             rx_buffers: rx_buffers.max(streams),
             buffer_payload: payload,
             glitches: h2.fe.glitches_threshold,
+            back: false,
             glitch_max_idle: global.tune.glitch_kill_max_idle,
             max_total_streams: h2.fe_max_total_streams,
             frames_at_once: h2.fe.max_frames_at_once,
@@ -88,9 +93,34 @@ impl Config {
         }
     }
 
+    /// What `tune.h2.be.*` make of a connection to a server.
+    pub fn backend(shared: &Shared) -> Config {
+        let h2 = &shared.global.h2;
+        let mut config = Config::new(shared);
+        let or = |a: u32, b: u32| if a != 0 { a } else { b };
+        config.back = true;
+        config.initial_window = or(
+            h2.be.initial_window_size,
+            or(h2.initial_window_size, config.buffer_payload),
+        );
+        config.streams = or(h2.be.max_concurrent_streams, h2.max_concurrent_streams);
+        let per_buffer = config.bufsize.saturating_sub(9).max(1);
+        let rx_buffers = (h2.be.rxbuf as usize).div_ceil(per_buffer) as u32;
+        config.rx_buffers = rx_buffers.max(config.streams);
+        config.glitches = h2.be.glitches_threshold;
+        config.frames_at_once = h2.be.max_frames_at_once;
+        config.rst_at_once = 0;
+        config.max_total_streams = 0;
+        config.log = H2LogErrors::None;
+        config
+    }
+
     /// Our SETTINGS frame (`h2c_send_settings`).
     pub fn settings(&self) -> Vec<u8> {
         let mut values = Vec::new();
+        if self.back {
+            values.push((setting::ENABLE_PUSH, 0));
+        }
         if self.websocket {
             values.push((setting::ENABLE_CONNECT_PROTOCOL, 1));
         }
@@ -151,6 +181,8 @@ pub struct Flags {
     pub tunnel_aborted: bool,
     /// The request was an extended CONNECT.
     pub extended_connect: bool,
+    /// The final response head of a server is in (`H2_SF_HEADERS_RCVD`).
+    pub headers_received: bool,
     pub content_length: bool,
     pub bodyless_response: bool,
     /// Counted among the streams which receive data.
@@ -162,6 +194,8 @@ pub struct Flags {
 pub struct Received {
     pub data: VecDeque<Vec<u8>>,
     pub length: usize,
+    /// Response heads from a server, the interim ones first.
+    pub heads: VecDeque<Message>,
     /// Trailers, which are a message of their own.
     pub trailers: Option<Message>,
 }
@@ -175,6 +209,10 @@ pub struct H2s {
     pub window: i64,
     /// What is left of the announced content-length.
     pub body_len: u64,
+    /// The announced length of a server's response, and the `http-hardening`
+    /// conditions met in it.
+    pub declared: Option<u64>,
+    pub hardening: (Hardening, Hardening),
     /// Data received, padding included, and the offset the last update
     /// allows.
     pub received_offset: u64,
@@ -185,12 +223,14 @@ pub struct H2s {
     /// The client can no longer be heard from: it reset the stream, the
     /// connection failed or closed.
     pub gone: bool,
-    /// Its trailers could not be taken: the request is a bad one.
+    /// Its trailers could not be taken: the message is a bad one.
     pub malformed: bool,
-    /// Wakes what waits for the client's data.
-    pub readable: Rc<Notify>,
+    /// What an extended CONNECT to a server asked to speak.
+    pub upgrade: Vec<u8>,
+    /// Wakes what waits for the peer's data.
+    pub readable: Arc<Notify>,
     /// Wakes what waits to send.
-    pub writable: Rc<Notify>,
+    pub writable: Arc<Notify>,
 }
 
 /// What a stream id stands for (`h2c_st_by_id`).
@@ -256,13 +296,15 @@ pub struct Conn {
     /// `silent-drop`, with the TTL.
     pub silent_drop: Option<u8>,
     /// Wakes the task of the connection.
-    pub wake: Rc<Notify>,
+    pub wake: Arc<Notify>,
     /// A stream has seen the end of its life.
     pub closed_streams: bool,
     /// Frames of streams wait among those to be written.
     pub stream_output: bool,
     /// What has been counted and not yet added to the frontend's.
     pub counts: [i64; H2_COUNTERS],
+    /// What only a connection to a server has.
+    pub server: Option<Box<super::backend::State>>,
 }
 
 impl Conn {
@@ -300,10 +342,11 @@ impl Conn {
             decoder: Decoder::new(config.table_size as usize),
             idle_start: Instant::now(),
             silent_drop: None,
-            wake: Rc::new(Notify::new()),
+            wake: Arc::new(Notify::new()),
             closed_streams: false,
             stream_output: false,
             counts: [0; H2_COUNTERS],
+            server: None,
             config,
         }
     }
@@ -500,51 +543,83 @@ impl Conn {
         }
     }
 
+    /// The window of a stream: what it may have ahead of what has arrived, or
+    /// of what has been taken for a server.
+    fn stream_window_size(&self, stream: &H2s) -> u64 {
+        if stream.state >= State::Error {
+            return 0;
+        }
+        let config = &self.config;
+        // Streams which may still be opened leave each a buffer.
+        let limit = self.server.as_ref().map_or(config.streams, |s| s.limit);
+        let mut window = u64::from(config.initial_window);
+        let payload = u64::from(config.buffer_payload);
+        let mut size = payload;
+        if stream.flags.receiving && (!stream.flags.content_length || stream.body_len > window) {
+            let not_receiving = self.attached.saturating_sub(self.receiving);
+            let allocatable = config.rx_buffers.saturating_sub(not_receiving);
+            let reserved = limit.saturating_sub(self.attached).div_ceil(8);
+            let share = u64::from(allocatable.saturating_sub(reserved));
+            let among = u64::from(self.receiving.max(1));
+            size = (payload * share).div_ceil(among);
+            // Rounded up for a client and down for a server.
+            if config.back {
+                size = size / payload * payload;
+            } else if size != 0 {
+                size = size.div_ceil(payload) * payload;
+            }
+        }
+        window = window.max(size);
+        window
+    }
+
+    /// The offset up to which `stream` may send now.
+    pub fn allowed_offset(&self, stream: &H2s) -> u64 {
+        // A server is granted more for what has been taken, one buffer apart.
+        // Ours differs from C there.
+        let held = if self.config.back {
+            (stream.rx.length as u64).saturating_sub(u64::from(self.config.buffer_payload))
+        } else {
+            0
+        };
+        stream.received_offset.saturating_sub(held) + self.stream_window_size(stream)
+    }
+
     /// The offset up to which the current stream may send, and the update this
     /// calls for (`h2c_update_strm_rx_win`).
     pub fn update_stream_window(&mut self) -> bool {
-        let Conn {
-            streams,
-            config,
-            current,
-            unacked_stream,
-            stream_update,
-            attached,
-            receiving,
-            ..
-        } = self;
-        let Some(stream) = streams.get_mut(current) else {
-            *stream_update = stream_update.saturating_add(*unacked_stream);
-            *unacked_stream = 0;
-            return *stream_update != 0;
+        let unacked = std::mem::take(&mut self.unacked_stream);
+        let Some(stream) = self.streams.get_mut(&self.current) else {
+            self.stream_update = self.stream_update.saturating_add(unacked);
+            return self.stream_update != 0;
         };
-        let mut window = 0;
-        if stream.state < State::Error {
-            window = u64::from(config.initial_window);
-            let payload = u64::from(config.buffer_payload);
-            let mut size = payload;
-            if stream.flags.receiving && (!stream.flags.content_length || stream.body_len > window)
-            {
-                let not_receiving = attached.saturating_sub(*receiving);
-                let allocatable = config.rx_buffers.saturating_sub(not_receiving);
-                let reserved = config.streams.saturating_sub(*attached).div_ceil(8);
-                let share = u64::from(allocatable.saturating_sub(reserved));
-                let among = u64::from((*receiving).max(1));
-                size = (payload * share).div_ceil(among);
-                if size != 0 {
-                    size = size.div_ceil(payload) * payload;
-                }
-            }
-            window = window.max(size);
-        }
-        stream.received_offset += u64::from(*unacked_stream);
-        *unacked_stream = 0;
-        let next = stream.received_offset + window;
-        *stream_update = next
+        stream.received_offset += u64::from(unacked);
+        let stream = &self.streams[&self.current];
+        let next = self.allowed_offset(stream);
+        self.stream_update = next
             .saturating_sub(stream.advertised)
             .try_into()
             .unwrap_or(u32::MAX);
-        *stream_update != 0
+        self.stream_update != 0
+    }
+
+    /// Grants the stream `sid` what is due after some of its data was taken.
+    pub fn regrant(&mut self, sid: u32) {
+        let Some(stream) = self.streams.get(&sid) else {
+            return;
+        };
+        if stream.flags.end_received || stream.state >= State::Error {
+            return;
+        }
+        let next = self.allowed_offset(stream);
+        let update = next.saturating_sub(stream.advertised).min((1 << 31) - 1);
+        if update != 0 {
+            self.window_update(sid, update as u32);
+            if let Some(stream) = self.streams.get_mut(&sid) {
+                stream.advertised += update;
+            }
+            self.wake.notify_one();
+        }
     }
 
     /// Sends the update of the current stream (`h2c_send_strm_wu`).
@@ -603,7 +678,12 @@ impl Conn {
                 continue;
             };
             stream.gone = true;
-            if failed {
+            if self.config.back {
+                // What a server has not ended is cut off.
+                if !stream.flags.end_received && stream.state < State::Error {
+                    stream.state = State::Error;
+                }
+            } else if failed {
                 if stream.state < State::Error {
                     stream.state = State::Error;
                 }

@@ -134,14 +134,14 @@ const fn experimental(
 
 /// In C's registration order, which decides between equally good suggestions.
 pub const KEYWORDS: &[Keyword] = &[
-    unserved("tune.h2.be.glitches-threshold", h2::glitches_threshold),
-    unserved("tune.h2.be.initial-window-size", h2::initial_window_size),
-    unserved(
+    keyword("tune.h2.be.glitches-threshold", h2::glitches_threshold),
+    keyword("tune.h2.be.initial-window-size", h2::initial_window_size),
+    keyword(
         "tune.h2.be.max-concurrent-streams",
         h2::max_concurrent_streams,
     ),
-    unserved("tune.h2.be.max-frames-at-once", h2::max_frames_at_once),
-    unserved("tune.h2.be.rxbuf", h2::rxbuf),
+    keyword("tune.h2.be.max-frames-at-once", h2::max_frames_at_once),
+    keyword("tune.h2.be.rxbuf", h2::rxbuf),
     keyword("tune.h2.fe.glitches-threshold", h2::glitches_threshold),
     keyword("tune.h2.fe.initial-window-size", h2::initial_window_size),
     keyword(

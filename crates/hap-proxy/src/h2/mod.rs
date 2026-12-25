@@ -2,6 +2,7 @@
 //! frames, and one per stream, which runs the stream engine as for HTTP/1.
 //! C: mux_h2.c, the frontend side
 
+pub(crate) mod backend;
 mod conn;
 mod demux;
 mod stream;

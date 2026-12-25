@@ -5,6 +5,8 @@
 
 use hap_config::proxy::checks::{HttpSend, Text};
 use hap_http::h1::serialize::{self, CaseMap};
+use hap_http::message::{Block, Field, LineFlags, Message, RequestLine};
+use hap_http::method::Method;
 
 use super::context::CheckContext;
 
@@ -14,9 +16,12 @@ pub struct Request {
     pub bytes: Vec<u8>,
     /// Its method is `HEAD`, so the response has no body.
     pub head: bool,
+    /// What it says, for a protocol which writes it otherwise.
+    pub parts: Option<Box<Parts>>,
 }
 
 /// What `send` says, with its formats rendered.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Parts {
     pub method: Vec<u8>,
     pub uri: Vec<u8>,
@@ -140,6 +145,60 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
     Request {
         bytes,
         head: parts.method == b"HEAD",
+        parts: None,
+    }
+}
+
+impl Parts {
+    /// The request as a message, with the header fields HTTP/1 would have.
+    /// `None` if it does not fit in `capacity`.
+    pub fn message(&self, capacity: usize) -> Option<Message> {
+        let written = write(self, None).bytes;
+        let mut uri = self.uri.clone();
+        for (name, value) in &self.headers {
+            if name.eq_ignore_ascii_case(b"host")
+                && let Some(changed) = with_authority(&uri, value)
+            {
+                uri = changed;
+            }
+        }
+        let version = if is_11(&self.version) {
+            LineFlags::VER_11
+        } else {
+            0
+        };
+        let bodyless = if self.body.is_empty() {
+            LineFlags::BODYLESS
+        } else {
+            0
+        };
+        let mut message = Message::new(capacity);
+        let line = RequestLine {
+            flags: LineFlags(version | bodyless | LineFlags::XFER_LEN),
+            method: Method::from_bytes(&self.method),
+            name: self.method.clone(),
+            uri,
+            version: self.version.clone(),
+        };
+        message.push(Block::Request(line)).ok()?;
+        // The fields between the request line and the empty line.
+        let head = &written[..written.len() - self.body.len()];
+        for line in head.split(|&c| c == b'\n').skip(1) {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(colon) = line.iter().position(|&c| c == b':') {
+                let field = Field {
+                    name: line[..colon].to_ascii_lowercase(),
+                    value: line[colon + 1..].trim_ascii().to_vec(),
+                };
+                message.push(Block::Header(field)).ok()?;
+            }
+        }
+        message.push(Block::EndOfHeaders).ok()?;
+        if !self.body.is_empty() && message.push_data(&self.body, false) != self.body.len() {
+            return None;
+        }
+        message.set_eom();
+        Some(message)
     }
 }
 

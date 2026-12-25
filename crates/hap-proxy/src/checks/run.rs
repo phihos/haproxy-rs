@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -29,7 +30,9 @@ use super::context::CheckContext;
 use super::expect::{self, About, Eval};
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
+use crate::h2::backend::{self, Handle, Server, Taken};
 use crate::runtime::Shared;
+use crate::server::idle::Place;
 use crate::server::state::Operational;
 use crate::server::{destination, millis, tls};
 
@@ -115,12 +118,14 @@ enum Flow {
 }
 
 pub struct Run<'a, R: Recorder> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     check: &'a ServerCheck,
     rules: &'a Ruleset,
     pub ctx: CheckContext<'a>,
     recorder: R,
     connection: Option<Transport>,
+    /// In its place for a check over HTTP/2, and the stream of the request.
+    h2: Option<(Rc<Server>, Option<Handle>)>,
     stage: Stage,
     /// The connection is encrypted.
     secure: bool,
@@ -210,6 +215,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             ctx,
             recorder,
             connection: None,
+            h2: None,
             stage: Stage::Connecting,
             secure: false,
             deadline: Instant::now(),
@@ -310,6 +316,10 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// Closes the connection as C does: a reset, unless the server has closed
     /// or the step says `linger`.
     fn close(&mut self) {
+        if let Some((server, stream)) = self.h2.take() {
+            server.abort();
+            drop(stream);
+        }
         if let Some(mut connection) = self.connection.take() {
             // What is there is drained, which finds the end of the stream.
             let mut scratch = [0; 1024];
@@ -419,6 +429,68 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     /// Runs a `connect` step: the connection, the PROXY header and TLS.
+    /// Sends the request as a new stream of the check's connection.
+    async fn send_h2(&mut self, parts: request::Parts) -> Flow {
+        let deadline = self.deadline;
+        let max_headers = self.shared.client_parser.max_headers;
+        let Some((server, stream)) = &mut self.h2 else {
+            return Flow::Stop;
+        };
+        // The stream before has had its answer.
+        *stream = None;
+        let thread = self.ctx.thread;
+        let mut message = parts.message(self.shared.message_capacity());
+        let sent = match (server.attach(thread), &mut message) {
+            (Some(handle), Some(message)) => {
+                let handle = stream.insert(handle);
+                let send = async {
+                    handle.send_head(message, None, max_headers, None).await?;
+                    handle.send_body(message, false, max_headers, None).await
+                };
+                match timeout_at(deadline, send).await {
+                    Ok(result) => result.is_ok(),
+                    Err(_) => return self.expired(),
+                }
+            }
+            _ => false,
+        };
+        if sent {
+            Flow::Next
+        } else {
+            self.failed(Fault::default(), false);
+            Flow::Stop
+        }
+    }
+
+    /// Waits for more of the response of a check over HTTP/2.
+    async fn receive_h2(&mut self) -> Result<(), Flow> {
+        let deadline = self.deadline;
+        let Some((_, Some(stream))) = &self.h2 else {
+            return Err(Flow::Stop);
+        };
+        let Some(message) = &mut self.ctx.response else {
+            return Err(Flow::Stop);
+        };
+        if self.ctx.ended || message.free_data() == 0 {
+            sleep_until(deadline).await;
+            return Err(self.expired());
+        }
+        if timeout_at(deadline, stream.readable()).await.is_err() {
+            return Err(self.expired());
+        }
+        match stream.take(message, false, usize::MAX) {
+            Taken::Invalid => self.invalid = true,
+            Taken::Failed => self.ctx.ended = true,
+            Taken::Something | Taken::Nothing => {}
+        }
+        self.ctx.ended |= stream.complete();
+        if (self.ctx.ended || self.invalid) && message.is_empty() && !self.invalid {
+            self.failed(Fault::default(), false);
+            return Err(Flow::Stop);
+        }
+        Ok(())
+    }
+
     async fn connect(&mut self, at: usize, connect: &'a Connect) -> Flow {
         // Between two connections of an HTTP check the first is closed in
         // good order.
@@ -605,7 +677,28 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         self.stage = Stage::Up;
         self.ctx.connected = true;
-        self.connection = Some(connection);
+        // With ALPN the server's choice is known by now, else the step or,
+        // for a default one, `check-proto` says.
+        let offered = tls::check_alpn(server, connect).is_some_and(|alpn| !alpn.is_empty());
+        let mux = if offered {
+            self.check.mux
+        } else {
+            let default = connect.default || connect.implicit;
+            connect.mux.or(self.check.mux.filter(|_| default))
+        };
+        let h2 = match mux {
+            Some(mux) => mux.name == "h2",
+            None => offered && backend::negotiated(&connection),
+        };
+        if h2 && self.http() {
+            let place = Place {
+                backend: self.ctx.backend,
+                server: self.ctx.server,
+            };
+            self.h2 = Some((backend::start_check(shared, connection, place), None));
+        } else {
+            self.connection = Some(connection);
+        }
         if let Some(limit) = millis(proxy.timeouts.check) {
             self.deadline = Instant::now() + limit;
         }
@@ -624,7 +717,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         let at = self.at.unwrap_or_default();
         let number = self.rules.steps[at].index + 1;
         let size = self.ctx.bufsize();
-        let bytes = |bytes| Request { bytes, head: false };
+        let bytes = |bytes| Request {
+            bytes,
+            head: false,
+            parts: None,
+        };
         match send {
             Send::Data(data) if data.len() >= size => Err((
                 Status::L7Response,
@@ -663,12 +760,13 @@ impl<'a, R: Recorder> Run<'a, R> {
                     .on
                     .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER);
                 let case = adjust.then(|| &*self.shared.case_map);
-                let request = request::write(&parts, case);
+                let mut request = request::write(&parts, case);
                 if request.bytes.len() >= size {
                     let why =
                         format!("tcp-check send : failed to build HTTP request at step {number}");
                     return Err((Status::L7Response, why.into_bytes()));
                 }
+                request.parts = Some(Box::new(parts));
                 Ok(request)
             }
         }
@@ -694,6 +792,12 @@ impl<'a, R: Recorder> Run<'a, R> {
             self.parser = Some(Parser::response(self.shared.server_parser, method, None));
             self.ctx.response = Some(Message::new(self.shared.message_capacity()));
         }
+        if self.h2.is_some() {
+            return match request.parts {
+                Some(parts) => self.send_h2(*parts).await,
+                None => Flow::Stop,
+            };
+        }
         let deadline = self.deadline;
         let Some(connection) = &mut self.connection else {
             return Flow::Stop;
@@ -710,6 +814,9 @@ impl<'a, R: Recorder> Run<'a, R> {
 
     /// Waits for more from the server. `Err` ends the run.
     async fn receive(&mut self) -> Result<(), Flow> {
+        if self.h2.is_some() {
+            return self.receive_h2().await;
+        }
         let size = self.ctx.bufsize();
         let have = if self.http() {
             self.unparsed.len()
@@ -797,6 +904,10 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// Whether nothing more will come to the expect rules.
     fn last_read(&self) -> bool {
         let size = self.ctx.bufsize();
+        if self.h2.is_some() {
+            let response = self.ctx.response.as_ref();
+            return self.ctx.ended || response.is_some_and(|m| m.free_data() == 0);
+        }
         match &self.parser {
             Some(parser) => {
                 let full = self

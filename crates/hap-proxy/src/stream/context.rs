@@ -271,6 +271,7 @@ impl hap_sample::Context for Stream<'_> {
             | Measure::ResponseBytesIn
             | Measure::ResponseBytesOut => 0,
             Measure::Connections => u64::from(self.shared.connections.load(Ordering::Relaxed)),
+            Measure::H2Enabled => u64::from(self.shared.global.tune.h2_frontend),
             _ => return None,
         };
         i64::try_from(bytes).ok()

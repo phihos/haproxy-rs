@@ -15,9 +15,20 @@ use tokio::time::{Instant, sleep_until};
 use super::client::{Request, RequestError, Response};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
+use crate::h2::backend::{Handle, Taken};
 use crate::log;
 use crate::runtime::Shared;
 use crate::server::millis;
+
+/// The server's end of a tunnel.
+pub(super) enum Server {
+    H1(
+        Reader<ReadHalf<Transport>>,
+        Box<Parser>,
+        WriteHalf<Transport>,
+    ),
+    H2(Box<Handle>),
+}
 
 /// The tunnel ended other than by both sides closing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +65,14 @@ impl Activity {
         self.last.set(Instant::now());
     }
 
+    /// The server has sent something.
+    fn arrived(&self) {
+        self.touch();
+        if self.client_closed.get() && !self.fin_running.replace(true) {
+            self.changed.notify_one();
+        }
+    }
+
     /// Ends when nothing has passed for `tunnel`, or after the client's close
     /// for `fin` between what the server sends: the mux gives up a half-closed
     /// connection (`h1_refresh_timeout`).
@@ -76,11 +95,53 @@ impl Activity {
     }
 }
 
+/// Where the client's bytes of a tunnel go.
+enum To<'a> {
+    H1(&'a mut WriteHalf<Transport>),
+    H2(&'a Handle),
+}
+
+impl To<'_> {
+    async fn send(&mut self, shared: &Shared, data: Vec<u8>) -> Result<(), Broken> {
+        match self {
+            To::H1(server) => write_all(*server, &data, None)
+                .await
+                .map_err(|_| Broken::Server),
+            To::H2(stream) => {
+                let mut message = Message::new(shared.message_capacity());
+                // It came out of a message of the same size.
+                let mut rest = &data[..];
+                while !rest.is_empty() {
+                    let taken = message.push_data(rest, true);
+                    if taken == 0 {
+                        return Err(Broken::Server);
+                    }
+                    rest = &rest[taken..];
+                    stream
+                        .send_body(&mut message, false, 0, None)
+                        .await
+                        .map_err(|_| Broken::Server)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn finish(&mut self) {
+        match self {
+            To::H1(server) => {
+                let _ = server.shutdown().await;
+            }
+            To::H2(stream) => stream.finish_writing(),
+        }
+    }
+}
+
 /// Client to server, then a half-close.
 async fn up(
     shared: &Shared,
     client: &mut impl Request,
-    server: &mut WriteHalf<Transport>,
+    mut server: To<'_>,
     activity: &Activity,
     bytes: &Cell<u64>,
 ) -> Result<(), Broken> {
@@ -90,7 +151,7 @@ async fn up(
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
                 activity.client_closed.set(true);
-                let _ = server.shutdown().await;
+                server.finish().await;
                 return Ok(());
             }
             Err(_) => return Err(Broken::Client),
@@ -98,9 +159,7 @@ async fn up(
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
                 bytes.set(bytes.get() + data.len() as u64);
-                write_all(server, &data, None)
-                    .await
-                    .map_err(|_| Broken::Server)?;
+                server.send(shared, data).await?;
                 activity.touch();
             }
         }
@@ -131,10 +190,7 @@ async fn down(
         }
         match server.fill().await {
             Ok(_) => {
-                activity.touch();
-                if activity.client_closed.get() && !activity.fin_running.replace(true) {
-                    activity.changed.notify_one();
-                }
+                activity.arrived();
             }
             Err(ReadError::Closed) => {
                 client.finish().await;
@@ -145,15 +201,41 @@ async fn down(
     }
 }
 
+/// The same from a stream of HTTP/2.
+async fn down_stream(
+    shared: &Shared,
+    stream: &Handle,
+    client: &mut impl Response,
+    activity: &Activity,
+    bytes: &Cell<u64>,
+) -> Result<(), Broken> {
+    let mut message = Message::new(shared.message_capacity());
+    loop {
+        match stream.take(&mut message, true, shared.payload_limit()) {
+            Taken::Something => {
+                bytes.set(bytes.get() + log::payload(&message));
+                client
+                    .send(&mut message, 0, None)
+                    .await
+                    .map_err(|_| Broken::Client)?;
+                activity.arrived();
+                // The next look takes what follows, or waits.
+            }
+            Taken::Nothing => stream.readable().await,
+            Taken::Failed if stream.ended() => {
+                client.finish().await;
+                return Ok(());
+            }
+            Taken::Failed | Taken::Invalid => return Err(Broken::Server),
+        }
+    }
+}
+
 pub(super) async fn run(
     stream: &mut Stream<'_>,
     mut client_request: impl Request,
     mut client_response: impl Response,
-    (mut reader, mut parser, mut writer): (
-        Reader<ReadHalf<Transport>>,
-        Parser,
-        WriteHalf<Transport>,
-    ),
+    mut server: Server,
 ) -> Outcome {
     let shared = stream.shared.clone();
     let timeouts = shared.proxies[stream.backend].timeouts;
@@ -163,21 +245,42 @@ pub(super) async fn run(
     });
     let fin = millis(timeouts.server_fin).or_else(|| millis(timeouts.server));
     client_request.tunnel();
-    parser.set_tunnel();
+    if let Server::H1(_, parser, _) = &mut server {
+        parser.set_tunnel();
+    }
     let (sent, received) = (Cell::new(0), Cell::new(0));
     let activity = Activity::new();
     let both = async {
-        tokio::try_join!(
-            up(&shared, &mut client_request, &mut writer, &activity, &sent),
-            down(
-                &shared,
-                (&mut reader, &mut parser),
-                &mut client_response,
-                &activity,
-                &received
-            ),
-        )
-        .map(|_| ())
+        match &mut server {
+            Server::H1(reader, parser, writer) => tokio::try_join!(
+                up(
+                    &shared,
+                    &mut client_request,
+                    To::H1(writer),
+                    &activity,
+                    &sent
+                ),
+                down(
+                    &shared,
+                    (reader, parser),
+                    &mut client_response,
+                    &activity,
+                    &received
+                ),
+            )
+            .map(|_| ()),
+            Server::H2(stream) => tokio::try_join!(
+                up(
+                    &shared,
+                    &mut client_request,
+                    To::H2(stream),
+                    &activity,
+                    &sent
+                ),
+                down_stream(&shared, stream, &mut client_response, &activity, &received),
+            )
+            .map(|_| ()),
+        }
     };
     let ended = tokio::select! {
         biased;

@@ -54,6 +54,33 @@ What the reference does, where guessing goes wrong:
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
 
+## HTTP/2 to servers
+
+```sh
+for f in h2b h2b_more h2b_reuse h2b_checks; do            # SHOW=1: the reference only; name parts filter
+  python3 -B .claude/skills/compare-http-exchanges/scripts/h2backend.py \
+      .claude/skills/compare-http-exchanges/scripts/cases_$f.py; done
+python3 -B .claude/skills/compare-http-exchanges/scripts/h2bload.py target/debug/haproxy 25 1   # once per proxy
+```
+
+`h2backend.py` puts scripted HTTP/2 servers (frames, any order, byte by byte) behind both proxies and diffs the clients'
+bytes, the frames of each server connection, numbered as they arrive, and the log lines. `h2bload.py` checks every answer
+of many HTTP/1 and HTTP/2 clients over few server connections while the server resets, closes, stalls and breaks frames
+(`MODES=`, `TUNE=`, `TLS=1`, `listen` lines as arguments), and prints what is left counted afterwards. Left to expect:
+
+- Which WINDOW_UPDATE a server gets for a stream follows what the proxy read in one go: write head and data in one `both()`
+  where it matters, and read the others as noise. DATA cuts differ likewise.
+- `overlap-then-new-never` (one RST_STREAM more of ours) and, now and then, which of two connections a session takes next.
+
+What the reference does, where guessing goes wrong:
+
+- `proto h2` without TLS takes the request before it is connected: a refused server is `502 SH` with no retry, a silent
+  one `504 sH` after `timeout server`; `timeout connect` does not run.
+- A new connection under `http-reuse always` is shared while it connects; one that only a session may use is not.
+- A response the mux cannot take is `PH`; a reset stream, a closed connection or a stream past GOAWAY is `SH`/`SD`, on a
+  reused connection a silent end of the client's. GOAWAY with 0 leaves the streams waiting.
+- Checks: a `http-check connect` step ignores `check-proto` unless it says `default`.
+
 ## Load balancing
 
 `balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread

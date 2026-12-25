@@ -17,7 +17,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_config::proxy::Proxy;
+use hap_config::proxy::server::Websocket;
+use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, ErrorCode, Transport, connect};
 use hap_sample::logformat::LogAddress;
@@ -84,6 +85,53 @@ impl Opening {
             tls,
             error: self.error,
         })
+    }
+}
+
+/// Whether a new connection speaks HTTP/2: by `proto`, by what `ws` says for
+/// a WebSocket, else by what TLS has agreed on.
+pub fn speaks_h2(backend: &Proxy, server: &Server, websocket: bool, transport: &Transport) -> bool {
+    if backend.mode != Mode::Http {
+        return false;
+    }
+    let settings = &server.settings;
+    let tls = transport.tls().is_some();
+    if websocket {
+        match settings.websocket {
+            Websocket::H1 if !tls => return false,
+            Websocket::H2 if !tls => return true,
+            _ => {}
+        }
+    }
+    match settings.mux {
+        // What ALPN offers in its place decides for a WebSocket.
+        Some(mux) if !(websocket && tls && settings.websocket != Websocket::Auto) => {
+            mux.name == "h2"
+        }
+        _ => crate::h2::backend::negotiated(transport),
+    }
+}
+
+/// Whether a connection made for other requests serves a WebSocket too
+/// (`srv_check_reuse_ws`).
+pub fn reuses_for_websocket(server: &Server) -> bool {
+    let settings = &server.settings;
+    let ssl = &settings.ssl;
+    let alpn = ssl.alpn.as_deref().filter(|_| ssl.enabled == 1);
+    let mux = settings.mux.map(|m| m.name);
+    match alpn.filter(|_| mux.is_none()) {
+        Some(alpn) => match settings.websocket {
+            Websocket::Auto => alpn
+                .first()
+                .is_some_and(|&n| usize::from(n) + 1 == alpn.len()),
+            Websocket::H2 => alpn == b"\x02h2",
+            Websocket::H1 => alpn == b"\x08http/1.1",
+        },
+        None => match settings.websocket {
+            Websocket::Auto => true,
+            Websocket::H2 => mux == Some("h2"),
+            Websocket::H1 => mux.is_none_or(|m| m == "h1"),
+        },
     }
 }
 

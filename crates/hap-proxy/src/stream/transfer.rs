@@ -5,6 +5,7 @@
 
 use crate::checks::Observed;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -13,30 +14,35 @@ use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
+use hap_config::proxy::server::Websocket;
+use hap_core::addr::Address;
 use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::{ConnectOptions, ErrorCode, Transport};
+use hap_sample::logformat::LogAddress;
 use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::queue::{self, Refusal, Retry};
+use super::upstream::{Sink, Source};
 use super::{Outcome, Stream, options, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters, Step, Which};
 use crate::h1::{
-    Exchange, ReadError, Reader, Want, WriteError, Writer, announced, response_options,
-    server_modes, write_all,
+    Exchange, ReadError, Reader, Want, WriteError, Writer, response_options, server_modes,
+    write_all,
 };
+use crate::h2::backend::{self, Handle};
 use crate::log;
 use crate::lua::Wake;
 use crate::server::idle::{Key, Lease, Place};
-use crate::server::reuse::{self, Demand};
+use crate::server::reuse::{self, Demand, Found};
 use crate::server::{self, millis};
 use crate::tcp::content::{Look, ResponseContent};
 use crate::tcp::header;
@@ -286,8 +292,8 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let mut replay = None;
     loop {
         let choose = match connected(stream, client, server).await {
-            Connected::To(transport, lease, reused) => {
-                match forward(stream, client, *transport, *lease, reused, &mut replay).await {
+            Connected::To(upstream, reused) => {
+                match forward(stream, client, upstream, reused, &mut replay).await {
                     Some(outcome) => return outcome,
                     None => stream.l7_retry(),
                 }
@@ -326,10 +332,18 @@ async fn obtain_server<C: Client>(
     })
 }
 
+/// What a request is carried by.
+enum Upstream {
+    /// A connection of HTTP/1 to itself.
+    Single(Box<Transport>, Box<Lease>),
+    /// A stream of one of HTTP/2.
+    Multiplexed(Box<Handle>),
+}
+
 /// What an attempt to reach a server comes to.
 enum Connected {
     /// The connection, and whether it has served before.
-    To(Box<Transport>, Box<Lease>, bool),
+    To(Upstream, bool),
     /// Another attempt, to a server chosen anew if so.
     Again(bool),
     Ended(Outcome),
@@ -365,6 +379,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         // connection is.
         proxy: header,
     };
+    // What the server is told first, the key aside.
+    let proxy_header = key.proxy.clone();
     let place = Place {
         backend: stream.backend,
         server,
@@ -375,28 +391,129 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         thread,
         first: stream.first,
     };
-    if let Some((transport, lease)) =
+    stream.websocket = is_websocket(&stream.request);
+    let found = if !stream.websocket || server::reuses_for_websocket(&backend.servers[server]) {
         reuse::acquire(&shared, &mut stream.session.private, demand).await
-    {
-        (stream.record.source_address, stream.record.server_address) = lease.log_addresses;
+    } else {
+        None
+    };
+    if let Some(found) = found {
+        let (upstream, addresses, tls) = match found {
+            Found::Single(transport, lease) => {
+                let (addresses, tls) = (lease.log_addresses, lease.tls.clone());
+                let upstream = Upstream::Single(Box::new(transport), lease);
+                (upstream, addresses, tls)
+            }
+            Found::Stream(handle) => {
+                // Another stream may still be making the connection.
+                let limit = millis(backend.timeouts.connect);
+                let ready = {
+                    let (mut request, _) = client.split();
+                    let ready = async {
+                        match limit {
+                            Some(limit) => timeout(limit, handle.server().established())
+                                .await
+                                .map_err(|_| server::Failure::Timeout),
+                            None => Ok(handle.server().established().await),
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        ready = ready => ready,
+                        () = request.gone(None) => Err(server::Failure::Aborted),
+                    }
+                };
+                match ready {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return connect_failed(stream, client, server::Failure::Refused).await;
+                    }
+                    Err(failure) => return connect_failed(stream, client, failure).await,
+                }
+                let (addresses, tls) = (handle.log_addresses(), handle.tls());
+                (Upstream::Multiplexed(handle), addresses, tls)
+            }
+        };
+        (stream.record.source_address, stream.record.server_address) = addresses;
         stream.record.connect = stream.elapsed();
         stream.record.reused = true;
         stream.server_conn = Some(server::ServerConn {
-            tls: lease.tls.clone(),
+            tls,
             error: Some(ErrorCode::None),
         });
         stream.count_connection(true);
         stream.observe(Observed::Connected);
-        return Connected::To(Box::new(transport), Box::new(lease), true);
+        return Connected::To(upstream, true);
     }
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
-    let tls = server::tls::attempt(&shared, stream, server, &key.proxy);
+    let tls = server::tls::attempt(&shared, stream, server, &proxy_header);
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
-    let mut lease = Lease::new(&shared, place, key, private);
+    let lease = Lease::new(&shared, place, key, private);
     let options = connect_options(stream);
+    // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
+    // shared from here on.
+    let server_line = &backend.servers[server];
+    let ssl = &server_line.settings.ssl;
+    let fixed = server_line.settings.mux.is_some_and(|m| m.name == "h2")
+        && !(ssl.enabled == 1 && ssl.alpn.is_some())
+        && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
+    let max_reuse = server_line.settings.max_reuse;
+    let (mut pending, mut single) = (None, None);
+    if fixed && ssl.enabled != 1 {
+        // Without TLS C has no connect stage for it: the request is taken at
+        // once, and what becomes of the connection is learnt as of the
+        // response.
+        stream.count_connection(false);
+        let connecting = hap_net::connect(&lease.key.address, lease.key.port, &options);
+        let Ok(connecting) = connecting else {
+            drop(lease);
+            return connect_failed(stream, client, server::Failure::Refused).await;
+        };
+        let server_address = match lease.key.address {
+            Address::V4(ip) => LogAddress::Ip((ip, lease.key.port).into()),
+            Address::V6(ip) => LogAddress::Ip((ip, lease.key.port).into()),
+            _ => LogAddress::Unix,
+        };
+        stream.record.server_address = Some(server_address);
+        if let Ok(local) = connecting.local_address() {
+            stream.record.source_address =
+                Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
+        }
+        stream.record.connect = stream.elapsed();
+        let mut lease = lease;
+        lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+        let connection =
+            backend::start_connecting(&shared, lease, max_reuse, connecting, proxy_header);
+        let Some(handle) = connection.attach(thread) else {
+            stream.end(b"SC");
+            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+        };
+        list(stream, &connection, false);
+        stream.server_conn = Some(server::ServerConn {
+            tls: None,
+            error: Some(ErrorCode::None),
+        });
+        stream.observe(Observed::Connected);
+        return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
+    }
+    if fixed {
+        let made = backend::Pending::new(&shared, lease, max_reuse);
+        let handle = made.server().and_then(|connection| {
+            let handle = connection.attach(thread)?;
+            list(stream, connection, false);
+            Some(handle)
+        });
+        let Some(handle) = handle else {
+            stream.end(b"SC");
+            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+        };
+        pending = Some((made, handle));
+    } else {
+        single = Some(lease);
+    }
     stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
     let opened = {
@@ -414,20 +531,20 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         .await
     };
     stream.server_conn = opening.connection(opened.as_ref().ok());
-    lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+    let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     let mut transport = match opened {
         Ok(transport) => {
             stream.record.connect = stream.elapsed();
             transport
         }
         Err(failure) => {
-            drop(lease);
+            drop((pending, single));
             return connect_failed(stream, client, failure).await;
         }
     };
-    if opening.tls.is_none() && !lease.key.proxy.is_empty() {
+    if opening.tls.is_none() && !proxy_header.is_empty() {
         let limit = millis(backend.timeouts.connect);
-        if write_all(&mut transport, &lease.key.proxy, limit)
+        if write_all(&mut transport, &proxy_header, limit)
             .await
             .is_err()
         {
@@ -435,9 +552,63 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         }
     }
-    lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+    let addresses = (stream.record.source_address, stream.record.server_address);
+    let learn = |lease: &mut Lease| {
+        lease.tls = tls_data;
+        lease.log_addresses = addresses;
+    };
     stream.observe(Observed::Connected);
-    Connected::To(Box::new(transport), Box::new(lease), false)
+    if let Some((made, handle)) = pending {
+        if made.established(transport, learn).is_none() {
+            stream.end(b"SC");
+            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+        }
+        return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
+    }
+    let Some(mut lease) = single else {
+        stream.end(b"SC");
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+    };
+    if !server::speaks_h2(backend, server_line, stream.websocket, &transport) {
+        learn(&mut lease);
+        let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
+        return Connected::To(upstream, false);
+    }
+    // With ALPN the protocol is only known now, and C's lists differ then.
+    let made = backend::Pending::new(&shared, lease, max_reuse);
+    let connection = made.established(transport, learn);
+    let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
+    let Some((handle, connection)) = attached else {
+        stream.end(b"SC");
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+    };
+    let negotiated = ssl.enabled == 1 && ssl.alpn.is_some();
+    list(stream, &connection, negotiated);
+    Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
+}
+
+/// Whether a request asks for a WebSocket.
+fn is_websocket(request: &Message) -> bool {
+    let upgrade = request
+        .request_line()
+        .is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
+    upgrade
+        && request
+            .find_header(b"upgrade", None, false)
+            .is_some_and(|at| request.header_value(&at).eq_ignore_ascii_case(b"websocket"))
+}
+
+/// Says who finds a new connection besides the stream which made it;
+/// `negotiated` if its protocol was agreed by ALPN.
+fn list(stream: &mut Stream<'_>, connection: &Rc<backend::Server>, negotiated: bool) {
+    let proxy = &stream.shared.proxies[stream.backend];
+    let private = connection.private();
+    match proxy.persistence.reuse {
+        Reuse::Always if !private => connection.make_available(),
+        Reuse::Safe if !negotiated => connection.give_to(&stream.session.private),
+        _ if private => connection.give_to(&stream.session.private),
+        _ => {}
+    }
 }
 
 /// Retries, after a moment if the server has refused, or gives up.
@@ -501,18 +672,19 @@ fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
     })
 }
 
-/// The parts of the server side that the directions share out.
-struct Back {
-    reader: Reader<ReadHalf<Transport>>,
-    writer: WriteHalf<Transport>,
-    parser: Parser,
-    exchange: Exchange,
-}
-
 /// The request as it went out, kept to be sent again (`l7_buffer`).
 struct Replay {
     /// The request which the choice of another server looks at.
     request: Message,
+    /// As the filters left it, which HTTP/2 writes anew.
+    sent: Message,
+    /// As it went over HTTP/1, if it has.
+    written: Option<Written>,
+}
+
+/// An HTTP/1 request head, and what writing it has told.
+#[derive(Clone)]
+struct Written {
     head: Vec<u8>,
     method: Method,
     generated_key: Option<[u8; 24]>,
@@ -526,33 +698,48 @@ struct Replay {
 async fn forward<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
-    transport: Transport,
-    mut lease: Lease,
+    upstream: Upstream,
     reused: bool,
     replay: &mut Option<Replay>,
 ) -> Option<Outcome> {
     let shared = stream.shared.clone();
-    let (read, writer) = tokio::io::split(transport);
-    let mut request_writer = Writer::new(false);
     let backend = &shared.proxies[stream.backend];
-    request_writer.drop_trailers = backend
+    let drop_trailers = backend
         .options
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
-    if backend
-        .options
-        .on
-        .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
-    {
-        request_writer.case_map = Some(shared.case_map.clone());
-    }
+    let mut server = match upstream {
+        Upstream::Multiplexed(handle) => Server::H2(handle),
+        Upstream::Single(transport, lease) => {
+            let (read, writer) = tokio::io::split(*transport);
+            let mut request_writer = Writer::new(false);
+            request_writer.drop_trailers = drop_trailers;
+            if backend
+                .options
+                .on
+                .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
+            {
+                request_writer.case_map = Some(shared.case_map.clone());
+            }
+            request_writer.server_name = backend
+                .connections
+                .server_name_header
+                .as_deref()
+                .map(Into::into);
+            Server::H1 {
+                reader: Reader::new(read, shared.global.tune.bufsize as usize),
+                writer,
+                request_writer: Box::new(request_writer),
+                lease,
+            }
+        }
+    };
     let mut exchange = Exchange::default();
     exchange.modes = server_modes(
         &shared.proxies[stream.session.frontend],
         &shared.proxies[stream.backend],
         &shared.global,
     );
-    let mut head = Vec::new();
     let filters = stream.filters.clone();
     let request_11 = stream
         .request
@@ -562,25 +749,14 @@ async fn forward<C: Client>(
         .request
         .request_line()
         .map_or(Method::Other, |line| line.method);
-    request_writer.server_name = backend
-        .connections
-        .server_name_header
-        .as_deref()
-        .map(Into::into);
-    let server_name_at;
-    let sent_method;
-    let generated_key;
-    let upgrade_asked;
-    if let Some(kept) = replay {
-        head.clone_from(&kept.head);
-        exchange = kept.exchange.clone();
-        sent_method = kept.method;
-        generated_key = kept.generated_key;
-        upgrade_asked = kept.upgrade_asked;
-        server_name_at = kept.server_name_at;
+    // What a layer 7 retry may need again, and the request as it is to go
+    // out.
+    let mut announced = 0;
+    let mut message = if let Some(replay) = replay {
+        replay.sent.clone()
     } else {
-        // Writing it empties the message.
         let retry_on = shared.proxies[stream.backend].connections.retry_on;
+        // Only a request which is here as a whole can be sent again.
         let request = (!(retry_on - RetryOn::CONN_FAILED).is_empty()
             && !stream.no_l7_retry
             && client.split().0.complete()
@@ -591,54 +767,90 @@ async fn forward<C: Client>(
         let filtered = filters
             .as_ref()
             .is_some_and(|f| f.filters_data(Direction::Request));
-        let more = if filtered {
+        announced = if filtered {
             0
         } else {
             client.split().0.announced()
         };
-        let message = &mut stream.request;
-        stream.sent.req_out += log::payload(message);
-        if request_writer
-            .write(
-                &mut exchange,
-                message,
-                more,
-                shared.closing(stream.backend),
-                &mut head,
-            )
-            .is_err()
-        {
-            // The server has what preceded the fault.
-            let mut writer = writer;
-            let timeout = millis(backend.timeouts.server);
-            let _ = write_all(&mut writer, &head, timeout).await;
-            close_server(Reader::new(read, 0), writer, true).await;
-            stream.end(b"IH");
-            return Some(answer(stream, client, Local::Error(500)).await);
-        }
-        // The server's answer is checked against a key made up here.
-        generated_key = request_writer.generated_key;
-        upgrade_asked = request_writer.upgrades();
-        server_name_at = request_writer.server_name_at;
-        // The method may have been changed by a rule.
-        sent_method = if head.starts_with(b"HEAD ") {
-            Method::Head
-        } else if head.starts_with(b"CONNECT ") {
-            Method::Connect
-        } else {
-            method
-        };
+        let empty = Message::new(shared.message_capacity());
+        let sent = std::mem::replace(&mut stream.request, empty);
+        stream.sent.req_out += log::payload(&sent);
         // Only a request which is here as a whole can be sent again.
         if let Some(request) = request {
             *replay = Some(Replay {
                 request,
-                head: head.clone(),
-                method: sent_method,
-                generated_key,
-                upgrade_asked,
-                exchange: exchange.clone(),
-                server_name_at,
+                sent: sent.clone(),
+                written: None,
             });
+        }
+        sent
+    };
+    let sent_method;
+    let generated_key;
+    let upgrade_asked;
+    let (mut head, mut server_name_at) = (Vec::new(), None);
+    let written = replay.as_ref().and_then(|r| r.written.clone());
+    match &mut server {
+        Server::H1 {
+            writer,
+            request_writer,
+            ..
+        } => match written {
+            Some(kept) => {
+                head = kept.head;
+                exchange = kept.exchange;
+                sent_method = kept.method;
+                generated_key = kept.generated_key;
+                upgrade_asked = kept.upgrade_asked;
+                server_name_at = kept.server_name_at;
+            }
+            None => {
+                if request_writer
+                    .write(
+                        &mut exchange,
+                        &mut message,
+                        announced,
+                        shared.closing(stream.backend),
+                        &mut head,
+                    )
+                    .is_err()
+                {
+                    // The server has what preceded the fault.
+                    let timeout = millis(backend.timeouts.server);
+                    let _ = write_all(writer, &head, timeout).await;
+                    server.close(true).await;
+                    stream.end(b"IH");
+                    return Some(answer(stream, client, Local::Error(500)).await);
+                }
+                // The server's answer is checked against a key made up here.
+                generated_key = request_writer.generated_key;
+                upgrade_asked = request_writer.upgrades();
+                server_name_at = request_writer.server_name_at;
+                // The method may have been changed by a rule.
+                sent_method = if head.starts_with(b"HEAD ") {
+                    Method::Head
+                } else if head.starts_with(b"CONNECT ") {
+                    Method::Connect
+                } else {
+                    method
+                };
+                if let Some(replay) = replay {
+                    replay.written = Some(Written {
+                        head: head.clone(),
+                        method: sent_method,
+                        generated_key,
+                        upgrade_asked,
+                        exchange: exchange.clone(),
+                        server_name_at,
+                    });
+                }
+            }
+        },
+        Server::H2(_) => {
+            let line = message.request_line();
+            sent_method = line.map_or(method, |line| line.method);
+            upgrade_asked = line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
+            generated_key = None;
         }
     }
     // Named anew for each attempt: a request sent again may go elsewhere.
@@ -647,23 +859,18 @@ async fn forward<C: Client>(
     {
         head.splice(at..at, line);
     }
-    let mut back = Back {
-        reader: Reader::new(read, shared.global.tune.bufsize as usize),
-        writer,
-        parser: Parser::response(
-            response_options(
-                shared.server_parser,
-                backend,
-                stream
-                    .server
-                    .and_then(|at| backend.servers[at].settings.hardening),
-                &shared.global,
-            ),
-            sent_method,
-            generated_key,
+    let mut parser = Parser::response(
+        response_options(
+            shared.server_parser,
+            backend,
+            stream
+                .server
+                .and_then(|at| backend.servers[at].settings.hardening),
+            &shared.global,
         ),
-        exchange,
-    };
+        sent_method,
+        generated_key,
+    );
 
     let retry_on = replay
         .is_some()
@@ -677,9 +884,24 @@ async fn forward<C: Client>(
     let frontend = &shared.proxies[stream.session.frontend];
     let client_timeout = millis(frontend.timeouts.client);
     let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
+    let server_name = backend
+        .connections
+        .server_name_header
+        .as_deref()
+        .zip(stream.server)
+        .map(|(header, at)| {
+            (
+                header.to_ascii_lowercase(),
+                backend.servers[at].name.clone(),
+            )
+        });
+    let max_headers = shared.client_parser.max_headers;
     let (mut client_request, mut client_response) = client.split();
     let fast_forward = shared.global.tune.fast_forward && filters.is_none();
-    request_writer.fast_forward = fast_forward && !client_response.multiplexed();
+    if let Server::H1 { request_writer, .. } = &mut server {
+        // Data goes straight from one connection of HTTP/1 to another.
+        request_writer.fast_forward = fast_forward && !client_response.multiplexed();
+    }
     if !fast_forward {
         client_response.no_fast_forward();
     }
@@ -696,20 +918,51 @@ async fn forward<C: Client>(
             compressing: false,
         };
         let backend_at = cell.borrow().backend;
+        let (sink, mut source) = match &mut server {
+            Server::H1 {
+                reader,
+                writer,
+                request_writer,
+                ..
+            } => (
+                Sink::H1 {
+                    server: writer,
+                    writer: request_writer,
+                    exchange: exchange.clone(),
+                    head,
+                },
+                Source::H1 {
+                    reader,
+                    parser: &mut parser,
+                },
+            ),
+            Server::H2(handle) => (
+                Sink::H2 {
+                    stream: handle,
+                    first: Box::new(message),
+                    name: server_name,
+                    max_headers,
+                    drop_trailers,
+                },
+                Source::H2 {
+                    stream: handle,
+                    received: 0,
+                    failed: false,
+                },
+            ),
+        };
         let request = send_request(
             (&shared, backend_at, &filters, &cell),
             &mut client_request,
-            (&mut back.writer, &mut request_writer, back.exchange.clone()),
-            head,
+            sink,
             &progress,
             (client_timeout, server_timeout),
         );
         let response = receive_response(
             &shared,
             &cell,
-            &mut back.reader,
-            &mut back.parser,
-            &mut back.exchange,
+            &mut source,
+            &mut exchange,
             &mut client_response,
             (&progress, facts),
         );
@@ -749,7 +1002,8 @@ async fn forward<C: Client>(
         }
         (request_result, response_result)
     };
-    if let Some(errno) = back.reader.errno()
+    if let Server::H1 { reader, .. } = &server
+        && let Some(errno) = reader.errno()
         && let Some(connection) = &mut stream.server_conn
     {
         connection.error = Some(ErrorCode::from_errno(errno));
@@ -768,8 +1022,13 @@ async fn forward<C: Client>(
             .is_some_and(|status| (200..300).contains(&status));
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
-        let server = (back.reader, back.parser, back.writer);
-        return Some(tunnel::run(stream, client_request, client_response, server).await);
+        let end = match server {
+            Server::H1 { reader, writer, .. } => {
+                tunnel::Server::H1(reader, Box::new(parser), writer)
+            }
+            Server::H2(handle) => tunnel::Server::H2(handle),
+        };
+        return Some(tunnel::run(stream, client_request, client_response, end).await);
     }
     drop((client_request, client_response));
     // A connection which closes short of a whole response is a failure of its
@@ -788,25 +1047,12 @@ async fn forward<C: Client>(
     {
         // A connection whose response is through serves again.
         if matches!(error, ResponseError::Status)
-            && back.parser.is_done()
-            && back.reader.buffer.is_empty()
-            && back.exchange.want == Want::KeepAlive
+            && server.serves_again(&parser, exchange.want)
             && progress.request_done.get()
         {
-            let transport = back.reader.into_inner().unsplit(back.writer);
-            let most = shared.proxies[stream.session.frontend]
-                .connections
-                .session_server_connections;
-            reuse::release(
-                &shared,
-                &mut stream.session.private,
-                stream.session.thread,
-                most,
-                transport,
-                lease,
-            );
+            server.keep(stream);
         } else {
-            close_server(back.reader, back.writer, true).await;
+            server.close(true).await;
         }
         if let Some(kept) = replay {
             stream.request.clone_from(&kept.request);
@@ -830,7 +1076,9 @@ async fn forward<C: Client>(
             }
             client.split().0.gone(None).await;
             // Closed, not reset, as far as this side still can.
-            let _ = back.writer.shutdown().await;
+            if let Server::H1 { writer, .. } = &mut server {
+                let _ = writer.shutdown().await;
+            }
             Outcome::Close
         }
         (Some(Ok(())), upload) => {
@@ -839,38 +1087,29 @@ async fn forward<C: Client>(
             {
                 filters.release_backend();
             }
+            // The response is through and the server's window stayed shut on
+            // the rest of the request.
+            if matches!(server, Server::H2(_))
+                && matches!(upload, Some(Err(UploadError::ServerStalled)))
+            {
+                stream.end(b"sD");
+            }
             // Kept if both messages are through and the server does not close.
             let reusable = !matches!(upload, Some(Err(_)))
                 && !progress.request_cut.get()
                 && progress.request_done.get()
-                && back.exchange.want == Want::KeepAlive
-                && back.parser.is_done()
-                && back.reader.buffer.is_empty()
+                && server.serves_again(&parser, exchange.want)
                 && !tunnelled
                 && !shared.closing(stream.backend);
-            if reusable {
-                if stream.server_private {
-                    lease.set_private();
-                }
-                let most = shared.proxies[stream.session.frontend]
-                    .connections
-                    .session_server_connections;
-                let transport = back.reader.into_inner().unsplit(back.writer);
-                reuse::release(
-                    &shared,
-                    &mut stream.session.private,
-                    stream.session.thread,
-                    most,
-                    transport,
-                    lease,
-                );
+            if reusable || matches!(server, Server::H2(_)) {
+                server.keep(stream);
             } else if !progress.server_closed.get() {
                 // A connection a rule has closed is reset instead, and so is
                 // one which is not kept although the response said where it
                 // ends, or under `option nolinger` (`http_end_request`).
                 let reset = backend.options.on.contains(Flags::NOLINGER)
-                    || progress.request_done.get() && back.parser.flags().has(MsgFlags::XFER_LEN);
-                close_server(back.reader, back.writer, reset).await;
+                    || progress.request_done.get() && parser.flags().has(MsgFlags::XFER_LEN);
+                server.close(reset).await;
             }
             // What the server will not take, or the client is late with, is
             // still read off the connection.
@@ -914,34 +1153,22 @@ async fn forward<C: Client>(
                 )
             );
             if replaced
-                && back.parser.is_done()
-                && back.reader.buffer.is_empty()
-                && back.exchange.want == Want::KeepAlive
+                && server.serves_again(&parser, exchange.want)
                 && progress.request_done.get()
                 && !tunnelled
                 && !shared.closing(stream.backend)
             {
-                let most = shared.proxies[stream.session.frontend]
-                    .connections
-                    .session_server_connections;
-                reuse::release(
-                    &shared,
-                    &mut stream.session.private,
-                    stream.session.thread,
-                    most,
-                    back.reader.into_inner().unsplit(back.writer),
-                    lease,
-                );
+                server.keep(stream);
             } else {
                 // A refused response leaves the server with a closed
                 // connection, after other failures it is reset.
                 let reset = !matches!(error, ResponseError::Rule(_));
-                close_server(back.reader, back.writer, reset).await;
+                server.close(reset).await;
             }
             response_failed(stream, client, &progress, error).await
         }
         (None, Some(Err(UploadError::Unwritable { short }))) => {
-            close_server(back.reader, back.writer, true).await;
+            server.close(true).await;
             // The side which was written to is blamed (`SH`), or else the
             // proxy itself (`IH`).
             let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
@@ -956,14 +1183,19 @@ async fn forward<C: Client>(
         (None, Some(Err(UploadError::Client(error)))) => {
             // A multiplexed stream knows that only the client's side is left
             // once the whole response is in.
-            let last = back.parser.is_done() && !client.drains();
+            let last = match &server {
+                Server::H1 { .. } => parser.is_done(),
+                Server::H2(handle) => handle.complete(),
+            } && !client.drains();
             request_failed(stream, client, &progress, (error, last)).await
         }
         (None, Some(Err(UploadError::ServerStalled))) => {
-            stream.end(if progress.head_sent.get() {
-                b"sD"
-            } else {
-                b"sH"
+            // A stream of HTTP/2 whose window stays shut is failed, which the
+            // log shows as the server's doing.
+            stream.end(match (&server, progress.head_sent.get()) {
+                (Server::H2(_), false) => b"SH",
+                (_, false) => b"sH",
+                (_, true) => b"sD",
             });
             if progress.head_sent.get() {
                 Outcome::Close
@@ -995,17 +1227,72 @@ fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
     }
 }
 
-/// Closes a server connection which is not kept, with a reset if `reset`.
-async fn close_server(
-    reader: Reader<ReadHalf<Transport>>,
-    writer: WriteHalf<Transport>,
-    reset: bool,
-) {
-    let mut transport = reader.into_inner().unsplit(writer);
-    if reset {
-        transport.set_linger_risk(true);
-    } else {
-        let _ = transport.shutdown().await;
+/// The server's side of one exchange.
+enum Server {
+    H1 {
+        reader: Reader<ReadHalf<Transport>>,
+        writer: WriteHalf<Transport>,
+        request_writer: Box<Writer>,
+        lease: Box<Lease>,
+    },
+    H2(Box<Handle>),
+}
+
+impl Server {
+    /// Whether its connection is through with the response and may take
+    /// another request.
+    fn serves_again(&self, parser: &Parser, want: Want) -> bool {
+        match self {
+            Server::H1 { reader, .. } => {
+                parser.is_done() && reader.buffer.is_empty() && want == Want::KeepAlive
+            }
+            Server::H2(handle) => handle.complete(),
+        }
+    }
+
+    /// Puts the connection away. That of a stream of HTTP/2 goes on by itself.
+    fn keep(self, stream: &mut Stream<'_>) {
+        match self {
+            Server::H1 {
+                reader,
+                writer,
+                mut lease,
+                ..
+            } => {
+                if stream.server_private {
+                    lease.set_private();
+                }
+                let most = stream.shared.proxies[stream.session.frontend]
+                    .connections
+                    .session_server_connections;
+                reuse::release(
+                    &stream.shared,
+                    &mut stream.session.private,
+                    stream.session.thread,
+                    most,
+                    reader.into_inner().unsplit(writer),
+                    *lease,
+                );
+            }
+            Server::H2(handle) => {
+                if stream.server_private {
+                    handle.server().set_private(&stream.session.private);
+                }
+            }
+        }
+    }
+
+    /// Closes a connection which is not kept, with a reset if `reset`. A
+    /// stream of HTTP/2 only ends.
+    async fn close(self, reset: bool) {
+        if let Server::H1 { reader, writer, .. } = self {
+            let mut transport = reader.into_inner().unsplit(writer);
+            if reset {
+                transport.set_linger_risk(true);
+            } else {
+                let _ = transport.shutdown().await;
+            }
+        }
     }
 }
 
@@ -1218,14 +1505,35 @@ async fn send_request(
         &RefCell<&mut Stream<'_>>,
     ),
     client: &mut impl Request,
-    (server, writer, mut exchange): (&mut WriteHalf<Transport>, &mut Writer, Exchange),
-    head: Vec<u8>,
+    mut server: Sink<'_>,
     progress: &Progress,
     (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
-    forward_to(server, &head, server_timeout, &mut server_reads).await?;
-    drop(head);
+    match &mut server {
+        Sink::H1 { server, head, .. } => {
+            forward_to(server, head, server_timeout, &mut server_reads).await?;
+            *head = Vec::new();
+        }
+        Sink::H2 {
+            stream,
+            first,
+            name,
+            max_headers,
+            drop_trailers,
+        } => {
+            let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
+            let mut result = stream
+                .send_head(first, name, *max_headers, server_timeout)
+                .await;
+            if result.is_ok() {
+                result = stream
+                    .send_body(first, *drop_trailers, *max_headers, server_timeout)
+                    .await;
+            }
+            server_reads = written(result)?;
+        }
+    }
     let mut message = Message::new(shared.message_capacity());
     let mut out = Vec::new();
     let filtered = filters
@@ -1261,22 +1569,42 @@ async fn send_request(
                 let again = filtered.is_some_and(|f| {
                     f.moved(Direction::Request) && !f.sent_end(Direction::Request)
                 });
-                out.clear();
-                let written = writer.write(
-                    &mut exchange,
-                    given.as_mut().unwrap_or(&mut message),
-                    more,
-                    shared.closing(backend),
-                    &mut out,
-                );
-                if writer.cut || written.is_err() {
-                    progress.request_cut.set(true);
+                let body = given.as_mut().unwrap_or(&mut message);
+                match &mut server {
+                    Sink::H1 {
+                        server,
+                        writer,
+                        exchange,
+                        ..
+                    } => {
+                        out.clear();
+                        let written =
+                            writer.write(exchange, body, more, shared.closing(backend), &mut out);
+                        if writer.cut || written.is_err() {
+                            progress.request_cut.set(true);
+                        }
+                        // What could be written before a fault still goes out.
+                        forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        written.map_err(|error| UploadError::Unwritable {
+                            short: error == WriteError::Short,
+                        })?;
+                    }
+                    Sink::H2 {
+                        stream,
+                        max_headers,
+                        drop_trailers,
+                        ..
+                    } => {
+                        if server_reads {
+                            let result = stream
+                                .send_body(body, *drop_trailers, *max_headers, server_timeout)
+                                .await;
+                            server_reads = written(result)?;
+                        }
+                        // What the server will not take is read all the same.
+                        while body.pop_front().is_some() {}
+                    }
                 }
-                // What could be written before a fault still goes out.
-                forward_to(server, &out, server_timeout, &mut server_reads).await?;
-                written.map_err(|error| UploadError::Unwritable {
-                    short: error == WriteError::Short,
-                })?;
                 if !again {
                     break;
                 }
@@ -1361,7 +1689,7 @@ fn max_rewrite(shared: &Shared) -> usize {
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.
 async fn filter_wait(
-    reader: &mut Reader<ReadHalf<Transport>>,
+    source: &mut Source<'_>,
     closed: &mut bool,
     progress: &Progress,
     wake: Option<Instant>,
@@ -1374,10 +1702,10 @@ async fn filter_wait(
         }
     };
     if reads {
-        reader.read_at_most(usize::MAX);
+        source.read_at_most(usize::MAX);
     }
     tokio::select! {
-        read = reader.fill_before(timeout, None), if reads => match read {
+        read = source.fill_before(timeout, None), if reads => match read {
             Ok(_) => {}
             Err(ReadError::TimedOut) => return true,
             Err(_) => *closed = true,
@@ -1386,6 +1714,17 @@ async fn filter_wait(
         () = turn => {}
     }
     false
+}
+
+/// Whether a stream of HTTP/2 takes more after what `result` says.
+fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(SendError::TimedOut) => Err(UploadError::ServerStalled),
+        // The response side learns what has happened; a request which HTTP/2
+        // cannot carry is a stream which failed.
+        Err(SendError::Gone | SendError::Unwritable | SendError::Short) => Ok(false),
+    }
 }
 
 /// Writes to the server within `timeout server`. One that stops reading may
@@ -1470,8 +1809,7 @@ fn interim_accepted(backend: &Proxy, shared: &Shared) -> bool {
 async fn receive_response<'r>(
     shared: &'r Shared,
     cell: &RefCell<&mut Stream<'_>>,
-    reader: &mut Reader<ReadHalf<Transport>>,
-    parser: &mut Parser,
+    source: &mut Source<'_>,
     back: &mut Exchange,
     client: &mut impl Response,
     (progress, mut facts): (&Progress, Facts),
@@ -1519,9 +1857,9 @@ async fn receive_response<'r>(
                 Ok(Step::Done) => started = true,
                 Ok(Step::Wait) => {
                     let wake = filters.wake(Direction::Response);
-                    let reads = !closed && reader.buffer.len() < shared.head_read_limit();
+                    let reads = !closed && source.buffered() < shared.head_read_limit();
                     let late = parked!(
-                        filter_wait(reader, &mut closed, progress, wake, (reads, server_timeout))
+                        filter_wait(source, &mut closed, progress, wake, (reads, server_timeout))
                             .await
                     );
                     if late {
@@ -1535,17 +1873,15 @@ async fn receive_response<'r>(
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
-        let parsed = parser.parse(
-            &mut reader.buffer,
+        let parsed = source.parse(
             &mut stream.response,
             shared.payload_limit().saturating_sub(used),
         );
         // What refused a message is what the log is to name.
-        stream.hardening[1] = Some(parser.hardening_report());
-        let parsed = parsed.map_err(|_| ResponseError::Invalid)?;
+        stream.hardening[1] = Some(source.hardening_report());
+        let parsed = parsed.map_err(|()| ResponseError::Invalid)?;
         stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
-        reader.buffer.drain(..parsed.consumed);
-        stream.body_sizes[1] = parser.body_len();
+        stream.body_sizes[1] = source.body_len();
         if let Some(report) = progress.client_hardening.get() {
             stream.hardening[0] = Some(report);
         }
@@ -1553,7 +1889,7 @@ async fn receive_response<'r>(
             && parsed.consumed == 0
             && rules.waiting.is_none()
             && rules.lua.is_none()
-            && !parser.end_of_input(&mut stream.response)
+            && !source.end_of_input(&mut stream.response)
         {
             return Err(ResponseError::ServerClosed);
         }
@@ -1604,7 +1940,7 @@ async fn receive_response<'r>(
             }
             stream.record.server_status = Some(status);
             stream.cache.response_status(status);
-            back.server_response(status, parser.flags(), shared.closing(stream.backend));
+            back.server_response(status, source.flags(), shared.closing(stream.backend));
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             stream.captured.headers(
@@ -1614,7 +1950,7 @@ async fn receive_response<'r>(
             );
             facts.status = status;
             if let Some(filters) = &filters {
-                facts.body_size = parser.body_len();
+                facts.body_size = source.body_len();
                 filters.response_received(&stream.response, facts);
             }
         }
@@ -1644,7 +1980,7 @@ async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(cause)));
             }
             Look::CloseServer => {
-                stream.server_cut |= !parser.flags().has(MsgFlags::XFER_LEN);
+                stream.server_cut |= !source.flags().has(MsgFlags::XFER_LEN);
                 closed = true;
                 back.want = Want::Close;
                 progress.server_closed.set(true);
@@ -1679,7 +2015,7 @@ async fn receive_response<'r>(
                 rules.lua = None;
             }
             // A server which failed lets no function wait.
-            if closed && !parser.is_done() && !parser.end_of_input(&mut stream.response) {
+            if closed && !source.is_done() && !source.end_of_input(&mut stream.response) {
                 rules.refuse();
             }
             match progress.client_left.get() {
@@ -1725,13 +2061,13 @@ async fn receive_response<'r>(
         if head_done && content.done() && rules.done {
             // With the whole response read and the whole request passed on the
             // server's slot is free, however slow the client.
-            if parser.is_done() && progress.request_done.get() && stream.status != 101 {
+            if source.is_done() && progress.request_done.get() && stream.status != 101 {
                 stream.release_server();
             }
             if let Some(filters) = &filters
                 && !filtered_head
             {
-                facts.body_size = parser.body_len();
+                facts.body_size = source.body_len();
                 match filters.headers(Direction::Response, facts, stream) {
                     Ok(Step::Done) => filtered_head = true,
                     Ok(Step::Wait) => filter_waits = true,
@@ -1756,7 +2092,7 @@ async fn receive_response<'r>(
                 }
                 let more = match data_filters {
                     Some(_) => 0,
-                    None => announced(parser),
+                    None => source.announced(),
                 };
                 went = data_filters.is_some_and(|f| {
                     f.moved(Direction::Response) && !f.sent_end(Direction::Response)
@@ -1769,7 +2105,7 @@ async fn receive_response<'r>(
                     }
                     stream.sent.res_out += log::payload(message);
                     let multiplexed = client.multiplexed();
-                    let done = parser.is_done();
+                    let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
                     let sent = parked!(client.send(&mut message, more, client_timeout).await);
                     if filtered.is_none() {
@@ -1807,24 +2143,26 @@ async fn receive_response<'r>(
             continue;
         }
         if let Some(filters) = filters.as_ref().filter(|_| filter_waits) {
-            if parsed.consumed != 0 && !reader.buffer.is_empty() {
+            if parsed.consumed != 0 && source.has_more() {
                 continue;
             }
             let wake = filters.wake(Direction::Response);
             let limit = shared.message_capacity().saturating_sub(max_rewrite);
             let reads = !closed
-                && !parser.is_done()
+                && !source.is_done()
                 && stream.response.free_data() > max_rewrite
                 && filters.held(Direction::Response) + 32 < limit;
             let timeout = server_timeout.filter(|_| progress.request_done.get());
             let late =
-                parked!(filter_wait(reader, &mut closed, progress, wake, (reads, timeout)).await);
+                parked!(filter_wait(source, &mut closed, progress, wake, (reads, timeout)).await);
             if late {
                 return Err(ResponseError::ServerTimeout);
             }
             continue;
         }
-        if parsed.consumed != 0 && !reader.buffer.is_empty() {
+        if parsed.consumed != 0 && source.has_more()
+            || held_back == 0 && stream.response.is_empty() && source.left_over()
+        {
             continue;
         }
         // A function waits: for the server's data or end, the client's end, its time or `timeout server`.
@@ -1846,12 +2184,12 @@ async fn receive_response<'r>(
             if !std::mem::replace(&mut request_sent, progress.request_done.get()) {
                 server_since = Instant::now();
             }
-            let reads = !closed && !parser.is_done() && stream.response.free_data() > max_rewrite;
+            let reads = !closed && !source.is_done() && stream.response.free_data() > max_rewrite;
             let left = server_timeout
                 .filter(|_| progress.request_done.get())
                 .map(|limit| limit.saturating_sub(server_since.elapsed()));
             if reads {
-                reader.read_at_most(usize::MAX);
+                source.read_at_most(usize::MAX);
             }
             let timer = async {
                 match until {
@@ -1861,7 +2199,7 @@ async fn receive_response<'r>(
             };
             drop(guard);
             tokio::select! {
-                read = reader.fill_before(left, None), if reads => match read {
+                read = source.fill_before(left, None), if reads => match read {
                     Ok(_) => {
                         server_since = Instant::now();
                         woken = true;
@@ -1883,7 +2221,7 @@ async fn receive_response<'r>(
             continue;
         }
         if closed {
-            if parser.end_of_input(&mut stream.response) {
+            if source.end_of_input(&mut stream.response) {
                 continue;
             }
             return Err(ResponseError::ServerClosed);
@@ -1892,7 +2230,7 @@ async fn receive_response<'r>(
         let timeout =
             server_timeout.filter(|_| progress.request_done.get() || progress.request_held.get());
         let waiting = !progress.request_done.get();
-        reader.read_at_most(if head_done {
+        source.read_at_most(if head_done {
             usize::MAX
         } else {
             shared.head_read_limit()
@@ -1905,7 +2243,7 @@ async fn receive_response<'r>(
             .chain(content.wake())
             .min();
         let read = parked!(tokio::select! {
-            read = reader.fill_before(timeout, deadline) => Some(read),
+            read = source.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
         });
         match read {
@@ -1925,7 +2263,7 @@ async fn receive_response<'r>(
             Some(Err(ReadError::Closed)) => {
                 if !head_done {
                     // A head cut short is a bad one.
-                    if !reader.buffer.is_empty() {
+                    if source.has_more() {
                         return Err(ResponseError::Truncated);
                     }
                     return Err(ResponseError::ServerClosed);

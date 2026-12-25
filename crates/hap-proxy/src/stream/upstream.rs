@@ -1,0 +1,200 @@
+//! The server's side of an exchange, whichever protocol it speaks: where the
+//! request is written to and where the response is read from.
+
+use std::time::Duration;
+
+use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::message::Message;
+use hap_net::Transport;
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::time::{Instant, timeout_at};
+
+use crate::h1::{Exchange, ReadError, Reader, Writer, announced};
+use crate::h2::backend::{Handle, Taken};
+
+/// Where the request goes.
+pub(super) enum Sink<'a> {
+    H1 {
+        server: &'a mut WriteHalf<Transport>,
+        writer: &'a mut Writer,
+        exchange: Exchange,
+        /// The head, written out already.
+        head: Vec<u8>,
+    },
+    H2 {
+        stream: &'a Handle,
+        /// The head and what of the body came with it.
+        first: Box<Message>,
+        /// `http-send-name-header`: the header and the server's name.
+        name: Option<(Vec<u8>, Vec<u8>)>,
+        max_headers: usize,
+        drop_trailers: bool,
+    },
+}
+
+/// Where the response comes from.
+pub(super) enum Source<'a> {
+    H1 {
+        reader: &'a mut Reader<ReadHalf<Transport>>,
+        parser: &'a mut Parser,
+    },
+    H2 {
+        stream: &'a Handle,
+        /// Bytes of the body seen.
+        received: u64,
+        /// The stream is over and nothing of it is left.
+        failed: bool,
+    },
+}
+
+/// What one look for more of the response took.
+pub(super) struct Parsed {
+    /// Something of what was waiting.
+    pub consumed: usize,
+}
+
+impl Source<'_> {
+    /// Moves what has arrived into `message`, `limit` bytes of payload at
+    /// most. An error is a response which cannot be taken.
+    pub fn parse(&mut self, message: &mut Message, limit: usize) -> Result<Parsed, ()> {
+        match self {
+            Source::H1 { reader, parser } => {
+                let parsed = parser
+                    .parse(&mut reader.buffer, message, limit)
+                    .map_err(|_| ())?;
+                reader.buffer.drain(..parsed.consumed);
+                Ok(Parsed {
+                    consumed: parsed.consumed,
+                })
+            }
+            Source::H2 {
+                stream,
+                received,
+                failed,
+            } => {
+                let held = crate::log::payload(message);
+                // The caller says what more the message may take.
+                let room = message.used().saturating_add(limit);
+                let taken = match stream.take(message, false, room) {
+                    Taken::Something => 1,
+                    Taken::Nothing => 0,
+                    Taken::Invalid => return Err(()),
+                    Taken::Failed => {
+                        *failed = true;
+                        0
+                    }
+                };
+                *received += crate::log::payload(message).saturating_sub(held);
+                Ok(Parsed { consumed: taken })
+            }
+        }
+    }
+
+    /// Bytes which have arrived and are not parsed yet.
+    pub fn buffered(&self) -> usize {
+        match self {
+            Source::H1 { reader, .. } => reader.buffer.len(),
+            Source::H2 { .. } => 0,
+        }
+    }
+
+    /// Whether a stream of HTTP/2 holds what the message had no room for.
+    pub fn left_over(&self) -> bool {
+        match self {
+            Source::H1 { .. } => false,
+            Source::H2 { stream, .. } => stream.has_more(),
+        }
+    }
+
+    /// Whether more has arrived than was taken.
+    pub fn has_more(&self) -> bool {
+        match self {
+            Source::H1 { reader, .. } => !reader.buffer.is_empty(),
+            Source::H2 { stream, .. } => stream.has_more(),
+        }
+    }
+
+    /// The server's end, as far as it can be told from what was parsed: true
+    /// if that completed the message.
+    pub fn end_of_input(&mut self, message: &mut Message) -> bool {
+        match self {
+            Source::H1 { parser, .. } => parser.end_of_input(message),
+            Source::H2 { .. } => false,
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        match self {
+            Source::H1 { parser, .. } => parser.is_done(),
+            Source::H2 { stream, .. } => stream.complete(),
+        }
+    }
+
+    pub fn hardening_report(&self) -> (Hardening, Hardening) {
+        match self {
+            Source::H1 { parser, .. } => parser.hardening_report(),
+            Source::H2 { stream, .. } => stream.hardening(),
+        }
+    }
+
+    pub fn body_len(&self) -> u64 {
+        match self {
+            Source::H1 { parser, .. } => parser.body_len(),
+            Source::H2 {
+                stream, received, ..
+            } => stream.content_length().unwrap_or(*received),
+        }
+    }
+
+    pub fn flags(&self) -> MsgFlags {
+        match self {
+            Source::H1 { parser, .. } => parser.flags(),
+            Source::H2 { stream, .. } => {
+                let length = match stream.content_length() {
+                    Some(_) => MsgFlags::CLEN,
+                    None => 0,
+                };
+                MsgFlags(MsgFlags::XFER_LEN | MsgFlags::VER_11 | length)
+            }
+        }
+    }
+
+    /// Bytes of a chunk announced and not there.
+    pub fn announced(&self) -> u64 {
+        match self {
+            Source::H1 { parser, .. } => announced(parser),
+            Source::H2 { .. } => 0,
+        }
+    }
+
+    pub fn read_at_most(&mut self, most: usize) {
+        if let Source::H1 { reader, .. } = self {
+            reader.read_at_most(most);
+        }
+    }
+
+    /// Waits for more, for `inactivity` and until `deadline` at most.
+    pub async fn fill_before(
+        &mut self,
+        inactivity: Option<Duration>,
+        deadline: Option<Instant>,
+    ) -> Result<usize, ReadError> {
+        match self {
+            Source::H1 { reader, .. } => reader.fill_before(inactivity, deadline).await,
+            Source::H2 { stream, failed, .. } => {
+                if *failed {
+                    return Err(ReadError::Failed);
+                }
+                let idle = inactivity.map(|t| Instant::now() + t);
+                let wait = stream.readable();
+                match deadline.into_iter().chain(idle).min() {
+                    Some(at) => timeout_at(at, wait)
+                        .await
+                        .map_err(|_| ReadError::TimedOut)?,
+                    None => wait.await,
+                }
+                Ok(1)
+            }
+        }
+    }
+}

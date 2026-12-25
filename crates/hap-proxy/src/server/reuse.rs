@@ -7,7 +7,8 @@ use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::persistence::Reuse;
 use hap_net::Transport;
 
-use super::idle::{self, Key, Lease, Place, Private, Wanted};
+use super::idle::{self, Key, Lease, Place, Private, Taken, Wanted};
+use crate::h2::backend::{self, Handle};
 use crate::runtime::{Shared, ThreadInfo};
 
 /// The request a connection is wanted for.
@@ -21,22 +22,56 @@ pub struct Demand<'a> {
     pub first: bool,
 }
 
-/// A connection that serves already: the session's own, else a shared one as
-/// far as `http-reuse` allows.
+/// A connection which serves already.
+pub enum Found {
+    Single(Transport, Box<Lease>),
+    /// A stream of one which speaks HTTP/2.
+    Stream(Box<Handle>),
+}
+
+/// The session's own connection, else a shared one as far as `http-reuse`
+/// allows.
 pub async fn acquire(
     shared: &Arc<Shared>,
     private: &mut Private,
     demand: Demand<'_>,
-) -> Option<(Transport, Lease)> {
-    let found = match private.take(demand.place, demand.key).await {
+) -> Option<Found> {
+    let found = match own(shared, private, demand).await {
         Some(found) => Some(found),
-        None => shared_one(shared, demand).await,
+        None => shared_one(shared, private, demand).await,
     };
     idle::relieve(shared, demand.place, demand.thread);
     found
 }
 
-async fn shared_one(shared: &Arc<Shared>, demand: Demand<'_>) -> Option<(Transport, Lease)> {
+/// A stream of a connection with room which the session has to itself.
+async fn own(shared: &Arc<Shared>, private: &mut Private, demand: Demand<'_>) -> Option<Found> {
+    if let Some(server) = private.multiplexed(demand.place, demand.key) {
+        return server.attach(demand.thread).map(stream);
+    }
+    match private.take(demand.place, demand.key).await? {
+        Taken::Single(transport, lease) => Some(Found::Single(transport, lease)),
+        Taken::Live(server) => {
+            server.give_to(private);
+            server.attach(demand.thread).map(stream)
+        }
+        Taken::Multiplexed(parked) => {
+            let server = backend::resume(shared, *parked)?;
+            server.give_to(private);
+            server.attach(demand.thread).map(stream)
+        }
+    }
+}
+
+fn stream(handle: Handle) -> Found {
+    Found::Stream(Box::new(handle))
+}
+
+async fn shared_one(
+    shared: &Arc<Shared>,
+    private: &mut Private,
+    demand: Demand<'_>,
+) -> Option<Found> {
     let Demand {
         place,
         key,
@@ -46,8 +81,14 @@ async fn shared_one(shared: &Arc<Shared>, demand: Demand<'_>) -> Option<(Transpo
     let proxy = &shared.proxies[place.backend];
     let settings = &proxy.servers[place.server].settings;
     let reuse = proxy.persistence.reuse;
+    if reuse == Reuse::Never {
+        return None;
+    }
+    if let Some(server) = backend::available(place, key) {
+        return server.attach(thread).map(stream);
+    }
     let counts = idle::pool(shared, place).counts();
-    if reuse == Reuse::Never || settings.pool_max_conn == 0 || counts.shared() == 0 {
+    if settings.pool_max_conn == 0 || counts.shared() == 0 {
         return None;
     }
     let low = settings.pool_low_conn;
@@ -57,20 +98,38 @@ async fn shared_one(shared: &Arc<Shared>, demand: Demand<'_>) -> Option<(Transpo
         .connections
         .retry_on
         .contains(RetryOn::CONN_FAILED | RetryOn::DISCONNECTED | RetryOn::TIMEOUT);
-    if !first || retried {
-        return take(Wanted::Any).await;
+    let taken = if !first || retried {
+        take(Wanted::Any).await
+    } else if reuse == Reuse::Safe {
+        None
+    } else {
+        let mut found = None;
+        if counts.safe > 0 {
+            found = take(Wanted::Safe).await;
+        }
+        if found.is_none() && reuse == Reuse::Always && counts.idle > 0 {
+            found = take(Wanted::Any).await;
+        }
+        found
+    };
+    match taken? {
+        Taken::Single(transport, lease) => Some(Found::Single(transport, lease)),
+        taken => {
+            let server = match taken {
+                Taken::Live(server) => server,
+                Taken::Multiplexed(parked) => backend::resume(shared, *parked)?,
+                Taken::Single(..) => return None,
+            };
+            // Where one stream may hold back the others, `safe` keeps it to
+            // the session which takes it.
+            if reuse == Reuse::Safe {
+                server.give_to(private);
+            } else {
+                server.make_available();
+            }
+            server.attach(thread).map(stream)
+        }
     }
-    if reuse == Reuse::Safe {
-        return None;
-    }
-    let mut found = None;
-    if counts.safe > 0 {
-        found = take(Wanted::Safe).await;
-    }
-    if found.is_none() && reuse == Reuse::Always && counts.idle > 0 {
-        found = take(Wanted::Any).await;
-    }
-    found
 }
 
 /// Puts away a connection whose exchange is over. `most` is the frontend's

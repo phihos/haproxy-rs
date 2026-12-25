@@ -25,6 +25,7 @@ pub(crate) mod queue;
 mod service;
 mod transfer;
 mod tunnel;
+mod upstream;
 
 pub(crate) use count::class;
 
@@ -117,6 +118,8 @@ pub struct Stream<'a> {
     pub(crate) no_credentials: bool,
     /// Whether this is the first request of the connection.
     pub first: bool,
+    /// The request asks for a WebSocket (`SF_WEBSOCKET`).
+    pub(crate) websocket: bool,
     /// The client left while its request was awaited. The rules still run,
     /// but nothing is connected to or sent (`abortonclose`).
     pub(crate) client_left: bool,
@@ -231,6 +234,7 @@ impl<'a> Stream<'a> {
             backend,
             server: None,
             server_conn: None,
+            websocket: false,
             client,
             pipe: None,
             upgraded: false,

@@ -1,0 +1,504 @@
+//! The task of a connection to a server: reads and writes its frames, and
+//! waits with it while it has no stream.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_http::h2::PREFACE;
+use hap_net::{Connecting, Detached, Transport};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::{spawn_local, yield_now};
+use tokio::time::{Instant, sleep_until, timeout};
+
+use super::super::conn::{Config, Conn, Link, Phase};
+use super::super::demux::{Demux, Events, Parsing};
+use super::{Server, State};
+use crate::runtime::Shared;
+use crate::runtime::counters::h2;
+use crate::server::idle::{Claim, Handed, Lease, Place};
+use crate::server::millis;
+
+/// A connection without streams on its way to the stream which takes it.
+pub struct Parked {
+    transport: Moving,
+    conn: Box<Conn>,
+    demux: Demux,
+    output: Vec<u8>,
+}
+
+enum Moving {
+    Here(Transport),
+    Away(Detached),
+}
+
+impl Parked {
+    /// The lease of the connection, which the lists give its count back.
+    pub fn lease(&mut self) -> Option<&mut Lease> {
+        self.conn.server.as_mut().and_then(|s| s.lease.as_mut())
+    }
+}
+
+/// A connection which is being made, and can be shared already: C puts HTTP/2
+/// on it before it is connected. Dropped without [`Pending::established`], it
+/// never comes to be.
+pub struct Pending {
+    server: Option<Rc<Server>>,
+}
+
+impl Pending {
+    pub fn new(shared: &Arc<Shared>, lease: Lease, max_reuse: i32) -> Pending {
+        let config = Config::backend(shared);
+        let place = lease.place;
+        let mut state = State::new(&config, max_reuse, place, Some(lease));
+        state.connecting = Some(Arc::default());
+        let mut conn = Conn::new(config);
+        conn.server = Some(Box::new(state));
+        let link: Link = Rc::new(RefCell::new(conn));
+        Pending {
+            server: Some(Server::new(shared, link)),
+        }
+    }
+
+    pub fn server(&self) -> Option<&Rc<Server>> {
+        self.server.as_ref()
+    }
+
+    /// Starts HTTP/2 on the connection, `learn` adding what is known of it
+    /// now.
+    pub fn established(
+        mut self,
+        transport: Transport,
+        learn: impl FnOnce(&mut Lease),
+    ) -> Option<Rc<Server>> {
+        let server = self.server.take()?;
+        let connecting = {
+            let mut conn = server.link.borrow_mut();
+            let conn = &mut *conn;
+            let state = conn.server.as_mut()?;
+            if let Some(lease) = &mut state.lease {
+                learn(lease);
+            }
+            let connecting = state.connecting.take();
+            greet(conn);
+            connecting
+        };
+        if let Some(connecting) = connecting {
+            connecting.notify_waiters();
+        }
+        launch(&server, transport, Demux::new(Vec::new()), Vec::new());
+        Some(server)
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let Some(server) = self.server.take() else {
+            return;
+        };
+        server.unlist();
+        let connecting = {
+            let mut conn = server.link.borrow_mut();
+            conn.phase = Phase::Failed;
+            conn.server.as_mut().and_then(|state| {
+                state.closed = true;
+                state.closing = true;
+                state.connecting.take()
+            })
+        };
+        if let Some(connecting) = connecting {
+            connecting.notify_waiters();
+        }
+    }
+}
+
+/// The preface is ours to send, and the server's SETTINGS are awaited.
+fn greet(conn: &mut Conn) {
+    conn.preface_seen = true;
+    conn.phase = Phase::Settings;
+    let mut first = PREFACE.to_vec();
+    first.extend_from_slice(&conn.config.settings());
+    conn.out.splice(0..0, first);
+    conn.count(h2::OPEN_CONNECTIONS);
+    conn.count(h2::CONNECTIONS);
+}
+
+/// HTTP/2 over a TCP connection which is still being made. As in C requests are
+/// written at once, and a server which cannot be reached fails them as one
+/// which closes does; no `timeout connect` runs. `first` goes out ahead of the
+/// preface.
+pub fn start_connecting(
+    shared: &Arc<Shared>,
+    lease: Lease,
+    max_reuse: i32,
+    connecting: Connecting,
+    first: Vec<u8>,
+) -> Rc<Server> {
+    let config = Config::backend(shared);
+    let place = lease.place;
+    let mut state = State::new(&config, max_reuse, place, Some(lease));
+    state.unconnected = true;
+    let mut conn = Conn::new(config);
+    conn.server = Some(Box::new(state));
+    greet(&mut conn);
+    conn.out.splice(0..0, first);
+    let link: Link = Rc::new(RefCell::new(conn));
+    let server = Server::new(shared, link);
+    flush_counts(shared, &server.link);
+    spawn_local(connect(server.clone(), connecting));
+    server
+}
+
+async fn connect(server: Rc<Server>, connecting: Connecting) {
+    let wake = server.link.borrow().wake.clone();
+    let established = connecting.established();
+    tokio::pin!(established);
+    let transport = loop {
+        let unwanted = {
+            let conn = server.link.borrow();
+            conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing)
+        };
+        if unwanted {
+            break None;
+        }
+        tokio::select! {
+            result = &mut established => break result.ok(),
+            () = wake.notified() => {}
+        }
+    };
+    let Some(transport) = transport else {
+        server.unlist();
+        {
+            let mut conn = server.link.borrow_mut();
+            conn.phase = Phase::Failed;
+            conn.counts[h2::OPEN_CONNECTIONS] -= 1;
+            if let Some(state) = conn.server.as_mut() {
+                state.closed = true;
+                state.closing = true;
+                state.settled.notify_waiters();
+            }
+            conn.abort_streams(true);
+        }
+        flush_counts(&server.shared, &server.link);
+        return;
+    };
+    if let Some(state) = server.link.borrow_mut().server.as_mut() {
+        state.unconnected = false;
+    }
+    launch(&server, transport, Demux::new(Vec::new()), Vec::new());
+}
+
+/// HTTP/2 on the connection of a health check.
+pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> Rc<Server> {
+    let config = Config::backend(shared);
+    let mut conn = Conn::new(config);
+    conn.server = Some(Box::new(State::new(&config, -1, place, None)));
+    greet(&mut conn);
+    spawn(shared, transport, conn, Demux::new(Vec::new()), Vec::new())
+}
+
+/// Takes up a connection which was waiting; `None` if it cannot be.
+pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
+    let Parked {
+        transport,
+        conn,
+        demux,
+        output,
+    } = parked;
+    let transport = match transport {
+        Moving::Here(transport) => transport,
+        Moving::Away(detached) => detached.attach().ok()?,
+    };
+    Some(spawn(shared, transport, *conn, demux, output))
+}
+
+fn launch(server: &Rc<Server>, mut transport: Transport, demux: Demux, output: Vec<u8>) {
+    // Unsent data is not waited for with more.
+    let _ = transport.more_flag();
+    flush_counts(&server.shared, &server.link);
+    spawn_local(run(server.clone(), transport, demux, output));
+}
+
+fn spawn(
+    shared: &Arc<Shared>,
+    transport: Transport,
+    conn: Conn,
+    demux: Demux,
+    output: Vec<u8>,
+) -> Rc<Server> {
+    let link: Link = Rc::new(RefCell::new(conn));
+    let server = Server::new(shared, link);
+    launch(&server, transport, demux, output);
+    server
+}
+
+/// Adds what the connection has counted to its backend's statistics.
+pub(super) fn flush_counts(shared: &Shared, link: &Link) {
+    let (counts, backend) = {
+        let mut conn = link.borrow_mut();
+        let counts = std::mem::take(&mut conn.counts);
+        let backend = conn.server.as_ref().map(|s| s.place.backend);
+        (counts, backend)
+    };
+    let Some(backend) = backend else {
+        return;
+    };
+    if counts.iter().all(|&n| n == 0) {
+        return;
+    }
+    let mut counters = shared.states[backend].back.lock();
+    for (total, n) in counters.h2.iter_mut().zip(counts) {
+        *total = total.saturating_add_signed(n);
+    }
+}
+
+enum Event {
+    Read(usize),
+    Wrote(usize),
+    Woken,
+    Claimed(Option<Claim>),
+    TimedOut,
+}
+
+async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut output: Vec<u8>) {
+    let shared = server.shared.clone();
+    let link = server.link.clone();
+    let config = link.borrow().config;
+    let Some(place) = link.borrow().server.as_ref().map(|s| s.place) else {
+        return;
+    };
+    let write_limit = millis(shared.proxies[place.backend].timeouts.server);
+    let parsing = Parsing::server(&shared, place);
+    let wake = link.borrow().wake.clone();
+    let (mut reader, mut writer) = tokio::io::split(transport);
+    let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
+    let mut written = 0;
+    let mut aborted = false;
+    // Since when what is left to write has not moved, with no stream to wait
+    // for it.
+    let mut stalled: Option<Instant> = None;
+    // The claim of who took the connection over, to be answered.
+    let mut claim: Option<Claim> = None;
+    loop {
+        let mut events = Events::default();
+        let (mut parked, closed) = {
+            let mut conn = link.borrow_mut();
+            let conn = &mut *conn;
+            let closed = conn.server.as_ref().is_none_or(|s| s.closed);
+            demux.run(conn, &parsing, closed, &mut events);
+            if conn.phase == Phase::Error {
+                conn.goaway();
+                conn.phase = Phase::Failed;
+            }
+            if !aborted && (closed || conn.phase == Phase::Failed || conn.goaway_failed) {
+                aborted = true;
+                conn.abort_streams(conn.phase == Phase::Failed);
+            }
+            if (conn.phase != Phase::Settings || aborted)
+                && let Some(state) = conn.server.as_ref()
+            {
+                state.settled.notify_waiters();
+            }
+            if written == output.len() && !conn.out.is_empty() {
+                output = std::mem::take(&mut conn.out);
+                written = 0;
+                conn.writing = output.len();
+            }
+            let parked = conn.server.as_mut().and_then(|s| s.parked.take());
+            (parked, closed)
+        };
+        flush_counts(&shared, &link);
+        let (done, attached) = {
+            let conn = link.borrow();
+            let closing = conn.server.as_ref().is_none_or(|s| s.closing);
+            let gone = closed || conn.phase == Phase::Failed || conn.goaway_failed;
+            // A server which has said goodbye is left once nothing of ours
+            // waits for it.
+            let done =
+                conn.attached == 0 && (closing || gone || conn.done_for() && conn.pending() == 0);
+            (done, conn.attached)
+        };
+        if done {
+            break;
+        }
+        let writing = written < output.len();
+        if attached == 0 && writing {
+            stalled.get_or_insert_with(Instant::now);
+        } else {
+            stalled = None;
+        }
+        let reading = !closed && demux.buffer.len() < limit && link.borrow().phase < Phase::Error;
+        demux
+            .buffer
+            .reserve(limit.saturating_sub(demux.buffer.len()));
+        let room = limit.saturating_sub(demux.buffer.len()) as u64;
+        let mut limited = (&mut reader).take(room);
+        let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
+        let event = tokio::select! {
+            biased;
+            claimed = async {
+                match &mut parked {
+                    Some((receiver, _)) => receiver.await.ok(),
+                    None => std::future::pending().await,
+                }
+            } => Event::Claimed(claimed),
+            wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+            () = wake.notified() => Event::Woken,
+            () = yield_now(), if events.yielded => Event::Woken,
+            read = limited.read_buf(&mut demux.buffer), if reading => Event::Read(read.unwrap_or(0)),
+            () = async {
+                match deadline {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => Event::TimedOut,
+        };
+        // A stream of the thread has taken the connection back: what was
+        // listened with is stale.
+        let reclaimed = link
+            .borrow_mut()
+            .server
+            .as_mut()
+            .is_some_and(|s| std::mem::take(&mut s.reclaimed));
+        if reclaimed {
+            parked = None;
+            if matches!(event, Event::Claimed(_)) {
+                continue;
+            }
+        }
+        // Put back what was not answered.
+        let claimed = matches!(event, Event::Claimed(_));
+        if !claimed
+            && let Some(parked) = parked.take()
+            && let Some(state) = link.borrow_mut().server.as_mut()
+        {
+            state.parked = Some(parked);
+        }
+        match event {
+            Event::Read(0) => {
+                if let Some(state) = link.borrow_mut().server.as_mut() {
+                    state.closed = true;
+                }
+                server.unlist();
+                forget(&server, &mut parked);
+            }
+            Event::Read(_) | Event::Woken => {}
+            Event::Wrote(0) => {
+                let mut conn = link.borrow_mut();
+                if let Some(state) = conn.server.as_mut() {
+                    state.closed = true;
+                }
+                conn.goaway_failed = true;
+                conn.out.clear();
+                conn.writing = 0;
+                output.clear();
+                written = 0;
+                drop(conn);
+                server.unlist();
+                forget(&server, &mut parked);
+            }
+            Event::Wrote(n) => {
+                written += n;
+                stalled = None;
+                let mut conn = link.borrow_mut();
+                conn.writing = output.len() - written;
+                if written == output.len() {
+                    output.clear();
+                    written = 0;
+                }
+                conn.wake_sender();
+            }
+            // Purged or cleared.
+            Event::Claimed(None) => break,
+            Event::Claimed(Some(asked)) => {
+                let conn = link.borrow();
+                // One which has failed is no use to anyone.
+                if !conn.done_for() {
+                    claim = Some(asked);
+                }
+                break;
+            }
+            Event::TimedOut => break,
+        }
+    }
+    if claim.is_none() {
+        finish(&server, &mut reader, &mut writer, &output[written..]).await;
+    }
+    let mut transport = reader.unsplit(writer);
+    let Some(claim) = claim else {
+        let closed = link.borrow().server.as_ref().is_none_or(|s| s.closed);
+        if !closed {
+            transport.set_linger_risk(true);
+        }
+        return;
+    };
+    super::unparked(server.id);
+    // Those which wait here are done with: the state goes to the taker.
+    let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
+    if let Some(state) = conn.server.as_mut() {
+        state.parked = None;
+    }
+    let here = conn.server.as_ref().map(|s| s.thread);
+    let transport = if Some(claim.thread) == here {
+        Moving::Here(transport)
+    } else {
+        Moving::Away(transport.detach())
+    };
+    let parked = Parked {
+        transport,
+        conn: Box::new(conn),
+        demux,
+        output: output.split_off(written),
+    };
+    // Nobody waits any more: the connection goes with the reply.
+    let _ = claim.reply.send(Handed::Multiplexed(Box::new(parked)));
+}
+
+/// Takes the name of a parked connection off the lists.
+fn forget(server: &Server, parked: &mut Option<(tokio::sync::oneshot::Receiver<Claim>, u64)>) {
+    super::unparked(server.id);
+    let parked = parked.take().or_else(|| {
+        server
+            .link
+            .borrow_mut()
+            .server
+            .as_mut()
+            .and_then(|s| s.parked.take())
+    });
+    if let Some((_, id)) = parked {
+        let place = server.link.borrow().server.as_ref().map(|s| s.place);
+        if let Some(place) = place {
+            crate::server::idle::unpark(&server.shared, place, id);
+        }
+    }
+}
+
+/// The last frames, without insisting, and the counts of the connection.
+async fn finish<R, W>(server: &Server, reader: &mut R, writer: &mut W, rest: &[u8])
+where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    server.unlist();
+    let mut none = None;
+    forget(server, &mut none);
+    let mut last = rest.to_vec();
+    {
+        let mut conn = server.link.borrow_mut();
+        last.append(&mut conn.out);
+        conn.counts[h2::OPEN_CONNECTIONS] -= 1;
+        if let Some(state) = conn.server.as_mut() {
+            state.closing = true;
+            state.settled.notify_waiters();
+        }
+    }
+    flush_counts(&server.shared, &server.link);
+    if !last.is_empty() {
+        let _ = timeout(Duration::from_millis(100), writer.write_all(&last)).await;
+    }
+    // What has arrived is taken, so that the end is not one more reset than
+    // it has to be.
+    let mut scratch = [0; 4096];
+    let _ = timeout(Duration::ZERO, reader.read(&mut scratch)).await;
+}

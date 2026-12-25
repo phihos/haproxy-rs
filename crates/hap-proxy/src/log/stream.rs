@@ -464,7 +464,10 @@ impl Context for Failed<'_> {
 
     fn measure(&self, what: Measure) -> Option<i64> {
         let connections = || i64::from(self.shared.connections.load(Ordering::Relaxed));
-        (what == Measure::Connections).then(connections)
+        match what {
+            Measure::H2Enabled => Some(self.shared.global.tune.h2_frontend.into()),
+            _ => (what == Measure::Connections).then(connections),
+        }
     }
 
     fn names(&self) -> Names<'_> {

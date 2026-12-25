@@ -4,6 +4,7 @@
 //! C: tcpcheck.c (`check->sess`), http_fetch.c: smp_prefetch_htx() of checks
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use hap_config::proxy::checks::{Action, PresetValue, PresetVar, Step};
 use hap_config::proxy::http_rules::{Action as Rule, VarValue};
@@ -20,7 +21,7 @@ use crate::log;
 use crate::runtime::Shared;
 
 pub struct CheckContext<'a> {
-    pub shared: &'a Shared,
+    pub shared: &'a Arc<Shared>,
     pub backend: usize,
     pub server: usize,
     pub thread: crate::runtime::ThreadInfo,
@@ -44,7 +45,7 @@ pub struct CheckContext<'a> {
 
 impl<'a> CheckContext<'a> {
     pub fn new(
-        shared: &'a Shared,
+        shared: &'a Arc<Shared>,
         backend: usize,
         server: usize,
         thread: crate::runtime::ThreadInfo,
@@ -227,7 +228,10 @@ impl Context for CheckContext<'_> {
             .shared
             .connections
             .load(std::sync::atomic::Ordering::Relaxed);
-        (what == Measure::Connections).then(|| connections.into())
+        match what {
+            Measure::H2Enabled => Some(self.shared.global.tune.h2_frontend.into()),
+            _ => (what == Measure::Connections).then(|| connections.into()),
+        }
     }
 
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {

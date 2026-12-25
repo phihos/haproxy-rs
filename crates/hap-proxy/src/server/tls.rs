@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::checks::{Action, CheckTarget, Connect};
-use hap_config::proxy::server::{SslSettings, Verify};
+use hap_config::proxy::server::{SslSettings, Verify, Websocket};
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
 use hap_sample::{SmpType, opt};
@@ -33,6 +33,8 @@ use crate::stream::Stream;
 #[derive(Debug, Default)]
 pub struct Clients {
     traffic: HashMap<(usize, usize), RwLock<Arc<Client>>>,
+    /// Those of WebSockets which offer another protocol.
+    websockets: HashMap<(usize, usize), RwLock<Arc<Client>>>,
     /// Those of health checks, which offer protocols of their own.
     checks: HashMap<(usize, usize, Vec<u8>), RwLock<Arc<Client>>>,
 }
@@ -58,6 +60,7 @@ impl Material for Store {
 /// what they offer.
 pub(crate) struct Remade {
     traffic: Option<Client>,
+    websocket: Option<Client>,
     checks: Vec<(Vec<u8>, Client)>,
 }
 
@@ -75,22 +78,26 @@ fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
     names
 }
 
-/// What the server is offered with ALPN. HTTP/2 to servers is not there yet:
-/// in `mode http` it is left out, and a list of nothing else is refused.
-fn alpn(mode: Mode, wire: Option<&[u8]>) -> Result<Vec<Vec<u8>>, &'static str> {
-    let mut names = wire.map(protocols).unwrap_or_default();
-    if mode == Mode::Http && names.iter().any(|n| n == b"h2") {
-        names.retain(|n| n != b"h2");
-        if names.is_empty() {
-            return Err("'alpn h2' without http/1.1 (HTTP/2 is not served yet)");
+/// What a connection for a WebSocket offers in place of the server's list, if
+/// that differs (`conn_update_alpn`): HTTP/1.1 where the list has it, or what
+/// `ws` forces.
+fn websocket_alpn(ws: Websocket, wire: Option<&[u8]>) -> Option<&'static [u8]> {
+    let listed = protocols(wire?);
+    let forced: &[u8] = match ws {
+        Websocket::Auto => {
+            if listed.len() < 2 || !listed.iter().any(|n| n == b"http/1.1") {
+                return None;
+            }
+            b"\x08http/1.1"
         }
-    }
-    Ok(names)
+        Websocket::H1 => b"\x08http/1.1",
+        Websocket::H2 => b"\x02h2",
+    };
+    Some(forced)
 }
 
 fn client(
     global: &Global,
-    proxy: &Proxy,
     server: &Server,
     offered: Option<&[u8]>,
     files: &dyn Material,
@@ -130,7 +137,7 @@ fn client(
         Verify::Unset => global.ssl_server_verify == ServerVerify::Required,
     };
     let (tls12, tls13) = ssl.versions.served();
-    let alpn = alpn(proxy.mode, offered)?;
+    let alpn = offered.map(protocols).unwrap_or_default();
     let max_record = [global.ssl.hard_max_record, global.ssl.max_record]
         .into_iter()
         .filter(|&n| n > 0)
@@ -213,15 +220,23 @@ impl Clients {
                 };
                 if used(server) {
                     let offered = server.settings.ssl.alpn.as_deref();
-                    let made = client(global, proxy, server, offered, &global.tls.store);
+                    let made = client(global, server, offered, &global.tls.store);
                     let made = RwLock::new(Arc::new(made.map_err(refused)?));
                     clients.traffic.insert((at, number), made);
+                    let ws = server.settings.websocket;
+                    if proxy.mode == Mode::Http
+                        && let Some(offered) = websocket_alpn(ws, offered)
+                    {
+                        let made = client(global, server, Some(offered), &global.tls.store);
+                        let made = RwLock::new(Arc::new(made.map_err(refused)?));
+                        clients.websockets.insert((at, number), made);
+                    }
                 }
                 for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
                     let key = (at, number, offered.to_vec());
                     if let Entry::Vacant(entry) = clients.checks.entry(key) {
                         let offered = (!offered.is_empty()).then_some(offered);
-                        let made = client(global, proxy, server, offered, &global.tls.store);
+                        let made = client(global, server, offered, &global.tls.store);
                         entry.insert(RwLock::new(Arc::new(made.map_err(refused)?)));
                     }
                 }
@@ -248,14 +263,22 @@ impl Clients {
         number: usize,
         files: &dyn Material,
     ) -> Result<Remade, String> {
-        let proxy = &proxies[backend];
-        let server = &proxy.servers[number];
+        let server = &proxies[backend].servers[number];
         let traffic = self
             .traffic
             .contains_key(&(backend, number))
             .then(|| {
                 let offered = server.settings.ssl.alpn.as_deref();
-                client(global, proxy, server, offered, files)
+                client(global, server, offered, files)
+            })
+            .transpose()?;
+        let websocket = self
+            .websockets
+            .contains_key(&(backend, number))
+            .then(|| {
+                let offered = server.settings.ssl.alpn.as_deref();
+                let offered = websocket_alpn(server.settings.websocket, offered);
+                client(global, server, offered, files)
             })
             .transpose()?;
         let checks = self
@@ -264,16 +287,25 @@ impl Clients {
             .filter(|(b, s, _)| (*b, *s) == (backend, number))
             .map(|(_, _, alpn)| {
                 let offered = (!alpn.is_empty()).then_some(alpn.as_slice());
-                Ok((alpn.clone(), client(global, proxy, server, offered, files)?))
+                Ok((alpn.clone(), client(global, server, offered, files)?))
             })
             .collect::<Result<_, String>>()?;
-        Ok(Remade { traffic, checks })
+        Ok(Remade {
+            traffic,
+            websocket,
+            checks,
+        })
     }
 
     /// Puts what [`Clients::remake`] has made in place. Sessions made with
     /// the clients before are not offered again.
     pub(crate) fn replace(&self, backend: usize, server: usize, remade: Remade) {
         if let (Some(client), Some(made)) = (self.traffic.get(&(backend, server)), remade.traffic) {
+            *client.write() = Arc::new(made);
+        }
+        if let (Some(client), Some(made)) =
+            (self.websockets.get(&(backend, server)), remade.websocket)
+        {
             *client.write() = Arc::new(made);
         }
         for (alpn, made) in remade.checks {
@@ -312,8 +344,15 @@ pub fn attempt(
     header: &[u8],
 ) -> Option<Attempt> {
     let backend = stream.backend;
-    let client = shared.tls.servers.traffic.get(&(backend, server))?;
-    let client = client.read().clone();
+    let clients = &shared.tls.servers;
+    let at = (backend, server);
+    let client = stream
+        .websocket
+        .then(|| clients.websockets.get(&at))
+        .flatten()
+        .or_else(|| clients.traffic.get(&at))?
+        .read()
+        .clone();
     let name = shared.proxies[backend].servers[server]
         .sni
         .as_ref()
@@ -447,13 +486,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn http2_is_not_offered_in_http_mode() {
+    fn websockets_offer_what_the_server_line_allows() {
         let both = b"\x02h2\x08http/1.1";
-        let http1 = vec![b"http/1.1".to_vec()];
-        assert_eq!(alpn(Mode::Http, Some(both)), Ok(http1));
-        assert!(alpn(Mode::Http, Some(b"\x02h2")).is_err());
-        let tcp = alpn(Mode::Tcp, Some(both)).map(|names| names.len());
-        assert_eq!(tcp, Ok(2));
-        assert_eq!(alpn(Mode::Http, None), Ok(Vec::new()));
+        let h1: &[u8] = b"\x08http/1.1";
+        assert_eq!(websocket_alpn(Websocket::Auto, Some(both)), Some(h1));
+        assert_eq!(websocket_alpn(Websocket::Auto, Some(b"\x02h2")), None);
+        assert_eq!(
+            websocket_alpn(Websocket::H2, Some(h1)),
+            Some(&b"\x02h2"[..])
+        );
+        assert_eq!(websocket_alpn(Websocket::H1, None), None);
     }
 }

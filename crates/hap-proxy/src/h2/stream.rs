@@ -158,7 +158,7 @@ pub struct H2Request<'a> {
 /// What one look at the receive queue gave.
 enum Taken {
     Something,
-    Nothing(std::rc::Rc<Notify>),
+    Nothing(std::sync::Arc<Notify>),
     Failed(RequestError),
 }
 
@@ -304,6 +304,74 @@ impl Request for H2Request<'_> {
     }
 }
 
+/// Sends `data` of the stream `sid` as DATA frames, as much at a time as the
+/// windows allow, and ends the stream with `end`.
+pub(super) async fn send_data(
+    link: &Link,
+    sid: u32,
+    data: &[u8],
+    end: bool,
+    inactivity: Option<Duration>,
+) -> Result<(), SendError> {
+    let mut at = 0;
+    loop {
+        if data.is_empty() {
+            if end {
+                turn(link, sid, false, inactivity).await?;
+                end_frame(link, sid);
+            }
+            return Ok(());
+        }
+        turn(link, sid, true, inactivity).await?;
+        let mut conn = link.borrow_mut();
+        let Some(stream) = conn.streams.get(&sid) else {
+            return Err(SendError::Gone);
+        };
+        let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
+        let most = (conn.peer_frame_size as usize)
+            .min(conn.config.bufsize - hap_http::h2::FRAME_HEADER_SIZE)
+            .min(conn.data_room() - hap_http::h2::FRAME_HEADER_SIZE)
+            .min(window.max(0) as usize);
+        let part = &data[at..data.len().min(at + most)];
+        if part.is_empty() {
+            continue;
+        }
+        at += part.len();
+        let last = at == data.len();
+        let flags = if last && end { flag::END_STREAM } else { 0 };
+        conn.frame(frame_type::DATA, flags, sid, part);
+        conn.stream_output = true;
+        conn.window -= part.len() as i64;
+        if let Some(stream) = conn.streams.get_mut(&sid) {
+            stream.window -= part.len() as i64;
+        }
+        if last && end {
+            conn.end_sent(sid);
+        }
+        conn.wake.notify_one();
+        conn.wake_sender();
+        if last {
+            return Ok(());
+        }
+    }
+}
+
+/// An empty DATA frame which ends the stream.
+fn end_frame(link: &Link, sid: u32) {
+    let mut conn = link.borrow_mut();
+    if conn
+        .streams
+        .get(&sid)
+        .is_some_and(|s| !s.flags.end_sent && s.state != State::Closed)
+    {
+        conn.frame(frame_type::DATA, flag::END_STREAM, sid, &[]);
+        conn.stream_output = true;
+        conn.end_sent(sid);
+        conn.wake.notify_one();
+        conn.wake_sender();
+    }
+}
+
 /// Waits until the client can take something of the stream `sid`; `data` is
 /// whether the windows have to be open. The stream waits its turn behind those
 /// which wait already.
@@ -370,72 +438,6 @@ pub struct H2Response<'a> {
 }
 
 impl H2Response<'_> {
-    /// Sends as much of `data` as the windows allow at a time.
-    async fn data(
-        &self,
-        data: &[u8],
-        end: bool,
-        inactivity: Option<Duration>,
-    ) -> Result<(), SendError> {
-        let mut at = 0;
-        loop {
-            if data.is_empty() {
-                if end {
-                    turn(&self.link, self.sid, false, inactivity).await?;
-                    self.end_frame();
-                }
-                return Ok(());
-            }
-            turn(&self.link, self.sid, true, inactivity).await?;
-            let mut conn = self.link.borrow_mut();
-            let Some(stream) = conn.streams.get(&self.sid) else {
-                return Err(SendError::Gone);
-            };
-            let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
-            let most = (conn.peer_frame_size as usize)
-                .min(conn.config.bufsize - hap_http::h2::FRAME_HEADER_SIZE)
-                .min(conn.data_room() - hap_http::h2::FRAME_HEADER_SIZE)
-                .min(window.max(0) as usize);
-            let part = &data[at..data.len().min(at + most)];
-            if part.is_empty() {
-                continue;
-            }
-            at += part.len();
-            let last = at == data.len();
-            let flags = if last && end { flag::END_STREAM } else { 0 };
-            conn.frame(frame_type::DATA, flags, self.sid, part);
-            conn.stream_output = true;
-            conn.window -= part.len() as i64;
-            if let Some(stream) = conn.streams.get_mut(&self.sid) {
-                stream.window -= part.len() as i64;
-            }
-            if last && end {
-                conn.end_sent(self.sid);
-            }
-            conn.wake.notify_one();
-            conn.wake_sender();
-            if last {
-                return Ok(());
-            }
-        }
-    }
-
-    /// An empty DATA frame which ends the stream.
-    fn end_frame(&self) {
-        let mut conn = self.link.borrow_mut();
-        if conn
-            .streams
-            .get(&self.sid)
-            .is_some_and(|s| !s.flags.end_sent && s.state != State::Closed)
-        {
-            conn.frame(frame_type::DATA, flag::END_STREAM, self.sid, &[]);
-            conn.stream_output = true;
-            conn.end_sent(self.sid);
-            conn.wake.notify_one();
-            conn.wake_sender();
-        }
-    }
-
     /// The message cannot be put into HTTP/2: the stream is reset.
     fn unwritable(&self) -> SendError {
         stream_error(
@@ -584,7 +586,7 @@ impl Response for H2Response<'_> {
                     };
                     let end = ended && message.is_empty() && !tunnel && !self.sent.tunnel;
                     let data: &[u8] = if skip { &[] } else { &data };
-                    self.data(data, end, inactivity).await?;
+                    send_data(&self.link, self.sid, data, end, inactivity).await?;
                     self.sent.done |= end;
                 }
                 Next::Trailers => {
@@ -623,7 +625,7 @@ impl Response for H2Response<'_> {
                 .is_some_and(|s| s.flags.headers_sent);
             if sent {
                 turn(&self.link, self.sid, false, inactivity).await?;
-                self.end_frame();
+                end_frame(&self.link, self.sid);
                 self.sent.done = true;
             }
         }
@@ -651,7 +653,7 @@ impl Response for H2Response<'_> {
     fn early_data(&mut self) {}
 
     async fn finish(&mut self) {
-        self.end_frame();
+        end_frame(&self.link, self.sid);
     }
 }
 
