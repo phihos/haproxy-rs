@@ -19,8 +19,8 @@ python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/hapr
 - "N events dropped" is not an exact count under concurrent writers: lines plus announced drops can exceed what was sent,
   in the reference too (`sink_announce_dropped()` starts over from the count it said last).
 - With `nbthread 1` the order of lines is that of the requests, which makes `show events` comparable byte for byte.
-- A soft stop ends the reference's side of each ring server's connection and then waits for the server to close its own,
-  whatever `timeout server` says. A scripted server has to close, or `hard-stop-after` set, for the process to end.
+- A soft stop ends the reference's side of each ring server's connection and then waits for the server to close its own:
+  a scripted server has to close, or `hard-stop-after` be set, for the process to end.
 - `log-forward` over TCP: end each connection with `shutdown(SHUT_WR)` and wait for the end, then collect what arrived.
 - A backing file is compared as bytes: read the file while the proxy runs (it is the ring) and after. `-c` already
   renames what the path names and makes a new file, as root too: only fresh paths in a directory of the run, never a

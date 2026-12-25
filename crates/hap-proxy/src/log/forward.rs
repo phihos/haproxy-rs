@@ -237,7 +237,7 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
     None
 }
 
-/// The TLS handshake of a server with `ssl`, which no timeout ends.
+/// The TLS handshake of a server with `ssl`.
 async fn secure(shared: &Shared, peer: &Peer, mut transport: Transport) -> Option<Transport> {
     if let Some((client, name)) = &peer.tls {
         let permit = shared.tls.connections.take()?;
