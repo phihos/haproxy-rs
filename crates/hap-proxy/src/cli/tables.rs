@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn what_does_not_fit_a_buffer_is_left_out() {
         let entry = entry(&[b'k'; 90], 16384);
-        let line = line(&entry, 64, 1000);
+        let line = line(&entry, Sharding::default(), 64, 1000);
         assert_eq!(line.len(), 64);
         assert!(line.ends_with(b"kkk"));
     }
