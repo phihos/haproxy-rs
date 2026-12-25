@@ -74,7 +74,7 @@ fn messages_of_the_file_and_its_uses() {
 
     let file = File::new(
         "group",
-        "spoe-agent a\n use-backend agents\n timeout processing 1s\n",
+        "[e]\nspoe-agent a\n use-backend agents\n timeout processing 1s\n",
     );
     let text = messages(&file.config(" http-request send-spoe-group e g\n")).join("\n");
     assert!(
