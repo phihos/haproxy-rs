@@ -9,4 +9,8 @@ vtc = []
 details = """
 Round trip times, loss by packets and time, probe timeouts, NewReno, CUBIC, BBR and nocc with pacing, the arguments of quic-cc-algo, limits of the window by tune.quic.*. Time is passed in.
 Proof: the same sequences of sent, acknowledged and lost packets through C's functions, state compared after each step.
+From quic-frames (crate hap-quic): Frames::new(plain, PacketType, Side, next_pn) yields frames or Close(err) or Drop; Frame::is_ack_eliciting(); Frame::Ack gives delay_ms(exponent) and ranges(), highest first, checked; AckRanges::insert, write_frame, forget_up_to once
+our ACK is acknowledged, frame_len. Sending: Outgoing { head, packet_number, largest_acked }.write(&mut datagram, &frames, pad, &mut keys), frame_room(); Frame::len, fit(room), split(at) for CRYPTO and STREAM. A Frame borrows its data: keep owned records (offset and
+length into the send buffers) and make the Frame when sending. One line `pub mod recovery;` in lib.rs is yours.
+C: a probe packet carries no ACK; an RTT sample needs a newly acknowledged largest number with an ack-eliciting packet; the ACK delay is 0 outside the application space and capped at the peer's max_ack_delay once the handshake is confirmed.
 """

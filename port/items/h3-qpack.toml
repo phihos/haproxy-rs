@@ -9,4 +9,5 @@ vtc = []
 details = """
 Without the transport: frames and settings, field sections to and from hap_http messages with C's checks and errors, what C does with the dynamic table and with greased or unknown types. Hostile input as in hpack-h2-frames.
 Proof: C's functions with random and damaged input, as for HPACK.
+QUIC varints are in hap_quic::varint; use them from there, or move the module to hap-core if hap-http must not depend on hap-quic.
 """
