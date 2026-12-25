@@ -60,7 +60,11 @@ impl H2Client {
         let length = conn
             .streams
             .get(&head.sid)
-            .and_then(|s| s.flags.content_length.then_some(s.body_len));
+            .and_then(|s| {
+                // What is still to come and what waits to be taken.
+                let declared = s.body_len + s.rx.length as u64;
+                s.flags.content_length.then_some(declared)
+            });
         drop(conn);
         H2Client {
             link,
@@ -87,6 +91,7 @@ impl Client for H2Client {
             sid: self.sid,
             complete: &mut self.complete,
             tunnel: &mut self.tunnel,
+            reserve: 0,
             length: self.length,
             received: &mut self.received,
             hardening: self.hardening,
@@ -152,6 +157,8 @@ pub struct H2Request<'a> {
     tunnel: &'a mut bool,
     length: Option<u64>,
     received: &'a mut u64,
+    /// Room which data leaves free in a message.
+    reserve: usize,
     hardening: (Hardening, Hardening),
 }
 
@@ -178,7 +185,9 @@ impl H2Request<'_> {
         }
         let mut moved = 0;
         while let Some(chunk) = stream.rx.data.front_mut() {
-            let taken = message.push_data(chunk, *self.tunnel);
+            let room = message.free_data().saturating_sub(self.reserve);
+            let offered = &chunk[..chunk.len().min(room)];
+            let taken = message.push_data(offered, *self.tunnel);
             moved += taken;
             if taken < chunk.len() {
                 chunk.drain(..taken);
@@ -237,6 +246,10 @@ impl Request for H2Request<'_> {
                 }
             }
         }
+    }
+
+    fn keep_free(&mut self, bytes: usize) {
+        self.reserve = bytes;
     }
 
     fn complete(&self) -> bool {

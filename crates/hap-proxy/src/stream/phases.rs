@@ -210,6 +210,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             time: backend.timeouts.http_request,
             at_least: 0,
             no_fail: false,
+            large_buffer: false,
         };
         if let Err(intercept) = hold_request(stream, client, wait).await {
             return answer(stream, client, intercept).await;
@@ -454,6 +455,7 @@ async fn buffer_request<'a, C: Client>(
         time: backend.timeouts.http_request,
         at_least: 0,
         no_fail: false,
+        large_buffer: false,
     };
     hold_request(stream, client, wait).await
 }
@@ -709,8 +711,14 @@ pub(super) async fn lua_wait<'a, C: Client>(
     }
 }
 
-/// Whether `wait-for-body` has seen enough of `message`.
-fn body_arrived(message: &Message, at_least: u32, max_rewrite: usize) -> bool {
+/// Whether `wait-for-body` has seen enough of `message`. One which is full
+/// moves to a larger buffer and goes on, if `large` gives the capacity of one.
+fn body_arrived(
+    message: &mut Message,
+    at_least: u32,
+    max_rewrite: usize,
+    large: Option<usize>,
+) -> bool {
     if message.eom() {
         return true;
     }
@@ -722,8 +730,20 @@ fn body_arrived(message: &Message, at_least: u32, max_rewrite: usize) -> bool {
             _ => {}
         }
     }
+    if at_least != 0 && data >= at_least as usize {
+        return true;
+    }
     // The buffer has no more room than rules need.
-    at_least != 0 && data >= at_least as usize || message.free_data() <= max_rewrite
+    if message.free_data() > max_rewrite {
+        return false;
+    }
+    match large.filter(|&large| large > message.capacity()) {
+        Some(large) => {
+            message.grow(large);
+            false
+        }
+        None => true,
+    }
 }
 
 fn max_rewrite(shared: &Shared) -> usize {
@@ -775,7 +795,9 @@ async fn hold_request<'a, C: Client>(
             time,
             at_least,
             no_fail,
+            large_buffer,
         } => {
+            let large = shared.large_capacity().filter(|_| large_buffer);
             let connect = stream
                 .request
                 .request_line()
@@ -786,8 +808,13 @@ async fn hold_request<'a, C: Client>(
             expect_continue(stream, client, timeout).await?;
             let deadline = millis(time).map(|t| Instant::now() + t);
             let (mut request, _) = client.split();
-            while !body_arrived(&stream.request, at_least, max_rewrite(&shared))
-                && !request.complete()
+            request.keep_free(max_rewrite(&shared));
+            while !body_arrived(
+                &mut stream.request,
+                at_least,
+                max_rewrite(&shared),
+                large,
+            ) && !request.complete()
             {
                 let expired = async {
                     match deadline {
@@ -895,12 +922,16 @@ pub(super) struct BodyWait {
     pub deadline: Option<Instant>,
     pub no_fail: bool,
     at_least: u32,
+    large_buffer: bool,
 }
 
 impl BodyWait {
     /// Whether the rules can go on.
-    pub fn over(&self, stream: &Stream<'_>) -> bool {
-        body_arrived(&stream.response, self.at_least, max_rewrite(&stream.shared))
+    pub fn over(&self, stream: &mut Stream<'_>) -> bool {
+        let large = stream.shared.large_capacity();
+        let large = large.filter(|_| self.large_buffer);
+        let reserve = max_rewrite(&stream.shared);
+        body_arrived(&mut stream.response, self.at_least, reserve, large)
     }
 }
 
@@ -945,6 +976,7 @@ pub(super) fn response_rules<'r>(
                 time,
                 at_least,
                 no_fail,
+                large_buffer,
             }) => {
                 let request = stream.request.request_line();
                 let connect = request.is_some_and(|line| line.method == Method::Connect);
@@ -953,6 +985,7 @@ pub(super) fn response_rules<'r>(
                         deadline: millis(time).map(|t| Instant::now() + t),
                         no_fail,
                         at_least,
+                        large_buffer,
                     });
                     return Ok(());
                 }

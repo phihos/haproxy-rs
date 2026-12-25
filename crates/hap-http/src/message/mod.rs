@@ -159,6 +159,8 @@ pub struct Full;
 pub struct Message {
     store: Store,
     eom: bool,
+    /// By how much [`Message::grow`] has enlarged it.
+    grown: usize,
 }
 
 impl Message {
@@ -168,6 +170,7 @@ impl Message {
         Message {
             store: Store::new(capacity),
             eom: false,
+            grown: 0,
         }
     }
 
@@ -187,6 +190,20 @@ impl Message {
 
     pub fn free(&self) -> usize {
         self.store.free()
+    }
+
+    /// Lets the message hold `capacity` bytes, as when it is moved into a
+    /// buffer of `tune.bufsize.large`. It never shrinks.
+    pub fn grow(&mut self, capacity: usize) {
+        if let Some(more) = capacity.checked_sub(self.store.capacity()) {
+            self.store.set_capacity(capacity);
+            self.grown += more;
+        }
+    }
+
+    /// What [`Message::grow`] has added to the room.
+    pub fn grown(&self) -> usize {
+        self.grown
     }
 
     /// The largest payload a new block can have. C: htx_free_data_space

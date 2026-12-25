@@ -1893,10 +1893,8 @@ async fn receive_response<'r>(
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
         source.set_held(held_back > 0);
-        let parsed = source.parse(
-            &mut stream.response,
-            shared.payload_limit().saturating_sub(used),
-        );
+        let room = (shared.payload_limit() + stream.response.grown()).saturating_sub(used);
+        let parsed = source.parse(&mut stream.response, room);
         // What refused a message is what the log is to name.
         stream.hardening[1] = Some(source.hardening_report());
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;

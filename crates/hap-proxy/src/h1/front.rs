@@ -192,7 +192,7 @@ impl Request for H1Request<'_> {
                     .parse(
                         &mut self.reader.buffer,
                         message,
-                        self.limit.saturating_sub(message.used()),
+                        (self.limit + message.grown()).saturating_sub(message.used()),
                     )
                     .map_err(|error| RequestError::Invalid(error.status))?;
                 self.reader.buffer.drain(..parsed.consumed);

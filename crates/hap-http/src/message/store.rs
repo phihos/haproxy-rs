@@ -79,7 +79,6 @@ impl Store {
         self.slots.is_empty()
     }
 
-    #[cfg(test)]
     pub fn set_capacity(&mut self, size: usize) {
         self.size = to_u32(size);
     }

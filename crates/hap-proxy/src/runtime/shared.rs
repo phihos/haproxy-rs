@@ -264,6 +264,13 @@ impl Shared {
         (self.global.tune.bufsize as usize).saturating_sub(BUFFER_HEADER_SIZE)
     }
 
+    /// The room of a message in a buffer of `tune.bufsize.large`, if there
+    /// are any.
+    pub fn large_capacity(&self) -> Option<usize> {
+        let size = self.global.tune.bufsize_large as usize;
+        (size != 0).then(|| size.saturating_sub(BUFFER_HEADER_SIZE))
+    }
+
     /// What one read takes while a message head is awaited.
     pub fn head_read_limit(&self) -> usize {
         (self.global.tune.bufsize as usize)

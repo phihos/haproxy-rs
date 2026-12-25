@@ -82,6 +82,8 @@ pub enum Wait {
         /// 0 is the whole body.
         at_least: u32,
         no_fail: bool,
+        /// `use-large-buffer`
+        large_buffer: bool,
     },
     /// An interim response to send to the client.
     Interim(Box<Message>),
@@ -435,12 +437,13 @@ fn apply<'a>(
             time,
             at_least,
             no_fail,
-            large_buffer: false,
+            large_buffer,
         } => {
             return Ok(Some(Verdict::Wait(Wait::Body {
                 time: *time,
                 at_least: *at_least,
                 no_fail: *no_fail,
+                large_buffer: *large_buffer,
             })));
         }
         Action::Capture { expr, slot } => capture(expr, *slot, proxy, phase, target),

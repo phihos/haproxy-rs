@@ -690,10 +690,7 @@ fn is_served(action: &Action) -> bool {
             | Action::CacheStore(_)
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
-            | Action::WaitForBody {
-                large_buffer: false,
-                ..
-            }
+            | Action::WaitForBody { .. }
     )
 }
 

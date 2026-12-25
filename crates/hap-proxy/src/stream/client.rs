@@ -47,6 +47,10 @@ pub trait Request {
     /// Whether the whole request has been given out.
     fn complete(&self) -> bool;
 
+    /// Has [`Request::receive`] leave `bytes` of a message free, which rules
+    /// may need (`tune.maxrewrite`). HTTP/1 always does.
+    fn keep_free(&mut self, _bytes: usize) {}
+
     /// Bytes the client has announced and not sent yet, which keep a chunk in
     /// one piece.
     fn announced(&self) -> u64;
