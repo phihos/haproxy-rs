@@ -68,3 +68,5 @@ that differs from C only because Rust-only dependencies leave no alternative.
 - This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
   memory, requests or users mixed up), nothing in the repository describes it: no code comment, test, skill or commit message says more than that ours differs there. Put the
   trigger and what you saw into your report. Faults that need a broken configuration may be described.
+- All agents share 15 GB. A script that may take much memory (hash functions with random settings, large generated inputs, thousands of connections) sets a limit for itself:
+  `resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))`. One process with 12 GB got other people's work killed.
