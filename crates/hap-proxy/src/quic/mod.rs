@@ -9,6 +9,12 @@
 //! - **The socket of a listener**: each thread which accepts on the `bind`
 //!   line has a descriptor of it in its runtime and reads from it
 //!   ([`listen`]).
+//! - **The socket of a connection**: unless `quic-socket listener` or
+//!   `tune.quic.fe.sock-per-conn` say otherwise, a connected socket beside the
+//!   listener's, which the connection's task sends to and reads. What it reads
+//!   goes the same way as what the listener's socket gets. It is how a soft
+//!   stop can finish the requests of a connection once the listener's socket
+//!   is closed, and how the port of a peer which left is learned of.
 //! - **A connection**: a task on the thread which read its first datagram. It
 //!   alone drives the transport. The connection, its streams and its HTTP/3
 //!   state are shared only with the tasks of its requests, which run on the
@@ -17,10 +23,11 @@
 //!   connection ID up in the table of the process and puts it into the inbox
 //!   of the connection's task. The inbox is bounded; a full one drops, as a
 //!   full ring does in C.
-//! - **What wakes a connection**: a datagram in its inbox; its timer (loss
-//!   detection, acknowledgements, idle and handshake, the timeouts of the
-//!   mux, pacing); the application, through [`conn::Conn::wake`], when a
-//!   request's task has written, read or left; the state of the process.
+//! - **What wakes a connection**: a datagram in its inbox or on its socket;
+//!   its timer (loss detection, acknowledgements, idle and handshake, the
+//!   timeouts of the mux, pacing); the application, through
+//!   [`conn::Conn::wake`], when a request's task has written, read or left;
+//!   the state of the process.
 
 mod conn;
 mod host;

@@ -239,3 +239,25 @@ fn heads_take_small_buffers_of_the_window() {
     let blocked = client.open(true).expect("a stream");
     assert_eq!(client.write_head(blocked, &[1; 50], true), 0);
 }
+
+#[test]
+fn what_came_before_a_reset_can_still_be_read() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let mut server = mux(Side::Server, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    assert_eq!(client.write(id, b"head", false), 4);
+    let (bytes, _) = fill(&mut client, 1000);
+    for frame in frames(&bytes) {
+        server.receive(&frame).expect("taken");
+    }
+    let reset = Frame::ResetStream {
+        id,
+        code: 0x10c,
+        final_size: 4,
+    };
+    server.receive(&reset).expect("taken");
+    assert_eq!(server.read(id), Some((&b"head"[..], false)));
+    server.consume(id, 4);
+    assert_eq!(server.read(id), Some((&[][..], false)));
+}

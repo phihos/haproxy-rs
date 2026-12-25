@@ -77,3 +77,9 @@ Two answers differ from run to run in the reference itself: a backend which clos
 breaks a chunk at once gives a 502 or a cut response, as the pieces arrive. A difference of this kind which only shows
 under load is usually order within one turn: C flushes between what a stream's task says and what follows from its end,
 and sends `CONNECTION_CLOSE` only once the stream data is acknowledged.
+
+To see what the client thinks of a connection, give its `global` a `stats socket` and send it
+`trace qmux sink stderr; trace qmux level developer; trace qmux start now` (`trace quic ...` for the transport).
+
+For speed, build one side with `--release` and count the server's CPU ticks (`/proc/<pid>/stat`) beside the time: a
+response which waits a round trip shows as a p99 of the PTO's order, losses as `RcvbufErrors` in `/proc/net/snmp`.
