@@ -30,6 +30,8 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
   compare-http-exchanges, seeds 1, 4711 and 21). Ours never uses such a connection again.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
 - `req:data()` in Lua with nothing left returns what lies in memory; a TCP filter's `chn:set()` on a full, wrapped buffer leaves part of it garbled.
+- A `$sha1$` password hash with a salt of some hundred characters: ours takes it at `-c` as C does, and no password matches it.
+- Stick tables: ours differs in a full table with entries in use.
 
 ## Open work
 

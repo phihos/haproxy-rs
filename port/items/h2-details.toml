@@ -23,4 +23,5 @@ From h2-backend, differences: a finished response while the client stalls its up
 `proto h2 ssl` without ALPN waits for TCP and TLS (not compared). Not served: bc_* and bs.* of an HTTP/2 server connection, idle-ping, check-reuse-pool.
 Not tested: server maintenance, `shutdown sessions` and soft stop with HTTP/2 server streams, pool-low-conn and tune.pool-*-fd-ratio, tune.h2.be rxbuf, initial-window-size, glitches-threshold and max-frames-at-once against the reference, PROXY v2 TLVs, unix and sockpair
 servers, tunnels and WebSockets under load, filters, compression and Lua before an HTTP/2 server. CPU per request over HTTP/2 to the server is 1.55 to 1.7 times C's in a debug build: measure with a release build and look at a profile.
+Trailers behind data not taken yet are accepted at once here, C lets them wait for the buffer (bounded, one block per stream). A certificate commit with a live HTTP/2 connection to a server was not tried.
 """

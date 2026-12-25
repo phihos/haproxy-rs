@@ -12,4 +12,6 @@ h2_glitches.vtc: tcp-request session track-sc, fc_glitches, sc0_glitch_*.
 The fetches fc_glitches and bc_glitches are part of this item.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: cli/runtime_settings.vtc, http-messaging/http_fail_cnt_body.vtc, http-rules/converters_ipmask_concat_strcmp_field_word.vtc, http-rules/http-err-fail.vtc, stick-table/converteers_ref_cnt_never_dec.vtc, stick-table/sc_counters.vtc, stick-table/sc_gpc_gpt.vtc, stick-table/src_conn_rate.vtc, stick-table/unknown_key.vtc.
 The actions sc-inc-gpc, sc-inc-gpc0, sc-inc-gpc1, sc-add-gpc, sc-set-gpt and sc-set-gpt0 in every rule set that has them belong here: each refuses the start today.
+From stick-table-store: the crate hap-stick (Table, EntryRef; entry(), count(Event, now), increment(), expire(), walk()), Context::table(), tracked() and ticks() to implement, shown() in crates/hap-sample/tests/tables.rs as a start for `show table`.
+An EntryRef is one counter's hold; a held entry is never evicted. runtime/counters.rs has an approximate FreqCounter of its own: use hap_core::freq. Not compared: eviction over several buckets, more than 100 due entries per bucket, src_* with IPv6.
 """

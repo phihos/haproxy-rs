@@ -50,3 +50,9 @@ goes on working there: the next part is an item of its own, with a new worktree.
 
 Before a merge, read the branch's skills, tests, comments and commit messages for faults of the reference that a remote peer could use. The repository is
 public: they are worded as "ours differs there", and the details go to the owner by message. The same holds for items, lessons and `docs/`.
+
+Reviews do not hold up the loop. What takes over a minute (merges, load, long comparisons) runs in the background while the next hand-in is read. A new script first runs
+20 seconds with a few cases on both binaries; only when both give a result it runs long. After two failed attempts take the implementer's comparison with a new seed, or
+have the implementer write the test you describe. A child process whose output nobody reads blocks once the pipe is full: send it to a file.
+
+`port merge` fails at its end if `main` has moved meanwhile. Commits and `port start` go between two merges, never into one.

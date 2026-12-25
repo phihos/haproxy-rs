@@ -16,4 +16,5 @@ The fetches cur_*_timeout are part of this item, not of samples-connection: set_
 The converter debug and the conditions of when(...) which served.rs still lists.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: compression/large_buffers.vtc, http-rules/tarpit_deny_drop.vtc, log/txn_state.vtc.
 set-tos, set-mark, set-fc-tos, set-fc-mark, set-bc-tos, set-bc-mark and wait-for-handshake belong here too (HTTP and TCP rule sets, after-response included): each refuses the start today.
+After `tcp-request content reject` capture.req.uri logs /tcp here, - in C.
 """
