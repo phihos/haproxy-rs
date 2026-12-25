@@ -30,6 +30,10 @@ BACKENDS = {
     "other2": "stick on hdr(x-u) table shared",
     "first": "stick-table type integer size 100 nopurge\n    stick on hdr(x-n)\n    stick on hdr(x-u) if METH_POST",
     "persist": "stick-table type string size 100 srvkey name\n    stick on hdr(x-u)\n    option persist",
+    "tcp": "mode tcp\n    stick-table type ip size 100\n    stick on src",
+    "tcpresp": "mode tcp\n    stick-table type binary len 2 size 100\n    tcp-response inspect-delay 1s\n"
+               "    tcp-response content accept if { res.len gt 0 }\n    stick store-response res.payload(13,2)\n"
+               "    stick match req.payload(0,2)",
     "cookie": "stick-table type string size 100\n    stick on hdr(x-u)\n    cookie C insert indirect",
 }
 
@@ -95,7 +99,8 @@ backend shared
     stick-table type string size 100
 """.format(cli=cli)
     for port, (name, lines) in zip(ports, BACKENDS.items()):
-        text += "frontend f_%s\n    bind 127.0.0.1:%d\n    default_backend %s\n" % (name, port, name)
+        mode = "    mode tcp\n" if lines.startswith("mode tcp") else ""
+        text += "frontend f_%s\n%s    bind 127.0.0.1:%d\n    default_backend %s\n" % (name, mode, port, name)
         text += "backend %s\n    %s\n" % (name, lines)
         for n, sport in enumerate(servers):
             text += "    server s%d 127.0.0.1:%d cookie s%d\n" % (n + 1, sport, n + 1)
