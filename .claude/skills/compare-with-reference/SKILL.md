@@ -102,6 +102,8 @@ in a null ruleset (`http-check` or `tcp-check` lines in a frontend that inherits
   agent's file of the same name runs instead of yours.
 - Do not rebuild while a comparison runs: the binary is gone for a moment and the run ends with `FileNotFoundError`.
 
+- A `filter trace` line without `quiet` prints clock times when `-c` ends, so every case with one differs.
+
 With `lines`, a fetch or converter we lack makes a case differ and, through inheritance, several more. Take such
 names out of the generator instead of reading those cases.
 
@@ -174,6 +176,11 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 - `-c` ends before `post_check_list`: what C says there (error files leaving no room for headers, unknown `ring@` of a
   `log` line, `post_check_errors`, `REGISTER_POST_CHECK`) is only said on the way to a start. Put it in
   `Parser::post_check`, not in the validity checks.
+- `REGISTER_POST_PROXY_CHECK` is different: `-c` runs it (`step_init_2` of haproxy.c, above the `MODE_CHECK` exit), after
+  all of `check_config_validity()`, proxy by proxy in link order, and the first fatal one ends the process.
+- The discovery pass already refuses a `no` or `default` in front of a keyword that cannot be negated, and ends there. One
+  such line in a case file of bad lines hides every other message of the file, and both binaries agree: count the lines of
+  output of a new `port/configs` case. Keep these lines in a file of their own.
 - A `defaults` section without a name is destroyed unless a proxy refers to it for its rules or health check, so its
   checks after reading never run; a named one is checked even when nothing uses it.
 - `-c` also runs a good part of start-up: a `global stats socket` makes it exit 0 (the listener counts), some keywords
