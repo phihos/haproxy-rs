@@ -106,6 +106,7 @@ reg-tests/converter/reverse_dom.vtc
 reg-tests/converter/secure_memcmp.vtc
 reg-tests/converter/sha2.vtc
 reg-tests/converter/strings.vtc
+reg-tests/converter/time.vtc
 reg-tests/converter/tr.vtc
 reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
@@ -227,6 +228,7 @@ reg-tests/jwt/jws_verify.vtc
 reg-tests/jwt/jwt_decrypt.vtc
 reg-tests/jwt/jwt_decrypt_direct_cek.vtc
 reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc
+reg-tests/log/last_rule.vtc
 reg-tests/log/load_balancing.vtc
 reg-tests/log/log_filtering.vtc
 reg-tests/log/log_uri.vtc
@@ -276,6 +278,7 @@ reg-tests/quic/ssl_default_server.vtc
 reg-tests/quic/ssl_frontend_samples.vtc
 reg-tests/quic/ssl_server_samples.vtc
 reg-tests/quic/ssl_simple_crt-list.vtc
+reg-tests/quic/stream_max_total.vtc
 reg-tests/quic/tls13_resume_stateful.vtc
 reg-tests/quic/tls13_resume_stateless.vtc
 reg-tests/quic/tls13_ssl_crt-list_filters.vtc
@@ -283,10 +286,13 @@ reg-tests/quic/unknown_version_backend.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/body_unaltered_msg.vtc
 reg-tests/sample_fetches/cond_set_var.vtc
+reg-tests/sample_fetches/conn_addresses.vtc
 reg-tests/sample_fetches/cook.vtc
+reg-tests/sample_fetches/h2_stream_state.vtc
 reg-tests/sample_fetches/hashes.vtc
 reg-tests/sample_fetches/hdr_imbalanced_quotes.vtc
 reg-tests/sample_fetches/http_auth_bearer.vtc
+reg-tests/sample_fetches/http_request.vtc
 reg-tests/sample_fetches/http_response.vtc
 reg-tests/sample_fetches/proxy_state.vtc
 reg-tests/sample_fetches/so_name.vtc
@@ -297,6 +303,8 @@ reg-tests/sample_fetches/ssl_client_hello_ext.vtc
 reg-tests/sample_fetches/ssl_client_hello_frag.vtc
 reg-tests/sample_fetches/ssl_hello_type.vtc
 reg-tests/sample_fetches/str_embedded_nul.vtc
+reg-tests/sample_fetches/tcpinfo_counters.vtc
+reg-tests/sample_fetches/tcpinfo_rtt.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/server/cli_add_server.vtc
