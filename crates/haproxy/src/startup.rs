@@ -117,6 +117,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
     };
+    process::die_on_broken_pipe(false);
     if limits::apply_descriptors(&input, &limits, &mut OpenFiles, program, diag).is_none() {
         return 1;
     }

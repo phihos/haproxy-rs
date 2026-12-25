@@ -517,6 +517,19 @@ pub fn random_seed() -> u64 {
     }
 }
 
+/// Whether writing where nobody reads ends the process. Rust starts with
+/// `SIGPIPE` ignored; C ignores it only once the configuration has been read.
+pub fn die_on_broken_pipe(die: bool) {
+    let handler = if die {
+        SigHandler::SigDfl
+    } else {
+        SigHandler::SigIgn
+    };
+    let action = SigAction::new(handler, SaFlags::empty(), SigSet::empty());
+    // SAFETY: neither disposition runs code of ours.
+    let _ = unsafe { sigaction(Signal::SIGPIPE, &action) };
+}
+
 /// Makes `SIGINT` and `SIGTERM` end the process by signal again.
 pub fn die_on_interrupt() {
     let action = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
