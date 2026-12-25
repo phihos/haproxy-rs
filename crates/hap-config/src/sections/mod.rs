@@ -2,6 +2,7 @@
 
 pub mod acme;
 pub mod cache;
+pub mod crt_store;
 pub mod fcgi_app;
 pub mod hardening;
 pub mod healthcheck;
@@ -23,6 +24,7 @@ use crate::parse::{Context, Statement};
 pub struct Sections {
     pub acme: acme::Acme,
     pub caches: cache::Caches,
+    pub crt_store: crt_store::CrtStore,
     pub fcgi_apps: fcgi_app::FcgiApps,
     pub hardening: hardening::Profiles,
     pub http_errors: http_errors::HttpErrors,

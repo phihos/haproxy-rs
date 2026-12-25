@@ -1,0 +1,1 @@
+bind-test-only.pem [key crt-store-test-only.key ocsp-update off]

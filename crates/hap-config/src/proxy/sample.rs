@@ -4,8 +4,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
+use crate::certificates;
 use hap_core::addr::IpFamily;
 use hap_sample::Keywords;
+use hap_sample::expr::JwtCertificates;
 use hap_sample::expr::{ArgContext, Own, ParseEnv, Warning};
 use hap_sample::pattern::PatternStore;
 use hap_sample::vars::VarDesc;
@@ -49,7 +51,25 @@ pub(crate) fn with_env<T>(
         line: context.line,
     };
     let state = &mut context.proxies.sample;
-    surroundings.run(state, context.diag, proxy, arguments, parse)
+    let mut known = certificates::Known {
+        files: certificates::Files {
+            system: context.system,
+            ca_dir: certificates::CA_DIR,
+            env: context.env,
+        },
+        store: &mut context.global.tls.store,
+        reports: Vec::new(),
+    };
+    let result = surroundings.run_with(
+        Some(&mut known),
+        state,
+        context.diag,
+        proxy,
+        arguments,
+        parse,
+    );
+    certificates::say(context.diag, known.reports);
+    result
 }
 
 /// What a [`ParseEnv`] is made from.
@@ -71,6 +91,19 @@ impl Surroundings<'_> {
         arguments: ArgContext,
         parse: impl FnOnce(&mut ParseEnv) -> T,
     ) -> T {
+        self.run_with(None, state, diag, proxy, arguments, parse)
+    }
+
+    /// [`Surroundings::run`] with the certificates `jwt_*` converters name.
+    fn run_with<T>(
+        &self,
+        certificates: Option<&mut dyn JwtCertificates>,
+        state: &mut SampleState,
+        diag: &mut Diagnostics,
+        proxy: &mut Proxy,
+        arguments: ArgContext,
+        parse: impl FnOnce(&mut ParseEnv) -> T,
+    ) -> T {
         let (system, gai) = (self.system, self.gai);
         let resolve = move |name: &[u8]| -> Option<Ipv4Addr> {
             match system.resolve(name, Some(IpFamily::V4), gai) {
@@ -80,6 +113,8 @@ impl Surroundings<'_> {
         };
         let read = move |path: &[u8]| system.read_file(std::ffi::OsStr::from_bytes(path).as_ref());
         let mut env = ParseEnv::new(&resolve, &read);
+        // A reborrow, for the closures' shorter life.
+        env.certificates = certificates.map(|c| c as &mut dyn JwtCertificates);
         env.file = String::from_utf8_lossy(self.file).into_owned();
         env.line = self.line;
         // No caller says `Acl` for the C context of that name, which only the

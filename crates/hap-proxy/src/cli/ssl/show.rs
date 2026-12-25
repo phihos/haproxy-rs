@@ -116,7 +116,7 @@ pub(super) fn certificate(state: &State, path: &[u8], parts: &Parts, uncommitted
             }
         }
     }
-    let update = loaded.is_some_and(|c| c.described.ocsp_update == Some(true));
+    let update = loaded.is_some_and(|c| c.described.ocsp_update.is_some());
     let jwt = loaded.is_some_and(|c| c.jwt);
     let switch = |on| if on { &b"on"[..] } else { b"off" };
     line(&mut out, "Option: ocsp-update ", switch(update));

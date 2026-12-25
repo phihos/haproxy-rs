@@ -196,6 +196,10 @@ pub(super) fn crt(
     let loaded = match named {
         Ok(Named::Certificates) => Ok(()),
         Ok(Named::Directory) => directory(options, bind, value, &mut reports),
+        Ok(Named::Incompatible(why)) => {
+            options.say(reports);
+            return Err(Error::Alert(why));
+        }
         Err(why) => Err(why),
     };
     options.say(reports);

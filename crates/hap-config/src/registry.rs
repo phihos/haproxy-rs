@@ -29,6 +29,7 @@ pub fn sections() -> &'static [Section] {
         sections::log_profile::SECTION,
         sections::loggers::SECTION,
         sections::ring::SECTION,
+        sections::crt_store::SECTION,
     ];
     SECTIONS
 }
@@ -66,6 +67,7 @@ pub fn configuration_keywords() -> Vec<KeywordList> {
             "http-hardening" => sections::hardening::keyword_names()
                 .map(Cow::Owned)
                 .collect(),
+            "crt-store" => borrowed(sections::crt_store::KEYWORDS.iter().copied()),
             _ => Vec::new(),
         };
         // C prints the hardening table as it is.

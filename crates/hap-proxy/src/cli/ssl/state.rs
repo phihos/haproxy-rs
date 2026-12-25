@@ -226,7 +226,10 @@ impl State {
             ..State::default()
         };
         for (name, data, described) in loaded.store.certificates() {
-            let parts = data.map_or_else(Parts::default, |d| Parts::from(d.as_ref()));
+            let parts = data.map_or_else(
+                || loaded.store.incomplete(name).cloned().unwrap_or_default(),
+                |d| Parts::from(d.as_ref()),
+            );
             let mut certificate = Certificate::new(parts, described);
             certificate.data = data.cloned();
             certificate.configured = true;

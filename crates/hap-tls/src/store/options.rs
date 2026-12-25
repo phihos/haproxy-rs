@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use super::certificate::CertificateData;
+use super::certificate::{Bases, CertificateData};
+use super::generate::KeyKind;
 use super::{Environment, Report, Store, text};
 use crate::x509;
 
@@ -21,7 +22,7 @@ pub struct CertificateOptions {
     pub files: [Option<Vec<u8>>; 4],
     /// `ocsp-update`
     pub ocsp_update: Option<bool>,
-    /// `jwt on`
+    /// `jwt`
     pub jwt: bool,
     /// `acme`: the section that renews the certificate.
     pub acme: Option<Vec<u8>>,
@@ -92,7 +93,10 @@ impl CertificateOptions {
             *slot = Some(value.to_vec());
         } else {
             match word {
-                b"jwt" => self.jwt = switch()?,
+                b"jwt" => {
+                    switch()?;
+                    self.jwt = true;
+                }
                 b"ocsp-update" => self.ocsp_update = Some(switch()?),
                 b"generate-dummy" => self.generate_dummy = switch()?,
                 b"bits" => {
@@ -116,11 +120,23 @@ impl CertificateOptions {
         [
             (self.ocsp_update == Some(true), "ocsp-update"),
             (self.acme.is_some(), "acme"),
-            (self.generate_dummy, "generate-dummy"),
+            (
+                self.generate_dummy && !self.can_generate(),
+                "generate-dummy",
+            ),
         ]
         .into_iter()
         .filter_map(|(set, word)| set.then_some(word))
         .collect()
+    }
+
+    /// Whether there is code to make the key `generate-dummy` asks for.
+    fn can_generate(&self) -> bool {
+        match check_generation(self) {
+            Ok(Some(KeyKind::Rsa(bits))) => [2048, 3072, 4096, 6144, 8192].contains(&bits),
+            Ok(Some(KeyKind::Ec(curve))) => [23, 24].contains(&curve),
+            _ => false,
+        }
     }
 
     fn differences(&self, new: &CertificateOptions) -> Vec<u8> {
@@ -142,7 +158,7 @@ impl CertificateOptions {
         for (at, name) in FILES.iter().enumerate() {
             compare(name, &self.files[at], &new.files[at]);
         }
-        // `ocsp-update.mode` is off.
+        // `default` is what `ocsp-update.mode` says, which is off.
         if self.ocsp_update.unwrap_or(false) != new.ocsp_update.unwrap_or(false) {
             let mode = |m: Option<bool>| match m {
                 None => "'default' (ocsp-update.mode off)",
@@ -201,8 +217,9 @@ impl CertificateOptions {
 /// How a certificate in the store was described.
 pub type Stored = CertificateOptions;
 
-/// What `crt` itself checks of the keywords that make up a certificate.
-fn check_generation(options: &CertificateOptions) -> Result<(), Vec<u8>> {
+/// What `crt` itself checks of the keywords that make up a certificate, and
+/// the key to make one with `generate-dummy`.
+pub(super) fn check_generation(options: &CertificateOptions) -> Result<Option<KeyKind>, Vec<u8>> {
     if !options.generate_dummy {
         if options.key_type.is_some() || options.key_bits != 0 || options.curves.is_some() {
             return Err(
@@ -210,7 +227,7 @@ fn check_generation(options: &CertificateOptions) -> Result<(), Vec<u8>> {
                     .to_vec(),
             );
         }
-        return Ok(());
+        return Ok(None);
     }
     let elliptic = match options.key_type.as_deref() {
         None | Some(b"RSA") => false,
@@ -218,10 +235,17 @@ fn check_generation(options: &CertificateOptions) -> Result<(), Vec<u8>> {
         Some(_) => return Err(b"keyword 'keytype' requires either 'RSA' or 'ECDSA'.".to_vec()),
     };
     let curves = options.curves.as_deref().unwrap_or(b"P-384");
-    if elliptic && x509::curve_group(curves).is_none() {
-        return Err(text(&[b"unsupported curves '", curves, b"'."]));
+    if !elliptic {
+        let bits = match options.key_bits as i32 {
+            0 => 2048,
+            bits => bits,
+        };
+        return Ok(Some(KeyKind::Rsa(u32::try_from(bits).unwrap_or(0))));
     }
-    Ok(())
+    match x509::curve_group(curves) {
+        Some(group) => Ok(Some(KeyKind::Ec(group))),
+        None => Err(text(&[b"unsupported curves '", curves, b"'."])),
+    }
 }
 
 impl Store {
@@ -247,10 +271,22 @@ impl Store {
                 }
             }
         } else {
-            match self.load_named(env, path, options, reports) {
+            let bases = Bases::default();
+            let mut notices = Vec::new();
+            // C loads before the store has what the line says, so that
+            // nothing is generated and nothing about it is checked.
+            let loading = CertificateOptions {
+                acme: None,
+                generate_dummy: false,
+                key_type: None,
+                key_bits: 0,
+                curves: None,
+                ..options.clone()
+            };
+            match self.load_named(env, path, &loading, bases, &mut notices, reports) {
                 Ok((data, more)) => {
                     said.extend(more);
-                    data.map(Arc::new)
+                    data.ok().map(Arc::new)
                 }
                 // C's OCSP reader writes over what had been said.
                 Err(why) if why.starts_with(b"Error ") => return Err(why),
@@ -264,25 +300,23 @@ impl Store {
 
     /// A `load` line of a `crt-store`, `crtstore_parse_load()`: what it
     /// names is kept under `name`, which the caller makes of the alias, the
-    /// store's name and `crt-base`. `false` when the name is taken.
+    /// store's name and `crt-base`. `false` when the name is taken. What is
+    /// to be given as a notice goes to `notices`.
     pub fn crt_store_load(
         &mut self,
         env: &dyn Environment,
         name: &[u8],
         options: &CertificateOptions,
+        bases: Bases,
+        notices: &mut Vec<Vec<u8>>,
         reports: &mut Vec<Report>,
     ) -> Result<bool, Vec<u8>> {
         let file = options.certificate.clone().unwrap_or_default();
-        let checked = check_generation(options).map_err(|mut why| {
-            why.extend(text(&[b" '", &file, b"' cannot be read or parsed."]));
-            why
-        });
-        checked?;
-        let (data, _) = self.load_named(env, &file, options, reports)?;
+        let (data, _) = self.load_named(env, &file, options, bases, notices, reports)?;
         if self.certificates.contains_key(name) {
             return Ok(false);
         }
-        self.certificates.insert(name.to_vec(), data.map(Arc::new));
+        self.keep(name, data);
         let stored = CertificateOptions {
             used: true,
             from_store: true,

@@ -90,6 +90,25 @@ pub struct Own {
     pub backend: bool,
 }
 
+/// What a `jwt_*` converter knows of certificates while it is parsed, which
+/// the caller keeps.
+pub trait JwtCertificates {
+    /// `jwt_tree_get_pkey()`
+    fn key(&self, name: &[u8]) -> JwtKey;
+    /// `jwt_tree_load_cert()`
+    fn load(&mut self, name: &[u8]);
+}
+
+/// Whether there is a private key to decrypt with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JwtKey {
+    /// No certificate and no public key has the name.
+    Unknown,
+    /// Known, without the key or without `jwt on`.
+    Unavailable,
+    Private,
+}
+
 /// What parsing needs to know and what it leaves behind.
 pub struct ParseEnv<'a> {
     pub file: String,
@@ -97,6 +116,8 @@ pub struct ParseEnv<'a> {
     pub context: ArgContext,
     /// `expose-deprecated-directives`.
     pub deprecated_allowed: bool,
+    /// The certificates `jwt_*` converters name; none are known without.
+    pub certificates: Option<&'a mut dyn JwtCertificates>,
     /// `tune.bufsize`.
     pub bufsize: usize,
     /// Looks up the names in address patterns.
@@ -136,6 +157,7 @@ impl<'a> ParseEnv<'a> {
             line: 0,
             context: ArgContext::default(),
             deprecated_allowed: false,
+            certificates: None,
             bufsize: 16384,
             resolve,
             read_file,

@@ -10,6 +10,7 @@ mod certificate;
 mod crtlist;
 mod decrypt;
 mod generate;
+mod jwt;
 pub mod key;
 mod names;
 mod options;
@@ -17,14 +18,17 @@ pub(crate) mod security;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::sync::Arc;
 
+use crate::x509;
+
 pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
-pub use certificate::{CertificateData, ExtraFiles, Parts, PayloadKind};
+pub use certificate::{Bases, CertificateData, ExtraFiles, Parts, PayloadKind};
 pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
 pub use generate::{KeyKind, private_key as generate_private_key};
+pub use jwt::JwtKey;
 pub use names::{SniEntry, SniNames, certificate_names};
 pub use options::Stored;
 pub use options::{CertificateOptions, Refused};
@@ -112,6 +116,13 @@ pub struct Store {
     stored: BTreeMap<Vec<u8>, options::Stored>,
     ca_files: BTreeMap<Vec<u8>, Arc<CaFile>>,
     issuers: Vec<certificate::IssuerChain>,
+    /// What there is of those with no key or no certificate, of which
+    /// `certificates` has `None`.
+    incomplete: BTreeMap<Vec<u8>, Box<Parts>>,
+    /// Public keys that `jwt_verify` converters named.
+    public_keys: BTreeSet<Vec<u8>>,
+    /// The pair `acme` uses until it has a certificate.
+    temporary: Option<(x509::Certificate, key::PrivateKey)>,
     /// The outputs of the pass phrase command, tried on further keys.
     phrases: Vec<Vec<u8>>,
     /// The `acme` sections that lines loading a certificate named, with the
@@ -144,6 +155,23 @@ impl Store {
             options,
             ..Self::default()
         }
+    }
+
+    /// Keeps what was loaded under `name`, complete or not.
+    fn keep(&mut self, name: &[u8], loaded: certificate::Loaded) {
+        let data = match loaded {
+            Ok(data) => Some(Arc::new(data)),
+            Err(parts) => {
+                self.incomplete.insert(name.to_vec(), parts);
+                None
+            }
+        };
+        self.certificates.insert(name.to_vec(), data);
+    }
+
+    /// The parts of a certificate that lacks one.
+    pub fn incomplete(&self, name: &[u8]) -> Option<&Parts> {
+        self.incomplete.get(name).map(Box::as_ref)
     }
 
     pub fn certificate(&self, path: &[u8]) -> Option<&Arc<CertificateData>> {

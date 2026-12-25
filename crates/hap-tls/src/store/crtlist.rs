@@ -118,6 +118,9 @@ pub enum Named {
     Certificates,
     /// To be had with [`Store::directory`].
     Directory,
+    /// Loaded before in a way that this naming does not agree with. C says
+    /// so without making it fatal (`ckch_conf_cmp()` returns 1).
+    Incompatible(Vec<u8>),
 }
 
 /// A line taken apart.
@@ -312,12 +315,12 @@ impl Store {
         if let Some(data) = self.certificates.get(path).cloned() {
             let plain = CertificateOptions::default();
             if let Some(how) = self.stored.get(path).and_then(|s| s.differs_from(&plain)) {
-                return Err(text(&[
+                return Ok(Named::Incompatible(text(&[
                     b"Can't load '",
                     path,
                     b"', is already defined with incompatible parameters:\n ",
                     &how,
-                ]));
+                ])));
             }
             each(entry(path, data), reports)?;
             return Ok(Named::Certificates);

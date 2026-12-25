@@ -8,9 +8,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use hap_tls::store::{Entry, Store};
+use hap_sample::expr::{JwtCertificates, JwtKey};
+use hap_tls::store::{Entry, Report, Store};
 
 use crate::bind::BindTls;
+use crate::diag::Diagnostics;
 use crate::env::Environment;
 use crate::global::System;
 use crate::text::os_error;
@@ -54,6 +56,39 @@ const PHRASE_SIZE: u64 = 1024;
 
 fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name))
+}
+
+/// The certificates as the `jwt_*` converters of a rule see them.
+pub(crate) struct Known<'a> {
+    pub files: Files<'a>,
+    pub store: &'a mut Store,
+    /// What loading one said.
+    pub reports: Vec<Report>,
+}
+
+impl JwtCertificates for Known<'_> {
+    fn key(&self, name: &[u8]) -> JwtKey {
+        match self.store.jwt_key(name) {
+            hap_tls::store::JwtKey::Unknown => JwtKey::Unknown,
+            hap_tls::store::JwtKey::Unavailable => JwtKey::Unavailable,
+            hap_tls::store::JwtKey::Private => JwtKey::Private,
+        }
+    }
+
+    fn load(&mut self, name: &[u8]) {
+        self.store.jwt_load(&self.files, name, &mut self.reports);
+    }
+}
+
+/// Gives what the store had to say.
+pub(crate) fn say(diag: &mut Diagnostics, reports: Vec<Report>) {
+    for report in reports {
+        if report.alert {
+            diag.alert(message(&report.message));
+        } else {
+            diag.warning(message(&report.message));
+        }
+    }
 }
 
 /// A message of the store without its last newline, which [`Diagnostics`]

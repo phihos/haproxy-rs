@@ -4,7 +4,7 @@
 
 use crate::args::{Arg, ArgType as A, Args, NONE, Spec};
 use crate::context::Context;
-use crate::expr::ParseEnv;
+use crate::expr::{JwtKey, ParseEnv};
 use crate::registry::{Conv, later_conv as conv, new_conv, spec};
 use crate::sample::{Data, Sample, SmpType as T, flag};
 use hap_core::base64;
@@ -153,15 +153,22 @@ fn check_secret(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
     base64_arg(args, 0, env).map_err(|e| format!("failed to parse secret: {e}"))
 }
 
-/// C looks the name up among the certificates that are loaded with `jwt on`,
-/// which nothing here keeps yet: every name is unknown.
+/// `sample_conv_jwt_decrypt_cert_check`
 fn check_certificate(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
     // a variable is looked up when it runs
     if variable_arg(args, 0, env).is_ok() {
         return Ok(());
     }
-    let name = args.str_at(0).unwrap_or_default();
-    Err(format!("unknown certificate {}", shown(c_str(name))))
+    let name = c_str(args.str_at(0).unwrap_or_default()).to_vec();
+    let key = env.certificates.as_ref().map(|c| c.key(&name));
+    match key.unwrap_or(JwtKey::Unknown) {
+        JwtKey::Private => Ok(()),
+        JwtKey::Unknown => Err(format!("unknown certificate {}", shown(&name))),
+        JwtKey::Unavailable => Err(format!(
+            "unusable certificate {} (missing private key or \"jwt\" option not set to \"on\")",
+            shown(&name)
+        )),
+    }
 }
 
 /// A literal JSON web key has a known type and the fields of it. C has OpenSSL
@@ -235,8 +242,8 @@ enum Key {
     Certificate,
 }
 
-/// `sample_conv_jwt_verify_check`. C also loads the file a certificate argument
-/// names, but whatever that gives, it goes on.
+/// `sample_conv_jwt_verify_check`. The file a certificate argument names is
+/// loaded, but whatever that gives, the converter is accepted.
 fn check_jwt_verify(
     args: &mut [Arg],
     env: &mut ParseEnv,
@@ -275,7 +282,15 @@ fn check_jwt_verify(
         _ if expect == Key::Secret && literal_algorithm => Err(format!(
             "Can't use non-HMAC-based tokens with {name} converter"
         )),
-        _ => Ok(()),
+        _ => {
+            if expect != Key::Secret
+                && let (Some(Arg::Str(key)), Some(certificates)) =
+                    (args.get(1), env.certificates.as_mut())
+            {
+                certificates.load(c_str(key));
+            }
+            Ok(())
+        }
     }
 }
 

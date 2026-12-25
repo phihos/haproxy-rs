@@ -569,10 +569,43 @@ fn crt_base_and_named_files() {
         Some(b"base/a".to_vec())
     );
     let again = store.bind_certificates::<()>(&files, b"a", &mut reports, &mut |_, _| Ok(()));
-    let said = String::from_utf8_lossy(&again.expect_err("a clash")).into_owned();
+    let Ok(Named::Incompatible(said)) = again else {
+        panic!("a clash");
+    };
     assert!(
-        said.starts_with("Can't load 'a', is already defined with incompatible parameters:\n ")
+        said.starts_with(b"Can't load 'a', is already defined with incompatible parameters:\n ")
     );
+}
+
+#[test]
+fn crt_store_load_names_and_bases() {
+    let files = list_files(b"");
+    let mut store = Store::default();
+    let line = CertificateOptions {
+        certificate: Some(b"a".to_vec()),
+        ..CertificateOptions::default()
+    };
+    let mut load = |name: &[u8], line: &CertificateOptions, base: Option<&[u8]>| {
+        let bases = Bases {
+            crt: base,
+            key: None,
+        };
+        let (mut notices, mut reports) = (Vec::new(), Vec::new());
+        store.crt_store_load(&files, name, line, bases, &mut notices, &mut reports)
+    };
+    assert_eq!(load(b"@s/a", &line, None), Ok(true));
+    assert_eq!(load(b"@s/a", &line, None), Ok(false));
+    let why = load(b"@s/b", &line, Some(b"nowhere")).expect_err("no file");
+    assert!(why.ends_with(b" 'a' cannot be read or parsed."));
+    // `generate-dummy` reads no file.
+    let dummy = CertificateOptions {
+        generate_dummy: true,
+        key_type: Some(b"ECDSA".to_vec()),
+        ..line.clone()
+    };
+    assert_eq!(load(b"@s/c", &dummy, Some(b"nowhere")), Ok(true));
+    assert_eq!(store.jwt_key(b"@s/c"), JwtKey::Unavailable);
+    assert_eq!(store.jwt_key(b"@s/d"), JwtKey::Unknown);
 }
 
 #[test]

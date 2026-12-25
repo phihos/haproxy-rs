@@ -5,8 +5,9 @@
 
 use std::io::Read;
 
+use super::generate::{KeyKind, dummy_certificate};
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
-use super::options::CertificateOptions;
+use super::options::{CertificateOptions, check_generation};
 use super::{Environment, Report, Store, text};
 use crate::pem::{PemError, Reader};
 use crate::x509::Certificate;
@@ -475,55 +476,101 @@ impl Store {
     }
 
     /// `ckch_store_load_files()`: the parts a line names, each read from the
-    /// file given. Unlike the files that are found by themselves, the key is
-    /// not held against the certificate here.
+    /// file given, completed with the bases. Unlike the files that are found
+    /// by themselves, the key is not held against the certificate here.
     pub(super) fn load_named(
         &mut self,
         env: &dyn Environment,
         file: &[u8],
         options: &CertificateOptions,
+        bases: Bases,
+        notices: &mut Vec<Vec<u8>>,
         reports: &mut Vec<Report>,
-    ) -> Result<(Option<CertificateData>, Vec<u8>), Vec<u8>> {
+    ) -> Result<(Loaded, Vec<u8>), Vec<u8>> {
+        // The message names the file as the line has it.
         let unreadable = |mut said: Vec<u8>, file: &[u8]| {
             said.extend(text(&[b" '", file, b"' cannot be read or parsed."]));
             said
         };
+        let under = |base: Option<&[u8]>, file: &[u8]| {
+            path_base(base, file).map_err(|why| unreadable(why, file))
+        };
         let mut said = Vec::new();
-        let mut pem = self
-            .load_pem(env, file, &mut said, reports)
-            .map_err(|why| unreadable(why, file))?;
+        let path = under(bases.crt, file)?;
+        let kind = check_generation(options).map_err(|why| unreadable(why, file))?;
+        let mut pem = match kind {
+            Some(kind) => self
+                .made_up(kind, options.generate_dummy)
+                .map_err(|why| unreadable(why, file))?,
+            None if options.acme.is_some() && missing(env, &path) => {
+                notices.push(text(&[
+                    b"No certificate available for '",
+                    &path,
+                    b"', generating a temporary key pair before getting the ACME certificate\n",
+                ]));
+                self.temporary().map_err(|why| unreadable(why, file))?
+            }
+            None => self
+                .load_pem(env, &path, &mut said, reports)
+                .map_err(|why| unreadable(why, file))?,
+        };
         let [key, ocsp, issuer, sctl] = &options.files;
         if let Some(file) = key {
-            let found = self.load_key(env, file, reports);
-            let found = found.map_err(|why| unreadable([&said[..], &why].concat(), file))?;
-            (pem.key, pem.encrypted) = (Some(found.0), found.1);
+            let path = under(bases.key, file)?;
+            if options.acme.is_some() && missing(env, &path) {
+                if pem.key.is_none() {
+                    let made = self.temporary().map_err(|why| unreadable(why, file))?;
+                    pem.key = made.key;
+                }
+            } else {
+                let found = self.load_key(env, &path, reports);
+                let found = found.map_err(|why| unreadable([&said[..], &why].concat(), file))?;
+                (pem.key, pem.encrypted) = (Some(found.0), found.1);
+            }
         }
         let mut ocsp_response = None;
         if let Some(file) = ocsp {
-            let found = self.read_limited(env, file);
+            let path = under(bases.crt, file)?;
+            let found = self.read_limited(env, &path);
             // C's OCSP reader writes over what had been said.
             ocsp_response = Some(found.map_err(|why| unreadable(why.as_bytes().to_vec(), file))?);
         }
         let mut ocsp_issuer = None;
         if let Some(file) = issuer {
+            let path = under(bases.crt, file)?;
             let content = self
-                .read(env, file)
+                .read(env, &path)
                 .map_err(|_| unreadable(said.clone(), file))?;
             let found = first_certificate(&content).map_err(|_| {
-                let why = text(&[&said, b"'", file, b"' cannot be read or parsed'.\n"]);
+                let why = text(&[&said, b"'", &path, b"' cannot be read or parsed'.\n"]);
                 unreadable(why, file)
             })?;
             ocsp_issuer = Some(found);
         }
         let mut list = None;
         if let Some(file) = sctl {
-            let found = self.read_limited(env, file).ok().filter(|s| valid_sctl(s));
+            let path = under(bases.crt, file)?;
+            let found = self.read_limited(env, &path).ok().filter(|s| valid_sctl(s));
             list = Some(found.ok_or_else(|| unreadable(said.clone(), file))?);
         }
         // Without one of the two there is nothing to make a context of, which
         // is said when that is tried.
-        let (Some(key), Some(certificate)) = (pem.key, pem.certificate) else {
-            return Ok((None, said));
+        let (key, certificate) = match (pem.key, pem.certificate) {
+            (Some(key), Some(certificate)) => (key, certificate),
+            (key, certificate) => {
+                let parts = Parts {
+                    certificate,
+                    key,
+                    chain: pem.chain,
+                    chain_file: pem.chain_file,
+                    encrypted: pem.encrypted,
+                    dh_parameters: pem.dh_parameters,
+                    sctl: list,
+                    ocsp_response,
+                    ocsp_issuer,
+                };
+                return Ok((Err(Box::new(parts)), said));
+            }
         };
         let data = CertificateData {
             certificate,
@@ -537,7 +584,40 @@ impl Store {
             ocsp_response,
             ocsp_issuer,
         };
-        Ok((Some(data), said))
+        Ok((Ok(data), said))
+    }
+
+    /// A key and an expired certificate of its own, for `generate-dummy`.
+    fn made_up(&mut self, kind: KeyKind, dummy: bool) -> Result<PemContent, Vec<u8>> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // A size there is no code for gives an RSA key of the usual size, and
+        // `generate-dummy` refuses the start anyway.
+        let made = dummy_certificate(kind, now)
+            .or_else(|| dummy.then(|| dummy_certificate(KeyKind::Rsa(2048), now))?);
+        let (certificate, key) = made.ok_or_else(|| b"Couldn't generate a keypair.".to_vec())?;
+        Ok(PemContent {
+            key: Some(key),
+            certificate: Some(certificate),
+            ..PemContent::default()
+        })
+    }
+
+    /// The temporary pair of `acme`, one for all certificates
+    /// (`acme_gen_tmp_x509()`).
+    fn temporary(&mut self) -> Result<PemContent, Vec<u8>> {
+        if self.temporary.is_none() {
+            let made = self.made_up(KeyKind::Rsa(2048), false)?;
+            self.temporary = made.certificate.zip(made.key);
+        }
+        let pair = self.temporary.clone();
+        let (certificate, key) = pair.ok_or_else(|| b"Couldn't generate a keypair.".to_vec())?;
+        Ok(PemContent {
+            key: Some(key),
+            certificate: Some(certificate),
+            ..PemContent::default()
+        })
     }
 
     /// Reads at most a buffer's worth, as C does for the DER files.
@@ -621,6 +701,37 @@ impl Store {
                 .is_some_and(|c| c.subject_key_id.as_ref() == Some(wanted) && c.issued(certificate))
         })
     }
+}
+
+/// What keywords name: a certificate, or the parts there are when it lacks
+/// its key or itself.
+pub(super) type Loaded = Result<CertificateData, Box<Parts>>;
+
+/// The `crt-base` and `key-base` in force where keywords name files.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bases<'a> {
+    pub crt: Option<&'a [u8]>,
+    pub key: Option<&'a [u8]>,
+}
+
+/// `PATH_MAX`
+const PATH_MAX: usize = 4096;
+
+/// `path_base()`: a relative name is under the base, if there is one.
+fn path_base(base: Option<&[u8]>, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let joined = match base {
+        Some(base) if !base.is_empty() && !path.starts_with(b"/") => text(&[base, b"/", path]),
+        _ => path.to_vec(),
+    };
+    if joined.len() >= PATH_MAX {
+        let base = base.unwrap_or(b"(null)");
+        return Err(text(&[b"'", base, b"/", path, b"' : path too long"]));
+    }
+    Ok(joined)
+}
+
+fn missing(env: &dyn Environment, path: &[u8]) -> bool {
+    matches!(env.is_dir(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The file of a certificate a payload of the command line replaces, by the
