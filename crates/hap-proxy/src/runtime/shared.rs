@@ -46,9 +46,9 @@ pub struct ProxyState {
     pub connections: Arc<AtomicU32>,
     /// Connections it has accepted, as a frontend.
     pub accepted: AtomicU64,
-    /// The same by the second, which `rate-limit sessions` holds. Counted as
-    /// they are accepted, before there is a session.
-    pub limited: Mutex<counters::FreqCounter>,
+    /// Connections accepted which have not yet had the chance to become a
+    /// session, or to be refused, which `rate-limit sessions` counts with.
+    pub arriving: AtomicU32,
     /// Streams it has taken, as a backend.
     pub streams: AtomicU64,
     /// Streams assigned to it now (`beconn`).
@@ -85,7 +85,7 @@ impl ProxyState {
         let balancer = Balancer::new(proxy, groups);
         let current = balancer.load().streams.clone();
         ProxyState {
-            limited: Mutex::default(),
+            arriving: AtomicU32::new(0),
             balancer,
             connections: Arc::new(AtomicU32::new(0)),
             accepted: AtomicU64::new(0),
@@ -188,6 +188,8 @@ pub struct Shared {
     /// `set rate-limit connections global` and `sessions`, 0 for none.
     pub conn_rate_limit: AtomicU32,
     pub session_rate_limit: AtomicU32,
+    /// [`ProxyState::arriving`] of all frontends.
+    pub arriving: AtomicU32,
     /// `set rate-limit ssl-sessions global`
     pub ssl_rate_limit: AtomicU32,
     /// `set rate-limit http-compression global`, in bytes a second.

@@ -260,6 +260,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         conn_rate_limit: AtomicU32::new(global.max_conn_rate.max(0) as u32),
         session_rate_limit: AtomicU32::new(global.max_sess_rate.max(0) as u32),
         ssl_rate_limit: AtomicU32::new(global.max_ssl_rate.max(0) as u32),
+        arriving: AtomicU32::new(0),
         compression_rate_limit: AtomicU32::new(global.max_comp_rate.max(0) as u32),
         compression: Default::default(),
         anon_key: AtomicU32::new(0),

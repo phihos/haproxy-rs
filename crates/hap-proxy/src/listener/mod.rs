@@ -3,8 +3,11 @@
 //! C: listener.c
 
 use hap_config::proxy::options::Flags;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use hap_net::{
@@ -93,12 +96,41 @@ impl Drop for Slot {
     }
 }
 
+/// A connection which may yet become a session, as the limits on sessions
+/// see it until it has been looked at once.
+struct Arriving {
+    shared: Arc<Shared>,
+    frontend: usize,
+}
+
+impl Arriving {
+    fn new(shared: &Arc<Shared>, frontend: usize) -> Arriving {
+        shared.arriving.fetch_add(1, Ordering::AcqRel);
+        shared.states[frontend]
+            .arriving
+            .fetch_add(1, Ordering::AcqRel);
+        Arriving {
+            shared: shared.clone(),
+            frontend,
+        }
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        self.shared.arriving.fetch_sub(1, Ordering::AcqRel);
+        self.shared.states[self.frontend]
+            .arriving
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// What accepting came to.
 enum Taken {
-    Connection(Accepted, Slot),
+    Connection(Accepted, Slot, Option<Arriving>),
     /// A limit is reached: the connection waits in the backlog.
     Full,
-    /// `rate-limit sessions` allows no more this second.
+    /// A limit on the rate allows no more now.
     Limited(Duration),
     /// Another thread took it.
     Nothing,
@@ -116,11 +148,13 @@ fn accept(
 ) -> Taken {
     let _one_at_a_time = shared.accepting.lock();
     // Looked at again here: another thread may have taken what was left.
-    let limited = match socket.owner {
-        Owner::Frontend { proxy, .. } => Some(proxy),
+    let frontend = match socket.owner {
+        Owner::Frontend { proxy, bind } => Some((proxy, bind)),
         Owner::Cli { .. } => None,
     };
-    if let Some(wait) = limited.and_then(|proxy| options::session_rate_wait(shared, proxy)) {
+    if let Some((proxy, bind)) = frontend
+        && let Some(wait) = rate_wait(shared, proxy, bind)
+    {
         return Taken::Limited(wait);
     }
     let Some(counts) = Counts::take(shared, socket) else {
@@ -131,17 +165,12 @@ fn accept(
             shared.jobs.fetch_add(1, Ordering::AcqRel);
             // While no other thread holds counts it may give back.
             count(shared, socket);
-            if let Some(proxy) = limited {
-                shared.states[proxy]
-                    .limited
-                    .lock()
-                    .add(shared.clock.now(), 1);
-            }
+            let arriving = frontend.map(|(proxy, _)| Arriving::new(shared, proxy));
             let slot = Slot {
                 shared: shared.clone(),
                 counts: Some(counts),
             };
-            Taken::Connection(accepted, slot)
+            Taken::Connection(accepted, slot, arriving)
         }
         Some(Err(error)) => Taken::Failed(error),
         None => Taken::Nothing,
@@ -187,13 +216,6 @@ fn count(shared: &Shared, socket: &Socket) {
         return;
     };
     totals.conn_rate.count(now);
-    let line = match socket.owner {
-        Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds.get(bind),
-        Owner::Cli { .. } => None,
-    };
-    if line.is_some_and(|line| line.tls.enabled) {
-        totals.ssl_rate.count(now);
-    }
     drop(totals);
     let frontend = u64::from(shared.states[proxy].connections.load(Ordering::Relaxed));
     let own = u64::from(socket.connections.load(Ordering::Relaxed));
@@ -206,6 +228,13 @@ fn count(shared: &Shared, socket: &Socket) {
         counters.conn_rate.count(now);
         counters.max_connections = counters.max_connections.max(held);
     }
+}
+
+/// How long the limits of the frontend and of the process on rates leave
+/// connections to the `bind` line waiting, if they do.
+fn rate_wait(shared: &Shared, proxy: usize, bind: usize) -> Option<Duration> {
+    let tls = shared.proxies[proxy].binds[bind].tls.enabled;
+    throttled(shared, tls).max(options::session_rate_wait(shared, proxy))
 }
 
 /// How long to leave connections waiting for `rate-limit` to allow one, if
@@ -223,18 +252,23 @@ fn throttled(shared: &Shared, tls: bool) -> Option<Duration> {
         return None;
     }
     let now = shared.clock.now();
+    // Connections are counted as they are accepted, sessions only once their
+    // task has run.
+    let arriving = u64::from(shared.arriving.load(Ordering::Acquire));
     let totals = shared.totals.lock();
     let limits = [
-        (conn, totals.conn_rate),
-        (session, totals.session_rate),
-        (ssl, totals.ssl_rate),
+        (conn, totals.conn_rate, 0),
+        (session, totals.session_rate, arriving),
+        (ssl, totals.ssl_rate, arriving),
     ];
-    let full = limits
-        .into_iter()
-        .filter(|&(limit, rate)| limit != 0 && rate.now.remain(now, limit.into()) == 0)
-        .map(|(limit, _)| limit)
-        .min()?;
-    Some(Duration::from_millis(u64::from(1000 / full).max(1)))
+    let waits = limits.into_iter().filter(|&(limit, ..)| limit != 0);
+    waits
+        .filter_map(|(limit, rate, coming)| match rate.now.remain(now, limit.into()) {
+            0 => Some(Duration::from_millis(u64::from(1000 / limit).max(1))),
+            left if left <= coming => Some(Duration::ZERO),
+            _ => None,
+        })
+        .max()
 }
 
 /// Watches the socket for connections. It is done again after `disable
@@ -288,9 +322,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     continue;
                 }
             }
-            let wait = options::session_rate_wait(&shared, proxy);
-            let tls = shared.proxies[proxy].binds[bind].tls.enabled;
-            if let Some(wait) = throttled(&shared, tls).max(wait) {
+            if let Some(wait) = rate_wait(&shared, proxy, bind) {
                 tokio::select! {
                     () = sleep(wait) => {}
                     _ = state.changed() => {}
@@ -311,8 +343,8 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
         let released = shared.released.notified();
         tokio::pin!(released);
         released.as_mut().enable();
-        let (mut accepted, slot) = match accept(&shared, &socket, pending, &options) {
-            Taken::Connection(accepted, slot) => (accepted, slot),
+        let (mut accepted, slot, arriving) = match accept(&shared, &socket, pending, &options) {
+            Taken::Connection(accepted, slot, arriving) => (accepted, slot, arriving),
             Taken::Nothing => continue,
             Taken::Limited(wait) => {
                 tokio::select! {
@@ -389,7 +421,14 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 };
                 let shared = shared.clone();
                 spawn_local(async move {
-                    session::run(shared, session, bind, accepted.transport).await;
+                    let mut run = pin!(session::run(shared, session, bind, accepted.transport));
+                    // As far as it goes without waiting, which is past the
+                    // rules and, without a handshake, past its counting.
+                    let first = poll_fn(|context| Poll::Ready(run.as_mut().poll(context))).await;
+                    drop(arriving);
+                    if first.is_pending() {
+                        run.await;
+                    }
                     drop(slot);
                 });
             }

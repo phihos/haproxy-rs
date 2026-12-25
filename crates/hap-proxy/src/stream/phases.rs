@@ -203,6 +203,10 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
+    if options::add_addresses(stream).is_err() {
+        stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
+        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+    }
     filter_request(stream);
     let Some(service) = stream.service.take() else {
         return Outcome::Close;

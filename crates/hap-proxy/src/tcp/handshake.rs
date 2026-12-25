@@ -126,6 +126,17 @@ fn count_refusal(shared: &Shared, session: &Session, level: Level, dropped: bool
     }
 }
 
+/// What `maxsessrate` and `maxsslrate` hold: the connections which the
+/// accept of the listener did not drop (`listener_accept`).
+fn count_accepted(shared: &Shared, tls: bool) {
+    let now = shared.clock.now();
+    let mut totals = shared.totals.lock();
+    totals.session_rate.count(now);
+    if tls {
+        totals.ssl_rate.count(now);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Level {
     Connection,
@@ -177,6 +188,11 @@ pub async fn accept(
         };
     }
     let handshakes = expect.proxy || expect.netscaler_cip || line.tls.enabled;
+    // With a handshake to do, the process counts a session once the
+    // connection rules are passed, whatever becomes of it after them.
+    if handshakes {
+        count_accepted(shared, line.tls.enabled);
+    }
     if expect.proxy || expect.netscaler_cip {
         let magic = line.netscaler_cip.unwrap_or_default();
         let received = headers(shared, session, &mut transport, expect, magic);
@@ -228,6 +244,9 @@ pub async fn accept(
             transport.silent_drop(ttl);
         }
         return None;
+    }
+    if !handshakes {
+        count_accepted(shared, false);
     }
     Some(transport)
 }

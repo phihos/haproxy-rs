@@ -5,6 +5,7 @@
 //! C: http_ana.c, http_ext.c, session.c, proto_tcp.c, vars.c
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
@@ -21,6 +22,8 @@ use hap_sample::{Context, LocalTime, Measure, Names, Sample, opt};
 use super::Stream;
 use crate::runtime::Shared;
 use crate::session::Session;
+
+mod forwarded;
 
 /// Whether `except` leaves `address` alone (`ipcmp2net`).
 fn excluded(except: Option<Network>, address: IpAddr) -> bool {
@@ -56,10 +59,11 @@ fn address_value<'a>(
     Some((name, format_ip(address).into_bytes()))
 }
 
-/// `option forwardfor`, then `option originalto`, on the request as the rules
-/// left it. An error if a header does not fit.
+/// `option forwarded`, `forwardfor` and `originalto`, on the request as the
+/// rules left it. An error if a header does not fit.
 /// C: http_ext.c: http_handle_xff_header(), http_handle_xot_header()
 pub(super) fn add_addresses(stream: &mut Stream<'_>) -> Result<(), ()> {
+    forwarded::add(stream)?;
     let shared = stream.shared.clone();
     let frontend = &shared.proxies[stream.session.frontend].options;
     let backend = &shared.proxies[stream.backend].options;
@@ -265,17 +269,23 @@ pub(super) fn server_keep_alive(backend: &Proxy) -> Option<KeepAlive> {
 }
 
 /// How long `rate-limit sessions` of the frontend `proxy` keeps connections
-/// waiting, if it has its sessions of this second.
-/// C: listener.c: listener_accept()
+/// waiting, if it has its sessions of this second. Sessions count, not
+/// connections: one which a `tcp-request` rule refuses uses up nothing. No
+/// time at all while the last ones taken have yet to say which they are.
+/// C: listener.c: listener_accept(), session.c: session_count_new()
 pub(crate) fn session_rate_wait(shared: &Shared, proxy: usize) -> Option<Duration> {
     let limit = shared.proxies[proxy].connections.session_rate_limit;
     if limit == 0 {
         return None;
     }
     let now = shared.clock.now();
-    let rate = *shared.states[proxy].limited.lock();
-    (rate.remain(now, limit.into()) == 0)
-        .then(|| Duration::from_millis(u64::from(1000 / limit).max(1)))
+    let rate = shared.states[proxy].front.lock().session_rate.now;
+    let arriving = shared.states[proxy].arriving.load(Ordering::Acquire);
+    match rate.remain(now, limit.into()) {
+        0 => Some(Duration::from_millis(u64::from(1000 / limit).max(1))),
+        left if left <= arriving.into() => Some(Duration::ZERO),
+        _ => None,
+    }
 }
 
 /// The `name` of the `bind` line which accepted the session.

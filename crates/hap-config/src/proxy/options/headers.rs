@@ -9,7 +9,7 @@ use hap_core::ip::{parse_net4, parse_net6, prefix_mask6};
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::place::{self, val};
 
-use super::{Line2, lacks, served_not};
+use super::{Line2, lacks};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::System;
 use crate::proxy::keywords::{Failure, Line, Outcome, alert};
@@ -160,7 +160,6 @@ pub(super) fn forwarded(line: &mut Line, mut state: Line2) -> Outcome {
         fields.for_node = Some(ForwardedValue::Original);
         fields.proto = true;
         line.proxy.options.forwarded = Some(Box::new(fields));
-        served_not(line, "forwarded");
         return state.outcome();
     }
     let mut at = 2;
@@ -230,7 +229,6 @@ pub(super) fn forwarded(line: &mut Line, mut state: Line2) -> Outcome {
         }
     }
     line.proxy.options.forwarded = Some(Box::new(fields));
-    served_not(line, "forwarded");
     state.outcome()
 }
 

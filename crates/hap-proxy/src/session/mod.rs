@@ -206,7 +206,6 @@ fn parser_options(
 /// Counts a new session (`session_new`).
 fn count(shared: &Shared, session: &Session) {
     let now = shared.clock.now();
-    shared.totals.lock().session_rate.count(now);
     let http = shared.proxies[session.frontend].mode == Mode::Http;
     for counters in [
         &shared.states[session.frontend].front,
