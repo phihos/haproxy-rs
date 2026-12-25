@@ -17,8 +17,8 @@ use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
-use crate::options::SocketOptions;
 use crate::connect::{KeepAlive, PortLease};
+use crate::options::SocketOptions;
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::sys;
 use crate::tls::{self, HandshakeError, Tls};

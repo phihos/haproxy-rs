@@ -337,7 +337,8 @@ fn each_use_is_noted() {
     for &(_, names) in UNANSWERED {
         for &name in names {
             let mut env = env();
-            let text = if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name) {
+            let text = if converters().any(|c| c.name == name) && fetches().all(|f| f.name != name)
+            {
                 format!("{},{name}{}", subject_of(name), arguments(name))
             } else if name.starts_with('%') {
                 let format = logformat::compile(name.as_bytes(), &mut env, 0, val::FE_LOG_END);

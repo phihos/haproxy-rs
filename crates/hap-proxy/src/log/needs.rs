@@ -3,8 +3,8 @@
 //! `logformat_alias_list`
 
 use hap_config::proxy::http_rules::{Action, Body, RedirectText, VarValue};
-use hap_config::proxy::{Proxy, ServerTarget, Target};
 use hap_config::proxy::misc::CaptureHeader;
+use hap_config::proxy::{Proxy, ServerTarget, Target};
 use hap_sample::logformat::{Field, LogFormat, Node};
 use hap_sample::place::use_;
 

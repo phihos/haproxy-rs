@@ -18,10 +18,10 @@ use tokio::time::sleep;
 use super::Stream;
 use crate::balance;
 use crate::runtime::{ProxyState, Shared};
+use crate::server::Failure;
 use crate::server::queue::{Grant, Key, Queues};
 use crate::server::shutdown::Kill;
 use crate::server::state::Operational;
-use crate::server::Failure;
 
 /// A server's slot (`s->srv_conn`), given back on drop to whoever waits.
 pub(crate) struct Slot {

@@ -118,6 +118,9 @@ mod tests {
         assert_eq!(parsed(b"TRUE", MapValueType::Bool), Some(Data::Bool(1)));
         assert_eq!(parsed(b"0", MapValueType::Bool), Some(Data::Bool(0)));
         assert_eq!(parsed(b"2", MapValueType::Bool), None);
-        assert_eq!(parsed(b" a ", MapValueType::Str), Some(Data::Str(b" a ".to_vec())));
+        assert_eq!(
+            parsed(b" a ", MapValueType::Str),
+            Some(Data::Str(b" a ".to_vec()))
+        );
     }
 }

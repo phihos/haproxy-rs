@@ -57,14 +57,11 @@ struct Sent {
 impl H2Client {
     fn new(link: Link, head: &Head, sending: Sending) -> H2Client {
         let conn = link.borrow();
-        let length = conn
-            .streams
-            .get(&head.sid)
-            .and_then(|s| {
-                // What is still to come and what waits to be taken.
-                let declared = s.body_len + s.rx.length as u64;
-                s.flags.content_length.then_some(declared)
-            });
+        let length = conn.streams.get(&head.sid).and_then(|s| {
+            // What is still to come and what waits to be taken.
+            let declared = s.body_len + s.rx.length as u64;
+            s.flags.content_length.then_some(declared)
+        });
         drop(conn);
         H2Client {
             link,

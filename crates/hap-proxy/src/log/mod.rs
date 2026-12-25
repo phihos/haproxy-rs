@@ -27,9 +27,9 @@ pub(crate) use stream::{
     stream_ended, unique_id,
 };
 
+pub(crate) use sink::{SINKS, Sinks};
 pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
-pub(crate) use sink::{SINKS, Sinks};
 
 /// The levels of syslog the proxy uses.
 pub(crate) const ERR: u8 = 3;

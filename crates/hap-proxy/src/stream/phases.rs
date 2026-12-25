@@ -810,12 +810,8 @@ async fn hold_request<'a, C: Client>(
             let deadline = millis(time).map(|t| Instant::now() + t);
             let (mut request, _) = client.split();
             request.keep_free(max_rewrite(&shared));
-            while !body_arrived(
-                &mut stream.request,
-                at_least,
-                max_rewrite(&shared),
-                large,
-            ) && !request.complete()
+            while !body_arrived(&mut stream.request, at_least, max_rewrite(&shared), large)
+                && !request.complete()
             {
                 let expired = async {
                     match deadline {
