@@ -234,6 +234,9 @@ fn number(text: &[u8]) -> (f64, usize) {
         });
         value *= 10f64.powi(if negative { -exponent } else { exponent });
         used = end;
+    } else if p > 0 && !at(p - 1).is_ascii_digit() {
+        // A number that ends with its dot is no number at all.
+        used = 0;
     }
     (value, used)
 }
@@ -584,7 +587,7 @@ fn format_g(v: f64) -> String {
 
 const INT_MAX: f64 = ((1u64 << 53) - 1) as f64;
 
-fn query(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+pub(super) fn query(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let input = smp.data.bytes();
     let path = args.str_at(0).unwrap_or_default();
     let path = path.split(|&c| c == 0).next().unwrap_or_default();
@@ -646,6 +649,8 @@ mod tests {
         // C finds an empty number
         assert_eq!(get("-", "$"), Some(String::new()));
         assert_eq!(get("7", "$"), Some("7".into()));
+        assert_eq!(get("12.", "$"), Some(String::new()));
+        assert_eq!(get("[12.]", "$"), None);
     }
 
     #[test]
