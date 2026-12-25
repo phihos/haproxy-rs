@@ -373,7 +373,8 @@ async fn send(
                 return;
             }
         }
-        if out.is_empty() && !closing {
+        // A connection which has had its `max-reuse` messages takes no more.
+        if out.is_empty() && !closing && !spent {
             let before = *processed;
             reader.read(false, |message| {
                 let took = frame(&mut out, message, peer.counted, room);

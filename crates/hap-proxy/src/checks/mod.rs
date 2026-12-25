@@ -22,7 +22,7 @@ use std::sync::Arc;
 use hap_config::proxy::checks::{Action, CheckTarget, Protocol};
 use hap_config::proxy::http_rules::Action as Rule;
 use hap_config::proxy::server::Mux;
-use hap_config::proxy::{Proxy, Server};
+use hap_config::proxy::{Balance, Proxy, Server};
 
 pub use observe::{Observed, observe};
 pub use schedule::{added, start, watch};
@@ -110,8 +110,15 @@ pub fn prepare(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
     }
     // What is down from the start is none the balancer may choose.
     for (proxy, state) in proxies.iter().zip(states.iter()) {
+        // `balance sticky` starts with a weight of one for every server, also
+        // for one whose weight is zero (`init_server_ss`).
+        let sticky = proxy.balance == Balance::Sticky;
         for (number, _) in proxy.servers.iter().enumerate() {
-            if !state.servers[number].settings().usable() {
+            let mut settings = state.servers[number].settings();
+            if sticky && settings.weight == 0 {
+                settings.weight = 1;
+            }
+            if !settings.usable() {
                 state.balancer.update(number, None);
             }
         }
