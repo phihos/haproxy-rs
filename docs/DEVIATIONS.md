@@ -27,7 +27,7 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
 - `-c` crashes on a line in an `fcgi-app` section whose header has no name; ours reports the missing name and goes on.
-- `-c` never returns for `ssl-dh-param-file` with a directory.
+- `-c` never returns for `ssl-dh-param-file` or `ssl-f-use crt` with a directory.
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
@@ -46,6 +46,8 @@ Differences of today which are not forced. Each has a work item, and a start ref
   handshake signatures with SHA-1 and SHA-224, RSA-PSS keys, P-224, P-521, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
   Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
   at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
+- ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written.
+- State files (`server-state`): `-c` does not print the changes of servers that a state file brings, and does not create the `shm-stats-file`.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).

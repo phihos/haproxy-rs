@@ -9,4 +9,6 @@ vtc = []
 details = """
 server-state-file, server-state-base, load-server-state-from-file, show servers state in the same format, init-state, guid with hash-key guid, stats-file and dump stats-file, shm-stats-file. Files written by C must load here and the reverse. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 The keywords are read by config-state-acme.
+From config-state-acme, which reads and checks all of it (hap-config/src/global/state_load.rs): applying is left, and with it output of -c: C says "Server x/y is DOWN ..., changed from server-state after a reload" there when a file changes the state of a server; add port/configs
+cases for these messages. C also creates and writes the shm-stats-file at -c, ours only checks it. The SRV branches of the complaints were never compared, since they need resolvers.
 """
