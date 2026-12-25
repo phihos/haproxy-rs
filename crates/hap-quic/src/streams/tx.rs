@@ -174,6 +174,15 @@ impl Mux {
         }
     }
 
+    /// Whether stream data waits for its acknowledgement, which a connection
+    /// its application has left stays open for
+    /// (`qc_check_close_on_released_mux()`).
+    pub fn unacked(&self) -> bool {
+        self.tx
+            .values()
+            .any(|stream| stream.buffers.iter().any(|b| !b.data.is_empty()))
+    }
+
     /// The stream is over, `sent` being the offset sent: what is not sent goes,
     /// the rest waits for its acknowledgement (`qc_stream_desc_release()`).
     pub(super) fn release_tx(&mut self, id: u64, sent: u64) {

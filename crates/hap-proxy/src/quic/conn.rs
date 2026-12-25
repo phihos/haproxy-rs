@@ -363,6 +363,8 @@ struct Task {
     link: Link,
     /// The process's count, until the connection is accepted.
     process: Option<Reserved>,
+    /// HTTP/3 is done with the connection.
+    over: bool,
     /// The socket of its own, and the peer it is connected to.
     own: Option<(Rc<Datagrams>, SocketAddr)>,
     /// The end of the window of `close-spread-time`.
@@ -465,7 +467,7 @@ impl Task {
                     .is_some_and(|at| at <= Instant::now());
                 if expired {
                     app.shut_down(conn.quic.streams());
-                    conn.closing.get_or_insert(Code::H3_NO_ERROR);
+                    self.over = true;
                 } else if shared.closing(self.new.proxy) {
                     if self.own.is_none() && shared.stopping() {
                         // The listener's socket is closed with the process's
@@ -473,14 +475,17 @@ impl Task {
                         conn.silent = true;
                     } else if self.own.is_none() {
                         app.shut_down(conn.quic.streams());
-                        conn.closing.get_or_insert(Code::H3_NO_ERROR);
+                        self.over = true;
                     } else if says_goodbye(&shared, &mut self.spread_end) {
                         app.shut_down(conn.quic.streams());
                     }
                 }
-                if app.shutting
-                    && app.attached == 0
-                    && !conn.quic.streams().wants_to_send()
+                // The connection closes once what was said has arrived
+                // (`qc_check_close_on_released_mux()`).
+                let streams = conn.quic.streams();
+                if (self.over || app.shutting && app.attached == 0)
+                    && !streams.wants_to_send()
+                    && !streams.unacked()
                 {
                     conn.closing.get_or_insert(Code::H3_NO_ERROR);
                 }
@@ -528,7 +533,7 @@ impl Task {
             .quic
             .timeout()
             .map(|at| now_instant + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64));
-        let mux = conn.app.as_ref().filter(|_| !conn.gone).and_then(|app| {
+        let mux = conn.app.as_ref().filter(|_| !conn.gone && !self.over).and_then(|app| {
             let sending = conn.quic.streams().wants_to_send();
             app.deadline(&self.timeouts, sending, self.active)
         });
@@ -677,6 +682,7 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
     let mut task = Task {
         link,
         process: Some(process),
+        over: false,
         own: None,
         spread_end: None,
         slot: None,
