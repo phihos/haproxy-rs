@@ -11,4 +11,6 @@ Sockets per listener and per connection, datagrams to the thread that owns the c
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/h3_drop_trailers.vtc, http-messaging/h3_trailers.vtc, qmux/h3_clr.vtc.
 Also here, planned nowhere before: HTTP/3 over TCP with TLS and in clear (qmux, src/xprt_qmux.c, src/qcm_qmux.c). Make it an item of its own if it is large.
 All of reg-tests/quic waits for this and quic-backend: take into `vtc` what passes, retry_wildcard, h3_unknown_length_req and stream_max_total first.
+quic-transport left for here and for the QUIC side of servers: a client's 0-RTT, and the store for each server of tokens (Event::NewToken, Connect.token) and 0-RTT parameters; sockets, pacing, the lists of connections, the CLI and the evaluation of quic-initial rules.
+Compare there: the TLS alert for transport parameters that cannot be read (112, from C's code only), a key update by the peer, draft29, many connections and speed. Skill: compare-quic-interop.
 """

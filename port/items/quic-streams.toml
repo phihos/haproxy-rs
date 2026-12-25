@@ -11,4 +11,5 @@ The streams of a connection for both sides, without sockets and without HTTP/3, 
 STOP_SENDING and the *_BLOCKED frames; limits of streams, with conn_calc_max_streams for initial_max_streams_bidi; what is sent again after a loss without what was acknowledged since; the order in which streams with data are served; the errors that close a connection, with their codes.
 A peer decides how much is buffered only within what was announced to it: bounded memory for each stream and connection, also with one byte per frame and holes.
 Proof: C's functions with random and hostile sequences of frames, state compared after each (compare-with-c-internals); client and server against each other with loss, reordering and duplicates.
+The boundary is the trait Streams in crates/hap-quic/src/connection/streams.rs; lost data (has_lost, fill_lost) is kept apart from new data (wants_to_send, fill), as only new data waits for the pacer.
 """
