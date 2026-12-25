@@ -11,7 +11,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - 51Degrees, DeviceAtlas and WURFL are proprietary C libraries and are left out.
 - `-vv` names the Rust compiler and has no C build options; only the epoll poller exists, through tokio.
 - `-dM` is checked and accepted but changes nothing: there are no memory pools to debug.
-- Start-up output to a closed pipe is dropped, where C is killed by SIGPIPE: Rust programs start with SIGPIPE ignored.
+- A parent which hands down SIGPIPE ignored is not honoured at start-up: Rust's start-up code overwrites the disposition, and ours takes the default until the configuration has been read.
 - Lua runs in an interpreter of our own. Precompiled chunks are refused, garbage collection happens at other moments, and `collectgarbage("count")`, the exact
   point where `tune.lua.maxmem` strikes, the instructions between forced yields and the addresses in `tostring` differ. Lua modules written in C cannot be loaded. `string.dump` refuses every function, and the locale of
   scripts is always C.
@@ -54,7 +54,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
   Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
   at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
 - ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written. `generate-dummy` has the same limits: `-c` takes a 2048 bit RSA key instead, so that a size which C refuses on the `bind` line passes, and a start refuses.
-- To be copied from C (`copy-c-behaviour`): how a server with `redir` counts its `maxconn`; a full stick table with entries in use; a `$sha1$` password hash with a salt of some hundred characters, which no password matches here.
 - State files (`server-state`): `-c` does not print the changes of servers that a state file brings, and does not create the `shm-stats-file`.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.

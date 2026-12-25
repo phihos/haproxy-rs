@@ -1,0 +1,15 @@
+title = "Status 101 on a response that is no upgrade; a half-closed upload to a slow server"
+status = "ready"
+priority = 7
+depends_on = ["copy-c-behaviour"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/"]
+subsystems = ["http"]
+upstream = ["src/http_ana.c, src/mux_h1.c, src/mux_h2.c: responses with status 101"]
+vtc = []
+details = """
+Found by copy-c-behaviour, not yet as in C:
+A rule that sets status 101 on a response which is no upgrade: the reference sends an HTTP/1 client nothing (log `101 ... ----`) and resets the stream of an HTTP/2 client; ours sends the head (`ID--`). Look at every status of 1xx that rules can set, at
+each protocol of client and server, HTTP/3 too.
+A POST with half its body, then a half-close, to a slow server: `400 CH` in the reference, `-1 CC` in ours. Find out whether that is timing.
+The wake-up that a second response head swallows (H2 to servers) is copied; the same pattern on client connections and in the FastCGI and HTTP/3 muxes has not been looked for.
+"""
