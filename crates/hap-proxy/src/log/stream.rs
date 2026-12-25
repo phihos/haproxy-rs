@@ -19,7 +19,8 @@ use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, ConnectionError, Context, LocalTime, Names};
 use hap_tls::connection::ConnectionData;
 
-use super::{Counted, ERR, INFO, Needs};
+use super::profile::Event;
+use super::{Counted, DoLog, ERR, INFO, Line, Needs, Target};
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::Stream;
@@ -39,7 +40,7 @@ pub(crate) fn compiled(
 /// Says something about a proxy to its `log` lines (`send_log`), unless it is
 /// neither TCP nor HTTP.
 pub(crate) fn proxy_event(shared: &Shared, proxy: &Proxy, level: u8, message: &str) {
-    if !matches!(proxy.mode, Mode::Tcp | Mode::Http) {
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http | Mode::Log) {
         return;
     }
     let Some(at) = shared.proxies.iter().position(|p| std::ptr::eq(p, proxy)) else {
@@ -77,14 +78,18 @@ fn say(shared: &Shared, at: usize, level: u8, message: &[u8]) {
 
 /// A stream is there for a connection: without a `log-format` only that is
 /// said.
-pub(crate) fn accepted(stream: &Stream<'_>) {
-    let shared = &stream.shared;
+pub(crate) fn accepted(stream: &mut Stream<'_>) {
+    let shared = stream.shared.clone();
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
-    if !matches!(proxy.mode, Mode::Tcp | Mode::Http)
-        || !shared.logs.has_targets(at)
-        || compiled(&proxy.logging.format).is_some()
-    {
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http) || !shared.logs.has_targets(at) {
+        return;
+    }
+    if proxy.log_steps().is_some() {
+        step(stream, Step::Accept, "txn_accept");
+        return;
+    }
+    if compiled(&proxy.logging.format).is_some() {
         return;
     }
     let mode = if proxy.mode == Mode::Http {
@@ -108,12 +113,38 @@ pub(crate) fn accepted(stream: &Stream<'_>) {
             [head.as_bytes(), name, b"/", mode.as_bytes(), b")\n"].concat()
         }
     };
-    say(shared, at, INFO, &message);
+    say(&shared, at, INFO, &message);
+}
+
+/// The steps of `log-steps` which a transaction passes, by their place among
+/// the names.
+#[derive(Clone, Copy)]
+enum Step {
+    Accept,
+    Request,
+    Connect,
+    Response,
+    Close,
+}
+
+/// Whether `log-steps` decides when this stream is logged, and if so whether
+/// `at` is one of them.
+fn stepped(stream: &Stream<'_>, at: Step) -> Option<bool> {
+    let steps = stream.shared.proxies[stream.session.frontend].log_steps()?;
+    Some(steps == 0 || steps & (1 << at as u32) != 0)
+}
+
+/// Logs the step `at` if `log-steps` names it.
+fn step(stream: &mut Stream<'_>, at: Step, origin: &'static str) {
+    if stepped(stream, at) == Some(true) {
+        log(stream, origin);
+    }
 }
 
 /// The request head is accepted: the log of a format which needs nothing
 /// more.
 pub(crate) fn request_read(stream: &mut Stream<'_>) {
+    step(stream, Step::Request, "txn_request");
     let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
     if needs.contains(Needs::REQ) && (needs - Needs::REQ - Needs::INIT).is_empty() {
         log(stream, "txn_request");
@@ -139,7 +170,8 @@ pub(crate) fn request_processed(stream: &mut Stream<'_>) -> bool {
 /// wait for the end.
 pub(crate) fn response_read(stream: &mut Stream<'_>) {
     let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
-    if !needs.contains(Needs::BYTES) {
+    let now = stepped(stream, Step::Response).unwrap_or(!needs.contains(Needs::BYTES));
+    if now {
         // C has not counted the request's bytes yet.
         let sent = std::mem::take(&mut stream.record.bytes_in);
         stream.record.close = stream.record.data;
@@ -160,6 +192,28 @@ pub(crate) fn server_connected(stream: &mut Stream<'_>) {
     }
 }
 
+/// Whether the request line is kept for the logs and for `capture.req.*`: with
+/// `log-steps` only the step `request` does that (C: `txn->uri`).
+pub(crate) fn keeps_request_line(stream: &Stream<'_>) -> bool {
+    let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
+    stepped(stream, Step::Request).unwrap_or(needs.contains(Needs::REQ))
+}
+
+/// Whether the headers of a message are captured: with `log-steps` not once a
+/// line has been logged (C: `logwait` is cleared).
+pub(crate) fn captures_headers(stream: &Stream<'_>) -> bool {
+    stream.record.pending || stepped(stream, Step::Close).is_none()
+}
+
+/// The stream has its server, or the applet which answers in its place: the
+/// step `connect` of `log-steps`.
+pub(crate) fn connect_step(stream: &mut Stream<'_>) {
+    if stepped(stream, Step::Connect) == Some(true) {
+        stream.record.close = stream.record.connect;
+        log(stream, "txn_connect");
+    }
+}
+
 /// The end of the stream.
 pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
     // A TCP client which sent nothing is not worth a line with
@@ -170,7 +224,9 @@ pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
             .options
             .on
             .contains(Flags::DONTLOGNULL);
-    if stream.record.pending && !null {
+    // With `log-steps` what was logged before does not matter.
+    let due = stepped(stream, Step::Close).unwrap_or(stream.record.pending);
+    if due && !null {
         stream.record.close = stream.elapsed();
         stream.record.counted = Counted::All;
         log(stream, "txn_close");
@@ -178,7 +234,7 @@ pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
 }
 
 /// The line of a `do-log` rule, at its own moment (`do_log_ctx`).
-pub(crate) fn rule_log(stream: &mut Stream<'_>, origin: &'static str) {
+pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
     let shared = stream.shared.clone();
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
@@ -187,26 +243,57 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, origin: &'static str) {
         Some(None) => return,
         None => INFO,
     };
-    if !shared.logs.has_targets(at) {
+    let targets = Targets::of(&shared, at, rule);
+    if targets.lines().is_empty() {
         return;
     }
     let size = shared.logs.size;
-    let before = std::mem::replace(&mut stream.record.origin, origin);
+    let before = std::mem::replace(&mut stream.record.origin, rule.origin);
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(stream, size))
         .unwrap_or_default();
     let line = compiled(&proxy.logging.format)
         .map(|f| f.render(stream, size))
         .unwrap_or_default();
-    stream.record.origin = before;
-    shared.logs.send(
-        at,
+    let line = Line {
         level,
-        proxy.logging.tag.as_deref(),
-        &line,
-        &structured,
-        shared.local_time,
-    );
+        tag: proxy.logging.tag.as_deref(),
+        message: &line,
+        structured: &structured,
+    };
+    let mut event = Event {
+        origin: rule.origin,
+        profile: rule.profile.and_then(|name| shared.logs.profile(name)),
+        render: &mut |format| format.render(stream, size),
+    };
+    let local_time = shared.local_time;
+    shared
+        .logs
+        .send_to(targets.lines(), line, local_time, Some(&mut event));
+    stream.record.origin = before;
+}
+
+/// Where a `do-log` rule writes: what `to` names, or else the `log` lines of
+/// the frontend.
+enum Targets<'a> {
+    Named(Arc<[Target]>),
+    Frontend(&'a [Target]),
+}
+
+impl<'a> Targets<'a> {
+    fn of(shared: &'a Shared, frontend: usize, rule: &DoLog<'_>) -> Targets<'a> {
+        match rule.loggers {
+            Some(names) => Targets::Named(shared.logs.rule_targets(rule, names)),
+            None => Targets::Frontend(&shared.logs.proxies[frontend].targets),
+        }
+    }
+
+    fn lines(&self) -> &[Target] {
+        match self {
+            Targets::Named(lines) => lines,
+            Targets::Frontend(lines) => lines,
+        }
+    }
 }
 
 /// `strm_log()`
@@ -214,9 +301,11 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let shared = stream.shared.clone();
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
-    let Some(format) = compiled(&proxy.logging.format) else {
+    let format = compiled(&proxy.logging.format);
+    // Without `log-steps` it takes a format to get here.
+    if format.is_none() && proxy.log_steps().is_none() {
         return;
-    };
+    }
     let cause = stream.termination[0];
     let failed = !matches!(cause, b'-' | b'L')
         || (cause == b'-' && stream.record.retries > 0)
@@ -245,18 +334,25 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(stream, size))
         .unwrap_or_default();
-    let line = format.render(stream, size);
+    let line = format.map(|f| f.render(stream, size)).unwrap_or_default();
     shared.logs.proxies[at]
         .count
         .fetch_add(1, Ordering::Relaxed);
-    shared.logs.send(
-        at,
+    let line = Line {
         level,
-        proxy.logging.tag.as_deref(),
-        &line,
-        &structured,
-        shared.local_time,
-    );
+        tag: proxy.logging.tag.as_deref(),
+        message: &line,
+        structured: &structured,
+    };
+    let mut event = Event {
+        origin,
+        profile: None,
+        render: &mut |format| format.render(stream, size),
+    };
+    let targets = &shared.logs.proxies[at].targets;
+    shared
+        .logs
+        .send_to(targets, line, shared.local_time, Some(&mut event));
     stream.record.pending = false;
 }
 
@@ -307,15 +403,24 @@ pub(crate) fn session_error(
     received: bool,
 ) {
     let code = ErrorCode::None;
-    failed_session(shared, session, status, termination, received, code);
+    failed_session(
+        shared,
+        session,
+        status,
+        termination,
+        received,
+        code,
+        "sess_error",
+    );
 }
 
 /// The line of a `do-log` rule which runs before there is a stream
 /// (`do_log_ctx` without one).
-pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, origin: &'static str) {
+pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &DoLog<'_>) {
     let at = session.frontend;
     let proxy = &shared.proxies[at];
-    if !shared.logs.has_targets(at) {
+    let targets = Targets::of(shared, at, rule);
+    if targets.lines().is_empty() {
         return;
     }
     let size = shared.logs.size;
@@ -328,7 +433,7 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, origin: &
         termination: *b"PR",
         close,
         code: ErrorCode::None,
-        origin,
+        origin: rule.origin,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -336,14 +441,21 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, origin: &
     let line = compiled(&proxy.logging.format)
         .map(|f| f.render(&mut context, size))
         .unwrap_or_default();
-    shared.logs.send(
-        at,
-        INFO,
-        proxy.logging.tag.as_deref(),
-        &line,
-        &structured,
-        shared.local_time,
-    );
+    let line = Line {
+        level: INFO,
+        tag: proxy.logging.tag.as_deref(),
+        message: &line,
+        structured: &structured,
+    };
+    let mut event = Event {
+        origin: rule.origin,
+        profile: rule.profile.and_then(|name| shared.logs.profile(name)),
+        render: &mut |format| format.render(&mut context, size),
+    };
+    let local_time = shared.local_time;
+    shared
+        .logs
+        .send_to(targets.lines(), line, local_time, Some(&mut event));
 }
 
 /// What `fc_err` and its siblings give for `code`.
@@ -363,6 +475,7 @@ fn failed_session(
     termination: [u8; 2],
     received: bool,
     code: ErrorCode,
+    origin: &'static str,
 ) {
     let at = session.frontend;
     let proxy = &shared.proxies[at];
@@ -388,7 +501,7 @@ fn failed_session(
         termination,
         close,
         code,
-        origin: "sess_error",
+        origin,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -399,14 +512,21 @@ fn failed_session(
     shared.logs.proxies[at]
         .count
         .fetch_add(1, Ordering::Relaxed);
-    shared.logs.send(
-        at,
+    let line = Line {
         level,
-        proxy.logging.tag.as_deref(),
-        &line,
-        &structured,
-        shared.local_time,
-    );
+        tag: proxy.logging.tag.as_deref(),
+        message: &line,
+        structured: &structured,
+    };
+    let mut event = Event {
+        origin,
+        profile: None,
+        render: &mut |format| format.render(&mut context, size),
+    };
+    let targets = &shared.logs.proxies[at].targets;
+    shared
+        .logs
+        .send_to(targets, line, shared.local_time, Some(&mut event));
 }
 
 /// A connection which ends before it is a session: on a header it had to start
@@ -441,6 +561,8 @@ pub(crate) fn handshake_error(
     let formatted = [&logging.format, &logging.error, &logging.structured]
         .into_iter()
         .any(|f| compiled(f).is_some());
+    // `log-steps`, also one of `defaults`, is something to log too.
+    let formatted = formatted || logging.steps.is_some();
     if null && proxy.options.on.contains(Flags::DONTLOGNULL)
         || !formatted
         || !shared.logs.has_targets(at)
@@ -448,7 +570,7 @@ pub(crate) fn handshake_error(
         return;
     }
     if compiled(&proxy.logging.error).is_some() {
-        failed_session(shared, session, 0, *b"PR", true, code);
+        failed_session(shared, session, 0, *b"PR", true, code, "sess_killed");
         return;
     }
     let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
@@ -483,7 +605,34 @@ pub(crate) fn handshake_error(
     shared.logs.proxies[at]
         .count
         .fetch_add(1, Ordering::Relaxed);
-    say(shared, at, level, &line);
+    let cut = line.len().min(shared.logs.size.saturating_sub(1));
+    let line = Line {
+        level,
+        tag: proxy.logging.tag.as_deref(),
+        message: &line[..cut],
+        structured: NO_STRUCTURED_DATA,
+    };
+    let targets = &shared.logs.proxies[at].targets;
+    let size = shared.logs.size;
+    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let mut context = Failed {
+        number: shared.logs.requests.load(Ordering::Relaxed),
+        shared,
+        session,
+        status: 0,
+        termination: *b"PR",
+        close,
+        code,
+        origin: "sess_killed",
+    };
+    let mut event = Event {
+        origin: "sess_killed",
+        profile: None,
+        render: &mut |format| format.render(&mut context, size),
+    };
+    shared
+        .logs
+        .send_to(targets, line, shared.local_time, Some(&mut event));
 }
 
 /// A session without a stream, as its line sees it.

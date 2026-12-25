@@ -767,13 +767,13 @@ impl Target for Stream<'_> {
         self.record.level = Some(level);
     }
 
-    fn do_log(&mut self, origin: &'static str) {
+    fn do_log(&mut self, rule: &log::DoLog<'_>) {
         // The `connection` and `session` rules run before C has a stream.
-        if matches!(origin, "tcp-req-conn" | "tcp-req-sess") {
+        if matches!(rule.origin, "tcp-req-conn" | "tcp-req-sess") {
             let shared = self.shared.clone();
-            log::session_rule_log(&shared, self.session, origin);
+            log::session_rule_log(&shared, self.session, rule);
         } else {
-            log::rule_log(self, origin);
+            log::rule_log(self, rule);
         }
     }
 

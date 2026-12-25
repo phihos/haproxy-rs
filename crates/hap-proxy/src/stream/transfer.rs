@@ -2261,11 +2261,13 @@ async fn receive_response<'r>(
             back.server_response(status, source.flags(), shared.closes(stream.backend));
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
-            stream.captured.headers(
-                &shared.proxies[stream.session.frontend],
-                Direction::Response,
-                &stream.response,
-            );
+            if log::captures_headers(stream) {
+                stream.captured.headers(
+                    &shared.proxies[stream.session.frontend],
+                    Direction::Response,
+                    &stream.response,
+                );
+            }
             facts.status = status;
             if let Some(filters) = &filters {
                 facts.body_size = source.body_len();

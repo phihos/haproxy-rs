@@ -178,6 +178,9 @@ pub struct LogSections {
     pub sinks: hap_config::sections::ring::Sinks,
     pub rings: Vec<hap_config::sections::ring::Ring>,
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
+    /// What `log ... profile` and `do-log` name.
+    pub profiles: Vec<hap_config::sections::log_profile::LogProfile>,
+    pub loggers: Vec<hap_config::sections::loggers::LoggerSection>,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -298,12 +301,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             }
         },
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
-        logs: log::Logs::new(
-            &global,
-            &proxies,
-            std::mem::take(&mut setup.log_sections.forwards),
-            log::Sinks::new(&setup.log_sections.sinks, &setup.log_sections.rings),
-        ),
+        logs: log::Logs::new(&global, &proxies, &mut setup.log_sections),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
         case_map: Arc::new(case_map(&global)),
@@ -453,9 +451,12 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             unbound: Mutex::default(),
         });
     }
-    let servers = log::forward::of_rings(&shared, &setup.log_sections.rings)?;
+    let mut servers = log::forward::of_rings(&shared, &setup.log_sections.rings)?;
+    servers.extend(log::forward::of_backends(&shared)?);
     shared.logs.forwarders.extend(servers);
-    Ok((Arc::new(shared), sockets))
+    let shared = Arc::new(shared);
+    shared.logs.attach(&shared);
+    Ok((shared, sockets))
 }
 
 /// Serves until the process is told to stop and its connections have ended.

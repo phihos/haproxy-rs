@@ -2,11 +2,15 @@
 //! logged. C: log.c
 //!
 //! [`Logs`] is the state the threads share, [`stream`] what a stream and a
-//! session report, [`record::Record`] what a stream notes on its way.
+//! session report, [`record::Record`] what a stream notes on its way,
+//! [`backend`] the `mode log` backends and [`profile`] what a `log-profile`
+//! changes of a line.
 
+mod backend;
 pub(crate) mod forward;
 mod header;
 mod needs;
+mod profile;
 pub(crate) mod receive;
 mod record;
 mod sink;
@@ -15,27 +19,37 @@ mod syslog;
 mod target;
 
 use hap_core::slots::Slots;
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
-use hap_config::proxy::logging::{LogTarget, Logger, WireFormat};
-use hap_config::sections::log_forward::LogForward;
+use hap_config::proxy::logging::{LogTarget, Logger, WireFormat, copy_loggers};
+use hap_config::sections::log_profile::LogProfile;
+use hap_config::sections::loggers::LoggerSection;
 use hap_sample::LocalTime;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 pub(crate) use needs::Needs;
 pub(crate) use record::{Counted, Record, payload};
 pub(crate) use stream::{
-    accepted, address, compiled, connection_error, forward_line, handshake_error, proxy_event,
-    proxy_line, request_processed, request_read, response_read, rule_log, server_connected,
-    session_error, session_rule_log, stream_ended, unique_id,
+    accepted, address, captures_headers, compiled, connect_step, connection_error, forward_line,
+    handshake_error, keeps_request_line, proxy_event, proxy_line, request_processed, request_read,
+    response_read, rule_log, server_connected, session_error, session_rule_log, stream_ended,
+    unique_id,
 };
 
+use backend::LogBackend;
 pub(crate) use header::{Clock, Metadata};
+use profile::{Event, Outcome};
 pub(crate) use sink::{Header, Sinks};
 pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
+
+use crate::LogSections;
+use crate::runtime::Shared;
 
 /// The levels of syslog the proxy uses.
 pub(crate) const ERR: u8 = 3;
@@ -53,17 +67,53 @@ struct Turn {
     index: u32,
 }
 
+/// Trailing spaces of the structured data are dropped.
+fn trimmed_data(structured: &[u8]) -> &[u8] {
+    let end = structured.iter().rposition(|&c| c != b' ');
+    &structured[..end.map_or(0, |at| at + 1)]
+}
+
+/// What a line is before the `log` lines see it.
+struct Line<'a> {
+    level: u8,
+    /// The proxy's `log-tag`.
+    tag: Option<&'a [u8]>,
+    message: &'a [u8],
+    structured: &'a [u8],
+}
+
 /// One `log` line at work.
 struct Target {
     logger: Logger,
     destination: Destination,
+    profile: Option<Arc<LogProfile>>,
     turn: Mutex<Turn>,
 }
 
+/// What the `log` lines are resolved against.
+#[derive(Clone, Copy)]
+struct Named<'a> {
+    sinks: &'a Sinks,
+    backends: &'a [LogBackend],
+    profiles: &'a [Arc<LogProfile>],
+}
+
+impl Named<'_> {
+    fn profile(&self, name: &[u8]) -> Option<&Arc<LogProfile>> {
+        self.profiles.iter().find(|p| p.name == name)
+    }
+
+    fn targets(&self, loggers: &[Logger]) -> Vec<Target> {
+        loggers.iter().map(|l| Target::new(l, *self)).collect()
+    }
+}
+
 impl Target {
-    fn new(logger: &Logger, sinks: &Sinks) -> Target {
+    fn new(logger: &Logger, named: Named<'_>) -> Target {
+        let profile = logger.profile.as_deref();
         Target {
-            destination: Destination::new(logger, sinks),
+            destination: Destination::new(logger, named.sinks, named.backends),
+            profile: profile.and_then(|name| named.profile(name)).cloned(),
             logger: logger.clone(),
             turn: Mutex::default(),
         }
@@ -127,18 +177,39 @@ pub(crate) struct ProxyLog {
 }
 
 impl ProxyLog {
+    /// A proxy added at run time, which has no `log` lines of its own to
+    /// resolve against anything but the sinks.
     pub fn new(proxy: &Proxy, sinks: &Sinks) -> ProxyLog {
+        let named = Named {
+            sinks,
+            backends: &[],
+            profiles: &[],
+        };
+        ProxyLog::resolved(proxy, named)
+    }
+
+    fn resolved(proxy: &Proxy, named: Named<'_>) -> ProxyLog {
         ProxyLog {
-            targets: targets(&proxy.logging.loggers, sinks),
+            targets: named.targets(&proxy.logging.loggers),
             needs: needs::of(proxy),
             count: AtomicU32::new(0),
         }
     }
 }
 
-fn targets(loggers: &[Logger], sinks: &Sinks) -> Vec<Target> {
-    loggers.iter().map(|l| Target::new(l, sinks)).collect()
+/// What a `do-log` rule says of itself.
+pub(crate) struct DoLog<'a> {
+    /// The rule set, as `%OG` shows it.
+    pub origin: &'static str,
+    pub profile: Option<&'a [u8]>,
+    /// `to`: names of `loggers` sections, separated by commas.
+    pub loggers: Option<&'a [u8]>,
+    pub place: (&'a [u8], u32),
 }
+
+/// The lines a `do-log ... to` rule writes to, by its file, line and names: one
+/// entry for each such rule of the configuration.
+type Rules = HashMap<(Vec<u8>, u32, Vec<u8>), Arc<[Target]>>;
 
 pub(crate) struct Logs {
     pub proxies: Slots<ProxyLog>,
@@ -156,6 +227,12 @@ pub(crate) struct Logs {
     pub forwarders: Vec<forward::Forwarder>,
     /// The `log-forward` sections.
     pub forward_sections: Vec<receive::Section>,
+    backends: Vec<LogBackend>,
+    profiles: Vec<Arc<LogProfile>>,
+    loggers: Vec<LoggerSection>,
+    rules: RwLock<Rules>,
+    /// For the servers of the log backends.
+    shared: OnceLock<Weak<Shared>>,
     /// The messages they have received.
     pub received: AtomicU64,
     /// Numbers of streams and of sessions that fail without one
@@ -174,19 +251,14 @@ fn program_name() -> Vec<u8> {
 }
 
 impl Logs {
-    pub fn new(
-        global: &Global,
-        proxies: &Slots<Proxy>,
-        forwards: Vec<LogForward>,
-        mut sinks: Sinks,
-    ) -> Logs {
-        let longest = global
-            .loggers
-            .iter()
-            .chain(proxies.iter().flat_map(|p| &p.logging.loggers))
-            .map(|l| l.max_len as usize)
-            .fold(DEFAULT_LENGTH, usize::max);
-        // The order in which `show events` lists them.
+    pub fn new(global: &Global, proxies: &Slots<Proxy>, sections: &mut LogSections) -> Logs {
+        let mut sinks = Sinks::new(&sections.sinks, &sections.rings);
+        let forwards = std::mem::take(&mut sections.forwards);
+        let loggers = std::mem::take(&mut sections.loggers);
+        let profiles = std::mem::take(&mut sections.profiles);
+        let profiles: Vec<_> = profiles.into_iter().map(Arc::new).collect();
+        // The order in which `show events` lists the sinks.
+        let backends = backend::all(proxies, &mut sinks);
         let of_proxies = || proxies.iter().flat_map(|p| &p.logging.loggers);
         // Those of the `log-forward` sections come last first.
         let of_forwards = || forwards.iter().rev().flat_map(|f| &f.proxy.logging.loggers);
@@ -196,19 +268,35 @@ impl Logs {
                 .iter()
                 .chain(of_proxies())
                 .chain(of_forwards())
+                .chain(loggers.iter().flat_map(|s| &s.loggers))
         };
+        // `global.max_syslog_len`
+        let longest = all()
+            .map(|l| l.max_len as usize)
+            .fold(DEFAULT_LENGTH, usize::max);
         implicit_rings(&mut sinks, all());
         let forwarders = implicit_servers(&sinks, all());
+        let named = Named {
+            sinks: &sinks,
+            backends: &backends,
+            profiles: &profiles,
+        };
         let forward_sections = forwards
             .into_iter()
-            .map(|f| receive::Section::new(f, |loggers| targets(loggers, &sinks)))
+            .map(|f| receive::Section::new(f, |loggers| named.targets(loggers)))
             .collect();
+        let proxy_logs = proxies.iter().map(|p| ProxyLog::resolved(p, named));
         Logs {
             forwarders,
             forward_sections,
             received: AtomicU64::new(0),
-            proxies: proxies.iter().map(|p| ProxyLog::new(p, &sinks)).collect(),
-            global: targets(&global.loggers, &sinks),
+            proxies: proxy_logs.collect(),
+            global: named.targets(&global.loggers),
+            backends,
+            profiles,
+            loggers,
+            rules: RwLock::default(),
+            shared: OnceLock::new(),
             sinks,
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),
@@ -217,6 +305,40 @@ impl Logs {
             dropped: AtomicU64::new(0),
             complained: AtomicBool::new(false),
         }
+    }
+
+    /// Lets the log backends find their servers.
+    pub fn attach(&self, shared: &Arc<Shared>) {
+        // Set once, before anything runs.
+        let _ = self.shared.set(Arc::downgrade(shared));
+    }
+
+    /// The lines a `do-log ... to` rule writes to, made when it runs first.
+    fn rule_targets(&self, rule: &DoLog<'_>, names: &[u8]) -> Arc<[Target]> {
+        let key = (rule.place.0.to_vec(), rule.place.1, names.to_vec());
+        if let Some(found) = self.rules.read().get(&key) {
+            return found.clone();
+        }
+        let mut lines = Vec::new();
+        for name in names.split(|&c| c == b',') {
+            if let Some(section) = self.loggers.iter().find(|s| s.name == name) {
+                copy_loggers(&mut lines, &section.loggers, rule.place.0, rule.place.1);
+            }
+        }
+        let named = Named {
+            sinks: &self.sinks,
+            backends: &self.backends,
+            profiles: &self.profiles,
+        };
+        let made: Arc<[Target]> = named.targets(&lines).into();
+        self.rules.write().entry(key).or_insert(made).clone()
+    }
+
+    fn profile(&self, name: &[u8]) -> Option<&LogProfile> {
+        self.profiles
+            .iter()
+            .find(|p| p.name == name)
+            .map(Arc::as_ref)
     }
 
     pub fn has_targets(&self, proxy: usize) -> bool {
@@ -235,7 +357,13 @@ impl Logs {
         local_time: fn(i64) -> LocalTime,
     ) {
         let targets = &self.proxies[proxy].targets;
-        self.send_to(targets, level, tag, message, structured, local_time);
+        let line = Line {
+            level,
+            tag,
+            message,
+            structured,
+        };
+        self.send_to(targets, line, local_time, None);
     }
 
     /// [`Logs::send`] to the `log` lines of the `log-forward` section at
@@ -250,7 +378,13 @@ impl Logs {
         let section = &self.forward_sections[section];
         let tag = section.proxy.logging.tag.as_deref();
         let cut = &message[..message.len().min(self.size.saturating_sub(1))];
-        self.send_to(section.targets(), level, tag, cut, b"- ", local_time);
+        let line = Line {
+            level,
+            tag,
+            message: cut,
+            structured: b"- ",
+        };
+        self.send_to(section.targets(), line, local_time, None);
     }
 
     /// A line for the sink `name`, without any metadata (`LOG_HEADER_NONE`).
@@ -270,30 +404,35 @@ impl Logs {
 
     /// [`Logs::send`] to the `log` lines of `global`.
     pub fn send_global(&self, level: u8, message: &[u8], local_time: fn(i64) -> LocalTime) {
-        self.send_to(&self.global, level, None, message, b"- ", local_time);
+        let line = Line {
+            level,
+            tag: None,
+            message,
+            structured: b"- ",
+        };
+        self.send_to(&self.global, line, local_time, None);
     }
 
+    /// `__send_log()`: a line of the proxy's own, or of a stream or session
+    /// with its `event`.
     fn send_to(
         &self,
         targets: &[Target],
-        level: u8,
-        tag: Option<&[u8]>,
-        message: &[u8],
-        structured: &[u8],
+        line: Line<'_>,
         local_time: fn(i64) -> LocalTime,
+        event: Option<&mut Event<'_>>,
     ) {
         let pid = std::process::id().to_string();
-        // Trailing spaces of the structured data are dropped.
-        let end = structured.iter().rposition(|&c| c != b' ');
         let meta = Metadata {
             host: self.host.as_deref().unwrap_or_default(),
-            tag: tag.unwrap_or(&self.tag),
+            tag: line.tag.unwrap_or(&self.tag),
             pid: pid.as_bytes(),
-            structured: &structured[..end.map_or(0, |at| at + 1)],
+            structured: trimmed_data(line.structured),
             ..Metadata::default()
         };
         let clock = Clock::now(local_time);
-        self.deliver(targets, (Some(level), None), &meta, clock, message);
+        let level = (Some(line.level), None);
+        self.deliver(targets, level, &meta, clock, line.message, event);
     }
 
     /// Sends a message to those of `targets` which want its level. One
@@ -306,11 +445,8 @@ impl Logs {
         meta: &Metadata<'_>,
         clock: Clock,
         message: &[u8],
+        mut event: Option<&mut Event<'_>>,
     ) {
-        let empty = message.is_empty();
-        // historically some messages end with newlines or zeros
-        let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
-        let message = &message[..end.map_or(0, |at| at + 1)];
         let mut number = 0;
         for target in targets {
             let logger = &target.logger;
@@ -318,36 +454,89 @@ impl Logs {
                 continue;
             }
             number += 1;
-            if empty {
+            let profile = event
+                .as_ref()
+                .and_then(|e| e.profile)
+                .or(target.profile.as_deref());
+            let mut message = Cow::Borrowed(message);
+            let mut structured = None;
+            if let (Some(profile), Some(event)) = (profile, event.as_deref_mut()) {
+                match profile::apply(profile, event) {
+                    Outcome::Dropped => continue,
+                    Outcome::Line(own, data) => {
+                        message = own.map_or(message, Cow::Owned);
+                        structured = data;
+                    }
+                }
+            }
+            if message.is_empty() {
                 continue;
             }
+            let tag = profile.and_then(|p| p.tag.as_deref());
+            let meta = Metadata {
+                tag: tag.unwrap_or(meta.tag),
+                structured: structured.as_deref().map_or(meta.structured, trimmed_data),
+                ..*meta
+            };
             let priority = (
                 facility.unwrap_or(logger.facility),
                 level.map_or(logger.min_level, |level| level.max(logger.min_level)),
             );
-            if let Destination::Ring(at) = target.destination {
-                if let Some(sink) = self.sinks.get(at) {
-                    let header = Header {
-                        format: logger.format,
-                        facility: priority.0,
-                        level: priority.1,
-                        meta: *meta,
-                        clock,
-                    };
-                    // Room is left for the line feed a forwarder may add.
-                    let longest = (logger.max_len as usize).saturating_sub(1);
-                    sink.write(&header, longest, message);
-                }
-                continue;
+            self.emit(target, number, priority, &meta, clock, &message);
+        }
+    }
+
+    /// One line to one target (`__do_send_log`).
+    fn emit(
+        &self,
+        target: &Target,
+        number: usize,
+        priority: (u8, u8),
+        meta: &Metadata<'_>,
+        clock: Clock,
+        message: &[u8],
+    ) {
+        let logger = &target.logger;
+        let chosen;
+        let destination = match target.destination {
+            Destination::Backend(at) => {
+                let shared = self.shared.get().and_then(Weak::upgrade);
+                // `log-hash` reads the message with its line feeds.
+                let server = shared.and_then(|s| self.backends.get(at)?.destination(&s, message));
+                let Some(server) = server else {
+                    self.dropped.fetch_add(1, Ordering::Relaxed);
+                    return;
+                };
+                chosen = server;
+                &chosen
             }
-            let mut line = Vec::new();
-            header::build(&mut line, logger.format, priority, meta, &clock);
-            line.extend_from_slice(message);
-            line.truncate((logger.max_len as usize).saturating_sub(1));
-            line.push(b'\n');
-            if let Err(error) = target::send(&target.destination, &line) {
-                self.failed(number, &error);
+            _ => &target.destination,
+        };
+        // historically some messages end with newlines or zeros
+        let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
+        let message = &message[..end.map_or(0, |at| at + 1)];
+        if let Destination::Ring(at) = *destination {
+            if let Some(sink) = self.sinks.get(at) {
+                let header = Header {
+                    format: logger.format,
+                    facility: priority.0,
+                    level: priority.1,
+                    meta: *meta,
+                    clock,
+                };
+                // Room is left for the line feed a forwarder may add.
+                let longest = (logger.max_len as usize).saturating_sub(1);
+                sink.write(&header, longest, message);
             }
+            return;
+        }
+        let mut line = Vec::new();
+        header::build(&mut line, logger.format, priority, meta, &clock);
+        line.extend_from_slice(message);
+        line.truncate((logger.max_len as usize).saturating_sub(1));
+        line.push(b'\n');
+        if let Err(error) = target::send(destination, &line) {
+            self.failed(number, &error);
         }
     }
 
@@ -389,7 +578,13 @@ mod tests {
             origin: Default::default(),
             ring_number: None,
         };
-        let target = Target::new(&logger, &Sinks::default());
+        let sinks = Sinks::default();
+        let named = Named {
+            sinks: &sinks,
+            backends: &[],
+            profiles: &[],
+        };
+        let target = Target::new(&logger, named);
         let taken: Vec<bool> = (0..10).map(|_| target.takes()).collect();
         let expected = [true, false, true, false, false];
         assert_eq!(taken, [expected, expected].concat());

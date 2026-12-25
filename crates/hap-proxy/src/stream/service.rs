@@ -143,9 +143,11 @@ impl Outgoing<'_> {
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             let frontend = &shared.proxies[stream.session.frontend];
-            stream
-                .captured
-                .headers(frontend, Direction::Response, &stream.response);
+            if log::captures_headers(stream) {
+                stream
+                    .captured
+                    .headers(frontend, Direction::Response, &stream.response);
+            }
             self.facts.status = status;
             if let Some(filters) = &self.filters {
                 self.facts.body_size = 0;

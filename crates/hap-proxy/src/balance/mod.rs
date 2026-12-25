@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use hap_config::proxy::Server;
 use hap_config::proxy::connections::HashAffinity;
 use hap_config::proxy::options::Flags;
-use hap_config::proxy::{Balance, Proxy};
+use hap_config::proxy::{Balance, Mode, Proxy};
 use hap_sample::SmpType;
 use hap_sample::expr::Expr;
 use parking_lot::{Mutex, RwLock};
@@ -53,9 +53,15 @@ enum Source {
     Address,
     Uri(UriOptions),
     Parameter(Vec<u8>),
-    Header { name: Vec<u8>, domain_only: bool },
+    Header {
+        name: Vec<u8>,
+        domain_only: bool,
+    },
     RdpCookie(Vec<u8>),
     Expression(Expr),
+    /// `log-hash` of a `mode log` backend: the hash of the message, which
+    /// [`Balancer::pick_log`] is given.
+    Log,
 }
 
 #[derive(Debug)]
@@ -269,7 +275,8 @@ impl Balancer {
                 .map_or(Algorithm::Random { draws: 0 }, |e| {
                     hash(Source::Expression(e))
                 }),
-            // Only for `mode log`, and round robin anywhere else.
+            Balance::LogHash(_) if proxy.mode == Mode::Log => hash(Source::Log),
+            // The configuration has fallen back to round robin.
             Balance::LogHash(_) => Algorithm::RoundRobin(Vec::new()),
         };
         // Map-based algorithms keep their tables small (`init_server_map`),
@@ -512,6 +519,38 @@ impl Balancer {
         self.pick_avoiding(group, request, None)
     }
 
+    /// The server for the next message of a `mode log` backend: `hashed` is
+    /// that of `log-hash`, over the message.
+    /// C: __do_send_log_backend
+    pub fn pick_log(&self, group: usize, hashed: Option<u32>) -> Option<usize> {
+        let members = self.members.read();
+        if members.weight == 0 {
+            return None;
+        }
+        match (&self.algorithm, &members.lookup) {
+            // One point on the ring, however many draws `random` names.
+            (Algorithm::Random { .. }, Lookup::Ring(ring)) => {
+                self.on_ring(&members, ring, random(), None)
+            }
+            (Algorithm::Hash(Source::Log), Lookup::Map(map)) => map.by_hash(hashed?),
+            (Algorithm::Sticky, &Lookup::Sticky(server)) => server,
+            (Algorithm::RoundRobin(groups), _) => match members.class()? {
+                Class::One(server) => Some(server),
+                class => {
+                    let backup = matches!(class, Class::Backups);
+                    let mut trees = groups[group % groups.len()].lock();
+                    trees[usize::from(backup)].next(None, |server| self.load.has_room(server))
+                }
+            },
+            _ => None,
+        }
+    }
+
+    /// The hash of `hash-type`.
+    pub fn hash(&self, key: &[u8]) -> u32 {
+        self.hasher.hash(key)
+    }
+
     /// The server for the next stream of a thread of `group`, `None` if
     /// there is none to choose or all of them are full. `avoid` is taken only
     /// if no other is at hand.
@@ -623,6 +662,8 @@ impl Balancer {
         // expression.
         let hash = |key: &[u8]| if alone { 0 } else { hasher.hash(key) };
         match source {
+            // A stream has no message to hash: the round robin is left.
+            Source::Log => None,
             Source::Address => {
                 let address = request.source()?;
                 Some(if alone { 0 } else { hasher.source(address) })

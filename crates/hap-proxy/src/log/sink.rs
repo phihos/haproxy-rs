@@ -223,11 +223,17 @@ impl Sinks {
             let mut description = b"created from log directive declared into '".to_vec();
             description.extend_from_slice(file);
             description.extend(format!("' at line {line}").into_bytes());
-            let out = Out::Ring(Arc::new(Ring::new(IMPLICIT_SIZE)));
-            self.list
-                .push(Sink::new(name, &description, out, WireFormat::Unset));
-            self.list.len() - 1
+            self.add(name, &description, IMPLICIT_SIZE)
         })
+    }
+
+    /// A ring of `size` bytes for one server, which takes the headers of
+    /// whoever writes (`sink_new_from_srv()`).
+    pub fn add(&mut self, name: &[u8], description: &[u8], size: u64) -> usize {
+        let out = Out::Ring(Arc::new(Ring::new(size)));
+        self.list
+            .push(Sink::new(name, description, out, WireFormat::Unset));
+        self.list.len() - 1
     }
 
     pub fn list(&self) -> &[Sink] {

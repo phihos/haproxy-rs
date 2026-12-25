@@ -167,6 +167,9 @@ pub enum Action {
         profile: Option<Vec<u8>>,
         /// Names of `loggers` sections, separated by commas.
         loggers: Option<Vec<u8>>,
+        /// The file and line of the rule, which tell it from others: a rule of
+        /// `defaults` is one in all proxies.
+        place: (Vec<u8>, u32),
     },
     /// `add-acl`, `del-acl`, `del-map` and `set-map`
     UpdateMap {
@@ -723,12 +726,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetTos { .. }
             | Action::SetLogLevel(_)
             | Action::SetNice(_)
-            // Its profile and loggers are read, not yet followed.
-            | Action::DoLog {
-                profile: None,
-                loggers: None,
-                ..
-            }
+            | Action::DoLog { .. }
             | Action::WaitForHandshake
             | Action::CacheUse { .. }
             | Action::CacheStore(_)

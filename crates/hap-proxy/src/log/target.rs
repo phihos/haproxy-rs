@@ -11,6 +11,7 @@ use std::os::unix::net::{SocketAddr as UnixAddr, UnixDatagram};
 use hap_config::proxy::logging::{LogTarget, Logger};
 use hap_core::addr::Address;
 
+use super::backend::LogBackend;
 use super::sink::Sinks;
 
 /// The name of the ring of a `log` line to a stream server.
@@ -28,7 +29,9 @@ pub(super) enum Destination {
     Fd(i32),
     /// A ring, by its place in the sinks.
     Ring(usize),
-    /// Log backends and the like, with which nothing starts.
+    /// A `mode log` backend, by its place among them.
+    Backend(usize),
+    /// What nothing starts with.
     None,
 }
 
@@ -36,7 +39,7 @@ pub(super) enum Destination {
 const UNIX_PATH: usize = 108;
 
 impl Destination {
-    pub fn new(logger: &Logger, sinks: &Sinks) -> Destination {
+    pub fn new(logger: &Logger, sinks: &Sinks, backends: &[LogBackend]) -> Destination {
         let parsed = match &logger.target {
             LogTarget::Address(parsed) => parsed,
             LogTarget::Ring(name) => {
@@ -49,7 +52,12 @@ impl Destination {
                     .position(&implicit_name(logger))
                     .map_or(Destination::None, Destination::Ring);
             }
-            LogTarget::Backend(_) => return Destination::None,
+            LogTarget::Backend(name) => {
+                return backends
+                    .iter()
+                    .position(|b| &b.name == name)
+                    .map_or(Destination::None, Destination::Backend);
+            }
         };
         let port = parsed.port as u16;
         match &parsed.address {
@@ -124,7 +132,7 @@ pub(super) fn send(destination: &Destination, line: &[u8]) -> io::Result<()> {
             unix(&mut sockets.unix)?.send_to_addr(line, &to).map(drop)
         }
         Destination::Fd(fd) => hap_net::write_line(*fd, line),
-        // The sinks see to rings.
-        Destination::Ring(_) | Destination::None => Ok(()),
+        // The sinks see to rings, and a backend chooses one of the others.
+        Destination::Ring(_) | Destination::Backend(_) | Destination::None => Ok(()),
     })
 }

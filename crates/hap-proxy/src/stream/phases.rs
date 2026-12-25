@@ -121,10 +121,13 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     }
     analyse::after(stream, ana::REQ_WAIT_HTTP);
     stream.cache = filters::cache::transaction(&stream.request);
-    stream
-        .captured
-        .headers(frontend, Direction::Request, &stream.request);
+    // A line of the step `request` comes before the captures.
     log::request_read(stream);
+    if log::captures_headers(stream) {
+        stream
+            .captured
+            .headers(frontend, Direction::Request, &stream.request);
+    }
     // wait for the body: `option http-buffer-request` of the proxy the stream
     // is on, the frontend unless it was upgraded.
     analyse::before(stream, ana::REQ_HTTP_BODY);

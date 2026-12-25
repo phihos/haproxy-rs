@@ -627,7 +627,7 @@ pub(crate) async fn run(
     stream.pipe = Some(Box::new(pipe));
     stream.count_stream(true);
     crate::stream::debug::accepted(&stream);
-    log::accepted(&stream);
+    log::accepted(&mut stream);
     let mut held = None;
     let kill = stream.kill.clone();
     let ran = crate::stream::counted(&kill, async {

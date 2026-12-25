@@ -8,8 +8,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_config::proxy::Server;
 use hap_config::proxy::server::LogProto;
+use hap_config::proxy::{Mode, Proxy, Server};
 use hap_config::sections::ring::Ring as Section;
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, Transcript, Transport, connect};
@@ -30,9 +30,6 @@ use crate::server::millis;
 const AGAIN: Duration = Duration::from_secs(1);
 /// The longest wait before a refused connection is tried once more.
 const TURN_AROUND: Duration = Duration::from_secs(1);
-/// The connections tried after a failed one, before giving up for a while
-/// (`retries`).
-const RETRIES: u32 = 1;
 
 /// Where to connect.
 #[derive(Debug)]
@@ -45,6 +42,12 @@ struct Peer {
     tls: Option<(Arc<Client>, Option<Vec<u8>>)>,
     connect: Option<Duration>,
     server: Option<Duration>,
+    /// The connections tried after a failed one, before giving up for a while
+    /// (`retries`).
+    retries: u32,
+    /// The proxy and server whose address is that of the moment, which
+    /// `set server` changes.
+    of: Option<(usize, usize)>,
 }
 
 /// One server of a ring, and its place in it.
@@ -71,6 +74,32 @@ struct NoStream;
 
 impl Context for NoStream {}
 
+/// How the server of the proxy `proxy` is reached.
+fn peer(
+    shared: &Shared,
+    clients: &crate::server::tls::Clients,
+    proxy: &Proxy,
+    key: (usize, usize),
+    server: &Server,
+) -> Result<Peer, String> {
+    clients.add(&shared.global, proxy, key, server, &shared.global.tls.store)?;
+    let tls = (server.settings.ssl.enabled == 1)
+        .then(|| clients.of_traffic(key.0, key.1))
+        .flatten()
+        .map(|client| (client, server_name(server)));
+    Ok(Peer {
+        address: address(server),
+        port: server.address.port as u16,
+        counted: server.settings.log_proto == LogProto::OctetCount,
+        max_reuse: server.settings.max_reuse,
+        tls,
+        connect: millis(proxy.timeouts.connect),
+        server: millis(proxy.timeouts.server),
+        retries: proxy.retries.max(0) as u32,
+        of: None,
+    })
+}
+
 /// Those of the `ring` sections' servers. The error says why one cannot be
 /// served.
 pub(crate) fn of_rings(shared: &Shared, sections: &[Section]) -> Result<Vec<Forwarder>, String> {
@@ -85,22 +114,31 @@ pub(crate) fn of_rings(shared: &Shared, sections: &[Section]) -> Result<Vec<Forw
         };
         let proxy = &section.proxy;
         for (number, server) in proxy.servers.iter().enumerate() {
-            let key = (at, number);
-            clients.add(&shared.global, proxy, key, server, &shared.global.tls.store)?;
-            let tls = (server.settings.ssl.enabled == 1)
-                .then(|| clients.of_traffic(at, number))
-                .flatten()
-                .map(|client| (client, server_name(server)));
-            let peer = Peer {
-                address: address(server),
-                port: server.address.port as u16,
-                counted: server.settings.log_proto == LogProto::OctetCount,
-                max_reuse: server.settings.max_reuse,
-                tls,
-                connect: millis(proxy.timeouts.connect),
-                server: millis(proxy.timeouts.server),
-            };
+            let peer = peer(shared, &clients, proxy, (at, number), server)?;
             // The start has refused more servers than a ring has places.
+            let reader = Reader::attach(ring).ok_or("too many servers on a ring")?;
+            all.push(Forwarder::new(peer, reader));
+        }
+    }
+    Ok(all)
+}
+
+/// Those of the servers of `mode log` backends which are reached by a stream,
+/// each with its own ring. C: sink_new_from_srv()
+pub(crate) fn of_backends(shared: &Shared) -> Result<Vec<Forwarder>, String> {
+    let clients = crate::server::tls::Clients::default();
+    let mut all = Vec::new();
+    for (at, proxy) in shared.proxies.iter().enumerate() {
+        if proxy.mode != Mode::Log {
+            continue;
+        }
+        for (number, server) in proxy.servers.iter().enumerate() {
+            let name = [&proxy.name[..], b"/", &server.name[..]].concat();
+            let Some(ring) = shared.logs.sinks.find(&name).and_then(|s| s.ring()) else {
+                continue;
+            };
+            let mut peer = peer(shared, &clients, proxy, (at, number), server)?;
+            peer.of = Some((at, number));
             let reader = Reader::attach(ring).ok_or("too many servers on a ring")?;
             all.push(Forwarder::new(peer, reader));
         }
@@ -125,6 +163,8 @@ pub(super) fn implicit(
         tls: None,
         connect: Some(Duration::from_secs(1)),
         server: Some(Duration::from_secs(5)),
+        retries: 1,
+        of: None,
     };
     Some(Forwarder::new(peer, Reader::attach(ring)?))
 }
@@ -207,9 +247,14 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
         max_fd: shared.max_fd,
         ..ConnectOptions::default()
     };
-    for retries in (0..=RETRIES).rev() {
+    for retries in (0..=peer.retries).rev() {
+        let (address, port) = peer
+            .of
+            .and_then(|(proxy, server)| shared.states[proxy].servers.get(server))
+            .map(|server| server.settings())
+            .map_or((peer.address.clone(), peer.port), |s| (s.address, s.port));
         let connecting = async {
-            let connecting = connect(&peer.address, peer.port, &options).ok()?;
+            let connecting = connect(&address, port, &options).ok()?;
             connecting.established().await.ok()
         };
         let made = match peer.connect {

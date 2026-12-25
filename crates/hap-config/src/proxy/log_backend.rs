@@ -2,6 +2,7 @@
 //! complete.
 //! C: log.c: postcheck_log_backend()
 
+use hap_core::addr::SockType;
 use hap_core::msg;
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::{Cast, SmpType};
@@ -10,6 +11,7 @@ use super::sample::Surroundings;
 use super::{Balance, Caps, Mode, Proxy, SampleState};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
+use crate::sections::ring::RING_LEAST;
 
 /// Drops what such a backend cannot use, says so, and refuses what it cannot
 /// do. A fatal result ends the start.
@@ -43,7 +45,10 @@ pub(super) fn post_check(
         ));
         return status | ErrorCode::ALERT_FATAL;
     }
-    if let Some(why) = log_hash(proxy, global, system, state, diag).or_else(|| mixed(proxy)) {
+    let why = log_hash(proxy, global, system, state, diag)
+        .or_else(|| rings(proxy, diag))
+        .or_else(|| mixed(proxy));
+    if let Some(why) = why {
         let head = [b"log backend '", &name[..], b"': failed to initialize: "].concat();
         diag.alert([&head[..], &why, b"."].concat());
         status |= ErrorCode::ALERT_FATAL;
@@ -94,7 +99,7 @@ fn ignore(proxy: &mut Proxy, diag: &mut Diagnostics) -> ErrorCode {
         say("use \"use-server\" rules", "They");
         proxy.server_rules.clear();
     }
-    if proxy.logging.steps.is_some() {
+    if proxy.log_steps().is_some() {
         say("use \"log-steps\"", "It");
     }
     status
@@ -142,6 +147,26 @@ fn log_hash(
             None
         }
     }
+}
+
+/// The ring of a server reached by a stream has to hold its header and
+/// something.
+fn rings(proxy: &Proxy, diag: &mut Diagnostics) -> Option<Vec<u8>> {
+    let server = proxy.servers.iter().find(|s| {
+        s.address.transport == SockType::Stream && (1..RING_LEAST).contains(&s.settings.log_bufsize)
+    })?;
+    diag.alert(
+        [
+            b"unable to create a new sink buffer for server '",
+            &proxy.name[..],
+            b"/",
+            &server.name[..],
+            b"'.",
+        ]
+        .concat(),
+    );
+    let head = b"error when creating sink from '";
+    Some([head, &server.name[..], b"' log server"].concat())
 }
 
 /// The servers of one backend are all reached by datagrams or all by streams.

@@ -198,6 +198,16 @@ pub struct FormatLine {
 /// The format of the structured data of RFC 5424 messages.
 const RFC5424_SD_FORMAT: &str = "- ";
 
+/// What the `log-steps` lines of a section and of its `defaults` have said.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Steps {
+    /// A bit per entry of the step names; none for all of them.
+    pub named: u64,
+    /// The section has a line of its own: one of `defaults` alone does not
+    /// make the steps count (C: `to_log` is copied without some of its bits).
+    pub own: bool,
+}
+
 /// The logging settings of a section.
 #[derive(Debug, Default, Clone)]
 pub struct LogSettings {
@@ -214,8 +224,8 @@ pub struct LogSettings {
     pub unique_id_header: Option<Vec<u8>>,
     /// `log-tag`
     pub tag: Option<Vec<u8>>,
-    /// `log-steps`, a bit per entry of the step names; all for `all`.
-    pub steps: Option<u64>,
+    /// `log-steps`
+    pub steps: Option<Steps>,
     /// `option httplog clf` was given.
     pub clf: bool,
 }
@@ -228,6 +238,10 @@ impl LogSettings {
         self.unique_id_header.clone_from(&from.unique_id_header);
         self.tag.clone_from(&from.tag);
         if caps.contains(Caps::FE) {
+            self.steps = from.steps.map(|steps| Steps {
+                own: false,
+                ..steps
+            });
             self.format.clone_from(&from.format);
             self.structured.clone_from(&from.structured);
             self.error.clone_from(&from.error);
@@ -422,7 +436,7 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
 
 /// Adds a copy of each of `source` that `loggers` has none of yet, as written
 /// on this line (`dup_logger()`).
-fn copy_loggers(context: &Context, loggers: &mut Vec<Logger>, source: &[Logger]) {
+pub fn copy_loggers(loggers: &mut Vec<Logger>, source: &[Logger], file: &[u8], line: u32) {
     for logger in source {
         let copied = |l: &Logger| {
             let of = l.origin.copy_of.as_ref();
@@ -437,8 +451,8 @@ fn copy_loggers(context: &Context, loggers: &mut Vec<Logger>, source: &[Logger])
             own: Arc::default(),
             copy_of: Some(of.unwrap_or(&logger.origin.own).clone()),
         };
-        copy.file = context.file.to_vec();
-        copy.line = context.line;
+        copy.file = file.to_vec();
+        copy.line = line;
         loggers.push(copy);
     }
 }
@@ -480,7 +494,7 @@ pub(crate) fn parse_logger(
             };
             // A section may name itself: its lines are not all there yet.
             let source = found.loggers.clone();
-            copy_loggers(context, loggers, &source);
+            copy_loggers(loggers, &source, context.file, context.line);
             names = names.get(end + 1..).unwrap_or_default();
         }
         return Ok(());
@@ -489,7 +503,7 @@ pub(crate) fn parse_logger(
         let Some(global) = global else {
             return Err(b"'global' is not supported for a global syslog server".to_vec());
         };
-        copy_loggers(context, loggers, global);
+        copy_loggers(loggers, global, context.file, context.line);
         return Ok(());
     }
     if word(1).is_empty() || word(2).is_empty() {
@@ -497,18 +511,10 @@ pub(crate) fn parse_logger(
         return Err(msg!("expects <address> and <facility> {} as arguments", or));
     }
     let logger = logger(context, words)?;
-    // Log backends and profiles are not served yet.
-    let unserved: Option<&[u8]> = match &logger.target {
-        LogTarget::Ring(_) => None,
-        LogTarget::Backend(_) => Some(b"log backend@"),
-        LogTarget::Stream(_) => None,
-        LogTarget::Address(a) if matches!(a.address, Address::Sockpair(_) | Address::Rhttp) => {
-            Some(b"log sockpair@")
-        }
-        LogTarget::Address(_) => logger.profile.as_ref().map(|_| &b"log profile"[..]),
-    };
-    if let Some(keyword) = unserved {
-        context.not_served(keyword);
+    if let LogTarget::Address(a) = &logger.target
+        && matches!(a.address, Address::Sockpair(_) | Address::Rhttp)
+    {
+        context.not_served(b"log sockpair@");
     }
     loggers.push(logger);
     Ok(())
@@ -605,10 +611,9 @@ fn log_steps(line: &mut Line) -> Outcome {
         return Err(warning(&[line.arg(0), tail.as_slice()]));
     }
     let value = line.statement.arg(1);
-    let mut steps = 0;
-    if value == b"all" {
-        steps = u64::MAX;
-    } else {
+    // Each line adds to what is named; `all` names nothing.
+    let mut named = 0;
+    if value != b"all" {
         let mut rest = value;
         while !rest.is_empty() {
             let end = rest.iter().position(|&c| c == b',').unwrap_or(rest.len());
@@ -619,12 +624,13 @@ fn log_steps(line: &mut Line) -> Outcome {
                     [b"invalid log step name (", step, expected.as_slice()].concat(),
                 ));
             };
-            steps |= 1 << at;
+            named |= 1 << at;
             rest = rest.get(end + 1..).unwrap_or_default();
         }
     }
-    line.proxy.logging.steps = Some(steps);
-    line.context.not_served(b"log-steps");
+    let steps = line.proxy.logging.steps.get_or_insert_default();
+    steps.named |= named;
+    steps.own = true;
     Ok(())
 }
 

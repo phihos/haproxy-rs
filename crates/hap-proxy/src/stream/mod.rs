@@ -368,8 +368,7 @@ impl<'a> Stream<'a> {
     /// rules are done, for a frontend which wants it (`LW_REQ`). Without it
     /// `capture.req.*` give nothing.
     pub(crate) fn keep_request_line(&mut self) {
-        let logs = &self.shared.logs.proxies[self.session.frontend];
-        if logs.needs.contains(log::Needs::REQ) {
+        if log::keeps_request_line(self) {
             let size = self.shared.uri_length;
             let line = self.request.request_line();
             self.uri = line.map(|line| context::format_request_line(line, size));
@@ -386,6 +385,7 @@ impl<'a> Stream<'a> {
         self.record.connect = self.elapsed();
         let timeouts = &self.shared.proxies[self.backend].timeouts;
         self.timeouts.connected(timeouts);
+        log::connect_step(self);
     }
 
     /// The backend is chosen and counts the stream from now on.
@@ -451,7 +451,7 @@ impl<'a> Stream<'a> {
         if !self.upgraded {
             self.count_stream(true);
             debug::accepted(&self);
-            log::accepted(&self);
+            log::accepted(&mut self);
         }
         let kill = self.kill.clone();
         let ran = counted(&kill, async {

@@ -215,6 +215,15 @@ pub(super) fn of(proxy: &Proxy) -> Needs {
     if header(&proxy.captures.response) {
         needs |= Needs::RSPHDR;
     }
+    // A `log-steps` line, also one of `defaults`, waits for everything (C:
+    // `to_log` has every bit). What one of `defaults` alone says lacks the
+    // captures' bits.
+    if logging.steps.is_some() {
+        needs |= Needs::REQ | Needs::RESP | Needs::BYTES | Needs::OTHER;
+    }
+    if proxy.log_steps().is_some() {
+        needs |= Needs::REQHDR | Needs::RSPHDR;
+    }
     // `option logasap` does not wait for the end.
     if proxy
         .options

@@ -49,6 +49,8 @@ pub struct Start<'a> {
     /// The `ring` sections.
     pub rings: Vec<hap_config::sections::ring::Ring>,
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
+    pub log_profiles: Vec<hap_config::sections::log_profile::LogProfile>,
+    pub loggers: Vec<hap_config::sections::loggers::LoggerSection>,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -79,6 +81,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         caches,
         rings,
         forwards,
+        log_profiles,
+        loggers,
         mailers,
         env,
         unserved,
@@ -357,6 +361,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         sinks: std::mem::take(&mut proxies.sample.sinks),
         rings,
         forwards,
+        profiles: log_profiles,
+        loggers,
     };
     let list = std::mem::take(&mut proxies.list);
     let vars = std::mem::take(&mut proxies.sample.vars);

@@ -312,6 +312,21 @@ impl Proxy {
         Proxy::new(b"CFG", Caps::empty(), 0)
     }
 
+    /// The steps a stream of this frontend is logged at, one bit per step
+    /// name and none for all of them, if `log-steps` decides that rather than
+    /// what the formats wait for. `option logasap` takes it back (C: `to_log`
+    /// is no longer `LW_LOGSTEPS`).
+    pub fn log_steps(&self) -> Option<u64> {
+        let steps = self.logging.steps?;
+        let early = self.options.on.contains(options::Flags::LOGASAP);
+        // All three kinds of capture give back the bits which a `log-steps`
+        // of `defaults` lacks.
+        let restored = self.captures.cookie.is_some()
+            && !self.captures.request.is_empty()
+            && !self.captures.response.is_empty();
+        ((steps.own || restored) && !early).then_some(steps.named)
+    }
+
     /// Whether a `default-server` line declared this name.
     pub fn has_default_server(&self, name: &[u8]) -> bool {
         self.named_defaults.iter().any(|d| d.name == name)

@@ -286,6 +286,7 @@ pub(super) fn do_log(a: &mut Args) -> Parsed {
         origin,
         profile,
         loggers,
+        place: (a.context.file.to_vec(), a.context.line),
     })
 }
 

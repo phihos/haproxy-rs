@@ -464,12 +464,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetTos { .. }
             | Action::SetLogLevel(_)
             | Action::SetNice(_)
-            // Its profile and loggers are read, not yet followed.
-            | Action::DoLog {
-                profile: None,
-                loggers: None,
-                ..
-            }
+            | Action::DoLog { .. }
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
             | Action::TrackSc { .. }

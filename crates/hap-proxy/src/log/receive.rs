@@ -104,6 +104,7 @@ pub(crate) fn message(
         &meta,
         clock,
         parsed.message,
+        None,
     );
 }
 

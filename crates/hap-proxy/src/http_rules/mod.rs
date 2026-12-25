@@ -167,7 +167,7 @@ pub trait Target: LogContext {
     /// `set-log-level`, `None` being `silent`.
     fn set_log_level(&mut self, level: Option<u8>);
     /// `do-log`, for the rule set `origin` names.
-    fn do_log(&mut self, origin: &'static str);
+    fn do_log(&mut self, rule: &crate::log::DoLog<'_>);
     /// `track-sc*` and the `sc-*` actions, in a rule of `proxy`.
     fn table_action(&mut self, action: &Action, proxy: &[u8], phase: Phase);
     /// The class, or else the offset, by which the stream is queued.
@@ -555,7 +555,17 @@ pub(crate) fn connection_action(action: &Action, target: &mut dyn Target) {
             }
         }
         Action::SetLogLevel(level) => target.set_log_level(*level),
-        Action::DoLog { origin, .. } => target.do_log(origin),
+        Action::DoLog {
+            origin,
+            profile,
+            loggers,
+            place,
+        } => target.do_log(&crate::log::DoLog {
+            origin,
+            profile: profile.as_deref(),
+            loggers: loggers.as_deref(),
+            place: (&place.0, place.1),
+        }),
         _ => {}
     }
 }

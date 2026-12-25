@@ -30,6 +30,9 @@ pub const SECTION: Section = Section {
 const BUFFER_SIZE: u64 = 16384;
 /// What the header of the storage takes of a ring's size.
 const STORAGE: u64 = 192;
+/// The smallest area a ring can be made in: the header, the first byte and one
+/// more (`ring_make_from_area()`).
+pub(crate) const RING_LEAST: i32 = STORAGE as i32 + 2;
 /// The largest size C takes (`RING_TAIL_LOCK`).
 const LARGEST: u64 = 1 << 63;
 /// The largest allocation that can be expected to work.
