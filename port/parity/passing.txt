@@ -90,6 +90,7 @@ reg-tests/converter/be_sort.vtc
 reg-tests/converter/bytes.vtc
 reg-tests/converter/digest.vtc
 reg-tests/converter/field.vtc
+reg-tests/converter/fix.vtc
 reg-tests/converter/has_ctl.vtc
 reg-tests/converter/hmac.vtc
 reg-tests/converter/iif.vtc
@@ -97,6 +98,8 @@ reg-tests/converter/json.vtc
 reg-tests/converter/json_query.vtc
 reg-tests/converter/le2dec.vtc
 reg-tests/converter/map_variants.vtc
+reg-tests/converter/mqtt.vtc
+reg-tests/converter/net_helper.vtc
 reg-tests/converter/param.vtc
 reg-tests/converter/reverse.vtc
 reg-tests/converter/reverse_dom.vtc
@@ -195,6 +198,7 @@ reg-tests/http-rules/declare_capture.vtc
 reg-tests/http-rules/default_rules.vtc
 reg-tests/http-rules/del_header.vtc
 reg-tests/http-rules/except-forwardfor-originalto.vtc
+reg-tests/http-rules/forwarded-header-7239.vtc
 reg-tests/http-rules/h1or2_to_h1c.vtc
 reg-tests/http-rules/headers_bin.vtc
 reg-tests/http-rules/http-err-fail.vtc
@@ -237,6 +241,9 @@ reg-tests/lua/lua_socket.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/mailers/healthcheckmail.vtc
+reg-tests/protobuf/grpc.vtc
+reg-tests/protobuf/nested_and_flat.vtc
+reg-tests/protobuf/ungrpc_realign.vtc
 reg-tests/proxy/checkcache.vtc
 reg-tests/proxy/cli_add_backend.vtc
 reg-tests/proxy/cli_del_backend.vtc
