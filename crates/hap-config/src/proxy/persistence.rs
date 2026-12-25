@@ -450,7 +450,6 @@ pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
         .iter()
         .map(|server| server.settings.cookie.clone())
         .collect();
-    let text = String::from_utf8_lossy;
     for (at, server) in proxy.servers.iter().enumerate() {
         let Some(address) = ip_of(server) else {
             continue;
@@ -478,7 +477,7 @@ pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
                 continue;
             }
             if cookies[other].as_deref() == Some(&cookie[..]) {
-                let (kind, name) = (proxy.type_name(), text(&proxy.name));
+                let (kind, name) = (proxy.type_name(), &proxy.name);
                 diag.warning(msg!(
                     "We generated two equal cookies for two different servers in {} '{}' \
                      ('{}/{}' and '{}/{}').\nPlease change the secret key for {} '{}'.",

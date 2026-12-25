@@ -69,7 +69,7 @@ fn address_in_use() {
     assert!(receiver.is_none());
     assert_eq!(status.flags, RETRY_ALERT);
     assert_eq!(
-        status.message.expect("message"),
+        String::from_utf8_lossy(&status.message.expect("message")),
         format!("cannot bind socket (Address already in use) for [127.0.0.1:{port}]")
     );
 }
@@ -83,7 +83,7 @@ fn descriptor_limit() {
     let (status, _) = bind_receiver(&inet(0), None, &options);
     assert_eq!(status.flags, FATAL_ALERT | ErrorFlags::ABORT);
     assert_eq!(
-        status.message.expect("message"),
+        String::from_utf8_lossy(&status.message.expect("message")),
         "not enough free sockets (raise '-n' parameter) for [127.0.0.1:0]"
     );
 }
@@ -139,7 +139,7 @@ fn unix_errors() {
     let (status, _) = bind_receiver(&unix(&path), None, &options());
     assert_eq!(status.flags, FATAL_ALERT);
     assert_eq!(
-        status.message.expect("message"),
+        String::from_utf8_lossy(&status.message.expect("message")),
         format!(
             "cannot bind UNIX socket (No such file or directory) [{}]",
             path.display()
@@ -148,7 +148,7 @@ fn unix_errors() {
     let long = scratch("long").join("x".repeat(100));
     let (status, _) = bind_receiver(&unix(&long), None, &options());
     assert_eq!(
-        status.message.expect("message"),
+        String::from_utf8_lossy(&status.message.expect("message")),
         format!(
             "name too long for UNIX socket (limit usually 97) [{}]",
             long.display()
@@ -171,7 +171,7 @@ fn abstract_names() {
     let (status, _) = bind_receiver(&endpoint(Address::Abns(name.clone())), None, &options());
     assert_eq!(status.flags, RETRY_ALERT);
     assert_eq!(
-        status.message.expect("message"),
+        String::from_utf8_lossy(&status.message.expect("message")),
         format!(
             "cannot bind UNIX socket (already in use) [abns@{}]",
             String::from_utf8_lossy(&name)

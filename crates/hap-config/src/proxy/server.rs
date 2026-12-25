@@ -181,12 +181,12 @@ pub(crate) fn peer_server(line: &mut Line, parse_address: bool) -> (Outcome, Pee
 fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     let statement = line.statement;
     let keyword = statement.arg(0);
-    let file = String::from_utf8_lossy(line.context.file).into_owned();
+    let file = line.context.file.to_vec();
     let at = match kind {
-        Kind::Dynamic => String::new(),
-        _ => format!("[{file}:{}] : ", line.context.line),
+        Kind::Dynamic => Vec::new(),
+        _ => msg!("[{}:{}] : ", file, line.context.line),
     };
-    let mut prefix = Prefix::new(at.clone().into_bytes());
+    let mut prefix = Prefix::new(at.clone());
 
     if kind != Kind::Default && line.proxy.caps.contains(Caps::DEF) {
         let message = [b"'", keyword, b"' not allowed in 'defaults' section."].concat();
@@ -194,8 +194,8 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     }
     if !line.proxy.caps.contains(Caps::BE) {
         let message = [
-            b"parsing ",
-            format!("[{file}:{}]", line.context.line).as_bytes(),
+            &b"parsing "[..],
+            msg!("[{}:{}]", file, line.context.line).as_slice(),
             b" : '",
             keyword,
             b"' not allowed because ",
@@ -334,7 +334,7 @@ fn address_part(
     line: &mut Line,
     kind: Kind,
     prefix: &mut Prefix,
-    at: &str,
+    at: &[u8],
     parsed: &mut Parsed,
     peer: &mut PeerLine,
 ) -> Result<usize, Failure> {
@@ -372,8 +372,8 @@ fn address_part(
         return Err(reject(line, prefix, &message));
     }
     let label = [
-        at.as_bytes(),
-        b"'",
+        at,
+        &b"'"[..],
         // The object is named, whatever the keyword of the line.
         if template {
             b"server-template"

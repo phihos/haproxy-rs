@@ -151,12 +151,9 @@ fn report(
         &line.file,
         format!(":{}] for {kind} ", line.line).as_bytes(),
         name,
-        format!(
-            ": protocol {}: {}.",
-            rank(protocol).1,
-            status.message.as_deref().unwrap_or_default()
-        )
-        .as_bytes(),
+        format!(": protocol {}: ", rank(protocol).1).as_bytes(),
+        status.message.as_deref().unwrap_or_default(),
+        b".",
     ]
     .concat();
     if status.flags.contains(ErrorFlags::ALERT) {

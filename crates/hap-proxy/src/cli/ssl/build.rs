@@ -106,17 +106,13 @@ pub(super) fn instance(
         .map_or(line.tls.verify, |e| e.verify);
     let ca = |t: &BindTls| t.ca_file.is_some() || t.ca_verify_file.is_some();
     if verify != ClientVerify::None && !ca(&line.tls) && !entry.is_some_and(ca) {
-        let place = format!(
-            "' at [{}:{}].\n",
-            String::from_utf8_lossy(&line.file),
-            line.line
-        );
+        let place = hap_core::msg!("' at [{}:{}].\n", &line.file, line.line);
         return Err(message(&[
             b"Proxy '",
             &proxy.name,
             b"': verify is enabled but no CA file specified for bind '",
             &line.argument,
-            place.as_bytes(),
+            &place,
         ]));
     }
     let Some(served) = served_line(

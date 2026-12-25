@@ -31,7 +31,7 @@ bitflags! {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
     pub flags: ErrorFlags,
-    pub message: Option<String>,
+    pub message: Option<Vec<u8>>,
 }
 
 /// Where to listen.
@@ -211,15 +211,12 @@ fn inet_name(endpoint: &Endpoint) -> String {
 }
 
 /// `sa2str()` of a UNIX address.
-fn unix_name(address: &Address) -> String {
-    let c_string = |b: &[u8]| {
-        let b = b.split(|&c| c == 0).next().unwrap_or_default();
-        String::from_utf8_lossy(b).into_owned()
-    };
+fn unix_name(address: &Address) -> Vec<u8> {
+    let c_string = |b: &[u8]| b.split(|&c| c == 0).next().unwrap_or_default().to_vec();
     match address {
         Address::Unix(path) => c_string(path),
-        Address::Abns(name) | Address::Abnsz(name) => format!("abns@{}", c_string(name)),
-        _ => String::new(),
+        Address::Abns(name) | Address::Abnsz(name) => [b"abns@", &c_string(name)[..]].concat(),
+        _ => Vec::new(),
     }
 }
 
@@ -283,7 +280,7 @@ fn bind_sockpair(
         Err(Failure(flags, message)) => (
             Status {
                 flags,
-                message: Some(format!("{message} for [fd {fd}]")),
+                message: Some(format!("{message} for [fd {fd}]").into_bytes()),
             },
             None,
         ),
@@ -301,12 +298,12 @@ fn bind_inet(
         Ok(socket) => Some(socket),
         Err(Failure(flags, message)) => {
             status.flags |= flags;
-            status.message = Some(message);
+            status.message = Some(message.into_bytes());
             None
         }
     };
     if let Some(message) = &mut status.message {
-        *message = format!("{message} for {}", inet_name(endpoint));
+        message.extend_from_slice(format!(" for {}", inet_name(endpoint)).as_bytes());
     }
     let receiver = socket.map(|socket| Receiver {
         socket,
@@ -348,12 +345,12 @@ fn open_inet(
     let fd = socket.as_raw_fd();
     let v6 = matches!(endpoint.address, Address::V6(_));
     // Only the last message is kept, the flags add up.
-    let mut note = |flags, message: String| {
+    let mut note = |flags, message: Vec<u8>| {
         status.flags |= flags;
         status.message = Some(message);
     };
     if socket.set_reuse_address(true).is_err() {
-        note(ErrorFlags::ALERT, "cannot do so_reuseaddr".into());
+        note(ErrorFlags::ALERT, b"cannot do so_reuseaddr".to_vec());
     }
     if !options.no_reuseport {
         // Old kernels refuse it, which is silently accepted.
@@ -370,11 +367,12 @@ fn open_inet(
         if let Err(e) = sys::set_bytes(fd, libc::SOL_SOCKET, libc::SO_BINDTODEVICE, &name) {
             note(
                 ErrorFlags::WARN,
-                format!(
-                    "cannot bind receiver to device '{}' ({})",
-                    String::from_utf8_lossy(interface),
-                    sys::error_text(&e)
-                ),
+                [
+                    &b"cannot bind receiver to device '"[..],
+                    interface,
+                    format!("' ({})", sys::error_text(&e)).as_bytes(),
+                ]
+                .concat(),
             );
         }
     }
@@ -409,8 +407,14 @@ fn bind_unix(
         ),
         Err(Failure(flags, message)) => {
             let message = match external {
-                Some(fd) => format!("{message} [fd {fd}]"),
-                None => format!("{message} [{}]", unix_name(&endpoint.address)),
+                Some(fd) => format!("{message} [fd {fd}]").into_bytes(),
+                None => [
+                    message.as_bytes(),
+                    b" [",
+                    &unix_name(&endpoint.address),
+                    b"]",
+                ]
+                .concat(),
             };
             (
                 Status {
@@ -610,11 +614,18 @@ impl Receiver {
         {
             let status = Status {
                 flags: FATAL_ALERT,
-                message: Some(format!(
-                    "cannot listen on UNIX socket ({}) for [{}]",
-                    sys::error_text(&e),
-                    unix_name(&self.endpoint.address)
-                )),
+                message: Some(
+                    [
+                        format!(
+                            "cannot listen on UNIX socket ({}) for [",
+                            sys::error_text(&e)
+                        )
+                        .as_bytes(),
+                        &unix_name(&self.endpoint.address),
+                        b"]",
+                    ]
+                    .concat(),
+                ),
             };
             return (status, None);
         }
@@ -738,6 +749,7 @@ impl Receiver {
                     problems.texts.join(", "),
                     inet_name(&self.endpoint)
                 )
+                .into_bytes()
             }),
         };
         (status, listening.then_some(self))
