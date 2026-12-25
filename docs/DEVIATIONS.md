@@ -33,5 +33,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   all threads. `npn` and `pha` refuse the start.
 - TLS samples (`tls-details`): `ssl_fc_unique_id` and `ssl_fc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
   handshake although `crt-ignore-err` ignores its size (`tls-algorithms`).
+- Health checks (`checks-agent`): `check-reuse-pool`, `set-var-from-map` in check rules, agent and external checks refuse the start, checks over HTTP/2 (`h2-backend`) and FastCGI (`fastcgi`) too. Check connections are not
+  counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
