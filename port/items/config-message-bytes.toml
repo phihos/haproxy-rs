@@ -7,11 +7,13 @@ subsystems = []
 upstream = ["src/vars.c: vars_fill_desc(), vars_check_arg(), vars_parse_store()", "src/haproxy.c: the order of the checks after reading", "src/http_htx.c: http_htx_init()"]
 vtc = []
 details = """
-Three differences of -c found beside config-spoe, which no strictness case shows:
+Differences of -c found beside config-spoe, which no strictness case shows:
 - A byte outside ASCII in a variable name: C prints it as it is (set-var, set-var-fmt, unset-var, the fetch var(), register-var-names), ours as a UTF-8 character and as U+FFFD in the name, because VarDesc::parse says it in a String.
   Then remove the way around it in filters/spoe.rs, and look for the same in every other error which quotes a word of the configuration: converters and fetches, ACLs, log formats.
 - var(proc.x) in a rule, and set-var(proc.x) in a rule, with a tune.vars limit which leaves no room for the name: C refuses with "(null)", ours accepts. filters/spoe.rs declares names already, see declare() in global/variables.rs.
 - With a tune.bufsize too small for the default error messages (256 to 300): after a check has failed for good (use_backend to nothing, an unknown cache) C ends before the default messages are read, ours goes on and says "Internal error: invalid
   default message" for each. Where a check only counts an error (a bind line with ssl and no certificate) both go on. Find out for every check of check_config_validity() which kind it is, and what else C says or leaves out after each.
+- An empty line after the warning about a time with more after its unit (`1sm`): `timeout` in a resolvers section, `hold`, `expire` of a stick-table and other callers of parse_time() which hand its warning on with its line feed; global::time() strips it.
+- A raw byte in an argument which cannot be read, such as int(1<0xE9>) in `args` of a spoe-message: the same String as with variable names.
 Proof: random words with raw bytes in all places that name a variable, and random failing checks with a small tune.bufsize, against the reference; cases in port/configs for each.
 """
