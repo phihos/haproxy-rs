@@ -31,6 +31,7 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - `-c` crashes on a `peers` section with a `bind` line after one without an address, and where the local peer has such a `bind` line and no `server` line that can be used; ours goes on with the checks.
 - `-c` never returns for `ssl-dh-param-file`, `ssl-f-use crt` or `load crt` in a `crt-store` with a directory.
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
+- `-c` crashes on a line of a `crt-list` file with `crt none`; ours reports the line and goes on.
 - `-c` can crash while it gives up on a `filter spoe` whose file has a `spoe-agent` section; ours reports what was wrong and goes on.
 - After an SPOE file has been read, `-c` prints freed memory in place of that file's name where an argument of a `spoe-message` is refused by the checks that follow; ours prints the name.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
@@ -65,5 +66,5 @@ Differences of today which are not forced. Each has a work item, and a start ref
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
-- Certificates over the CLI: the commands about OCSP are missing, `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
+- Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.
