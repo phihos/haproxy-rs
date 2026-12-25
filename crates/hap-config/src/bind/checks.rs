@@ -342,7 +342,7 @@ fn describe(protocol: Protocol) -> (&'static str, bool) {
         Protocol::Quic4 => ("quic4", true),
         Protocol::Quic6 => ("quic6", true),
         Protocol::UnixStream => ("unix_stream", false),
-        Protocol::UnixDgram => ("unix_dgram", false),
+        Protocol::UnixDgram => ("uxdg", false),
         Protocol::AbnsStream => ("abns_stream", false),
         Protocol::AbnsDgram => ("abns_dgram", false),
         Protocol::AbnszStream => ("abnsz_stream", false),

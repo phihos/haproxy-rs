@@ -443,6 +443,24 @@ pub(crate) fn parse_listeners(
     argument: &[u8],
     prefix: Option<&[u8]>,
 ) -> Result<Vec<Listen>, Vec<u8>> {
+    parse_addresses(context, argument, prefix, AddrOpts::STREAM)
+}
+
+/// `str2receiver()`: the same for the datagram sockets of a `dgram-bind` line.
+pub(crate) fn parse_receivers(
+    context: &mut Context,
+    argument: &[u8],
+    prefix: Option<&[u8]>,
+) -> Result<Vec<Listen>, Vec<u8>> {
+    parse_addresses(context, argument, prefix, AddrOpts::DGRAM)
+}
+
+fn parse_addresses(
+    context: &mut Context,
+    argument: &[u8],
+    prefix: Option<&[u8]>,
+    kind: AddrOpts,
+) -> Result<Vec<Listen>, Vec<u8>> {
     let mut listen: Vec<Listen> = Vec::new();
     let mut rest = argument;
     // C goes on while something is left, so a trailing comma adds nothing.
@@ -458,7 +476,7 @@ pub(crate) fn parse_listeners(
                 | AddrOpts::PORT_MAND
                 | AddrOpts::PORT_RANGE
                 | AddrOpts::SOCKET_FD
-                | AddrOpts::STREAM
+                | kind
                 | AddrOpts::XPRT,
             want_protocol: true,
             path_prefix: prefix,

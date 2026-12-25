@@ -11,7 +11,7 @@ use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::proxy::{self, Proxies};
 use crate::registry;
-use crate::sections::Sections;
+use crate::sections::{Sections, loggers};
 use crate::text::{c_str, cat};
 use crate::unserved::Unserved;
 
@@ -236,9 +236,14 @@ impl Parser {
     /// The checks C leaves for a start, which `-c` does not reach
     /// (`post_check_list`). False ends the start.
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
-        proxy::post_check(&self.proxies, &self.global, diag);
         let ssl = self.global.check_async_tables(diag);
-        let sinks = self.sections.traces.check_sinks(diag);
+        let loggers = loggers::resolve(&self.proxies, &self.sections, &self.global, diag);
+        // C ends with the check that fails.
+        if !loggers {
+            return false;
+        }
+        proxy::post_check(&self.proxies, &self.global, diag);
+        let sinks = self.proxies.sample.sinks.check(diag);
         proxy::checks::email_without_mailers(&self.sections.mailers, diag);
         sinks && ssl
     }

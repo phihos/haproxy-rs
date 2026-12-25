@@ -311,6 +311,29 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
         }
     };
     context.proxies.current = Some(current);
+    conclude(context, outcome)
+}
+
+/// A `server` line of a `ring` section, which makes a server of `proxy`.
+pub(crate) fn server_line(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    statement: &Statement,
+    section: &'static str,
+) -> ErrorCode {
+    proxy.last_line = context.line;
+    let outcome = server::server(&mut Line {
+        context,
+        proxy,
+        statement,
+        section,
+        inherited: Some(Timeouts::default()),
+    });
+    conclude(context, outcome)
+}
+
+/// Says what is left to say about a line.
+fn conclude(context: &mut Context, outcome: Outcome) -> ErrorCode {
     match outcome {
         Ok(()) => ErrorCode::empty(),
         Err(Failure::Alert(message)) => {

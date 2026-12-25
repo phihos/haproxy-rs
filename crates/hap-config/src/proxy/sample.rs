@@ -14,6 +14,7 @@ use super::{Caps, Proxy};
 use crate::diag::Diagnostics;
 use crate::global::System;
 use crate::parse::Context;
+use crate::sections::ring::Sinks;
 use crate::unserved::Unserved;
 
 /// What the sample engine keeps from one line to the next.
@@ -28,6 +29,8 @@ pub struct SampleState {
     pub proc_vars: Vec<VarDesc>,
     /// The fetches and converters in use that the runtime cannot answer.
     pub unserved: Unserved,
+    /// All sinks, which the `debug` converter names too.
+    pub sinks: Sinks,
 }
 
 /// Runs `parse` with the ACLs of `proxy` and prints what it warned about.
@@ -99,6 +102,10 @@ impl Surroundings<'_> {
 
         let result = parse(&mut env);
 
+        for (name, line) in env.sinks.drain(..) {
+            let place = (self.file, line);
+            state.sinks.find_or_declare(&name, "debug converter", place);
+        }
         for keyword in env.unanswered.drain(..) {
             state.unserved.add(keyword.as_bytes(), self.file, self.line);
         }

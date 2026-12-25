@@ -301,7 +301,9 @@ fn trace_statements() {
          trace qmux event -any\n trace h2 start rx_data\n",
     );
     let traces = &parser.sections.traces;
-    assert_eq!(traces.declared_sinks[0].1, b"parsing [t.cfg:2] : traces");
+    let mine = traces.settings[0].sink.expect("a sink");
+    let sink = &parser.proxies.sample.sinks.list()[mine];
+    assert_eq!(sink.description, b"parsing [t.cfg:2] : traces");
     let [setting] = parser.unserved.settings() else {
         panic!("one setting");
     };

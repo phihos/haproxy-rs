@@ -3,6 +3,7 @@
 //! proxy_parse_log_opts()
 
 use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::number::{atol, read_uint};
@@ -71,6 +72,23 @@ pub enum WireFormat {
     Raw,
 }
 
+impl WireFormat {
+    /// The format of that name (`get_log_format()`).
+    pub fn named(name: &[u8]) -> Option<WireFormat> {
+        Some(match name {
+            b"local" => WireFormat::Local,
+            b"rfc3164" => WireFormat::Rfc3164,
+            b"rfc5424" => WireFormat::Rfc5424,
+            b"priority" => WireFormat::Priority,
+            b"short" => WireFormat::Short,
+            b"timed" => WireFormat::Timed,
+            b"iso" => WireFormat::Iso,
+            b"raw" => WireFormat::Raw,
+            _ => return None,
+        })
+    }
+}
+
 /// Where a `log` line sends to.
 #[derive(Debug, Clone)]
 pub enum LogTarget {
@@ -92,6 +110,14 @@ pub struct Sampling {
     pub size: u32,
 }
 
+/// What tells the `log` lines apart, so that `log global` and `log to` add
+/// each only once (`logger->ref`).
+#[derive(Debug, Default, Clone)]
+pub struct Origin {
+    own: Arc<()>,
+    copy_of: Option<Arc<()>>,
+}
+
 /// One `log` line (`struct logger`).
 #[derive(Debug, Clone)]
 pub struct Logger {
@@ -105,9 +131,11 @@ pub struct Logger {
     pub min_level: u8,
     pub file: Vec<u8>,
     pub line: u32,
-    /// The global `log` line this one is a copy of, by its position, so that
-    /// `log global` adds each only once (`logger->ref`).
-    pub global: Option<usize>,
+    /// Which line this is, or is a copy of.
+    pub origin: Origin,
+    /// Of a target that is a stream server: the number in the name of the ring
+    /// made for it, `ring#<n>`.
+    pub ring_number: Option<u32>,
 }
 
 /// The formats `option httplog` and `option tcplog` stand for, and the others
@@ -331,17 +359,8 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
     }
     let mut format = WireFormat::Unset;
     if word(at) == b"format" {
-        format = match word(at + 1) {
-            b"local" => WireFormat::Local,
-            b"rfc3164" => WireFormat::Rfc3164,
-            b"rfc5424" => WireFormat::Rfc5424,
-            b"priority" => WireFormat::Priority,
-            b"short" => WireFormat::Short,
-            b"timed" => WireFormat::Timed,
-            b"iso" => WireFormat::Iso,
-            b"raw" => WireFormat::Raw,
-            other => return Err([b"unknown log format '", other, b"'"].concat()),
-        };
+        format = WireFormat::named(word(at + 1))
+            .ok_or_else(|| [b"unknown log format '", word(at + 1), b"'"].concat())?;
         at += 2;
     }
     let mut sample = None;
@@ -378,8 +397,13 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
     if !word(at).is_empty() {
         return Err([b"cannot handle unexpected argument '", word(at), b"'"].concat());
     }
+    let target = target(context, address)?;
+    let ring_number = matches!(target, LogTarget::Stream(_)).then(|| {
+        context.global.implicit_rings += 1;
+        context.global.implicit_rings
+    });
     Ok(Logger {
-        target: target(context, address)?,
+        target,
         max_len,
         format,
         sampling: sample,
@@ -389,13 +413,37 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
         min_level,
         file: context.file.to_vec(),
         line: context.line,
-        global: None,
+        origin: Origin::default(),
+        ring_number,
     })
+}
+
+/// Adds a copy of each of `source` that `loggers` has none of yet, as written
+/// on this line (`dup_logger()`).
+fn copy_loggers(context: &Context, loggers: &mut Vec<Logger>, source: &[Logger]) {
+    for logger in source {
+        let copied = |l: &Logger| {
+            let of = l.origin.copy_of.as_ref();
+            of.is_some_and(|o| Arc::ptr_eq(o, &logger.origin.own))
+        };
+        if loggers.iter().any(copied) {
+            continue;
+        }
+        let mut copy = logger.clone();
+        let of = logger.origin.copy_of.as_ref();
+        copy.origin = Origin {
+            own: Arc::default(),
+            copy_of: Some(of.unwrap_or(&logger.origin.own).clone()),
+        };
+        copy.file = context.file.to_vec();
+        copy.line = context.line;
+        loggers.push(copy);
+    }
 }
 
 /// `parse_logger()`: a `log` line, `delete` for `no log`. `global` is what
 /// `log global` copies, `None` in the `global` section itself. The line is
-/// words from `log` on. There are no `loggers` sections yet for `log to`.
+/// words from `log` on.
 pub(crate) fn parse_logger(
     context: &mut Context,
     words: &[&[u8]],
@@ -417,27 +465,29 @@ pub(crate) fn parse_logger(
                 b"invalid arguments, a list of loggers names separated by commas.".to_vec(),
             );
         }
-        let first = word(2).split(|&c| c == b',').next().unwrap_or_default();
-        return Err([
-            b"no valid loggers section with '",
-            first,
-            b"' name found.\n",
-        ]
-        .concat());
+        let mut names = word(2);
+        while !names.is_empty() {
+            let end = names.iter().position(|&c| c == b',').unwrap_or(names.len());
+            let Some(found) = context.sections.loggers.find(&names[..end]) else {
+                return Err([
+                    b"no valid loggers section with '",
+                    &names[..end],
+                    b"' name found.\n",
+                ]
+                .concat());
+            };
+            // A section may name itself: its lines are not all there yet.
+            let source = found.loggers.clone();
+            copy_loggers(context, loggers, &source);
+            names = names.get(end + 1..).unwrap_or_default();
+        }
+        return Ok(());
     }
     if word(1) == b"global" && word(2).is_empty() {
         let Some(global) = global else {
             return Err(b"'global' is not supported for a global syslog server".to_vec());
         };
-        for (at, logger) in global.iter().enumerate() {
-            if loggers.iter().all(|l| l.global != Some(at)) {
-                let mut copy = logger.clone();
-                copy.global = Some(at);
-                copy.file = context.file.to_vec();
-                copy.line = context.line;
-                loggers.push(copy);
-            }
-        }
+        copy_loggers(context, loggers, global);
         return Ok(());
     }
     if word(1).is_empty() || word(2).is_empty() {
@@ -445,7 +495,7 @@ pub(crate) fn parse_logger(
         return Err(format!("expects <address> and <facility> {or} as arguments").into_bytes());
     }
     let logger = logger(context, words)?;
-    // Rings, log backends and profiles are not there yet.
+    // Rings, log backends and profiles are not served yet.
     let unserved: Option<&[u8]> = match &logger.target {
         LogTarget::Ring(_) => Some(b"log ring@"),
         LogTarget::Backend(_) => Some(b"log backend@"),
@@ -779,8 +829,11 @@ mod tests {
              frontend f\n bind :1\n log global\n log 10.0.0.1 local2\n",
         );
         let loggers = &proxies.list[0].logging.loggers;
-        let copied: Vec<_> = loggers.iter().map(|l| (l.global, l.facility)).collect();
-        assert_eq!(copied, [(Some(0), 16), (Some(1), 17), (None, 18)]);
+        let copied: Vec<_> = loggers
+            .iter()
+            .map(|l| (l.origin.copy_of.is_some(), l.facility))
+            .collect();
+        assert_eq!(copied, [(true, 16), (true, 17), (false, 18)]);
     }
 
     #[test]

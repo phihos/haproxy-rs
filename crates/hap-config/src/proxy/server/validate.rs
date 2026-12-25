@@ -511,11 +511,12 @@ fn track(
 }
 
 /// What `srv_postinit()` says about the proxy's mode. True on an error.
-fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> bool {
+pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> bool {
     let place = format!(":{}] : ", server.line);
     let mut prefix = Prefix::new([b"[", &server.file[..], place.as_bytes()].concat());
     let address = &server.address;
-    if proxy.mode == Mode::Log {
+    // The internal proxies of sinks are of mode log too, for the type only.
+    if proxy.mode == Mode::Log && !proxy.caps.contains(Caps::INT) {
         if !matches!(
             address.address,
             Address::Unresolved(_) | Address::V4(_) | Address::V6(_)
@@ -570,8 +571,10 @@ fn post_check_servers(
     rulesets: &Rulesets,
     diag: &mut Diagnostics,
 ) -> Option<usize> {
+    // Those of a ring were checked where they were declared.
+    let checked = proxy.caps.contains(Caps::INT);
     for server in servers.iter_mut() {
-        if check_mode(proxy, server, diag) {
+        if !checked && check_mode(proxy, server, diag) {
             return None;
         }
     }
@@ -593,7 +596,7 @@ fn post_check_servers(
 /// (`resolvers.c`). The one called `default` always exists.
 pub(in crate::proxy) fn check_resolvers(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
     let mut status = ErrorCode::empty();
-    for proxy in list {
+    for proxy in list.iter().filter(|p| !p.caps.contains(Caps::INT)) {
         for server in &proxy.servers {
             let Some(name) = &server.settings.resolvers else {
                 continue;

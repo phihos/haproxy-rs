@@ -33,9 +33,10 @@ pub(super) const TABLE: &[Conv] = &[
 ];
 
 /// Leaves the prefix and the name of the sink.
-fn check_debug(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_debug(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
     let prefix = args.str_at(0).unwrap_or_default().to_vec();
     let sink = args.str_at(1).unwrap_or(b"buf0").to_vec();
+    env.sinks.push((sink.clone(), env.line));
     *args = vec![Arg::Str(prefix), Arg::Str(sink)];
     Ok(())
 }

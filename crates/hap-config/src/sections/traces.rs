@@ -7,8 +7,9 @@ mod sources;
 use hap_core::fingerprint::best_match;
 
 use super::too_many_args;
-use crate::diag::{Diagnostics, ErrorCode};
+use crate::diag::ErrorCode;
 use crate::parse::{Context, Section, Statement};
+use crate::sections::ring::Sinks;
 use crate::unserved::Unserved;
 
 pub const SECTION: Section = Section {
@@ -93,14 +94,6 @@ const LEVELS: [(&str, &str); 6] = [
     ),
 ];
 
-/// The sinks that exist without a `ring` section.
-const SINKS: [(&str, &str); 4] = [
-    ("stdout", "standard output (fd#1)"),
-    ("stderr", "standard output (fd#2)"),
-    ("buf0", "in-memory ring buffer"),
-    ("dpapi", "DPAPI ring buffer"),
-];
-
 /// Which events a source reports, or waits for to change its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Events {
@@ -125,7 +118,7 @@ pub struct Settings {
     /// Position in the list of levels, `user` being 1.
     pub level: usize,
     pub verbosity: usize,
-    /// Position in [`Traces::sink_names`].
+    /// Position in [`Sinks::list`].
     pub sink: Option<usize>,
     /// The word of the lock criterion; `None` locks on nothing.
     pub lock: Option<&'static str>,
@@ -156,9 +149,6 @@ impl Default for Settings {
 pub struct Traces {
     /// In the order of [`Traces::sources`].
     pub settings: Vec<Settings>,
-    /// Sinks named by a statement and not built in, with the line that named
-    /// each first. A `ring` section has to define them.
-    pub declared_sinks: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Default for Traces {
@@ -168,7 +158,6 @@ impl Default for Traces {
                 .iter()
                 .map(|_| Settings::default())
                 .collect(),
-            declared_sinks: Vec::new(),
         }
     }
 }
@@ -203,12 +192,6 @@ impl Traces {
         sources::SOURCES
     }
 
-    /// The names of all sinks, built in ones first.
-    pub fn sink_names(&self) -> impl Iterator<Item = &[u8]> {
-        let built_in = SINKS.iter().map(|(name, _)| name.as_bytes());
-        built_in.chain(self.declared_sinks.iter().map(|(name, _)| name.as_slice()))
-    }
-
     pub(crate) fn report_unserved(&self, unserved: &mut Unserved) {
         for settings in &self.settings {
             if let Some((file, line)) = &settings.started
@@ -217,17 +200,6 @@ impl Traces {
                 unserved.add(b"trace", file, *line);
             }
         }
-    }
-
-    /// Every sink that was named has to exist by now (`sink_postcheck()`).
-    /// Without `ring` sections only the built in ones do.
-    pub(crate) fn check_sinks(&self, diag: &mut Diagnostics) -> bool {
-        let Some((name, desc)) = self.declared_sinks.first() else {
-            return true;
-        };
-        let message = [desc.as_slice(), b": sink '", name, b"' doesn't exist."];
-        diag.alert(message.concat());
-        false
     }
 
     /// Lists the sources with their states.
@@ -246,7 +218,12 @@ impl Traces {
     }
 
     /// One `trace` statement; `args` are the words from `trace` on.
-    fn statement(&mut self, args: &Statement, place: (&[u8], u32)) -> Option<Said> {
+    fn statement(
+        &mut self,
+        args: &Statement,
+        place: (&[u8], u32),
+        sinks: &mut Sinks,
+    ) -> Option<Said> {
         let name = args.arg(1);
         if name.is_empty() {
             let mut out =
@@ -293,7 +270,7 @@ impl Traces {
             let value = args.arg(at + 1);
             let said = match command {
                 b"follow" => self.follow(source, value),
-                b"sink" => self.sink(source, value, place),
+                b"sink" => self.sink(source, value, place, sinks),
                 b"level" => self.level(source, value),
                 _ => match source {
                     None => error(&[b"'", command, b"' not applicable to meta-source 'all'"]),
@@ -432,20 +409,20 @@ impl Traces {
         None
     }
 
-    fn sink(&mut self, source: Option<usize>, value: &[u8], place: (&[u8], u32)) -> Option<Said> {
+    fn sink(
+        &mut self,
+        source: Option<usize>,
+        value: &[u8],
+        place: (&[u8], u32),
+        sinks: &mut Sinks,
+    ) -> Option<Said> {
         let current = source.and_then(|s| self.settings[s].sink);
         if value.is_empty() {
             let name = source.map_or("all", |s| sources::SOURCES[s].name);
             let mut out = format!("Supported sinks for source {name} (*=current):\n").into_bytes();
             out.extend(format!("  {} none       : no sink\n", mark(current.is_none())).bytes());
-            let built_in = SINKS
-                .iter()
-                .map(|(name, desc)| (name.as_bytes(), desc.as_bytes()));
-            let declared = self
-                .declared_sinks
-                .iter()
-                .map(|(name, desc)| (name.as_slice(), desc.as_slice()));
-            for (at, (name, desc)) in built_in.chain(declared).enumerate() {
+            for (at, sink) in sinks.list().iter().enumerate() {
+                let (name, desc) = (&sink.name[..], &sink.description[..]);
                 out.extend(format!("  {} ", mark(current == Some(at))).bytes());
                 out.extend_from_slice(name);
                 out.resize(out.len() + 10usize.saturating_sub(name.len()), b' ');
@@ -459,13 +436,7 @@ impl Traces {
         let sink = if value == b"none" {
             None
         } else {
-            let found = self.sink_names().position(|name| name == value);
-            Some(found.unwrap_or_else(|| {
-                let mut desc = [b"parsing [", place.0].concat();
-                desc.extend(format!(":{}] : traces", place.1).bytes());
-                self.declared_sinks.push((value.to_vec(), desc));
-                SINKS.len() + self.declared_sinks.len() - 1
-            }))
+            Some(sinks.find_or_declare(value, "traces", place))
         };
         match source {
             Some(source) => self.settings[source].sink = sink,
@@ -615,7 +586,8 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
         return unknown(context, keyword);
     }
     let place = (context.file, context.line);
-    match context.sections.traces.statement(statement, place) {
+    let sinks = &mut context.proxies.sample.sinks;
+    match context.sections.traces.statement(statement, place, sinks) {
         None => {}
         // Notices and warnings do not count as warnings of the section.
         Some(Said::Notice(text)) => {

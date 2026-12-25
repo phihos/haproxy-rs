@@ -289,7 +289,7 @@ impl Options {
         }
     }
 
-    fn assign(&mut self, flags: Flags, modifier: Modifier) {
+    pub(crate) fn assign(&mut self, flags: Flags, modifier: Modifier) {
         self.on.remove(flags);
         self.off.remove(flags);
         match modifier {

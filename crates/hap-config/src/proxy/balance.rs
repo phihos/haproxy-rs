@@ -260,7 +260,7 @@ pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
     }
 }
 
-/// There is no `mode log` yet, so `log-hash` never fits.
+/// `log-hash` is for `mode log` only.
 /// C: proxy.c: proxy_cfg_ensure_no_log()
 pub(super) fn ignored_without_log(diag: &mut Diagnostics, proxy: &mut Proxy) {
     if proxy.mode != Mode::Log && matches!(proxy.balance, Balance::LogHash(_)) {
@@ -305,9 +305,13 @@ pub(super) fn compile_hash(
     diag: &mut Diagnostics,
     proxy: &mut Proxy,
 ) -> usize {
+    // Log backends balance on the message instead.
     let Balance::Hash(text) = &proxy.balance else {
         return 0;
     };
+    if proxy.mode == Mode::Log {
+        return 0;
+    }
     let text = text.clone();
     let (file, line) = argument_place(proxy);
     let surroundings = Surroundings {

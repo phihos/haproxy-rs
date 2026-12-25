@@ -354,6 +354,8 @@ pub struct Global {
     pub log_send_hostname: Option<Vec<u8>>,
     /// The `log` lines, which proxies copy with `log global`.
     pub loggers: Vec<Logger>,
+    /// The rings made so far for `log` lines that name a stream server.
+    pub(crate) implicit_rings: u32,
     pub unix_bind: UnixBind,
     /// Kept as written; its users derive keys from a digest of it.
     pub cluster_secret: Option<Vec<u8>>,
@@ -464,6 +466,7 @@ impl Default for Global {
             log_tag: None,
             log_send_hostname: None,
             loggers: Vec::new(),
+            implicit_rings: 0,
             unix_bind: UnixBind::default(),
             cluster_secret: None,
             anon_key: 0,

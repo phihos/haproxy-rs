@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use hap_http::error_file::ErrorsSection;
 use hap_sample::Objects;
 use hap_sample::acl::Condition;
 use hap_sample::expr::ArgContext;
@@ -18,8 +17,8 @@ use super::server;
 use super::stats::StatsPage;
 use super::stick::{self, DataType, StickTable, find_table};
 use super::{
-    Caps, HttpReply, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections,
-    errors, logging, misc, options, persistence,
+    Caps, Mode, Proxies, Proxy, SampleState, ServerTarget, Target, balance, connections, errors,
+    log_backend, logging, misc, options, persistence,
 };
 use crate::bind;
 use crate::certificates::{self, Certificates, Files};
@@ -135,7 +134,7 @@ struct Checks<'a> {
     env: &'a Environment,
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
-    http_errors: &'a [ErrorsSection<Arc<HttpReply>>],
+    named: checks::Sections<'a>,
     caches: &'a Caches,
     /// What the checks found which does not end them.
     status: ErrorCode,
@@ -153,6 +152,45 @@ pub(crate) fn check(
     sections: &mut Sections,
     system: &dyn System,
     diag: &mut Diagnostics,
+) -> ErrorCode {
+    // C checks the proxies of the `log-forward` and `ring` sections like the
+    // others, after them and the last declared first. They join the list for
+    // that.
+    let none = || Box::new(Proxy::internal(b"", Caps::empty(), 0));
+    let forwards = sections.log_forwards.list.iter_mut().rev();
+    let forwards: Vec<Box<Proxy>> = forwards
+        .map(|f| std::mem::replace(&mut f.proxy, none()))
+        .collect();
+    let rings = sections.rings.list.iter_mut().rev();
+    let rings: Vec<Box<Proxy>> = rings
+        .map(|r| std::mem::replace(&mut r.proxy, none()))
+        .collect();
+    let (declared, extra) = (proxies.list.len(), (forwards, rings));
+    let status = check_all(proxies, global, sections, system, diag, extra);
+    let mut joined = proxies.list.split_off(declared).into_iter();
+    for forward in sections.log_forwards.list.iter_mut().rev() {
+        if let Some(proxy) = joined.next() {
+            *forward.proxy = proxy;
+        }
+    }
+    for ring in sections.rings.list.iter_mut().rev() {
+        if let Some(proxy) = joined.next() {
+            *ring.proxy = proxy;
+        }
+    }
+    status
+}
+
+/// The proxies of the `log-forward` sections and of the rings.
+type Internal = (Vec<Box<Proxy>>, Vec<Box<Proxy>>);
+
+fn check_all(
+    proxies: &mut Proxies,
+    global: &mut Global,
+    sections: &mut Sections,
+    system: &dyn System,
+    diag: &mut Diagnostics,
+    (forwards, rings): Internal,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let surroundings = Surroundings {
@@ -173,7 +211,11 @@ pub(crate) fn check(
     ) {
         return ErrorCode::ALERT_FATAL;
     }
-    let declared = Declared::new(&proxies.list, &sections.userlists);
+    let mut declared = Declared::new(&proxies.list, &sections.userlists);
+    // A `log-forward` section is a frontend by its name.
+    let names = forwards.iter().map(|f| f.name.clone());
+    declared.frontends.extend(names);
+    let mut defaults_failed = false;
     // C has freed a defaults section nothing refers to if it has no name, or
     // none that still leads to it.
     let kept = proxies.defaults.iter();
@@ -183,7 +225,7 @@ pub(crate) fn check(
         let caps = defaults.shared_with | Caps::DEF;
         let errors = check_rules(
             global,
-            http_errors,
+            named_sections(sections),
             diag,
             &proxies.list,
             &defaults.proxy,
@@ -192,9 +234,8 @@ pub(crate) fn check(
         let accounts = has_accounts(&defaults.proxy, &proxies.stats_pages);
         let lists = &sections.userlists;
         let errors = errors + check_arguments(&defaults.proxy, &declared, accounts, lists, diag);
-        if errors > 0 {
-            status |= ErrorCode::ALERT_FATAL;
-        }
+        // C only counts these, so the proxies are checked as usual.
+        defaults_failed |= errors > 0;
         status |= errors::check(diag, http_errors, &defaults.proxy);
     }
 
@@ -203,6 +244,10 @@ pub(crate) fn check(
     // The CLI's frontend is checked where it was declared.
     let cli_at = global.stats.declared_after.min(proxies.list.len());
     let tcpchecks_at = proxies.tcpchecks.as_ref().map(|c| c.after);
+    proxies.list.extend(forwards.into_iter().map(|p| *p));
+    // These are numbered after the others, the internal ones not at all.
+    assign_numbers(&mut proxies.list);
+    proxies.list.extend(rings.into_iter().map(|p| *p));
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
     // gives up at its first server.
@@ -241,7 +286,11 @@ pub(crate) fn check(
             env: &certificates.env,
             diag,
             state: &mut proxies.sample,
-            http_errors: &sections.http_errors,
+            named: checks::Sections {
+                http_errors: &sections.http_errors,
+                log_profiles: &sections.log_profiles,
+                loggers: &sections.loggers,
+            },
             caches: &sections.caches,
             status: ErrorCode::empty(),
             guids: &mut proxies.guids,
@@ -275,6 +324,9 @@ pub(crate) fn check(
         return status | client;
     }
 
+    if defaults_failed {
+        status |= ErrorCode::ALERT_FATAL;
+    }
     sections.mailers.remove_unused(diag);
     status |= server::check_resolvers(&proxies.list, diag);
     status |= global.check_rest(diag);
@@ -595,7 +647,7 @@ impl Checks<'_> {
 
         errors += check_rules(
             self.global,
-            self.http_errors,
+            self.named,
             self.diag,
             list,
             &list[at],
@@ -700,7 +752,7 @@ impl Checks<'_> {
         let proxy = &list[at];
         let kind = proxy.type_name();
         self.status |= logging::report_unused(self.diag, proxy);
-        self.status |= errors::check(self.diag, self.http_errors, proxy);
+        self.status |= errors::check(self.diag, self.named.http_errors, proxy);
 
         if proxy.mode != Mode::Http && !proxy.http_upgrade {
             misc::ignored_without_http(self.diag, &mut list[at]);
@@ -1029,9 +1081,17 @@ fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
 }
 
 /// `check_action_rules()` for every rule set: returns the number of errors.
+fn named_sections(sections: &Sections) -> checks::Sections<'_> {
+    checks::Sections {
+        http_errors: &sections.http_errors,
+        log_profiles: &sections.log_profiles,
+        loggers: &sections.loggers,
+    }
+}
+
 fn check_rules(
     global: &Global,
-    http_errors: &[ErrorsSection<Arc<HttpReply>>],
+    named: checks::Sections,
     diag: &mut Diagnostics,
     list: &[Proxy],
     proxy: &Proxy,
@@ -1050,7 +1110,7 @@ fn check_rules(
         .chain(&proxy.http_after_response)
         .chain(&tcp.quic_initial);
     for rule in rules {
-        if let Err(error) = checks::check(global, http_errors, diag, list, proxy, caps, rule) {
+        if let Err(error) = checks::check(global, named, diag, list, proxy, caps, rule) {
             checks::report(diag, proxy, &error);
             errors += 1;
         } else if tcp.content.iter().any(|r| std::ptr::eq(r, rule)) {
@@ -1203,6 +1263,11 @@ fn check_each(
             return ErrorCode::ALERT_FATAL;
         };
         proxies.check_sockets += sockets;
+        status |= log_backend::post_check(proxy, global, system, state, diag);
+        if status.contains(ErrorCode::FATAL) {
+            diag.alert("Fatal errors found in configuration.");
+            return status;
+        }
         finalize_ruleset(&proxies.list[at], rulesets);
         let proxy = &proxies.list[at];
         if !proxy.filters.legacy && check_filters(&proxies.list, proxy, caches, diag) > 0 {

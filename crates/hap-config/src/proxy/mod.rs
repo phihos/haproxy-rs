@@ -2,12 +2,13 @@
 //! typed configuration.
 
 pub mod balance;
-mod bind;
+pub(crate) mod bind;
 pub mod checks;
 pub mod connections;
 pub mod errors;
 pub mod http_rules;
 pub(crate) mod keywords;
+mod log_backend;
 pub mod logging;
 pub mod misc;
 pub mod options;
@@ -39,6 +40,7 @@ pub use balance::Balance;
 pub use http_rules::HttpRule;
 pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
+pub(crate) use keywords::server_line;
 pub use sample::SampleState;
 pub use server::{HashKey, Server, ServerSettings};
 pub use stats::StatsPage;
@@ -80,6 +82,8 @@ bitflags! {
         const FE = 1;
         const BE = 2;
         const DEF = 4;
+        /// Made by the process itself, not by a section (`PR_CAP_INT`).
+        const INT = 8;
     }
 }
 
@@ -338,6 +342,12 @@ impl Proxy {
     }
 
     /// The proxy of the `healthcheck` sections (`tcpchecks_proxy`).
+    /// A proxy that no proxy section declares: what `log-forward` and `ring`
+    /// sections are made into.
+    pub(crate) fn internal(name: &[u8], caps: Caps, max_conn: u32) -> Proxy {
+        Proxy::new(name, caps, max_conn)
+    }
+
     pub(crate) fn tcpchecks(max_conn: u32) -> Box<Proxy> {
         let mut proxy = Proxy::new(b"TCPCHECKS", Caps::BE, max_conn);
         proxy.file = b"<internal>".to_vec();
@@ -519,7 +529,7 @@ impl Proxies {
     }
 
     /// The last `defaults` section of the name.
-    fn find_defaults(&self, name: &[u8]) -> Option<&Proxy> {
+    pub(crate) fn find_defaults(&self, name: &[u8]) -> Option<&Proxy> {
         let found = self.defaults.iter().rev().find(|d| d.proxy.name == name);
         found.map(|d| d.proxy.as_ref())
     }

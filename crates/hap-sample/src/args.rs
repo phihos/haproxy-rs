@@ -36,7 +36,7 @@ pub enum ArgType {
 }
 
 impl ArgType {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             ArgType::Sint => "integer",
             ArgType::Str => "string",

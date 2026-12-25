@@ -8,18 +8,30 @@ use hap_http::error_file::{ErrorsSection, resolve_errorfiles};
 use hap_sample::Expr;
 
 use super::{Action, Body, CaptureSlot, HttpRule, Reply};
+use hap_sample::logformat::LogProxy;
+
 use crate::diag::Diagnostics;
 use crate::filters::bwlim;
 use crate::global::Global;
 use crate::proxy::stick::{accepts, find_table};
 use crate::proxy::{Caps, Mode, Proxy};
+use crate::sections::log_profile::LogProfiles;
+use crate::sections::loggers::LoggerSections;
 
 /// The message about a rule that cannot work in `proxy`, which can do `caps`.
-/// `sections` are the `http-errors` sections and `list` all frontends and
+/// The sections whose names rules give.
+#[derive(Clone, Copy)]
+pub(crate) struct Sections<'a> {
+    pub http_errors: &'a [ErrorsSection<Arc<Reply>>],
+    pub log_profiles: &'a LogProfiles,
+    pub loggers: &'a LoggerSections,
+}
+
+/// `named` holds the sections rules refer to and `list` all frontends and
 /// backends.
 pub(crate) fn check(
     global: &Global,
-    sections: &[ErrorsSection<Arc<Reply>>],
+    named: Sections,
     diag: &mut Diagnostics,
     list: &[Proxy],
     proxy: &Proxy,
@@ -56,7 +68,7 @@ pub(crate) fn check(
         Action::Deny(reply) | Action::Return(reply) | Action::Tarpit(reply) => {
             // C: http_htx.c: http_check_http_reply()
             if let Body::ErrorFiles(name) = &reply.body {
-                let found = resolve_errorfiles(sections, name, reply.status, &proxy.name)?;
+                let found = resolve_errorfiles(named.http_errors, name, reply.status, &proxy.name)?;
                 if let Some(warning) = found.warning {
                     diag.warning(warning);
                 }
@@ -93,30 +105,43 @@ pub(crate) fn check(
             ]
             .concat());
         }
-        // There are no `log-profile` and `loggers` sections yet.
-        Action::DoLog {
-            profile: Some(profile),
-            ..
-        } => {
-            return Err([b"do-log action: profile '", &profile[..], b"' is invalid"].concat());
-        }
-        Action::DoLog {
-            loggers: Some(loggers),
-            ..
-        } if !loggers.is_empty() => {
-            let first = loggers.split(|&c| c == b',').next().unwrap_or_default();
-            let head = format!(
-                "error while parsing loggers for do-log action on {} ",
-                proxy.type_name()
-            );
-            return Err([
-                head.as_bytes(),
-                &proxy.name,
-                b" : no valid loggers section with '",
-                first,
-                b"' name found.\n",
-            ]
-            .concat());
+        Action::DoLog { profile, loggers } => {
+            if let Some(profile) = profile {
+                let Some(found) = named.log_profiles.find(profile) else {
+                    return Err(
+                        [b"do-log action: profile '", &profile[..], b"' is invalid"].concat()
+                    );
+                };
+                // Nothing of a profile can be wrong before the proxy is
+                // complete; this is for what diagnostic mode says.
+                let id = String::from_utf8_lossy(&proxy.name);
+                let about = LogProxy {
+                    http: proxy.mode == Mode::Http || proxy.http_upgrade,
+                    defaults: caps.contains(Caps::DEF),
+                    kind: proxy.type_name(),
+                    id: &id,
+                };
+                found.check(about, false, diag)?;
+            }
+            let mut names = loggers.as_deref().unwrap_or_default();
+            while !names.is_empty() {
+                let end = names.iter().position(|&c| c == b',').unwrap_or(names.len());
+                if named.loggers.find(&names[..end]).is_none() {
+                    let head = format!(
+                        "error while parsing loggers for do-log action on {} ",
+                        proxy.type_name()
+                    );
+                    return Err([
+                        head.as_bytes(),
+                        &proxy.name,
+                        b" : no valid loggers section with '",
+                        &names[..end],
+                        b"' name found.\n",
+                    ]
+                    .concat());
+                }
+                names = names.get(end + 1..).unwrap_or_default();
+            }
         }
         _ => {}
     }

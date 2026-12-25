@@ -247,7 +247,8 @@ mod tests {
             min_level: 0,
             file: Vec::new(),
             line: 0,
-            global: None,
+            origin: Default::default(),
+            ring_number: None,
         });
         let taken: Vec<bool> = (0..10).map(|_| target.takes()).collect();
         let expected = [true, false, true, false, false];

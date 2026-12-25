@@ -1,0 +1,353 @@
+//! `loggers` sections, and what is resolved of all `log` lines once the
+//! configuration has been read.
+//! C: log.c: cfg_parse_log_loggers(), postresolve_loggers()
+
+use hap_core::text::invalid_name_char;
+use hap_sample::logformat::LogProxy;
+
+use super::Sections;
+use super::ring::{self, SinkKind, Sinks};
+use crate::diag::{Diagnostics, ErrorCode};
+use crate::global::Global;
+use crate::parse::{Context, Modifier, Section, Statement};
+use crate::proxy::logging::{LogTarget, Logger, parse_logger};
+use crate::proxy::{Caps, Mode, Proxies, Proxy};
+
+pub const SECTION: Section = Section {
+    name: "loggers",
+    parse,
+    post: None,
+};
+
+/// One `loggers` section: `log` lines which `log to` copies.
+#[derive(Debug, Clone)]
+pub struct LoggerSection {
+    pub name: Vec<u8>,
+    pub file: Vec<u8>,
+    pub line: u32,
+    pub loggers: Vec<Logger>,
+}
+
+/// The `loggers` sections.
+#[derive(Debug, Default)]
+pub struct LoggerSections {
+    /// In order of declaration.
+    pub list: Vec<LoggerSection>,
+    /// The one being read.
+    current: usize,
+}
+
+impl LoggerSections {
+    pub fn find(&self, name: &[u8]) -> Option<&LoggerSection> {
+        self.list.iter().find(|l| l.name == name)
+    }
+}
+
+fn abort(context: &mut Context, message: &[&[u8]]) -> ErrorCode {
+    context.alert(&[b" : ", &message.concat()]);
+    ErrorCode::ALERT | ErrorCode::ABORT
+}
+
+fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
+    match statement.arg(0) {
+        b"loggers" => header(context, statement),
+        b"log" => log(context, statement),
+        keyword => abort(
+            context,
+            &[b"unknown keyword '", keyword, b"' in loggers section."],
+        ),
+    }
+}
+
+fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
+    let name = statement.arg(1);
+    context.sections.loggers.current = usize::MAX;
+    if name.is_empty() {
+        return abort(context, &[b"missing name for loggers section."]);
+    }
+    if let Some(status) = super::too_many_args(context, statement, 1, 0) {
+        return status;
+    }
+    if let Some(bad) = invalid_name_char(name) {
+        return abort(
+            context,
+            &[
+                b"character '",
+                name.get(bad..=bad).unwrap_or_default(),
+                b"' is not permitted in 'loggers' name '",
+                name,
+                b"'.",
+            ],
+        );
+    }
+    let sections = &mut context.sections.loggers;
+    if let Some(at) = sections.list.iter().position(|l| l.name == name) {
+        sections.current = at;
+        let other = &sections.list[at];
+        let message = [
+            format!(
+                "Parsing [{}:{}]: loggers section '",
+                String::from_utf8_lossy(context.file),
+                context.line
+            )
+            .as_bytes(),
+            name,
+            format!(
+                "' has the same name as another loggers section declared at {}:{}.",
+                String::from_utf8_lossy(&other.file),
+                other.line
+            )
+            .as_bytes(),
+        ]
+        .concat();
+        context.diag.alert(message);
+        return ErrorCode::ALERT_FATAL;
+    }
+    sections.current = sections.list.len();
+    sections.list.push(LoggerSection {
+        name: name.to_vec(),
+        file: context.file.to_vec(),
+        line: context.line,
+        loggers: Vec::new(),
+    });
+    ErrorCode::empty()
+}
+
+fn log(context: &mut Context, statement: &Statement) -> ErrorCode {
+    let at = context.sections.loggers.current;
+    let section = context.sections.loggers.list.get_mut(at);
+    let mut loggers = section.map_or_else(Vec::new, |s| std::mem::take(&mut s.loggers));
+    let words: Vec<&[u8]> = statement.args_from(0).collect();
+    let delete = statement.modifier == Modifier::No;
+    let global = context.global.loggers.clone();
+    let parsed = parse_logger(context, &words, &mut loggers, delete, Some(&global));
+    if let Some(section) = context.sections.loggers.list.get_mut(at) {
+        section.loggers = loggers;
+    }
+    match parsed {
+        Ok(()) => ErrorCode::empty(),
+        Err(why) => {
+            context.alert(&[b" : ", statement.arg(0), b" : ", &why]);
+            ErrorCode::ALERT_FATAL
+        }
+    }
+}
+
+/// The internal proxies which copy the `log` lines of the `global` section,
+/// and are checked after the proxies of the configuration.
+const INTERNAL: [&str; 3] = ["<CLT-OCSP-CHK>", "<OCSP-UPDATE>", "<HTTPCLIENT>"];
+
+/// Where a `log` line stands, as its messages say.
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    Global,
+    In(&'static str, &'a [u8]),
+}
+
+/// The proxy a `log` line belongs to, for the formats of its profile.
+#[derive(Clone, Copy)]
+struct Owner<'a> {
+    http: bool,
+    kind: &'static str,
+    id: &'a str,
+}
+
+struct Resolver<'a> {
+    proxies: &'a Proxies,
+    sections: &'a Sections,
+    sinks: &'a Sinks,
+}
+
+/// What is to be said of a `log` line: a message which ends the start, or one
+/// for diagnostic mode.
+enum Found {
+    Nothing,
+    Error(Vec<u8>),
+    Remark(Vec<u8>),
+}
+
+fn named(head: &str, name: &[u8], tail: &str) -> Vec<u8> {
+    [head.as_bytes(), name, tail.as_bytes()].concat()
+}
+
+impl Resolver<'_> {
+    fn target(&self, logger: &Logger) -> Found {
+        let ring = |name: &[u8], size: u64, max_len: u32| {
+            let most = ring::max_payload(size);
+            if u64::from(logger.max_len) > most {
+                let tail = format!("' supports {most} bytes at most)");
+                Found::Remark(named(
+                    "uses a max length which exceeds ring capacity ('",
+                    name,
+                    &tail,
+                ))
+            } else if logger.max_len > max_len {
+                let tail = format!(
+                    "' has maxlen = {max_len}), logs will be truncated according to the lowest \
+                     maxlen between the two"
+                );
+                Found::Remark(named(
+                    "uses a ring with a smaller maxlen than the one specified on the log \
+                     directive ('",
+                    name,
+                    &tail,
+                ))
+            } else {
+                Found::Nothing
+            }
+        };
+        match &logger.target {
+            LogTarget::Ring(name) => match self.sinks.find(name).map(|s| s.kind) {
+                None => Found::Error(named("uses unknown ring named '", name, "'")),
+                Some(SinkKind::Ring(at)) => {
+                    let section = &self.sections.rings.list[at];
+                    ring(name, section.size, section.max_len)
+                }
+                Some(SinkKind::Buffer) => {
+                    let (size, max_len) = ring::built_in_limits();
+                    ring(name, size, max_len)
+                }
+                Some(_) => Found::Error(named("uses incompatible ring '", name, "'")),
+            },
+            LogTarget::Backend(name) => match self.proxies.find(name, Caps::BE) {
+                None => Found::Error(named("uses unknown log backend '", name, "'")),
+                Some(at) if self.proxies.list[at].mode != Mode::Log => {
+                    Found::Error(named("uses incompatible log backend '", name, "'"))
+                }
+                Some(_) => Found::Nothing,
+            },
+            LogTarget::Stream(_) => {
+                let number = logger.ring_number.unwrap_or_default();
+                let name = format!("ring#{number}");
+                ring(name.as_bytes(), ring::implicit_size(), u32::MAX)
+            }
+            LogTarget::Address(_) => Found::Nothing,
+        }
+    }
+
+    /// `resolve_logger()`
+    fn logger(&self, logger: &Logger, owner: Option<Owner>, diag: &mut Diagnostics) -> Found {
+        let found = self.target(logger);
+        if matches!(found, Found::Error(_)) {
+            return found;
+        }
+        let Some(name) = &logger.profile else {
+            return found;
+        };
+        let Some(profile) = self.sections.log_profiles.find(name) else {
+            return Found::Error(named("unknown log-profile '", name, "'"));
+        };
+        let Some(owner) = owner else {
+            return found;
+        };
+        let proxy = LogProxy {
+            http: owner.http,
+            defaults: false,
+            kind: owner.kind,
+            id: owner.id,
+        };
+        match profile.check(proxy, true, diag) {
+            Ok(()) => found,
+            Err(why) => {
+                let head = named("uses incompatible log-profile '", name, "': ");
+                Found::Error([head, why].concat())
+            }
+        }
+    }
+
+    /// `postresolve_logger_list()`
+    fn list(
+        &self,
+        loggers: &[Logger],
+        place: Place,
+        owner: Option<Owner>,
+        diag: &mut Diagnostics,
+    ) -> ErrorCode {
+        let mut status = ErrorCode::empty();
+        for logger in loggers {
+            let (message, error) = match self.logger(logger, owner, diag) {
+                Found::Nothing => continue,
+                Found::Error(message) => (message, true),
+                Found::Remark(message) => (message, false),
+            };
+            let file = String::from_utf8_lossy(&logger.file);
+            let line = logger.line;
+            let head = match place {
+                Place::Global => {
+                    format!("global log directive declared in file {file} at line '{line}' ")
+                        .into_bytes()
+                }
+                Place::In(section, name) => {
+                    let tail = format!("' in file '{file}' at line {line} ");
+                    [
+                        format!("log directive declared in {section} section '").as_bytes(),
+                        name,
+                        tail.as_bytes(),
+                    ]
+                    .concat()
+                }
+            };
+            let message = [&head[..], &message, b"."].concat();
+            if error {
+                diag.alert(message);
+                status |= ErrorCode::ALERT_FATAL;
+            } else {
+                diag.diag_warning(String::from_utf8_lossy(&message).into_owned());
+            }
+        }
+        status
+    }
+}
+
+fn owner(proxy: &Proxy) -> (bool, &'static str, String) {
+    (
+        proxy.mode == Mode::Http || proxy.http_upgrade,
+        proxy.type_name(),
+        String::from_utf8_lossy(&proxy.name).into_owned(),
+    )
+}
+
+/// What C resolves only on the way to a start: the targets and profiles of all
+/// `log` lines. False ends the start.
+pub(crate) fn resolve(
+    proxies: &Proxies,
+    sections: &Sections,
+    global: &Global,
+    diag: &mut Diagnostics,
+) -> bool {
+    let resolver = Resolver {
+        proxies,
+        sections,
+        sinks: &proxies.sample.sinks,
+    };
+    let mut status = resolver.list(&global.loggers, Place::Global, None, diag);
+    for proxy in &proxies.list {
+        let (http, kind, id) = owner(proxy);
+        let owned = Owner {
+            http,
+            kind,
+            id: &id,
+        };
+        let place = Place::In("proxy", &proxy.name);
+        status |= resolver.list(&proxy.logging.loggers, place, Some(owned), diag);
+    }
+    for name in INTERNAL {
+        let owned = Owner {
+            http: true,
+            kind: "proxy",
+            id: name,
+        };
+        let place = Place::In("proxy", name.as_bytes());
+        status |= resolver.list(&global.loggers, place, Some(owned), diag);
+    }
+    // C keeps these the last declared first.
+    for forward in sections.log_forwards.list.iter().rev() {
+        let place = Place::In("log-forward", &forward.proxy.name);
+        status |= resolver.list(&forward.proxy.logging.loggers, place, None, diag);
+    }
+    for section in &sections.loggers.list {
+        let place = Place::In("loggers", &section.name);
+        status |= resolver.list(&section.loggers, place, None, diag);
+    }
+    !status.contains(ErrorCode::FATAL)
+}

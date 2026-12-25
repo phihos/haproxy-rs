@@ -66,8 +66,13 @@ fn open(
                     .then(|| proxies.find(first, Caps::BE))
                     .flatten()
             });
-        if let Some(found) = found {
-            let other = &proxies.list[found];
+        let found = found.map(|at| &proxies.list[at]).or_else(|| {
+            let forward = context.sections.log_forwards.find(first);
+            forward
+                .filter(|_| caps.contains(Caps::FE))
+                .map(|f| &*f.proxy)
+        });
+        if let Some(other) = found {
             let other = format!(
                 "{} '{}' declared at {}.",
                 other.type_name(),
@@ -94,6 +99,16 @@ fn open(
         if too_many(context, statement, 3) {
             return status | ErrorCode::ALERT_FATAL;
         }
+    }
+
+    if let Some(forward) = context.sections.log_forwards.find(first) {
+        let other = format!(
+            "log forward section '{}' declared at {}.",
+            lossy(first),
+            place(&forward.proxy.file, forward.proxy.line)
+        );
+        collision(context, caps, first, &other);
+        status |= ErrorCode::ALERT_FATAL;
     }
 
     // A named `defaults` hides an earlier one of the same name.
@@ -127,6 +142,7 @@ fn open(
         .proxies
         .find(first, Caps::empty())
         .map(|at| &context.proxies.list[at])
+        .or_else(|| context.sections.log_forwards.find(first).map(|f| &*f.proxy))
         .or_else(|| {
             (!is_defaults)
                 .then(|| find_defaults(context, first))

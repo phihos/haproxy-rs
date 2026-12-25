@@ -78,11 +78,14 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
             b" is only applicable on proxies with backend capability.",
         ]));
     }
-    // Log and SPOP backends have checks of their own, which we do not have.
-    if matches!(mode, Mode::Log | Mode::Spop) {
+    // SPOP backends have checks of their own, which we do not have.
+    if mode == Mode::Spop {
         return Err(alert(&[b"unknown proxy mode '", value, b"'."]));
     }
     line.proxy.mode = mode;
+    if mode == Mode::Log {
+        line.context.not_served(b"mode log");
+    }
     line.proxy.explicit_mode |= line.proxy.caps.contains(Caps::DEF);
     Ok(())
 }

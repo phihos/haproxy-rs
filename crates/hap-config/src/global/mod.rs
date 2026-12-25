@@ -13,6 +13,7 @@ mod network;
 mod path;
 mod process;
 mod quic;
+mod ring;
 mod services;
 mod settings;
 mod ssl;
@@ -233,6 +234,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("stats", stats::stats),
     keyword("pp2-never-send-local", network::pp2_never_send_local),
     keyword("tune.stick-counters", limits::stick_counters),
+    keyword("tune.ring.queues", ring::queues),
     unserved("dns-accept-family", services::dns_accept_family),
     keyword("grace", stopping::grace),
     keyword("hard-stop-after", stopping::hard_stop_after),

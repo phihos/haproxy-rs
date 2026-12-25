@@ -74,6 +74,11 @@ changes what every later proxy does. Put two proxies with servers behind the fai
 
 Do not put keywords with side effects in `keywords` (paths that are written, `force-cfg-parser-pause` with long times).
 
+`-c` writes to the disk: `backing-file` of a `ring` renames the file it names to `<name>.bak` and creates a new one,
+in the reference and in ours, so it names only a fresh file in a temporary directory of
+the run: never `/dev/null` or another device, a file of the repository or of the system, and no mutation of that path. As
+root this once replaced `/dev/null` of the whole machine with a plain file.
+
 ## Checks that run after parsing
 
 Random lines rarely get that far: one bad line ends the run before the checks after parsing. Write a generator of

@@ -4,8 +4,12 @@ pub mod cache;
 pub mod hardening;
 pub mod healthcheck;
 pub mod http_errors;
+pub mod log_forward;
+pub mod log_profile;
+pub mod loggers;
 pub mod mailers;
 pub mod namespaces;
+pub mod ring;
 pub mod traces;
 pub mod userlist;
 
@@ -18,6 +22,10 @@ pub struct Sections {
     pub caches: cache::Caches,
     pub hardening: hardening::Profiles,
     pub http_errors: http_errors::HttpErrors,
+    pub log_forwards: log_forward::LogForwards,
+    pub log_profiles: log_profile::LogProfiles,
+    pub loggers: loggers::LoggerSections,
+    pub rings: ring::Rings,
     pub mailers: mailers::Mailers,
     pub namespaces: namespaces::Namespaces,
     pub traces: traces::Traces,
@@ -47,5 +55,7 @@ fn too_many_args(
     Some(ErrorCode::ALERT_FATAL)
 }
 
+#[cfg(test)]
+mod log_tests;
 #[cfg(test)]
 mod tests;

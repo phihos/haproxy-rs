@@ -17,7 +17,7 @@ import port  # noqa: E402
 import strict  # noqa: E402
 
 AREAS = [
-    ("log sections", r"log-profile|'ring'|log-forward|proxy mode 'log'|do-log|dgram-bind|'maxlen'|'format'|'size'"),
+    ("log sections", r"log-profile|'ring'|log-forward|proxy mode 'log'|do-log action|dgram-bind|'maxlen'|'format'|'size'"),
     ("decompression", r"decomp"), ("fastcgi", r"fcgi"), ("spoe", r"spoe|proxy mode 'spop'"), ("acme", r"acme"), ("jwt globals", r"'jwt\."),
     ("crt-store", r"crt-store|crt-base|key-base|'load'"), ("peers", r"'peers'|'peer'"), ("resolvers", r"resolv|'nameserver'|do-resolve"),
     ("QUIC server", r"QUIC"), ("Lua", r"Lua"), ("stats-file", r"stats-file"), ("ocsp", r"ocsp"),

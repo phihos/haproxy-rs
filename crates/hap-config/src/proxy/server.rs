@@ -320,10 +320,17 @@ fn address_part(
     }
 
     let address = statement.arg(address_at);
+    // The servers of a ring are looked up at once (`SRV_PARSE_INITIAL_RESOLVE`).
+    let resolve = if line.proxy.caps.contains(Caps::INT) {
+        AddrOpts::RESOLVE
+    } else {
+        AddrOpts::empty()
+    };
     let result = {
         let context = &*line.context;
         let request = AddrRequest {
-            opts: AddrOpts::PORT_OK
+            opts: resolve
+                | AddrOpts::PORT_OK
                 | AddrOpts::PORT_OFS
                 | AddrOpts::STREAM
                 | AddrOpts::DGRAM
@@ -793,6 +800,18 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         });
     }
     weight_diagnostic(line, prefix, weight);
+    // The mode of an internal proxy is known here already, which C looks at
+    // at once (`_srv_check_proxy_mode`).
+    if line.proxy.caps.contains(Caps::INT)
+        && let Some(mut server) = line.proxy.servers.pop()
+    {
+        let refused = validate::check_mode(line.proxy, &mut server, line.context.diag);
+        // C does not register the name of a refused one.
+        if refused {
+            return Err(Failure::Reported);
+        }
+        line.proxy.servers.push(server);
+    }
     Ok(())
 }
 

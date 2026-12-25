@@ -119,6 +119,11 @@ pub struct ParseEnv<'a> {
     pub unanswered: Vec<&'static str>,
     /// The keywords scripts have registered so far.
     pub keywords_of_scripts: Arc<Keywords>,
+    /// The sinks the `debug` converter names, with the line of each.
+    pub sinks: Vec<(Vec<u8>, u32)>,
+    /// What is parsed belongs to no proxy which could resolve a name or a
+    /// regular expression later (C passes no argument list).
+    pub no_late_arguments: bool,
     /// The keywords being parsed, for late messages.
     keywords: (&'static str, &'static str),
 }
@@ -142,6 +147,8 @@ impl<'a> ParseEnv<'a> {
             acls: AclSet::default(),
             unanswered: Vec::new(),
             keywords_of_scripts: Arc::default(),
+            sinks: Vec::new(),
+            no_late_arguments: false,
             keywords: ("", ""),
         }
     }
@@ -182,6 +189,25 @@ impl<'a> ParseEnv<'a> {
 
     pub(crate) fn set_keywords(&mut self, fetch: &'static str, conv: &'static str) {
         self.keywords = (fetch, conv);
+    }
+
+    /// The first of `args` which would have to be resolved later, where that
+    /// cannot be: its position and what C says.
+    fn refused(&self, spec: Spec, args: &[Arg]) -> Option<(usize, String)> {
+        if !self.no_late_arguments {
+            return None;
+        }
+        let late =
+            |kind: &ArgType| *kind == ArgType::Reg || (kind.is_name() && *kind != ArgType::Id);
+        let (at, kind) = (0..args.len())
+            .zip(spec.types)
+            .find(|(_, kind)| late(kind))?;
+        let message = format!(
+            "unresolved argument of type '{}' at position {} not allowed",
+            kind.name(),
+            at + 1
+        );
+        Some((at, message))
     }
 
     /// Compiles the regex argument `at`, or keeps the error for later.
@@ -369,11 +395,17 @@ impl Expr {
         env.note_use(fetch.name);
         env.set_keywords(fetch.name, "");
         let parsed = args::parse(text, fetch.args, env.bufsize).map_err(|mut e| {
+            if let Some(late) = env.refused(fetch.args, &e.accepted) {
+                return FetchArgError::Syntax(late.1);
+            }
             env.own_names(fetch.args, &mut e.accepted);
             env.names(fetch.args, &e.accepted);
             FetchArgError::Syntax(e.message)
         })?;
         let mut list = parsed.args;
+        if let Some(late) = env.refused(fetch.args, &list) {
+            return Err(FetchArgError::Syntax(late.1));
+        }
         env.own_names(fetch.args, &mut list);
         let queued = env.bad_regexes.len();
         env.names(fetch.args, &list);
@@ -449,16 +481,24 @@ impl Expr {
             }
             pos += len;
             env.set_keywords(self.fetch.name, conv.name);
+            let refusal = |at: usize, why: &str| {
+                format!(
+                    "invalid arg {} in converter '{}' : {why}",
+                    at + 1,
+                    conv.name
+                )
+            };
             let parsed = args::parse(text.get(pos..).unwrap_or_default(), conv.args, env.bufsize)
                 .map_err(|e| {
+                if let Some((at, why)) = env.refused(conv.args, &e.accepted) {
+                    return refusal(at, &why);
+                }
                 env.names(conv.args, &e.accepted);
-                format!(
-                    "invalid arg {} in converter '{}' : {}",
-                    e.at_arg + 1,
-                    conv.name,
-                    e.message
-                )
+                refusal(e.at_arg, &e.message)
             })?;
+            if let Some((at, why)) = env.refused(conv.args, &parsed.args) {
+                return Err(refusal(at, &why));
+            }
             pos += parsed.end;
             let mut list = parsed.args;
             env.own_names(conv.args, &mut list);

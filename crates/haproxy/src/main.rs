@@ -270,7 +270,7 @@ fn finish(
     if !parser.resolve_servers(diag) {
         return 1;
     }
-    let listening = parser.proxies.has_listener();
+    let listening = parser.proxies.has_listener() || parser.sections.log_forwards.sockets() > 0;
     let cpus: Vec<_> = layout.iter().map(|&at| threads.cpus(at).cloned()).collect();
     let global = &parser.global;
 
