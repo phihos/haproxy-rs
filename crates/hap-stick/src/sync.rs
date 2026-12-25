@@ -68,7 +68,8 @@ impl Updates {
 
 impl Table {
     /// Has the table keep the order of its updates from now on and call `wake`
-    /// whenever one is added. A second call does nothing.
+    /// whenever a change made here is added. Who applies what a peer sent tells of
+    /// it once for a batch. A second call does nothing.
     pub fn share(&self, wake: Box<dyn Fn() + Send + std::marker::Sync>) {
         let _ = self.sync.set(Sync {
             updates: Mutex::default(),
@@ -114,7 +115,6 @@ impl Table {
             let number = updates.last.wrapping_add(HALF);
             updates.place(entry, number, 0);
         }
-        (sync.wake)();
     }
 
     /// Takes `entry`, which its bucket is about to drop, out of the order.

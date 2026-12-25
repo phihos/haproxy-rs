@@ -545,6 +545,10 @@ fn turn(
         }
     }
     input.buffer.drain(..used);
+    // Once for all the entries learnt, which other peers may be taught.
+    if taken != 0 {
+        section.wake.notify_one();
+    }
     if taken > section.max_updates {
         outcome = Turn::Again;
     }
