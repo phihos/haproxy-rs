@@ -24,4 +24,7 @@ Not tested: server maintenance, `shutdown sessions` and soft stop with HTTP/2 se
 servers, tunnels and WebSockets under load, filters, compression and Lua before an HTTP/2 server. CPU per request over HTTP/2 to the server is 1.55 to 1.7 times C's in a debug build: measure with a release build and look at a profile.
 Trailers behind data not taken yet are accepted at once here, C lets them wait for the buffer (bounded, one block per stream). A certificate commit with a live HTTP/2 connection to a server was not tried.
 An interim response of an HTTP/2 server which is refused, followed by a final head with END_STREAM: C sends nothing and waits on, ours answers 502 PH at once; ours differs on purpose.
+From h2-server-close-wait: where a server never answers the SYN, 1 to 3 connections stay in SYN_SENT after `timeout connect` and the end of every stream (a load of 6,500 client connections with aborts, threads 4); C left none in the same load. Find what ends such a connection in C once no stream waits for it.
+A stream killed while it waits for a connection claimed from another thread drops it, by reading, without lowering the backend's count of open HTTP/2 connections. A waiting QUIC connection claimed by another thread is closed, not moved: compare with C.
+Not tried there: unix and sockpair servers, several thread groups. The suites of h2backend.py (h2b, h2b_more, h2b_reuse, h2b_checks) show differences which change from run to run: find out which are real.
 """
