@@ -836,8 +836,17 @@ impl Inflater {
             .min(WINDOW - from);
         if distance >= count {
             self.window.copy_within(from..from + count, to);
+        } else if from < to {
+            // The source repeats itself: what has been written is copied
+            // again, twice as much each time.
+            let mut done = 0;
+            while done < count {
+                let part = (distance + done).min(count - done);
+                self.window.copy_within(from..from + part, to + done);
+                done += part;
+            }
         } else {
-            // What is being written is part of the source.
+            // What is being written is part of the source, which wraps.
             for i in 0..count {
                 self.window[to + i] = self.window[(from + i) % WINDOW];
             }
