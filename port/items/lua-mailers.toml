@@ -1,0 +1,17 @@
+title = "Lua: what the mail script needs (events, queues, sockets of tasks, health check mails)"
+status = "ready"
+priority = 1
+depends_on = ["lua-services", "config-checks", "tcp-proxying"]
+touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_queue_*(), hlua_event_sub(), hlua_event_runner(), hlua_register_task(), hlua_socket_*(), hlua_thread()", "src/hlua_fcn.c: hlua_proxy_get_mailers(), hlua_server_*(), core.backends", "src/event_hdl.c", "src/server.c: srv_event_hdl_publish*()", "examples/lua/mailers.lua"]
+vtc = ["reg-tests/mailers/healthcheckmail.vtc"]
+strict = ["mut:mailers.", "mut:backend.email-alert."]
+details = """
+The 71 strictness cases which are left all come from reg-tests/mailers/healthcheckmail.vtc: loading examples/lua/mailers.lua stops at core.queue(). Order of work, handed in piece by piece as commits:
+(1) everything the two scripts touch while they load and in their init functions, so that -c says what C says (core.queue, core.event_sub, core.use_native_mailers_config, core.thread, register_task with arguments, Proxy:get_mailers);
+(2) what runs: Queue with push, pop, pop_wait and size; events of servers (SERVER_ADD, DEL, UP, DOWN, STATE, ADMIN, CHECK, INETADDR) through core.event_sub and Server:event_sub with the data each carries, sub.unsub, `when` and the
+order and mode in which handlers run; the Server methods the script calls; core.tcp() in tasks with connect, settimeout, send, receive, close and connect_ssl if it is small; (3) the test.
+A backend with email-alert and no script: C says something of its own about the removed native mailers, see what -c and a start say.
+The other classes stay in lua-classes. Compare the messages of wrong arguments to each new function with the reference too.
+"""

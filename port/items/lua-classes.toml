@@ -1,17 +1,16 @@
 title = "Lua: sockets, applets, filters, HTTP client, events, mailers"
 status = "ready"
 priority = 7
-depends_on = ["lua-services", "config-checks", "tcp-proxying", "stats-page"]
+depends_on = ["lua-mailers", "lua-services", "config-checks", "tcp-proxying", "stats-page"]
 touches = ["crates/hap-proxy/src/lua/"]
 subsystems = ["lua"]
 upstream = ["src/hlua.c: Socket, AppletTCP, AppletHTTP, filters, HTTPClient, event subscriptions, Queue, Patref", "src/hlua_fcn.c: Proxy, Server, Listener, StickTable classes", "examples/lua/mailers.lua"]
 vtc = ["reg-tests/lua/txn_get_priv.vtc", "reg-tests/lua/txn_get_priv-thread.vtc"]
-strict = ["mut:mailers."]
 details = """
-The classes lua-load leaves out. `mut:mailers.` is one test, reg-tests/mailers/healthcheckmail.vtc, whose configuration loads mailers.lua and needs checks, email-alert and events.
+The classes lua-load leaves out, less what lua-mailers does (Queue, events, sockets in tasks).
 Before the start: read what lua-load reported as missing, and split this if it is larger than 3000 lines.
-Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the date functions, Regex, Queue, Patref, set_loglevel, set_mark, set_tos, set_nice, bodies for scripts, core.Info of register_init to the loggers,
-tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, use_native_mailers_config, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
+Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the date functions, Regex, Patref, set_loglevel, set_mark, set_tos, set_nice, bodies for scripts, core.Info of register_init to the loggers,
+tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
 txn_get_priv*.vtc need core.tcp() with connect_ssl.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: lua/lua_socket.vtc.
 Lua's StickTable class is still missing; hap-stick and Context::table() are on main.
