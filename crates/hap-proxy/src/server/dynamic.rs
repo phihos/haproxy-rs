@@ -213,9 +213,10 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
         let trackers = &shared.states[p].servers[s].trackers;
         trackers.lock().retain(|&t| t != (backend, at));
     }
-    crate::lua::events::removed(shared, (backend, at));
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);
+    // Its handlers find it gone, as C's do.
+    crate::lua::events::removed(shared, (backend, at));
     run.idle.clear();
     // Ends its check.
     run.health.lock().enabled = false;
