@@ -1,5 +1,5 @@
 title = "Lua: what the mail script needs (events, queues, sockets of tasks, health check mails)"
-status = "ready"
+status = "active"
 priority = 1
 depends_on = ["lua-services", "config-checks", "tcp-proxying"]
 touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/"]
