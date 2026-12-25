@@ -23,7 +23,10 @@ pub(crate) struct Made {
 }
 
 /// Makes and publishes the backend (unpublished for switching rules), unless it cannot be.
-pub(crate) fn add(shared: &Arc<Shared>, mut wanted: Backend<'_>) -> Result<Made, (Failure, Vec<Said>)> {
+pub(crate) fn add(
+    shared: &Arc<Shared>,
+    mut wanted: Backend<'_>,
+) -> Result<Made, (Failure, Vec<Said>)> {
     let (at, made) = {
         let _one_at_a_time = shared.changes.lock();
         wanted.taken = shared
@@ -67,7 +70,13 @@ pub(crate) fn add(shared: &Arc<Shared>, mut wanted: Backend<'_>) -> Result<Made,
         shared.states.add(state);
         shared.logs.proxies.add(ProxyLog::new(&proxy));
         let at = shared.proxies.add(proxy);
-        (at, Made { said, no_dynamic_servers })
+        (
+            at,
+            Made {
+                said,
+                no_dynamic_servers,
+            },
+        )
     };
     // Outside the lock: a script may call back.
     if shared

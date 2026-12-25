@@ -412,4 +412,17 @@ mod tests {
         assert!(out.contains("show stat\n"), "{out}");
         assert!(!out.contains("clear"), "{out}");
     }
+
+    #[test]
+    fn no_command_is_registered_twice() {
+        let mut words: Vec<_> = TABLES
+            .iter()
+            .flat_map(|t| t.iter())
+            .map(|c| c.words)
+            .collect();
+        let all = words.len();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), all);
+    }
 }

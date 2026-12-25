@@ -57,7 +57,8 @@ fn defaults(client: &mut Client, _args: &Args<'_>) -> Answer {
     Ok(Reply::Output(names.into()))
 }
 
-const ADD_USAGE: &str = "Usage: add backend <name> from <defproxy> [mode <px_mode>] [guid <val>].\n";
+const ADD_USAGE: &str =
+    "Usage: add backend <name> from <defproxy> [mode <px_mode>] [guid <val>].\n";
 
 fn add(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
@@ -121,7 +122,9 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
                 answer.push(b'\n');
             }
             let text = match made.no_dynamic_servers {
-                Some(why) => format!("New backend registered (no support for dynamic servers: {why})"),
+                Some(why) => {
+                    format!("New backend registered (no support for dynamic servers: {why})")
+                }
                 None => "New backend registered".to_string(),
             };
             notice(&shared, &format!("CLI : {text}."));

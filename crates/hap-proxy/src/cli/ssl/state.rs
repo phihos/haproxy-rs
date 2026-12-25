@@ -206,9 +206,8 @@ impl State {
 
     /// The servers to make anew for a CA file: those C has an instance for.
     pub fn servers_of_ca(&self, path: &[u8]) -> Vec<usize> {
-        let uses = |s: &Server| {
-            !s.gone && s.certificate.is_some() && s.files.iter().any(|f| f == path)
-        };
+        let uses =
+            |s: &Server| !s.gone && s.certificate.is_some() && s.files.iter().any(|f| f == path);
         (0..self.servers.len())
             .filter(|&at| uses(&self.servers[at]))
             .collect()
@@ -225,7 +224,13 @@ impl State {
     }
 
     /// Takes note of what a commit has to make anew for this server.
-    pub fn add_server(&mut self, global: &Global, at: usize, number: usize, server: &hap_config::proxy::Server) {
+    pub fn add_server(
+        &mut self,
+        global: &Global,
+        at: usize,
+        number: usize,
+        server: &hap_config::proxy::Server,
+    ) {
         let ssl = &server.settings.ssl;
         let tls = ssl.enabled == 1 || server.check.as_ref().is_some_and(|c| c.tls);
         if !tls {

@@ -5,9 +5,9 @@ pub mod balance;
 pub(crate) mod bind;
 pub mod checks;
 pub mod connections;
+pub(crate) mod dynamic;
 pub mod errors;
 pub mod http_rules;
-pub(crate) mod dynamic;
 pub(crate) mod keywords;
 mod log_backend;
 pub mod logging;
@@ -618,7 +618,10 @@ impl Proxies {
     pub(crate) fn take_references(&mut self, name: &[u8]) -> Option<References> {
         let at = self.defaults_at(name)?;
         let defaults = &mut self.defaults[at];
-        Some((std::mem::take(&mut defaults.implicit), defaults.previous.take()))
+        Some((
+            std::mem::take(&mut defaults.implicit),
+            defaults.previous.take(),
+        ))
     }
 
     pub(crate) fn restore_references(&mut self, name: &[u8], saved: Option<References>) {

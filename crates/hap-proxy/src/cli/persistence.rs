@@ -1,15 +1,14 @@
 //! `enable` and `disable dynamic-cookie backend`, `set dynamic-cookie-key
-//! backend`, `publish` and `unpublish backend`.
+//! backend`.
 //! C: proxy.c
 
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::{Caps, Mode};
 use hap_core::addr::Address;
 
-use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
+use super::command::{Answer, Args, Client, Command, Reply, error};
 use super::proxies::find;
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -27,16 +26,6 @@ pub(super) const COMMANDS: &[Command] = &[
         &["set", "dynamic-cookie-key", "backend"],
         "set dynamic-cookie-key backend <bk> <k> : change a backend secret key for dynamic cookies",
         set_key,
-    ),
-    Command::new(
-        &["publish", "backend"],
-        "publish backend <backend>               : mark backend as ready for traffic",
-        publish,
-    ),
-    Command::new(
-        &["unpublish", "backend"],
-        "unpublish backend <backend>             : remove backend for traffic processing",
-        unpublish,
     ),
 ];
 
@@ -111,34 +100,4 @@ fn set_key(client: &mut Client, args: &Args<'_>) -> Answer {
         .cookies
         .enable(&shared.proxies[at], &servers, Some(key));
     Ok(Reply::Silent)
-}
-
-fn set_published(client: &mut Client, args: &Args<'_>, published: bool) -> Answer {
-    client.require(AccessLevel::Admin)?;
-    // Both say this whatever `cli_find_backend` has said.
-    let at = backend(client, args.get(2)).map_err(|_| error("No such backend.\n"))?;
-    let shared = &client.shared;
-    if shared.proxies[at].disabled {
-        return Err(error("No effect on a disabled backend.\n"));
-    }
-    shared.states[at]
-        .unpublished
-        .store(!published, Ordering::Relaxed);
-    let message = if published {
-        "Backend published."
-    } else {
-        "Backend unpublished."
-    };
-    // `ha_notice` from a command.
-    eprintln!("[NOTICE]   ({}) : CLI : {message}", std::process::id());
-    let answer = format!("{message}\n");
-    Ok(Reply::Message(Severity::Info, answer.into()))
-}
-
-fn publish(client: &mut Client, args: &Args<'_>) -> Answer {
-    set_published(client, args, true)
-}
-
-fn unpublish(client: &mut Client, args: &Args<'_>) -> Answer {
-    set_published(client, args, false)
 }

@@ -131,7 +131,8 @@ impl Runtime {
             None => made,
         };
         if made.is_err() {
-            self.proxies.forget_guid(&[b"backend ", wanted.name].concat());
+            self.proxies
+                .forget_guid(&[b"backend ", wanted.name].concat());
         }
         (made, said(&diag))
     }
