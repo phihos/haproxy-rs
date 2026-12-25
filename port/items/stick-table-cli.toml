@@ -1,5 +1,5 @@
 title = "Stick tables over the CLI, and bandwidth limits shared through one"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["stick-table-runtime", "filters-runtime", "cli-core"]
 touches = ["crates/hap-proxy/src/cli/tables.rs", "crates/hap-proxy/src/filters/bwlim.rs"]

@@ -1,5 +1,5 @@
 title = "Signals, pausing listeners, debug output and the end of the process"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-net/src/listen.rs"]
