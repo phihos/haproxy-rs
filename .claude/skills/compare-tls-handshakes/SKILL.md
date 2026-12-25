@@ -18,6 +18,26 @@ python3 -I $c ../upstream/ref/haproxy target/debug/haproxy --only-random --rando
 python3 -I $c ../upstream/ref/haproxy $PWD/target/debug/haproxy --save $PWD/crates/hap-tls/src/server/testdata/certificates
 ```
 
+## What the fetches say
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+python3 -I $s/samples.py ../upstream/ref target/debug/haproxy          # matrix (verify, ignore-err, CRL, resumption) and split hellos
+python3 -I $s/certfuzz.py ../upstream/ref $PWD/target/debug/haproxy 3  # odd names, alternative names, policies, dates
+```
+
+A new `ssl_*` fetch is a name in `samples.py`. Differences that are expected there: an RSA client key of 1024 bits with
+`crt-ignore-err` (rustls cannot check its signature), and `ssl_fc_extlist_bin` of a client which resumes after an ignored
+verification error (C gives it a ticket it will not take, we give none, so only C sees `pre_shared_key`).
+
+- What rustls does not say is in the plaintext of the handshake (`hap_tls::hello`, fed by `hap_net::Transcript`) or in
+  its `KeyLog` (`server/keys.rs`). The resumed group of TLS 1.2 is kept with the session (`server/resume.rs`).
+- `hap-tls/src/x509/objects.rs` (OpenSSL's object and cipher names) comes from `scripts/objects.sh
+  ../upstream/openssl-3.5.10 <file>`: rerun for a new OpenSSL version.
+- OpenSSL's reading of a certificate is stricter than a lax decoder in odd places: an alternative name that does not
+  decode (a `VisibleString` inside a `directoryName`, an empty INTEGER in an `otherName`) makes the whole certificate
+  invalid for verification, and strings may come in constructed pieces.
+
 `pki.sh DIR` makes the certificates (CA, intermediate, expired, revoked, CRLs, a crt-list); frontends and cases are
 two tables at the top of `handshakes.py`. A new setting is one line in each.
 

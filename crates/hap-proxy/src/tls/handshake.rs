@@ -238,6 +238,10 @@ fn data(
     };
     let Some(connection) = connection else {
         data.version = offered_version(received, line_tls13);
+        // Chosen while the ClientHello was read, so there once it is answered.
+        data.alpn = chosen
+            .filter(|_| sent.is_some())
+            .and_then(|c| c.config.alpn_protocols.first().cloned());
         if data.version == "TLSv1.3" {
             data.suite = sent.and_then(|s| s.suite);
         }
