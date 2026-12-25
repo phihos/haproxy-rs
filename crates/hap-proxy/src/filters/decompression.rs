@@ -80,6 +80,8 @@ struct DecompressionFilter {
     /// The last call on a `mode tcp` stream left something to be done once
     /// what it gave has gone.
     holds: bool,
+    /// The stream is a `mode tcp` one.
+    tcp: bool,
 }
 
 /// The filter of `direction` as `settings` say, if it has something to do
@@ -101,6 +103,7 @@ pub(super) fn attach(
         data_seen: false,
         again: false,
         holds: false,
+        tcp: false,
     }))
 }
 
@@ -317,6 +320,7 @@ impl Filter for DecompressionFilter {
     fn start(&mut self, direction: Direction, target: &mut dyn Target) -> Result<Step, Failed> {
         if direction == self.direction && !target.is_http() && self.decoder.is_none() {
             self.decoder = self.algorithms.first().map(|&a| Decoder::new(a));
+            self.tcp = true;
             if let Some(pipe) = target.tcp_pipe() {
                 pipe.reserve_room(crate::lua::pipe_side(direction));
             }
@@ -372,11 +376,14 @@ impl Filter for DecompressionFilter {
     }
 
     fn holds_end(&self, direction: Direction) -> bool {
+        // A `mode tcp` stream ends once all which was given has gone and
+        // nothing more was to be had, whether or not the data was complete.
         direction == self.direction
-            && self
-                .decoder
-                .as_ref()
-                .is_some_and(|d| !d.finished() || self.holds)
+            && self.decoder.as_ref().is_some_and(
+                |d| {
+                    if self.tcp { self.holds } else { !d.finished() }
+                },
+            )
     }
 
     fn again(&self, direction: Direction) -> bool {

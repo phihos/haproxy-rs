@@ -32,7 +32,8 @@ fn seen(pipe: &Pipe, side: Side) -> Seen {
 /// The end of a stream whose filter has failed, in `phase`.
 fn failed(stream: &mut Stream<'_>, failed: &Failed, phase: u8) {
     let cause = match failed {
-        Failed::Error => b'P',
+        // No cause is noted for a `mode tcp` stream.
+        Failed::Error => b'-',
         _ => b'L',
     };
     stream.end(&[cause, phase]);
