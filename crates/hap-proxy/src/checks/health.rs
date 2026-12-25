@@ -65,8 +65,11 @@ impl CheckState {
         let (rise, fall) = (check.rise, check.fall);
         // A server which took nothing from a `default-server` starts at none.
         let mut health = if settings.starts_at_rise { rise } else { 0 };
-        // One added at run time, which has no file, starts in maintenance.
-        if settings.disabled || server.file.is_empty() {
+        // One added at run time, which has no file, has what its keywords
+        // left.
+        if server.file.is_empty() {
+            health = settings.added_health;
+        } else if settings.disabled {
             health = 0;
         } else {
             match settings.init_state {

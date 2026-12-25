@@ -70,7 +70,8 @@ impl Runtime {
             words.get(at + 1).map(Vec::as_slice)
         };
         let (from, track) = (word(b"from"), word(b"track"));
-        let looks = from.is_some() || track.is_some() || word(b"id").is_some();
+        // Any `id` may be the keyword, not the argument of another one.
+        let looks = from.is_some() || track.is_some() || words.iter().any(|w| w == b"id");
         let mut proxy = backend.shell(looks);
         let existing = proxy.servers.len();
         // `from be:<name>`, `from srv:<name>/...` and `track <name>/...`

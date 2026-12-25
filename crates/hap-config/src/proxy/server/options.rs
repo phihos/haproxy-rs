@@ -229,12 +229,15 @@ fn no_backup(t: &mut Target) -> Result<(), Problem> {
 
 fn disabled(t: &mut Target) -> Result<(), Problem> {
     t.settings.disabled = true;
+    t.settings.added_health = 0;
     Ok(())
 }
 
 fn enabled(t: &mut Target) -> Result<(), Problem> {
     t.settings.disabled = false;
     t.settings.starts_at_rise = true;
+    t.settings.added_health = i32::try_from(t.settings.check.rise).unwrap_or(i32::MAX);
+    t.settings.init_added_health();
     Ok(())
 }
 
@@ -504,6 +507,7 @@ fn init_state(t: &mut Target) -> Result<(), Problem> {
             ));
         }
     };
+    t.settings.init_added_health();
     Ok(())
 }
 

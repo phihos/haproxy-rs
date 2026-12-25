@@ -270,6 +270,15 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     }
     next = from(line, kind, &mut prefix, named, next, &mut parsed)?;
 
+    if kind == Kind::Dynamic {
+        // Nothing, unless `from` copied settings (`srv_settings_cpy`).
+        let settings = &mut parsed.settings;
+        settings.added_health = 0;
+        if settings.starts_at_rise && !settings.disabled {
+            settings.added_health = i32::try_from(settings.check.rise).unwrap_or(i32::MAX);
+            settings.init_added_health();
+        }
+    }
     let outcome = apply_options(line, kind, &mut prefix, next, &mut parsed, peer.no_address);
     if outcome.is_err() && peer.added {
         peer.settings = Some(Box::new(parsed.settings.clone()));

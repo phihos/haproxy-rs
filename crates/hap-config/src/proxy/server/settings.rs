@@ -312,6 +312,9 @@ pub struct ServerSettings {
     /// Its health starts at `rise` and not at none: a `default-server` line
     /// gave the settings, or `enabled` did.
     pub starts_at_rise: bool,
+    /// The health a server added at run time starts with, which follows the
+    /// order of its keywords.
+    pub added_health: i32,
 
     pub observe: Observe,
     pub on_error: OnError,
@@ -358,6 +361,22 @@ pub struct ServerSettings {
     pub ssl: SslSettings,
 }
 
+impl ServerSettings {
+    /// What `srv_set_init_state()` makes of [`Self::added_health`].
+    pub(super) fn init_added_health(&mut self) {
+        let (rise, fall) = (self.check.rise, self.check.fall);
+        let health = match self.init_state {
+            _ if self.disabled => return,
+            InitState::None => return,
+            InitState::FullyUp => i64::from(rise) + i64::from(fall) - 1,
+            InitState::Up => i64::from(rise),
+            InitState::Down => i64::from(rise) - 1,
+            InitState::FullyDown => 0,
+        };
+        self.added_health = i32::try_from(health).unwrap_or(i32::MAX);
+    }
+}
+
 impl Default for ServerSettings {
     fn default() -> Self {
         Self {
@@ -375,6 +394,7 @@ impl Default for ServerSettings {
             strict_max_conn: false,
             fast_open: false,
             starts_at_rise: false,
+            added_health: 0,
             observe: Observe::default(),
             on_error: OnError::default(),
             error_limit: 10,

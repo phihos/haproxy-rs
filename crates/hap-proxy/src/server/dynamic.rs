@@ -96,21 +96,14 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     at
 }
 
-/// Makes `server` follow `followed` (`srv_apply_track`), taking on its
-/// state. The caller holds [`Shared::changes`].
+/// Makes `server` follow `followed` (`srv_apply_track`). Its state is left:
+/// only what changes from now on is passed on. The caller holds
+/// [`Shared::changes`].
 pub fn follow(shared: &Shared, server: (usize, usize), followed: (usize, usize)) {
     let of = &shared.states[followed.0].servers[followed.1];
     of.trackers.lock().insert(0, server);
     // `srv_cancel_purge` of what is now tracked.
     cancel_purge(shared, followed);
-    let settings = of.settings();
-    let run = &shared.states[server.0].servers[server.1];
-    run.change(|s| {
-        s.inherited_maint |= settings.maint;
-        s.inherited_drain |= settings.drain;
-        s.maint |= settings.maint;
-        s.drain |= settings.drain;
-    });
 }
 
 /// Whether something still uses the server (`srv_in_use`).

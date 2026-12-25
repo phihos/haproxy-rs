@@ -477,7 +477,10 @@ pub fn apply(
                 if check.enabled {
                     check.paused = true;
                 }
-                check.health = 0;
+                // One which was down already, and is not checked, is left.
+                if check.enabled || before.operational != Operational::Stopped {
+                    check.health = 0;
+                }
             }
             Change::Maint(false) | Change::InheritedMaint(false)
                 if before.maint
