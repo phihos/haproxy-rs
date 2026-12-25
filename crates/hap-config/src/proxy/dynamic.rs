@@ -77,9 +77,13 @@ impl Runtime {
         };
         let words: [&[u8]; 4] = [b"backend", wanted.name, b"from", wanted.from];
         let statement = Statement::from_words(words.map(<[u8]>::to_vec).to_vec());
+        // What parsing a section says of how its `defaults` section has been
+        // referred to does not concern a backend added at run time.
+        let referred = self.proxies.take_references(wanted.from);
         let status = self.with_context(diag, |context| {
             section::open(context, &statement, "backend", Caps::BE)
         });
+        self.proxies.restore_references(wanted.from, referred);
         if status.intersects(FAILED) {
             return Err(failed(diag));
         }

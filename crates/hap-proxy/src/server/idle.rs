@@ -213,6 +213,8 @@ pub struct Counts {
     pub need: u32,
     /// `curr_sess_idle_conns`
     pub private: u32,
+    /// `max_used_conns`
+    pub max_used: u32,
 }
 
 impl Counts {
@@ -360,7 +362,17 @@ impl Pool {
             used: lists.used,
             need: lists.need,
             private: lists.private,
+            max_used: lists.max_used,
         }
+    }
+
+    /// How many shared connections wait on each of `threads` (`curr_idle_thr`).
+    pub fn idle_by_thread(&self, threads: usize) -> Vec<usize> {
+        let lists = self.lists.lock();
+        let shared = |t: &Thread| t.entries.iter().filter(|e| e.kind != Kind::Private).count();
+        (0..threads)
+            .map(|at| lists.threads.get(at).map_or(0, shared))
+            .collect()
     }
 
     /// The connections there are, in use or waiting (`curr_total_conns`).

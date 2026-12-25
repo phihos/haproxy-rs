@@ -489,6 +489,10 @@ struct Defaults {
     previous: Option<(Vec<u8>, u32)>,
 }
 
+/// Whether a `defaults` section was used without being named, and where an
+/// earlier one of its name was.
+pub(crate) type References = (bool, Option<(Vec<u8>, u32)>);
+
 /// The section whose lines are being read.
 #[derive(Debug)]
 struct Current {
@@ -600,6 +604,28 @@ impl Proxies {
                 let bad = bad.map_or(&[][..], |at| &value[at..=at]);
                 [b"invalid character '", bad, b"'"].concat()
             }
+        }
+    }
+
+    fn defaults_at(&self, name: &[u8]) -> Option<usize> {
+        self.defaults
+            .iter()
+            .position(|d| !d.hidden && d.proxy.name == name)
+    }
+
+    /// Forgets how the `defaults` section `name` has been referred to, and
+    /// gives it for [`Proxies::restore_references`].
+    pub(crate) fn take_references(&mut self, name: &[u8]) -> Option<References> {
+        let at = self.defaults_at(name)?;
+        let defaults = &mut self.defaults[at];
+        Some((std::mem::take(&mut defaults.implicit), defaults.previous.take()))
+    }
+
+    pub(crate) fn restore_references(&mut self, name: &[u8], saved: Option<References>) {
+        if let (Some(at), Some((implicit, previous))) = (self.defaults_at(name), saved) {
+            let defaults = &mut self.defaults[at];
+            (defaults.implicit, defaults.previous) = (implicit, previous);
+            defaults.referenced = true;
         }
     }
 

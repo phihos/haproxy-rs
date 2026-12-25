@@ -37,6 +37,12 @@ pub(super) const COMMANDS: &[Command] = &[
         show_state,
     ),
     Command::new(
+        &["show", "servers", "conn"],
+        "show servers conn [<backend>]           : dump server connections status (all or for a \
+         single backend)",
+        show_conn,
+    ),
+    Command::new(
         &["disable", "server"],
         "disable server (DEPRECATED)             : disable a server for maintenance (use 'set \
          server' instead)",
@@ -277,7 +283,65 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
     }
 }
 
+/// The lines of `show servers conn` for the servers of one backend.
+fn conn_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
+    for (number, server) in proxy.servers.live() {
+        let run = &state.servers[number];
+        let settings = run.settings();
+        let counts = run.idle.counts();
+        let line = format!(
+            "{}/{} {}/{} {} {} - {} {} {} {} {} {} {} {} {} {}",
+            String::from_utf8_lossy(&proxy.name),
+            String::from_utf8_lossy(&server.name),
+            proxy.uuid,
+            server.id,
+            dumped(Some(&settings.address)),
+            settings.port,
+            server.settings.pool_purge_delay,
+            state.balancer.load().served(number),
+            counts.used,
+            counts.max_used,
+            counts.need,
+            counts.private,
+            counts.idle,
+            counts.safe,
+            server.settings.pool_max_conn,
+            counts.shared(),
+        );
+        out.extend_from_slice(line.as_bytes());
+        // A server which keeps no connections has no counts of them.
+        if server.settings.pool_max_conn != 0 {
+            for count in run.idle.idle_by_thread(shared.threads as usize) {
+                out.extend_from_slice(format!(" {count}").as_bytes());
+            }
+        }
+        out.push(b'\n');
+    }
+}
+
 fn show_state(client: &mut Client, args: &Args<'_>) -> Answer {
+    let header = STATE_HEADER.as_bytes().to_vec();
+    show_servers(client, args, header, state_lines)
+}
+
+fn show_conn(client: &mut Client, args: &Args<'_>) -> Answer {
+    let header = format!(
+        "# bkname/svname bkid/svid addr port - purge_delay served used_cur used_max need_est \
+         idle_sess unsafe_nb safe_nb idle_lim idle_cur idle_per_thr[{}]\n",
+        client.shared.threads
+    );
+    show_servers(client, args, header.into_bytes(), conn_lines)
+}
+
+/// `show servers state` and `conn`: the servers of the backend named, or of all.
+fn show_servers(
+    client: &Client,
+    args: &Args<'_>,
+    mut out: Vec<u8>,
+    lines: fn(&Shared, usize, &mut Vec<u8>),
+) -> Answer {
     let shared = &client.shared;
     let name = args.get(3);
     let only = if name.is_empty() {
@@ -285,10 +349,9 @@ fn show_state(client: &mut Client, args: &Args<'_>) -> Answer {
     } else {
         Some(find(shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?)
     };
-    let mut out = STATE_HEADER.as_bytes().to_vec();
     for (at, proxy) in shared.proxies.live() {
         if proxy.caps.contains(Caps::BE) && only.is_none_or(|only| only == at) {
-            state_lines(shared, at, &mut out);
+            lines(shared, at, &mut out);
         }
     }
     Ok(Reply::Output(out))
