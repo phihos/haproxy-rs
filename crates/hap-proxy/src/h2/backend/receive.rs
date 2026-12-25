@@ -93,11 +93,13 @@ pub(in super::super) fn headers(
         return;
     };
     stream.hardening = (checks.found, checks.fixed);
-    if !end && about.has(MsgFlags::BODY_CL) {
+    // `H2_SF_DATA_CLEN` is set for a message with a body only. What an interim
+    // response, a 204 or a 304 declares does not bound what follows.
+    if about.has(MsgFlags::BODY) && about.has(MsgFlags::BODY_CL) {
         stream.flags.content_length = true;
         stream.body_len = length;
     }
-    if about.has(MsgFlags::BODY_CL) {
+    if about.has(MsgFlags::BODY_CL) && !interim {
         stream.declared = Some(length);
     }
     stream.flags.bodyless_response = bodyless;

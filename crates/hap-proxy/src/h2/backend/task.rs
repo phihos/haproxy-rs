@@ -286,14 +286,14 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
             let mut conn = link.borrow_mut();
             let conn = &mut *conn;
             let closed = conn.server.as_ref().is_none_or(|s| s.closed);
+            conn.discard_output();
             demux.run(conn, &parsing, closed, &mut events);
             if conn.phase == Phase::Error {
                 conn.goaway();
                 conn.phase = Phase::Failed;
             }
-            // The server's close, and a write it no longer takes, count once
-            // what it sent before has been gone through
-            // (`H2_CF_END_REACHED`).
+            // The server's close counts once what it sent before has been gone
+            // through (`H2_CF_END_REACHED`).
             let ended = (closed || conn.goaway_failed) && !demux.held_up;
             if !aborted && (ended || conn.phase == Phase::Failed) {
                 aborted = true;
@@ -304,6 +304,7 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
             {
                 state.settled.notify_waiters();
             }
+            conn.discard_output();
             if written == output.len() && !conn.out.is_empty() {
                 output = std::mem::take(&mut conn.out);
                 written = 0;
@@ -382,23 +383,26 @@ async fn run(server: Rc<Server>, transport: Transport, mut demux: Demux, mut out
         }
         match event {
             Event::Read(0) => {
-                if let Some(state) = link.borrow_mut().server.as_mut() {
+                let mut conn = link.borrow_mut();
+                conn.goaway_failed |= conn.err_pending;
+                if let Some(state) = conn.server.as_mut() {
                     state.closed = true;
                 }
+                drop(conn);
                 server.unlist();
                 forget(&server, &mut parked);
             }
             Event::Read(_) | Event::Woken => {}
             Event::Wrote(0) => {
+                // Reading goes on to the end or an error of the socket: what
+                // the server sent before it closed is still to come.
                 let mut conn = link.borrow_mut();
-                if let Some(state) = conn.server.as_mut() {
-                    state.closed = true;
-                }
-                conn.goaway_failed = true;
+                conn.err_pending = true;
                 conn.out.clear();
                 conn.writing = 0;
                 output.clear();
                 written = 0;
+                conn.wake_sender();
                 drop(conn);
                 server.unlist();
                 forget(&server, &mut parked);

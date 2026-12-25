@@ -254,3 +254,46 @@ fn a_head_without_room_stays_for_the_next_round() {
     let mut small = Message::new(size - 1);
     assert!(drain(stream, &mut small, false, usize::MAX).is_err());
 }
+
+#[test]
+fn what_an_interim_response_declares_does_not_bound_the_final_one() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let interim = [(":status", "103"), ("content-length", "0")];
+    feed(&mut conn, &mut demux, &head(1, flag::END_HEADERS, &interim));
+    conn.streams.get_mut(&1).expect("stream").rx.heads.clear();
+    assert_eq!(conn.streams[&1].declared, None);
+    let ok = [(":status", "200"), ("content-length", "2")];
+    let mut bytes = head(1, flag::END_HEADERS, &ok);
+    bytes.extend(frame(frame_type::DATA, flag::END_STREAM, 1, b"ok"));
+    feed(&mut conn, &mut demux, &bytes);
+    assert_eq!(conn.streams[&1].declared, Some(2));
+    assert!(conn.streams[&1].flags.end_received);
+}
+
+#[test]
+fn a_204_bounds_no_data() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let fields = [(":status", "204"), ("content-length", "0")];
+    feed(&mut conn, &mut demux, &head(1, flag::END_HEADERS, &fields));
+    assert!(!conn.streams[&1].flags.content_length);
+}
+
+#[test]
+fn after_a_failed_write_nothing_is_opened_and_reading_goes_on() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    conn.err_pending = true;
+    assert_eq!(conn.available(), 0);
+    assert!(conn.done_for());
+    let mut bytes = head(1, flag::END_HEADERS, &[(":status", "200")]);
+    bytes.extend(frame(frame_type::DATA, flag::END_STREAM, 1, b"ok"));
+    feed(&mut conn, &mut demux, &bytes);
+    assert!(conn.streams[&1].flags.end_received);
+    conn.discard_output();
+    assert!(conn.out.is_empty());
+}

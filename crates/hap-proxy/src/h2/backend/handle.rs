@@ -588,7 +588,8 @@ impl Drop for Handle {
             // Nothing is said on a connection which ends with this stream.
             let leaving = conn.attached == 1 && conn.done_for();
             let closed = conn.server.as_ref().is_none_or(|s| s.closed);
-            let usable = !leaving && !closed && !conn.goaway_failed && conn.phase < Phase::Error;
+            let broken = closed || conn.goaway_failed || conn.err_pending;
+            let usable = !leaving && !broken && conn.phase < Phase::Error;
             if let Some(stream) = conn.streams.get(&sid) {
                 let flags = stream.flags;
                 if usable && stream.state != StreamState::Closed && !flags.reset_sent {

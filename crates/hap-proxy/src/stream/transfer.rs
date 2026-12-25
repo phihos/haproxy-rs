@@ -130,6 +130,8 @@ impl From<RequestError> for UploadError {
 #[derive(Default)]
 struct Progress {
     request_done: Cell<bool>,
+    /// The end of the request has gone out to an HTTP/1 server.
+    request_sent: Cell<bool>,
     /// The request is all here and its filters hold some of it, during which the server's time runs.
     request_held: Cell<bool>,
     response_done: Cell<bool>,
@@ -1511,8 +1513,14 @@ async fn send_request(
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
     match &mut server {
-        Sink::H1 { server, head, .. } => {
+        Sink::H1 {
+            server,
+            head,
+            writer,
+            ..
+        } => {
             forward_to(server, head, server_timeout, &mut server_reads).await?;
+            progress.request_sent.set(writer.is_done());
             *head = Vec::new();
         }
         Sink::H2 {
@@ -1585,6 +1593,9 @@ async fn send_request(
                         }
                         // What could be written before a fault still goes out.
                         forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        if writer.is_done() {
+                            progress.request_sent.set(true);
+                        }
                         written.map_err(|error| UploadError::Unwritable {
                             short: error == WriteError::Short,
                         })?;
@@ -1932,6 +1943,14 @@ async fn receive_response<'r>(
                 continue;
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
+                return Err(ResponseError::Invalid);
+            }
+            // An HTTP/1 server may switch only once it has the whole request:
+            // what follows would pass for the tunnel's (C: h1_process_demux).
+            if status == 101
+                && matches!(source, Source::H1 { .. })
+                && !(progress.request_sent.get() || progress.request_done.get())
+            {
                 return Err(ResponseError::Invalid);
             }
             if !progress.interim_sent.get()

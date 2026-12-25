@@ -136,7 +136,12 @@ impl Conn {
         let Some(state) = self.server_state() else {
             return 0;
         };
-        if self.no_new_stream() || self.phase >= Phase::Error || state.closed || state.closing {
+        if self.no_new_stream()
+            || self.phase >= Phase::Error
+            || self.err_pending
+            || state.closed
+            || state.closing
+        {
             return 0;
         }
         let used = self.open.saturating_add(state.reserved);
@@ -161,7 +166,11 @@ impl Conn {
     /// (`h2c_is_dead`).
     pub fn done_for(&self) -> bool {
         let closed = self.server_state().is_some_and(|s| s.closed);
-        closed || self.phase >= Phase::Failed || self.no_new_stream() || self.goaway_failed
+        closed
+            || self.err_pending
+            || self.phase >= Phase::Failed
+            || self.no_new_stream()
+            || self.goaway_failed
     }
 }
 

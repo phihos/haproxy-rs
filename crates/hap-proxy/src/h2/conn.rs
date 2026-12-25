@@ -250,6 +250,9 @@ pub struct Conn {
     pub goaway_sent: bool,
     /// Nothing more can be said.
     pub goaway_failed: bool,
+    /// A write has failed (`H2_CF_ERR_PENDING`): nothing more is written, and
+    /// the streams go on until what has arrived is read to its end.
+    pub err_pending: bool,
     /// Of a GOAWAY sent or received.
     pub last_sid: Option<u32>,
     /// The highest stream id seen.
@@ -314,6 +317,7 @@ impl Conn {
             error: ErrorCode::NoError,
             goaway_sent: false,
             goaway_failed: false,
+            err_pending: false,
             last_sid: None,
             max_id: 0,
             preface_seen: false,
@@ -371,6 +375,14 @@ impl Conn {
     /// Bytes which wait for the client.
     pub fn pending(&self) -> usize {
         self.out.len() + self.writing
+    }
+
+    /// Forgets what was to be written once a write has failed.
+    pub fn discard_output(&mut self) {
+        if self.err_pending && !self.out.is_empty() {
+            self.out.clear();
+            self.wake_sender();
+        }
     }
 
     /// Nothing more of the client's frames is taken while its own answers

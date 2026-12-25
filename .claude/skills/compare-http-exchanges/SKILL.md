@@ -57,11 +57,20 @@ What the reference does, where guessing goes wrong:
 ## HTTP/2 to servers
 
 ```sh
-for f in h2b h2b_more h2b_reuse h2b_checks; do            # SHOW=1: the reference only; name parts filter
+for f in h2b h2b_more h2b_reuse h2b_checks h2b_interim; do            # SHOW=1: the reference only; name parts filter
   python3 -B .claude/skills/compare-http-exchanges/scripts/h2backend.py \
       .claude/skills/compare-http-exchanges/scripts/cases_$f.py; done
 python3 -B .claude/skills/compare-http-exchanges/scripts/h2bload.py target/debug/haproxy 25 1   # once per proxy
+python3 -B .claude/skills/compare-http-exchanges/scripts/h2bclose.py target/debug/haproxy fin 1000 60000   # once per proxy
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_early_answers.py   # 101 and interim responses, HTTP/1 server
 ```
+
+`h2bclose.py` is for data lost when a server sends and closes at once (`close`, `fin`, `TLS=1`, `J=`). A reference test
+which fails only now and then: `.claude/skills/catch-up/repeat_test.py`; to see the system calls of a failing run, give
+`HAPROXY_PROGRAM` a shell script which runs ours under `strace -f -tt -o FILE.$$`, and loop `vtest` until it fails. A
+scripted server which answers in two writes may be reset between them by one proxy and not the other: write the whole
+answer at once unless the case is about the two.
 
 `h2backend.py` puts scripted HTTP/2 servers (frames, any order, byte by byte) behind both proxies and diffs the clients'
 bytes, the frames of each server connection, numbered as they arrive, and the log lines. `h2bload.py` checks every answer

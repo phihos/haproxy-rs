@@ -237,6 +237,7 @@ pub(crate) async fn run(
         {
             let mut conn = link.borrow_mut();
             let conn = &mut *conn;
+            conn.discard_output();
             if !aborted && (closed || conn.phase == Phase::Failed || conn.goaway_failed) {
                 aborted = true;
                 conn.abort_streams(conn.phase == Phase::Failed);
@@ -287,7 +288,11 @@ pub(crate) async fn run(
             } => Event::TimedOut,
         };
         match event {
-            Event::Read(0) => closed = true,
+            Event::Read(0) => {
+                closed = true;
+                let mut conn = link.borrow_mut();
+                conn.goaway_failed |= conn.err_pending;
+            }
             Event::Read(_) => looks = true,
             Event::Woken => {}
             // The channel goes with the process.
@@ -295,14 +300,15 @@ pub(crate) async fn run(
                 watching = open;
                 looks = true;
             }
+            // What has arrived is still read and dealt with.
             Event::Wrote(0) => {
-                closed = true;
                 let mut conn = link.borrow_mut();
-                conn.goaway_failed = true;
+                conn.err_pending = true;
                 conn.out.clear();
                 conn.writing = 0;
                 output.clear();
                 written = 0;
+                conn.wake_sender();
             }
             Event::Wrote(n) => {
                 written += n;
