@@ -108,6 +108,7 @@ pub fn read(
     }
     let names: Vec<&[u8]> = files.iter().map(|f| f.name.as_slice()).collect();
     let _ = env.set(b"HAPROXY_CFGFILES", &names.join(&b';'), true);
+    parser.state.env = env.clone();
     Ok(())
 }
 

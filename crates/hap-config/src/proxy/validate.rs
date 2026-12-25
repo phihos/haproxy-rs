@@ -25,7 +25,7 @@ use crate::bind;
 use crate::certificates::{self, Certificates, Files};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
-use crate::filters::{self, FilterConfig, bwlim};
+use crate::filters::{self, FilterConfig, bwlim, spoe};
 use crate::global::{Global, System};
 use crate::proxy::stats::STATS_USERLIST;
 use crate::sections::Sections;
@@ -33,6 +33,7 @@ use crate::sections::cache::Caches;
 use crate::sections::fcgi_app::{self, FcgiApps};
 use crate::sections::mailers::Mailers;
 use crate::sections::peers::{self, PeersSections};
+use crate::sections::ring::Rings;
 use crate::sections::userlist::Userlists;
 
 /// The names arguments may refer to.
@@ -171,6 +172,7 @@ struct Checks<'a> {
     rulesets: &'a mut Rulesets,
     mailers: &'a mut Mailers,
     stats_pages: &'a mut [StatsPage],
+    rings: &'a Rings,
 }
 
 pub(crate) fn check(
@@ -179,6 +181,7 @@ pub(crate) fn check(
     sections: &mut Sections,
     system: &dyn System,
     diag: &mut Diagnostics,
+    loader: &mut spoe::Loader,
 ) -> ErrorCode {
     // C checks the proxies of the `log-forward` and `ring` sections like the
     // others, after them and the last declared first. They join the list for
@@ -193,7 +196,7 @@ pub(crate) fn check(
         .map(|r| std::mem::replace(&mut r.proxy, none()))
         .collect();
     let (declared, extra) = (proxies.list.len(), (forwards, rings));
-    let status = check_all(proxies, global, sections, system, diag, extra);
+    let status = check_all(proxies, global, sections, system, diag, loader, extra);
     let mut joined = proxies.list.split_off(declared).into_iter();
     for forward in sections.log_forwards.list.iter_mut().rev() {
         if let Some(proxy) = joined.next() {
@@ -217,6 +220,7 @@ fn check_all(
     sections: &mut Sections,
     system: &dyn System,
     diag: &mut Diagnostics,
+    loader: &mut spoe::Loader,
     (forwards, rings): Internal,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
@@ -235,6 +239,9 @@ fn check_all(
         &mut proxies.sample,
         diag,
         downgraded,
+        &mut |proxy, words, sample, diag| {
+            loader.read(proxy, words, sample, diag, global, sections, system)
+        },
     ) {
         return ErrorCode::ALERT_FATAL;
     }
@@ -326,6 +333,7 @@ fn check_all(
             peers: &sections.peers,
             stored_to: &mut stored_to,
             caches: &sections.caches,
+            rings: &sections.rings,
             fcgi_apps: &sections.fcgi_apps,
             status: ErrorCode::empty(),
             guids: &mut proxies.guids,
@@ -881,7 +889,16 @@ impl Checks<'_> {
             };
             let fcgi = fcgi_app::compile(&mut list[at], compiler, self.diag);
             let shared = &self.peers.tables;
-            check_filters(list, shared, &list[at], self.caches, fcgi, self.diag)
+            let mut agents = spoe::Checks {
+                sinks: &self.state.sinks,
+                rings: self.rings,
+                profiles: self.named.log_profiles,
+                converted: Vec::new(),
+            };
+            let (proxy, caches) = (&list[at], self.caches);
+            let errors = check_filters(list, shared, proxy, caches, fcgi, &mut agents, self.diag);
+            convert_to_spop(list, agents.converted);
+            errors
         } else {
             0
         };
@@ -1177,6 +1194,7 @@ fn check_filters(
     proxy: &Proxy,
     caches: &Caches,
     fcgi: Vec<Option<Vec<u8>>>,
+    agents: &mut spoe::Checks,
     diag: &mut Diagnostics,
 ) -> usize {
     let mut errors = 0;
@@ -1198,6 +1216,11 @@ fn check_filters(
             diag.alert(message);
             errors += 1;
         }
+        if let FilterConfig::Spoe(spoe) = &filter.config
+            && !spoe::check(list, proxy, at, spoe, agents, diag)
+        {
+            errors += 1;
+        }
         if let FilterConfig::Cache(name) = &filter.config
             && let Err(message) = filters::cache::check(proxy, caches, at, name)
         {
@@ -1212,6 +1235,16 @@ fn check_filters(
         }
     }
     errors
+}
+
+/// What `spoe_check()` does to the `tcp` backend of an agent.
+fn convert_to_spop(list: &mut [Proxy], targets: Vec<usize>) {
+    for target in targets {
+        if let Some(backend) = list.get_mut(target) {
+            backend.mode = Mode::Spop;
+            backend.persistence.reuse = persistence::Reuse::Always;
+        }
+    }
 }
 
 /// The ruleset of backends which chose no check.
@@ -1231,7 +1264,7 @@ fn finalize_ruleset(proxy: &Proxy, rulesets: &mut Rulesets) {
 }
 
 /// `proxy_be_by_name()`
-fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
+pub(crate) fn find(list: &[Proxy], name: &[u8]) -> Option<usize> {
     if let Some(number) = name.strip_prefix(b"#") {
         let number = hap_core::number::atol(number);
         return list
@@ -1455,7 +1488,16 @@ fn check_each(
             let fcgi = fcgi_app::compile(&mut proxies.list[at], compiler, diag);
             let (proxy, caches) = (&proxies.list[at], &sections.caches);
             let shared = &sections.peers.tables;
-            if check_filters(&proxies.list, shared, proxy, caches, fcgi, diag) > 0 {
+            let mut agents = spoe::Checks {
+                sinks: &state.sinks,
+                rings: &sections.rings,
+                profiles: &sections.log_profiles,
+                converted: Vec::new(),
+            };
+            let list = &proxies.list;
+            let errors = check_filters(list, shared, proxy, caches, fcgi, &mut agents, diag);
+            convert_to_spop(&mut proxies.list, agents.converted);
+            if errors > 0 {
                 diag.alert("Fatal errors found in configuration.");
                 return ErrorCode::ALERT_FATAL;
             }

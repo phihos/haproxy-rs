@@ -336,9 +336,11 @@ impl Chain {
                     }
                     FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name),
                     _ if !http => None,
-                    // A start refuses `decompression` and `fcgi-app`, whose filters do not run yet.
+                    // A start refuses `decompression`, `fcgi-app` and `spoe`, whose filters do
+                    // not run yet.
                     FilterConfig::DecompRequest
                     | FilterConfig::DecompResponse
+                    | FilterConfig::Spoe(_)
                     | FilterConfig::Fcgi(_) => None,
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {

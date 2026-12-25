@@ -58,6 +58,12 @@ pub struct HttpRule {
 pub enum Action {
     /// The message goes on without further rules of its set.
     Allow,
+    /// The messages of an SPOE group are sent, built at `places`.
+    SendSpoeGroup {
+        engine: Vec<u8>,
+        group: Vec<u8>,
+        places: u32,
+    },
     Deny(Box<Reply>),
     Return(Box<Reply>),
     SetHeader {

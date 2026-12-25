@@ -350,6 +350,28 @@ pub(super) fn set_tos(a: &mut Args) -> Parsed {
     })
 }
 
+/// `send-spoe-group <engine-id> <group-id>`
+pub(super) fn send_spoe_group(a: &mut Args) -> Parsed {
+    let (engine, group) = (a.peek(0), a.peek(1));
+    if engine.is_empty() || group.is_empty() || !a.ends(2) {
+        return Err(b"expects 2 arguments: <engine-id> <group-id>".to_vec());
+    }
+    a.at += 2;
+    // C: check_send_spoe_group(), by the rule's set rather than the proxy.
+    let places = match a.set {
+        RuleSet::TcpContent => val::FE_REQ_CNT,
+        RuleSet::TcpResponse => val::BE_RES_CNT,
+        RuleSet::Request => val::FE_HRQ_HDR,
+        _ => val::BE_HRS_HDR,
+    };
+    a.context.not_served(b"send-spoe-group");
+    Ok(Action::SendSpoeGroup {
+        engine: engine.to_vec(),
+        group: group.to_vec(),
+        places,
+    })
+}
+
 /// `silent-drop [rst-ttl <ttl>]`
 pub(super) fn silent_drop(a: &mut Args) -> Parsed {
     let mut rst_ttl = 0;

@@ -76,6 +76,16 @@ pub(crate) struct Sequence {
     pub line: u32,
 }
 
+/// Reads the file of a `spoe` instance, which needs what only the parser has
+/// (see [`spoe::Loader`]).
+pub(crate) type SpoeReader<'a> = dyn FnMut(
+        &mut Proxy,
+        &[&[u8]],
+        &mut SampleState,
+        &mut Diagnostics,
+    ) -> Result<FilterConfig, Option<Vec<u8>>>
+    + 'a;
+
 /// `"config: <type> '<name>' : <rest> (from <file>:<line>).\n"`
 fn alert_from(diag: &mut Diagnostics, proxy: &Proxy, parts: &[&[u8]], file: &[u8], line: u32) {
     let place = format!(":{line}).");
@@ -98,6 +108,7 @@ pub(crate) fn finalize(
     state: &mut SampleState,
     diag: &mut Diagnostics,
     downgraded: bool,
+    spoe: &mut SpoeReader,
 ) -> bool {
     for proxy in proxies {
         if proxy.disabled {
@@ -116,7 +127,7 @@ pub(crate) fn finalize(
         if !directives && proxy.filters.instances.is_empty() {
             continue;
         }
-        let Some(configs) = configure(proxy, surroundings, state, diag) else {
+        let Some(configs) = configure(proxy, surroundings, state, diag, spoe) else {
             failed(diag, proxy, "parse the filter instances");
             return false;
         };
@@ -149,6 +160,7 @@ fn configure(
     surroundings: &Surroundings,
     state: &mut SampleState,
     diag: &mut Diagnostics,
+    spoe: &mut SpoeReader,
 ) -> Option<Vec<Option<FilterConfig>>> {
     let instances = proxy.filters.instances.clone();
     let mut configs: Vec<Option<FilterConfig>> = instances.iter().map(|_| None).collect();
@@ -177,7 +189,7 @@ fn configure(
             if instance.class != class {
                 continue;
             }
-            match configure_one(proxy, instance, &instances, surroundings, state, diag) {
+            match configure_one(proxy, instance, &instances, surroundings, state, diag, spoe) {
                 Ok(config) => configs[at] = Some(config),
                 Err(error) => {
                     ok = false;
@@ -207,6 +219,7 @@ fn configure_one(
     surroundings: &Surroundings,
     state: &mut SampleState,
     diag: &mut Diagnostics,
+    spoe: &mut SpoeReader,
 ) -> Result<FilterConfig, Vec<u8>> {
     let class = instance.class;
     let args = instance.args.iter().map(Vec::as_slice);
@@ -224,6 +237,11 @@ fn configure_one(
         FilterClass::CacheStore => return cache::instance(instance),
         FilterClass::Lua => return lua::instance(instance, &state.lua_filters),
         FilterClass::Fcgi => return fcgi(instance),
+        FilterClass::Spoe => {
+            let words: Vec<&[u8]> = [b"spoe".as_slice()].into_iter().chain(args).collect();
+            return spoe(proxy, &words, state, diag)
+                .map_err(|error| error.unwrap_or_else(|| b"(null)".to_vec()));
+        }
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
         // Only `trace` is left of those `is_implemented()` lets through.

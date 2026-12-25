@@ -11,7 +11,7 @@ use super::{Action, Body, CaptureSlot, HttpRule, Reply};
 use hap_sample::logformat::LogProxy;
 
 use crate::diag::Diagnostics;
-use crate::filters::bwlim;
+use crate::filters::{bwlim, spoe};
 use crate::global::Global;
 use crate::proxy::stick::{StickTable, accepts, find_table};
 use crate::proxy::{Caps, Mode, Proxy};
@@ -52,6 +52,11 @@ pub(crate) fn check(
             return Err(message.into_bytes());
         }
         Action::SetBandwidthLimit(rule) => bwlim::check_rule(diag, proxy, caps, rule)?,
+        Action::SendSpoeGroup {
+            engine,
+            group,
+            places,
+        } => spoe::check_rule(proxy, engine, group, *places)?,
         Action::AttachSrv { server, name } => attach_server(list, proxy, server, name.is_some())?,
         Action::TrackSc {
             counter,

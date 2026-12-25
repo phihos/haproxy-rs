@@ -16,10 +16,13 @@ pub mod decompression;
 mod directives;
 mod instances;
 pub mod lua;
+pub mod spoe;
 pub mod trace;
 
 #[cfg(test)]
 mod tests;
+
+use std::sync::Arc;
 
 pub(crate) use directives::KEYWORDS;
 pub(crate) use instances::{Instance, Sequence, Toggle, finalize};
@@ -139,6 +142,7 @@ impl FilterClass {
                 | FilterClass::DecompRequest
                 | FilterClass::DecompResponse
                 | FilterClass::CacheStore
+                | FilterClass::Spoe
                 | FilterClass::Lua
                 | FilterClass::CompRequest
                 | FilterClass::CompResponse
@@ -180,6 +184,8 @@ pub enum FilterConfig {
     DecompResponse,
     /// Stores responses in the `cache` section of this name.
     Cache(Vec<u8>),
+    /// The `spoe` filter.
+    Spoe(Arc<spoe::SpoeFilter>),
     /// The `fcgi-app` filter.
     Fcgi(Box<crate::sections::fcgi_app::FcgiFilter>),
     /// A filter a script has registered.

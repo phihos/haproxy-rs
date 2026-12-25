@@ -8,6 +8,7 @@ use super::bwlim::{self, Direction, Sharing};
 use super::cache;
 use super::compression::{self, Declared};
 use super::decompression;
+use super::spoe;
 use hap_lua::api::FilterClassInfo;
 
 use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, lua, trace};
@@ -158,6 +159,9 @@ fn filter(line: &mut Line) -> Outcome {
     if keyword == b"fcgi-app" {
         return fcgi_filter(line, &words);
     }
+    if keyword == b"spoe" {
+        return spoe_filter(line, &words);
+    }
     if keyword == b"cache" {
         let used = cache::filter_line(line, &words).map_err(failed)?;
         return match words.get(used) {
@@ -243,6 +247,28 @@ fn filter(line: &mut Line) -> Outcome {
     Ok(())
 }
 
+/// `filter spoe [engine <name>] config <file>`
+fn spoe_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
+    let (file, number) = (line.context.file.to_vec(), line.context.line);
+    let config = spoe::filter_line(line.context, line.proxy, words);
+    if let Some(name) = &mut line.context.state.sections_lost {
+        name.get_or_insert(line.section);
+    }
+    let config = config.map_err(|error| {
+        let failed = |text: &[u8]| alert(&[b"'filter' : ", text]);
+        match error {
+            Some(error) => failed(&error),
+            None => {
+                let name = words.first().copied().unwrap_or_default();
+                failed(&[b"error encountered while processing '", name, b"'"].concat())
+            }
+        }
+    })?;
+    line.context.not_served(b"filter spoe");
+    line.proxy.filters.push(config, &file, number);
+    Ok(())
+}
+
 /// `filter fcgi-app <name>`, which takes the place of what `use-fcgi-app`
 /// implies for the same application.
 fn fcgi_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
@@ -289,6 +315,7 @@ fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
         | FilterConfig::DecompResponse
         | FilterConfig::Cache(_)
         | FilterConfig::Fcgi(_)
+        | FilterConfig::Spoe(_)
         | FilterConfig::Lua(_) => None,
     }
 }

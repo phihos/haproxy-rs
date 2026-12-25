@@ -7,6 +7,7 @@ use hap_lua::api::States;
 use crate::cond::{self, Facts};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
+use crate::filters::spoe;
 use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::proxy::{self, Proxies};
@@ -99,6 +100,27 @@ pub struct Context<'a> {
     pub after_other_section: bool,
     /// The Lua states, from the first Lua line on.
     pub lua: &'a mut Option<States>,
+    pub state: &'a mut ParseState,
+}
+
+/// What lasts from one line to the next beside the sections themselves, also
+/// into the files the filters name.
+#[derive(Default)]
+pub struct ParseState {
+    /// The last `[scope]` line (`cfg_scope`).
+    pub scope: Option<Vec<u8>>,
+    pub(crate) spoe: spoe::Reading,
+    /// An SPOE file could not be opened: C leaves its sections in the place of
+    /// all others, and the section name it had, which stays.
+    pub(crate) sections_lost: Option<Option<&'static str>>,
+    /// C forgets the section's name, and the file's, when a file read for a
+    /// filter ends.
+    pub(crate) section_lost: bool,
+    file_lost: bool,
+    /// The hint about empty arguments is given once.
+    explained_empty_argument: bool,
+    /// The environment as the files left it, for what is read after them.
+    pub(crate) env: Environment,
 }
 
 impl Context<'_> {
@@ -134,8 +156,7 @@ pub struct Parser {
     pub facts: Facts,
     /// `-dC`: print the words of every line instead of applying it.
     pub dump: Option<Dump>,
-    /// The hint about empty arguments is given once.
-    explained_empty_argument: bool,
+    pub(crate) state: ParseState,
     non_global_section_seen: bool,
     /// What the `global` sections read so far have configured.
     pub global: Global,
@@ -182,7 +203,8 @@ enum Step {
 
 struct File<'p, 'c> {
     dump: Option<Dump>,
-    explained_empty_argument: &'p mut bool,
+    /// Read for a filter: its sections are not those of the configuration.
+    nested: bool,
     non_global_section_seen: &'p mut bool,
     context: Context<'c>,
     errors: ErrorCode,
@@ -204,7 +226,7 @@ impl Parser {
         Self {
             facts,
             dump: None,
-            explained_empty_argument: false,
+            state: ParseState::default(),
             non_global_section_seen: false,
             global: Global::default(),
             proxies: Proxies::default(),
@@ -233,12 +255,19 @@ impl Parser {
         self.sections
             .resolvers
             .create_default(self.system.as_ref(), gai);
+        let mut loader = spoe::Loader {
+            facts: &mut self.facts,
+            unserved: &mut self.unserved,
+            lua: &mut self.lua,
+            state: &mut self.state,
+        };
         let status = proxy::check_validity(
             &mut self.proxies,
             &mut self.global,
             &mut self.sections,
             self.system.as_ref(),
             diag,
+            &mut loader,
         );
         // A `peers` section nothing is done with is not missed by a start.
         for section in &self.sections.peers.list {
@@ -313,7 +342,7 @@ impl Parser {
     ) -> Option<ErrorCode> {
         let mut file = File {
             dump: self.dump,
-            explained_empty_argument: &mut self.explained_empty_argument,
+            nested: false,
             non_global_section_seen: &mut self.non_global_section_seen,
             context: Context {
                 env,
@@ -329,6 +358,7 @@ impl Parser {
                 unserved: &mut self.unserved,
                 after_other_section: false,
                 lua: &mut self.lua,
+                state: &mut self.state,
             },
             errors: ErrorCode::empty(),
             fatal: 0,
@@ -349,6 +379,8 @@ impl Parser {
             file.context.alert(&[&message]);
             return None;
         }
+        file.context.state.file_lost = false;
+        file.context.state.section_lost = false;
         file.run(content);
         let errors = file.errors;
         if file
@@ -367,7 +399,72 @@ impl Parser {
     }
 }
 
+/// Reads the file a filter names, with the sections which SPOE adds
+/// (`parse_cfg()` while `parse_spoe_flt()` runs).
+pub(crate) fn read_nested(
+    context: &mut Context,
+    name: &[u8],
+    content: &[u8],
+    // What `${.SECTION}` says until the file opens a section.
+    section_name: Option<Vec<u8>>,
+) -> ErrorCode {
+    let mut non_global_section_seen = true;
+    let mut file = File {
+        dump: None,
+        nested: true,
+        non_global_section_seen: &mut non_global_section_seen,
+        context: Context {
+            env: &mut *context.env,
+            diag: &mut *context.diag,
+            discovery: false,
+            file: name,
+            line: 0,
+            global: &mut *context.global,
+            facts: &mut *context.facts,
+            system: context.system,
+            proxies: &mut *context.proxies,
+            sections: &mut *context.sections,
+            unserved: &mut *context.unserved,
+            after_other_section: true,
+            lua: &mut *context.lua,
+            state: &mut *context.state,
+        },
+        errors: ErrorCode::empty(),
+        fatal: 0,
+        blocks: Vec::new(),
+        section: None,
+        previous: None,
+        section_name,
+        out: Vec::new(),
+        out_size: 0,
+    };
+    let applied = file
+        .context
+        .global
+        .default_path
+        .apply(file.context.system, name, None);
+    if let Err(error) = applied {
+        let message = cat(&[b": failed to apply default-path: ", &error, b"."]);
+        file.context.alert(&[&message]);
+        return ErrorCode::ALERT_FATAL;
+    }
+    file.run(content);
+    let errors = file.errors;
+    context.state.scope = None;
+    context.state.section_lost = true;
+    context.state.file_lost = true;
+    errors
+}
+
 impl File<'_, '_> {
+    fn sections(&self) -> &'static [Section] {
+        if self.nested || self.context.state.sections_lost.is_some() {
+            spoe::SECTIONS
+        } else {
+            registry::sections()
+        }
+    }
+
     fn fail(&mut self, rest: &[&[u8]]) {
         self.context.alert(rest);
         self.errors |= ErrorCode::ALERT_FATAL;
@@ -449,6 +546,10 @@ impl File<'_, '_> {
         let Some(post) = section.post else {
             return true;
         };
+        // C looks it up by name among the sections it has.
+        if !self.sections().iter().any(|s| s.name == section.name) {
+            return true;
+        }
         let status = post(&mut self.context);
         self.errors |= status;
         self.fatal += u32::from(status.contains(ErrorCode::FATAL));
@@ -486,8 +587,9 @@ impl File<'_, '_> {
                 b"' is not permitted after scope declaration.",
             ]);
             self.errors |= ErrorCode::ALERT | ErrorCode::ABORT;
+        } else {
+            self.context.state.scope = Some(name_and_rest[..end].to_vec());
         }
-        // The scope itself matters to filters only, none of which exist yet.
     }
 
     /// Splits `line` into words. `None` if it was rejected.
@@ -497,10 +599,13 @@ impl File<'_, '_> {
                 let number = self.context.line.to_string().into_bytes();
                 let env = &*self.context.env;
                 let file = self.context.file;
+                let lost = &*self.context.state;
                 let section = self.section_name.as_deref();
+                let section = section.filter(|_| !lost.section_lost);
+                let file_lost = lost.file_lost && !self.nested;
                 let lookup = |name: &[u8]| match name {
                     b".LINE" => Ok(Some(number.clone())),
-                    b".FILE" => Ok(Some(file.to_vec())),
+                    b".FILE" => Ok((!file_lost).then(|| file.to_vec())),
                     b".SECTION" => Ok(section.map(<[u8]>::to_vec)),
                     [b'.', ..] => Err(lexer::InvalidVariable),
                     _ => Ok(env.get(name).map(<[u8]>::to_vec)),
@@ -630,7 +735,8 @@ impl File<'_, '_> {
         if dump.line_numbers {
             text.extend(format!("{}\t", self.context.line).into_bytes());
         }
-        let opens_section = registry::sections()
+        let opens_section = self
+            .sections()
             .iter()
             .any(|s| s.name.as_bytes() == statement.arg(0));
         if !opens_section {
@@ -810,7 +916,7 @@ impl File<'_, '_> {
             indent + at + 1
         );
         let mut tail = format!("\n  {:>w$}", "^", w = column + 1);
-        if !std::mem::replace(self.explained_empty_argument, true) {
+        if !std::mem::replace(&mut self.context.state.explained_empty_argument, true) {
             tail.push_str(
                 "\nAborting to prevent all subsequent arguments from being silently ignored. If \
                  this is caused by an environment variable expansion, please have a look at \
@@ -839,7 +945,8 @@ impl File<'_, '_> {
 
     fn dispatch(&mut self, statement: &Statement) -> Step {
         let keyword = statement.arg(0);
-        let opened = registry::sections()
+        let opened = self
+            .sections()
             .iter()
             .find(|s| s.name.as_bytes() == keyword);
         if let Some(section) = opened {
@@ -849,6 +956,7 @@ impl File<'_, '_> {
                 name => name,
             };
             self.section_name = Some(name.to_vec());
+            self.context.state.section_lost = false;
             if section.name != "global" {
                 *self.non_global_section_seen = true;
             } else if *self.non_global_section_seen {

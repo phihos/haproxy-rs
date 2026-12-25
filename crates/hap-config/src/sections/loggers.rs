@@ -6,12 +6,14 @@ use hap_core::text::invalid_name_char;
 use hap_sample::logformat::LogProxy;
 
 use super::Sections;
-use super::ring::{self, SinkKind, Sinks};
+use super::log_profile::LogProfiles;
+use super::ring::{self, Rings, SinkKind, Sinks};
 use crate::diag::{Diagnostics, ErrorCode};
+use crate::filters::spoe;
 use crate::global::Global;
 use crate::parse::{Context, Modifier, Section, Statement};
 use crate::proxy::logging::{LogTarget, Logger, parse_logger};
-use crate::proxy::{Caps, Mode, Proxies, Proxy};
+use crate::proxy::{Mode, Proxies, Proxy, find_backend};
 
 pub const SECTION: Section = Section {
     name: "loggers",
@@ -153,8 +155,9 @@ struct Owner<'a> {
 }
 
 struct Resolver<'a> {
-    proxies: &'a Proxies,
-    sections: &'a Sections,
+    list: &'a [Proxy],
+    rings: &'a Rings,
+    profiles: &'a LogProfiles,
     sinks: &'a Sinks,
 }
 
@@ -200,7 +203,7 @@ impl Resolver<'_> {
             LogTarget::Ring(name) => match self.sinks.find(name).map(|s| s.kind) {
                 None => Found::Error(named("uses unknown ring named '", name, "'")),
                 Some(SinkKind::Ring(at)) => {
-                    let section = &self.sections.rings.list[at];
+                    let section = &self.rings.list[at];
                     ring(name, section.size, section.max_len)
                 }
                 Some(SinkKind::Buffer) => {
@@ -209,9 +212,9 @@ impl Resolver<'_> {
                 }
                 Some(_) => Found::Error(named("uses incompatible ring '", name, "'")),
             },
-            LogTarget::Backend(name) => match self.proxies.find(name, Caps::BE) {
+            LogTarget::Backend(name) => match find_backend(self.list, name) {
                 None => Found::Error(named("uses unknown log backend '", name, "'")),
-                Some(at) if self.proxies.list[at].mode != Mode::Log => {
+                Some(at) if self.list[at].mode != Mode::Log => {
                     Found::Error(named("uses incompatible log backend '", name, "'"))
                 }
                 Some(_) => Found::Nothing,
@@ -234,7 +237,7 @@ impl Resolver<'_> {
         let Some(name) = &logger.profile else {
             return found;
         };
-        let Some(profile) = self.sections.log_profiles.find(name) else {
+        let Some(profile) = self.profiles.find(name) else {
             return Found::Error(named("unknown log-profile '", name, "'"));
         };
         let Some(owner) = owner else {
@@ -307,6 +310,27 @@ fn owner(proxy: &Proxy) -> (bool, &'static str, String) {
     )
 }
 
+/// What `spoe_check()` resolves of the `log` lines of an agent, which `-c`
+/// does too. False if one of them cannot work.
+pub(crate) fn check_agent(
+    list: &[Proxy],
+    checks: &spoe::Checks,
+    agent: &[u8],
+    loggers: &[Logger],
+    diag: &mut Diagnostics,
+) -> bool {
+    let resolver = Resolver {
+        list,
+        rings: checks.rings,
+        profiles: checks.profiles,
+        sinks: checks.sinks,
+    };
+    let place = Place::In("SPOE agent", agent);
+    !resolver
+        .list(loggers, place, None, diag)
+        .contains(ErrorCode::FATAL)
+}
+
 /// What C resolves only on the way to a start: the targets and profiles of all
 /// `log` lines. False ends the start.
 pub(crate) fn resolve(
@@ -316,8 +340,9 @@ pub(crate) fn resolve(
     diag: &mut Diagnostics,
 ) -> bool {
     let resolver = Resolver {
-        proxies,
-        sections,
+        list: &proxies.list,
+        rings: &sections.rings,
+        profiles: &sections.log_profiles,
         sinks: &proxies.sample.sinks,
     };
     let mut status = resolver.list(&global.loggers, Place::Global, None, diag);

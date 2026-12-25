@@ -68,6 +68,7 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "sc-add-gpc" => counters::add_gpc,
         "sc-inc-gpc" | "sc-inc-gpc0" | "sc-inc-gpc1" => counters::inc_gpc,
         "sc-set-gpt" | "sc-set-gpt0" => counters::set_gpt,
+        "send-spoe-group" => misc::send_spoe_group,
         "set-bandwidth-limit" => bwlim::action,
         "set-bc-mark" | "set-fc-mark" | "set-mark" => misc::set_mark,
         "set-bc-tos" | "set-fc-tos" | "set-tos" => misc::set_tos,

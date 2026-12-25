@@ -50,7 +50,7 @@ pub(crate) use server::{PeerServer, prepare_peer_tls};
 pub use stats::StatsPage;
 pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
-pub(crate) use validate::{check as check_validity, post_check};
+pub(crate) use validate::{check as check_validity, find as find_backend, post_check};
 
 use crate::bind::{FUse, finish_f_use};
 use crate::diag::ErrorCode;

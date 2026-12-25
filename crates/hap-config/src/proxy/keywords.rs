@@ -301,16 +301,24 @@ pub(super) fn dispatch(context: &mut Context, statement: &Statement) -> ErrorCod
     let name = statement.arg(0);
     current.proxy.last_line = context.line;
     let handler = handler(name);
+    // C prints a null pointer once a filter has had a file read, and keeps the name when that file
+    // could not be opened.
+    let section = if context.state.section_lost {
+        "(null)"
+    } else {
+        let kept = context.state.sections_lost.flatten();
+        kept.unwrap_or(current.section)
+    };
     let outcome = match handler {
         Some(handler) => handler(&mut Line {
             context,
             proxy: &mut current.proxy,
             statement,
-            section: current.section,
+            section,
             inherited: current.inherited,
         }),
         None => {
-            unknown(context, name, current.section);
+            unknown(context, name, section);
             Err(Failure::Reported)
         }
     };
@@ -394,7 +402,11 @@ fn conclude(context: &mut Context, outcome: Outcome) -> ErrorCode {
 
 fn unknown(context: &mut Context, name: &[u8], section: &str) {
     // A keyword we do not have yet is not suggested for itself.
-    let known = ORDER.iter().chain(SECTIONS).copied();
+    let sections: &[&str] = match context.state.sections_lost {
+        Some(_) => &["spoe-agent", "spoe-group", "spoe-message"],
+        None => SECTIONS,
+    };
+    let known = ORDER.iter().chain(sections).copied();
     let known = known.map(str::as_bytes).filter(|&k| k != name);
     let mut message = [
         b" : unknown keyword '",
