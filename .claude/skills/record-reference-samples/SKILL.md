@@ -69,6 +69,24 @@ replay emulates what tracking counts; a runtime which tracks itself can be held 
 - A header built by `http-request return hdr` has control bytes as `%XX`, other bytes as they are.
 - `-c` refuses `track-sc` whose key type cannot be the table's: generate only convertible pairs.
 
+## Signatures, tokens and other converters that take keys
+
+One proxy, one rule that returns every expression, and the inputs in headers copied to variables
+(`set-var(txn.k) req.hdr(k)`, binary ones with `,b64dec`; a JWK with `req.fhdr`, which keeps commas), so that
+thousands of tokens need no reload. Send the same request to both and compare the headers: return codes, not only
+success.
+
+- Python's `cryptography` is installed and signs, encrypts and derives; `openssl genpkey` makes the key types it
+  cannot (RSA-PSS with `-pkeyopt rsa_pss_keygen_md:` and the like, brainpool). Count what succeeded on the
+  reference, or a generator that makes only broken input passes.
+- Keys named by a variable must be loaded: `crt-store` with `load crt "x.crt" key "x.key" jwt on`, and a public key
+  file by naming it literally in a rule that never matches. A literal path loaded before the `crt-store` line makes
+  the store refuse the name.
+- A JSON key written into a configuration needs `"%[...,jwt_decrypt_jwk('{\"kty\":...}')]"`: `\"` inside double
+  quotes, or the quotes are gone before the converter sees them. `$` in a JSON path is `\$`.
+- What a certificate gives changes over the CLI (`commit ssl cert`, `add`/`del ssl jwt`, `new`/`del ssl cert`):
+  run the same command list against both with a `stats socket` and ask the same tokens after each step.
+
 ## Keyword tables
 
 `crates/hap-sample/tests/keywords.rs` holds the registry and the ACL keywords to C's tables: names, argument types and
