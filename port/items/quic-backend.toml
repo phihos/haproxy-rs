@@ -1,6 +1,6 @@
 title = "QUIC and HTTP/3 to servers"
 status = "ready"
-priority = 29
+priority = 1
 depends_on = ["quic-frontend", "tls-backend"]
 touches = ["crates/hap-proxy/src/quic/client.rs"]
 subsystems = []
