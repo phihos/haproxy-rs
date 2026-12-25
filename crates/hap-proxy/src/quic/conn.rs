@@ -27,6 +27,7 @@ use hap_quic::streams::{Elasticity, Load, Mux, Settings as MuxSettings};
 use hap_quic::transport_params::{LocalSettings, TransportParameters};
 use hap_quic::{Cid, ConnectionError, Side};
 use hap_stick::Event as Counted;
+use rustls::HandshakeKind;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until};
@@ -172,6 +173,11 @@ impl Drop for Gauge {
 }
 
 /// The clock of a connection.
+/// `ssl_sock_update_counters()` for a connection of this `bind` line.
+fn count(new: &New, resumed: Option<bool>) {
+    crate::tls::count(&new.shared, new.proxy, new.socket.place(), resumed);
+}
+
 pub(super) fn now(shared: &Shared) -> Time {
     Time {
         ms: shared.clock.now() as u32,
@@ -408,6 +414,8 @@ struct Task {
     timeouts: Timeouts,
     sending: Sending,
     complete: bool,
+    /// A handshake which ended with an alert has been counted.
+    alerted: bool,
     /// A limit keeps the connection from being accepted; when to look again,
     /// for a limit on a rate.
     full: bool,
@@ -450,6 +458,11 @@ impl Task {
         while let Some(event) = conn.quic.poll_event() {
             match event {
                 Event::Complete => {
+                    let resumed = conn
+                        .quic
+                        .tls()
+                        .is_some_and(|tls| tls.handshake_kind() == Some(HandshakeKind::Resumed));
+                    count(&self.new, Some(resumed));
                     self.complete = true;
                     self.handshake.leave();
                     self.unaccepted.enter();
@@ -461,6 +474,17 @@ impl Task {
                 }
                 Event::TimedOut | Event::NewToken(_) => {}
             }
+        }
+        // An alert ends a handshake (`ha_quic_send_alert()`).
+        let error = conn.quic.error();
+        if !self.complete
+            && !self.alerted
+            && conn.quic.phase() != Phase::Open
+            && !error.application
+            && (0x100..0x200).contains(&error.code)
+        {
+            self.alerted = true;
+            count(&self.new, None);
         }
         if conn.quic.state() != Handshake::Initial {
             self.half_open.leave();
@@ -759,6 +783,7 @@ pub(super) async fn run(
             room: shared.message_capacity(),
         },
         complete: false,
+        alerted: false,
         full: false,
         retry: None,
         active: Instant::now(),

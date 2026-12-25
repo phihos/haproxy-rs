@@ -307,6 +307,25 @@ pub(crate) fn data(
     data
 }
 
+/// The handshakes of the frontend and the listener, and the keys made
+/// (`ssl_sock_update_counters()`): `resumed` is `None` for one which failed.
+pub(crate) fn count(shared: &Shared, frontend: usize, socket: usize, resumed: Option<bool>) {
+    let front = &shared.states[frontend].front;
+    let listener = &shared.listeners[socket].counters;
+    for counters in [front, listener] {
+        let mut counters = counters.lock();
+        match resumed {
+            None => counters.ssl_failed_handshakes += 1,
+            Some(true) => counters.ssl_reused_sessions += 1,
+            Some(false) => counters.ssl_sessions += 1,
+        }
+    }
+    if resumed == Some(false) {
+        let now = shared.clock.now();
+        shared.totals.lock().ssl_key_rate.count(now);
+    }
+}
+
 /// The handshake of a connection of the `bind` line `bind` of the frontend of
 /// `session`, counted as C counts it.
 pub async fn accept(
@@ -351,12 +370,9 @@ pub async fn accept(
         })
         .await;
     offer.outcome = chosen.as_ref().map(|c| c.verification.outcome());
-    let front = &shared.states[session.frontend].front;
-    let listener = &shared.listeners[session.socket].counters;
+    let (frontend, socket) = (session.frontend, session.socket);
     if let Err(error) = result {
-        for counters in [front, listener] {
-            counters.lock().ssl_failed_handshakes += 1;
-        }
+        count(shared, frontend, socket, None);
         let outcome = offer.outcome;
         let failure = failure(error, offer, transport);
         let mut data = data(shared, &transcript, chosen.as_ref(), None, line_tls13);
@@ -372,19 +388,7 @@ pub async fn accept(
     let resumed = transport
         .tls()
         .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
-    for counters in [front, listener] {
-        let mut counters = counters.lock();
-        if resumed {
-            counters.ssl_reused_sessions += 1;
-        } else {
-            counters.ssl_sessions += 1;
-        }
-    }
-    if !resumed {
-        let now = shared.clock.now();
-        let mut totals = shared.totals.lock();
-        totals.ssl_key_rate.count(now);
-    }
+    count(shared, frontend, socket, Some(resumed));
     let data = data(
         shared,
         &transcript,
