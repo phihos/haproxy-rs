@@ -109,6 +109,10 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         return Ok(Reply::Output(HELP.into()));
     }
     let (backend, name) = split(args.get(2))?;
+    // Only this command minds an empty backend name.
+    if backend.is_empty() {
+        return Err(error("Require 'backend/server'.\n"));
+    }
     let shared = client.shared.clone();
     let at = find(&shared, backend, Caps::BE).ok_or_else(|| error("No such backend.\n"))?;
     let proxy = &shared.proxies[at];

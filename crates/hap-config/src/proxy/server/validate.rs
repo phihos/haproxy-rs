@@ -121,7 +121,8 @@ pub(in crate::proxy) fn check_servers(
             );
         }
 
-        if server.settings.track.is_some() {
+        // For one added at run time C stops at the first step which fails.
+        if server.settings.track.is_some() && (!server.file.is_empty() || errors == 0) {
             match track(list, at, index, rulesets) {
                 Ok(target) => list[at].servers[index].tracked = Some(target),
                 Err(message) => {
@@ -494,7 +495,15 @@ fn track(
         None => at,
     };
     let other = &list[target];
-    let Some(found) = other.servers.iter().position(|s| s.name == name) else {
+    // One added at run time, which has no file, is not yet there to be found.
+    let added = proxy.servers[index].file.is_empty();
+    let itself = |found: usize| added && target == at && found == index;
+    let found = other
+        .servers
+        .iter()
+        .enumerate()
+        .position(|(found, s)| !itself(found) && s.name == name);
+    let Some(found) = found else {
         return Err([
             b"unable to find required server '",
             name,
@@ -522,7 +531,9 @@ fn track(
         ]
         .concat());
     }
-    let mut looped = followed.tracked;
+    // Nothing follows one added at run time, so there is no loop. What the
+    // others follow is numbered as at run time, and `list` is not.
+    let mut looped = followed.tracked.filter(|_| !added);
     while let Some((p, s)) = looped {
         if (p, s) == (at, index) {
             break;

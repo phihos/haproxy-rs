@@ -64,8 +64,9 @@ impl Runtime {
         words: &[Vec<u8>],
     ) -> Option<Server> {
         let statement = Statement::from_words(words.to_vec());
+        // The last one of its name is the one which counts.
         let word = |name: &[u8]| {
-            let at = words.iter().position(|w| w == name)?;
+            let at = words.iter().rposition(|w| w == name)?;
             words.get(at + 1).map(Vec::as_slice)
         };
         let (from, track) = (word(b"from"), word(b"track"));
