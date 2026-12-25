@@ -13,4 +13,5 @@ Tests that wait for this and may need more; take into `vtc` what passes, name in
 From filters-runtime: a limit on uploads which a response rule turns on after the upload has begun, with no other filter of the body, probably takes no effect (stream/transfer.rs decides once whether filters see the body): test it and mend it here.
 The lines and filters are read by config-app-sections: take its types.
 From actions-rest: a response rule with `set-timeout server` does not change the timeout of an upload still going on; it is decided at the same place of stream/transfer.rs as the filters of the body.
+From config-app-sections: filters::decompression::{Decompression, Direction, DecompressionMode, Algorithm}, Proxy::decompression, FilterConfig::DecompRequest and DecompResponse.
 """

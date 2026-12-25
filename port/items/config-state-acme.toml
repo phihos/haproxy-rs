@@ -1,0 +1,17 @@
+title = "Parsing of the acme section, state files, the jwt globals, setcap and ssl-f-use"
+status = "ready"
+priority = 2
+depends_on = ["config-app-sections", "tls-certificates"]
+touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-config/src/global/jwt.rs", "crates/hap-config/src/global/state_files.rs"]
+subsystems = []
+upstream = ["src/acme.c: cfg_parse_acme(), cfg_parse_acme_kws(), cfg_parse_acme_vars_provider(), cfg_parse_acme_cfg_key(), cfg_precheck_acme(), cfg_postsection_acme(), cfg_postparser_acme()", "src/jwt.c: cfg_parse_global_jwt_none_alg()", "src/jwe.c: jwe_parse_global_alg_enc_list()", "src/cfgparse-global.c: cfg_parse_global_state_files(), shm-stats-file", "src/linuxcap.c: setcap", "src/cfgparse-ssl.c: proxy_parse_ssl_f_use()"]
+vtc = []
+details = """
+What config-app-sections left; only reading and checking, a start refuses and names what does not run (Context::not_served). Strictness cases that wait, by gap_areas.py: jwt 19 alone and 166 with others, acme 90, state files 56, setcap 5, ssl-f-use 5. By size: jwt globals first.
+jwt.allow_none_alg (jwt.c:820), jwt.decrypt_alg_list and jwt.decrypt_enc_list (jwe.c, about line 2263).
+acme (acme.c:279) refuses without expose-experimental-directives; the global acme.scheduler; cfg_postsection_acme() works on account key files and probably creates them, cfg_precheck_acme() sets up the HTTP client before the checks: read both before the reference is run,
+give it only fresh paths in a directory of the run, and let nothing contact a public server. cfg_postparser_acme() has two messages: a section used by a `crt` line and never declared, and an unknown `map`. It ties into crt-store's keyword `acme`.
+stats-file, server-state-base and server-state-file go through cfg_parse_global_state_files() (about line 1837), where a second use is a warning; load-server-state-from-file is read in proxy/misc.rs, which still assumes that there is no global server-state-file;
+shm-stats-file and shm-stats-file-max-objects (cfgparse-global.c:2122). setcap (linuxcap.c:235) takes a comma list, and its errors end with the capabilities known. ssl-f-use loads certificates and needs hap-tls.
+Proof: gap_areas.py lists none of these areas any more; port/configs cases for the messages; fuzz_config.py for each.
+"""

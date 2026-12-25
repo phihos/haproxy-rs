@@ -26,6 +26,7 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
 
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
+- `-c` crashes on a line in an `fcgi-app` section whose header has no name; ours reports the missing name and goes on.
 - `-c` never returns for `ssl-dh-param-file` with a directory.
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.

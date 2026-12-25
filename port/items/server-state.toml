@@ -1,12 +1,12 @@
 title = "Server state files, guid and statistics files"
 status = "ready"
 priority = 11
-depends_on = ["cli-servers", "checks-runtime", "config-app-sections"]
+depends_on = ["cli-servers", "checks-runtime", "config-state-acme"]
 touches = ["crates/hap-proxy/src/server/statefile.rs", "crates/hap-config/src/global/state.rs"]
 subsystems = []
 upstream = ["src/server_state.c", "src/guid.c, src/stats-file.c"]
 vtc = []
 details = """
 server-state-file, server-state-base, load-server-state-from-file, show servers state in the same format, init-state, guid with hash-key guid, stats-file and dump stats-file, shm-stats-file. Files written by C must load here and the reverse. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
-The keywords are read by config-app-sections.
+The keywords are read by config-state-acme.
 """

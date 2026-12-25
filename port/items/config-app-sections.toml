@@ -12,4 +12,5 @@ so that a start still refuses and names it. Public types that those items can ta
 In: the section fcgi-app with all its keywords, use-fcgi-app, `proto fcgi` and filter fcgi-app; the section acme; `decompression` lines and the filters decomp-req and decomp-res; the globals jwt.*; stats-file, shm-stats-file, server-state-file, server-state-base,
 load-server-state-from-file; tune.ring.queues, setcap, ssl-f-use. The `ring` keyword and logs are config-log-sections, OCSP config-ocsp, spoe config-spoe, crt-store config-crt-store.
 Proof: gap_areas.py of compare-with-reference: these areas have no case left alone; port/configs cases for the messages in port/parity/uncompared-messages.json; fuzz_config.py on each section.
+Done here: decompression and fcgi-app. The rest is config-state-acme.
 """

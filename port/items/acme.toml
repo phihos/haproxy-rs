@@ -1,12 +1,12 @@
 title = "ACME: certificates on demand"
 status = "ready"
 priority = 15
-depends_on = ["http-client", "cli-ssl", "config-app-sections"]
+depends_on = ["http-client", "cli-ssl", "config-state-acme"]
 touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-proxy/src/acme/"]
 subsystems = []
 upstream = ["src/acme.c, src/acme_resolvers.c, src/jws.c"]
 vtc = []
 details = """
 The section acme, the scheduler, challenges http-01 and dns-01, the acme commands of the runtime API, the dpapi event ring. An own ACME server on this machine serves as the peer; nothing goes to public ones. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
-The section is read by config-app-sections: take its types.
+The section is read by config-state-acme: take its types.
 """

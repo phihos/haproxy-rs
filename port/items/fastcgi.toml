@@ -10,4 +10,6 @@ details = """
 The section fcgi-app, use-fcgi-app, `proto fcgi`, records and parameters, keep-conn and multiplexing, errors of the application in the logs, the fetches fcgi.docroot and fcgi.index. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/fcgi_end_of_request.vtc, http-rules/restrict_req_hdr_names.vtc.
 The configuration is read by config-app-sections: take its types.
+From config-app-sections: sections::fcgi_app::{FcgiApps, FcgiApp, Rule, RuleKind, FcgiFilter, CompiledRule}, FilterConfig::Fcgi; FcgiApps is not handed to the startup struct yet. C sets the policy for restricted header names to `delete` for a FastCGI backend
+(postcheck_fcgi_proxy), ours does not; the loggers of `log-stderr` are not resolved after reading.
 """

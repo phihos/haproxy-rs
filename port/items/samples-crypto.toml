@@ -1,7 +1,7 @@
 title = "Converters for digests, HMAC, AES and JSON web tokens"
 status = "ready"
 priority = 10
-depends_on = ["sample-registry", "tls-certificates"]
+depends_on = ["sample-registry", "tls-certificates", "config-state-acme"]
 touches = ["crates/hap-sample/src/conv/crypto.rs"]
 subsystems = []
 upstream = ["src/ssl_sample.c: the converters", "src/jwt.c, src/jwe.c"]
