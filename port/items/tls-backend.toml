@@ -1,5 +1,5 @@
 title = "TLS to servers"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["tls-frontend", "server-connections"]
 touches = ["crates/hap-tls/src/client/", "crates/hap-proxy/src/server/tls.rs"]
