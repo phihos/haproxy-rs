@@ -5,7 +5,7 @@
 
 use hap_core::addr::ParsedAddr;
 
-use crate::bind::{self, BindLine, BindShards, Listen, parse_listeners};
+use crate::bind::{self, BindLine, BindShards, Listen, add_listeners};
 use crate::certificates::Certificates;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
@@ -344,14 +344,11 @@ fn listen(
         return (status, true);
     }
     let prefix = context.global.unix_bind.prefix.clone();
-    match parse_listeners(context, argument, prefix.as_deref()) {
-        Ok(listen) => bind.listen.extend(listen),
-        Err(why) => {
-            let why = why.strip_suffix(b"\n").unwrap_or(&why);
-            let why = indented(why);
-            context.alert(&[b" : '", keyword, b" ", subject, b"' : ", &why]);
-            return (ErrorCode::ALERT_FATAL, false);
-        }
+    if let Err(why) = add_listeners(context, argument, prefix.as_deref(), &mut bind.listen) {
+        let why = why.strip_suffix(b"\n").unwrap_or(&why);
+        let why = indented(why);
+        context.alert(&[b" : '", keyword, b" ", subject, b"' : ", &why]);
+        return (ErrorCode::ALERT_FATAL, false);
     }
     (status, true)
 }

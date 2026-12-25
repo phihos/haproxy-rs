@@ -14,6 +14,8 @@ fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
     let (mut diag, _, err) = Diagnostics::captured();
     let facts = Facts::of_this_build(Switches::default());
     let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));
+    // What `-L` or the host name give.
+    parser.global.local_peer = b"host".to_vec();
     let mut env = Environment::default();
     let mut status = parser
         .parse(b"t.cfg", config.as_bytes(), &mut env, &mut diag, false)
@@ -397,4 +399,126 @@ fn ssl_f_use_lines() {
             ),
         ],
     );
+}
+
+#[test]
+fn resolvers_values_and_the_addresses_of_nameservers() {
+    let parser = accepted(
+        "resolvers r\n nameserver a 127.0.0.1:53\n nameserver b udp@127.0.0.1:54\n \
+         nameserver c tcp@127.0.0.1:55\n hold nx 2s\n timeout resolve 3s\n \
+         accepted_payload_size 1024\n resolve_retries 5\n",
+    );
+    let section = parser.sections.resolvers.find(b"r").unwrap();
+    let ways: Vec<_> = section
+        .nameservers
+        .iter()
+        .map(|n| (n.datagram.is_some(), n.stream.is_some(), n.tcp_fallback))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            (true, false, true),
+            (true, false, false),
+            (false, true, false)
+        ]
+    );
+    assert_eq!((section.hold.nx, section.hold.valid), (2000, 10_000));
+    assert_eq!(
+        (section.timeout_resolve, section.timeout_retry),
+        (3000, 1000)
+    );
+    assert_eq!((section.accepted_payload_size, section.retries), (1024, 5));
+    // There is no `/etc/resolv.conf` to make a `default` section from.
+    assert!(parser.sections.resolvers.find(b"default").is_none());
+}
+
+#[test]
+fn servers_and_rules_name_sections_that_must_exist() {
+    let (_, status, messages) =
+        load("defaults\n mode http\nbackend b\n server s 127.0.0.1:1 resolvers no\n");
+    assert!(status.contains(ErrorCode::FATAL));
+    assert!(
+        messages
+            .iter()
+            .any(|m| m == "backend 'b', server 's': unable to find required resolvers 'no'"),
+        "{messages:?}"
+    );
+    let (_, _, messages) =
+        load("defaults\n mode http\nfrontend f\n http-request do-resolve(txn.a,no) hdr(host)\n");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m == "Proxy 'f': Can't find resolvers section 'no' for do-resolve action."),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn do_resolve_arguments() {
+    for (action, accepted) in [
+        ("do-resolve(a,r)", true),
+        ("do-resolvex(a,r)ignored", true),
+        ("do-resolve(a,r,ipv4)", true),
+        ("do-resolve(a,r,ip,)", true),
+        ("do-resolve(a,r,ipv4x)", false),
+        ("do-resolve(a)", false),
+        ("do-resolve(a,r", false),
+        ("do-resolve", false),
+    ] {
+        let config = format!(
+            "resolvers r\n nameserver n 127.0.0.1:53\ndefaults\n mode http\nfrontend f\n \
+             http-request {action} hdr(host)\n"
+        );
+        let (_, status, messages) = load(&config);
+        assert_eq!(
+            !status.contains(ErrorCode::FATAL),
+            accepted,
+            "{action}: {messages:?}"
+        );
+    }
+}
+
+/// `peers` sections are read by the host `host`, the default local peer.
+#[test]
+fn peers_sections_are_kept_for_the_local_peer_only() {
+    let parser = accepted(
+        "peers mine\n bind 127.0.0.1:1000\n server host\n server o 127.0.0.1:1001\n \
+         table t type ip size 1k\n\
+         peers theirs\n peer o 127.0.0.1:1001\n table t type ip size 1k\n",
+    );
+    let peers = &parser.sections.peers;
+    let kept: Vec<_> = peers.list.iter().map(|p| p.name.clone()).collect();
+    assert_eq!(kept, [b"mine".to_vec()]);
+    // The tables of a removed section stay.
+    let tables: Vec<_> = peers.tables.iter().map(|t| t.name.clone()).collect();
+    assert_eq!(tables, [b"mine/t".to_vec(), b"theirs/t".to_vec()]);
+    // The local `server` line has the address of the `bind` line.
+    let local = peers.list[0].local.map(|at| &peers.list[0].peers[at]);
+    let port = local.and_then(|p| p.address.as_ref()).map(|a| a.port);
+    assert_eq!(port, Some(1000));
+}
+
+#[test]
+fn one_listener_per_peers_section() {
+    for (lines, expected) in [
+        (
+            " bind 127.0.0.1:1-2\n",
+            "Only one listener per \"peers\" section is authorized.",
+        ),
+        // What was read before a bad address stays.
+        (
+            " bind 127.0.0.1:1,bad\n bind 127.0.0.1:2\n",
+            "another is already configured at [t.cfg:3].",
+        ),
+        (
+            " peer host 127.0.0.1:1\n bind 127.0.0.1:2\n",
+            "mixing \"peer\" and \"bind\" line is forbidden",
+        ),
+    ] {
+        let messages = load(&format!("global\npeers p\n{lines}")).2;
+        assert!(
+            messages.iter().any(|m| m.contains(expected)),
+            "{lines}: {messages:?}"
+        );
+    }
 }

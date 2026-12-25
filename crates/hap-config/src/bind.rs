@@ -466,7 +466,29 @@ fn parse_addresses(
     prefix: Option<&[u8]>,
     kind: AddrOpts,
 ) -> Result<Vec<Listen>, Vec<u8>> {
-    let mut listen: Vec<Listen> = Vec::new();
+    let mut listen = Vec::new();
+    add_addresses(context, argument, prefix, kind, &mut listen)?;
+    Ok(listen)
+}
+
+/// [`parse_listeners`] onto the listeners a line has already, which keeps
+/// those read before an address that cannot be.
+pub(crate) fn add_listeners(
+    context: &mut Context,
+    argument: &[u8],
+    prefix: Option<&[u8]>,
+    listen: &mut Vec<Listen>,
+) -> Result<(), Vec<u8>> {
+    add_addresses(context, argument, prefix, AddrOpts::STREAM, listen)
+}
+
+fn add_addresses(
+    context: &mut Context,
+    argument: &[u8],
+    prefix: Option<&[u8]>,
+    kind: AddrOpts,
+    listen: &mut Vec<Listen>,
+) -> Result<(), Vec<u8>> {
     let mut rest = argument;
     // C goes on while something is left, so a trailing comma adds nothing.
     while !rest.is_empty() {
@@ -507,7 +529,7 @@ fn parse_addresses(
             address,
         });
     }
-    Ok(listen)
+    Ok(())
 }
 
 fn missing(word: &[u8], what: &str) -> Vec<u8> {

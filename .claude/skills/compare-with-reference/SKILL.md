@@ -93,6 +93,16 @@ python3 -B .claude/skills/compare-with-reference/scripts/fuzz_generated.py /tmp/
 It ends with the messages the reference gave and how often: a check that is missing there was not reached. Further
 arguments go to the generator (`... 0 1500 0.12` for a share of broken words).
 
+Files of the system that both binaries read, such as `/etc/resolv.conf` (`parse-resolv-conf`, the implicit `default`
+resolvers section), take any content in a mount namespace of the run, without touching the machine's:
+`unshare -m sh -c "mount --bind $dir/resolv.conf /etc/resolv.conf && python3 ... fuzz_generated.py ..."`. `-L` cannot
+be given to that script: a `localpeer` line in `global` does the same.
+
+A generator finds what C keeps of a line that failed: the listeners read before a bad address of a `bind a,b`, the
+server made before its option is refused. Later lines and the checks see them, so follow a bad line with good ones.
+
+`fd@3` and `sockpair@3` differ without a fault of ours: the reference has a file of its own open there.
+
 To see where the reference crashes, run it under `gdb -batch -ex run -ex bt`: many random check configurations end
 in a null ruleset (`http-check` or `tcp-check` lines in a frontend that inherits `option httpchk`).
 

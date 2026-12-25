@@ -273,7 +273,10 @@ fn finish(
     if !parser.resolve_servers(diag) {
         return 1;
     }
-    let listening = parser.proxies.has_listener() || parser.sections.log_forwards.sockets() > 0;
+    let listening = parser.proxies.has_listener()
+        || parser.sections.log_forwards.sockets() > 0
+        // Every `peers` section kept has the listener of its local peer.
+        || !parser.sections.peers.list.is_empty();
     let cpus: Vec<_> = layout.iter().map(|&at| threads.cpus(at).cloned()).collect();
     let global = &parser.global;
 

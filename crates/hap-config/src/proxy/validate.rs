@@ -338,6 +338,11 @@ fn check_all(
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
     status |= prepare_binds(&proxies.list, system, &mut global.tls, diag);
+    let found = |id: &[u8]| sections.resolvers.find(id).is_some();
+    let client = global.httpclient.check_resolvers(found, diag);
+    if client.contains(ErrorCode::FATAL) {
+        return status | client;
+    }
     let mut certificates = std::mem::take(&mut global.tls);
     status |= sections.peers.check(peers::Surroundings {
         global,
@@ -347,11 +352,6 @@ fn check_all(
     });
     global.tls = certificates;
     status |= init_tables(&proxies.list, &sections.peers.tables, diag);
-    let found = |id: &[u8]| sections.resolvers.find(id).is_some();
-    let client = global.httpclient.check_resolvers(found, diag);
-    if client.contains(ErrorCode::FATAL) {
-        return status | client;
-    }
 
     if defaults_failed {
         status |= ErrorCode::ALERT_FATAL;

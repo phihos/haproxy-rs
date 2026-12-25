@@ -759,3 +759,30 @@ fn timeout(context: &mut Context, section: &mut Resolvers, statement: &Statement
     }
     suspicious(context, value, &[keyword, what], time)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::global::FakeSystem;
+
+    #[test]
+    fn the_nameservers_of_resolv_conf() {
+        let mut section = Resolvers::new(b"r", b"t.cfg", 1);
+        let content = b"nameserver 10.0.0.1\n nameserver 10.0.0.2\nnameserver10.0.0.3\n\
+                        nameserver\t10.0.0.4 x\nnameserver 10.0.0.1\nnameserver\nnameserver z\n";
+        let warnings = add_from_file(&mut section, content, &FakeSystem::default(), true);
+        let names: Vec<_> = section.nameservers.iter().map(|n| n.name.clone()).collect();
+        assert_eq!(names, [b"10.0.0.1".to_vec(), b"10.0.0.4".to_vec()]);
+        let lines: Vec<_> = warnings
+            .iter()
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("Parsing [/etc/resolv.conf:5] : generated name"));
+        assert_eq!(
+            lines[1],
+            "parsing [/etc/resolv.conf:6] : nameserver line is missing address."
+        );
+        assert!(lines[2].contains("address 'z' could not be recognized"));
+    }
+}
