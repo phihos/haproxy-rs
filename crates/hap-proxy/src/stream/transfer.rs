@@ -15,7 +15,7 @@ use hap_config::proxy::persistence::Reuse;
 use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
-use hap_net::{ConnectOptions, KeepAlive, Transport};
+use hap_net::{ConnectOptions, Transport};
 use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
@@ -25,7 +25,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, Intercept, ResponseRules};
 use super::queue::{self, Refusal, Retry};
-use super::{Outcome, Stream, tunnel};
+use super::{Outcome, Stream, options, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters};
 use crate::h1::{
@@ -222,7 +222,7 @@ pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
     let tune = &stream.shared.global.tune;
     let size = |value: u32| (value != 0).then_some(value as i32);
     ConnectOptions {
-        keepalive: None::<KeepAlive>,
+        keepalive: options::server_keep_alive(&stream.shared.proxies[stream.backend]),
         sndbuf: size(tune.server_sndbuf),
         rcvbuf: size(tune.server_rcvbuf),
         max_fd: stream.shared.max_fd,
@@ -466,6 +466,7 @@ struct Replay {
     generated_key: Option<[u8; 24]>,
     upgrade_asked: bool,
     exchange: Exchange,
+    server_name_at: Option<usize>,
 }
 
 /// Sends the request and passes the response on. `None` if the request is to
@@ -509,6 +510,12 @@ async fn forward<C: Client>(
         .request
         .request_line()
         .map_or(Method::Other, |line| line.method);
+    request_writer.server_name = backend
+        .connections
+        .server_name_header
+        .as_deref()
+        .map(Into::into);
+    let server_name_at;
     let sent_method;
     let generated_key;
     let upgrade_asked;
@@ -518,6 +525,7 @@ async fn forward<C: Client>(
         sent_method = kept.method;
         generated_key = kept.generated_key;
         upgrade_asked = kept.upgrade_asked;
+        server_name_at = kept.server_name_at;
     } else {
         // Writing it empties the message.
         let retry_on = shared.proxies[stream.backend].connections.retry_on;
@@ -553,6 +561,7 @@ async fn forward<C: Client>(
         // The server's answer is checked against a key made up here.
         generated_key = request_writer.generated_key;
         upgrade_asked = request_writer.upgrades();
+        server_name_at = request_writer.server_name_at;
         // The method may have been changed by a rule.
         sent_method = if head.starts_with(b"HEAD ") {
             Method::Head
@@ -570,8 +579,16 @@ async fn forward<C: Client>(
                 generated_key,
                 upgrade_asked,
                 exchange: exchange.clone(),
+                server_name_at,
             });
         }
+    }
+    // Named anew for each attempt: a request sent again may go elsewhere.
+    if let Some(at) = server_name_at
+        && let Some(line) = options::server_name_header(stream)
+    {
+        stream.sent.req_out += line.len() as u64;
+        head.splice(at..at, line);
     }
     let mut back = Back {
         reader: Reader::new(read, shared.global.tune.bufsize as usize),
@@ -1312,6 +1329,12 @@ async fn receive_response<'r>(
                     Direction::Response,
                     &stream.response,
                 );
+                if !stream.abandoned[1] && options::blocks_response(stream) {
+                    stream.front(|c| c.denied_responses += 1);
+                    stream.both(|c| c.denied_responses += 1);
+                    let blocked = Intercept::Error(502, *b"PH");
+                    return Err(ResponseError::Rule(blocked));
+                }
                 if !stream.abandoned[1] && !phases::after_response(stream) {
                     let failed = Intercept::Error(500, *b"PH");
                     return Err(ResponseError::Rule(failed));

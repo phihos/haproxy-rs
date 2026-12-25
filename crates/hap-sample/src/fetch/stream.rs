@@ -216,7 +216,14 @@ macro_rules! object {
     };
 }
 
-object!(listener, so_id, so_name);
+fn so_id(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    id(smp, ctx, |n| n.listener)
+}
+
+/// A `bind` line without a `name` has none.
+fn so_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    name(smp, ctx, |n| n.listener.filter(|(name, _)| !name.is_empty()))
+}
 object!(frontend, fe_id, fe_name);
 object!(backend, be_id, be_name);
 object!(server, srv_id, srv_name);

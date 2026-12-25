@@ -150,6 +150,10 @@ pub struct Writer {
     /// A request: the key made up for a server because it had none.
     pub generated_key: Option<[u8; 24]>,
     have_ws_key: bool,
+    /// A request: the header `http-send-name-header` names, which only the
+    /// proxy may send, and where its line belongs in what has been written.
+    pub server_name: Option<Arc<[u8]>>,
+    pub server_name_at: Option<usize>,
     /// Bytes still to come of the chunk whose size has gone out.
     chunk_left: u64,
 }
@@ -173,6 +177,8 @@ impl Writer {
             ws_key: [0; 24],
             generated_key: None,
             have_ws_key: false,
+            server_name: None,
+            server_name_at: None,
             chunk_left: 0,
         }
     }
@@ -244,7 +250,11 @@ impl Writer {
                 Block::Data(data) => self.data(ex, &data, announced, last, out)?,
                 Block::Trailer(field) => {
                     self.last_chunk(ex, out);
-                    if self.chunked() && !self.skips_payload(ex) && !self.drop_trailers {
+                    if self.chunked()
+                        && !self.skips_payload(ex)
+                        && !self.drop_trailers
+                        && !self.is_server_name(&field.name)
+                    {
                         serialize::header(&field.name, &field.value, self.case_map.as_deref(), out);
                     }
                 }
@@ -414,8 +424,15 @@ impl Writer {
             b"sec-websocket-key"
         };
         self.have_ws_key |= field.name == key;
+        if self.is_server_name(&field.name) {
+            return Ok(());
+        }
         serialize::header(&field.name, &value, self.case_map.as_deref(), out);
         Ok(())
+    }
+
+    fn is_server_name(&self, name: &[u8]) -> bool {
+        !self.response() && self.server_name.as_deref() == Some(name)
     }
 
     /// The handshake header a WebSocket upgrade needs and lacks, which only
@@ -546,6 +563,10 @@ impl Writer {
                 self.have_chunked = true;
             }
             self.flags |= MsgFlags::CHNK;
+        }
+
+        if !response && self.server_name.is_some() {
+            self.server_name_at = Some(out.len());
         }
 
         let websocket = MsgFlags::CONN_UPG | MsgFlags::UPG_WEBSOCKET;

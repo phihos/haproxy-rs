@@ -202,6 +202,7 @@ impl Proxying {
         let mut setup = Setup {
             tls: Default::default(),
             lua,
+            proc_vars: std::mem::take(&mut parser.proxies.sample.proc_vars),
             quiet: false,
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
@@ -215,7 +216,6 @@ impl Proxying {
             local_time: utc,
             on_thread_start: Arc::new(|_| {}),
             on_threads_started: Box::new(|| {}),
-            proc_vars: std::mem::take(&mut parser.proxies.sample.proc_vars),
             patterns: Vec::new(),
             http_errors: std::mem::take(&mut parser.sections.http_errors),
             seed: 1,

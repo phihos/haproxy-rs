@@ -466,7 +466,10 @@ impl Context for Failed<'_> {
             frontend: Some(name),
             backend: Some(name),
             server: None,
-            listener: Some((b"", self.session.listener)),
+            listener: Some((
+                crate::stream::options::listener_name(self.shared, self.session),
+                self.session.listener,
+            )),
         }
     }
 

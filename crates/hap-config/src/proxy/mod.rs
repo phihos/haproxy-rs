@@ -256,6 +256,12 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    /// The stand-in for a proxy that expressions of the `global` section are
+    /// parsed against (`vars_parse_global_set_var`).
+    pub(crate) fn of_global() -> Proxy {
+        Proxy::new(b"CFG", Caps::empty(), 0)
+    }
+
     /// What a section is before any keyword (`init_new_proxy()`).
     fn new(name: &[u8], caps: Caps, max_conn: u32) -> Proxy {
         Proxy {

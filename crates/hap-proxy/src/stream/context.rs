@@ -16,7 +16,7 @@ use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
 use hap_sample::{ConnectionError, ProxyValue, ServerValue};
 use hap_tls::connection::ConnectionData;
 
-use super::Stream;
+use super::{Stream, options};
 use crate::balance::info;
 use crate::http_rules::Target;
 use crate::log::Counted;
@@ -174,7 +174,10 @@ impl hap_sample::Context for Stream<'_> {
                 let server = &self.shared.proxies[self.backend].servers[at];
                 (server.name.as_slice(), i64::from(server.id))
             }),
-            listener: Some((b"", self.session.listener)),
+            listener: Some((
+                options::listener_name(&self.shared, self.session),
+                self.session.listener,
+            )),
         }
     }
 
@@ -212,6 +215,7 @@ impl hap_sample::Context for Stream<'_> {
             | Measure::RequestBytesOut
             | Measure::ResponseBytesIn
             | Measure::ResponseBytesOut => 0,
+            Measure::Connections => u64::from(self.shared.connections.load(Ordering::Relaxed)),
             _ => return None,
         };
         i64::try_from(bytes).ok()

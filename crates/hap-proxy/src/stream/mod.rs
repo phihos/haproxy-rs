@@ -18,6 +18,7 @@ mod captures;
 pub mod client;
 pub mod context;
 mod count;
+pub(crate) mod options;
 mod phases;
 pub(crate) mod queue;
 mod service;
@@ -106,6 +107,8 @@ pub struct Stream<'a> {
     /// The client left while its request was awaited. The rules still run,
     /// but nothing is connected to or sent (`abortonclose`).
     pub(crate) client_left: bool,
+    /// Whether the request's method lets a cache store the response.
+    pub(crate) cacheable_method: bool,
     /// The request line for logs.
     pub uri: Option<Vec<u8>>,
     /// The status the client gets.
@@ -211,6 +214,7 @@ impl<'a> Stream<'a> {
             first,
             to_proxy: false,
             client_left: false,
+            cacheable_method: false,
             uri,
             status: 0,
             termination: *b"--",

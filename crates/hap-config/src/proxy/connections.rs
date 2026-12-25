@@ -224,9 +224,6 @@ fn rate_limit(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.connections.session_rate_limit = limit;
-    if limit != 0 {
-        line.context.not_served(b"rate-limit sessions");
-    }
     outcome
 }
 
@@ -367,11 +364,7 @@ fn keep_alive(line: &mut Line, value: u32, set: fn(&mut KeepAlive, u32)) -> Outc
     let keyword = line.statement.arg(0);
     let (caps, settings) = side(line);
     set(settings, value);
-    let outcome = ignored(line, caps, keyword).map_or(Ok(()), Err);
-    if value != 0 {
-        line.context.not_served(keyword);
-    }
-    outcome
+    ignored(line, caps, keyword).map_or(Ok(()), Err)
 }
 
 fn expects_integer(keyword: &[u8]) -> Failure {
@@ -465,7 +458,6 @@ fn send_name_header(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.connections.server_name_header = Some(name.to_ascii_lowercase());
-    line.context.not_served(keyword);
     Ok(())
 }
 

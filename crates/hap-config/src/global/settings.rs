@@ -316,6 +316,8 @@ impl Default for Tune {
 /// The `global` section.
 #[derive(Debug, Clone)]
 pub struct Global {
+    /// `set-var` and `set-var-fmt`, in order.
+    pub variables: Vec<super::GlobalVar>,
     pub startup: Startup,
     /// `expose-experimental-directives`
     pub experimental_allowed: bool,
@@ -438,6 +440,7 @@ impl Default for Global {
         Self {
             tls: Default::default(),
             ssl: Default::default(),
+            variables: Vec::new(),
             startup: Startup::default(),
             experimental_allowed: false,
             deprecated_allowed: false,

@@ -19,6 +19,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
+use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
 use crate::filters::{self, Facts};
@@ -172,8 +173,12 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, intercept).await;
         }
     }
-    // tarpit, `use-server`, inner processing (cookies, forwardfor), RDP
-    // cookie, stickiness: their items
+    // tarpit, `use-server`, inner processing (cookies), RDP cookie,
+    // stickiness: their items
+    if options::add_addresses(stream).is_err() {
+        stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
+        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+    }
     filter_request(stream);
     transfer::run(stream, client).await
 }
@@ -346,6 +351,7 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         return Err(bad);
     };
     let (method, flags) = (line.method, line.flags);
+    stream.cacheable_method = options::cacheable_method(method);
     let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         return Err(bad);
@@ -483,12 +489,16 @@ async fn http_process<'a, C: Client>(
             }
         }
     }
+    if options::restrict_names(stream, proxy).is_err() {
+        stream.count_verdict(&Verdict::Forbid, Phase::Request);
+        client_cookie(stream);
+        return Err(Intercept::Error(403, *b"PR"));
+    }
     // A service answers in place of the redirections.
     if stream.service.is_some() {
         return Ok(());
     }
-    // `option http-restrict-req-hdr-names`, `Early-Data` and statistics come
-    // here.
+    // `Early-Data` and statistics come here.
     for rule in &proxy.redirects {
         if let Some(condition) = &rule.condition
             && condition.holds(opt::DIR_REQ | opt::FINAL, stream as &mut dyn Context) != Some(true)

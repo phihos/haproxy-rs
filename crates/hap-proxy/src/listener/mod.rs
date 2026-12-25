@@ -16,6 +16,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::runtime::{Shared, State, Status, ThreadInfo};
 use crate::session::{self, Session};
+use crate::stream::options;
 use crate::{Owner, cli};
 
 /// One connection in a count with a limit, 0 being none. It gives back what it
@@ -271,7 +272,9 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     continue;
                 }
             }
-            if let Some(wait) = throttled(&shared, shared.proxies[proxy].binds[bind].tls.enabled) {
+            let tls = shared.proxies[proxy].binds[bind].tls.enabled;
+            let wait = options::session_rate_wait(&shared, proxy);
+            if let Some(wait) = throttled(&shared, tls).max(wait) {
                 tokio::select! {
                     () = sleep(wait) => {}
                     _ = state.changed() => {}
@@ -330,6 +333,7 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
                     sndbuf: size(shared.global.tune.client_sndbuf),
                     rcvbuf: size(shared.global.tune.client_rcvbuf),
+                    keepalive: options::client_keep_alive(&shared.proxies[proxy]),
                     ..ClientOptions::default()
                 });
                 let addresses = hap_sample::Addresses {
@@ -367,9 +371,12 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 });
             }
         }
-        // Others get their turn after `tune.maxaccept` connections.
+        // Others get their turn after `tune.maxaccept` connections, and at
+        // once if the session has to be counted before the next is taken.
         burst += 1;
-        if burst >= shared.max_accept {
+        let limited = matches!(socket.owner, Owner::Frontend { proxy, .. }
+            if shared.proxies[proxy].connections.session_rate_limit != 0);
+        if limited || burst >= shared.max_accept {
             burst = 0;
             yield_now().await;
         }

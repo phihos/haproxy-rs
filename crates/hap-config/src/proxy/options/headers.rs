@@ -138,14 +138,11 @@ pub(super) fn address_header(line: &mut Line, state: Line2) -> Outcome {
             }
         }
     }
-    let name = if forwardfor {
+    if forwardfor {
         line.proxy.options.forwardfor = Some(header);
-        "forwardfor"
     } else {
         line.proxy.options.originalto = Some(header);
-        "originalto"
-    };
-    served_not(line, name);
+    }
     state.outcome()
 }
 

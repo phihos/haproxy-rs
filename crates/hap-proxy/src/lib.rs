@@ -294,6 +294,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
     global.tune.max_rewrite = global.tune.max_rewrite.min(half);
     let mut shared = shared(setup, global, threads);
+    stream::options::start_variables(&shared);
     let mut numbers = vec![0; shared.proxies.len()];
     let mut command_sockets = 0;
     let mut sockets = Vec::new();

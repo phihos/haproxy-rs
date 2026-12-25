@@ -182,6 +182,10 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     // served by `show stat`
     .union(Flags::SOCKET_STATS)
     .union(Flags::HTTP_NO_DELAY)
+    // served by the streams and the listeners
+    .union(Flags::CHECKCACHE)
+    .union(Flags::CLITCPKA)
+    .union(Flags::SRVTCPKA)
     // served by the choice of a server
     .union(Flags::PREFER_LAST_SERVER)
     .union(Flags::ALLBACKUPS)
@@ -465,7 +469,6 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
             flags.set(Flags::CLITCPKA, line.proxy.caps.contains(Caps::FE));
             flags.set(Flags::SRVTCPKA, line.proxy.caps.contains(Caps::BE));
             line.proxy.options.on.insert(flags);
-            served_not(line, "tcpka");
             state.outcome()
         }
         b"http-restrict-req-hdr-names" => restrict_names(line, state),
@@ -615,7 +618,6 @@ fn restrict_names(line: &mut Line, state: Line2) -> Outcome {
         }
     };
     line.proxy.options.restrict_names = Some(restrict);
-    served_not(line, "http-restrict-req-hdr-names");
     state.outcome()
 }
 

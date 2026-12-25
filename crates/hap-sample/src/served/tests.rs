@@ -351,13 +351,13 @@ fn acls_log_formats_and_other_conditions() {
     let mut env = env();
     let words: [&[u8]; 3] = [b"admins", b"http_auth_group(list)", b"admins"];
     AclSet::parse(&words, &mut env).expect("ACL keyword");
-    let words: [&[u8]; 3] = [b"x", b"so_name,lower", b"a"];
+    let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"a"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[act_conn] %[str(a),debug]";
+    let format = b"%[lat_ns_avg] %[str(a),debug]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["http_auth_group", "so_name", "act_conn", "debug"]
+        ["http_auth_group", "cpu_calls", "lat_ns_avg", "debug"]
     );
 
     env.unanswered.clear();

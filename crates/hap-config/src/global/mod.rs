@@ -23,6 +23,7 @@ mod system;
 mod threads;
 mod tune;
 mod values;
+mod variables;
 mod vars;
 
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub use threads::{
     Assignments, GroupRange, MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP, Threads,
 };
 pub(crate) use tune::time;
+pub use variables::GlobalVar;
 pub use vars::VarLimits;
 
 use crate::diag::ErrorCode;
@@ -253,6 +255,8 @@ pub const KEYWORDS: &[Keyword] = &[
     unserved("httpclient.timeout.connect", services::connect_timeout),
     unserved("httpclient.ssl.verify", services::ssl_verify),
     unserved("httpclient.ssl.ca-file", services::ca_file),
+    keyword("set-var", variables::set_var),
+    keyword("set-var-fmt", variables::set_var),
     keyword("tune.vars.global-max-size", vars::limit),
     keyword("tune.vars.proc-max-size", vars::limit),
     keyword("tune.vars.sess-max-size", vars::limit),

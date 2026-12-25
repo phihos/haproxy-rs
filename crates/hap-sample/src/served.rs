@@ -13,10 +13,8 @@
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Context::check_user, Context::user_groups", &["http_auth", "http_auth_group"]),
     ("Context::process_uuid for the worker", &["worker_id"]),
-    ("Names::listener with the name of the bind line", &["so_name"]),
     ("Context::condition", &["when(normal)", "when(error)", "when(forwarded)", "when(toapplet)", "when(processed)"]),
     ("Context::debug_event", &["debug"]),
-    ("Context::measure: Connections", &["act_conn"]),
     ("Context::measure: CpuCalls, CpuTime, Latency", &["cpu_calls", "cpu_ns_avg", "cpu_ns_tot", "lat_ns_avg", "lat_ns_tot"]),
     ("Context::measure: CpuUsageThread, CpuUsageGroup, CpuUsageProcess", &["cpu_usage_grp", "cpu_usage_proc", "cpu_usage_thr"]),
     ("TLS: the sample data of the connections (samples-tls)", &[
