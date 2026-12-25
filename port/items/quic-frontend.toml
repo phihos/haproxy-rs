@@ -16,4 +16,9 @@ Compare there: the TLS alert for transport parameters that cannot be read (112, 
 From quic-streams (hap_quic::streams::Mux): Elasticity is not connected to the counts of the process (committed streams are shared with HTTP/2), and Mux::gap_limit() feeds no counter (quic_ncbuf_gap_limit).
 The end of the connection by the application is not there: qcc_app_shutdown(), GOAWAY, strm_reject and the hooks of h3 beyond set_critical(). C's zero-copy path (qcm_strm_nego_ff) is left out: measure speed before deciding whether anything takes its place. Streams were tried in one thread and at frame level only:
 stalling, half-closing and byte-splitting peers on real sockets belong here.
+From h3-qpack (hap_http::h3, compared with h3.c but for the following, which is this item's): the loop which sends DATA (h3_resp_data_send, h3_snd_buf, h3_nego_ff, h3_done_ff: only data_header() exists), the second try of the head and
+trailers with a larger buffer (Unsendable::NoRoom), h3_reject(), closing at the glitch threshold and H3_NO_ERROR after GOAWAY (h3_report_susp, h3_shutdown), the hardening profile of the proxy (h3_init), the timeout of the request head,
+h3_sctl. Counters are to be registered in `show stat`. Call set_critical and set_unrestricted on our control stream and use Stream::critical() on the peer's; after Outcome::Full do not call receive() before the message was taken; with
+Outcome::More and nothing consumed call Mux::need_more. The two have never run together.
+Decoding a field section takes 2.5 times the instructions of C at opt-level 1: measure requests per second beside the reference with a release build.
 """
