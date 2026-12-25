@@ -57,7 +57,6 @@ pub use threads::{
     Assignments, GroupRange, MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP, Threads,
 };
 pub(crate) use tune::time;
-pub use variables::GlobalVar;
 pub use vars::VarLimits;
 
 use crate::diag::ErrorCode;

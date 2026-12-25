@@ -263,11 +263,13 @@ fn throttled(shared: &Shared, tls: bool) -> Option<Duration> {
     ];
     let waits = limits.into_iter().filter(|&(limit, ..)| limit != 0);
     waits
-        .filter_map(|(limit, rate, coming)| match rate.now.remain(now, limit.into()) {
-            0 => Some(Duration::from_millis(u64::from(1000 / limit).max(1))),
-            left if left <= coming => Some(Duration::ZERO),
-            _ => None,
-        })
+        .filter_map(
+            |(limit, rate, coming)| match rate.now.remain(now, limit.into()) {
+                0 => Some(Duration::from_millis(u64::from(1000 / limit).max(1))),
+                left if left <= coming => Some(Duration::ZERO),
+                _ => None,
+            },
+        )
         .max()
 }
 

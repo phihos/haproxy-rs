@@ -196,9 +196,9 @@ fn set_full_conn(proxies: &[Proxy], states: &mut [ProxyState], global: u32) {
     }
 }
 
-/// The variables of the process with those which are declared but not set (`vars_check_arg`).
-fn declared(names: &[VarDesc], limits: &VarLimits) -> Vars {
-    let mut vars = Vars::default();
+/// The variables of the process with those which are declared but not set (`vars_check_arg`), added to
+/// what the `global` section has set.
+fn declared(names: &[VarDesc], mut vars: Vars, limits: &VarLimits) -> Vars {
     for name in names {
         let mut scopes = VarScopes {
             proc: &mut vars,
@@ -274,7 +274,11 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         max_accept,
         max_fd: setup.max_fd,
         limits,
-        proc_vars: Mutex::new(declared(&setup.proc_vars, &var_limits)),
+        proc_vars: Mutex::new(declared(
+            &setup.proc_vars,
+            global.process_vars.clone(),
+            &var_limits,
+        )),
         var_limits,
         env: std::mem::take(&mut setup.env),
         hostname: std::mem::take(&mut setup.hostname),
@@ -295,7 +299,6 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
     global.tune.max_rewrite = global.tune.max_rewrite.min(half);
     let mut shared = shared(setup, global, threads);
-    stream::options::start_variables(&shared);
     let mut numbers = vec![0; shared.proxies.len()];
     let mut command_sockets = 0;
     let mut sockets = Vec::new();

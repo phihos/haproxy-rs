@@ -45,6 +45,14 @@ pub fn ipv6_reuseport() -> bool {
 pub struct Host;
 
 impl System for Host {
+    fn local_time(&self, seconds: i64) -> LocalTime {
+        local_time(seconds)
+    }
+
+    fn random(&self) -> u32 {
+        random_seed() as u32
+    }
+
     fn lua_platform(&self) -> Arc<dyn Platform> {
         crate::lua::platform()
     }

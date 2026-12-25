@@ -1,24 +1,115 @@
-//! `set-var` and `set-var-fmt` of the `global` section, which the start of the
-//! process runs in order.
-//! C: vars.c: vars_parse_global_set_var(), parse_store()
+//! `set-var` and `set-var-fmt` of the `global` section, which are run where
+//! they stand: they see the environment, the variables and the limits of that
+//! line.
+//! C: vars.c: vars_parse_global_set_var(), parse_store(), action_store()
 
 use hap_sample::expr::{ArgContext, Expr};
-use hap_sample::logformat;
+use hap_sample::logformat::{self, LogContext};
 use hap_sample::place::{source_names, val};
-use hap_sample::vars::{Scope, VarDesc};
+use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, Vars, cond};
+use hap_sample::{Context as SampleContext, Data, LocalTime, Measure, Names, Sample, opt};
 
-use super::{KeywordResult, alert};
+use super::{KeywordResult, System, alert};
+use crate::env::Environment;
 use crate::parse::{Context, Statement};
 use crate::proxy::Proxy;
 use crate::proxy::http_rules::{VarValue, state};
 use crate::proxy::sample::with_env;
 
-/// One variable to set.
-#[derive(Debug, Clone)]
-pub struct GlobalVar {
-    pub var: VarDesc,
-    pub conditions: u32,
-    pub value: VarValue,
+/// What the expressions see: no connection, only the process as it is now.
+struct Parsing<'a> {
+    system: &'a dyn System,
+    env: &'a Environment,
+    hostname: Vec<u8>,
+    bufsize: usize,
+    vars: &'a mut Vars,
+    limits: VarLimits,
+}
+
+impl SampleContext for Parsing<'_> {
+    fn bufsize(&self) -> usize {
+        self.bufsize
+    }
+
+    fn local_time(&self, seconds: i64) -> LocalTime {
+        self.system.local_time(seconds)
+    }
+
+    fn random(&mut self) -> u32 {
+        self.system.random()
+    }
+
+    fn env_var(&self, name: &[u8]) -> Option<&[u8]> {
+        self.env.get(name)
+    }
+
+    fn hostname(&self) -> &[u8] {
+        &self.hostname
+    }
+
+    fn measure(&self, what: Measure) -> Option<i64> {
+        (what == Measure::Connections).then_some(0)
+    }
+
+    /// C's stand-in proxy is called `CFG`.
+    fn names(&self) -> Names<'_> {
+        let cfg = Some((&b"CFG"[..], 0));
+        Names {
+            frontend: cfg,
+            backend: cfg,
+            server: None,
+            listener: None,
+        }
+    }
+
+    fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
+        let mut scopes = VarScopes {
+            proc: self.vars,
+            sess: None,
+            txn: None,
+            reqres: None,
+        };
+        f(&mut scopes, &self.limits);
+    }
+}
+
+impl LogContext for Parsing<'_> {}
+
+/// The variables of the process as this line may change them.
+fn parsing<'a>(context: &'a mut Context) -> Parsing<'a> {
+    let tune = &context.global.tune;
+    let limits = VarLimits {
+        global: tune.vars.global.into(),
+        proc: tune.vars.process.into(),
+        ..VarLimits::default()
+    };
+    Parsing {
+        system: context.system,
+        env: context.env,
+        hostname: context.system.host_name(),
+        bufsize: tune.bufsize as usize,
+        vars: &mut context.global.process_vars,
+        limits,
+    }
+}
+
+/// Sets `var` to what `value` gives, which may be nothing.
+fn store(context: &mut Context, var: &VarDesc, conditions: u32, value: &VarValue) {
+    let mut parsing = parsing(context);
+    let bufsize = parsing.bufsize;
+    let data = match value {
+        VarValue::Format(format) => Some(Data::Str(format.render(&mut parsing, bufsize))),
+        VarValue::Expression(expr) => {
+            let mut sample = Sample::new(opt::DIR_REQ | opt::FINAL);
+            expr.process(&mut sample, &mut parsing)
+                .then_some(sample.data)
+        }
+    };
+    if let Some(data) = data {
+        parsing.with_vars(&mut |scopes, limits| {
+            scopes.set(var, Some(&data), conditions, limits);
+        });
+    }
 }
 
 pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordResult {
@@ -40,10 +131,20 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
         ]));
     }
     let action = [keyword, b"(", name, b")"].concat();
-    // A `proc` name exists from here on, whatever becomes of the value.
     let state::VariableName {
         var, conditions, ..
     } = state::variable_name(context, &action).map_err(|error| alert(&[&error]))?;
+    // A `proc` name exists from here on, whatever becomes of the value. Where
+    // it does not fit `tune.vars.proc-max-size` C has no message.
+    if var.scope == Scope::Proc {
+        let mut fits = true;
+        parsing(context).with_vars(&mut |scopes, limits| {
+            fits = scopes.set(&var, None, cond::CREATEONLY | cond::PERMANENT, limits);
+        });
+        if !fits {
+            return Err(alert(&[b"(null)"]));
+        }
+    }
     let mut proxy = Proxy::of_global();
     let value = if formatted {
         let format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
@@ -74,10 +175,6 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
             b"', only scope 'proc' is permitted in the global section.",
         ]));
     }
-    context.global.variables.push(GlobalVar {
-        var,
-        conditions,
-        value,
-    });
+    store(context, &var, conditions, &value);
     Ok(())
 }

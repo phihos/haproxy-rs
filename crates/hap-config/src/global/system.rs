@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use hap_core::addr::{AddrEnv, IpFamily, SocketInfo};
 use hap_lua::api::Platform;
+use hap_sample::LocalTime;
 
 use crate::env::Environment;
 
@@ -17,6 +18,20 @@ pub trait System {
     /// `getgrnam()`, with the same error.
     fn group_id(&self, name: &[u8]) -> Result<u32, i32>;
     fn host_name(&self) -> Vec<u8>;
+    /// `localtime_r()`, for what is evaluated while parsing. UTC where this is
+    /// not supplied.
+    fn local_time(&self, seconds: i64) -> LocalTime {
+        LocalTime {
+            tm: hap_core::time::gmtime(seconds),
+            seconds,
+            offset: 0,
+            zone: "UTC".to_string(),
+        }
+    }
+    /// 32 random bits.
+    fn random(&self) -> u32 {
+        0
+    }
     /// Looks a host name up, `gai` telling whether `getaddrinfo()` may be used.
     fn resolve(&self, name: &[u8], family: Option<IpFamily>, gai: bool) -> Option<IpAddr>;
     /// Inspects an inherited socket. The error is the system's message.

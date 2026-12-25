@@ -1,23 +1,19 @@
 //! What the `option` lines of a proxy, and the keywords next to them, do to a
 //! request and its response: the addresses told to the server, the header
 //! names it may see, `option checkcache`, the server's name, the limits of
-//! the client's connections, and the variables the process starts with.
-//! C: http_ana.c, http_ext.c, session.c, proto_tcp.c, vars.c
+//! the client's connections.
+//! C: http_ana.c, http_ext.c, session.c, proto_tcp.c
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
-use hap_config::proxy::http_rules::VarValue;
 use hap_config::proxy::options::{AddressHeader, Flags, Network, RestrictNames};
 use hap_core::ip::format_ip;
 use hap_http::message::{Message, NameMatch};
 use hap_http::method::Method;
 use hap_net::KeepAlive;
-use hap_sample::logformat::LogContext;
-use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, cond};
-use hap_sample::{Context, LocalTime, Measure, Names, Sample, opt};
 
 use super::Stream;
 use crate::runtime::Shared;
@@ -296,91 +292,6 @@ pub(crate) fn listener_name<'a>(shared: &'a Shared, session: &Session) -> &'a [u
             .as_deref()
             .unwrap_or_default(),
         crate::Owner::Cli { .. } => &[],
-    }
-}
-
-/// What the expressions of `set-var` in `global` see: no connection, only the
-/// process.
-struct Start<'a>(&'a Shared);
-
-impl LogContext for Start<'_> {}
-
-impl Context for Start<'_> {
-    fn bufsize(&self) -> usize {
-        self.0.global.tune.bufsize as usize
-    }
-
-    /// C's stand-in proxy is called `CFG`.
-    fn names(&self) -> Names<'_> {
-        let cfg = Some((&b"CFG"[..], 0));
-        Names {
-            frontend: cfg,
-            backend: cfg,
-            server: None,
-            listener: None,
-        }
-    }
-
-    fn local_time(&self, seconds: i64) -> LocalTime {
-        (self.0.local_time)(seconds)
-    }
-
-    fn random(&mut self) -> u32 {
-        crate::runtime::random()
-    }
-
-    fn env_var(&self, name: &[u8]) -> Option<&[u8]> {
-        self.0.env.get(name)
-    }
-
-    fn hostname(&self) -> &[u8] {
-        &self.0.hostname
-    }
-
-    fn measure(&self, what: Measure) -> Option<i64> {
-        (what == Measure::Connections).then_some(0)
-    }
-
-    fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
-        let mut scopes = VarScopes {
-            proc: &mut self.0.proc_vars.lock(),
-            sess: None,
-            txn: None,
-            reqres: None,
-        };
-        f(&mut scopes, &self.0.var_limits);
-    }
-}
-
-/// The `proc` variables a process starts with: the `set-var` lines of
-/// `global` run in order, a value which there is not leaving the variable
-/// without one.
-/// C: vars.c: parse_store(), action_store()
-pub(crate) fn start_variables(shared: &Shared) {
-    let create = |var: &VarDesc| {
-        Start(shared).with_vars(&mut |scopes, limits| {
-            scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
-        });
-    };
-    for set in &shared.global.variables {
-        debug_assert_eq!(set.var.scope, Scope::Proc);
-        create(&set.var);
-        let mut start = Start(shared);
-        let data = match &set.value {
-            VarValue::Format(format) => {
-                let size = start.bufsize();
-                Some(hap_sample::Data::Str(format.render(&mut start, size)))
-            }
-            VarValue::Expression(expr) => {
-                let mut sample = Sample::new(opt::DIR_REQ | opt::FINAL);
-                expr.process(&mut sample, &mut start).then_some(sample.data)
-            }
-        };
-        if let Some(data) = data {
-            start.with_vars(&mut |scopes, limits| {
-                scopes.set(&set.var, Some(&data), set.conditions, limits);
-            });
-        }
     }
 }
 
