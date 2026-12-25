@@ -1,0 +1,496 @@
+//! What the application protocol does with the streams (`qcc_get_stream_txbuf()`,
+//! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
+//! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
+
+use super::send::Control;
+use super::{Mux, State};
+use crate::error::ConnectionError;
+
+/// What happened to a stream, for [`Mux::poll_event`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event {
+    /// The peer opened it.
+    Opened(u64),
+    /// There is data or the end of it to [`read`](Mux::read).
+    Readable(u64),
+    /// A [`write`](Mux::write) which was not taken whole may be tried again.
+    Writable(u64),
+    /// The peer's RESET_STREAM: nothing more is to be read.
+    Reset { id: u64, code: u64 },
+    /// The peer's STOP_SENDING: a RESET_STREAM is on its way, nothing more is
+    /// to be written.
+    StopSending { id: u64, code: u64 },
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Pending {
+    pub opened: bool,
+    pub readable: bool,
+    pub writable: bool,
+    pub reset: Option<u64>,
+    pub stop_sending: Option<u64>,
+    /// A write was not taken whole.
+    pub waits_to_write: bool,
+}
+
+impl Pending {
+    fn take(&mut self, id: u64) -> Option<Event> {
+        if std::mem::take(&mut self.opened) {
+            Some(Event::Opened(id))
+        } else if let Some(code) = self.reset.take() {
+            Some(Event::Reset { id, code })
+        } else if let Some(code) = self.stop_sending.take() {
+            Some(Event::StopSending { id, code })
+        } else if std::mem::take(&mut self.readable) {
+            Some(Event::Readable(id))
+        } else if std::mem::take(&mut self.writable) {
+            Some(Event::Writable(id))
+        } else {
+            None
+        }
+    }
+}
+
+/// Why no stream could be opened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenError {
+    /// The peer allows no more for now.
+    Limit,
+    /// The connection is closing.
+    Closing,
+}
+
+impl Mux {
+    pub(super) fn event(&mut self, id: u64, set: impl FnOnce(&mut Pending)) {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        set(&mut stream.events);
+        if stream.events_at.is_none() {
+            stream.events_at = Some(self.events.push_back(id));
+        }
+    }
+
+    pub(super) fn writable(&mut self, id: u64) {
+        if self
+            .streams
+            .get(&id)
+            .is_some_and(|s| s.events.waits_to_write)
+        {
+            self.event(id, |e| {
+                e.waits_to_write = false;
+                e.writable = true;
+            });
+        }
+    }
+
+    pub(super) fn wake_credit_waiters(&mut self) {
+        while let Some(id) = self.credit_waiters.first() {
+            if let Some(stream) = self.streams.get_mut(&id) {
+                self.credit_waiters.remove(&mut stream.credit_wait_at);
+            }
+            self.writable(id);
+        }
+    }
+
+    pub fn poll_event(&mut self) -> Option<Event> {
+        while let Some(id) = self.events.first() {
+            let stream = self.streams.get_mut(&id)?;
+            if let Some(event) = stream.events.take(id) {
+                return Some(event);
+            }
+            self.events.remove(&mut stream.events_at);
+        }
+        None
+    }
+
+    /// The data of `id` which can be read without a gap, and whether the
+    /// stream ends behind it; `None` if the stream is over. To be read again
+    /// after [`consume`](Self::consume) until it gives nothing.
+    pub fn read(&self, id: u64) -> Option<(&[u8], bool)> {
+        let stream = self.streams.get(&id)?;
+        if stream.flags.read_aborted || stream.flags.received_reset {
+            return Some((&[], false));
+        }
+        Some((stream.ready(), stream.closed_remote()))
+    }
+
+    /// Takes `length` bytes of what [`read`](Self::read) gave, which raises
+    /// the peer's limits in time.
+    pub fn consume(&mut self, id: u64, length: usize) {
+        self.consumed(id, length);
+    }
+
+    /// What [`read`](Self::read) gave cannot be used without what follows,
+    /// and it may end at a border of the receive buffers: moves data across
+    /// it. `true` if there is more to read now.
+    pub fn need_more(&mut self, id: u64) -> bool {
+        let size = crate::transport_params::stream_rx_bufsize(self.settings.bufsize);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return false;
+        };
+        let offset = stream.offset;
+        let mut keys = stream.buffers.keys().copied();
+        let (Some(first), Some(second)) = (keys.next(), keys.next()) else {
+            return false;
+        };
+        let ready = stream.ready().len() as u64;
+        let (Some(mut buffer), Some(mut next)) = (
+            stream.buffers.remove(&first),
+            stream.buffers.remove(&second),
+        ) else {
+            return false;
+        };
+        let moved = first <= offset
+            && offset + ready == buffer.end
+            && buffer.take_over(&mut next, offset, size);
+        stream.buffers.insert(buffer.base, buffer);
+        if next.base < next.end {
+            stream.buffers.insert(next.base, next);
+        }
+        if moved
+            && stream.flags.size_known
+            && stream
+                .buffers
+                .first_key_value()
+                .is_some_and(|(_, b)| b.end == stream.offset_max)
+        {
+            self.close_remote(id);
+        }
+        moved
+    }
+
+    /// Opens a stream of ours (`qcc_init_stream_local()`).
+    pub fn open(&mut self, bidirectional: bool) -> Result<u64, OpenError> {
+        if self.error.is_some() {
+            return Err(OpenError::Closing);
+        }
+        let (next, limit) = if bidirectional {
+            (self.next_bidi, self.remote.streams_bidi)
+        } else {
+            (self.next_uni, self.remote.streams_uni)
+        };
+        if next / 4 >= limit {
+            return Err(OpenError::Limit);
+        }
+        self.insert(next);
+        if bidirectional {
+            self.next_bidi += 4;
+        } else {
+            self.next_uni += 4;
+        }
+        Ok(next)
+    }
+
+    /// The application holds the stream from now: it is not forgotten before
+    /// [`detach`](Self::detach). `true` if it is the last one which
+    /// `stream.max-total` allows, after which C shuts the connection down.
+    pub fn attach(&mut self, id: u64) -> bool {
+        let last = self.server()
+            && self.settings.max_total_streams != 0
+            && id == (self.settings.max_total_streams - 1).saturating_mul(4);
+        if let Some(stream) = self.streams.get_mut(&id)
+            && stream.state != State::Closed
+        {
+            stream.attached = true;
+        }
+        last
+    }
+
+    /// The application is done with the stream (`qcm_strm_detach()`). One
+    /// which is not closed for sending stays until it is: finish or reset it
+    /// first.
+    pub fn detach(&mut self, id: u64) {
+        let error = self.error.is_some();
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        stream.attached = false;
+        stream.events = Pending::default();
+        if (!stream.closed_local() || stream.flags.to_stop_sending) && !error {
+            stream.flags.detached = true;
+            return;
+        }
+        self.destroy(id);
+    }
+
+    /// Forgets the streams which are over (`qcc_purge_streams()`).
+    pub fn process(&mut self) {
+        while let Some(id) = self.purge.first() {
+            if self.streams.contains_key(&id) {
+                self.destroy(id);
+            } else {
+                self.purge.items.pop_first();
+            }
+        }
+    }
+
+    /// `qcs_destroy()`
+    fn destroy(&mut self, id: u64) {
+        if self.error.is_none() {
+            if !self.is_local(id) {
+                self.release_remote(id);
+            }
+            if let Some(stream) = self.streams.get(&id)
+                && !stream.closed_remote()
+                && stream.offset_max > stream.offset
+            {
+                let unread = stream.offset_max - stream.offset;
+                self.account_connection(unread);
+            }
+        }
+        self.free(id);
+    }
+
+    /// One of the peer's streams is over: more may be allowed
+    /// (`qcc_release_remote_stream()`). Only for bidirectional ones.
+    fn release_remote(&mut self, id: u64) {
+        if id & 2 != 0 {
+            return;
+        }
+        let max = match self.settings.max_total_streams {
+            total if total != 0 && self.server() => total,
+            _ => 1 << 60,
+        };
+        if self.local.streams_bidi >= max {
+            return;
+        }
+        self.local.closed_bidi += 1;
+        let closed = self.local.closed_bidi;
+        if closed <= self.local.streams_bidi_window / 2 && closed + self.local.streams_bidi != max {
+            return;
+        }
+        let open = self.local.streams_bidi_window.saturating_sub(closed);
+        // With every stream closed the one not counted goes too.
+        let non_extra = u64::from(open == 0);
+        let more = if let Some(elasticity) = self.elasticity().cloned() {
+            if self.local.streams_bidi_window > 1 {
+                elasticity.release(closed - non_extra);
+            }
+            let desired = u32::try_from(self.local.streams_bidi_init).unwrap_or(u32::MAX);
+            let allowed = u64::from(elasticity.max_streams(desired));
+            if allowed <= open {
+                self.local.streams_bidi_window = open;
+                self.local.closed_bidi = 0;
+                return;
+            }
+            let more = (allowed - open).min(max - self.local.streams_bidi);
+            elasticity.commit(more - non_extra);
+            self.local.streams_bidi_window = open + more;
+            more
+        } else {
+            closed
+        };
+        self.queue_control(Control::MaxStreams {
+            max: self.local.streams_bidi + more,
+        });
+        self.local.streams_bidi += more;
+        self.local.closed_bidi = 0;
+    }
+
+    /// Takes data to send and, once all of it is taken, the end of the stream
+    /// if `fin`. Returns the bytes taken, of which the first ones may pass the
+    /// flow control limits. After a reset all is taken and dropped.
+    pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
+        if self.error.is_some() {
+            return 0;
+        }
+        let local = self.is_local(id);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return 0;
+        };
+        if id & 2 != 0 && !local {
+            return 0;
+        }
+        if stream.closed_local() || stream.flags.to_reset {
+            return data.len();
+        }
+        let mut taken = 0;
+        if !data.is_empty() {
+            stream.events.waits_to_write = true;
+            if stream.room_wait_at.is_some() {
+                return 0;
+            }
+            if self.credit.soft_blocked() {
+                if stream.credit_wait_at.is_none() {
+                    stream.credit_wait_at = Some(self.credit_waiters.push_back(id));
+                }
+                return 0;
+            }
+            if stream.credit.soft_blocked() || stream.flags.blocked_room {
+                return 0;
+            }
+            taken = self.buffer_data(id, data);
+        }
+        let fin = fin && taken == data.len();
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return taken;
+        };
+        if taken == data.len() {
+            stream.events.waits_to_write = false;
+        }
+        if fin {
+            stream.flags.fin = true;
+        }
+        if taken != 0 || fin {
+            stream.credit.soft += taken as u64;
+            self.credit.soft += taken as u64;
+            self.schedule(id, false);
+        }
+        taken
+    }
+
+    /// Copies what there is room for into send buffers.
+    fn buffer_data(&mut self, id: u64, data: &[u8]) -> usize {
+        let size = self.settings.bufsize as usize;
+        let mut taken = 0;
+        while taken < data.len() {
+            let Some(stream) = self.streams.get_mut(&id) else {
+                break;
+            };
+            let sent = stream.credit.real;
+            let Some(desc) = self.tx.get_mut(&id) else {
+                break;
+            };
+            if !desc.active {
+                if !desc.unrestricted {
+                    if self.window_full || self.in_flight >= self.window {
+                        self.window_full = true;
+                        stream.room_wait_at = Some(self.room_waiters.push_back(id));
+                        break;
+                    }
+                    self.in_flight += size as u64;
+                }
+                // What is waiting in this call comes before.
+                desc.alloc(sent + taken as u64);
+            }
+            // Bytes of this call are not sent, so they keep the buffer.
+            let unsent = desc.unsent(sent);
+            let Some(buffer) = desc.active_buffer_mut() else {
+                break;
+            };
+            let room = size.saturating_sub(buffer.data.len());
+            if room == 0 {
+                if unsent != 0 {
+                    stream.flags.blocked_room = true;
+                    break;
+                }
+                self.release_buffer(id);
+                continue;
+            }
+            let take = room.min(data.len() - taken);
+            buffer.data.extend(&data[taken..taken + take]);
+            taken += take;
+        }
+        taken
+    }
+
+    /// Gives up sending with RESET_STREAM (`qcc_reset_stream()`).
+    pub fn reset(&mut self, id: u64, code: u64) {
+        if id & 2 == 0 || self.is_local(id) {
+            self.reset_stream(id, code);
+        }
+    }
+
+    pub(super) fn reset_stream(&mut self, id: u64, code: u64) {
+        let unsent = self.unsent(id);
+        let server = self.server();
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        if stream.flags.to_reset || stream.closed_local() {
+            return;
+        }
+        stream.flags.to_reset = true;
+        stream.reset_code = code;
+        if !server {
+            stream.open();
+        }
+        // What is not sent goes, and no longer counts for the connection.
+        if unsent != 0 {
+            let blocked = self.credit.soft_blocked();
+            if let Some(buffer) = self.tx.get_mut(&id).and_then(|d| d.active_buffer_mut()) {
+                buffer
+                    .data
+                    .truncate(buffer.data.len().saturating_sub(unsent as usize));
+            }
+            stream.flags.fin = false;
+            stream.credit.soft = stream.credit.real;
+            self.credit.soft = self.credit.soft.saturating_sub(unsent);
+            if blocked && !self.credit.soft_blocked() {
+                self.wake_credit_waiters();
+            }
+        }
+        self.schedule(id, true);
+    }
+
+    /// Stops reading with STOP_SENDING (`qcc_abort_stream_read()`).
+    pub fn stop_sending(&mut self, id: u64, code: u64) {
+        if id & 2 != 0 && self.is_local(id) {
+            return;
+        }
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        if stream.flags.read_aborted || stream.closed_remote() {
+            return;
+        }
+        stream.flags.to_stop_sending = true;
+        stream.flags.read_aborted = true;
+        stream.stop_code = code;
+        self.schedule(id, true);
+    }
+
+    /// A RESET_STREAM or STOP_SENDING of the peer for `id` closes the
+    /// connection with the application's error `code` (`h3_close()`).
+    pub fn set_critical(&mut self, id: u64, code: u64) {
+        if let Some(stream) = self.streams.get_mut(&id) {
+            stream.critical = Some(code);
+        }
+    }
+
+    /// The data of `id` is not held to the congestion window
+    /// (`qcs_send_metadata()`), for control streams. Before the first write.
+    pub fn set_unrestricted(&mut self, id: u64) {
+        if let (Some(stream), Some(desc)) = (self.streams.get_mut(&id), self.tx.get_mut(&id))
+            && desc.ack_offset == 0
+            && desc.active_buffer().is_none()
+        {
+            stream.flags.unrestricted = true;
+            desc.unrestricted = true;
+        }
+    }
+
+    /// The congestion window, which bounds the send buffers; to be kept up to
+    /// date.
+    pub fn set_window(&mut self, window: u64) {
+        self.window = window;
+        if self.window_full {
+            self.room_freed(0);
+        }
+    }
+
+    /// The application closes the connection: nothing more is taken or sent.
+    pub fn close(&mut self, error: ConnectionError) {
+        self.error.get_or_insert(error);
+    }
+
+    /// The error the streams closed the connection with.
+    pub fn error(&self) -> Option<ConnectionError> {
+        self.error
+    }
+
+    /// The streams which are not over.
+    pub fn open_streams(&self) -> usize {
+        self.streams.len()
+    }
+
+    pub fn state(&self, id: u64) -> Option<State> {
+        self.streams.get(&id).map(|s| s.state)
+    }
+
+    /// Frames refused for leaving too small a gap (`quic_ncbuf_gap_limit`).
+    pub fn gap_limit(&self) -> u64 {
+        self.gap_limit
+    }
+}

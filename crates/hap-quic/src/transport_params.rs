@@ -5,7 +5,7 @@ mod local;
 #[cfg(test)]
 mod tests;
 
-pub use local::LocalSettings;
+pub use local::{LocalSettings, stream_rx_bufsize};
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 

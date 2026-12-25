@@ -29,6 +29,7 @@ mod recorded;
 pub mod recovery;
 mod secret;
 pub mod stateless;
+pub mod streams;
 pub mod token;
 pub mod transport_params;
 pub mod varint;

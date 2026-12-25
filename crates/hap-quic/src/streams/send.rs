@@ -1,0 +1,560 @@
+//! Building frames: what goes out next (`qcc_io_send()`,
+//! `qcc_build_frms()`), what is sent again after a loss or for a probe, and
+//! what an acknowledgement releases.
+//!
+//! C sends each frame of flow control, each RESET_STREAM and each
+//! STOP_SENDING in a packet of its own, before any stream data; a call of
+//! `fill` gives at most one of them.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::Mux;
+use crate::frame::{Frame, Stream as StreamFrame};
+
+/// The frames of flow control and of the ends of streams.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Control {
+    MaxData { max: u64 },
+    MaxStreamData { id: u64, max: u64 },
+    MaxStreams { max: u64 },
+    Reset { id: u64, code: u64, final_size: u64 },
+    StopSending { id: u64, code: u64 },
+}
+
+impl Control {
+    fn frame(self) -> Frame<'static> {
+        match self {
+            Self::MaxData { max } => Frame::MaxData { max },
+            Self::MaxStreamData { id, max } => Frame::MaxStreamData { id, max },
+            Self::MaxStreams { max } => Frame::MaxStreams {
+                bidirectional: true,
+                max,
+            },
+            Self::Reset {
+                id,
+                code,
+                final_size,
+            } => Frame::ResetStream {
+                id,
+                code,
+                final_size,
+            },
+            Self::StopSending { id, code } => Frame::StopSending { id, code },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum What {
+    Control(Control),
+    /// A STREAM frame.
+    Data {
+        id: u64,
+        offset: u64,
+        length: u64,
+        fin: bool,
+    },
+}
+
+/// A STREAM frame which is to be sent.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Planned {
+    id: u64,
+    offset: u64,
+    length: u64,
+    fin: bool,
+}
+
+/// What a sent packet carried of the streams.
+#[derive(Clone, Debug)]
+pub struct Record {
+    what: What,
+    /// How often it was lost.
+    losses: u32,
+    /// Shared with the copies made for probes.
+    acked: Rc<Cell<bool>>,
+}
+
+impl Record {
+    fn new(what: What) -> Self {
+        Self {
+            what,
+            losses: 0,
+            acked: Rc::default(),
+        }
+    }
+}
+
+/// Appends `frame` if all of it fits in `room` more bytes.
+fn put(frame: &Frame<'_>, room: usize, out: &mut Vec<u8>) -> bool {
+    let start = out.len();
+    frame.write(out);
+    if out.len() - start <= room {
+        return true;
+    }
+    out.truncate(start);
+    false
+}
+
+/// Appends as much of a STREAM frame as fits; the bytes of data it took.
+fn put_stream(
+    id: u64,
+    offset: u64,
+    data: &[u8],
+    fin: bool,
+    room: usize,
+    out: &mut Vec<u8>,
+) -> Option<usize> {
+    let whole = Frame::Stream(StreamFrame {
+        id,
+        offset,
+        fin,
+        with_length: true,
+        data,
+    });
+    let (_, take) = whole.fit(room)?;
+    if take < data.len() {
+        if take == 0 {
+            return None;
+        }
+        put(&whole.split(take)?.0, room, out).then_some(take)
+    } else {
+        put(&whole, room, out).then_some(take)
+    }
+}
+
+impl Mux {
+    pub(super) fn queue_control(&mut self, frame: Control) {
+        self.control.push_back((self.control_count, frame));
+        self.control_count += 1;
+    }
+
+    /// Registers a stream which has something to send, RESET_STREAM and
+    /// STOP_SENDING before the others (`_qcc_send_stream()`).
+    pub(super) fn schedule(&mut self, id: u64, urgent: bool) {
+        self.pending.clear();
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        if urgent {
+            self.sending.remove(&mut stream.send_at);
+            stream.send_at = Some(self.sending.push_front(id));
+        } else if stream.send_at.is_none() {
+            stream.send_at = Some(self.sending.push_back(id));
+        }
+    }
+
+    pub(super) fn has_new(&self) -> bool {
+        if !self.control.is_empty() || !self.pending.is_empty() {
+            return true;
+        }
+        let connection = !self.credit.real_blocked();
+        self.sending.items.values().any(|id| {
+            let Some(stream) = self.streams.get(id) else {
+                return false;
+            };
+            if stream.flags.to_reset || stream.flags.to_stop_sending {
+                return true;
+            }
+            connection
+                && !stream.credit.real_blocked()
+                && (self.unsent(*id) != 0 || stream.flags.fin)
+        })
+    }
+
+    /// The bytes of `id` accepted but not sent.
+    pub(super) fn unsent(&self, id: u64) -> u64 {
+        let sent = self.streams.get(&id).map_or(0, |s| s.credit.real);
+        self.tx.get(&id).map_or(0, |desc| desc.unsent(sent))
+    }
+
+    pub(super) fn send_new(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Record>) {
+        if self.send_control(room, out, records) || self.send_ends(room, out, records) {
+            return;
+        }
+        self.send_data(room, out, records);
+    }
+
+    /// The oldest frame of flow control. `true` if there is one.
+    pub(super) fn send_control(
+        &mut self,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) -> bool {
+        if let Some(&(number, frame)) = self.control.front() {
+            if put(&frame.frame(), room, out) {
+                self.control.pop_front();
+                if let Control::MaxStreamData { id, .. } = frame
+                    && let Some(stream) = self.streams.get_mut(&id)
+                    && stream.max_data_frame == Some(number)
+                {
+                    stream.max_data_frame = None;
+                }
+                records.push(Record::new(What::Control(frame)));
+            }
+            return true;
+        }
+        false
+    }
+
+    /// RESET_STREAM and STOP_SENDING (`qcc_emit_rs_ss()`), one at most.
+    /// `true` if there is nothing else to do in this packet.
+    pub(super) fn send_ends(
+        &mut self,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) -> bool {
+        let mut at = None;
+        while let Some((place, id)) = self.sending.after(at) {
+            at = Some(place);
+            let Some(stream) = self.streams.get_mut(&id) else {
+                self.sending.items.remove(&place);
+                continue;
+            };
+            let flags = stream.flags;
+            if !(flags.to_stop_sending || flags.to_reset || flags.unrestricted) {
+                break;
+            }
+            if flags.to_stop_sending {
+                // Of no use once all has arrived.
+                let needed = !stream.closed_remote();
+                let frame = Control::StopSending {
+                    id,
+                    code: stream.stop_code,
+                };
+                if needed {
+                    if !put(&frame.frame(), room, out) {
+                        return true;
+                    }
+                    records.push(Record::new(What::Control(frame)));
+                }
+                stream.flags.to_stop_sending = false;
+                if !flags.to_reset {
+                    self.sending.remove(&mut stream.send_at);
+                    let fin = stream.flags.fin;
+                    let completed = stream.completed();
+                    if fin || self.unsent(id) != 0 {
+                        self.schedule(id, flags.unrestricted);
+                    } else if completed {
+                        self.queue_purge(id);
+                    }
+                }
+                if needed {
+                    return true;
+                }
+            }
+            if flags.to_reset {
+                let Some(stream) = self.streams.get_mut(&id) else {
+                    continue;
+                };
+                let frame = Control::Reset {
+                    id,
+                    code: stream.reset_code,
+                    final_size: stream.credit.real,
+                };
+                if !put(&frame.frame(), room, out) {
+                    return true;
+                }
+                records.push(Record::new(What::Control(frame)));
+                Self::close_local(stream, id);
+                stream.flags.to_reset = false;
+                self.sending.remove(&mut stream.send_at);
+                if stream.completed() {
+                    self.queue_purge(id);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Decides which STREAM frames go out next, one for each stream as far
+    /// as the flow control goes (`qcc_build_frms()`). They stay decided until
+    /// sent, unless something changes what would be sent.
+    fn build(&mut self) {
+        // What the connection still allows, and what of it is spoken for.
+        let window = self.credit.window();
+        let mut total = 0;
+        let mut served = Vec::new();
+        for &id in self.sending.items.values() {
+            let Some(stream) = self.streams.get(&id) else {
+                continue;
+            };
+            if stream.flags.to_reset
+                || stream.flags.to_stop_sending
+                || self.credit.real_blocked()
+                || stream.credit.real_blocked()
+                || total >= window
+            {
+                continue;
+            }
+            let unsent = self.unsent(id);
+            let length = unsent.min(stream.credit.window()).min(window - total);
+            let fin = stream.flags.fin && length == unsent;
+            if length == 0 && !fin {
+                continue;
+            }
+            total += length;
+            if length != 0 {
+                served.push(id);
+            }
+            self.pending.push_back(Planned {
+                id,
+                offset: stream.credit.real,
+                length,
+                fin,
+            });
+        }
+        // Who was served waits behind those which were not.
+        for id in served {
+            if let Some(stream) = self.streams.get_mut(&id) {
+                self.sending.remove(&mut stream.send_at);
+                stream.send_at = Some(self.sending.push_back(id));
+            }
+        }
+    }
+
+    /// Emits what fits of the planned STREAM frames.
+    pub(super) fn send_data(
+        &mut self,
+        mut room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) {
+        if self.pending.is_empty() {
+            self.build();
+        }
+        for _ in 0..self.pending.len() {
+            let Some(mut frame) = self.pending.pop_front() else {
+                break;
+            };
+            let Planned {
+                id,
+                offset,
+                length,
+                fin,
+            } = frame;
+            let data = match self.tx.get_mut(&id) {
+                Some(desc) if length != 0 => desc.data(offset, length),
+                _ => Some(&[][..]),
+            };
+            let Some(data) = data else {
+                continue;
+            };
+            let start = out.len();
+            let Some(take) = put_stream(id, offset, data, fin, room, out) else {
+                self.pending.push_back(frame);
+                continue;
+            };
+            let take = take as u64;
+            room = room.saturating_sub(out.len() - start);
+            records.push(Record::new(What::Data {
+                id,
+                offset,
+                length: take,
+                fin: fin && take == length,
+            }));
+            if take < length {
+                frame.offset += take;
+                frame.length -= take;
+                self.pending.push_back(frame);
+            }
+            self.sent_data(id, offset, take);
+        }
+    }
+
+    /// New data of `id` from `offset` is on its way (`qcm_ctrl_send()`).
+    fn sent_data(&mut self, id: u64, offset: u64, length: u64) {
+        let size = self.settings.bufsize as usize;
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        let end = offset + length;
+        if length != 0 && end <= stream.credit.real {
+            return;
+        }
+        stream.open();
+        let more = end - stream.credit.real;
+        if more != 0 {
+            self.credit.real += more;
+            stream.credit.real += more;
+            let blocked = stream.flags.blocked_room;
+            let full = self
+                .tx
+                .get(&id)
+                .and_then(|d| d.active_buffer())
+                .is_some_and(|b| b.data.len() >= size);
+            if self.unsent(id) == 0 && (full || blocked) {
+                self.release_buffer(id);
+                if let Some(stream) = self.streams.get_mut(&id) {
+                    stream.flags.blocked_room = false;
+                }
+                self.writable(id);
+            }
+        }
+        let active = self.tx.get(&id).is_some_and(|d| d.active);
+        if active && self.unsent(id) != 0 {
+            return;
+        }
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        self.sending.remove(&mut stream.send_at);
+        // All is sent: the stream closes if nothing can follow.
+        if stream.flags.fin
+            || stream.flags.detached
+            || (!stream.attached && stream.flags.received_reset)
+        {
+            Self::close_local(stream, id);
+            if stream.flags.fin {
+                stream.flags.fin = false;
+                if let Some(desc) = self.tx.get_mut(&id) {
+                    desc.wait_fin = true;
+                }
+            }
+            if stream.completed() {
+                self.queue_purge(id);
+            }
+        }
+    }
+
+    /// Whether all of a STREAM frame is acknowledged, and if not where what is
+    /// missing starts (`qc_stream_frm_is_acked()`).
+    fn missing(&self, id: u64, offset: u64, length: u64, fin: bool) -> Option<(u64, u64)> {
+        let desc = self.tx.get(&id)?;
+        let end = offset + length;
+        if end < desc.ack_offset || (end == desc.ack_offset && (!fin || !desc.wait_fin)) {
+            return None;
+        }
+        let from = offset.max(desc.ack_offset);
+        Some((from, end - from))
+    }
+
+    pub(super) fn acked_already(&self, record: &Record) -> bool {
+        record.acked.get()
+            || match record.what {
+                What::Control(_) => false,
+                What::Data {
+                    id,
+                    offset,
+                    length,
+                    fin,
+                } => self.missing(id, offset, length, fin).is_none(),
+            }
+    }
+
+    pub(super) fn acknowledge(&mut self, record: Record) {
+        record.acked.set(true);
+        if let What::Data {
+            id,
+            offset,
+            length,
+            fin,
+        } = record.what
+        {
+            self.ack_data(id, offset, length, fin);
+        }
+    }
+
+    pub(super) fn declare_lost(&mut self, mut record: Record) -> bool {
+        if self.acked_already(&record) {
+            return true;
+        }
+        record.losses += 1;
+        let keep = record.losses < self.settings.max_frame_loss;
+        self.lost.push_back(record);
+        keep
+    }
+
+    /// Appends what fits of a frame sent before; returns the part which did
+    /// not fit.
+    fn again(
+        &mut self,
+        record: Record,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) -> Option<Record> {
+        if self.acked_already(&record) {
+            return None;
+        }
+        match record.what {
+            What::Control(frame) => {
+                if !put(&frame.frame(), room, out) {
+                    return Some(record);
+                }
+                records.push(record);
+                None
+            }
+            What::Data {
+                id,
+                offset,
+                length,
+                fin,
+            } => {
+                let (from, length) = self.missing(id, offset, length, fin)?;
+                let data = match self.tx.get_mut(&id) {
+                    Some(desc) if length != 0 => desc.data(from, length)?,
+                    _ => &[],
+                };
+                let Some(take) = put_stream(id, from, data, fin, room, out) else {
+                    return Some(record);
+                };
+                let take = take as u64;
+                let what = |offset, length, fin| What::Data {
+                    id,
+                    offset,
+                    length,
+                    fin,
+                };
+                if take == length {
+                    records.push(Record {
+                        what: what(from, take, fin),
+                        ..record
+                    });
+                    return None;
+                }
+                // Each part is acknowledged by itself.
+                records.push(Record {
+                    what: what(from, take, false),
+                    losses: record.losses,
+                    acked: Rc::default(),
+                });
+                Some(Record {
+                    what: what(from + take, length - take, fin),
+                    losses: record.losses,
+                    acked: Rc::default(),
+                })
+            }
+        }
+    }
+
+    pub(super) fn send_lost(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Record>) {
+        let start = out.len();
+        let mut kept = std::collections::VecDeque::new();
+        while let Some(record) = self.lost.pop_front() {
+            let left = room.saturating_sub(out.len() - start);
+            if left == 0 {
+                kept.push_back(record);
+                break;
+            }
+            kept.extend(self.again(record, left, out, records));
+        }
+        kept.append(&mut self.lost);
+        self.lost = kept;
+    }
+
+    pub(super) fn send_again(
+        &mut self,
+        record: &Record,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) {
+        // What does not fit in the probe is left out.
+        let _ = self.again(record.clone(), room, out, records);
+    }
+}
