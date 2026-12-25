@@ -15,8 +15,14 @@ python3 -B .claude/skills/compare-tls-handshakes/scripts/stress.py target/debug/
 c=.claude/skills/compare-tls-handshakes/scripts/certificates.py
 python3 -I $c ../upstream/ref/haproxy target/debug/haproxy                                  # the fixed cases
 python3 -I $c ../upstream/ref/haproxy target/debug/haproxy --only-random --random 1 400     # random chains and lists
-python3 -I $c ../upstream/ref/haproxy $PWD/target/debug/haproxy --save $PWD/crates/hap-tls/src/server/testdata/certificates
+python3 -I $c ../upstream/ref/haproxy target/debug/haproxy --only-signatures               # SHA-1, MD5, odd encodings, levels
+python3 -I $c ../upstream/ref/haproxy target/debug/haproxy --signatures --global-level 3   # every case at one level, 0 to 5
+python3 -I $c ../upstream/ref/haproxy $PWD/target/debug/haproxy --signatures --save $PWD/crates/hap-tls/src/server/testdata/certificates
 ```
+
+The recorded cases for the unit tests are saved with `--signatures` (for servers: `--server --signatures --save`). What
+`KNOWN` in the script names is taken by the reference and refused by us, and not saved. Both directions of the matrix
+matter: `!!` (only ours accepts) must be empty at every level.
 
 ## What the fetches say
 
@@ -70,6 +76,15 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
   connection survives one. Python's `ssl` with `suppress_ragged_eofs=False` tells `close_notify` from a bare close.
 
 ## What is worth knowing
+
+- `@SECLEVEL=n` in the ciphers of a bind or server line (also from `ssl-default-*-ciphers`, or a crt-list entry) sets the
+  level its certificates are verified at, over `ssl-security-level`. It is the way to have many levels in one process.
+- A certificate with a signature Python's `cryptography` will not make (SHA-1, MD5, wrong padding, extra parameters):
+  build it with SHA-256, then replace the `AlgorithmIdentifier` in `tbsCertificate` and sign the new bytes (`Signed` in
+  `certificates.py`). Python's `ssl` presents it with `set_ciphers('DEFAULT:@SECLEVEL=0')`.
+- OpenSSL ignores the parameters of a certificate's signature algorithm, takes no signature whose BIT STRING has unused
+  bits, checks the digest of certificates against the level (not of the anchor's own, and never of a list: a list
+  signed with MD5 counts at every level).
 
 - The reference says nothing about a failed handshake unless the proxy has a log format (`option httplog`): without
   one only `Connect from` lines exist. `log stdout format raw local0` is enough to see them, but start the proxy

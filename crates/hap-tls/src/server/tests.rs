@@ -72,6 +72,13 @@ fn cases() -> (i64, Vec<Case>) {
     (now.expect("time"), cases)
 }
 
+/// The level a case was made at is the end of its name, else it is the
+/// default.
+fn level(name: &str) -> u8 {
+    name.rsplit_once("level=")
+        .map_or(2, |(_, level)| level.parse().expect("level"))
+}
+
 fn trust(case: &Case, purpose: Purpose) -> Trust {
     let info = |c: &Certificate| Info::new(c.clone()).expect("certificate");
     Trust {
@@ -85,7 +92,7 @@ fn trust(case: &Case, purpose: Purpose) -> Trust {
         algorithms: rustls_graviola::default_provider()
             .signature_verification_algorithms
             .all,
-        level: 2,
+        level: level(&case.name),
         purpose,
     }
 }
@@ -171,6 +178,10 @@ fn errors_have_the_numbers_of_openssl() {
     assert_eq!(all("good, list for CAs only"), [(0, 44), (0, 3)]);
     assert_eq!(all("name constraints broken"), [(0, 47)]);
     assert_eq!(all("anchor rejects clientAuth")[0], (1, 28));
+    // With the digest ignored the signature is still looked at.
+    assert_eq!(all("p256 sha1 leaf level=2"), [(0, 68)]);
+    assert_eq!(all("p256 sha1 leaf forged level=0"), [(0, 7)]);
+    assert_eq!(all("p256 sha1 list of the root level=2"), []);
 
     let server = |name: &str| refusal(case(name), now, Purpose::Server);
     assert_eq!(server("leaf eku server"), None);

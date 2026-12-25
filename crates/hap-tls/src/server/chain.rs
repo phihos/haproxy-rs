@@ -10,6 +10,7 @@ use rustls_pki_types::SignatureVerificationAlgorithm;
 
 use super::crl::{self, Crl};
 use super::info::{self, ALL_REASONS, Info, Signature, signature_kind};
+use crate::crypto::sha1_signed;
 use crate::store::security::weak;
 use crate::x509::{Algorithm, Certificate};
 
@@ -125,10 +126,8 @@ enum Trusted {
 impl Trust {
     /// Whether `issuer`'s key made `signature`.
     fn signed_by(&self, signature: &Signature, issuer: &Info) -> bool {
-        // `X509_verify()` wants the same algorithm inside and outside.
-        signature.consistent
-            && self
-                .algorithms
+        let listed = || {
+            self.algorithms
                 .iter()
                 .filter(|a| {
                     a.signature_alg_id().as_ref() == signature.algorithm
@@ -142,6 +141,17 @@ impl Trust {
                     )
                     .is_ok()
                 })
+        };
+        // `X509_verify()` wants the same algorithm inside and outside.
+        signature.consistent
+            && (listed()
+                || sha1_signed(
+                    &signature.algorithm,
+                    &issuer.key_algorithm,
+                    &issuer.certificate.public_key.key,
+                    &signature.body,
+                    &signature.bytes,
+                ))
     }
 
     /// `obj_trust()`, `compatible` saying whether a self-signed certificate

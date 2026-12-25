@@ -126,7 +126,7 @@ impl Connect {
 
 /// `@SECLEVEL=n` among the ciphers sets the level of the context, which the
 /// certificates are held to as well. The last one counts.
-fn security_level(ciphers: Option<&[u8]>, level: u8) -> u8 {
+pub(crate) fn security_level(ciphers: Option<&[u8]>, level: u8) -> u8 {
     const RULE: &[u8] = b"@SECLEVEL=";
     ciphers
         .unwrap_or_default()

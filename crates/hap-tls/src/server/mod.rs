@@ -6,7 +6,7 @@
 pub mod chain;
 mod constraints;
 mod crl;
-mod info;
+pub(crate) mod info;
 mod keys;
 mod name;
 pub(crate) mod names;
@@ -26,6 +26,7 @@ use rustls::{
 };
 
 use crate::algorithms::{self, support};
+use crate::client::security_level;
 use crate::store::{CaFile, CertificateData, SniNames};
 
 pub use keys::Keys;
@@ -539,7 +540,10 @@ impl Server {
             .iter()
             .map(|instance| {
                 Ok(Instance {
-                    context: context(&instance.context, spec.security_level)?,
+                    context: context(
+                        &instance.context,
+                        security_level(instance.context.ciphers, spec.security_level),
+                    )?,
                     certificate: Arc::new(instance.data.certificate.clone()),
                     name: instance.name.into(),
                     key: Arc::new(certified(

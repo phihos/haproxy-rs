@@ -2,7 +2,12 @@
 """Client certificates OpenSSL refuses for unusual reasons: does ours refuse them too?
 
     certificates.py REFERENCE OURS [--save DIR [name-part ...]]
+    certificates.py REFERENCE OURS --signatures|--only-signatures [--server] [--save DIR]
     certificates.py REFERENCE OURS --server [--random SEED COUNT] [--save DIR]
+
+--signatures adds certificates and lists signed with SHA-1 and MD5 in every place of a chain at security
+levels 0 to 3 (the level is the end of the case's name, set with `@SECLEVEL` on its line; `--global-level N`
+sets `ssl-security-level N` for every case instead).
 
 With --server the certificates are presented by servers instead, which `server ... ssl verify required`
 of each proxy connects to, and cases for `sni`, `sni-auto` and `verifyhost` are added.
@@ -15,7 +20,7 @@ import datetime as dt,ipaddress,os,shutil,ssl,socket,subprocess,sys,tempfile,thr
 from cryptography import x509
 from cryptography.x509.oid import NameOID as N, ExtendedKeyUsageOID as E, ObjectIdentifier as OID
 from cryptography.hazmat.primitives import hashes,serialization as S
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec,padding,rsa
 r0_=random.Random(7); status=0
 D=tempfile.mkdtemp(prefix='tls-certs.')+'/'; now=dt.datetime.now(dt.timezone.utc); day=dt.timedelta(1)
 nm=lambda c: x509.Name([x509.NameAttribute(N.COMMON_NAME,c)])
@@ -178,6 +183,194 @@ def signed_by(issuer,hash_,subj='l'):
 case('signed with sha384',signed_by(root,hashes.SHA384()))
 case('signed with sha512',signed_by(root,hashes.SHA512()))
 
+# --- signatures with SHA-1 and MD5, at each security level (`--only-signatures`: nothing else)
+def der_items(b):
+    """The parts of a DER sequence's content, each with its header."""
+    out=[]
+    while b:
+        n=b[1]; at=2
+        if n&0x80: at=2+(n&0x7f); n=int.from_bytes(b[2:at],'big')
+        out.append(b[:at+n]); b=b[at+n:]
+    return out
+def content(item): return item[2+(item[1]&0x7f if item[1]&0x80 else 0):]
+H=bytes.fromhex
+ALG={('rsa','sha1'):H('300d06092a864886f70d0101050500'),('rsa','md5'):H('300d06092a864886f70d0101040500'),
+     ('rsa','sha256'):H('300d06092a864886f70d01010b0500'),('rsa','sha224'):H('300d06092a864886f70d01010e0500'),
+     ('ec','sha1'):H('300906072a8648ce3d0401'),('ec','sha256'):H('300a06082a8648ce3d040302'),('ec','sha224'):H('300a06082a8648ce3d040301')}
+DIGEST={'sha1':H('3021300906052b0e03021a05000414'),'md5':H('3020300c06082a864886f70d020505000410'),
+        'sha256':H('3031300d060960864801650304020105000420'),'sha224':H('302d300d06096086480165030402040500041c')}
+HASH={'sha1':hashes.SHA1,'md5':hashes.MD5,'sha256':hashes.SHA256,'sha224':hashes.SHA224}
+def raw_rsa(key,em):
+    n=key.private_numbers(); size=(key.key_size+7)//8
+    return pow(int.from_bytes(em,'big'),n.d,n.public_numbers.n).to_bytes(size,'big')
+def digest(name,data):
+    h=hashes.Hash(HASH[name]()); h.update(data); return h.finalize()
+def pkcs1(key,info,ff=None,tail=b'',kind=1):
+    size=(key.key_size+7)//8
+    pad=size-3-len(info)-len(tail) if ff is None else ff
+    em=bytes([0,kind])+b'\xff'*pad+b'\0'+info+tail
+    return em+b'\0'*(size-len(em))
+class Signed:
+    """A certificate or list signed anew: `how` names the digest, the rest spoils something."""
+    def __init__(self,obj,key,how,alg=None,outer=None,sig=None,unused=0):
+        whole=obj.public_bytes(S.Encoding.DER); parts=der_items(content(whole))
+        kind='rsa' if isinstance(key,rsa.RSAPrivateKey) else 'ec'
+        alg=ALG[(kind,how)] if alg is None else alg
+        fields=der_items(content(parts[0])); at=next(k for k,f in enumerate(fields) if f==parts[1])
+        fields[at]=alg; tbs=tlv(0x30,b''.join(fields))
+        if sig: value=sig(key,tbs)
+        elif kind=='rsa': value=raw_rsa(key,pkcs1(key,DIGEST[how]+digest(how,tbs)))
+        else: value=key.sign(tbs,ec.ECDSA(HASH[how]()))
+        self.der=tlv(0x30,tbs+(outer or alg)+tlv(3,bytes([unused])+value))
+        self.kind='X509 CRL' if 'CRL' in type(obj).__name__.upper() or hasattr(obj,'last_update_utc') else 'CERTIFICATE'
+        for a in('serial_number','issuer','subject'):
+            if hasattr(obj,a): setattr(self,a,getattr(obj,a))
+    def public_bytes(self,_):
+        text=ssl.DER_cert_to_PEM_cert(self.der)
+        return text.replace('CERTIFICATE',self.kind).encode()
+LEVEL={}
+# What the reference takes and ours does not (docs/DEVIATIONS.md): not recorded.
+KNOWN=(' md5 ','sha224','rsa1024','rsa sha256 leaf no parameters','rsa sha256 list no parameters','parameters octet string','parameters integer',
+    'parameters object','two nulls','null with content','octet string parameters','sha256 leaf sequence parameters','sha256 list sequence parameters')
+def recorded(n):
+    """Of the signature cases those which the unit test keeps: with RSA keys they are large."""
+    if 'level=' not in n: return True
+    if any(k in n for k in KNOWN): return False
+    kind,how=n.split()[:2]
+    if 'level=3' in n or 'level=1' in n: return kind=='p256' and (' list ' in n or ' leaf level' in n or ' anchor itself' in n)
+    if 'level=2' in n: return kind=='p256' or ' leaf level' in n or ' list of the root' in n or ' anchor itself' in n
+    if kind=='rsa': return how=='sha1' and not n.endswith((' 1 level=0',' 2 level=0',' 3 level=0'))
+    if kind=='p384': return ' leaf level' in n or ' list of the' in n or ' forged' in n
+    return how=='sha1'
+def signatures():
+    rsas=[rsa.generate_private_key(65537,2048) for _ in range(4)]
+    def keyed(kind,k):
+        return rsas[k] if kind=='rsa' else ec.generate_private_key({'p256':ec.SECP256R1,'p384':ec.SECP384R1}[kind]())
+    def make(subj,key,by,how,is_ca,**spoil):
+        """`by` is (certificate, key) of the issuer, None for a certificate of itself."""
+        issuer,ik=by or (None,key)
+        b=x509.CertificateBuilder().subject_name(nm(subj)).issuer_name(issuer.subject if issuer else nm(subj)).public_key(key.public_key()).serial_number(random.getrandbits(100)).not_valid_before(now-9*day).not_valid_after(now+300*day).add_extension(x509.BasicConstraints(is_ca,None),True)
+        c=b.sign(ik,hashes.SHA256())
+        return (c if how=='sha256' and not spoil else Signed(c,ik,how,**spoil)),key
+    def lists(ca,how,revoked=(),**spoil):
+        b=x509.CertificateRevocationListBuilder().issuer_name(ca[0].subject).last_update(now-5*day).next_update(now+20*day)
+        for c in revoked: b=b.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(c[0].serial_number).revocation_date(now-6*day).build())
+        c=b.sign(ca[1],hashes.SHA256())
+        return c if how=='sha256' and not spoil else Signed(c,ca[1],how,**spoil)
+    def add(n,level,*a,**k):
+        case('%s level=%d'%(n,level),*a,**k); LEVEL['%s level=%d'%(n,level)]=level
+    for kind,hows in(('rsa',['sha1','md5','sha256']),('p256',['sha1']),('p384',['sha1'])):
+        for how in hows:
+            r=make('Root',keyed(kind,0),None,'sha256',True); i=make('Mid',keyed(kind,1),r,'sha256',True)
+            l=make('l',keyed(kind,2),i,'sha256',False)
+            ri=make('Mid',i[1],r,how,True); il=make('l',l[1],i,how,False)
+            selfr=make('Root',r[1],None,how,True)
+            both=[lists(r,'sha256'),lists(i,'sha256')]
+            name=kind+' '+how
+            levels=(0,1,2,3) if (kind,how) in [('rsa','sha1'),('p256','sha1')] else (0,1,2)
+            for level in levels:
+                add(name+' leaf',level,il,(i,),(r,))
+                add(name+' intermediate',level,l,(ri,),(r,))
+                add(name+' anchor itself',level,l,(i,),(selfr,))
+                add(name+' list of the root',level,l,(i,),(r,),[lists(r,how),lists(i,'sha256')])
+                add(name+' list of the intermediate',level,l,(i,),(r,),[lists(r,'sha256'),lists(i,how)])
+                add(name+' list that revokes',level,l,(i,),(r,),[lists(r,'sha256'),lists(i,how,[l])])
+                if level in (0,2):
+                    add(name+' intermediate as anchor',level,l,(),(ri,i))
+                    add(name+' intermediate is the anchor',level,il,(),(ri,r))
+                    add(name+' intermediate trusted and sent',level,l,(ri,),(ri,r))
+                    add(name+' leaf under a trusted copy',level,il,(i,),(r,i))
+                    add(name+' self-signed leaf trusted',level,make('l',keyed(kind,2),None,how,False),(),(make('l',keyed(kind,2),None,how,False),))
+                    own=make('l',keyed(kind,2),None,how,False); add(name+' self-signed leaf itself trusted',level,own,(),(own,))
+                    fake=(r[0],keyed(kind,3))
+                    add(name+' leaf forged',level,make('l',l[1],(i[0],fake[1]),how,False),(i,),(r,))
+                    add(name+' intermediate forged',level,l,(make('Mid',i[1],fake,how,True),),(r,))
+                    add(name+' list forged',level,l,(i,),(r,),[lists(fake,how),lists(i,'sha256')])
+    # how the signature is written, all at level 0
+    r=make('Root',rsas[0],None,'sha256',True); e=make('Root',keyed('p256',0),None,'sha256',True)
+    e3=make('Root',keyed('p384',0),None,'sha256',True); lk=keyed('p256',0); ok_=make('l',lk,r,'sha256',False)
+    def rsa_value(f): return lambda key,tbs: raw_rsa(key,f(key,digest('sha1',tbs)))
+    def ec_value(f,h='sha1'): return lambda key,tbs: f(key.sign(tbs,ec.ECDSA(HASH[h]())))
+    INFO=DIGEST['sha1']
+    bare=H('301f300706052b0e03021a0414'); long_=H('308121300906052b0e03021a05000414')
+    spoils={'no parameters':dict(alg=H('300b06092a864886f70d010105')),'sequence parameters':dict(alg=H('300d06092a864886f70d0101053000')),
+        'the old name':dict(alg=H('300906052b0e03021d0500')),'outer without parameters':dict(outer=H('300b06092a864886f70d010105')),
+        'digest info without null':dict(sig=rsa_value(lambda k,d:pkcs1(k,bare+d))),'digest info with a long length':dict(sig=rsa_value(lambda k,d:pkcs1(k,long_+d))),
+        'digest without digest info':dict(sig=rsa_value(lambda k,d:pkcs1(k,d))),'digest info of sha256':dict(sig=rsa_value(lambda k,d:pkcs1(k,DIGEST['sha256']+d))),
+        'bytes after the digest':dict(sig=rsa_value(lambda k,d:pkcs1(k,INFO+d,tail=b'\0\0'))),'short padding':dict(sig=rsa_value(lambda k,d:pkcs1(k,INFO+d,ff=8))),
+        'padding of type 0':dict(sig=rsa_value(lambda k,d:pkcs1(k,INFO+d,kind=0))),'signature of the digest of nothing':dict(sig=rsa_value(lambda k,d:pkcs1(k,INFO+digest('sha1',b'')))),
+        'signature one byte short':dict(sig=lambda k,t:raw_rsa(k,pkcs1(k,INFO+digest('sha1',t)))[1:]),'signature one byte long':dict(sig=lambda k,t:b'\0'+raw_rsa(k,pkcs1(k,INFO+digest('sha1',t)))),
+        'unused bits':dict(unused=1)}
+    for n,sp in spoils.items():
+        add('rsa sha1 leaf '+n,0,make('l',lk,r,'sha1',False,**sp),(),(r,))
+        add('rsa sha1 list '+n,0,ok_,(),(r,),[lists(r,'sha1',**sp)])
+    for n,sp in {'unused bits':dict(unused=1),'no parameters':dict(alg=H('300b06092a864886f70d01010b'))}.items():
+        add('rsa sha256 leaf '+n,0,make('l',lk,r,'sha256',False,**sp),(),(r,))
+        add('rsa sha256 list '+n,0,ok_,(),(r,),[lists(r,'sha256',**sp)])
+    for curve,root_ in(('p256',e),('p384',e3)):
+        eok=make('l',lk,root_,'sha256',False)
+        spoils={'null parameters':dict(alg=H('300b06072a8648ce3d04010500')),'unused bits':dict(unused=1),
+            'bytes after':dict(sig=ec_value(lambda s:s+b'\0')),'long length':dict(sig=ec_value(lambda s:b'\x30\x81'+s[1:])),
+            'r padded':dict(sig=ec_value(lambda s:tlv(0x30,tlv(2,b'\0\0'+content(der_items(content(s))[0]))+der_items(content(s))[1]))),
+            'digest of sha256':dict(sig=ec_value(lambda s:s,'sha256')),'nothing':dict(sig=lambda k,t:H('3006020100020100'))}
+        for n,sp in spoils.items():
+            add(curve+' sha1 leaf '+n,0,make('l',lk,root_,'sha1',False,**sp),(),(root_,))
+            add(curve+' sha1 list '+n,0,eok,(),(root_,),[lists(root_,'sha1',**sp)])
+        # Both values of s are good: several signatures hit both.
+        for k in range(4):
+            add('%s sha1 leaf %d'%(curve,k),0,make('l',lk,root_,'sha1',False),(),(root_,))
+    # parameters of other types, numbers out of range, keys and algorithms which do not fit
+    for n,p in {'octet string':'0400','integer':'020101','object':'06012a','two nulls':'05000500','null with content':'050100'}.items():
+        a=H('06092a864886f70d010105')+H(p)
+        add('rsa sha1 leaf parameters '+n,0,make('l',lk,r,'sha1',False,alg=tlv(0x30,a)),(),(r,))
+        # The reference does not start with a list it cannot decode.
+        if n not in('two nulls','null with content'): add('rsa sha1 list parameters '+n,0,ok_,(),(r,),[lists(r,'sha1',alg=tlv(0x30,a))])
+    add('rsa sha1 leaf inner sha256',0,make('l',lk,r,'sha1',False,alg=ALG[('rsa','sha256')],outer=ALG[('rsa','sha1')]),(),(r,))
+    add('rsa sha1 leaf named ecdsa',0,make('l',lk,r,'sha1',False,alg=ALG[('ec','sha1')]),(),(r,))
+    add('p256 sha1 leaf named rsa',0,make('l',lk,e,'sha1',False,alg=ALG[('rsa','sha1')]),(),(e,))
+    n_=rsas[0].private_numbers().public_numbers.n
+    def plus_n(k,t):
+        v=int.from_bytes(raw_rsa(k,pkcs1(k,INFO+digest('sha1',t))),'big')+n_
+        return v.to_bytes(256,'big') if v<256**256 else b''
+    for k in range(4):
+        add('rsa sha1 leaf signature plus modulus %d'%k,0,make('l',lk,r,'sha1',False,sig=plus_n),(),(r,))
+        add('rsa sha1 list signature plus modulus %d'%k,0,ok_,(),(r,),[lists(r,'sha1',sig=plus_n)])
+    small=rsa.generate_private_key(3,2048); r3=make('Root',small,None,'sha256',True)
+    add('rsa sha1 leaf exponent three',0,make('l',lk,r3,'sha1',False),(),(r3,))
+    short=rsa.generate_private_key(65537,1024); r1=make('Root',short,None,'sha256',True)
+    for level in(0,1,2):
+        add('rsa1024 sha1 leaf',level,make('l',lk,r1,'sha1',False),(),(r1,))
+        add('rsa1024 sha1 list',level,make('l',lk,r1,'sha256',False),(),(r1,),[lists(r1,'sha1')])
+    order={'p256':0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551,
+        'p384':0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973}
+    def integer(v,signed=True):
+        b=v.to_bytes(max(1,(v.bit_length()+7)//8),'big')
+        return tlv(2,(b'\0' if signed and b[0]&0x80 else b'')+b)
+    def numbers(sig): return [int.from_bytes(content(x),'big') for x in der_items(content(sig))]
+    for curve,root_ in(('p256',e),('p384',e3)):
+        eok=make('l',lk,root_,'sha256',False); o=order[curve]
+        for how in('sha1','sha256'):
+            alg=ALG[('ec',how)][2:]
+            def changed(f): return ec_value(lambda s: tlv(0x30,f(*numbers(s))),how)
+            spoils={'other s':dict(sig=changed(lambda a,b: integer(a)+integer(o-b))),
+                'r plus order':dict(sig=changed(lambda a,b: integer(a+o)+integer(b))),
+                's plus order':dict(sig=changed(lambda a,b: integer(a)+integer(b+o))),
+                'negative numbers':dict(sig=changed(lambda a,b: integer(a,False)+integer(b,False))),
+                'three numbers':dict(sig=changed(lambda a,b: integer(a)+integer(b)+integer(1))),
+                'octet string parameters':dict(alg=tlv(0x30,alg+H('0400'))),
+                'sequence parameters':dict(alg=tlv(0x30,alg+H('3000'))),
+                'bytes after':dict(sig=ec_value(lambda s:s+b'\0',how)),
+                'long length':dict(sig=ec_value(lambda s:b'\x30\x81'+s[1:],how))}
+            for n,sp in spoils.items():
+                for k in range(3 if n=='negative numbers' else 1):
+                    add('%s %s leaf %s %d'%(curve,how,n,k),0,make('l',lk,root_,how,False,**sp),(),(root_,))
+                    add('%s %s list %s %d'%(curve,how,n,k),0,eok,(),(root_,),[lists(root_,how,**sp)])
+    for how in('sha224',):
+        add('rsa '+how+' leaf',0,make('l',lk,r,how,False),(),(r,))
+        add('rsa '+how+' list',0,ok_,(),(r,),[lists(r,how)])
+if '--signatures' in sys.argv or '--only-signatures' in sys.argv:
+    if '--only-signatures' in sys.argv: C.clear()
+    signatures()
 # --- random chains: `--random SEED COUNT` adds them to the cases above, `--only-random` drops those
 def random_case(r,k):
     def names(): return r.choice([[x509.DNSName(r.choice(['a.example.com','evil.com','example.com','x.a.example.com']))],
@@ -227,6 +420,10 @@ if '--random' in sys.argv:
     if '--only-random' in sys.argv: C.clear()
     r=random.Random(seed)
     for k in range(count): random_case(r,k)
+GLOBAL=''
+if '--global-level' in sys.argv:
+    # One `ssl-security-level` for every case, none on the lines.
+    GLOBAL=' ssl-security-level '+sys.argv[sys.argv.index('--global-level')+1]+'\n'; LEVEL.clear()
 # --- `--server`: the same certificates presented by servers, with names to check them against
 def serve():
     """Every case is a Python server with the case's chain, and a `listen` of each proxy which
@@ -270,10 +467,11 @@ def serve():
     names=list(C)
     res={}
     for tag,B,ports_ in(('C',sys.argv[1],out[:len(C)]),('ours',sys.argv[2],out[len(C):2*len(C)])):
-        t='global\n log 127.0.0.1:9 local0\ndefaults d\n mode http\n retries 0\n timeout client 12s\n timeout server 12s\n timeout connect 10s\n'
+        t='global\n log 127.0.0.1:9 local0\n'+GLOBAL+'defaults d\n mode http\n retries 0\n timeout client 12s\n timeout server 12s\n timeout connect 10s\n'
         for j in servers:
             n=names[j]; opts=NAMES.get(n,('no-sni-auto',''))[0]
             verify='' if 'verify none' in opts else f' verify required ca-file {D}{j}.ca'+(f' crl-file {D}{j}.crl' if C[n][3] else '')
+            if n in LEVEL: opts+=f' ciphers DEFAULT:@SECLEVEL={LEVEL[n]}'
             t+=f'listen f{j}\n bind 127.0.0.1:{ports_[j]}\n http-reuse never\n server s 127.0.0.1:{servers[j]} ssl{verify} {opts}\n'
         open(D+tag+'.cfg','w').write(t); h=subprocess.Popen([B,'-f',D+tag+'.cfg'],stdout=-3,stderr=open(D+tag+'.err','w')); began=time.time()
         while time.time()-began<60 and h.poll() is None:
@@ -302,7 +500,7 @@ def serve():
         shutil.rmtree(outdir,ignore_errors=True); os.makedirs(outdir); text=b''
         for j in servers:
             n=names[j]; l,mid,cas,crls=C[n]; opts=NAMES.get(n,('no-sni-auto',''))[0]
-            if 'verify none' in opts: continue
+            if 'verify none' in opts or not recorded(n): continue
             chain=open(f'{D}{j}.pem','rb').read().split(b'-----BEGIN PRIVATE KEY')[0]
             # The name verified against: what the reference compared.
             host=NAMES.get(n,('','a'))[1]
@@ -392,11 +590,11 @@ def ports(n):
         if len(out)==n: return out
     sys.exit('no free ports')
 for tag,B,base in(('C',sys.argv[1],ports(len(C))),('ours',sys.argv[2],ports(len(C)))):
-    t='global\n log 127.0.0.1:9 local0\ndefaults d\n mode http\n timeout client 3s\n timeout server 3s\n timeout connect 3s\n http-request return status 200\n'
+    t='global\n log 127.0.0.1:9 local0\n'+GLOBAL+'defaults d\n mode http\n timeout client 3s\n timeout server 3s\n timeout connect 3s\n http-request return status 200\n'
     for j,(n,(l,mid,cas,crls)) in enumerate(C.items()):
         open(f'{D}{j}.pem','wb').write(b''.join(map(pem,[l[0]]+[x[0] for x in mid]))+key(l[1])); open(f'{D}{j}.ca','wb').write(b''.join(x if isinstance(x,bytes) else pem(x[0]) for x in cas))
         if crls: open(f'{D}{j}.crl','wb').write(b''.join(map(pem,crls)))
-        t+=f'frontend f{j}\n bind 127.0.0.1:{base[j]} ssl crt {D}srv.pem verify required ca-file {D}{j}.ca'+(f' crl-file {D}{j}.crl' if crls else '')+'\n'
+        t+=f'frontend f{j}\n bind 127.0.0.1:{base[j]} ssl crt {D}srv.pem verify required ca-file {D}{j}.ca'+(f' crl-file {D}{j}.crl' if crls else '')+(f' ciphers DEFAULT:@SECLEVEL={LEVEL[n]}' if n in LEVEL else '')+'\n'
     open(D+tag+'.cfg','w').write(t); h=subprocess.Popen([B,'-f',D+tag+'.cfg'],stdout=-3,stderr=open(D+tag+'.err','w')); began=time.time()
     while time.time()-began<60 and h.poll() is None:
         try: socket.create_connection(('127.0.0.1',base[-1]),1).close(); break
@@ -405,7 +603,7 @@ for tag,B,base in(('C',sys.argv[1],ports(len(C))),('ours',sys.argv[2],ports(len(
     if h.poll() is not None: sys.exit(tag+' did not start: '+open(D+tag+'.err').read()[-600:])
     for v in (ssl.TLSVersion.TLSv1_2,ssl.TLSVersion.TLSv1_3):
         for j,n in enumerate(C):
-            x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); x.check_hostname=False; x.verify_mode=ssl.CERT_NONE; x.minimum_version=x.maximum_version=v
+            x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); x.set_ciphers('DEFAULT:@SECLEVEL=0'); x.check_hostname=False; x.verify_mode=ssl.CERT_NONE; x.minimum_version=x.maximum_version=v
             try:
                 x.load_cert_chain(f'{D}{j}.pem')
                 with x.wrap_socket(socket.create_connection(('127.0.0.1',base[j]),3)) as s: s.sendall(b'GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n'); r='ACCEPTED' if s.recv(99).startswith(b'HTTP/1.1 200') else 'closed'
@@ -424,7 +622,7 @@ if '--save' in sys.argv:
     shutil.rmtree(out,ignore_errors=True); os.makedirs(out); lines=[]
     text=b''
     for j,(n,(l,mid,cas,crls)) in enumerate(C.items()):
-        if wanted and n not in wanted: continue
+        if wanted and n not in wanted or not recorded(n): continue
         chain=open(f'{D}{j}.pem','rb').read().split(b'-----BEGIN PRIVATE KEY')[0]
         # Text before the first block of a PEM file is not looked at.
         text+=b'case %s %s\n'%(n.encode(),res[(n,'TLSv1_3')]['C'].replace(' ','_').encode())

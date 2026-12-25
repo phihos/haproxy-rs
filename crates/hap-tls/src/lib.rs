@@ -3,6 +3,7 @@
 pub mod algorithms;
 pub mod client;
 pub mod connection;
+mod crypto;
 pub mod hello;
 pub mod pem;
 pub mod quic;

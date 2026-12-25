@@ -10,14 +10,18 @@ workspace = true
 [dependencies]
 aes = { version = "0.9", features = ["zeroize"] }
 cbc = { version = "0.2", features = ["alloc"] }
+crypto-bigint = { version = "0.7.12", default-features = false, features = ["alloc"] }
 des = "0.9"
 graviola = "0.4"
 hap-core = { path = "../hap-core" }
 md-5 = "0.11"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 rustls-graviola = "0.4"
+sha1 = "0.11"
 chacha20 = { version = "0.10.2", features = ["zeroize"] }
 zeroize = "1"
 xxhash-rust = { version = "0.8", features = ["xxh64"] }

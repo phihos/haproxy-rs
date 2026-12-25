@@ -72,7 +72,9 @@ fn servers_are_accepted_and_refused_as_by_the_reference() {
             algorithms: rustls_graviola::default_provider()
                 .signature_verification_algorithms
                 .all,
-            level: 2,
+            level: title
+                .rsplit_once("level=")
+                .map_or(2, |(_, level)| level.parse().expect("level")),
             purpose: Purpose::Server,
         };
         let sent = certificates(sent);

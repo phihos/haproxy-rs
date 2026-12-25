@@ -98,7 +98,8 @@ pub fn reasons(content: &[u8]) -> u16 {
 pub struct Signature {
     /// The content of the `AlgorithmIdentifier` next to the signature.
     pub algorithm: Vec<u8>,
-    /// The one inside what is signed is the same.
+    /// The one inside what is signed is the same, and the signature is of
+    /// whole bytes, without which OpenSSL takes none.
     pub consistent: bool,
     pub body: Vec<u8>,
     pub bytes: Vec<u8>,
@@ -193,7 +194,8 @@ pub fn signed(
     let bits = whole.expect(der::BIT_STRING)?.content;
     let mut fields = Der::new(body.content);
     inner(&mut fields)?;
-    let consistent = fields.expect(der::SEQUENCE)?.content == algorithm;
+    let same = fields.expect(der::SEQUENCE)?.content == algorithm;
+    let consistent = same && bits.first() == Some(&0);
     Ok(Signature {
         algorithm,
         consistent,
