@@ -1,5 +1,5 @@
 title = "Converters for digests, HMAC, AES and JSON web tokens"
-status = "ready"
+status = "active"
 priority = 3
 depends_on = ["sample-registry", "tls-certificates", "config-state-acme"]
 touches = ["crates/hap-sample/src/conv/crypto.rs"]
