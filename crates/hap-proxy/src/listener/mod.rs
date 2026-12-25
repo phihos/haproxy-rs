@@ -304,7 +304,8 @@ fn throttled(shared: &Shared, tls: bool) -> Option<Duration> {
 }
 
 /// Watches the socket for connections. It is done again after `disable
-/// frontend`, as what the socket said while it was disconnected would stay.
+/// frontend`, and where the listener is stale although this thread has not seen
+/// the frontend paused: `enable frontend` may follow at once.
 fn register(receiver: &Receiver) -> Listener {
     match receiver.try_clone().and_then(Listener::new) {
         Ok(listener) => listener,
@@ -387,7 +388,12 @@ pub async fn run(
             Taken::Connection(connection, peer, slot, arriving) => {
                 (connection, peer, slot, arriving)
             }
-            Taken::Nothing => continue,
+            Taken::Nothing => {
+                if listener.is_stale() {
+                    registered = None;
+                }
+                continue;
+            }
             Taken::Limited(wait) => {
                 tokio::select! {
                     () = sleep(wait) => {}

@@ -717,3 +717,38 @@ fn lua_actions_wait_and_go_on() {
     assert!(rest.is_empty(), "{rest:?}");
     drop(proxying);
 }
+
+/// A thread may see `enable frontend` without ever having seen the frontend
+/// paused, and its listener has to stand that.
+#[test]
+fn a_frontend_disabled_and_enabled_at_once_serves_on() {
+    let (backend, _seen) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let port = free_port();
+    let path = std::env::temp_dir().join(format!("hap-again-{}-{port}", std::process::id()));
+    let proxy = Proxying::with(
+        &format!(
+            "global\n    stats socket {} level admin\ndefaults\n    mode http\n    \
+             timeout client 5s\n    timeout server 5s\n    timeout connect 5s\nlisten l\n    \
+             bind 127.0.0.1:{port}\n    server a 127.0.0.1:{backend}\n",
+            path.display()
+        ),
+        2,
+        100,
+    );
+    for round in 0..100 {
+        assert_eq!(
+            command(&path, "disable frontend l;enable frontend l\n"),
+            "\n\n",
+            "round {round}"
+        );
+        let mut client = connect(port);
+        let answer = exchange(
+            &mut client,
+            "GET / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n",
+            "ok",
+        );
+        assert!(answer.starts_with("HTTP/1.1 200"), "{round}: {answer}");
+    }
+    drop(proxy);
+    let _ = std::fs::remove_file(path);
+}

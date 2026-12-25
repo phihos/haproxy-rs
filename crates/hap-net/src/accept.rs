@@ -2,6 +2,7 @@
 
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hap_core::addr::Address;
 use socket2::Socket;
@@ -154,13 +155,19 @@ impl Pending<'_> {
 
     fn take(mut self, options: &AcceptOptions) -> Option<Result<(Socket, Peer), AcceptError>> {
         let listener = self.listener;
+        let read_closed = self.guard.ready().is_read_closed();
         match self
             .guard
             .try_io(|io| listener.accept_now(io.get_ref(), options))
         {
             Ok(Ok(accepted)) => Some(listener.finish(accepted, options)),
             Ok(Err(error)) => Some(Err(AcceptError::io(error))),
-            Err(_would_block) => None,
+            Err(_would_block) => {
+                if read_closed {
+                    listener.stale.store(true, Ordering::Relaxed);
+                }
+                None
+            }
         }
     }
 }
@@ -170,6 +177,7 @@ impl Pending<'_> {
 pub struct Listener {
     io: AsyncFd<Socket>,
     kind: Kind,
+    stale: AtomicBool,
 }
 
 impl Listener {
@@ -183,19 +191,32 @@ impl Listener {
         // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
         // stays open and the same for as long as the `AsyncFd`.
         let io = unsafe { AsyncFd::register_with_interest(receiver.socket, Interest::READABLE) }?;
-        Ok(Self { io, kind })
+        let stale = AtomicBool::new(false);
+        Ok(Self { io, kind, stale })
+    }
+
+    /// Whether the readiness can no longer be trusted, and the socket is to be
+    /// registered anew. A socket which was disconnected while it was watched
+    /// has been reported closed for reading, which tokio never takes back:
+    /// once it listens again it stays ready although nothing waits.
+    pub fn is_stale(&self) -> bool {
+        self.stale.load(Ordering::Relaxed)
     }
 
     pub fn local_address(&self) -> io::Result<Peer> {
         Ok(from_sockaddr(&self.io.get_ref().local_addr()?))
     }
 
-    /// Waits for the next connection.
+    /// Waits for the next connection. `AcceptError::Closed` once the listener
+    /// [is stale](Listener::is_stale).
     pub async fn accept(&self, options: &AcceptOptions) -> Result<Accepted, AcceptError> {
         loop {
             let pending = self.pending().await.map_err(AcceptError::io)?;
             if let Some(accepted) = pending.accept(options) {
                 return accepted;
+            }
+            if self.is_stale() {
+                return Err(AcceptError::Closed);
             }
         }
     }

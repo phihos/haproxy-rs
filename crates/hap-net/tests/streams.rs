@@ -179,3 +179,37 @@ fn socket_pairs() {
         send_fd(channel, &std::io::stdin()).expect("send");
     });
 }
+
+#[test]
+fn a_socket_disconnected_while_watched_is_registered_anew() {
+    runtime(async {
+        let options = BindOptions {
+            backlog: 8,
+            ..BindOptions::default()
+        };
+        let endpoint = Endpoint {
+            address: LOCALHOST,
+            port: 0,
+            mptcp: false,
+        };
+        let (_, receiver) = bind_receiver(&endpoint, None, &options);
+        let (_, receiver) = receiver.expect("bound").listen(&options);
+        let receiver = receiver.expect("listening");
+        let watch = || Listener::new(receiver.try_clone().expect("copy")).expect("register");
+        let listener = watch();
+        receiver.suspend().expect("disconnect");
+        // The runtime hears of it, and only then does the socket listen again.
+        drop(listener.pending().await.expect("ready"));
+        receiver.resume(8).expect("listen");
+        // A port the system chose is given up with the disconnection.
+        let port = listener.local_address().expect("name").port;
+        let nothing = listener.pending().await.expect("still ready");
+        assert!(nothing.accept(&AcceptOptions::default()).is_none());
+        assert!(listener.is_stale());
+
+        let listener = watch();
+        let (_client, _accepted) =
+            pair(&listener, &LOCALHOST, port, &ConnectOptions::default()).await;
+        assert!(!listener.is_stale());
+    });
+}
