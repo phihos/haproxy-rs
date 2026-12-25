@@ -10,7 +10,7 @@ use crate::cond::Facts;
 use crate::diag::Diagnostics;
 use crate::env::Environment;
 use crate::global::{Global, System};
-use crate::parse::{Context, Statement};
+use crate::parse::{Context, ParseState, Statement};
 pub use crate::proxy::dynamic::{Backend, Failure};
 use crate::proxy::keywords::Line;
 use crate::proxy::{Proxies, Proxy, Server};
@@ -39,7 +39,7 @@ pub struct Runtime {
     /// Without the list of the proxies, which the runtime has.
     pub(crate) proxies: Proxies,
     pub(crate) sections: Sections,
-    unserved: Unserved,
+    pub(crate) unserved: Unserved,
 }
 
 /// One message: its level (`ALERT`, `WARNING`) and its text.
@@ -178,7 +178,7 @@ impl Runtime {
         diag: &mut Diagnostics,
         run: impl FnOnce(&mut Context) -> T,
     ) -> T {
-        let mut lua = None;
+        let (mut lua, mut state) = (None, ParseState::default());
         let mut context = Context {
             env: &mut self.env,
             diag,
@@ -193,6 +193,7 @@ impl Runtime {
             unserved: &mut self.unserved,
             after_other_section: false,
             lua: &mut lua,
+            state: &mut state,
         };
         run(&mut context)
     }

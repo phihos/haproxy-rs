@@ -5,6 +5,8 @@
 use super::{Caps, Mode, Proxy, ServerTarget, check_validity, misc, section};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::dynamic::Runtime;
+use crate::filters::spoe;
+use crate::parse::ParseState;
 use crate::parse::Statement;
 
 const FAILED: ErrorCode = ErrorCode::ALERT
@@ -121,12 +123,22 @@ impl Runtime {
         self.proxies.list = vec![proxy];
         let mut global = self.global.clone();
         global.stats.sockets.clear();
+        // A `spoe` instance it inherits reads its file here.
+        let (mut lua, mut state) = (None, ParseState::default());
+        state.env = self.env.clone();
+        let mut loader = spoe::Loader {
+            facts: &mut self.facts,
+            unserved: &mut self.unserved,
+            lua: &mut lua,
+            state: &mut state,
+        };
         let status = check_validity(
             &mut self.proxies,
             &mut global,
             &mut self.sections,
             self.system.as_ref(),
             diag,
+            &mut loader,
         );
         self.global.tls = global.tls;
         let proxy = self.proxies.list.pop();
