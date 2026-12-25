@@ -1,11 +1,1 @@
-{
- "mut:backend.default-server": 6,
- "mut:backend.email-alert": 24,
- "mut:listen.listen": 12,
- "mut:listen.log-format": 3,
- "mut:listen.tcp-request": 12,
- "mut:mailers.mailer": 6,
- "mut:mailers.mailers": 6,
- "vtc-diag:mailers/healthcheckmail": 1,
- "vtc:mailers/healthcheckmail": 1
-}
+{}

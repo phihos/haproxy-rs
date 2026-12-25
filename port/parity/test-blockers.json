@@ -284,25 +284,9 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Lua task: [state-id 0] runtime error: #: attempt to call a nil value (field 'tcp') from #: in function line 16.",
-  "examples": [
-   "reg-tests/lua/lua_socket.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "refused: backend 'be' has no server available!",
   "examples": [
    "reg-tests/cli/runtime_settings.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "refused: config : parsing # : Lua runtime error: #: attempt to call a nil value (field 'queue')",
-  "examples": [
-   "reg-tests/mailers/healthcheckmail.vtc"
   ],
   "tests": 1
  },
