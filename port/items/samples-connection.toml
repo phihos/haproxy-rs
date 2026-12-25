@@ -16,4 +16,6 @@ When the server resets while `tcp-response content` rules still hold its data, C
 `Connection: upgrade` and early bytes in the same write keeps the connection in C, ours closes it.
 cur_queue_timeout, set-timeout queue. After the queues: %ac and %fc are higher than C's when several queued streams wake at once; a `100 Continue` followed by a close under retry-on empty-response logs %ST -1, C 0; srv_conn is
 sometimes 1 in http-response rules where C has 0.
+A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C (server with a full accept queue). A request replayed after a reused connection failed counts under `connect` in ours, under
+`reuse` in C.
 """

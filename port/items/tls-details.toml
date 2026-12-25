@@ -13,4 +13,5 @@ Not tested so far: OCSP stapling, throttling by maxsslrate, maxsslconn at its li
 Speed: a handshake costs 1.26 times C's CPU, bulk transfer 1.4 times; look for what is cheap to win.
 `@SECLEVEL=n` in the ciphers of a bind line does not change the level client certificates are held to. In TLS to servers: a name that is no DNS name is verified but not sent as SNI, a trailing dot is dropped, allow-0rtt never
 sends early data, WebSocket requests do not narrow ALPN, one session per server is shared by all threads, and each new SNI builds a configuration (measure memory with changing names).
+ssl_fc_unique_id (the Finished messages, recomputed from the transcript and the key log) and ssl_fc_session_key where no line allows TLS 1.3 (ssl/ssl_conn_samples.vtc needs both), npn and pha.
 """
