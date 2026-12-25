@@ -338,3 +338,26 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
 - What the client takes of a response renews `timeout client` for the rest of its request.
 - `stats socket` connections are not in `global.maxconn`; a soft stop still waits for them.
 - Start and stop by signal: a shell's background job ignores `SIGINT`; a script must end the processes it started, by their pid.
+
+## Rule actions on connections, timeouts, waits and log moments
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/sockopts.py       # TOS on the wire, marks via strace
+python3 -B .claude/skills/compare-http-exchanges/scripts/silentdrop.py     # packets of silent-drop
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_waitbody.py        # wait-for-body, large buffers, filters
+python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_timeouts.py        # set-timeout; also with exchange.py
+python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_log_actions.py     # set-log-level, do-log
+```
+
+- Capturing on `lo` sees each packet twice: skip those whose `sll_pkttype` is 4 (outgoing).
+- A proxy run under `strace -f` outlives a `terminate()` of the tracer: give it its own session and kill the group.
+- `capture.req.*` give nothing in C unless something in the frontend's formats wants the request line. A case which
+  checks them with a header rule alone, without a `log-format`, still has it (the format of the rule asks).
+- Left to expect in `cases_waitbody.py`: how much of a large buffer a single read filled (`x-len` of the `-large`
+  cases), and where the compressed output is cut. In `cases_timeouts.py` under `exchange.py`: after an error reply
+  to a half-sent request the reference closes later.
+- `silentdrop.py`, the cases dropped by `tcp-request connection` and `session`: the client's first bytes race the drop,
+  and whether it then sees a reset or silence varies from run to run in both.
