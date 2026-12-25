@@ -1,5 +1,5 @@
 title = "Everyday HTTP options: forwardfor, originalto, checkcache and others"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["h1-connections", "sample-registry"]
 touches = ["crates/hap-proxy/src/stream/options.rs", "crates/hap-config/src/global/variables.rs"]
