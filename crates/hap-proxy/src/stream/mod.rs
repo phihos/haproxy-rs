@@ -127,6 +127,8 @@ pub struct Stream<'a> {
     assigned: bool,
     /// Whether the client spoke HTTP/1.1, which the request no longer says once it is forwarded.
     client_is_11: bool,
+    /// The version it spoke, for `req.ver` after that.
+    client_version: Option<Vec<u8>>,
     /// `txn:done` closed without a response, which logs show as status 0.
     no_status: bool,
     /// `act.ABORT` alone has ended the request rules, or the response rules.
@@ -192,6 +194,7 @@ impl<'a> Stream<'a> {
             .request_line()
             .is_some_and(|line| line.flags.has(LineFlags::VER_11));
         let frontend = &shared.proxies[session.frontend];
+        let client_version = request.request_line().map(|line| line.version.clone());
         let captured = Captured::new(frontend);
         let client = Addresses {
             source: session.source,
@@ -229,6 +232,7 @@ impl<'a> Stream<'a> {
             record,
             assigned: false,
             client_is_11,
+            client_version,
             no_status: false,
             abandoned: [false; 2],
             script_reply: None,

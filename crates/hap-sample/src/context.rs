@@ -88,6 +88,12 @@ pub trait Context {
         false
     }
 
+    /// The version of the client's request, which the transaction keeps when
+    /// the request itself has gone on (`txn->req.vsn`).
+    fn request_version(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// `tune.bufsize`, which bounds what converters may produce.
     fn bufsize(&self) -> usize {
         16384

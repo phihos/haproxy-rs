@@ -212,7 +212,8 @@ fn request_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         Some(line) => version(smp, line.flags, &line.version),
         None => {
             let _ = message(smp, ctx, Q);
-            false
+            let kept = ctx.request_version().map(<[u8]>::to_vec);
+            kept.is_some_and(|text| version(smp, LineFlags::default(), &text))
         }
     }
 }

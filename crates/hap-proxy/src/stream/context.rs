@@ -81,6 +81,10 @@ impl hap_sample::Context for Stream<'_> {
         self.shared.stopping()
     }
 
+    fn request_version(&self) -> Option<&[u8]> {
+        self.client_version.as_deref()
+    }
+
     fn message(&self, direction: Direction) -> Option<&Message> {
         if self.pipe.is_some() {
             if direction == Direction::Request {
