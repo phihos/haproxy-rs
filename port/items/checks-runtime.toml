@@ -11,4 +11,8 @@ About 38 tests use checks; `server check` is refused in 17. `check` with inter, 
 max-spread-checks, option httpchk, http-check and tcp-check with every step, the predefined checks (mysql, redis, smtp, ldap, pgsql, spop, ssl-hello), option log-health-checks with C's messages, states in show stat.
 A server changes its state exactly once per transition, checks end with the process, a stalled one ends with its timeout, 1000 servers do not wake the proxy all at once. Checks over TLS when tls-backend is there.
 Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+From config-checks: hap_config::proxy::checks has the parsed form. Server.check: ServerCheck (target Rules(Arc<Ruleset>) or External, address, port, tls, send_proxy, mux, sni, alpn, inter, fast_inter, down_inter, rise, fall, observe,
+on_error, error_limit, vars) and Server.agent: AgentCheck; a Ruleset has protocol, disable_on_404, send_state and steps (Connect, Send::{Data, Format, Http}, Expect, Variable). Still to interpret here: port 0 (only connect
+steps name ports), port 0 of a connect (the check's), port_expr, sni_format and automatic SNI, Expect.head for chains of negated ones. track is Server.tracked. Remove the not_served calls of what is served.
+The reference crashes on `expect custom` and on http-check lines in a frontend which inherits a check from defaults: do not copy that.
 """
