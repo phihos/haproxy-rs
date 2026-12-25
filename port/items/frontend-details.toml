@@ -10,4 +10,5 @@ details = """
 monitor-uri and monitor fail (health checks of load balancers in front of us use it), `bind ... shards` and `thread`, tcp-ut, defer-accept, tfo and mptcp on bind lines, how connections spread over threads compared with C (ours gives most
 sequential clients to one thread), cpu-map, cpu-policy, numa settings and ulimits that have no effect today. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 One queue per backend and server serves all thread groups; C has one per group, so the order across groups can differ.
+Where round robin starts: in 10 starts the reference took s1 first six times and s2 four times, ours always s1 (name-redispatch of cases_options.py). Find out what decides it in C (threads, or a random start) before changing anything.
 """
