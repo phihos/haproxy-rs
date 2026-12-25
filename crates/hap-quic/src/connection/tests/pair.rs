@@ -14,146 +14,148 @@ use rustls::quic::{ClientConnection, ServerConnection};
 
 use super::super::accept::{Decision, Listener, Load, Verdict, accept};
 use super::super::*;
-use crate::frame::{Frame, Stream};
+use crate::frame::Frame;
 use crate::recovery::{Algorithm, Settings, Time};
+use crate::streams::{self, Mux};
 use crate::transport_params::LocalSettings;
 
 const CA: &str = include_str!("../../../../hap-tls/src/client/testdata/ca.crt");
 const CERTIFICATE: &str = include_str!("../../../../hap-tls/src/client/testdata/server.crt");
 const KEY: &str = include_str!("../../../../hap-tls/src/client/testdata/server.key");
 
-/// One stream of bytes each way, on stream 0.
-#[derive(Default)]
+/// One stream of bytes each way, on stream 0, through the real streams.
 pub(super) struct TestStreams {
+    mux: Mux,
+    side: Side,
     out: Vec<u8>,
     sent: usize,
-    /// Offsets to send again.
-    again: Vec<(usize, usize)>,
-    acked: BTreeMap<usize, usize>,
-    received: BTreeMap<u64, u8>,
-    pub peer_seen: bool,
+    /// The streams took less than there was: they will tell.
+    waiting: bool,
+    received: usize,
     pub garbled: bool,
     pub refuse: Option<Refused>,
 }
 
 impl TestStreams {
+    pub fn new(side: Side) -> Self {
+        let settings = streams::Settings {
+            bufsize: 16384,
+            // As the networks here are worse than any limit allows for.
+            max_frame_loss: 1000,
+            max_total_streams: 0,
+            elasticity: None,
+        };
+        let mut mux = Mux::new(side, &local_parameters(side), settings);
+        mux.set_window(1 << 20);
+        Self {
+            mux,
+            side,
+            out: Vec::new(),
+            sent: 0,
+            waiting: false,
+            received: 0,
+            garbled: false,
+            refuse: None,
+        }
+    }
+
     pub fn write(&mut self, data: &[u8]) {
         self.out.extend_from_slice(data);
+        self.run();
+    }
+
+    /// Frames which the streams refused.
+    pub fn refused(&self) -> u64 {
+        self.mux.gap_limit()
     }
 
     pub fn received_len(&self) -> usize {
-        self.received.len()
+        self.received
     }
 
-    fn put(&self, offset: usize, length: usize, room: usize, out: &mut Vec<u8>) -> Option<usize> {
-        let data = self.out.get(offset..offset + length)?;
-        let whole = Frame::Stream(Stream {
-            id: 0,
-            offset: offset as u64,
-            fin: false,
-            with_length: true,
-            data,
-        });
-        let (_, take) = whole.fit(room)?;
-        if take < length {
-            whole.split(take)?.0.write(out);
-        } else {
-            whole.write(out);
+    /// The application: takes what has arrived and writes what it has, the
+    /// client on a stream it opens, the server once it is asked on it.
+    fn run(&mut self) {
+        while let Some(event) = self.mux.poll_event() {
+            if event == streams::Event::Writable(0) {
+                self.waiting = false;
+            }
         }
-        Some(take)
+        while let Some((data, _)) = self.mux.read(0) {
+            let length = data.len();
+            if length == 0 {
+                break;
+            }
+            self.received += length;
+            self.mux.consume(0, length);
+        }
+        if self.out.len() > self.sent && !self.waiting {
+            if self.side == Side::Client && self.mux.state(0).is_none() {
+                let _ = self.mux.open(true);
+            }
+            self.sent += self.mux.write(0, &self.out[self.sent..], false);
+            self.waiting = self.sent < self.out.len() && self.mux.state(0).is_some();
+        }
+        self.mux.process();
+        self.garbled |= self.mux.error().is_some();
     }
 }
 
 impl Streams for TestStreams {
-    type Record = (usize, usize);
+    type Record = streams::Record;
 
-    fn peer_parameters(&mut self, _: &TransportParameters) {
-        self.peer_seen = true;
+    fn peer_parameters(&mut self, parameters: &TransportParameters) {
+        self.mux.peer_parameters(parameters);
+        self.run();
     }
 
     fn receive(&mut self, frame: &Frame<'_>) -> Result<(), Refused> {
         if let Some(refused) = self.refuse {
             return Err(refused);
         }
-        if let Frame::Stream(s) = frame {
-            for (i, &b) in s.data.iter().enumerate() {
-                // A retransmission says the same.
-                let old = *self.received.entry(s.offset + i as u64).or_insert(b);
-                self.garbled |= old != b;
-            }
-        }
-        Ok(())
+        let result = self.mux.receive(frame);
+        self.run();
+        result
     }
 
     fn has_lost(&self) -> bool {
-        !self.again.is_empty()
+        self.mux.has_lost()
     }
 
-    fn fill_lost(&mut self, mut room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
-        while let Some((offset, length)) = self.again.pop() {
-            let start = out.len();
-            match self.put(offset, length, room, out) {
-                Some(take) => {
-                    records.push((offset, take));
-                    if take < length {
-                        self.again.push((offset + take, length - take));
-                        return;
-                    }
-                }
-                None => {
-                    self.again.push((offset, length));
-                    return;
-                }
-            }
-            room -= out.len() - start;
-        }
+    fn fill_lost(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
+        self.mux.fill_lost(room, out, records);
     }
 
     fn wants_to_send(&self) -> bool {
-        self.peer_seen && self.sent < self.out.len()
+        self.mux.wants_to_send()
     }
 
     fn fill(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
-        let left = self.out.len() - self.sent;
-        if left > 0
-            && let Some(take) = self.put(self.sent, left, room, out)
-            && take > 0
-        {
-            records.push((self.sent, take));
-            self.sent += take;
-        }
+        self.mux.fill(room, out, records);
+        self.run();
     }
 
     fn resend(
         &mut self,
-        &(offset, length): &Self::Record,
+        record: &Self::Record,
         room: usize,
         out: &mut Vec<u8>,
         records: &mut Vec<Self::Record>,
     ) {
-        if let Some(take) = self.put(offset, length, room, out) {
-            records.push((offset, take));
-        }
+        self.mux.resend(record, room, out, records);
     }
 
-    fn is_acked(&self, &(offset, length): &Self::Record) -> bool {
-        self.acked
-            .range(..=offset)
-            .next_back()
-            .is_some_and(|(&o, &l)| o + l >= offset + length)
+    fn is_acked(&self, record: &Self::Record) -> bool {
+        self.mux.is_acked(record)
     }
 
-    fn acked(&mut self, (offset, length): Self::Record) {
-        // Records are never cut differently, only shorter.
-        let entry = self.acked.entry(offset).or_insert(0);
-        *entry = (*entry).max(length);
+    fn acked(&mut self, record: Self::Record) {
+        self.mux.acked(record);
+        self.run();
     }
 
     fn lost(&mut self, record: Self::Record) -> bool {
-        if !self.is_acked(&record) {
-            self.again.push(record);
-        }
-        true
+        self.mux.lost(record)
     }
 }
 
@@ -398,7 +400,7 @@ impl Pair {
                 tls,
             },
             host,
-            TestStreams::default(),
+            TestStreams::new(Side::Client),
             time(now),
         );
         Self {
@@ -529,7 +531,7 @@ impl Pair {
                         peer: from,
                     },
                     host,
-                    TestStreams::default(),
+                    TestStreams::new(Side::Server),
                     time(self.now),
                 );
                 server.receive(datagram, from, time(self.now));
