@@ -140,6 +140,22 @@ What a `bind` or `server` option work ran into, and others will:
 - Put the lines of one spec into proxies that mostly parse, and a second spec with every bad word: one refusal hides all
   checks after reading.
 
+## Configurations which name other files
+
+For `filter spoe` and other keywords that read a file of their own, generate `main.cfg` and the side files into one
+directory per case and run both binaries with it as the working directory (`port/configs` cases do the same: put the
+side file next to the `.cfg`).
+
+- Count the share the reference accepts, and tally its first `[ALERT]` over a few hundred cases until it is above a
+  fifth: names which have to match across files (scope and `engine`, agent, group and backend) must be drawn from what
+  the case declared, or nearly every case stops at the first such mismatch.
+- `${.SECTION}`, `${.FILE}` and `.notice` inside the side file show what the parser's state is while it is read, at
+  parse time and at check time (`filter-config`).
+- After an SPOE file the reference prints freed memory for its name in the argument checks, and can crash while it
+  refuses one: normalise the first, count the second apart.
+- A `%c` that is given a NUL cuts C's message and its line feed, so the next message follows on the same line:
+  `Diagnostics::alert_unterminated`.
+
 ## Why strictness cases differ
 
 ```sh
