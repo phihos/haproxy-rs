@@ -36,7 +36,12 @@ connection lived, although all gates and the author's tests passed. For changes 
 brought (send it back) from what was there (an item).
 
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
+Count per kind (each algorithm, method, keyword), not in all: one kind that is off by default never succeeded and hid behind the sum.
 "0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.
+
+Three implementers and you share the ports of one machine: a script binds port 0 or asks for free ones, and checks before the first request that both of its own proxies still run.
+A proxy that could not bind leaves you talking to somebody else's. It ends its proxies in a `finally`, also after `timeout`.
+A test lost in `port parity` is first run a hundred times on both binaries under load: one that fails on the reference too is a race of the test.
 
 Reproduce a failing reference test with `vtc.py`, which sets the time limits of the gates. A hand-written `vtest -t 20` hid that a connection was
 closed only after five seconds. In comparisons of your own, print how long each step took on both sides.

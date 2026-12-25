@@ -1,0 +1,13 @@
+title = "Log backends, profiles, log-steps, do-log to and profile"
+status = "ready"
+priority = 4
+depends_on = ["log-runtime"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/http_rules/", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/log.c: process_send_log(), __do_send_log_backend(), log profiles, log-steps, do-log"]
+vtc = ["reg-tests/log/log_backend.vtc", "reg-tests/log/log_profiles.vtc"]
+details = """
+Second half of the former log-runtime: `log backend@` with `mode log`, its balance methods (roundrobin, random, sticky, log-hash) and servers over UDP and TCP, up and down; `log-profile` sections, `log ... profile`, `log-steps`, and `do-log profile` and `do-log to`
+in HTTP and TCP rules, which refuse the start until now (from actions-rest).
+Proof: which server each message reaches, on both binaries, over random messages and changes of server state; every step of a request with every profile.
+"""

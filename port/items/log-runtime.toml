@@ -1,15 +1,17 @@
-title = "Logging to rings, backends and stream servers; mode log; log-forward"
+title = "Rings with servers, logs to rings and stream servers, log-forward"
 status = "ready"
 priority = 3
 depends_on = ["config-log-sections", "logging-core", "server-connections"]
-touches = ["crates/hap-proxy/src/log/targets/", "crates/hap-proxy/src/ring/"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/"]
 subsystems = []
-upstream = ["src/log.c: process_send_log(), log backends, profiles, log-forward", "src/ring.c, src/sink.c"]
-vtc = []
+upstream = ["src/ring.c, src/sink.c", "src/log.c: log-forward (syslog_io_handler(), syslog_fd_handler(), parse_log_message(), process_send_log())"]
+vtc = ["reg-tests/log/log_cbor.vtc", "reg-tests/log/log_escaping.vtc", "reg-tests/log/log_json.vtc", "reg-tests/log/ring_sanitize.vtc", "reg-tests/log/log_forward.vtc", "reg-tests/log/log_forward_tcp_close.vtc", "reg-tests/log/ring_unix_log_forward.vtc", "reg-tests/ssl/log_forward_ssl.vtc"]
 details = """
-log ring@, log backend@ with `mode log` and log-hash, stream servers, log profiles, log-steps, do-log, log-forward over UDP and TCP, `ring` sections with their servers, show events. No line is lost or mixed under load beyond what C
-loses, and a slow or missing log server never holds up traffic. 20 tests use rings or log sections. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: log/log_backend.vtc, log/log_cbor.vtc, log/log_escaping.vtc, log/log_forward_tcp_close.vtc, log/log_json.vtc, log/log_profiles.vtc, log/ring_sanitize.vtc, log/ring_unix_log_forward.vtc, ssl/log_forward_ssl.vtc.
+`ring` sections with their servers (TCP, unix, TLS, log-proto legacy and octet-count, reconnection), `log ring@`, stream servers as log targets, `log-bufsize`, backing files, `show events` with its options on them, and `log-forward` over UDP and TCP with
+its options (assume-rfc6587-ntf, dont-parse-log, host). log-backends does `mode log`, profiles, log-steps and `do-log` with arguments.
+No line is lost or mixed under load beyond what C loses, and a slow, stalled or missing log server never holds up traffic nor makes memory grow: a ring has a fixed size, readers that are too slow lose lines as in C (with its count of dropped ones).
+log-forward takes bytes from the network: messages without end, octet counts that are huge or wrong, split anywhere, broken priorities, dates and hosts.
+Proof: random messages in both syslog formats through both binaries, comparing what the target receives byte by byte; many writers against slow readers, with lost lines counted on both sides.
 `log-proto` and `log-bufsize` on server lines belong here: they refuse the start today.
 From actions-rest: at tcp-request content time a do-log has capture.req.uri already here, - in C. log/sink.rs has the sinks stdout, stderr, buf0 and dpapi, `show events` reads them.
 From config-log-sections: sections.rings.list[] (Ring with proxy, servers and timeouts), log_forwards.list[] (dgram binds told apart by socket type), log_profiles (by position in STEPS), loggers, proxies.sample.sinks in the order they are made, Logger.origin and
