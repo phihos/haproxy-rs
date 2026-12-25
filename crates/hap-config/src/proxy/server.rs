@@ -448,15 +448,14 @@ fn address_part(
         Ok(address) => address,
         Err(message) => return Err(reject(line, prefix, &message)),
     };
-    // Datagrams carrying a stream are QUIC.
-    if address.sock_type == SockType::Dgram && address.transport == SockType::Stream {
-        let why: &[u8] = if line.context.global.experimental_allowed {
-            b"' : servers over QUIC are not implemented yet"
-        } else {
-            b"', must be allowed via a global 'expose-experimental-directives'"
-        };
+    if is_quic(&address) && !line.context.global.experimental_allowed {
         let shown = parsed.name.as_deref().unwrap_or(b"(null)");
-        let message = [b"QUIC is experimental for server '", shown, why].concat();
+        let message = [
+            b"QUIC is experimental for server '",
+            shown,
+            b"', must be allowed via a global 'expose-experimental-directives'",
+        ]
+        .concat();
         return Err(reject(line, prefix, &message));
     }
     line.context.global.experimental_used |= address.used_experimental;
@@ -504,6 +503,11 @@ fn address_part(
         parsed.address = Some(address);
     }
     Ok(address_at + 1)
+}
+
+/// Datagrams carrying a stream are QUIC (`srv_is_quic()`).
+pub(super) fn is_quic(address: &ParsedAddr) -> bool {
+    address.sock_type == SockType::Dgram && address.transport == SockType::Stream
 }
 
 /// The address of a local peer whose `server` line names none.
@@ -811,12 +815,29 @@ pub(super) fn auto_sni(servers: &mut Slots<Server>, env: &mut ParseEnv) {
     }
 }
 
-/// What `_srv_parse_finalize()` says about the protocols chosen.
-fn check_protocols(line: &mut Line, prefix: &mut Prefix, settings: &ServerSettings) -> Outcome {
+/// What `_srv_parse_finalize()` says about the protocols chosen, and what a
+/// server over QUIC gets without asking.
+fn check_protocols(
+    line: &mut Line,
+    prefix: &mut Prefix,
+    settings: &mut ServerSettings,
+    quic: bool,
+) -> Outcome {
+    if quic {
+        // `no-ssl` is left as it is.
+        if settings.ssl.enabled == 0 {
+            settings.ssl.enabled = 1;
+            prefix.warning(
+                line.context.diag,
+                b"QUIC protocol detected, enabling ssl. Use 'ssl' to shut this warning.",
+            );
+        }
+        settings.ssl.alpn.get_or_insert_with(|| b"\x02h3".to_vec());
+    }
     let ssl = &settings.ssl;
     let alpn = ssl.alpn.as_deref().unwrap_or_default();
     let http3 = alpn.windows(3).any(|w| w == b"\x02h3");
-    if line.proxy.mode == Mode::Http && settings.mux.is_none() && http3 {
+    if !quic && line.proxy.mode == Mode::Http && settings.mux.is_none() && http3 {
         if !line.context.global.experimental_allowed {
             let message = b"HTTP/3 on TCP listed via ALPN requires the QMUX protocol which is \
                             experimental, must be allowed via a global \
@@ -896,7 +917,14 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         }
     }
     parsed.settings.tlvs = tlvs;
-    check_protocols(line, prefix, &parsed.settings)?;
+    let quic = parsed.address.as_ref().is_some_and(is_quic);
+    check_protocols(line, prefix, &mut parsed.settings, quic)?;
+    // Nothing connects over QUIC, for the traffic or for health checks.
+    let check = &parsed.settings.check;
+    let checked_over_quic = check.enabled && check.address.as_ref().is_some_and(is_quic);
+    if quic || checked_over_quic {
+        line.context.not_served(b"server with a QUIC address");
+    }
     if kind != Kind::Default {
         for what in ssl::unusable(&parsed.settings) {
             line.context

@@ -7,9 +7,11 @@ use hap_core::slots::Slots;
 use hap_tls::algorithms;
 use hap_tls::store::Store;
 
-use super::settings::{Mux, MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify};
+use super::settings::{
+    MUXES, Mux, MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify,
+};
 use super::target::{Prefix, lossy};
-use super::{Server, ServerSettings};
+use super::{Server, ServerSettings, is_quic};
 use crate::certificates::{self, CA_DIR, Certificates, Files};
 use crate::diag::Diagnostics;
 use crate::global::{Global, ServerVerify, System};
@@ -22,6 +24,8 @@ pub(in crate::proxy) struct Outcome {
     pub errors: usize,
     /// The proxy's checks end here.
     pub stopped: bool,
+    /// Preparing TLS over QUIC is the use of something experimental.
+    pub experimental: bool,
 }
 
 /// The server of the built-in HTTP client, which C checks after all others.
@@ -45,9 +49,11 @@ pub(in crate::proxy) fn check_servers(
     rulesets: &mut Rulesets,
 ) -> Outcome {
     let mut errors = 0;
-    let give_up = |errors| Outcome {
+    let mut experimental = false;
+    let give_up = |errors, experimental| Outcome {
         errors,
         stopped: true,
+        experimental,
     };
     for index in first..list[at].servers.len() {
         let proxy = &mut list[at];
@@ -89,14 +95,14 @@ pub(in crate::proxy) fn check_servers(
                 .concat();
                 prefix.alert(diag, &message);
                 *fatal = true;
-                return give_up(errors);
+                return give_up(errors, experimental);
             }
             healthcheck = found;
         }
         if *fatal {
             // Nothing has used up what was to go in front of a message.
             diag.set_context(server.label(&proxy.name));
-            return give_up(errors);
+            return give_up(errors, experimental);
         }
 
         let ssl = &server.settings.ssl;
@@ -107,10 +113,12 @@ pub(in crate::proxy) fn check_servers(
         {
             // Only one added at run time has no file.
             let (name, added) = (&server.name, server.file.is_empty());
+            experimental |= ssl.enabled == 1 && is_quic(&server.address);
             errors += check_tls(
                 proxy,
                 name,
                 added,
+                is_quic(&server.address),
                 ssl,
                 global,
                 files,
@@ -152,6 +160,7 @@ pub(in crate::proxy) fn check_servers(
     Outcome {
         errors,
         stopped: false,
+        experimental,
     }
 }
 
@@ -210,14 +219,18 @@ pub(in crate::proxy) fn check_modes(
 }
 
 /// The protocols of the servers, which C checks after the filters.
-pub(in crate::proxy) fn check_muxes(proxy: &Proxy, diag: &mut Diagnostics) -> usize {
+pub(in crate::proxy) fn check_muxes(proxy: &mut Proxy, diag: &mut Diagnostics) -> usize {
     let mut errors = 0;
     let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
-    for server in &proxy.servers {
-        let Some(mux) = server.settings.mux else {
+    let mode = proxy.mode;
+    for server in &mut proxy.servers {
+        let quic = is_quic(&server.address);
+        let Some(mux) = chosen_mux(server.settings.mux, quic) else {
             continue;
         };
-        if !mux_fits(proxy.mode, mux) {
+        // What `from srv:` copies at run time.
+        server.settings.mux = Some(mux);
+        if !mux_fits(mode, mux, quic) {
             let tail = format!("' at [{}:{}].", lossy(&server.file), server.line);
             diag.alert(format!(
                 "{about}MUX protocol '{}' is not usable for server '{}{tail}",
@@ -230,14 +243,21 @@ pub(in crate::proxy) fn check_muxes(proxy: &Proxy, diag: &mut Diagnostics) -> us
     errors
 }
 
-/// Whether `proto` of a server suits a proxy of this mode.
-pub(super) fn mux_fits(mode: Mode, mux: &Mux) -> bool {
+/// The mux of `proto`; a server over QUIC without one gets the one of QUIC.
+pub(super) fn chosen_mux(named: Option<&'static Mux>, quic: bool) -> Option<&'static Mux> {
+    named.or_else(|| MUXES.iter().find(|m| quic && m.name == "quic"))
+}
+
+/// Whether `proto` of a server suits its address and a proxy of this mode. The
+/// muxes of the other kind of transport are not looked at, so none of them is
+/// ever said to be incompatible with it.
+pub(super) fn mux_fits(mode: Mode, mux: &Mux, quic: bool) -> bool {
     let kind = match mode {
         Mode::Http => MuxMode::Http,
         Mode::Spop => MuxMode::Spop,
         _ => MuxMode::Tcp,
     };
-    mux.mode == kind && !mux.framed
+    mux.mode == kind && mux.framed == quic
 }
 
 /// What messages call a server and its proxy.
@@ -316,6 +336,7 @@ pub(crate) fn prepare_peer_tls(
         frontend,
         name,
         false,
+        false,
         ssl,
         global,
         files,
@@ -331,6 +352,7 @@ fn check_tls(
     proxy: &Proxy,
     server: &[u8],
     added: bool,
+    quic: bool,
     ssl: &SslSettings,
     global: &Global,
     files: Files,
@@ -377,7 +399,10 @@ fn check_tls(
         proxy: &proxy.name,
         server,
     };
-    errors += check_versions(names, ssl.versions, prefix, diag);
+    // QUIC only has TLS 1.3, and the settings of versions are not looked at.
+    if !quic {
+        errors += check_versions(names, ssl.versions, prefix, diag);
+    }
     let required = global.ssl_server_verify == ServerVerify::Required;
     let verify = match ssl.verify {
         Verify::Required => true,

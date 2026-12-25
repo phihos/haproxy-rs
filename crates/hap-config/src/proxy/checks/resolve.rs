@@ -14,6 +14,7 @@ use super::finalize::finalize;
 use super::steps::{Action, Custom, Expect, Matcher, Send, Step};
 use super::{Method, PresetValue, PresetVar, Protocol, Ruleset, RulesetId, Rulesets};
 use crate::diag::Diagnostics;
+use crate::proxy::Mode;
 use crate::proxy::sample::{SampleState, Surroundings};
 use crate::proxy::server::{Mux, MuxMode, Observe, OnError, Server};
 use crate::proxy::{Caps, Proxies, Proxy};
@@ -113,6 +114,13 @@ fn check_port(server: &Server) -> i32 {
     }
 }
 
+/// Whether the checks take nothing of how the traffic goes: C gives it to
+/// neither a server added at run time, which has no file, nor one whose
+/// checks go somewhere of their own.
+fn overridden_or_added(server: &Server) -> bool {
+    server.file.is_empty() || overridden(server)
+}
+
 /// The checks go somewhere of their own.
 fn overridden(server: &Server) -> bool {
     server.settings.check.port != 0 || is_address(server.settings.check.address.as_ref())
@@ -131,6 +139,18 @@ fn rules_of(proxy: &Proxy, server: &Server) -> Option<RulesetId> {
     })
 }
 
+/// Whether the check goes over QUIC: it follows the address `addr` gave, else
+/// the server's, unless only a port was given. Log backends have their
+/// checks over TCP.
+fn over_quic(server: &Server) -> bool {
+    let check = &server.settings.check;
+    if is_address(check.address.as_ref()) {
+        is_quic(check.address.as_ref())
+    } else {
+        check.port == 0 && is_quic(Some(&server.address))
+    }
+}
+
 /// The mux of the check: `check-proto`, else the server's where it serves the
 /// protocol of the check.
 fn mux_of(server: &Server, protocol: Protocol) -> Option<&'static Mux> {
@@ -138,10 +158,9 @@ fn mux_of(server: &Server, protocol: Protocol) -> Option<&'static Mux> {
     if settings.check.mux.is_some() {
         return settings.check.mux;
     }
-    // Servers are never QUIC ones here, so neither may the check be.
-    let quic = is_quic(settings.check.address.as_ref());
+    let same_transport = over_quic(server) == is_quic(Some(&server.address));
     settings.mux.filter(|m| {
-        !quic
+        same_transport
             && match m.mode {
                 MuxMode::Http => protocol == Protocol::Http,
                 MuxMode::Spop => protocol == Protocol::Spop,
@@ -209,7 +228,8 @@ pub(crate) fn init_server_check(
     }
     let mux = mux_of(server, protocol);
     let mut fine = true;
-    if is_quic(check.address.as_ref()) {
+    let inherited = !overridden_or_added(server) && !server.settings.proxy_protocol.is_empty();
+    if proxy.mode != Mode::Log && over_quic(server) {
         if mux.is_some_and(|m| m.name != "quic") {
             diag.alert(format!(
                 "{about}QUIC server '{name}' uses an incompatible MUX protocol for checks."
@@ -222,7 +242,7 @@ pub(crate) fn init_server_check(
             ));
             fine = false;
         }
-        if check.send_proxy {
+        if check.send_proxy || inherited {
             diag.alert(format!(
                 "{about}cannot use PROXY protocol for checks on QUIC server '{name}'."
             ));
@@ -285,7 +305,7 @@ fn health_check(proxy: &Proxy, server: &Server, rules: Option<Arc<Ruleset>>) -> 
     let ssl = settings.ssl.enabled;
     // C does not give the checks of a server added at run time (it has no
     // file) what its traffic uses.
-    let overridden = server.file.is_empty() || overridden(server);
+    let overridden = overridden_or_added(server);
     let tls = if !overridden && ((check.use_ssl == 0 && ssl != -1) || check.use_ssl == ssl) {
         ssl == 1
     } else {

@@ -241,3 +241,38 @@ fn a_server_with_tls_takes_its_name_from_the_host_header() {
     assert_eq!(named(b"b"), [yes, no, no, yes]);
     assert_eq!(named(b"t"), [no]);
 }
+
+#[test]
+fn servers_over_quic() {
+    let config = "global\n expose-experimental-directives\nbackend b\n \
+                  server a quic4@127.0.0.1:443 verify none\n \
+                  server c 127.0.0.1:443 from srv:a verify none\n";
+    let (parser, messages) = load(config);
+    assert_eq!(
+        messages,
+        [
+            "[t.cfg:9] : 'server b/a' : QUIC protocol detected, enabling ssl. Use 'ssl' to shut \
+          this warning."
+        ]
+    );
+    let unserved: Vec<_> = parser
+        .unserved
+        .settings()
+        .iter()
+        .map(|s| lossy(&s.keyword).into_owned())
+        .collect();
+    assert_eq!(unserved, ["server with a QUIC address"]);
+}
+
+#[test]
+fn checks_and_muxes_of_quic_servers() {
+    let config = "global\n expose-experimental-directives\nbackend b\n option httpchk\n \
+                  server a quic4@127.0.0.1:443 check send-proxy verify none\n \
+                  server c 127.0.0.1:80 check addr quic4@127.0.0.1:1 no-check-ssl\n \
+                  server d quic4@127.0.0.1:443 proto h1 verify none\n";
+    let messages = messages(config);
+    assert!(
+        messages[2].ends_with("MUX protocol 'h1' is not usable for server 'd' at [t.cfg:12]."),
+        "{messages:?}"
+    );
+}

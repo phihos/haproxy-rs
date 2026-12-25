@@ -283,6 +283,9 @@ fn check_all(
     proxies.list.extend(forwards.into_iter().map(|p| *p));
     // These are numbered after the others, the internal ones not at all.
     assign_numbers(&mut proxies.list);
+    // The proxies of rings are on a list of their own, which C goes through
+    // after the one with the built-in HTTP clients.
+    let rings_at = proxies.list.len();
     proxies.list.extend(rings.into_iter().map(|p| *p));
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
@@ -296,6 +299,15 @@ fn check_all(
         if at == cli_at && check_cli_binds(global, &mut proxies.guids, fatal, diag) > 0 {
             global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
+        }
+        if at == rings_at {
+            if !fatal && server::check_http_clients(global, diag) {
+                global.tls = certificates;
+                return status | ErrorCode::ALERT_FATAL;
+            }
+            if fatal {
+                diag.set_context(server::HTTP_CLIENT.to_vec());
+            }
         }
         if tcpchecks_at == Some(at)
             && let Some(tcpchecks) = &proxies.tcpchecks
@@ -359,12 +371,8 @@ fn check_all(
         }
     }
     global.experimental_used |= experimental;
-    if !fatal && server::check_http_clients(global, diag) {
-        return status | ErrorCode::ALERT_FATAL;
-    }
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
-        diag.set_context(server::HTTP_CLIENT.to_vec());
     }
     status |= prepare_binds(&proxies.list, system, &mut global.tls, diag);
     let found = |id: &[u8]| sections.resolvers.find(id).is_some();
@@ -838,6 +846,7 @@ impl Checks<'_> {
             self.rulesets,
         );
         errors += outcome.errors;
+        *self.experimental |= outcome.experimental;
         if outcome.stopped {
             return errors;
         }
@@ -902,7 +911,7 @@ impl Checks<'_> {
         } else {
             0
         };
-        errors + modes + filters + server::check_muxes(&list[at], self.diag)
+        errors + modes + filters + server::check_muxes(&mut list[at], self.diag)
     }
 
     /// Backends which chose no check connect and nothing more.

@@ -6,8 +6,8 @@ use hap_core::slots::Slots;
 
 use hap_core::addr::Address;
 
-use super::validate::{self, mux_fits};
-use super::{Kind, PeerLine, auto_sni, parse};
+use super::validate::{self, chosen_mux, mux_fits};
+use super::{Kind, PeerLine, auto_sni, is_quic, parse};
 use crate::certificates::{self, Files};
 use crate::diag::Diagnostics;
 use crate::dynamic::Runtime;
@@ -109,8 +109,9 @@ impl Runtime {
         tracked: Option<Proxy>,
     ) -> Option<Server> {
         let server = proxy.servers.last()?;
-        if let Some(mux) = server.settings.mux
-            && !mux_fits(proxy.mode, mux)
+        let quic = is_quic(&server.address);
+        if let Some(mux) = chosen_mux(server.settings.mux, quic)
+            && !mux_fits(proxy.mode, mux, quic)
         {
             let message = [
                 &server.label(&proxy.name)[..],
