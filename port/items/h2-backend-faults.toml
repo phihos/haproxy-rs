@@ -1,0 +1,17 @@
+title = "Three faults seen with HTTP/2 to servers and early answers"
+status = "ready"
+priority = 1
+depends_on = ["h2-backend"]
+touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-http/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_process(), h2_recv(), h2_send(), H2_CF_ERR_PENDING, H2_CF_RCVD_SHUT, H2_CF_END_REACHED", "src/h2.c: h2_make_htx_response()", "src/http_ana.c, src/mux_h1.c: a 101 before the end of the request"]
+vtc = ["reg-tests/http-messaging/truncated_response.vtc", "reg-tests/http-messaging/h2_1xx_clen_to_h1.vtc", "reg-tests/http-messaging/protocol_upgrade.vtc"]
+details = """
+These tests ran and failed as soon as h2-backend was on main.
+1. truncated_response.vtc, client c3: the last bytes of a response are lost now and then when the server closes behind them (2 of 12 runs with 4 at once, none of 12 in C). Suspect: Event::Wrote(0) in h2/backend/task.rs, where a failed
+write of ours (a WINDOW_UPDATE after the server's close) ends reading while bytes still wait in the socket. What has arrived is read to its end first, on TLS too. Look for the same in the HTTP/1 side and on the frontend's connections.
+2. h2_1xx_clen_to_h1.vtc: a 103 with `content-length: 0` from an HTTP/2 server followed by a 200 with a length answers 502. What an interim response declares must not count for the final one.
+3. protocol_upgrade.vtc, client c10_h1_partial_post: an HTTP/1 server answers 101 before the request's body has ended; C answers 502, ours 101. This also decides whether bytes of a body reach the tunnel as something else.
+Proof: the tests with .claude/skills/catch-up/repeat_test.py (8 at once, several rounds), and cases beside them: interim responses with every kind of length field, 101 at each stage of an upload with content-length, chunked and HTTP/2 clients,
+a server that sends and closes in one packet with its receive buffer unread, 1000 times over one and many connections: no byte less than C.
+"""
