@@ -14,4 +14,5 @@ Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the d
 tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, use_native_mailers_config, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
 txn_get_priv*.vtc need core.tcp() with connect_ssl.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: lua/lua_socket.vtc.
+Lua's StickTable class is still missing; hap-stick and Context::table() are on main.
 """
