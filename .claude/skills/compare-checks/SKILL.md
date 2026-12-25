@@ -12,6 +12,12 @@ python3 -B .claude/skills/compare-checks/scripts/load.py BINARY 1000 8 ok      #
 python3 -B .claude/skills/compare-checks/scripts/load.py BINARY 200 6 mixed    # hang, flood, drip, close
 ```
 
+For anything that changes what Lua's `core.event_sub` is told (state changes, checks, the CLI's server commands):
+
+```sh
+python3 -B .claude/skills/compare-checks/scripts/events.py <reference haproxy> target/debug/haproxy
+```
+
 `checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
 behaviour before writing it. About 100 cases take three minutes.
 

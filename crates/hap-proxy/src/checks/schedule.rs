@@ -160,6 +160,10 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), thread: Thread
         server,
     };
     let (outcome, _) = Run::new(check, rules, ctx, recorder).run().await;
+    // C changes the server's state in a later turn of the check, so a handler of its events runs first.
+    if shared.lua.events.wanted() {
+        tokio::task::yield_now().await;
+    }
     {
         let _one_at_a_time = shared.changes.lock();
         notify(shared, server, outcome);
