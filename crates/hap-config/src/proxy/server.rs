@@ -920,16 +920,6 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     let quic = parsed.address.as_ref().is_some_and(is_quic);
     parsed.settings.quic = quic;
     check_protocols(line, prefix, &mut parsed.settings, quic)?;
-    // Health checks do not go over QUIC yet.
-    let check = &parsed.settings.check;
-    let checked_over_quic = check.enabled
-        && match &check.address {
-            Some(address) => is_quic(address),
-            None => quic && check.port == 0,
-        };
-    if checked_over_quic {
-        line.context.not_served(b"health check over QUIC");
-    }
     if kind != Kind::Default {
         for what in ssl::unusable(&parsed.settings) {
             line.context

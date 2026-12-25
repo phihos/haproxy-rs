@@ -20,7 +20,7 @@ mod tests;
 pub(crate) use alerts::{email_without_mailers, external_check, mailers_of};
 pub(crate) use finalize::finalize;
 pub(crate) use lines::{http_check_line, tcp_check_line};
-pub use resolve::{AgentCheck, CheckTarget, ServerCheck};
+pub use resolve::{AgentCheck, CheckTarget, ServerCheck, over_quic};
 pub(crate) use resolve::{init_server_check, resolve};
 pub use steps::{
     Action, CheckStatus, Connect, Custom, Expect, HeaderMatch, HeaderName, HeaderValue, HttpSend,

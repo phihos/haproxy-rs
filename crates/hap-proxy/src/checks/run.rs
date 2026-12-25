@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use hap_config::proxy::checks::{Action, Connect, Protocol, Ruleset, Send, ServerCheck, Step};
+use hap_config::proxy::checks::{
+    self, Action, Connect, Protocol, Ruleset, Send, ServerCheck, Step,
+};
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::ProxyProtocol;
 use hap_core::addr::Address;
@@ -21,7 +23,7 @@ use hap_net::{
     ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transcript, Transport,
 };
 use hap_sample::{Data, SmpType, opt};
-use hap_tls::client::Handshake;
+use hap_tls::client::{Client, Handshake};
 use hap_tls::server::Keys;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -31,6 +33,7 @@ use super::expect::{self, About, Eval};
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
 use crate::h2::backend::{self, Taken};
+use crate::quic::backend as quic;
 use crate::runtime::Shared;
 use crate::server::handle::Handle;
 use crate::server::idle::Place;
@@ -75,6 +78,28 @@ fn code_of(errno: i32) -> &'static str {
         libc::ENOBUFS => "ENOBUFS returned by OS",
         libc::EPIPE => "EPIPE returned by OS",
         _ => "General socket error",
+    }
+}
+
+/// The address of the internet which `address` and `port` name.
+fn inet(address: &Address, port: u16) -> Option<SocketAddr> {
+    match address {
+        Address::V4(ip) => Some(SocketAddr::new((*ip).into(), port)),
+        Address::V6(ip) => Some(SocketAddr::new((*ip).into(), port)),
+        _ => None,
+    }
+}
+
+/// What a handshake which TLS refused, with `error`, is for the check.
+fn tls_fault(error: Option<&rustls::Error>) -> Fault {
+    let code = if error.and_then(hap_tls::client::name_mismatch) == Some(true) {
+        "Server presented an SSL certificate different from the expected one"
+    } else {
+        "SSL handshake failure"
+    };
+    Fault {
+        code: Some(code),
+        errno: None,
     }
 }
 
@@ -128,6 +153,9 @@ pub struct Run<'a, R: Recorder> {
     connection: Option<Transport>,
     /// In its place for a check over HTTP/2, and the stream of the request.
     h2: Option<(Rc<Server>, Option<Handle>)>,
+    /// The connection was over QUIC, which carries nothing for a check: it
+    /// is up once its handshake is over.
+    quic: bool,
     stage: Stage,
     /// The connection is encrypted.
     secure: bool,
@@ -218,6 +246,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             recorder,
             connection: None,
             h2: None,
+            quic: false,
             stage: Stage::Connecting,
             secure: false,
             deadline: Instant::now(),
@@ -502,6 +531,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             connection.set_linger_risk(false);
         }
         self.close();
+        self.quic = false;
         let shared = self.shared;
         let proxy = self.backend();
         let server = &proxy.servers[self.ctx.server];
@@ -550,6 +580,7 @@ impl<'a, R: Recorder> Run<'a, R> {
 
         let size = |value: u32| (value != 0).then_some(value as i32);
         let tune = &shared.global.tune;
+        let over_quic = (connect.default || connect.implicit) && checks::over_quic(server);
         let next = self.talking(at + 1);
         let options = ConnectOptions {
             keepalive: crate::stream::options::server_keep_alive(proxy),
@@ -561,6 +592,11 @@ impl<'a, R: Recorder> Run<'a, R> {
             delay_ack: next.is_none() || connect.has_data,
             ..ConnectOptions::default()
         };
+        if over_quic {
+            return self
+                .connect_quic(&address, port, &options, client, name)
+                .await;
+        }
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
@@ -583,11 +619,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
         };
         self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
-        self.ctx.peer = match address {
-            Address::V4(ip) => Some(SocketAddr::new(ip.into(), port)),
-            Address::V6(ip) => Some(SocketAddr::new(ip.into(), port)),
-            _ => None,
-        };
+        self.ctx.peer = inet(&address, port);
         let mut connection = match timeout_at(self.deadline, connecting.established()).await {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => {
@@ -655,21 +687,8 @@ impl<'a, R: Recorder> Run<'a, R> {
                 Ok(Err(error)) => {
                     with.failed();
                     let fault = match &error {
-                        HandshakeError::Tls { error, .. }
-                            if hap_tls::client::name_mismatch(error) == Some(true) =>
-                        {
-                            Fault {
-                                code: Some(
-                                    "Server presented an SSL certificate different from the \
-                                     expected one",
-                                ),
-                                errno: None,
-                            }
-                        }
-                        _ => Fault {
-                            code: Some("SSL handshake failure"),
-                            errno: None,
-                        },
+                        HandshakeError::Tls { error, .. } => tls_fault(Some(error)),
+                        _ => tls_fault(None),
                     };
                     self.failed(fault, false);
                     return Flow::Stop;
@@ -702,6 +721,88 @@ impl<'a, R: Recorder> Run<'a, R> {
             self.connection = Some(connection);
         }
         if let Some(limit) = millis(proxy.timeouts.check) {
+            self.deadline = Instant::now() + limit;
+        }
+        Flow::Next
+    }
+
+    /// The handshake of a `connect` step over QUIC, after which nothing is
+    /// left to say: what HTTP/3 would carry for a check is not there.
+    async fn connect_quic(
+        &mut self,
+        address: &Address,
+        port: u16,
+        options: &ConnectOptions,
+        client: Option<Arc<Client>>,
+        name: Option<Vec<u8>>,
+    ) -> Flow {
+        let shared = self.shared;
+        let (Some(client), Some(peer)) = (client, inet(address, port)) else {
+            self.failed(Fault::default(), false);
+            return Flow::Stop;
+        };
+        self.stage = Stage::Handshake;
+        self.ctx.peer = Some(peer);
+        let mut with = client.connect(name.as_deref());
+        let keys = shared.global.ssl.keylog.then(Arc::<Keys>::default);
+        let config = match &keys {
+            Some(keys) => with.logging(keys.clone()),
+            None => with.config.clone(),
+        };
+        let server_name = with.name.clone();
+        with.offer();
+        let dial = quic::Dial {
+            shared,
+            place: Place {
+                backend: self.ctx.backend,
+                server: self.ctx.server,
+            },
+            peer,
+            options,
+        };
+        let handshake = quic::shake(dial, |version, params| {
+            rustls::quic::ClientConnection::new(config, version, server_name, params)
+        });
+        let shaken = match timeout_at(self.deadline, handshake).await {
+            Ok(Ok(shaken)) => shaken,
+            Ok(Err(broken)) => {
+                with.failed();
+                let fault = if broken.socket.is_some() {
+                    self.stage = Stage::Connecting;
+                    Fault {
+                        code: Some("General socket error"),
+                        errno: None,
+                    }
+                } else if broken.unreachable {
+                    Fault {
+                        code: Some("Connection refused"),
+                        errno: None,
+                    }
+                } else {
+                    tls_fault(broken.tls.as_ref())
+                };
+                self.failed(fault, false);
+                return Flow::Stop;
+            }
+            Err(_) => return self.expired(),
+        };
+        let negotiated = shaken.tls().and_then(|t| t.negotiated_cipher_suite());
+        if with.unwanted.is_some() && negotiated.map(|s| s.suite()) == with.unwanted {
+            with.failed();
+            self.failed(tls_fault(None), false);
+            return Flow::Stop;
+        }
+        self.ctx.local = shaken.local_address();
+        self.ctx.server_tls = Some(with.data(Handshake {
+            sent: &shaken.transcript.sent,
+            received: &shaken.transcript.received,
+            connection: shaken.tls(),
+            keys: keys.as_deref(),
+        }));
+        shaken.close(shared).await;
+        (self.stage, self.secure, self.quic) = (Stage::Up, true, true);
+        self.ctx.connected = true;
+        if let Some(limit) = millis(self.backend().timeouts.check) {
             self.deadline = Instant::now() + limit;
         }
         Flow::Next
@@ -794,6 +895,10 @@ impl<'a, R: Recorder> Run<'a, R> {
             self.parser = Some(Parser::response(self.shared.server_parser, method, None));
             self.ctx.response = Some(Message::new(self.shared.message_capacity()));
         }
+        if self.quic {
+            self.failed(Fault::default(), false);
+            return Flow::Stop;
+        }
         if self.h2.is_some() {
             return match request.parts {
                 Some(parts) => self.send_h2(*parts).await,
@@ -816,6 +921,11 @@ impl<'a, R: Recorder> Run<'a, R> {
 
     /// Waits for more from the server. `Err` ends the run.
     async fn receive(&mut self) -> Result<(), Flow> {
+        // C reads here what was never made, and dies; this is a failed check.
+        if self.quic {
+            self.failed(Fault::default(), false);
+            return Err(Flow::Stop);
+        }
         if self.h2.is_some() {
             return self.receive_h2().await;
         }

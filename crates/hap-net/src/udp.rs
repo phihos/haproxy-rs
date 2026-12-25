@@ -16,6 +16,9 @@ use crate::connect::PortLease;
 use crate::listen::{BindOptions, Receiver};
 use crate::sys;
 
+/// What there is to receive: data, or an error.
+const RECEIVE: Interest = Interest::READABLE.add(Interest::ERROR);
+
 /// The options of a socket of datagrams which `quic_bind_listener()` sets.
 pub(crate) fn listen(receiver: &Receiver, options: &BindOptions) {
     let fd = receiver.as_raw_fd();
@@ -135,7 +138,9 @@ impl Datagrams {
 
     /// Waits until a datagram can be read.
     pub async fn readable(&self) -> io::Result<()> {
-        self.socket.readable().await
+        // A connected socket whose peer refuses says so as an error, which
+        // is not data to read: `try_receive()` gives it.
+        self.socket.ready(RECEIVE).await.map(drop)
     }
 
     /// Reads one datagram into `buffer`, cutting what does not fit. `None` if
@@ -169,6 +174,23 @@ impl Datagrams {
         match read {
             Ok((length, Some(from), to)) => Ok(Some(Received { length, from, to })),
             Ok((_, None, _)) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => self.pending_error(),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The error which woke [`Datagrams::readable`], if one did. tokio has no
+    /// readiness for data and errors at once.
+    fn pending_error(&self) -> io::Result<Option<Received>> {
+        let taken = self.socket.try_io(Interest::ERROR, || {
+            match self.socket.take_error()? {
+                Some(error) => Ok(error),
+                // Seen, so that it wakes nobody again.
+                None => Err(io::ErrorKind::WouldBlock.into()),
+            }
+        });
+        match taken {
+            Ok(error) => Err(error),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error),
         }
@@ -335,6 +357,24 @@ mod tests {
         let (length, from) = peer.recv_from(&mut answer).expect("answer");
         assert_eq!(&answer[..length], b"pong");
         assert_eq!(from.to_string(), format!("127.0.0.2:{}", ours.port()));
+    }
+
+    #[tokio::test]
+    async fn a_refusing_peer_wakes_the_reader_once() {
+        let port = {
+            let gone = std::net::UdpSocket::bind("127.0.0.1:0").expect("a port");
+            gone.local_addr().expect("address").port()
+        };
+        let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let ours = Datagrams::connected(local, peer).expect("connected");
+        ours.send(b"ping", peer, None).await.expect("sent");
+        let woken = tokio::time::timeout(std::time::Duration::from_secs(5), ours.readable());
+        woken.await.expect("in time").expect("readable");
+        let mut buffer = [0; 8];
+        let error = ours.try_receive(&mut buffer).expect_err("refused");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
+        assert!(matches!(ours.try_receive(&mut buffer), Ok(None)));
     }
 
     #[test]

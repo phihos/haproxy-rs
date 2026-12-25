@@ -20,7 +20,7 @@ use std::time::Duration;
 use hap_core::freq::tick;
 use hap_http::h3::{self, Code, Outcome};
 use hap_http::message::Message;
-use hap_net::{ConnectOptions, Datagrams};
+use hap_net::{ConnectOptions, Datagrams, Transcript};
 use hap_quic::connection::{
     Config, Connect, Connection, Event, Phase, State as Handshake, Streams,
 };
@@ -414,9 +414,128 @@ impl Made {
     }
 }
 
-/// The socket of the connection is made, and the handshake is done on it.
-/// `tls` sees what becomes of it.
+/// Why a handshake came to nothing.
+#[derive(Default)]
+pub(crate) struct Broken {
+    /// What it saw.
+    pub transcript: Transcript,
+    /// What TLS refused, if it did.
+    pub tls: Option<rustls::Error>,
+    /// The server's host answered that nothing listens there.
+    pub unreachable: bool,
+    /// The socket could not be connected.
+    pub socket: Option<hap_net::ErrorCode>,
+}
+
+/// A connection whose handshake is over, and nothing above it yet.
+pub(crate) struct Shaken {
+    conn: Conn,
+    socket: Datagrams,
+    /// What the handshake saw.
+    pub transcript: Transcript,
+}
+
+impl Shaken {
+    /// What TLS has to say of the connection.
+    pub(crate) fn tls(&self) -> Option<&rustls::CommonState> {
+        self.conn.quic.tls()
+    }
+
+    /// The address of our end.
+    pub(crate) fn local_address(&self) -> Option<SocketAddr> {
+        self.socket.local_address().ok()
+    }
+
+    /// Closes the connection, which was made for its handshake only.
+    pub(crate) async fn close(mut self, shared: &Arc<Shared>) {
+        let peer = self.conn.quic.peer_address();
+        let code = Code::H3_NO_ERROR.0;
+        self.conn.quic.close(ConnectionError::application(code));
+        self.conn.flush(now(shared));
+        send(
+            shared,
+            &self.socket,
+            peer,
+            std::mem::take(&mut self.conn.out),
+        )
+        .await;
+    }
+}
+
+/// A connection to a server for the proxy's streams: the handshake, and
+/// HTTP/3 started on it. `tls` sees what becomes of it.
 pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, Refused> {
+    let shared = dial.shared;
+    let shaken = match shake(dial, |version, params| tls.quic(version, params)).await {
+        Ok(shaken) => shaken,
+        Err(broken) => {
+            if let Some(error) = broken.socket {
+                return Err(Refused {
+                    failure: Failure::Refused,
+                    error,
+                });
+            }
+            let failure = tls
+                .quic_done(broken.transcript, None, broken.tls.as_ref())
+                .unwrap_or(Failure::Refused);
+            return Err(Refused {
+                failure,
+                error: tls.error(),
+            });
+        }
+    };
+    let Shaken {
+        mut conn,
+        socket,
+        transcript,
+    } = shaken;
+    if let Some(failure) = tls.quic_done(transcript, conn.quic.tls(), None) {
+        return Err(Refused {
+            failure,
+            error: tls.error(),
+        });
+    }
+    let alpn = conn.quic.tls().and_then(|t| t.alpn_protocol());
+    // HTTP/3 is what there is for QUIC here.
+    let peer_uni = conn.quic.peer_parameters().initial_max_streams_uni;
+    let control = if alpn == Some(b"h3") {
+        conn.h3.start(peer_uni).ok().and_then(|settings| {
+            let mux = conn.quic.streams();
+            let id = mux.open(false).ok()?;
+            mux.set_unrestricted(id);
+            mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
+            mux.write(id, &settings, false);
+            Some(id)
+        })
+    } else {
+        None
+    };
+    let Some(control) = control else {
+        return Err(Failure::Refused.into());
+    };
+    let time = now(shared);
+    conn.flush(time);
+    let peer = conn.quic.peer_address();
+    let out = std::mem::take(&mut conn.out);
+    if !send(shared, &socket, peer, out).await {
+        return Err(Failure::Refused.into());
+    }
+    Ok(Made {
+        conn,
+        socket,
+        control,
+    })
+}
+
+/// The socket of the connection is made, and the handshake is done on it with
+/// what `tls` makes of our transport parameters.
+pub(crate) async fn shake(
+    dial: Dial<'_>,
+    tls: impl FnOnce(
+        rustls::quic::Version,
+        Vec<u8>,
+    ) -> Result<rustls::quic::ClientConnection, rustls::Error>,
+) -> Result<Shaken, Broken> {
     let Dial {
         shared,
         place,
@@ -428,9 +547,9 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         std::net::IpAddr::V6(ip) => hap_core::addr::Address::V6(ip),
     };
     let socket =
-        hap_net::connect_datagrams(&address, peer.port(), options).map_err(|why| Refused {
-            failure: Failure::Refused,
-            error: why.code(),
+        hap_net::connect_datagrams(&address, peer.port(), options).map_err(|why| Broken {
+            socket: Some(why.code()),
+            ..Broken::default()
         })?;
     let global = &shared.global;
     let tune = &global.quic.be;
@@ -474,15 +593,16 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     );
     let mut bytes = [0; 8];
     if !random_bytes(&mut bytes) {
-        return Err(Failure::Refused.into());
+        return Err(Broken::default());
     }
     let cid = Cid::random(bytes);
     let version = Version::V1;
     let transport = Connection::<Mux, host::Host>::client_parameters(&local, cid, version)
-        .ok_or(Refused::from(Failure::Refused))?;
-    let client = tls
-        .quic(version.tls(), transport)
-        .map_err(|_| Refused::from(Failure::Refused))?;
+        .ok_or_else(Broken::default)?;
+    let client = tls(version.tls(), transport).map_err(|error| Broken {
+        tls: Some(error),
+        ..Broken::default()
+    })?;
     let token = TOKENS.with_borrow(|tokens| tokens.get(&(place.backend, place.server)).cloned());
     let quic = Connection::connect(
         &config,
@@ -533,7 +653,7 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         freed: 0,
         active: Instant::now(),
     };
-    handshake(shared, place, conn, socket, tls).await
+    handshake(shared, place, conn, socket).await
 }
 
 /// Takes in what has arrived on `socket`. `false` if the server's host says
@@ -598,25 +718,20 @@ async fn sleep_to(deadline: Option<Instant>) {
     }
 }
 
-/// Drives a new connection until its handshake is over (`qc_ssl_do_hanshake`,
-/// and the start of the mux once ALPN is known).
+/// Drives a new connection until its handshake is over
+/// (`qc_ssl_do_hanshake`).
 async fn handshake(
     shared: &Arc<Shared>,
     place: Place,
     mut conn: Conn,
     socket: Datagrams,
-    tls: &mut Attempt,
-) -> Result<Made, Refused> {
+) -> Result<Shaken, Broken> {
     let peer = conn.quic.peer_address();
-    let failed = |conn: &mut Conn, tls: &mut Attempt| {
-        let transcript = std::mem::take(&mut conn.quic.host().transcript);
-        let failure = tls
-            .quic_done(transcript, None, conn.quic.tls_error())
-            .unwrap_or(Failure::Refused);
-        Refused {
-            failure,
-            error: tls.error(),
-        }
+    let broken = |conn: &mut Conn, unreachable: bool| Broken {
+        transcript: std::mem::take(&mut conn.quic.host().transcript),
+        tls: conn.quic.tls_error().cloned(),
+        unreachable,
+        socket: None,
     };
     loop {
         let done = advance(shared, place, &mut conn);
@@ -624,10 +739,10 @@ async fn handshake(
         conn.flush(time);
         let out = std::mem::take(&mut conn.out);
         if !send(shared, &socket, peer, out).await {
-            return Err(failed(&mut conn, tls));
+            return Err(broken(&mut conn, false));
         }
         if conn.quic.phase() != Phase::Open {
-            return Err(failed(&mut conn, tls));
+            return Err(broken(&mut conn, false));
         }
         if done {
             break;
@@ -637,7 +752,7 @@ async fn handshake(
             biased;
             readable = socket.readable() => {
                 if readable.is_err() || !read(shared, &mut conn, &socket) {
-                    return Err(failed(&mut conn, tls));
+                    return Err(broken(&mut conn, true));
                 }
                 yield_now().await;
             }
@@ -645,40 +760,10 @@ async fn handshake(
         }
     }
     let transcript = std::mem::take(&mut conn.quic.host().transcript);
-    if let Some(failure) = tls.quic_done(transcript, conn.quic.tls(), None) {
-        return Err(Refused {
-            failure,
-            error: tls.error(),
-        });
-    }
-    let alpn = conn.quic.tls().and_then(|t| t.alpn_protocol());
-    // HTTP/3 is what there is for QUIC here.
-    let peer_uni = conn.quic.peer_parameters().initial_max_streams_uni;
-    let control = if alpn == Some(b"h3") {
-        conn.h3.start(peer_uni).ok().and_then(|settings| {
-            let mux = conn.quic.streams();
-            let id = mux.open(false).ok()?;
-            mux.set_unrestricted(id);
-            mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
-            mux.write(id, &settings, false);
-            Some(id)
-        })
-    } else {
-        None
-    };
-    let Some(control) = control else {
-        return Err(Failure::Refused.into());
-    };
-    let time = now(shared);
-    conn.flush(time);
-    let out = std::mem::take(&mut conn.out);
-    if !send(shared, &socket, peer, out).await {
-        return Err(Failure::Refused.into());
-    }
-    Ok(Made {
+    Ok(Shaken {
         conn,
         socket,
-        control,
+        transcript,
     })
 }
 

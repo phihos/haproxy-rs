@@ -142,7 +142,9 @@ fn rules_of(proxy: &Proxy, server: &Server) -> Option<RulesetId> {
 /// Whether the check goes over QUIC: it follows the address `addr` gave, else
 /// the server's, unless only a port was given. Log backends have their
 /// checks over TCP.
-fn over_quic(server: &Server) -> bool {
+/// Whether the checks of `server` go over QUIC, unless a `connect` step says
+/// otherwise.
+pub fn over_quic(server: &Server) -> bool {
     let check = &server.settings.check;
     if is_address(check.address.as_ref()) {
         is_quic(check.address.as_ref())

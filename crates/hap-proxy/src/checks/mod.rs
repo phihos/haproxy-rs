@@ -51,7 +51,7 @@ pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
         return Ok(());
     };
     let other = |mux: Option<&Mux>| {
-        mux.filter(|m| !matches!(m.name, "h1" | "h2" | "spop" | "none"))
+        mux.filter(|m| !matches!(m.name, "h1" | "h2" | "spop" | "none" | "quic"))
             .map(|m| format!("checks over '{}'", m.name))
     };
     let mut why = other(check.mux);
