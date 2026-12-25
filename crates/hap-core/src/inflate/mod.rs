@@ -388,7 +388,7 @@ impl Inflater {
         } else if !direct {
             // The two bytes are the start of the deflate stream. They go through
             // the decoder before the rest of the input.
-            return Ok(self.replay(reader)?);
+            return self.replay(reader);
         }
         let refused = match self.format {
             Format::Gzip => true,
