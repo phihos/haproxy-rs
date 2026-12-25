@@ -791,3 +791,28 @@ fn a_frontend_disabled_and_enabled_at_once_serves_on() {
     drop(proxy);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn paused_listeners_refuse_and_resume() {
+    let port = free_port();
+    let proxying = Proxying::start(&format!(
+        "defaults\n mode http\n timeout client 5s\n\
+         frontend fe\n bind 127.0.0.1:{port}\n http-request return status 200\n"
+    ));
+    let mut kept = connect(port);
+    let request = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+    exchange(&mut kept, request, "\r\n\r\n");
+    let shared = &proxying.shared;
+    assert!(runtime::control::pause_all(shared));
+    assert_eq!(shared.states[0].status(), runtime::Status::Paused);
+    let refused = TcpStream::connect(("127.0.0.1", port));
+    assert_eq!(
+        refused.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::ConnectionRefused)
+    );
+    // What was accepted goes on.
+    exchange(&mut kept, request, "\r\n\r\n");
+    runtime::control::resume_all(shared);
+    assert_eq!(shared.states[0].status(), runtime::Status::Open);
+    exchange(&mut connect(port), request, "\r\n\r\n");
+}

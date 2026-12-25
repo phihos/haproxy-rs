@@ -289,7 +289,7 @@ async fn read_request(
         // `option idle-close-on-response` leaves that to the next response.
         // With `close-spread-time` it takes them one by one.
         state.borrow_and_update();
-        if waiting && closes_idle && !looked && shared.closing(frontend) {
+        if waiting && closes_idle && !looked && shared.stops_proxies() {
             looked = true;
             if shared.closes_now() {
                 return Request::Gone;

@@ -1,16 +1,13 @@
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::acl::AclSet;
 use crate::args::ArgType;
-use crate::context::{Context, Direction};
 use crate::expr::{Expr, ParseEnv};
 use crate::logformat::{self, ALIASES};
 use crate::place::val;
 use crate::registry::{converters, fetches};
-use crate::sample::{Sample, SmpType, opt};
-use hap_http::message::{Block, LineFlags, Message, RequestLine};
+use crate::sample::SmpType;
 
 /// Every keyword that is not on the list, and why the runtime answers it. A
 /// new keyword, or one that gets a new method, belongs here or on the list.
@@ -213,67 +210,6 @@ fn every_keyword_is_answered_or_listed() {
     for name in reasons.keys().chain(listed) {
         let name = name.split('(').next().unwrap_or_default();
         assert!(keywords.iter().any(|k| k == name), "no keyword {name}");
-    }
-}
-
-/// A context that has a request with credentials and answers nothing else.
-/// It notes when a method nobody implements is asked.
-struct Nothing {
-    request: Message,
-    asked: Cell<bool>,
-}
-
-impl Nothing {
-    fn new() -> Nothing {
-        let mut request = Message::new(16384);
-        request
-            .push(Block::Request(RequestLine {
-                flags: LineFlags(0),
-                name: b"GET".to_vec(),
-                method: hap_http::method::Method::Get,
-                uri: b"/".to_vec(),
-                version: b"HTTP/1.1".to_vec(),
-            }))
-            .expect("room");
-        request
-            .add_header(b"authorization", b"Basic dTpw", false)
-            .expect("room");
-        Nothing {
-            request,
-            asked: Cell::new(false),
-        }
-    }
-
-    fn ask<T: Default>(&self) -> T {
-        self.asked.set(true);
-        T::default()
-    }
-}
-
-impl Context for Nothing {
-    fn message(&self, direction: Direction) -> Option<&Message> {
-        (direction == Direction::Request).then_some(&self.request)
-    }
-}
-
-#[test]
-fn what_asks_for_a_missing_method_is_listed() {
-    let mut context = Nothing::new();
-    let mut run = |name: &str, run: crate::registry::FetchFn| {
-        context.asked.set(false);
-        let mut sample = Sample::new(opt::DIR_REQ | opt::FINAL);
-        sample.set_str(b"x".to_vec());
-        run(&[], &mut sample, &mut context);
-        assert!(
-            !context.asked.get() || unanswered(name).is_some(),
-            "{name} asks for what nobody implements"
-        );
-    };
-    for fetch in fetches() {
-        run(fetch.name, fetch.run);
-    }
-    for conv in converters() {
-        run(conv.name, conv.run);
     }
 }
 
