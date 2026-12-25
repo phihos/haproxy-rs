@@ -16,7 +16,7 @@ use hap_http::method::Method;
 use hap_sample::logformat::LogContext;
 use hap_net::KeepAlive;
 use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, cond};
-use hap_sample::{Context, LocalTime, Measure, Sample, opt};
+use hap_sample::{Context, LocalTime, Measure, Names, Sample, opt};
 
 use super::Stream;
 use crate::runtime::Shared;
@@ -293,6 +293,17 @@ impl LogContext for Start<'_> {}
 impl Context for Start<'_> {
     fn bufsize(&self) -> usize {
         self.0.global.tune.bufsize as usize
+    }
+
+    /// C's stand-in proxy is called `CFG`.
+    fn names(&self) -> Names<'_> {
+        let cfg = Some((&b"CFG"[..], 0));
+        Names {
+            frontend: cfg,
+            backend: cfg,
+            server: None,
+            listener: None,
+        }
     }
 
     fn local_time(&self, seconds: i64) -> LocalTime {
