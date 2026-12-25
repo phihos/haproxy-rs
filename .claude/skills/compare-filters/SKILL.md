@@ -43,6 +43,10 @@ for b in $R/haproxy target/debug/haproxy; do
 
 - Upload steps of the reference come in clumps of up to 200 ms: it writes with `MSG_MORE`, which corks.
 - At small remainders it forwards a few bytes every millisecond; many tiny chunks are its own behaviour.
+- A shared limit needs a table: put it in the frontend through the part behind ` ;; `, e.g.
+  `rate.py $b $'bwlim-out l key src limit 200k ;; stick-table type ip size 9 store bytes_out_rate(1s)\n    http-request set-bandwidth-limit l' down 600000 2`
+  (the last number is the streams which share it). `show table` on a stats socket shows the counter and `use=`, the
+  streams the limit is divided by.
 - A rule of `tcp-request content` turns a limit on for both directions; `tcp-response` rules need a filter of the backend.
 
 `h2share.py <binary> $R down|up` puts a limited stream and an unlimited one on one HTTP/2 connection to the

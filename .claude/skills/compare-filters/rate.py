@@ -16,7 +16,12 @@ binary, rule, mode = sys.argv[1:4]
 size = int(sys.argv[4]) if len(sys.argv) > 4 else 500000
 conns = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 chunked = len(sys.argv) > 6
-fe, srv = 8051, 8052
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    return s.getsockname()[1]
+
+fe, srv = free_port(), free_port()
 up, tcp = mode.endswith("up"), mode.startswith("tcp")
 rule, _, extra = rule.partition(" ;; ")
 words = rule.split()

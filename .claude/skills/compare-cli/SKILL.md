@@ -60,6 +60,16 @@ The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written fr
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
 an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
 
+## Stick tables
+
+`scripts/tables_random.py <reference haproxy> target/debug/haproxy <seed> 60` does random `show`, `set` and `clear
+table` with keys, filters and `ptr` over tables of every key type, about 4,000 commands a second.
+
+- What `show table <t> key` answers depends on how long the line is: above `tune.bufsize` less the head, the whole
+  table follows. Long keys need `tune.bufsize 1024` to reach that.
+- A full table drops entries from a random bucket, so `used` differs after eviction: give random tests room.
+- `use=` counts every holder: trackers, shared bandwidth limits and a dump which has come to the entry.
+
 ## Certificates
 
 The groups `ssl *` (`-k ssl`) are in `scripts/ssl_cases.py`, with a configuration and keys made for each run; a payload
