@@ -67,6 +67,7 @@ reg-tests/compression/output_margin_whole.vtc
 reg-tests/compression/vary.vtc
 reg-tests/connection/cli_src_dst.vtc
 reg-tests/connection/expect_proxy.vtc
+reg-tests/connection/h2_glitches.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
 reg-tests/connection/http_reuse_conn_hash.vtc
 reg-tests/connection/http_reuse_dispatch.vtc
@@ -185,6 +186,7 @@ reg-tests/http-rules/del_header.vtc
 reg-tests/http-rules/except-forwardfor-originalto.vtc
 reg-tests/http-rules/h1or2_to_h1c.vtc
 reg-tests/http-rules/headers_bin.vtc
+reg-tests/http-rules/http-err-fail.vtc
 reg-tests/http-rules/http_after_response.vtc
 reg-tests/http-rules/http_auth.vtc
 reg-tests/http-rules/http_return.vtc
@@ -281,6 +283,10 @@ reg-tests/startup/check_condition.vtc
 reg-tests/startup/default_rules.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
+reg-tests/stick-table/sc_counters.vtc
+reg-tests/stick-table/sc_gpc_gpt.vtc
+reg-tests/stick-table/src_conn_rate.vtc
+reg-tests/stick-table/unknown_key.vtc
 reg-tests/stream/set-retries.vtc
 reg-tests/stream/test_content_switching.vtc
 reg-tests/stream/unique-id-from-proxy.vtc
