@@ -28,4 +28,5 @@ After persistence: with both active servers full and a backup enabled by `set we
 %U differs by two bytes on a refused request with a 15 kB head (case 41); after an interim response C retries under retry-on, ours does not (retries.py 100 1, seeds 44 and 65); the warning about two equal dynamic cookies comes at the
 start only, not when a command computes them anew.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: log/last_rule.vtc, sample_fetches/conn_addresses.vtc, sample_fetches/http_request.vtc, sample_fetches/tcpinfo_counters.vtc, sample_fetches/tcpinfo_rtt.vtc.
+sample_fetches/h2_stream_state.vtc needs fs.* and bs.* of HTTP/2 streams on both sides and txn.sess_term_state (actions-rest).
 """

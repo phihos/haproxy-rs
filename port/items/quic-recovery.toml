@@ -1,6 +1,6 @@
 title = "QUIC loss detection and congestion control"
 status = "ready"
-priority = 9
+priority = 4
 depends_on = ["quic-frames"]
 touches = ["crates/hap-quic/src/recovery/"]
 subsystems = []

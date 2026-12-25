@@ -1,6 +1,6 @@
 title = "Runtime API: adding and removing servers and backends"
 status = "ready"
-priority = 9
+priority = 3
 depends_on = ["cli-core", "server-queues", "balance-algorithms", "checks-runtime", "lua-filters"]
 touches = ["crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/server/"]
 subsystems = []
