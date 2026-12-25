@@ -10,4 +10,5 @@ details = """
 digest, hmac, sha2, secure_memcmp, aes_gcm_*, aes_cbc_*, jwt_header_query, jwt_payload_query, jwt_verify*, jwt_decrypt_*. Pure Rust, no ring and no aws-lc; look at what graviola gives first. Comparisons of secrets take
 constant time. A token comes from the network: no panic, no accepted signature that C refuses, and the reverse.
 Proof: the reg-tests of jwt, jwe, aes, hmac, digest and sha2, and compare-with-c-internals with damaged tokens.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: converter/aes_cbc.vtc, converter/aes_gcm.vtc, jwt/jws_verify.vtc, jwt/jwt_decrypt.vtc, jwt/jwt_decrypt_direct_cek.vtc, jwt/jwt_verify_ecdsa_sig_len.vtc.
 """

@@ -11,4 +11,6 @@ monitor-uri and monitor fail (health checks of load balancers in front of us use
 sequential clients to one thread), cpu-map, cpu-policy, numa settings and ulimits that have no effect today. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 One queue per backend and server serves all thread groups; C has one per group, so the order across groups can differ.
 Where round robin starts: in 10 starts the reference took s1 first six times and s2 four times, ours always s1 (name-redispatch of cases_options.py). Find out what decides it in C (threads, or a random start) before changing anything.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: checks/http-monitor-uri.vtc, proxy/monitor.vtc, connection/tcp_to_http_upgrade.vtc, server/abnsz.vtc, seamless-reload/abns_socket.vtc.
+Also here, planned nowhere before: `tcp-request content switch-mode` (a TCP stream becomes HTTP/1 or HTTP/2, filters and use-server included) and abnsz@ addresses.
 """

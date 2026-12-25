@@ -14,4 +14,5 @@ Remove the lines of crates/hap-sample/src/served.rs this implements: when(...) c
 From logging-core: formats in rules other than `capture` do not affect yet when a stream is logged, in C they do; the fetches txn.sess_term_state and txn.conn_retries.
 The fetches cur_*_timeout are part of this item, not of samples-connection: set_timeout.vtc reads them.
 The converter debug and the conditions of when(...) which served.rs still lists.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: compression/large_buffers.vtc, http-rules/tarpit_deny_drop.vtc, log/txn_state.vtc.
 """

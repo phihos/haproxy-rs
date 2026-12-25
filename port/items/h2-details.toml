@@ -18,4 +18,5 @@ Scripts are in .claude/skills/compare-http-exchanges/scripts, run by h2frames.py
 - CPU of a refused stream with logging was 1.7 to 2.2 times C's: h2flood.py <binary> empty-headers over-limit reset-after. Measure again on an idle machine.
 - Memory when answers pile up behind a closed window: 120 MB against 83 MB with 40 connections of 100 streams.
 - `retry-on 500` with HTTP/2 clients retries half as often as C (wretr 4 against 8 for a GET and a POST with retries 2); HTTP/1.1 is right. This one second.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/connect_tunnels.vtc, http-messaging/drop_trailers.vtc, http-messaging/h2_1xx_clen_to_h1.vtc, http-messaging/h2_connect_1xx.vtc, http-messaging/h2_desync_attacks.vtc, http-messaging/http_1xx_responses.vtc, http-messaging/http_hardening_h2.vtc, http-messaging/http_hardening_trailers.vtc, http-messaging/protocol_upgrade.vtc, http-messaging/truncated_response.vtc.
 """

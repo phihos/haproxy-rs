@@ -27,4 +27,5 @@ Seen by stats-page: listener counters rise when a stream ends, not while it runs
 After persistence: with both active servers full and a backup enabled by `set weight`, C gives a new request to the backup, ours queues it (seed 12, case 22 of cookies.py; C's ready_srv in assign_server_and_queue() is the suspect);
 %U differs by two bytes on a refused request with a 15 kB head (case 41); after an interim response C retries under retry-on, ours does not (retries.py 100 1, seeds 44 and 65); the warning about two equal dynamic cookies comes at the
 start only, not when a command computes them anew.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: log/last_rule.vtc, sample_fetches/conn_addresses.vtc, sample_fetches/http_request.vtc, sample_fetches/tcpinfo_counters.vtc, sample_fetches/tcpinfo_rtt.vtc.
 """

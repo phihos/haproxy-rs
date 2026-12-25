@@ -20,4 +20,5 @@ SHA-1 is tls-sha1. RSA client keys of 1024 bits where crt-ignore-err ignores the
 After tls-sha1 (crates/hap-tls/src/crypto): MD5 on lists at every level and on certificates at level 0, as OpenSSL accepts them; SHA-224; RSASSA-PSS with SHA-1; parameters of signature algorithms which OpenSSL ignores, above
 all a SHA-256 RSA algorithm without the NULL, which real certificates have. At ssl-security-level 4 and 5 six cases of `verify none` towards servers are accepted by ours and refused by C (handshake key checks:
 certificates.py --server --signatures --global-level 4): this one first.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/ssl_curves.vtc, ssl/ssl_errors.vtc, ssl/tls12_ssl_crt-list_filters.vtc.
 """

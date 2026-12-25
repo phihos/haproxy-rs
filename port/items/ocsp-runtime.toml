@@ -8,4 +8,5 @@ upstream = ["src/ssl_ocsp.c"]
 vtc = ["reg-tests/ssl/show_ssl_ocspresponse.vtc"]
 details = """
 Requests and answers checked as OpenSSL does, the update task with its delays, the log lines, ocsp commands of the runtime API, stapling in handshakes. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/ocsp_auto_update.vtc, ssl/ocsp_client_check.vtc.
 """

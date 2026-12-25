@@ -8,4 +8,6 @@ upstream = ["src/quic_sock.c, src/quic_rules.c, src/xprt_quic.c, src/quic_cli.c,
 vtc = []
 details = """
 Sockets per listener and per connection, datagrams to the thread that owns the connection, quic-initial rules, retry and its threshold, the command show quic, counters, the feature QUIC which lets 56 tests run. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/h3_drop_trailers.vtc, http-messaging/h3_trailers.vtc, qmux/h3_clr.vtc.
+Also here, planned nowhere before: HTTP/3 over TCP with TLS and in clear (qmux, src/mux_quic_qstrm.c or what the pinned source calls it). Make it an item of its own if it is large.
 """

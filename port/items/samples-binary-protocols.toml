@@ -12,4 +12,5 @@ protobuf, ungrpc, fix_is_valid, fix_tag_value, mqtt_is_valid, mqtt_field_value w
 the length of the input, and results on truncated messages as in C, including "more data needed".
 Also here: eth.*, ip.*, tcp.*, udp.* (src/net_helper.c) and rfc7239_* (src/http_ext.c), registered by sample-registry; `-f` files of the ACLs req_ssl_ver and req.ssl_ver hold dotted versions, as inline patterns do.
 Proof: the C functions over random and mutated messages (compare-with-c-internals), `strict.py` for the groups; reg-tests/converter/fix.vtc, mqtt.vtc and the sample_fetches tests for gRPC once HTTP rules run.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-rules/forwarded-header-7239.vtc, protobuf/grpc.vtc, protobuf/nested_and_flat.vtc, protobuf/ungrpc_realign.vtc.
 """

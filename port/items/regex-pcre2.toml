@@ -16,4 +16,5 @@ groups. A valid pattern neither library can run (recursion, verbs) is accepted w
 Then drop the entry about error texts from docs/DEVIATIONS.md, or bring me the single cases which cannot match.
 Proof: the reference's libpcre2 through ctypes: hundreds of thousands of random and mutated patterns, valid and broken, comparing accept, text and offset, and for valid ones the captures on random subjects.
 Matching must not become slower than linear for patterns regex::bytes can run.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-rules/map_redirect.vtc.
 """

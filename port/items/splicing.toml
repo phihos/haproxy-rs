@@ -8,4 +8,5 @@ upstream = ["src/raw_sock.c: splice", "src/stream.c, src/mux_h1.c: fast forward"
 vtc = []
 details = """
 option splice-*, maxpipes, tune.pipesize, the counters and the fetches or log fields that show it. The result for users is speed and counters: measure both. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/http_bodyless_spliced_response.vtc, http-messaging/http_splicing.vtc, http-messaging/http_splicing_chunk.vtc.
 """
