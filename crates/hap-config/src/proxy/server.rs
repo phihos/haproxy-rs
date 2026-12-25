@@ -510,6 +510,20 @@ pub(super) fn is_quic(address: &ParsedAddr) -> bool {
     address.sock_type == SockType::Dgram && address.transport == SockType::Stream
 }
 
+/// Whether a list of protocols, as TLS has it, names HTTP/0.9 over QUIC and not
+/// HTTP/3.
+fn only_hq_interop(mut alpn: Option<&[u8]>) -> bool {
+    let mut names = Vec::new();
+    while let Some((&length, rest)) = alpn.and_then(<[u8]>::split_first) {
+        let Some((name, rest)) = rest.split_at_checked(length.into()) else {
+            break;
+        };
+        names.push(name);
+        alpn = Some(rest);
+    }
+    names.contains(&&b"hq-interop"[..]) && !names.contains(&&b"h3"[..])
+}
+
 /// The address of a local peer whose `server` line names none.
 fn no_address() -> ParsedAddr {
     ParsedAddr {
@@ -920,6 +934,9 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     let quic = parsed.address.as_ref().is_some_and(is_quic);
     parsed.settings.quic = quic;
     check_protocols(line, prefix, &mut parsed.settings, quic)?;
+    if quic && kind != Kind::Default && only_hq_interop(parsed.settings.ssl.alpn.as_deref()) {
+        line.context.not_served(b"server 'alpn hq-interop' over QUIC");
+    }
     if kind != Kind::Default {
         for what in ssl::unusable(&parsed.settings) {
             line.context
