@@ -22,6 +22,8 @@ pub struct SampleState {
     pub patterns: PatternStore,
     /// The fetches and converters scripts have registered.
     pub keywords: Arc<Keywords>,
+    /// The filters scripts have registered so far.
+    pub lua_filters: Vec<(Vec<u8>, hap_lua::api::FilterClassInfo)>,
     /// `proc` variables that rules declare.
     pub proc_vars: Vec<VarDesc>,
     /// The fetches and converters in use that the runtime cannot answer.

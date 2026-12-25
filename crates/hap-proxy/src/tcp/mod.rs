@@ -10,6 +10,7 @@
 //! - [`header`]: the PROXY protocol header sent to a server.
 
 pub mod content;
+mod filtering;
 pub mod handshake;
 pub mod header;
 pub mod pipe;

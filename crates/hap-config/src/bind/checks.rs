@@ -705,7 +705,6 @@ impl BindLine {
                 "bind proto",
             ),
             (self.idle_ping != 0, "bind idle-ping"),
-            (!self.threads.is_empty(), "bind thread"),
             (
                 !matches!(self.shards, BindShards::ByGroup | BindShards::Count(1))
                     && self.shards_given,

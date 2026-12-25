@@ -3,7 +3,9 @@
 use hap_sample::Keywords;
 
 use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
-use super::{Reply, Scalar, Shared, applet, c_bytes, channel, http, lock, run::act, samples};
+use super::{
+    Reply, Scalar, Shared, applet, c_bytes, channel, filter, http, lock, run::act, samples,
+};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua, Ref};
@@ -14,6 +16,7 @@ pub(crate) struct Classes {
     reply: Ref,
     pub(super) http: Ref,
     pub(super) channel: Ref,
+    pub(super) message: Ref,
     pub(super) applet_tcp: Ref,
     pub(super) applet_http: Ref,
     fetches: Ref,
@@ -27,6 +30,7 @@ pub(crate) struct Values {
     fetches: TableRef,
     converters: TableRef,
     channel: TableRef,
+    message: TableRef,
 }
 
 impl Classes {
@@ -52,6 +56,7 @@ impl Classes {
             fetches: table(&self.fetches),
             converters: table(&self.converters),
             channel: table(&self.channel),
+            message: table(&self.message),
         }
     }
 }
@@ -64,6 +69,10 @@ pub(crate) struct Stream {
     pub response: bool,
     /// The function cannot end the stream (`HLUA_TXN_NOTERM`): a fetch.
     pub noterm: bool,
+    /// The function is a callback of a filter.
+    pub filter: bool,
+    /// The object is the channel or message the callback is given, which shows the filter's own window.
+    pub own: bool,
 }
 
 /// A table of the class `class` which holds `stream`.
@@ -73,6 +82,18 @@ fn holder(lua: &mut Lua, class: TableRef, stream: Stream) -> Result<TableRef, Lu
     lua.raw_set(object, Value::Int(0), data)?;
     lua.set_metatable(Value::Table(object), Some(class));
     Ok(object)
+}
+
+/// An HTTPMessage object, with its `channel`.
+pub(crate) fn message(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
+    let object = holder(lua, classes.message, stream)?;
+    let channel = Stream {
+        own: false,
+        ..stream
+    };
+    let channel = holder(lua, classes.channel, channel)?;
+    lua.set_field(object, "channel", Value::Table(channel))?;
+    Ok(Value::Table(object))
 }
 
 /// The fields `f`, `sf`, `c` and `sc` of `object`; those of a service cannot fetch from the buffers.
@@ -323,6 +344,8 @@ fn done(lua: &mut Lua, data: &Shared) -> Outcome {
     if stream.noterm {
         return Err(exit(lua, &data, act::CONTINUE));
     }
+    // A filter's callback returns `filter.ERROR` to end the stream.
+    let in_filter = stream.filter;
     let reply = match lua.arg(2) {
         Value::Table(table) if lua.top() >= 2 => Some(read_reply(lua, table)?),
         _ => None,
@@ -333,7 +356,11 @@ fn done(lua: &mut Lua, data: &Shared) -> Outcome {
         };
         let reply = reply.filter(|_| txn.is_http());
         let sent = txn.done(reply);
-        let action = if sent { act::ABORT } else { act::ERROR };
+        let action = match sent {
+            true if in_filter => -1,
+            true => act::ABORT,
+            false => act::ERROR,
+        };
         Err(exit(lua, &data, action))
     })))
 }
@@ -654,6 +681,8 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
     let converters = lua.create_ref(Value::Table(converters))?;
     let channel = class(lua, data, &channel::METHODS)?;
     let channel = lua.create_ref(Value::Table(channel))?;
+    let message = class(lua, data, &filter::METHODS)?;
+    let message = lua.create_ref(Value::Table(message))?;
     let applets = applet::classes(lua, data)?;
     let applet_tcp = lua.create_ref(Value::Table(applets.tcp))?;
     let applet_http = lua.create_ref(Value::Table(applets.http))?;
@@ -666,5 +695,6 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
         fetches,
         converters,
         channel,
+        message,
     })
 }

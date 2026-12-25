@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
-    Service, Shared, c_bytes, concat, lock, run::act,
+    Service, Shared, c_bytes, concat, filter, lock, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -210,7 +210,7 @@ fn done(lua: &mut Lua, data: &Shared) -> Outcome {
     Err(lua.raise(top))
 }
 
-fn wake_time(lua: &mut Lua, data: &Shared) -> Outcome {
+pub(super) fn wake_time(lua: &mut Lua, data: &Shared) -> Outcome {
     if lock(data).running.is_none() {
         return nothing();
     }
@@ -565,15 +565,6 @@ fn register_cli(lua: &mut Lua, data: &Shared) -> Outcome {
     unserved(data, "core.register_cli")
 }
 
-fn register_filter(lua: &mut Lua, data: &Shared) -> Outcome {
-    check_args(lua, 3, "register_filter")?;
-    body_only(lua, data, "register_filter")?;
-    c_string(lua, 1)?;
-    lua.check_type(2, Type::Table)?;
-    check_function(lua, 3)?;
-    unserved(data, "core.register_filter")
-}
-
 fn register_task(lua: &mut Lua, data: &Shared) -> Outcome {
     if lua.top() < 1 {
         return Err(lua.error_from_host("register_task: <func> argument is required"));
@@ -667,7 +658,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         ("register_action", register_action),
         ("register_service", register_service),
         ("register_cli", register_cli),
-        ("register_filter", register_filter),
+        ("register_filter", filter::register_filter),
         ("yield", core_yield),
         ("wait", wait),
         ("set_nice", set_nice),
@@ -708,7 +699,8 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     ] {
         constant(lua, table, name, value)?;
     }
-    add(lua, data, table, "wake_time", wake_time)
+    add(lua, data, table, "wake_time", wake_time)?;
+    filter::open(lua, data)
 }
 
 fn use_native_mailers_config(lua: &mut Lua, data: &Shared) -> Outcome {

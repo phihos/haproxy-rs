@@ -1,0 +1,211 @@
+//! The filters of a `mode tcp` stream: what they are told and the bytes they let through.
+//! C: filters.c: flt_start_analyze, flt_xfer_data, flt_end_analyze
+
+use hap_sample::Direction;
+use tokio::time::Instant;
+
+use super::pipe::{Pipe, Side};
+use crate::filters::{self, Failed, Filters, Step, Which};
+use crate::lua::pipe_side;
+use crate::stream::Stream;
+
+/// What a direction had when its filters were last called.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    received: u64,
+    written: u64,
+    ended: bool,
+}
+
+fn seen(pipe: &Pipe, side: Side) -> Seen {
+    let other = match side {
+        Side::Client => Side::Server,
+        Side::Server => Side::Client,
+    };
+    Seen {
+        received: pipe.total(side),
+        written: pipe.written(other),
+        ended: pipe.ended(side),
+    }
+}
+
+/// The end of a stream whose filter has failed, in `phase`.
+fn failed(stream: &mut Stream<'_>, failed: &Failed, phase: u8) {
+    let cause = match failed {
+        Failed::Error => b'P',
+        _ => b'L',
+    };
+    stream.end(&[cause, phase]);
+    if let Some(pipe) = &mut stream.pipe {
+        pipe.abort();
+    }
+}
+
+/// Holds the stream for a filter which answered `filter.WAIT`.
+async fn wait(stream: &mut Stream<'_>, direction: Direction) -> bool {
+    let wake = stream.filters.as_ref().and_then(|f| f.wake(direction));
+    let Some(pipe) = &mut stream.pipe else {
+        return false;
+    };
+    pipe.step(wake).await;
+    !pipe.closed(Side::Client)
+}
+
+/// `channel_start_analyze` of `which`, until no filter waits. False if the stream ends here.
+async fn analyse(stream: &mut Stream<'_>, which: Which) -> bool {
+    let (direction, phase) = match which {
+        Which::Response => (Direction::Response, b'D'),
+        _ => (Direction::Request, b'R'),
+    };
+    while let Some(chain) = stream.filters.clone() {
+        match chain.start(which, stream) {
+            Ok(Step::Done) => break,
+            Ok(Step::Wait) => {
+                if !wait(stream, direction).await {
+                    return false;
+                }
+            }
+            Err(error) => {
+                failed(stream, &error, phase);
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The frontend's filters come with the stream (`flt_stream_init`).
+pub(super) async fn start(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let frontend = stream.session.frontend;
+    match filters::attach(&shared, frontend, stream) {
+        Ok(chain) => stream.filters = chain,
+        Err(_) => {
+            stream.end(b"IC");
+            return false;
+        }
+    }
+    analyse(stream, Which::Frontend).await
+}
+
+/// The backend is chosen: its filters join (`flt_set_stream_backend`).
+pub(super) async fn set_backend(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let (frontend, backend) = (stream.session.frontend, stream.backend);
+    let mut chain = stream.filters.take();
+    let attached = filters::attach_backend(&shared, &mut chain, frontend, backend, stream);
+    stream.filters = chain;
+    if attached.is_err() {
+        stream.end(b"IC");
+        return false;
+    }
+    backend == frontend || analyse(stream, Which::Backend).await
+}
+
+/// Has the filters of `direction` look at what has come, and sends on what they let through.
+fn pass(stream: &mut Stream<'_>, chain: &Filters, direction: Direction) -> Result<usize, Failed> {
+    let side = pipe_side(direction);
+    let Some(pipe) = &stream.pipe else {
+        return Ok(0);
+    };
+    let held = (pipe.received(side).len(), pipe.ended(side));
+    let count = chain.tcp_payload(direction, stream, held)?;
+    if let Some(pipe) = &mut stream.pipe {
+        pipe.forward(side, count);
+    }
+    Ok(count)
+}
+
+/// Before the server is connected: what the request's data filters see already (`flt_xfer_data`). False if
+/// the stream ends here.
+pub(super) async fn request(stream: &mut Stream<'_>) -> bool {
+    let Some(chain) = stream.filters.clone() else {
+        return true;
+    };
+    if let Some(pipe) = &mut stream.pipe {
+        // Whatever comes now waits for the response's filters too.
+        pipe.hold_response();
+        if !chain.filters_data(Direction::Request) {
+            return true;
+        }
+        pipe.filter(Side::Client);
+    }
+    if let Err(error) = pass(stream, &chain, Direction::Request) {
+        failed(stream, &error, b'R');
+        return false;
+    }
+    true
+}
+
+/// From the server's connection to the end of the stream.
+pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
+    // What went to the server with its connection has made room.
+    let sent = stream
+        .pipe
+        .as_ref()
+        .is_some_and(|pipe| pipe.written(Side::Server) > 0);
+    if sent
+        && chain.filters_data(Direction::Request)
+        && let Err(error) = pass(stream, &chain, Direction::Request)
+    {
+        failed(stream, &error, b'D');
+        return;
+    }
+    if !analyse(stream, Which::Response).await {
+        return;
+    }
+    let directions = [Direction::Response, Direction::Request];
+    if let Some(pipe) = &mut stream.pipe {
+        if chain.filters_data(Direction::Response) {
+            pipe.filter(Side::Server);
+        }
+        pipe.release_response();
+    }
+    let mut last: [Option<Seen>; 2] = [None; 2];
+    let mut over = [false; 2];
+    loop {
+        let mut again = false;
+        for (at, direction) in directions.into_iter().enumerate() {
+            let side = pipe_side(direction);
+            let Some(pipe) = &stream.pipe else {
+                return;
+            };
+            if over[at] || pipe.closed(Side::Client) {
+                continue;
+            }
+            let now = seen(pipe, side);
+            let due = chain.wake(direction).is_some_and(|at| at <= Instant::now());
+            if chain.filters_data(direction) && (last[at] != Some(now) || due) {
+                last[at] = Some(now);
+                if let Err(error) = pass(stream, &chain, direction) {
+                    failed(stream, &error, b'D');
+                    return;
+                }
+                // What goes out at once makes room.
+                again = true;
+            }
+            let Some(pipe) = &stream.pipe else {
+                return;
+            };
+            // Nothing more will come, and all of it is out.
+            if pipe.ended(side) && pipe.received(side).is_empty() {
+                over[at] = true;
+                if let Ok(Step::Done) = chain.end_analyze(direction, stream) {
+                    chain.close(direction);
+                }
+            }
+        }
+        let wake = directions
+            .into_iter()
+            .filter_map(|direction| chain.wake(direction))
+            .min();
+        let Some(pipe) = &mut stream.pipe else {
+            return;
+        };
+        if pipe.finished() {
+            return;
+        }
+        let until = if again { Some(Instant::now()) } else { wake };
+        pipe.step(until).await;
+    }
+}

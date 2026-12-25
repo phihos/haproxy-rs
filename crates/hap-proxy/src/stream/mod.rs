@@ -18,6 +18,7 @@ mod captures;
 pub mod client;
 pub mod context;
 mod count;
+mod filtering;
 pub(crate) mod options;
 mod phases;
 pub(crate) mod queue;
@@ -49,6 +50,7 @@ use crate::session::Session;
 use crate::tcp::pipe::Pipe;
 use crate::tcp::prefetch::Head;
 use client::{Client, Request};
+pub(crate) use filtering::end as end_filters;
 pub(crate) use phases::switching;
 pub(crate) use transfer::connect_options;
 
@@ -368,6 +370,7 @@ impl<'a> Stream<'a> {
             self.shut_down(cause);
             Outcome::Close
         });
+        filtering::end(&mut self).await;
         // What came for a tunnel which did not stand was still received.
         let early = client.split().0.early().min(self.request.free_data());
         self.record.bytes_in += early as u64;

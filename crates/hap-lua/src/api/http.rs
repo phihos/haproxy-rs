@@ -86,7 +86,7 @@ fn del_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outco
 }
 
 /// `hlua_http_add_hdr`: values which would end a line are refused, with whatever is on top of the stack.
-fn header_to_add(lua: &mut Lua) -> Result<(Vec<u8>, Vec<u8>), LuaError> {
+pub(super) fn header_to_add(lua: &mut Lua) -> Result<(Vec<u8>, Vec<u8>), LuaError> {
     let name = string(lua, 2)?;
     let value = string(lua, 3)?;
     let breaks = |text: &[u8]| text.iter().any(|c| matches!(c, 0 | b'\r' | b'\n'));

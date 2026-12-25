@@ -164,6 +164,7 @@ pub struct Shared {
     pub global: Global,
     /// The Lua states.
     pub(crate) lua: crate::lua::Engine,
+    pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// Nothing but logs goes to standard error (`-q`, or in the background).
     pub quiet: bool,
     pub logs: Logs,

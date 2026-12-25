@@ -6,16 +6,55 @@ use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
-    Applet, ChannelEdit, ChannelState, Coroutine, Edit, Host, OwnProxy, Part, PatternError,
-    PatternOp, Reply, Scalar, Txn,
+    Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, MessageState, OwnProxy,
+    Part, PatternError, PatternOp, Reply, Scalar, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
 
 use super::{send_error, send_line};
+use crate::filters::Window;
+use crate::filters::body::Body;
 use crate::http_rules::{Target, remove_headers, rewrite};
 use crate::runtime::Shared;
 use crate::tcp::pipe::Side;
+
+/// The connection which sends what goes `direction`.
+pub(crate) fn pipe_side(direction: Direction) -> Side {
+    side(direction == Direction::Response)
+}
+
+/// What the callback of a filter which runs sees of its stream.
+pub(crate) struct FilterView<'a> {
+    /// The direction the callback is for.
+    pub direction: Direction,
+    /// It is the payload callback, which may look at the data and change it.
+    pub payload: bool,
+    /// The bodies of the directions are being filtered.
+    pub in_body: [bool; 2],
+    /// What the last payload callback of each had in front of it.
+    pub seen: [Window; 2],
+    /// What the callback which runs has in front of it, without the head.
+    pub window: &'a mut Window,
+    /// The size of the head, which the first call of the payload callback counts in front of the window.
+    pub headers: usize,
+    /// The body, of an HTTP stream in the payload callback.
+    pub body: Option<&'a mut Body>,
+    /// Nothing more comes from where the message comes from.
+    pub closed: bool,
+}
+
+impl FilterView<'_> {
+    /// Whether an object of `direction` is the one whose data the callback may change.
+    fn owns(&self, response: bool, own: bool) -> bool {
+        own && self.payload && self.direction == direction(response)
+    }
+}
+
+/// The payload of `message` as HTX counts it.
+fn htx_data(message: &Message) -> usize {
+    message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum()
+}
 
 fn side(response: bool) -> Side {
     if response { Side::Server } else { Side::Client }
@@ -37,6 +76,8 @@ pub(super) struct StreamHost<'a> {
     pub done: Option<Option<Box<Message>>>,
     /// The buffers of the service which runs.
     pub applet: Option<&'a mut dyn Applet>,
+    /// The callback of a filter which runs.
+    pub filter: Option<FilterView<'a>>,
 }
 
 /// `hlua_smp2lua`
@@ -181,18 +222,25 @@ impl Txn for StreamHost<'_> {
         }
     }
 
-    fn channel(&mut self, response: bool) -> ChannelState {
+    fn channel(&mut self, response: bool, own: bool) -> ChannelState {
         let size = self.target.shared().global.tune.bufsize as usize;
         let http = self.target.is_http();
+        let window = self
+            .filter
+            .as_ref()
+            .filter(|view| view.owns(response, own))
+            .map(|view| *view.window);
+        let filter = own && self.filter.is_some();
         match self.target.tcp_pipe() {
             Some(pipe) => {
                 let side = side(response);
                 let input = pipe.received(side).len();
                 let output = pipe.output(side);
                 ChannelState {
+                    filter,
                     http,
-                    input,
-                    output,
+                    input: window.map_or(input, |w| w.len),
+                    output: output + window.map_or(0, |w| w.offset),
                     room: pipe.room(side),
                     size,
                     may_recv: input + output < pipe.limit(side),
@@ -201,12 +249,22 @@ impl Txn for StreamHost<'_> {
                 }
             }
             None => {
-                // `htx->data`, without what the blocks themselves take.
-                let message = self.target.message_mut(direction(response));
-                let used: usize = message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum();
+                let used = htx_data(self.target.message_mut(direction(response)));
+                // C: the whole of a buffer with a message in it counts as its input.
+                let input = match self.filter.as_ref() {
+                    // Once a body is filtered, what has been there has gone on.
+                    Some(view) if filter && !view.owns(response, own) => {
+                        match used > 0 && !view.in_body[usize::from(response)] {
+                            true => size,
+                            false => 0,
+                        }
+                    }
+                    _ => used,
+                };
                 ChannelState {
+                    filter,
                     http: true,
-                    input: used,
+                    input,
                     room: size.saturating_sub(used),
                     size,
                     may_recv: used < size,
@@ -216,21 +274,209 @@ impl Txn for StreamHost<'_> {
         }
     }
 
-    fn channel_input(&mut self, response: bool) -> Vec<u8> {
-        let pipe = self.target.tcp_pipe();
-        pipe.map_or_else(Vec::new, |pipe| pipe.received(side(response)).to_vec())
+    fn channel_input(&mut self, response: bool, own: bool) -> Vec<u8> {
+        let window = self
+            .filter
+            .as_ref()
+            .filter(|view| view.owns(response, own))
+            .map(|view| *view.window);
+        let Some(pipe) = self.target.tcp_pipe() else {
+            return Vec::new();
+        };
+        let input = pipe.received(side(response));
+        match window {
+            Some(window) => {
+                let from = window.offset.min(input.len());
+                input[from..window.end().min(input.len())].to_vec()
+            }
+            None => input.to_vec(),
+        }
     }
 
-    fn channel_edit(&mut self, response: bool, edit: ChannelEdit) {
+    fn channel_edit(&mut self, response: bool, own: bool, edit: ChannelEdit) {
+        let view = self.filter.as_mut().filter(|view| view.owns(response, own));
         let Some(pipe) = self.target.tcp_pipe() else {
             return;
         };
         let side = side(response);
+        let Some(view) = view else {
+            match edit {
+                ChannelEdit::Splice { at, remove, insert } => {
+                    pipe.rewrite(side, at, remove, &insert);
+                }
+                ChannelEdit::Send(data) => pipe.send(side, &data),
+                ChannelEdit::Forward(count) => pipe.forward(side, count),
+            }
+            return;
+        };
+        // A filter works on its window, and what it sends or forwards it has no more in front of it.
+        let window = &mut *view.window;
         match edit {
-            ChannelEdit::Splice { at, remove, insert } => pipe.rewrite(side, at, remove, &insert),
-            ChannelEdit::Send(data) => pipe.send(side, &data),
-            ChannelEdit::Forward(count) => pipe.forward(side, count),
+            ChannelEdit::Splice { at, remove, insert } => {
+                pipe.rewrite(side, window.offset + at, remove, &insert);
+                window.len = window.len + insert.len() - remove;
+            }
+            ChannelEdit::Send(data) => {
+                pipe.rewrite(side, window.offset, 0, &data);
+                window.offset += data.len();
+            }
+            ChannelEdit::Forward(count) => {
+                let count = count.min(window.len);
+                window.offset += count;
+                window.len -= count;
+            }
         }
+    }
+
+    fn in_payload(&mut self, response: bool, own: bool) -> bool {
+        self.filter
+            .as_ref()
+            .is_some_and(|view| view.owns(response, own))
+    }
+
+    fn message_state(&mut self, response: bool, own: bool) -> MessageState {
+        let size = self.target.shared().global.tune.bufsize as usize;
+        let capacity = self.target.shared().message_capacity();
+        let message = self.target.message_mut(direction(response));
+        let (used, eom, taken) = (htx_data(message), message.eom(), message.used());
+        let Some(view) = &self.filter else {
+            return MessageState::default();
+        };
+        let at = usize::from(response);
+        let running = view.direction == direction(response);
+        let in_body = view.in_body[at];
+        let body = view.body.as_deref().filter(|_| running);
+        // What this filter has in front of it, or had in its last payload callback.
+        let window = if running && view.payload && own {
+            Window {
+                offset: view.window.offset + view.headers,
+                len: view.window.len,
+            }
+        } else if in_body && own {
+            view.seen[at]
+        } else {
+            Window {
+                offset: 0,
+                len: used,
+            }
+        };
+        let (visible, ended, held) = match body {
+            Some(body) => (view.window.end() >= body.len(), body.ended, body.len()),
+            // Only a message which has ended is passed on as a whole.
+            None => (true, eom || in_body, used),
+        };
+        let room = capacity.saturating_sub(taken.max(held));
+        MessageState {
+            in_body,
+            input: window.len,
+            output: window.offset,
+            visible,
+            ended,
+            closed: view.closed,
+            may_recv: held < size,
+            full: room == 0,
+            output_closed: false,
+            room,
+        }
+    }
+
+    fn body(&mut self, _response: bool) -> Vec<u8> {
+        let Some(view) = &self.filter else {
+            return Vec::new();
+        };
+        let body = view.body.as_deref();
+        body.map_or_else(Vec::new, |body| {
+            body.data(view.window.offset, view.window.end()).to_vec()
+        })
+    }
+
+    fn body_edit(&mut self, _response: bool, edit: BodyEdit) {
+        let Some(view) = &mut self.filter else {
+            return;
+        };
+        let Some(body) = view.body.as_deref_mut() else {
+            return;
+        };
+        let window = &mut *view.window;
+        match edit {
+            BodyEdit::Splice { at, remove, insert } => {
+                let from = window.offset + at;
+                let before = body.len();
+                body.splice(from, (from + remove).min(window.end()), &insert);
+                window.len = (window.len + body.len()).saturating_sub(before);
+            }
+            BodyEdit::Pass(count) => {
+                let count = count.min(window.len);
+                window.offset += count;
+                window.len -= count;
+            }
+            BodyEdit::Ended(ended) => body.ended = ended,
+        }
+    }
+
+    fn start_line(&mut self, response: bool) -> Option<[Vec<u8>; 3]> {
+        let message = self.target.message_mut(direction(response));
+        if response {
+            let line = message.status_line()?;
+            Some([line.version.clone(), line.code.clone(), line.reason.clone()])
+        } else {
+            let line = message.request_line()?;
+            Some([line.name.clone(), line.uri.clone(), line.version.clone()])
+        }
+    }
+
+    fn set_body_len(&mut self, response: bool, length: Option<u64>) -> bool {
+        let message = self.target.message_mut(direction(response));
+        let flags = |message: &Message| {
+            let line = message.status_line().map(|l| l.flags);
+            line.or_else(|| message.request_line().map(|l| l.flags))
+        };
+        let Some(flags) = flags(message) else {
+            return false;
+        };
+        let framing = LineFlags::VER_11 | LineFlags::XFER_LEN;
+        match length {
+            None => {
+                if flags.has(LineFlags::CHNK) {
+                    return true;
+                }
+                // C's mux does not keep a connection whose request had no body to announce.
+                let added = if !response && flags.has(LineFlags::BODYLESS) {
+                    message.add_header(b"connection", b"close", true)
+                } else {
+                    Ok(())
+                };
+                if added.is_err()
+                    || message
+                        .add_header(b"transfer-encoding", b"chunked", true)
+                        .is_err()
+                {
+                    return false;
+                }
+                remove_headers(message, NameMatch::Exact(b"content-length"));
+                message.change_line_flags(
+                    framing | LineFlags::XFER_ENC | LineFlags::CHNK,
+                    LineFlags::CLEN | LineFlags::BODYLESS,
+                );
+            }
+            Some(length) => {
+                remove_headers(message, NameMatch::Exact(b"content-length"));
+                let length = length.to_string();
+                if message
+                    .add_header(b"content-length", length.as_bytes(), true)
+                    .is_err()
+                {
+                    return false;
+                }
+                let mut clear = LineFlags::BODYLESS;
+                if flags.has(LineFlags::CHNK) {
+                    remove_headers(message, NameMatch::Exact(b"transfer-encoding"));
+                    clear |= LineFlags::XFER_ENC | LineFlags::CHNK;
+                }
+                message.change_line_flags(framing | LineFlags::CLEN, clear);
+            }
+        }
+        true
     }
 
     fn headers(&mut self, response: bool) -> Vec<(Vec<u8>, Vec<u8>)> {

@@ -7,13 +7,13 @@ use std::time::Duration;
 use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::Direction;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
 use super::phases::{self, ResponseRules};
 use super::transfer;
 use super::{Outcome, Stream};
-use crate::filters::{Facts, Filters};
+use crate::filters::{Facts, Failed, Filters, Step as FilterStep, Which};
 use crate::log;
 use crate::lua::Wake;
 use crate::server::millis;
@@ -31,6 +31,8 @@ enum End<'r> {
     Rule(phases::Intercept<'r>),
     /// The response cannot go on.
     Broken,
+    /// A filter of the response ends the stream, at its start or later.
+    Filter(Failed),
 }
 
 /// Where the response of the service stands on its way to the client.
@@ -42,6 +44,11 @@ struct Outgoing<'a> {
     skips_rules: bool,
     content: ResponseContent<'a>,
     head_done: bool,
+    /// The filters have seen the response's start and its head.
+    started: bool,
+    filtered_head: bool,
+    /// A filter waits, to be asked again.
+    waits: bool,
     /// A part of the response has been given to the client.
     sent: bool,
     /// The service has no more to add.
@@ -101,6 +108,21 @@ impl Outgoing<'_> {
         io: &mut Io,
         (timeout, early): (Option<Duration>, bool),
     ) -> Result<bool, End<'r>> {
+        self.waits = false;
+        if let Some(filters) = &self.filters
+            && !self.started
+        {
+            match filters
+                .start(Which::Response, stream)
+                .map_err(End::Filter)?
+            {
+                FilterStep::Done => self.started = true,
+                FilterStep::Wait => {
+                    self.waits = true;
+                    return Ok(false);
+                }
+            }
+        }
         let took = take_response(stream, io);
         self.took = took != 0;
         stream.record.bytes_out += took;
@@ -126,9 +148,7 @@ impl Outgoing<'_> {
             self.facts.status = status;
             if let Some(filters) = &self.filters {
                 self.facts.body_size = 0;
-                filters
-                    .borrow_mut()
-                    .response_received(&stream.response, self.facts);
+                filters.response_received(&stream.response, self.facts);
             }
         }
         let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
@@ -176,9 +196,11 @@ impl Outgoing<'_> {
             if self.skips_rules {
                 self.rules.done = true;
             } else {
-                phases::response_rules(shared, stream, &mut self.rules)
-                    .await
-                    .map_err(End::Rule)?;
+                phases::response_rules(shared, stream, &mut self.rules).map_err(End::Rule)?;
+                if let Some(delay) = self.rules.pause.take() {
+                    sleep(delay).await;
+                    return Ok(false);
+                }
                 if !self.rules.done {
                     return Ok(false);
                 }
@@ -194,24 +216,41 @@ impl Outgoing<'_> {
                 stream.status = line.status;
             }
             log::response_read(stream);
-            if let Some(filters) = &self.filters {
-                filters
-                    .borrow_mut()
-                    .headers(Direction::Response, &mut stream.response, self.facts);
+        }
+        if let Some(filters) = &self.filters
+            && !self.filtered_head
+        {
+            let step = filters.headers(Direction::Response, self.facts, stream);
+            match step.map_err(End::Filter)? {
+                FilterStep::Done => self.filtered_head = true,
+                FilterStep::Wait => {
+                    self.waits = true;
+                    return Ok(false);
+                }
             }
         }
-        if stream.response.is_empty() && !stream.response.eom() {
+        let data_filters = self
+            .filters
+            .as_ref()
+            .filter(|f| f.filters_data(Direction::Response));
+        if stream.response.is_empty() && !stream.response.eom() && data_filters.is_none() {
             return Ok(false);
         }
-        let mut filtered = match &self.filters {
-            Some(filters) => filters
-                .borrow_mut()
-                .payload(Direction::Response, &mut stream.response)
-                .map_err(|_| End::Broken)?,
-            None => None,
-        };
+        let mut filtered = None;
+        if let Some(filters) = data_filters
+            && !client.complete()
+        {
+            let mut taken = std::mem::replace(&mut stream.response, Message::new(0));
+            let given = filters.payload(Direction::Response, &mut taken, Some(stream), false);
+            stream.response = Message::new(shared.message_capacity());
+            filtered = given.map_err(End::Filter)?;
+        }
         let message = filtered.as_mut().unwrap_or(&mut stream.response);
         if message.is_empty() && !message.eom() {
+            self.waits = data_filters.is_some();
+            if client.complete() {
+                self.finish(stream)?;
+            }
             return Ok(false);
         }
         self.sent = true;
@@ -223,12 +262,33 @@ impl Outgoing<'_> {
         // The message goes back to being empty and open.
         stream.response = Message::new(shared.message_capacity());
         written.map_err(|_| End::Broken)?;
-        if client.complete()
-            && let Some(filters) = &self.filters
-        {
-            filters.borrow_mut().completed(Direction::Response);
+        if client.complete() {
+            self.finish(stream)?;
+        } else {
+            self.waits = self
+                .filters
+                .as_ref()
+                .is_some_and(|f| f.filters_data(Direction::Response));
         }
         Ok(true)
+    }
+
+    /// The whole response has gone to the client.
+    fn finish<'r>(&mut self, stream: &mut Stream<'_>) -> Result<(), End<'r>> {
+        let Some(filters) = &self.filters else {
+            return Ok(());
+        };
+        if filters.filters_data(Direction::Response)
+            && filters
+                .http_end(Direction::Response, stream)
+                .map_err(End::Filter)?
+                == FilterStep::Wait
+        {
+            self.waits = true;
+            return Ok(());
+        }
+        filters.completed(Direction::Response);
+        Ok(())
     }
 }
 
@@ -244,10 +304,16 @@ fn internal_error(shared: &Shared, io: &mut Io) {
 fn hand_over(stream: &mut Stream<'_>, filters: &Option<Filters>, io: &mut Io) -> Result<(), ()> {
     let mut request = std::mem::replace(&mut stream.request, Message::new(0));
     let filtered = match filters {
-        Some(filters) => filters
-            .borrow_mut()
-            .payload(Direction::Request, &mut request)
-            .map_err(|_| ())?,
+        Some(filters) => {
+            let filtered = filters.payload(Direction::Request, &mut request, Some(stream), false);
+            let filtered = filtered.map_err(|_| ())?;
+            if filters.sent_end(Direction::Request) {
+                filters
+                    .http_end(Direction::Request, stream)
+                    .map_err(|_| ())?;
+            }
+            filtered
+        }
         None => None,
     };
     let mut request = filtered.unwrap_or(request);
@@ -294,6 +360,9 @@ pub(super) async fn run<C: Client>(
         skips_rules: service.skips_response_rules(),
         content: ResponseContent::new(&shared.proxies[stream.backend]),
         head_done: false,
+        started: false,
+        filtered_head: false,
+        waits: false,
         sent: false,
         ended: false,
         took: false,
@@ -301,10 +370,37 @@ pub(super) async fn run<C: Client>(
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
     let mut chunk = Message::new(capacity);
+    let held_back =
+        |filters: &Option<Filters>| filters.as_ref().map_or(0, |f| f.held(Direction::Request));
     let end = {
         let (mut request, mut response) = client.split();
-        io.input_ended = request.complete();
+        io.input_ended = request.complete() && held_back(&filters) == 0;
         loop {
+            // What the filters held back goes to the service as it takes what it has.
+            if let Some(filters) = &filters
+                && filters.held(Direction::Request) > 0
+                && !io.input_full()
+            {
+                let mut empty = Message::new(0);
+                let given = filters.payload(Direction::Request, &mut empty, Some(stream), false);
+                let Ok(given) = given else {
+                    break Some(End::Refused(400));
+                };
+                if let Some(mut given) = given {
+                    while let Some(block) = given.pop_front() {
+                        if let Block::Data(data) = block {
+                            io.receive(&data);
+                        }
+                    }
+                }
+                io.input_ended = request.complete() && filters.held(Direction::Request) == 0;
+                if filters.sent_end(Direction::Request) {
+                    let step = filters.http_end(Direction::Request, stream);
+                    if step.is_err() {
+                        break Some(End::Refused(400));
+                    }
+                }
+            }
             let mut step = None;
             if !out.ended {
                 let mut now = service.run(&mut io, stream);
@@ -342,14 +438,19 @@ pub(super) async fn run<C: Client>(
             if step == Some(Step::Failed) {
                 break Some(End::Broken);
             }
-            if response.complete() {
+            if response.complete() && !out.waits {
                 break None;
             }
             if out.ended && response.is_tunnel() {
                 break None;
             }
             // What makes it worth another turn at once: room which has just been made, or what is left over.
-            let room = delivered || out.took;
+            let drains = held_back(&filters) > 0
+                && !io.input_full()
+                && filters
+                    .as_ref()
+                    .is_some_and(|f| f.moved(Direction::Request));
+            let room = delivered || out.took || drains;
             let mut until = match step {
                 Some(Step::Wait(at)) if !room => at,
                 Some(Step::Wait(_) | Step::Yield | Step::Done | Step::Failed) => {
@@ -358,6 +459,13 @@ pub(super) async fn run<C: Client>(
                 None if delivered => Some(Instant::now()),
                 None => None,
             };
+            if let Some(at) = filters
+                .as_ref()
+                .filter(|_| out.waits)
+                .and_then(|f| f.wake(Direction::Response))
+            {
+                until = Some(until.map_or(at, |u| u.min(at)));
+            }
             match out.rules.lua {
                 Some(Wake::Now) => until = Some(Instant::now()),
                 Some(Wake::After(millis)) => {
@@ -420,12 +528,12 @@ pub(super) async fn run<C: Client>(
                     stream.body_sizes[0] = request.body_size();
                     let filtered = match &filters {
                         Some(filters) => {
-                            filters.borrow_mut().payload(Direction::Request, &mut chunk)
+                            filters.payload(Direction::Request, &mut chunk, Some(stream), false)
                         }
                         None => Ok(None),
                     };
                     let Ok(filtered) = filtered else {
-                        break Some(End::Refused(500));
+                        break Some(End::Refused(400));
                     };
                     let mut message = filtered
                         .unwrap_or_else(|| std::mem::replace(&mut chunk, Message::new(capacity)));
@@ -435,7 +543,7 @@ pub(super) async fn run<C: Client>(
                         }
                     }
                     chunk = Message::new(capacity);
-                    io.input_ended = request.complete();
+                    io.input_ended = request.complete() && held_back(&filters) == 0;
                 }
                 Some(Err(RequestError::Closed | RequestError::Reset)) => break Some(End::Gone),
                 Some(Err(RequestError::TimedOut)) => {
@@ -450,6 +558,14 @@ pub(super) async fn run<C: Client>(
         None => {}
         Some(End::Rule(intercept)) => return phases::answer(stream, client, intercept).await,
         Some(End::Broken) => return Outcome::Close,
+        Some(End::Filter(failed)) => {
+            stream.end(if out.sent { b"PD" } else { b"PH" });
+            if let (Failed::Reply(message), false) = (failed, out.sent) {
+                let reply = transfer::Local::Made(message);
+                return transfer::answer(stream, client, reply).await;
+            }
+            return Outcome::Close;
+        }
         Some(End::Gone) => {
             if !out.sent {
                 stream.status = 400;

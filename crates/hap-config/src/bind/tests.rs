@@ -22,7 +22,7 @@ fn options_are_kept() {
     );
     assert_eq!(second.tls.verify, ClientVerify::Optional);
     assert_eq!(second.tls.alpn.as_deref(), Some(&b""[..]));
-    assert_eq!(second.unserved(), ["bind thread"]);
+    assert!(second.unserved().is_empty());
 }
 
 #[test]

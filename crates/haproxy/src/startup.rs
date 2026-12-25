@@ -306,6 +306,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         patterns,
         http_errors,
         caches,
+        default_filters: proxies.default_filters(),
         proxies: proxies.list,
         env,
         hostname,

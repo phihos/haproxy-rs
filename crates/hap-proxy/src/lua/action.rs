@@ -102,6 +102,7 @@ pub(crate) fn run_action(
         rules,
         done: None,
         applet: None,
+        filter: None,
     };
     let words = Call {
         args: args.to_vec(),

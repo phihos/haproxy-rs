@@ -20,10 +20,11 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
+use super::filtering;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
-use crate::filters::{self, Facts};
+use crate::filters;
 use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Target as _, Verdict, Wait};
 use crate::log;
@@ -87,6 +88,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         stream.body_sizes[0] = request.body_size();
         stream.hardening[0] = Some(request.hardening());
     }
+    if let Err(intercept) = filtering::start(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
     if !stream.upgraded
         && let Err(intercept) = content_rules(stream, client, frontend, None).await
     {
@@ -130,6 +134,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     }
     stream.assign_backend();
     // filters start (BE): filters
+    if let Err(intercept) = filtering::set_backend(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
     if stream.backend != stream.session.frontend {
         // A backend which asks for it where the frontend did not gets the body
         // before its rules (`stream_set_backend`).
@@ -182,7 +189,12 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
-    filter_request(stream);
+    if let Err(intercept) = filtering::headers(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
+    if let Err(intercept) = filtering::body(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
     transfer::run(stream, client).await
 }
 
@@ -210,32 +222,13 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
         stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
-    filter_request(stream);
+    if let Err(intercept) = filtering::headers(stream, client).await {
+        return answer(stream, client, intercept).await;
+    }
     let Some(service) = stream.service.take() else {
         return Outcome::Close;
     };
     super::service::run(stream, client, service).await
-}
-
-/// The request is complete: the filters of both proxies see its head.
-fn filter_request(stream: &mut Stream<'_>) {
-    stream.filters = filters::attach(&stream.shared, stream.session.frontend, stream.backend);
-    let Some(filters) = &stream.filters else {
-        return;
-    };
-    let mut chain = filters.borrow_mut();
-    chain.request_selected(&mut stream.request);
-    let Some(line) = stream.request.request_line() else {
-        return;
-    };
-    let facts = Facts {
-        method: line.method,
-        request_11: line.flags.has(LineFlags::VER_11),
-        status: 0,
-        body_size: stream.body_sizes[0],
-        compressing: false,
-    };
-    chain.headers(Direction::Request, &mut stream.request, facts);
 }
 
 pub(super) async fn answer<C: Client>(
@@ -596,7 +589,7 @@ async fn http_process<'a, C: Client>(
 
 /// What ended the wait of a suspended function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Woken {
+pub(super) enum Woken {
     /// Something the function may look at, or its time.
     Turn,
     /// The client has left.
@@ -607,7 +600,7 @@ enum Woken {
 
 /// Holds a request for a Lua function, until what C wakes the stream for: data from the client, its leaving,
 /// its timeout, or the time the function asked for.
-async fn lua_wait<'a, C: Client>(
+pub(super) async fn lua_wait<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     wake: Wake,
@@ -841,6 +834,8 @@ pub(super) struct ResponseRules {
     at: Position,
     /// A Lua function which waits, for the caller to wake.
     pub lua: Option<Wake>,
+    /// The delay of a rule which holds the response, for the caller to sit out.
+    pub pause: Option<Duration>,
     /// A `wait-for-body` the caller has to see through.
     pub waiting: Option<BodyWait>,
     pub done: bool,
@@ -882,7 +877,7 @@ fn response_proxies<'a>(
 }
 
 /// Runs the `http-response` rules until they are done or one has to wait.
-pub(super) async fn response_rules<'r>(
+pub(super) fn response_rules<'r>(
     shared: &'r Shared,
     stream: &mut Stream<'_>,
     rules: &mut ResponseRules,
@@ -895,8 +890,8 @@ pub(super) async fn response_rules<'r>(
         let sets = sets(proxy, ran, |p| &p.http_response);
         match http_rules::run(&sets, &proxy.name, Phase::Response, stream, &mut rules.at) {
             Verdict::Wait(Wait::Pause(delay)) => {
-                sleep(delay).await;
-                continue;
+                rules.pause = Some(delay);
+                return Ok(());
             }
             Verdict::Wait(Wait::Body {
                 time,

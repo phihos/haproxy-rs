@@ -8,7 +8,7 @@ use hap_config::bind::{AccessLevel, SeverityOutput};
 use hap_core::fingerprint::Fingerprint;
 
 use super::input::{self, Command as Line};
-use super::{cache, general, patterns, proxies, servers, stats};
+use super::{cache, filters, general, patterns, proxies, servers, stats};
 use crate::runtime::Shared;
 
 /// The levels of syslog messages have.
@@ -127,6 +127,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     servers::COMMANDS,
     patterns::COMMANDS,
     cache::COMMANDS,
+    filters::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {

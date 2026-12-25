@@ -199,7 +199,7 @@ impl ThreadSet {
     }
 
     /// The threads of each group that the set stands for with these groups.
-    pub(crate) fn resolve(&self, groups: &[ThreadGroup]) -> Result<[u64; GROUPS], Vec<u8>> {
+    pub fn resolve(&self, groups: &[ThreadGroup]) -> Result<[u64; GROUPS], Vec<u8>> {
         let mut found = [0; GROUPS];
         if self.groups == 0 {
             let absolute = &self.words[..WORDS];

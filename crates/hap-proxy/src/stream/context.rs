@@ -144,11 +144,11 @@ impl hap_sample::Context for Stream<'_> {
 
     fn response_compressed(&self) -> bool {
         let filters = self.filters.as_ref();
-        filters.is_some_and(|f| f.borrow().response_compressed())
+        filters.is_some_and(|f| f.response_compressed())
     }
 
     fn response_compression(&self) -> Option<&'static str> {
-        self.filters.as_ref()?.borrow().response_compression()
+        self.filters.as_ref()?.response_compression()
     }
 
     fn server_status(&self) -> Option<u16> {

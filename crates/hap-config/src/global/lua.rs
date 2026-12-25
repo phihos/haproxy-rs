@@ -343,6 +343,14 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         states.load(words, &mut loader)
     };
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
+    let names = states.filter_names();
+    context.proxies.sample.lua_filters = names
+        .into_iter()
+        .filter_map(|name| {
+            let info = states.filter(&name)?;
+            Some((name, info))
+        })
+        .collect();
     loaded.map_err(|LoadError::Message(message)| alert(&[&message]))?;
     for what in states.take_unserved() {
         context.not_served(what.as_bytes());

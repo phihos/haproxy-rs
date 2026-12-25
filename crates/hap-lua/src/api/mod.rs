@@ -10,6 +10,7 @@ mod applet;
 mod channel;
 mod concat;
 mod core;
+mod filter;
 mod http;
 mod load;
 mod map;
@@ -34,8 +35,12 @@ use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
+pub use filter::{
+    BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,
+    MessageState,
+};
 pub use load::LoadError;
-pub use run::{Call, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
+pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use states::{PostInit, States};
 
 /// What the states need of the process.
@@ -181,6 +186,8 @@ pub enum Edit {
 /// What a script can see of one direction of a stream.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChannelState {
+    /// The channel is the one a filter's callback is given.
+    pub filter: bool,
     /// The stream handles messages, so that only the figures can be asked for.
     pub http: bool,
     /// Bytes which have come and have not been sent on (`ci_data`).
@@ -224,14 +231,37 @@ pub trait Txn: Objects {
     fn proxy(&self) -> OwnProxy {
         OwnProxy::default()
     }
-    fn channel(&mut self, _response: bool) -> ChannelState {
+    /// `own` is the channel a filter's callback was given, which shows what the filter has in front of it.
+    fn channel(&mut self, _response: bool, _own: bool) -> ChannelState {
         ChannelState::default()
     }
     /// The bytes of the input of a TCP stream.
-    fn channel_input(&mut self, _response: bool) -> Vec<u8> {
+    fn channel_input(&mut self, _response: bool, _own: bool) -> Vec<u8> {
         Vec::new()
     }
-    fn channel_edit(&mut self, _response: bool, _edit: ChannelEdit) {}
+    fn channel_edit(&mut self, _response: bool, _own: bool, _edit: ChannelEdit) {}
+    /// Whether the data of this object may be looked at and changed: it is the one of the filter's payload
+    /// callback which runs.
+    fn in_payload(&mut self, _response: bool, _own: bool) -> bool {
+        false
+    }
+    /// The message of this side as the running callback sees it.
+    fn message_state(&mut self, _response: bool, _own: bool) -> MessageState {
+        MessageState::default()
+    }
+    /// The data of the body the filter has in front of it, without what follows it.
+    fn body(&mut self, _response: bool) -> Vec<u8> {
+        Vec::new()
+    }
+    fn body_edit(&mut self, _response: bool, _edit: BodyEdit) {}
+    /// The three parts of the start line.
+    fn start_line(&mut self, _response: bool) -> Option<[Vec<u8>; 3]> {
+        None
+    }
+    /// `set_body_len`: chunked without a length. False when the headers have no room.
+    fn set_body_len(&mut self, _response: bool, _length: Option<u64>) -> bool {
+        false
+    }
     /// The header lines of the request or the response, in order.
     fn headers(&mut self, _response: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
         Vec::new()
@@ -342,6 +372,7 @@ pub(crate) enum Function {
     Fetch,
     Converter,
     Service,
+    Filter,
 }
 
 /// What the functions of the API share with their [`State`].
@@ -359,6 +390,8 @@ pub(crate) struct Data {
     pub bool_as_integer: bool,
     /// `register_service`, in the order of registration.
     pub services: Vec<Service>,
+    /// `register_filter`, in the order of registration.
+    pub filters: Vec<filter::Registered>,
     /// What else `register_*` has named, to warn of a second time.
     pub names: Vec<(String, Vec<u8>)>,
     /// `core.register_task` while the configuration was read.
@@ -389,6 +422,8 @@ pub struct State {
     /// The threads of the process, which share the state of `lua-load`.
     pub(crate) threads: u32,
     pub(crate) memory: states::Memory,
+    /// What the last function has registered of the data of a stream.
+    pub(crate) registered: [Option<bool>; 2],
 }
 
 /// A string as C functions see it: up to the first NUL.
@@ -433,6 +468,7 @@ impl State {
             id,
             threads: 1,
             memory,
+            registered: [None; 2],
         })
     }
 

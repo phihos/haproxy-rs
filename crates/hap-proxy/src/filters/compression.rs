@@ -12,7 +12,8 @@ use hap_http::method::Method;
 use hap_sample::Direction;
 use parking_lot::Mutex;
 
-use super::{Facts, Failed, Filter, load};
+use super::{Facts, Failed, Filter, Step, load};
+use crate::http_rules::Target;
 use crate::runtime::Shared;
 use crate::runtime::counters::FreqCounter;
 
@@ -42,6 +43,8 @@ struct CompressionFilter {
     processing: bool,
     /// The response was chosen to be compressed (`HTTP_MSGF_COMPRESSING`).
     compressing: bool,
+    /// The head has been rewritten: the body passes through here.
+    sees_body: bool,
     /// What the call under way has taken and given.
     taken: u64,
     given: u64,
@@ -63,6 +66,7 @@ impl CompressionFilter {
             encoder: None,
             processing: false,
             compressing: false,
+            sees_body: false,
             taken: 0,
             given: 0,
         })
@@ -271,7 +275,7 @@ impl CompressionFilter {
         !over && load::idle_percent() >= shared.global.comp_min_idle
     }
 
-    fn start(&self, algorithm: Algorithm, content: ContentType) -> Encoder {
+    fn begin(&self, algorithm: Algorithm, content: ContentType) -> Encoder {
         let tune = &self.shared.global.tune;
         let level = tune.comp_max_level;
         let format = match algorithm {
@@ -333,7 +337,7 @@ impl CompressionFilter {
         let algorithm = prefer(proxies, |c| c.request_algorithm.as_ref()).copied();
         if let Some(algorithm) = algorithm {
             let content = kind(content_type, Direction::Request);
-            self.encoder = Some(self.start(algorithm, content));
+            self.encoder = Some(self.begin(algorithm, content));
             self.algorithm = Some(algorithm);
         }
     }
@@ -384,7 +388,7 @@ impl CompressionFilter {
             return false;
         }
         let content = kind(content_type, Direction::Response);
-        self.encoder = Some(self.start(algorithm, content));
+        self.encoder = Some(self.begin(algorithm, content));
         true
     }
 
@@ -506,6 +510,33 @@ impl CompressionFilter {
                 .is_ok()
     }
 
+    /// Rewrites the head if the body is to be compressed.
+    fn prepare(&mut self, direction: Direction, message: &mut Message, facts: Facts) -> bool {
+        if direction != self.direction {
+            return false;
+        }
+        let proxies = both(&self.shared, self.backend, self.frontend);
+        let enabled = proxies.into_iter().flatten().any(|c| match direction {
+            Direction::Request => c.requests,
+            Direction::Response => c.responses,
+        });
+        if !enabled {
+            return false;
+        }
+        if direction == Direction::Request {
+            self.prepare_request(message, facts);
+        }
+        let Some(algorithm) = self.algorithm else {
+            return false;
+        };
+        if !self.rewrite_head(message, algorithm) {
+            (self.algorithm, self.encoder) = (None, None);
+            return false;
+        }
+        self.processing = true;
+        true
+    }
+
     fn end_stream(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         if let Some(stream) = self.encoder.as_mut().and_then(|e| e.stream.as_mut()) {
@@ -536,30 +567,22 @@ impl Filter for CompressionFilter {
         }
     }
 
-    fn headers(&mut self, direction: Direction, message: &mut Message, facts: Facts) -> bool {
-        if direction != self.direction {
-            return false;
-        }
-        let proxies = both(&self.shared, self.backend, self.frontend);
-        let enabled = proxies.into_iter().flatten().any(|c| match direction {
-            Direction::Request => c.requests,
-            Direction::Response => c.responses,
-        });
-        if !enabled {
-            return false;
-        }
-        if direction == Direction::Request {
-            self.prepare_request(message, facts);
-        }
-        let Some(algorithm) = self.algorithm else {
-            return false;
-        };
-        if !self.rewrite_head(message, algorithm) {
-            (self.algorithm, self.encoder) = (None, None);
-            return false;
-        }
-        self.processing = true;
-        true
+    fn set_backend(&mut self, backend: usize) {
+        self.backend = backend;
+    }
+
+    fn headers(
+        &mut self,
+        direction: Direction,
+        facts: Facts,
+        target: &mut dyn Target,
+    ) -> Result<Step, Failed> {
+        self.sees_body = self.prepare(direction, target.message_mut(direction), facts);
+        Ok(Step::Done)
+    }
+
+    fn wants_body(&self, direction: Direction) -> bool {
+        direction == self.direction && self.sees_body
     }
 
     fn data(

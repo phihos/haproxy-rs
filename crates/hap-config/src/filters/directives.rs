@@ -7,7 +7,9 @@ use hap_sample::expr::{ArgContext, Expr};
 use super::bwlim::{self, Direction};
 use super::cache;
 use super::compression::{self, Declared};
-use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, trace};
+use hap_lua::api::FilterClassInfo;
+
+use super::{FilterClass, FilterConfig, Instance, Sequence, Side, Toggle, lua, trace};
 use crate::proxy::Caps;
 use crate::proxy::keywords::{Failure, Line, Outcome, Table, alert};
 use crate::proxy::sample::with_env;
@@ -26,6 +28,20 @@ pub(crate) const KEYWORDS: Table = &[
 const REGISTERED: &str = "\n    [BWLIM] bwlim-in\n    [BWLIM] bwlim-out\n    [CACHE] cache\n    \
      [COMP] comp-req\n    [COMP] comp-res\n    [COMP] compression\n    [DECOMP] decomp-req\n    \
      [DECOMP] decomp-res\n    [FCGI] fcgi-app\n    [SPOE] spoe\n    [TRACE] trace";
+
+/// The keywords of `filter`, with those of the scripts in their place (`flt_dump_kws`).
+fn registered(scripts: &[(Vec<u8>, FilterClassInfo)]) -> Vec<u8> {
+    let mut names: Vec<&[u8]> = scripts.iter().map(|(name, _)| name.as_slice()).collect();
+    names.sort_unstable();
+    let split = REGISTERED.find("\n    [SPOE]").unwrap_or(REGISTERED.len());
+    let (before, after) = REGISTERED.split_at(split);
+    let mut list = before.as_bytes().to_vec();
+    for name in names {
+        list.extend([b"\n    [HLUA] lua.", name].concat());
+    }
+    list.extend_from_slice(after.as_bytes());
+    list
+}
 
 /// An alert whose text names the line again, as some of the reference's do.
 fn located(line: &Line, parts: &[&[u8]]) -> Failure {
@@ -87,12 +103,13 @@ fn filter(line: &mut Line) -> Outcome {
         return Err(missing_argument(line));
     }
     let words: Vec<&[u8]> = line.statement.args_from(1).collect();
+    let registered = registered(&line.context.proxies.sample.lua_filters);
     let unknown = || {
         alert(&[
             b"'filter' : unknown keyword '",
             name,
             b"'. Registered keywords :",
-            REGISTERED.as_bytes(),
+            &registered,
         ])
     };
     // What follows a parenthesis is not looked at.
@@ -125,6 +142,21 @@ fn filter(line: &mut Line) -> Outcome {
     if keyword == b"cache" {
         let used = cache::filter_line(line, &words).map_err(failed)?;
         return match words.get(used) {
+            Some(&extra) => Err(leftover(name, extra)),
+            None => Ok(()),
+        };
+    }
+    // A script's filter takes all the words there are (`hlua_filter_parse_fct`).
+    if let Some(script) = keyword.strip_prefix(b"lua.")
+        && let Some(filter) = lua::filter_line(
+            script,
+            &words[1..],
+            &line.context.proxies.sample.lua_filters,
+        )
+    {
+        let (file, number) = (line.context.file.to_vec(), line.context.line);
+        line.proxy.filters.push(filter.0, &file, number);
+        return match words.get(filter.1 + 1) {
             Some(&extra) => Err(leftover(name, extra)),
             None => Ok(()),
         };
@@ -197,7 +229,8 @@ fn bwlim_name(filter: &super::Filter) -> Option<Vec<u8>> {
         FilterConfig::Trace(_)
         | FilterConfig::CompRequest
         | FilterConfig::CompResponse
-        | FilterConfig::Cache(_) => None,
+        | FilterConfig::Cache(_)
+        | FilterConfig::Lua(_) => None,
     }
 }
 
@@ -289,7 +322,10 @@ fn config(line: &mut Line) -> Outcome {
     });
     let served = matches!(
         class,
-        FilterClass::CompRequest | FilterClass::CompResponse | FilterClass::CacheStore
+        FilterClass::CompRequest
+            | FilterClass::CompResponse
+            | FilterClass::CacheStore
+            | FilterClass::Lua
     );
     if !served {
         let what = [b"filter-config ", class_name].concat();

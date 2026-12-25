@@ -481,6 +481,15 @@ impl Proxies {
         }
     }
 
+    /// The filters of the `defaults` sections which can be asked for by name.
+    pub fn default_filters(&self) -> Vec<(Vec<u8>, filters::Filters)> {
+        let named = self.defaults.iter().rev().filter(|d| !d.hidden);
+        named
+            .filter(|d| !d.proxy.name.is_empty())
+            .map(|d| (d.proxy.name.clone(), d.proxy.filters.clone()))
+            .collect()
+    }
+
     /// The frontend or backend (`proxy_find_by_name()`): `#n` asks by number.
     pub fn find(&self, name: &[u8], caps: Caps) -> Option<usize> {
         let fits = |p: &Proxy| p.caps.contains(caps);

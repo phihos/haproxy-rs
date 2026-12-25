@@ -5,16 +5,18 @@
 //! own for `lua-load-per-thread`. No lock is held while a function waits.
 
 mod action;
+mod filter;
 mod host;
 mod service;
 mod task;
 
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hap_lua::api::{KeywordKind, Outcome, RuleKind, State, StreamContext};
+use hap_lua::api::{FilterConf, KeywordKind, Outcome, RuleKind, State, StreamContext};
 use hap_sample::args::Arg;
 use hap_sample::{Data, Sample, flag, opt};
 use parking_lot::{Mutex, MutexGuard};
@@ -22,6 +24,7 @@ use parking_lot::{Mutex, MutexGuard};
 pub(crate) use action::{Pending, Step, run_action};
 pub use hap_lua::api::Wake;
 use host::StreamHost;
+pub(crate) use host::{FilterView, pipe_side};
 pub(crate) use service::service;
 
 use crate::http_rules::Target;
@@ -44,6 +47,8 @@ struct Slot {
     owner: AtomicUsize,
     /// The fetches and converters of the state, known without locking it.
     keywords: Vec<(KeywordKind, Vec<u8>)>,
+    /// The filters registered in it, without `lua.`.
+    filters: Vec<Vec<u8>>,
 }
 
 /// A number no other running thread has, which is not 0.
@@ -82,17 +87,22 @@ impl Drop for Held<'_> {
 #[derive(Default)]
 pub(crate) struct Engine {
     states: Vec<Slot>,
+    /// The copy of its class each `filter` line has, by state, proxy and the line's place among the proxy's
+    /// filters.
+    confs: parking_lot::RwLock<HashMap<(usize, usize, usize), Arc<FilterConf>>>,
 }
 
 impl Engine {
     pub fn new(states: Vec<State>) -> Engine {
         let slot = |state: State| Slot {
             keywords: state.keywords(),
+            filters: state.filter_names(),
             state: Mutex::new(state),
             owner: AtomicUsize::new(0),
         };
         Engine {
             states: states.into_iter().map(slot).collect(),
+            confs: Default::default(),
         }
     }
 
@@ -248,6 +258,7 @@ fn run_keyword(
         rules: proxy,
         done: None,
         applet: None,
+        filter: None,
     };
     let result = engine.lock(at).and_then(|mut state| {
         state.call_keyword(
@@ -355,7 +366,7 @@ fn eprint_bytes(bytes: &[u8]) {
 }
 
 /// `SEND_ERR()`
-fn send_error(shared: &Shared, proxy: Option<usize>, parts: &[&[u8]]) {
+pub(crate) fn send_error(shared: &Shared, proxy: Option<usize>, parts: &[&[u8]]) {
     let message = parts.concat();
     send(shared, proxy, ERR, &message);
     if speaks(shared) {

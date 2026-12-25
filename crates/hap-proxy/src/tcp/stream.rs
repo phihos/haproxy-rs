@@ -18,6 +18,7 @@ use hap_sample::vars::Vars;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep};
 
+use super::filtering;
 use super::handshake::{content_lists, lists};
 use super::header;
 use super::pipe::{Pipe, Side, Timeouts};
@@ -476,6 +477,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
 /// The stream from the accepted connection to its end.
 async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Held>) -> Next {
     let frontend = &shared.proxies[stream.session.frontend];
+    if !filtering::start(stream).await {
+        return Next::End;
+    }
     match inspect_request(stream, content_lists(frontend, None), frontend).await {
         Next::Go => {}
         next => return next,
@@ -491,6 +495,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         return Next::ToHttp;
     }
     stream.assign_backend();
+    if !filtering::set_backend(stream).await {
+        return Next::End;
+    }
     if stream.backend != stream.session.frontend && !stream.abandoned[0] {
         let lists = content_lists(backend, Some(frontend));
         match inspect_request(stream, lists, backend).await {
@@ -520,6 +527,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if inspects {
         client.hold_response();
     }
+    if !filtering::request(stream).await {
+        return Next::End;
+    }
     match connect(stream, shared, held).await {
         Next::Go => {}
         next => return next,
@@ -534,9 +544,14 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
             Next::Go => {}
             next => return next,
         }
-        if let Some(server) = pipe(stream) {
+        if stream.filters.is_none()
+            && let Some(server) = pipe(stream)
+        {
             server.release_response();
         }
+    }
+    if let Some(chain) = stream.filters.clone() {
+        filtering::run(stream, chain).await;
     }
     if let Some(pipe) = pipe(stream) {
         while !pipe.finished() {
@@ -584,6 +599,7 @@ pub(crate) async fn run(
         Next::End
     });
     if !matches!(next, Next::ToHttp) {
+        crate::stream::end_filters(&mut stream).await;
         if let Some(pipe) = &mut stream.pipe {
             pipe.abort();
             stream.record.bytes_in = pipe.total(Side::Client);

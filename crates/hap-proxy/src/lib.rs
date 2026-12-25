@@ -54,6 +54,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
+use hap_config::bind::ThreadGroup;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy, Target};
@@ -139,6 +140,8 @@ pub struct Setup {
     pub caches: Vec<CacheSection>,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
     pub lua: Vec<hap_lua::api::State>,
+    /// The filters of the named `defaults` sections, which the CLI shows.
+    pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// `-q`, or running in the background.
     pub quiet: bool,
 }
@@ -252,6 +255,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     Shared {
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
+        default_filters: std::mem::take(&mut setup.default_filters),
         quiet: setup.quiet,
         logs: log::Logs::new(&global, &proxies),
         client_parser: parser_options(&global, true),
@@ -311,6 +315,36 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     }
 }
 
+/// Which threads accept on the sockets of the `bind` line of `owner` (`bind_complete_thread_setup`): all
+/// without `thread`.
+fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> Arc<[bool]> {
+    let line = match owner {
+        Owner::Frontend { proxy, bind } => &shared.proxies[proxy].binds[bind],
+        Owner::Cli { bind } => &shared.global.stats.sockets[bind],
+    };
+    let bases: Vec<usize> = (0..=threads.iter().map(|t| t.group).max().unwrap_or(0))
+        .map(|group| threads.iter().filter(|t| t.group < group).count())
+        .collect();
+    let groups: Vec<ThreadGroup> = bases
+        .iter()
+        .enumerate()
+        .map(|(group, &base)| ThreadGroup {
+            base: base as u32,
+            count: threads.iter().filter(|t| t.group == group).count() as u32,
+        })
+        .collect();
+    // The configuration's checks have refused a set which names no thread there is.
+    let resolved = line.threads.resolve(&groups).ok();
+    threads
+        .iter()
+        .map(|thread| {
+            let number = thread.index - bases[thread.group];
+            let mask = resolved.as_ref().map_or(u64::MAX, |r| r[thread.group]);
+            number >= 64 || mask & (1 << number) != 0
+        })
+        .collect()
+}
+
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Socket, Receiver)>) {
     let mut global = std::mem::take(&mut setup.global);
@@ -322,6 +356,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
     for (owner, receiver) in std::mem::take(&mut setup.sockets) {
+        let accepting = accepting_threads(&shared, owner, threads);
         let (limit, number) = match owner {
             Owner::Frontend { proxy, bind } => {
                 numbers[proxy] += 1;
@@ -335,7 +370,13 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
         };
         let connections = Arc::new(AtomicU32::new(0));
         sockets.push((
-            Socket::new(owner, shared.listeners.len(), connections.clone(), limit),
+            Socket::new(
+                owner,
+                shared.listeners.len(),
+                connections.clone(),
+                limit,
+                accepting,
+            ),
             receiver,
         ));
         shared.listeners.push(ListenerState {
@@ -358,6 +399,9 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
     let on_thread_start = setup.on_thread_start.clone();
     let threads = std::mem::take(&mut setup.threads);
     let (shared, sockets) = prepare(&mut setup, &threads);
+    if shared.lua.init_filters(&shared, threads.len()).is_err() {
+        return 1;
+    }
     let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
     let running = match runtime::start(&shared, &threads, sockets, on_thread_start) {
         Ok(running) => running,

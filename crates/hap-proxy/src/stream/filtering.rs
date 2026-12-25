@@ -1,0 +1,199 @@
+//! The request side of a stream with filters before a server is connected to, and what ends both sides.
+//! C: http_ana.c and stream.c: the filter analysers among the others (`AN_REQ_FLT_*`, `AN_RES_FLT_END`)
+
+use hap_http::message::Message;
+use hap_sample::Direction;
+use tokio::time::{Instant, sleep_until};
+
+use super::Stream;
+use super::client::{Client, Request};
+use super::phases::{self, Intercept, Woken};
+use crate::filters::{self, Facts, Failed, Step, Which};
+use crate::log;
+use crate::lua::Wake;
+
+/// How a filter which fails ends a stream still in its request's analysis: `state` is the second letter of
+/// the termination state.
+pub(super) fn request_failure<'a>(
+    stream: &mut Stream<'_>,
+    failed: Failed,
+    state: u8,
+) -> Intercept<'a> {
+    match failed {
+        Failed::Error => Intercept::Error(400, [b'P', state]),
+        Failed::Refused => Intercept::Error(400, [b'L', state]),
+        Failed::Reply(message) => Intercept::Made(message, *b"LR"),
+        Failed::Closed => {
+            stream.close_without_status();
+            Intercept::Abort(*b"LR")
+        }
+    }
+}
+
+/// When a filter which waits for the request is to be asked again.
+fn wake(stream: &Stream<'_>, direction: Direction) -> Wake {
+    let at = stream.filters.as_ref().and_then(|f| f.wake(direction));
+    match at {
+        Some(at) => {
+            let left = at.saturating_duration_since(Instant::now());
+            Wake::After(left.as_millis() as u64 + 1)
+        }
+        None => Wake::Event,
+    }
+}
+
+/// Holds the request for a filter which answered `filter.WAIT`.
+async fn wait<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    deadline: &mut Option<Instant>,
+) -> Result<(), Intercept<'a>> {
+    let wake = wake(stream, Direction::Request);
+    match phases::lua_wait(stream, client, wake, deadline).await? {
+        Woken::Turn => Ok(()),
+        Woken::Gone => Err(Intercept::Abort(*b"CR")),
+        Woken::Late => Err(Intercept::Abort(*b"cR")),
+    }
+}
+
+/// The frontend's filters come with the stream, and see the request before anything else does
+/// (`flt_stream_init`, `AN_REQ_FLT_START_FE`).
+pub(super) async fn start<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let shared = stream.shared.clone();
+    let frontend = stream.session.frontend;
+    match filters::attach(&shared, frontend, stream) {
+        Ok(filters) => stream.filters = filters,
+        Err(_) => return Err(Intercept::Abort(*b"IC")),
+    }
+    analyse(stream, client, Which::Frontend).await
+}
+
+async fn analyse<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    which: Which,
+) -> Result<(), Intercept<'a>> {
+    let mut deadline = None;
+    while let Some(filters) = stream.filters.clone() {
+        match filters.start(which, stream) {
+            Ok(Step::Done) => break,
+            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+        }
+    }
+    Ok(())
+}
+
+/// The backend is chosen: its filters join and see the request (`flt_set_stream_backend`,
+/// `AN_REQ_FLT_START_BE`).
+pub(super) async fn set_backend<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let shared = stream.shared.clone();
+    let (frontend, backend) = (stream.session.frontend, stream.backend);
+    let mut filters = stream.filters.take();
+    let attached = filters::attach_backend(&shared, &mut filters, frontend, backend, stream);
+    stream.filters = filters;
+    if attached.is_err() {
+        return Err(Intercept::Abort(*b"IC"));
+    }
+    if backend == frontend {
+        return Ok(());
+    }
+    analyse(stream, client, Which::Backend).await
+}
+
+/// The request's head is about to be forwarded: what the filters make of it
+/// (`AN_REQ_HTTP_INNER`, `AN_REQ_FLT_HTTP_HDRS`).
+pub(super) async fn headers<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let Some(filters) = stream.filters.clone() else {
+        return Ok(());
+    };
+    filters.request_selected(&mut stream.request);
+    let mut deadline = None;
+    loop {
+        let Some(line) = stream.request.request_line() else {
+            return Ok(());
+        };
+        let facts = Facts {
+            method: line.method,
+            request_11: line.flags.has(hap_http::message::LineFlags::VER_11),
+            status: 0,
+            body_size: stream.body_sizes[0],
+            compressing: false,
+        };
+        match filters.headers(Direction::Request, facts, stream) {
+            Ok(Step::Done) => return Ok(()),
+            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+        }
+    }
+}
+
+/// Takes what the request has of its body through the filters, before a server is connected to
+/// (`http_request_forward_body`). The rest follows as it comes.
+pub(super) async fn body<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let Some(filters) = stream.filters.clone() else {
+        return Ok(());
+    };
+    let mut message = std::mem::take(&mut stream.request);
+    let filtered = filters.payload(Direction::Request, &mut message, Some(stream), false);
+    match filtered {
+        Ok(Some(filtered)) => stream.request = filtered,
+        Ok(None) => stream.request = message,
+        Err(failed) => {
+            stream.request = message;
+            return Err(request_failure(stream, failed, b'R'));
+        }
+    }
+    // What has been passed on makes room, for which the filters are asked again.
+    let passed = log::payload(&stream.request) > 0;
+    if passed && !client.split().0.complete() && !filters.sent_end(Direction::Request) {
+        let mut empty = Message::new(0);
+        match filters.payload(Direction::Request, &mut empty, Some(stream), false) {
+            Ok(Some(mut given)) => {
+                while let Some(block) = given.pop_front() {
+                    // The message has its room: it held this a moment ago.
+                    let _ = stream.request.push(block);
+                }
+            }
+            Ok(None) => {}
+            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+        }
+    }
+    let mut deadline = None;
+    while filters.sent_end(Direction::Request) {
+        match filters.http_end(Direction::Request, stream) {
+            Ok(Step::Done) => break,
+            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+            Err(failed) => return Err(request_failure(stream, failed, b'H')),
+        }
+    }
+    Ok(())
+}
+
+/// Both directions are through, or the stream ends (`AN_REQ_FLT_END`, `AN_RES_FLT_END`): every filter is
+/// told, and what waits is asked again only at the time it has named.
+pub(crate) async fn end(stream: &mut Stream<'_>) {
+    let Some(filters) = stream.filters.clone() else {
+        return;
+    };
+    for direction in [Direction::Request, Direction::Response] {
+        while let Ok(Step::Wait) = filters.end_analyze(direction, stream) {
+            let Some(at) = filters.wake(direction) else {
+                break;
+            };
+            sleep_until(at).await;
+        }
+    }
+}

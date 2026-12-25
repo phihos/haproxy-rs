@@ -132,6 +132,54 @@ pub struct Call {
     pub service: Option<Box<ServiceCall>>,
 }
 
+/// The callbacks a filter may have.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Callback {
+    StartAnalyze,
+    EndAnalyze,
+    HttpHeaders,
+    HttpPayload,
+    HttpEnd,
+    TcpPayload,
+}
+
+impl Callback {
+    pub const ALL: [Callback; 6] = [
+        Callback::StartAnalyze,
+        Callback::EndAnalyze,
+        Callback::HttpHeaders,
+        Callback::HttpPayload,
+        Callback::HttpEnd,
+        Callback::TcpPayload,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Callback::StartAnalyze => "start_analyze",
+            Callback::EndAnalyze => "end_analyze",
+            Callback::HttpHeaders => "http_headers",
+            Callback::HttpPayload => "http_payload",
+            Callback::HttpEnd => "http_end",
+            Callback::TcpPayload => "tcp_payload",
+        }
+    }
+
+    /// Given the channel rather than the HTTPMessage.
+    pub(super) fn takes_channel(self) -> bool {
+        matches!(
+            self,
+            Callback::StartAnalyze | Callback::EndAnalyze | Callback::TcpPayload
+        )
+    }
+}
+
+/// What a callback of a filter left behind.
+pub(super) struct Ran {
+    pub value: Option<Value>,
+    pub wake: Option<u64>,
+    pub data: [Option<bool>; 2],
+}
+
 /// The two kinds of keywords scripts register.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KeywordKind {
@@ -142,7 +190,7 @@ pub enum KeywordKind {
 }
 
 /// How a coroutine stopped.
-enum End {
+pub(super) enum End {
     /// With the last value it returned.
     Returned(Option<Value>),
     /// `done()`, with what it left with.
@@ -165,6 +213,8 @@ pub(crate) struct Running {
     pub immediate: bool,
     /// The milliseconds `core.sleep`, `core.wait` and `act.wake_time` asked for.
     pub wake: Option<u64>,
+    /// What a filter's callback has registered, for requests and responses.
+    pub data: [Option<bool>; 2],
 }
 
 /// The timers of one call of [`State::resume`].
@@ -284,7 +334,52 @@ impl State {
         lock(&self.data).services.iter().any(|s| s.name == name)
     }
 
-    fn class_values(&self) -> Option<txn::Values> {
+    /// Runs `function`, a callback of a filter, which cannot wait, to its end.
+    pub(super) fn run_callback(
+        &mut self,
+        function: Value,
+        args: Vec<Value>,
+        context: &mut StreamContext,
+        host: &mut dyn Host,
+    ) -> Result<Ran, Outcome> {
+        let out_of_memory = |_| Outcome::OutOfMemory;
+        let thread = self.lua.create_thread(function).map_err(out_of_memory)?;
+        let anchor = self
+            .lua
+            .create_ref(Value::Thread(thread))
+            .map_err(out_of_memory)?;
+        let mut coroutine = Coroutine {
+            thread,
+            anchor,
+            pending: None,
+            response: false,
+            spent: 0,
+            limit: Limit::Session,
+            given: Vec::new(),
+            state: self.id,
+        };
+        self.registered = [None; 2];
+        let (end, wake) = self.drive(&mut coroutine, args, context, host, false);
+        let data = std::mem::take(&mut self.registered);
+        let result = match end {
+            End::Returned(value) => Ok(Ran { value, wake, data }),
+            End::Exit(value) => Ok(Ran {
+                value: Some(value),
+                wake,
+                data,
+            }),
+            End::Again(_) => Err(Outcome::NotAllowed),
+            End::Failed(outcome) => Err(outcome),
+        };
+        self.lua.release(coroutine.anchor);
+        result
+    }
+
+    pub(super) fn to_integer(&self, value: Value) -> i64 {
+        integer(self, value)
+    }
+
+    pub(super) fn class_values(&self) -> Option<txn::Values> {
         lock(&self.data)
             .classes
             .as_ref()
@@ -315,6 +410,8 @@ impl State {
             http: call.http,
             response,
             noterm: false,
+            filter: false,
+            own: false,
         };
         let mut args = vec![txn::new(&mut self.lua, &classes, stream)?];
         for word in &call.args {
@@ -457,7 +554,10 @@ impl State {
         };
         self.lua.clear_hook();
         coroutine.spent += self.platform.cpu_ms().saturating_sub(timers.started);
-        context.private = lock(&self.data).running.take().and_then(|r| r.private);
+        if let Some(running) = lock(&self.data).running.take() {
+            context.private = running.private;
+            self.registered = running.data;
+        }
         end
     }
 
@@ -519,6 +619,8 @@ impl State {
                         http,
                         response,
                         noterm: true,
+                        filter: false,
+                        own: false,
                     };
                     samples::fetch_arguments(&mut state.lua, &classes, stream, args)
                 }

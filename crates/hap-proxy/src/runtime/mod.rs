@@ -94,7 +94,10 @@ pub(crate) fn start(
     let (alive, ended) = mpsc::channel();
     for &place in places {
         let mut own = Vec::new();
-        for (socket, receiver) in &sockets {
+        for (socket, receiver) in sockets
+            .iter()
+            .filter(|(socket, _)| socket.threads.get(place.index) != Some(&false))
+        {
             own.push((socket.clone(), receiver.try_clone()?));
         }
         let shared = shared.clone();

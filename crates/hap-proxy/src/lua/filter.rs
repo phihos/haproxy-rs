@@ -1,0 +1,204 @@
+//! The states' side of scripts' filters: the copy of its class each `filter` line has, the instances of
+//! streams and their callbacks. C: hlua.c: hlua_filter_init, hlua_filter_init_per_thread
+
+use std::sync::Arc;
+
+use hap_config::filters::FilterConfig;
+use hap_lua::api::{
+    Callback, FilterError, FilterObject, FilterReturn, Host, PatternError, PatternOp, Scalar,
+    StreamContext,
+};
+use hap_sample::Direction;
+
+use super::host::{FilterView, StreamHost, change_pattern, proc_var, warning};
+use super::{Engine, eprint_bytes, send_line, task};
+use crate::http_rules::Target;
+use crate::runtime::Shared;
+
+/// What a filter's parsing function asks of the process, which has no stream yet.
+struct StartHost<'a> {
+    shared: &'a Arc<Shared>,
+}
+
+impl Host for StartHost<'_> {
+    fn log(&mut self, _of_stream: bool, level: u8, message: &[u8]) {
+        send_line(self.shared, None, level, message);
+    }
+
+    fn warning(&mut self, message: &[u8]) {
+        warning(message);
+    }
+
+    fn now(&mut self) -> (i64, u32) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (now.as_secs() as i64, now.subsec_micros())
+    }
+
+    fn proc_var(&mut self, name: &[u8]) -> Option<Scalar> {
+        proc_var(self.shared, name)
+    }
+
+    fn pattern(
+        &mut self,
+        op: PatternOp,
+        file: &[u8],
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), PatternError> {
+        change_pattern(self.shared, op, file, key, value)
+    }
+
+    fn spawn(&mut self, task: hap_lua::api::Coroutine) {
+        task::spawn(self.shared.clone(), task);
+    }
+}
+
+/// `ha_alert()`, which adds nothing to the message.
+fn alert(message: &[u8]) {
+    let head = format!("[ALERT]    ({}) : ", std::process::id());
+    eprint_bytes(&[head.as_bytes(), message].concat());
+}
+
+/// The lines of the proxies which declare a script's filter: the proxy, the place among its filters, the name
+/// and the arguments.
+fn script_filters(shared: &Shared) -> impl Iterator<Item = (usize, usize, &[u8], &[Vec<u8>])> {
+    shared.proxies.iter().enumerate().flat_map(|(at, proxy)| {
+        let filters = proxy.filters.all.iter().enumerate();
+        filters
+            .filter(|_| !proxy.disabled)
+            .filter_map(move |(number, filter)| match &filter.config {
+                FilterConfig::Lua(config) => {
+                    Some((at, number, config.name.as_slice(), config.args.as_slice()))
+                }
+                _ => None,
+            })
+    })
+}
+
+impl Engine {
+    /// Gives every `filter` line of a script's filter the copy of its class: those of `lua-load` once, those
+    /// of `lua-load-per-thread` for each thread. An error ends the start.
+    pub fn init_filters(&self, shared: &Arc<Shared>, threads: usize) -> Result<(), ()> {
+        let states = std::iter::once(None).chain((0..threads).map(Some));
+        for thread in states {
+            let state = thread.map_or(0, |thread| thread + 1);
+            for (proxy, number, name, args) in script_filters(shared) {
+                if (self.filter_state(name, state.saturating_sub(1)) == Some(0)) != (state == 0) {
+                    continue;
+                }
+                let mut host = StartHost { shared };
+                let conf = self
+                    .lock(state)
+                    .ok_or_else(|| b"unknown error".to_vec())
+                    .and_then(|mut lua| lua.init_filter(name, args, &mut host));
+                match conf {
+                    Ok(conf) => {
+                        let key = (state, proxy, number);
+                        self.confs.write().insert(key, Arc::new(conf));
+                    }
+                    Err(error) => {
+                        alert(&[b"Lua filter '", name, b"' : ", &error].concat());
+                        let proxy = String::from_utf8_lossy(&shared.proxies[proxy].name);
+                        match thread {
+                            None => alert(
+                                format!("Failed to initialize filters for proxy '{proxy}'.\n")
+                                    .as_bytes(),
+                            ),
+                            Some(thread) => {
+                                let text = format!(
+                                    "Failed to initialize filters for proxy '{proxy}' for thread \
+                                     {thread}.\n"
+                                );
+                                alert(text.as_bytes());
+                                alert(
+                                    format!("failed to initialize thread {thread}.\n").as_bytes(),
+                                );
+                            }
+                        }
+                        return Err(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Which state has the filter for a stream of `thread`.
+    fn filter_state(&self, name: &[u8], thread: usize) -> Option<usize> {
+        [0, thread + 1].into_iter().find(|&at| {
+            self.states
+                .get(at)
+                .is_some_and(|slot| slot.filters.iter().any(|f| f == name))
+        })
+    }
+
+    /// `new` of the filter line `at.1` of the proxy `at.0`: the state it runs in and what it gave.
+    #[allow(clippy::type_complexity)]
+    pub fn new_filter(
+        &self,
+        (proxy, number): (usize, usize),
+        name: &[u8],
+        target: &mut dyn Target,
+    ) -> Option<(
+        usize,
+        Result<(Option<FilterObject>, [StreamContext; 2]), FilterError>,
+    )> {
+        let state = self.filter_state(name, target.thread_index())?;
+        let conf = self.confs.read().get(&(state, proxy, number)).cloned()?;
+        let slot = usize::from(state != 0);
+        let mut context = std::mem::take(&mut target.lua_contexts()[slot]);
+        let mut host = StreamHost {
+            rules: target.backend_index(),
+            target,
+            done: None,
+            applet: None,
+            filter: None,
+        };
+        let made = self
+            .lock(state)
+            .map(|mut lua| lua.new_filter(&conf, &mut context, &mut host));
+        host.target.lua_contexts()[slot] = context;
+        Some((state, made?.map(|object| (object, Default::default()))))
+    }
+
+    /// Runs a callback of an instance, and says what `txn:done` has made if it was called. `None` if the
+    /// instance has no such function.
+    #[allow(clippy::type_complexity)]
+    pub fn call_filter(
+        &self,
+        state: usize,
+        object: &FilterObject,
+        (callback, direction): (Callback, Direction),
+        context: &mut StreamContext,
+        (target, view): (&mut dyn Target, FilterView<'_>),
+    ) -> Option<(
+        Result<FilterReturn, FilterError>,
+        Option<Option<Box<hap_http::message::Message>>>,
+    )> {
+        let http = target.is_http();
+        let response = direction == Direction::Response;
+        let mut host = StreamHost {
+            rules: target.backend_index(),
+            target,
+            done: None,
+            applet: None,
+            filter: Some(view),
+        };
+        let ran = self.lock(state).and_then(|mut lua| {
+            lua.call_filter(object, callback, (http, response), context, &mut host)
+        })?;
+        Some((ran, host.done))
+    }
+
+    /// Forgets an instance and what its callbacks kept.
+    pub fn release_filter(&self, state: usize, object: FilterObject, contexts: [StreamContext; 2]) {
+        if let Some(mut lua) = self.lock(state) {
+            lua.release_filter(object);
+            for context in contexts {
+                lua.release(context);
+            }
+        }
+    }
+}

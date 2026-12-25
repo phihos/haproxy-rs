@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use hap_sample::expr::{ArgContext, Expr};
 
 use super::bwlim::{self, Direction};
-use super::{Filter, FilterClass, FilterConfig, Side, cache, compression, trace};
+use super::{
+    Filter, FilterClass, FilterConfig, InstanceInfo, Listed, Side, cache, compression, lua, trace,
+};
 use crate::diag::Diagnostics;
 use crate::proxy::Proxy;
 use crate::proxy::sample::{SampleState, Surroundings};
@@ -32,6 +34,19 @@ impl Instance {
         Instance {
             inherited: true,
             ..self
+        }
+    }
+
+    pub fn listed(&self) -> Listed<'_> {
+        Listed {
+            class: self.class,
+            id: &self.id,
+            enabled: self.enabled,
+            implicit: self.implicit,
+            inherited: self.inherited,
+            file: &self.file,
+            line: self.line,
+            args: &self.args,
         }
     }
 }
@@ -201,6 +216,7 @@ fn configure_one(
             return compression::instance(proxy, class, instance.implicit, &instance.args);
         }
         FilterClass::CacheStore => return cache::instance(instance),
+        FilterClass::Lua => return lua::instance(instance, &state.lua_filters),
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
         // Only `trace` is left of those `is_implemented()` lets through.
@@ -504,6 +520,12 @@ fn flatten(proxy: &mut Proxy, mut configs: Vec<Option<FilterConfig>>, orders: [V
                 explicit: !instance.implicit,
                 file: instance.file.clone(),
                 line: instance.line,
+                instance: Some(Box::new(InstanceInfo {
+                    class: instance.class,
+                    id: instance.id.clone(),
+                    inherited: instance.inherited,
+                    args: instance.args.clone(),
+                })),
             })
         })
         .collect();

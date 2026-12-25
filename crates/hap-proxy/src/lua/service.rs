@@ -217,6 +217,7 @@ impl Service for LuaService {
                 rules,
                 done: None,
                 applet: Some(&mut buffers),
+                filter: None,
             };
             state.resume(coroutine, &mut context, &mut host, true)
         };

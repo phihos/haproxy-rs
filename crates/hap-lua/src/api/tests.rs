@@ -129,7 +129,7 @@ impl Txn for Stream {
         self.done = Some(reply);
         true
     }
-    fn channel(&mut self, _: bool) -> ChannelState {
+    fn channel(&mut self, _: bool, _: bool) -> ChannelState {
         ChannelState {
             input: self.input.len(),
             room: 16 - self.input.len().min(16),
@@ -138,10 +138,10 @@ impl Txn for Stream {
             ..ChannelState::default()
         }
     }
-    fn channel_input(&mut self, _: bool) -> Vec<u8> {
+    fn channel_input(&mut self, _: bool, _: bool) -> Vec<u8> {
         self.input.clone()
     }
-    fn channel_edit(&mut self, _: bool, edit: ChannelEdit) {
+    fn channel_edit(&mut self, _: bool, _: bool, edit: ChannelEdit) {
         if let ChannelEdit::Splice { at, remove, insert } = edit {
             self.input.splice(at..at + remove, insert);
         }
@@ -725,4 +725,66 @@ fn tasks_of_the_load_wait_for_the_threads() {
     assert_eq!(outcome, Outcome::Again(Wake::After(1)));
     assert_eq!(stream.logs, ["false 6 x2"]);
     assert!(state.take_tasks().is_empty());
+}
+
+#[test]
+fn a_filter_is_registered_parsed_and_run() {
+    let script = "
+        local base = { flags = filter.FLT_CFG_FL_HTX }
+        function base:http_payload(txn, msg) return 3 end
+        local F = setmetatable({ id = 'f' }, { __index = base })
+        function F:new() return setmetatable({ tag = self.tag }, { __index = self }) end
+        function F:start_analyze(txn, chn)
+            filter.register_data_filter(self, chn)
+            filter.wake_time(7)
+            return filter.WAIT
+        end
+        function F:http_headers() error('boom') end
+        core.register_filter('f', F, function(conf, args) conf.tag = args[1] end)
+        core.register_filter('f', F, function(conf, args) conf.tag = args[1] end)
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut states = states.expect("loads");
+    assert_eq!(states.filter_names(), [b"f".to_vec()]);
+    assert_eq!(
+        stream.warnings,
+        [
+            "Trying to register filter 'lua.f' more than once. This will become a hard error in version 2.5."
+        ]
+    );
+    // What a class inherits counts as its own.
+    let info = states.filter(b"f").expect("registered");
+    assert!(info.htx);
+    assert!(info.callbacks.has(Callback::StartAnalyze));
+    assert!(info.callbacks.has(Callback::HttpPayload));
+    assert!(!info.callbacks.has(Callback::TcpPayload));
+
+    let mut all = states.post_init(1, &mut stream).expect("starts");
+    let state = &mut all[0];
+    let conf = state
+        .init_filter(b"f", &[b"x".to_vec()], &mut stream)
+        .expect("parsed");
+    let mut context = StreamContext::default();
+    let object = state
+        .new_filter(&conf, &mut context, &mut stream)
+        .expect("runs")
+        .expect("an instance");
+    let call = |state: &mut State, callback, stream: &mut Stream| {
+        let mut context = StreamContext::default();
+        state.call_filter(&object, callback, (true, false), &mut context, stream)
+    };
+    let started = call(state, Callback::StartAnalyze, &mut stream)
+        .expect("a function")
+        .expect("runs");
+    assert_eq!(started.value, Some(0));
+    assert_eq!(started.wake, Some(7));
+    assert_eq!(started.data, [Some(true), None]);
+    // The copy which instances are made of has no metatable, as C's: what was inherited is not found.
+    assert!(call(state, Callback::HttpPayload, &mut stream).is_none());
+    let failed = call(state, Callback::HttpHeaders, &mut stream).expect("a function");
+    assert!(
+        matches!(failed, Err(FilterError::Error(text)) if text.windows(4).any(|w| w == b"boom"))
+    );
+    assert!(call(state, Callback::HttpEnd, &mut stream).is_none());
+    state.release_filter(object);
 }

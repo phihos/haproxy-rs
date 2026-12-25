@@ -15,7 +15,7 @@ use hap_http::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, St
 use hap_http::method::Method;
 use hap_sample::Direction;
 
-use super::{Facts, Failed, Filter};
+use super::{self as filters, Facts, Failed, Filter};
 use crate::http_rules::Target;
 use crate::runtime::counters::epoch_seconds;
 use crate::service::{Io, Service, Step};
@@ -103,7 +103,16 @@ impl Filter for CacheFilter {
         self.disabled |= facts.compressing;
     }
 
-    fn headers(&mut self, direction: Direction, _: &mut Message, _: Facts) -> bool {
+    fn headers(
+        &mut self,
+        _: Direction,
+        _: Facts,
+        _: &mut dyn Target,
+    ) -> Result<filters::Step, Failed> {
+        Ok(filters::Step::Done)
+    }
+
+    fn wants_body(&self, direction: Direction) -> bool {
         direction == Direction::Response && self.writer.is_some()
     }
 
@@ -356,9 +365,11 @@ pub(crate) fn store_rule(stream: &mut Stream<'_>, proxy: &[u8], name: &[u8]) {
         return;
     }
     let filters = stream.filters.clone();
-    let mut chain = filters.as_ref().map(|filters| filters.borrow_mut());
-    let filter = chain.as_mut().and_then(|chain| chain.cache(proxy, cache));
-    if filter.as_ref().is_some_and(|f| f.disabled()) {
+    let mut disabled = false;
+    if let Some(chain) = &filters {
+        chain.with_cache(proxy, cache, |filter| disabled = filter.disabled());
+    }
+    if disabled {
         return;
     }
     let hints_only = entry.config.early_hints == EarlyHints::Only;
@@ -435,8 +446,8 @@ pub(crate) fn store_rule(stream: &mut Stream<'_>, proxy: &[u8], name: &[u8]) {
     writer.expect(usize::try_from(announced).unwrap_or(0));
     // A response cut short by a rule is complete in form only.
     let cut = stream.server_cut;
-    if let Some(filter) = filter.filter(|_| !cut) {
-        filter.store(writer);
+    if let Some(chain) = filters.filter(|_| !cut) {
+        chain.with_cache(proxy, cache, |filter| filter.store(writer));
     }
 }
 

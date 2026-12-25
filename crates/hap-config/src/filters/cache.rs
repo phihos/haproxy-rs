@@ -80,6 +80,7 @@ pub(super) fn add_to_filter_lines(proxy: &mut Proxy) {
             explicit: false,
             file: proxy.file.clone(),
             line: proxy.line,
+            instance: None,
         })
         .collect();
     filters.all.splice(0..0, implied);

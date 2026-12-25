@@ -184,6 +184,8 @@ pub struct Socket {
     at: usize,
     connections: Arc<AtomicU32>,
     max_connections: u32,
+    /// The threads, by number, which accept on it (`thread`).
+    pub threads: Arc<[bool]>,
 }
 
 impl Socket {
@@ -192,12 +194,14 @@ impl Socket {
         at: usize,
         connections: Arc<AtomicU32>,
         max_connections: u32,
+        threads: Arc<[bool]>,
     ) -> Socket {
         Socket {
             owner,
             at,
             connections,
             max_connections,
+            threads,
         }
     }
 }

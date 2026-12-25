@@ -188,6 +188,8 @@ pub struct Pipe {
     request_held: bool,
     /// Rules still look at the response.
     response_held: bool,
+    /// Filters decide what goes on of what the client and the server send.
+    filtered: [bool; 2],
     tunnel: Option<Duration>,
     /// Who ended it first, as the first letter of a termination state: `C`
     /// and `S` for the connection of the client or server failing, `c` and `s`
@@ -222,6 +224,7 @@ impl Pipe {
             reserve: reserve.min(bufsize),
             request_held: true,
             response_held: false,
+            filtered: [false; 2],
             tunnel: None,
             cause: None,
         }
@@ -375,6 +378,11 @@ impl Pipe {
     pub fn release_response(&mut self) {
         self.response_held = false;
         self.settle();
+    }
+
+    /// From now on only what [`Pipe::forward`] names goes on of what `side` sends.
+    pub fn filter(&mut self, side: Side) {
+        self.filtered[side as usize] = true;
     }
 
     /// `timeout tunnel`, for when no rules are left.
@@ -619,8 +627,8 @@ impl Pipe {
     /// Writes to `side` what the other one has sent.
     fn poll_forward(&mut self, side: Side, cx: &mut Context<'_>) -> bool {
         let held = match side {
-            Side::Client => self.response_held,
-            Side::Server => self.request_held,
+            Side::Client => self.response_held || self.filtered[Side::Server as usize],
+            Side::Server => self.request_held || self.filtered[Side::Client as usize],
         };
         let mut progressed = false;
         loop {

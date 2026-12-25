@@ -14,6 +14,7 @@ pub mod cache;
 pub mod compression;
 mod directives;
 mod instances;
+pub mod lua;
 pub mod trace;
 
 #[cfg(test)]
@@ -135,6 +136,7 @@ impl FilterClass {
             self,
             FilterClass::Trace
                 | FilterClass::CacheStore
+                | FilterClass::Lua
                 | FilterClass::CompRequest
                 | FilterClass::CompResponse
                 | FilterClass::BwlimIn
@@ -168,6 +170,8 @@ pub enum FilterConfig {
     CompResponse,
     /// Stores responses in the `cache` section of this name.
     Cache(Vec<u8>),
+    /// A filter a script has registered.
+    Lua(Box<lua::LuaFilter>),
 }
 
 /// A configured filter.
@@ -180,6 +184,30 @@ pub struct Filter {
     pub explicit: bool,
     pub file: Vec<u8>,
     pub line: u32,
+    /// What `filter-config` or the line that implies it says, for `show filter`; none for a `filter` line.
+    pub instance: Option<Box<InstanceInfo>>,
+}
+
+/// What the CLI shows of a filter instance.
+#[derive(Debug, Clone)]
+pub struct InstanceInfo {
+    pub class: FilterClass,
+    pub id: Vec<u8>,
+    pub inherited: bool,
+    pub args: Vec<Vec<u8>>,
+}
+
+/// A filter instance as `show filter instance` prints it.
+#[derive(Debug, Clone)]
+pub struct Listed<'a> {
+    pub class: FilterClass,
+    pub id: &'a [u8],
+    pub enabled: bool,
+    pub implicit: bool,
+    pub inherited: bool,
+    pub file: &'a [u8],
+    pub line: u32,
+    pub args: &'a [Vec<u8>],
 }
 
 /// The filters of a proxy or `defaults` section.
@@ -247,7 +275,39 @@ impl Filters {
             explicit: true,
             file: file.to_vec(),
             line,
+            instance: None,
         });
+    }
+
+    /// The filter instances in the order of `side`. Those of a `defaults` section are in the order of their
+    /// classes: sequences apply to the proxies which inherit them.
+    pub fn listed(&self, side: Side) -> Vec<Listed<'_>> {
+        if !self.instances.is_empty() {
+            let classes = FilterClass::order(side).iter();
+            let of = |class: FilterClass| self.instances.iter().filter(move |i| i.class == class);
+            return classes.flat_map(|&c| of(c)).map(Instance::listed).collect();
+        }
+        let listed = |at: usize| {
+            let filter = self.all.get(at)?;
+            let instance = filter.instance.as_deref()?;
+            FilterClass::order(side)
+                .contains(&instance.class)
+                .then(|| Listed {
+                    class: instance.class,
+                    id: &instance.id,
+                    enabled: filter.enabled,
+                    implicit: !filter.explicit,
+                    inherited: instance.inherited,
+                    file: &filter.file,
+                    line: filter.line,
+                    args: &instance.args,
+                })
+        };
+        match side {
+            Side::Global => (0..self.all.len()).filter_map(listed).collect(),
+            Side::Request => self.request.iter().copied().filter_map(listed).collect(),
+            Side::Response => self.response.iter().copied().filter_map(listed).collect(),
+        }
     }
 
     /// The bandwidth limit of that name; a `defaults` section has none.

@@ -8,6 +8,7 @@
 
 mod cache;
 mod command;
+mod filters;
 mod general;
 mod input;
 mod patterns;

@@ -352,6 +352,36 @@ impl Lua {
         Ok(self.raw_get(table, key))
     }
 
+    /// `lua_getfield`: unlike [`Lua::get_field`] it follows `__index`, a function of which runs with `host`.
+    pub fn index_field(
+        &mut self,
+        table: TableRef,
+        name: &str,
+        host: &mut dyn Host,
+    ) -> Result<Value, LuaError> {
+        let key = self.new_string(name)?;
+        let mut at = Value::Table(table);
+        // A longer chain of tables is taken for a loop.
+        for _ in 0..2000 {
+            if let Value::Table(table) = at {
+                let value = self.raw_get(table, key);
+                if !value.is_nil() {
+                    return Ok(value);
+                }
+            }
+            let handler = self.metamethod(at, Event::Index);
+            if handler.is_function() {
+                let results = self.call_hosted(handler, &[at, key], host)?;
+                return Ok(results.first().copied().unwrap_or(Value::Nil));
+            }
+            if handler.is_nil() {
+                return Ok(Value::Nil);
+            }
+            at = handler;
+        }
+        Err(self.error("'__index' chain too long; possible loop"))
+    }
+
     pub fn set_field(&mut self, table: TableRef, name: &str, value: Value) -> Result<(), LuaError> {
         let key = self.new_string(name)?;
         self.raw_set(table, key, value)

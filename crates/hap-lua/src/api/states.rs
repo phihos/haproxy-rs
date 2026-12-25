@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hap_sample::Keywords;
 
-use super::{Function, Host, LoadError, Platform, RuleKind, Settings, State, lock};
+use super::{
+    FilterClassInfo, Function, Host, LoadError, Platform, RuleKind, Settings, State, lock,
+};
 
 /// What a state counts towards `tune.lua.maxmem`, which limits all states together.
 pub(crate) struct Memory {
@@ -194,6 +196,23 @@ impl States {
         })
     }
 
+    /// The class of the filter `name` (without `lua.`), if a script has registered it.
+    pub fn filter(&mut self, name: &[u8]) -> Option<FilterClassInfo> {
+        let shared = self.shared.filter_class(name);
+        shared.or_else(|| self.first.filter_class(name))
+    }
+
+    /// The filters registered so far.
+    pub fn filter_names(&self) -> Vec<Vec<u8>> {
+        let mut names = self.shared.filter_names();
+        for name in self.first.filter_names() {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// What has been registered that nothing serves yet; each is given once.
     pub fn take_unserved(&mut self) -> Vec<&'static str> {
         let mut all = Vec::new();
@@ -276,13 +295,20 @@ fn check_references(states: &[State], errors: &mut Vec<Vec<u8>>) {
         }
     }
     let threads = &registered[1..];
+    // C looks at the filters after everything else.
+    all.sort_by_key(|function| function.0 == Function::Filter);
     for function in all {
         let name = String::from_utf8_lossy(&function.1);
+        let kind = if function.0 == Function::Filter {
+            "filter"
+        } else {
+            "function"
+        };
         let have = threads.iter().filter(|r| r.contains(function)).count();
         if have != 0 && have != threads.len() {
             errors.push(
                 format!(
-                    "Lua function '{name}' is not referenced in all thread. Expect function in all thread \
+                    "Lua {kind} '{name}' is not referenced in all thread. Expect function in all thread \
                      or in none thread."
                 )
                 .into_bytes(),
@@ -290,7 +316,7 @@ fn check_references(states: &[State], errors: &mut Vec<Vec<u8>>) {
         } else if registered[0].contains(function) == (have != 0) {
             errors.push(
                 format!(
-                    "Lua function '{name}' is referenced both ins shared Lua context (through lua-load) \
+                    "Lua {kind} '{name}' is referenced both ins shared Lua context (through lua-load) \
                      and per-thread Lua context (through lua-load-per-thread). these two context \
                      exclusive."
                 )

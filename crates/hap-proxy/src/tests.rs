@@ -206,6 +206,7 @@ impl Proxying {
             quiet: false,
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
+            default_filters: Vec::new(),
             proxies: std::mem::take(&mut parser.proxies.list),
             env,
             hostname: b"host".to_vec(),
