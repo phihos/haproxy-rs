@@ -113,6 +113,8 @@ enum UploadError {
     Client(RequestError),
     /// The server took nothing for `timeout server`.
     ServerStalled,
+    /// Writing to the server has failed, with its response through.
+    ServerGone,
     /// The request cannot be written as it is; `short` as
     /// [`WriteError::Short`].
     Unwritable {
@@ -137,6 +139,8 @@ struct Progress {
     /// The request is all here and its filters hold some of it, during which the server's time runs.
     request_held: Cell<bool>,
     response_done: Cell<bool>,
+    /// Writing to an HTTP/1 server has failed, before its response was through.
+    server_failed: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
     /// The request as sent to the server asks for an upgrade.
@@ -234,44 +238,58 @@ pub(super) async fn answer<C: Client>(
     let shared = stream.shared.clone();
     let timeout = stream.timeouts.client();
     let drains = client.drains();
-    let complete = {
+    {
         let (mut request, mut response) = client.split();
         stream.sent.res_out += log::payload(&message);
         if response.send(&mut message, 0, timeout).await.is_err() {
             return Outcome::Close;
         }
         if drains {
-            // What is left is the connection's to read, which keeps the
-            // frontend's `timeout client` whatever the stream has set.
-            let frontend = &shared.proxies[stream.session.frontend];
-            let timeout = millis(frontend.timeouts.client);
-            stream.record.bytes_in += drain_request(&mut request, &shared, timeout).await;
+            stream.unread = !request.complete();
+        } else {
+            stream.record.bytes_in += arrived(&mut request, &shared).await;
         }
-        request.complete() || !drains
-    };
-    if complete && client.keeps_alive() {
+    }
+    if client.keeps_alive() {
         Outcome::KeepAlive
     } else {
         Outcome::Close
     }
 }
 
-/// Reads and drops what is left of a request whose response is out.
-/// Returns the bytes read, as logs count them.
-pub(super) async fn drain_request(
-    request: &mut impl Request,
-    shared: &Shared,
-    timeout: Option<std::time::Duration>,
-) -> u64 {
+/// Takes what a stream of HTTP/2 has of its request, which the stream has
+/// received although nothing was done with it. Returns the bytes, as logs
+/// count them.
+async fn arrived(request: &mut impl Request, shared: &Shared) -> u64 {
     let mut read = 0;
     while !request.complete() {
         let mut sink = Message::new(shared.message_capacity());
-        if request.receive(&mut sink, timeout).await.is_err() {
-            break;
+        tokio::select! {
+            biased;
+            received = request.receive(&mut sink, None) => if received.is_err() {
+                break;
+            },
+            () = std::future::ready(()) => break,
         }
         read += log::payload(&sink);
     }
     read
+}
+
+/// Reads and drops what is left of a request whose stream has ended (the mux's
+/// `H1_CS_DRAINING`), and says whether all of it came.
+pub(super) async fn drain_request(
+    request: &mut impl Request,
+    shared: &Shared,
+    timeout: Option<std::time::Duration>,
+) -> bool {
+    while !request.complete() {
+        let mut sink = Message::new(shared.message_capacity());
+        if request.receive(&mut sink, timeout).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
@@ -1022,7 +1040,11 @@ async fn forward<C: Client>(
         if matches!(response_result, Some(Ok(()))) {
             progress.response_done.set(true);
             if !progress.request_done.get() && request_result.is_none() {
-                request_result = Some(request.await);
+                request_result = Some(if progress.server_failed.get() {
+                    Err(UploadError::ServerGone)
+                } else {
+                    request.await
+                });
             }
         }
         (request_result, response_result)
@@ -1112,12 +1134,32 @@ async fn forward<C: Client>(
             {
                 filters.release_backend();
             }
-            // The response is through and the server's window stayed shut on
-            // the rest of the request.
-            if matches!(server, Server::H2(_))
-                && matches!(upload, Some(Err(UploadError::ServerStalled)))
-            {
-                stream.end(b"sD");
+            // The response is through and the rest of the request is not: what
+            // stops it ends the stream (`http_request_forward_body`).
+            let client_closed = matches!(
+                upload,
+                Some(Err(UploadError::Client(
+                    RequestError::Closed | RequestError::Reset
+                )))
+            );
+            match upload {
+                Some(Err(UploadError::Client(error))) => stream.end(match error {
+                    RequestError::Closed | RequestError::Reset => b"CL",
+                    RequestError::TimedOut => b"cL",
+                    RequestError::Invalid(_) => {
+                        stream.front(|c| c.failed_requests += 1);
+                        b"PL"
+                    }
+                }),
+                Some(Err(UploadError::ServerStalled)) => stream.end(b"sD"),
+                Some(Err(UploadError::ServerGone)) => {
+                    stream.both(|c| {
+                        c.failed_responses += 1;
+                        c.server_aborts += 1;
+                    });
+                    stream.end(b"SL");
+                }
+                _ => {}
             }
             // Kept if both messages are through and the server does not close.
             let reusable = !matches!(upload, Some(Err(_)))
@@ -1131,34 +1173,24 @@ async fn forward<C: Client>(
             } else if !progress.server_closed.get() {
                 // A connection a rule has closed is reset instead, and so is
                 // one which is not kept although the response said where it
-                // ends, or under `option nolinger` (`http_end_request`).
-                let reset = backend.options.on.contains(Flags::NOLINGER)
+                // ends, or under `option nolinger` (`http_end_request`), or
+                // whose client has left in the middle of the request.
+                let reset = client_closed
+                    || backend.options.on.contains(Flags::NOLINGER)
                     || progress.request_done.get() && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
-            // What the server will not take, or the client is late with, is
-            // still read off the connection.
-            let unread = matches!(
-                upload,
-                Some(Err(
-                    UploadError::ServerStalled | UploadError::Client(RequestError::TimedOut)
-                ))
-            );
-            if unread && client.drains() {
-                let (mut request, _) = client.split();
-                stream.record.bytes_in +=
-                    drain_request(&mut request, &shared, client_timeout).await;
-            }
-            let complete = client.split().0.complete();
-            // A client that was late is not waited for again.
-            let late = matches!(
-                upload,
-                Some(Err(UploadError::Client(RequestError::TimedOut)))
-            );
-            if complete && !late && client.keeps_alive() {
-                Outcome::KeepAlive
-            } else {
+            if client_closed {
                 Outcome::Close
+            } else {
+                // What the server will not take, or the client is late with,
+                // is still read off the connection.
+                stream.unread = client.drains() && !client.split().0.complete();
+                if client.keeps_alive() {
+                    Outcome::KeepAlive
+                } else {
+                    Outcome::Close
+                }
             }
         }
         // The server closed a kept connection as the request went out: the
@@ -1212,6 +1244,11 @@ async fn forward<C: Client>(
                 Server::H1 { .. } => parser.is_done(),
                 Server::H2(handle) => handle.complete(),
             } && !client.drains();
+            // The server of a client which is late, or has sent what cannot
+            // be, is closed and not reset.
+            if matches!(error, RequestError::TimedOut | RequestError::Invalid(_)) {
+                server.close(false).await;
+            }
             request_failed(stream, client, &progress, (error, last)).await
         }
         (None, Some(Err(UploadError::ServerStalled))) => {
@@ -1495,6 +1532,10 @@ async fn request_failed<C: Client>(
         RequestError::Invalid(status) => (b'P', status),
     };
     stream.end(&[cause, phase]);
+    // `return_bad_req`
+    if matches!(error, RequestError::Invalid(_)) {
+        stream.front(|c| c.failed_requests += 1);
+    }
     if started {
         return Outcome::Close;
     }
@@ -1506,7 +1547,8 @@ async fn request_failed<C: Client>(
     refuse(stream, client, status).await
 }
 
-/// Answers a request which has failed with the error of `status`; what is left of it is not waited for.
+/// Answers a request which has failed with the error of `status`, after which the connection closes, once
+/// what is left of the request has come or been given up.
 pub(super) async fn refuse<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
@@ -1519,9 +1561,12 @@ pub(super) async fn refuse<C: Client>(
                 .timeouts
                 .client,
         );
-        let (_, mut response) = client.split();
+        let drains = client.drains();
+        let (request, mut response) = client.split();
         stream.sent.res_out += log::payload(&message);
-        let _ = response.send(&mut message, 0, timeout).await;
+        if response.send(&mut message, 0, timeout).await.is_ok() {
+            stream.unread = drains && !request.complete();
+        }
     }
     Outcome::Close
 }
@@ -1540,6 +1585,9 @@ async fn send_request(
     (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
+    // A server which has closed is found out when the write after the one which
+    // failed is tried (`H1C_F_ERR_PENDING`); a reset is known at once.
+    let mut server_reset = false;
     match &mut server {
         Sink::H1 {
             server,
@@ -1547,7 +1595,8 @@ async fn send_request(
             writer,
             ..
         } => {
-            forward_to(server, head, server_timeout, &mut server_reads).await?;
+            server_reset = forward_to(server, head, server_timeout, &mut server_reads).await?;
+            progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
             *head = Vec::new();
         }
@@ -1614,13 +1663,24 @@ async fn send_request(
                         ..
                     } => {
                         out.clear();
+                        let failed_before = !server_reads;
                         let written =
                             writer.write(exchange, body, more, shared.closing(backend), &mut out);
                         if writer.cut || written.is_err() {
                             progress.request_cut.set(true);
                         }
                         // What could be written before a fault still goes out.
-                        forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        server_reset |=
+                            forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        if !server_reads && !progress.response_done.get() {
+                            progress.server_failed.set(true);
+                        }
+                        // With the response through, nothing else would end the stream.
+                        if (failed_before && !out.is_empty() || server_reset)
+                            && progress.response_done.get()
+                        {
+                            return Err(UploadError::ServerGone);
+                        }
                         if writer.is_done() {
                             progress.request_sent.set(true);
                         }
@@ -1767,24 +1827,25 @@ fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
 }
 
 /// Writes to the server within `timeout server`. One that stops reading may
-/// still answer, so after an error nothing more is written.
+/// still answer, so after an error nothing more is written. True if the error is
+/// a reset.
 async fn forward_to(
     server: &mut WriteHalf<Transport>,
     data: &[u8],
     timeout: Option<Duration>,
     reads: &mut bool,
-) -> Result<(), UploadError> {
+) -> Result<bool, UploadError> {
     if !*reads || data.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     match write_all(server, data, timeout).await {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
             Err(UploadError::ServerStalled)
         }
-        Err(_) => {
+        Err(error) => {
             *reads = false;
-            Ok(())
+            Ok(error.kind() == std::io::ErrorKind::ConnectionReset)
         }
     }
 }

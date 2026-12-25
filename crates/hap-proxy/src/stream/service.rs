@@ -580,22 +580,39 @@ pub(super) async fn run<C: Client>(
             return transfer::refuse(stream, client, status).await;
         }
     }
-    // The request of a service is read to its end on any client: the stream
-    // lives as long as C's does.
-    let complete = {
+    // A service which is done with a request that is not all here leaves the
+    // stream until more of it comes, which the service no longer takes: that
+    // ends the stream as a server which closed does
+    // (`http_request_forward_body`).
+    let drains = client.drains();
+    {
         let (mut request, response) = client.split();
         if response.is_tunnel() {
             return Outcome::Close;
         }
-        stream.record.bytes_in += transfer::drain_request(&mut request, &shared, timeout).await;
-        // A client which leaves instead of sending the rest has aborted, however complete the answer
-        // (`http_request_forward_body`).
         if !request.complete() {
-            stream.both(|c| c.client_aborts += 1);
+            let mut sink = Message::new(shared.message_capacity());
+            match request.receive(&mut sink, timeout).await {
+                Ok(()) => {
+                    stream.record.bytes_in += log::payload(&sink);
+                    stream.both(|c| {
+                        c.failed_responses += 1;
+                        c.server_aborts += 1;
+                    });
+                }
+                // A client which leaves instead of sending the rest has aborted, however complete the
+                // answer.
+                Err(error) => {
+                    stream.both(|c| c.client_aborts += 1);
+                    if matches!(error, RequestError::Closed | RequestError::Reset) {
+                        return Outcome::Close;
+                    }
+                }
+            }
+            stream.unread = drains && !request.complete();
         }
-        request.complete()
-    };
-    if complete && client.keeps_alive() {
+    }
+    if client.keeps_alive() {
         Outcome::KeepAlive
     } else {
         Outcome::Close

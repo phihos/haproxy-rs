@@ -153,6 +153,11 @@ pub trait Client {
 
     /// Whether what is left of a request is read after the proxy's own
     /// response, to keep the connection. A multiplexed stream is reset.
+    ///
+    /// Where true, a stream answered early is logged and gives up what it holds
+    /// first; `Stream::run` then reads the rest of the request from this client
+    /// (`split()` and `receive`, with the frontend's `timeout client`), so
+    /// both must still work once the response has been sent.
     fn drains(&self) -> bool {
         true
     }

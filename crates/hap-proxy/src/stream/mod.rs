@@ -49,7 +49,7 @@ use crate::log::{self, Record};
 use crate::persistence;
 use crate::runtime::Shared;
 use crate::runtime::counters;
-use crate::server::ServerConn;
+use crate::server::{ServerConn, millis};
 use crate::session::Session;
 use crate::stick;
 use crate::tcp::pipe::Pipe;
@@ -203,6 +203,8 @@ pub struct Stream<'a> {
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
     pub(crate) unlogged: bool,
+    /// What is left of the request is the connection's to read once the stream has ended.
+    pub(crate) unread: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -305,6 +307,7 @@ impl<'a> Stream<'a> {
             cached: None,
             server_cut: false,
             unlogged: false,
+            unread: false,
         }
     }
 
@@ -446,6 +449,20 @@ impl<'a> Stream<'a> {
         self.shared
             .lua
             .release(self.session.thread.index, &mut self.lua);
-        outcome
+        if !self.unread {
+            return outcome;
+        }
+        // The stream is over, with all it held. What is left of its request is
+        // the connection's to read, which has the frontend's `timeout client`
+        // whatever the stream had set.
+        let shared = self.shared.clone();
+        let timeout = millis(shared.proxies[self.session.frontend].timeouts.client);
+        drop(self);
+        let (mut request, _) = client.split();
+        if transfer::drain_request(&mut request, &shared, timeout).await {
+            outcome
+        } else {
+            Outcome::Close
+        }
     }
 }
