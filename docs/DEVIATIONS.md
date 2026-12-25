@@ -18,6 +18,18 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - Addresses of memory in answers (`#0x...` of map and ACL entries, `unknown(0x...)`) are numbers of our own in the same form. Commands take them as in C.
 - A cache takes its memory as it fills, up to `total-max-size`, where C maps all of it at the start and refuses to start with "Unable to allocate cache." if it cannot.
 
+## Faults of the reference which are not copied
+
+Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The owner can decide otherwise for each.
+
+- Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
+  `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
+- `-c` never returns for `ssl-dh-param-file` with a directory.
+- A server with `redir` loses a slot of its `maxconn` with every redirect, after which it queues all requests.
+- Under load with rules that change `content-length`, now and then a server receives as a request what was the body of another; ours closes such a connection.
+- A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
+- `req:data()` in Lua with nothing left returns what lies in memory; a TCP filter's `chn:set()` on a full, wrapped buffer leaves part of it garbled.
+
 ## Open work
 
 Differences of today which are not forced. Each has a work item, and a start refuses and names what it cannot do. An entry moves up only with the reason why it is impossible.
