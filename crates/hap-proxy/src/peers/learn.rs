@@ -90,16 +90,20 @@ pub(super) fn definition(section: &Section, peer: &mut Peer, body: &[u8]) -> Res
     let id = int(&mut cursor)? as i32;
     let name_length = int(&mut cursor)? as i32;
     peer.remote_table = None;
-    if name_length <= 0 || name_length as usize >= cursor.left() {
+    if name_length == 0 || (name_length > 0 && name_length as usize >= cursor.left()) {
         return Err(Malformed);
     }
-    let name = cursor.bytes(name_length as usize).ok_or(Malformed)?;
+    // One below zero, as `int` takes a huge number, names no table.
+    let name = match usize::try_from(name_length) {
+        Ok(length) => Some(cursor.bytes(length).ok_or(Malformed)?),
+        Err(_) => None,
+    };
     let mut found = None;
     for (at, state) in peer.tables.iter_mut().enumerate() {
         if state.remote_id == id {
             state.remote_id = 0;
         }
-        if found.is_none() && section.tables[state.at].name == name {
+        if found.is_none() && name.is_some_and(|name| section.tables[state.at].name == name) {
             found = Some(at);
         }
     }
