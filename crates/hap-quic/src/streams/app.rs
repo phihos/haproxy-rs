@@ -109,8 +109,11 @@ impl Mux {
     /// after [`consume`](Self::consume) until it gives nothing.
     pub fn read(&self, id: u64) -> Option<(&[u8], bool)> {
         let stream = self.streams.get(&id)?;
-        if stream.flags.read_aborted || stream.flags.received_reset {
+        if stream.flags.read_aborted {
             return Some((&[], false));
+        }
+        if stream.flags.received_reset {
+            return Some((&stream.left, false));
         }
         Some((stream.ready(), stream.closed_remote()))
     }
@@ -118,6 +121,13 @@ impl Mux {
     /// Takes `length` bytes of what [`read`](Self::read) gave, which raises
     /// the peer's limits in time.
     pub fn consume(&mut self, id: u64, length: usize) {
+        if let Some(stream) = self.streams.get_mut(&id)
+            && stream.flags.received_reset
+        {
+            // Its flow control has been accounted for with the reset.
+            stream.left.drain(..length.min(stream.left.len()));
+            return;
+        }
         self.consumed(id, length);
     }
 

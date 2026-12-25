@@ -141,6 +141,8 @@ impl App {
                     }
                 }
                 Event::Reset { id, .. } => {
+                    // What came before the reset is decoded first.
+                    self.receive(mux, id)?;
                     self.opening.remove(&id);
                     if let Some(stream) = self.streams.get_mut(&id) {
                         stream.reset = true;

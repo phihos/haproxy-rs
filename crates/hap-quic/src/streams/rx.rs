@@ -381,6 +381,9 @@ impl Mux {
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
+        if !stream.flags.read_aborted {
+            stream.left = stream.ready().to_vec();
+        }
         stream.buffers.clear();
         let unread = final_size - stream.offset;
         stream.offset_max = final_size;

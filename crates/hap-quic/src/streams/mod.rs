@@ -160,6 +160,9 @@ struct Stream {
     purge_at: Option<i64>,
     events_at: Option<i64>,
     events: app::Pending,
+    /// What could be read when the peer reset the stream: C has decoded it as
+    /// it came, before the reset.
+    left: Vec<u8>,
 }
 
 impl Stream {
@@ -184,6 +187,7 @@ impl Stream {
             purge_at: None,
             events_at: None,
             events: app::Pending::default(),
+            left: Vec::new(),
         }
     }
 
