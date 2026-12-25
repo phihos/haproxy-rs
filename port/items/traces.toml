@@ -8,4 +8,5 @@ upstream = ["src/trace.c, src/sink.c, the trace sources of the muxes, streams an
 vtc = []
 details = """
 The section `traces`, -dt, the trace commands of the runtime API: sources, events, levels, sinks, lockon, start and stop conditions. Decide with C which texts a user can rely on. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+From filters-runtime, lines of `filter trace` which differ: no check_timeouts, http_reset not on layer 7 retries, no analyser lines for the response of local services, AN_REQ_HTTP_TARPIT, AN_REQ_HTTP_BODY for `balance url_param` and AN_RES_INSPECT in mode tcp are missing.
 """
