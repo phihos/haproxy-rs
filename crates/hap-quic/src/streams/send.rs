@@ -12,6 +12,10 @@ use std::rc::Rc;
 use super::Mux;
 use crate::frame::{Frame, Stream as StreamFrame};
 
+/// How many frames of flow control may wait before a newer one replaces an
+/// older one.
+pub(super) const MAX_CONTROL: usize = 1024;
+
 /// The frames of flow control and of the ends of streams.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Control {
@@ -126,6 +130,20 @@ fn put_stream(
 
 impl Mux {
     pub(super) fn queue_control(&mut self, frame: Control) {
+        if self.control.len() >= MAX_CONTROL {
+            // One which this makes needless, or which is about a stream that
+            // is gone.
+            let needless = self.control.iter().position(|(number, old)| match old {
+                Control::MaxStreamData { id, .. } => self
+                    .streams
+                    .get(id)
+                    .is_none_or(|s| s.max_data_frame != Some(*number)),
+                _ => std::mem::discriminant(old) == std::mem::discriminant(&frame),
+            });
+            if let Some(at) = needless {
+                self.control.remove(at);
+            }
+        }
         self.control.push_back((self.control_count, frame));
         self.control_count += 1;
     }

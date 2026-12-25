@@ -182,6 +182,42 @@ fn closed_streams_are_not_opened_again() {
     closes(&mut mux, &data(16, 0, b"x"), STREAM_LIMIT_ERROR);
 }
 
+/// A peer which goes on sending while nothing can be sent to it.
+#[test]
+fn frames_which_cannot_be_sent_are_bounded() {
+    let limits = parameters(100, 2000, 4);
+    let mut mux = server(&limits);
+    let mut offset = 0;
+    for _ in 0..10_000 {
+        mux.receive(&data(0, offset, &[1; 60])).expect("taken");
+        mux.consume(0, 60);
+        offset += 60;
+    }
+    for id in (4..).step_by(4).take(10_000) {
+        let reset = Frame::ResetStream {
+            id,
+            code: 0,
+            final_size: 100,
+        };
+        mux.receive(&reset).expect("taken");
+        mux.process();
+    }
+    // One of each kind may have had none to replace.
+    let most = send::MAX_CONTROL + 2 + mux.open_streams();
+    assert!(mux.control.len() <= most, "{}", mux.control.len());
+    // The last word on each limit is there.
+    let mut last = (0, 0);
+    for (_, frame) in &mux.control {
+        match *frame {
+            send::Control::MaxData { max } => last.0 = max,
+            send::Control::MaxStreams { max } => last.1 = max,
+            _ => {}
+        }
+    }
+    assert_eq!(last, (mux.local.max_data, mux.local.streams_bidi));
+    check(&mux);
+}
+
 #[test]
 fn huge_numbers_close_or_are_ignored() {
     let limits = parameters(100_000, 2000, 2);
