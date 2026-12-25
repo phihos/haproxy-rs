@@ -314,7 +314,7 @@ fn message(out: &mut Vec<u8>, status: Status, link: &Link<'_>) {
 
 /// Whether the servers of the proxy can be chosen for a form.
 fn has_form(proxy: &Proxy, admin: bool) -> bool {
-    admin && proxy.caps.contains(Caps::BE) && !proxy.servers.is_empty()
+    admin && proxy.caps.contains(Caps::BE) && proxy.servers.any_live()
 }
 
 /// The start of the table of one proxy.

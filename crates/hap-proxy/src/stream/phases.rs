@@ -1067,8 +1067,9 @@ pub(crate) fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
                 let name = format.render(stream, size);
                 shared
                     .proxies
-                    .iter()
-                    .position(|p| p.name == name && p.caps.contains(Caps::BE))
+                    .live()
+                    .find(|(_, p)| p.name == name && p.caps.contains(Caps::BE))
+                    .map(|(at, _)| at)
             }
             Target::Name(_) => None,
         };

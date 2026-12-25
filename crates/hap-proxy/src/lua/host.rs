@@ -206,7 +206,7 @@ impl Objects for StreamHost<'_> {
     fn has_server(&self, backend: &[u8], server: &[u8]) -> bool {
         self.proxy_with(backend, Caps::BE).is_some_and(|at| {
             let servers = &self.target.shared().proxies[at].servers;
-            servers.iter().any(|s| s.name == server)
+            servers.live().any(|(_, s)| s.name == server)
         })
     }
 }
@@ -602,8 +602,9 @@ impl StreamHost<'_> {
     fn proxy_with(&self, name: &[u8], caps: Caps) -> Option<usize> {
         let proxies = &self.target.shared().proxies;
         proxies
-            .iter()
-            .position(|p| p.caps.contains(caps) && p.name == name)
+            .live()
+            .find(|(_, p)| p.caps.contains(caps) && p.name == name)
+            .map(|(at, _)| at)
     }
 
     /// The message of a reply (`hlua_txn_forward_reply`); `None` if it does not fit in a buffer.

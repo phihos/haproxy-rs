@@ -243,8 +243,9 @@ fn del_server(client: &mut Client, args: &Args<'_>) -> Answer {
     Ok(info("Server deleted.\n"))
 }
 
-/// Puts the server into maintenance, as a removal in the background does.
-fn set_maint(client: &Client, server: (usize, usize)) {
+/// Puts the server into maintenance, as a removal in the background does, and
+/// says what C then puts in front of the messages that follow.
+fn set_maint(client: &Client, server: (usize, usize)) -> &'static str {
     let run = &client.shared.states[server.0].servers[server.1];
     if !run.settings().maint {
         checks::command(
@@ -252,7 +253,9 @@ fn set_maint(client: &Client, server: (usize, usize)) {
             server,
             &[Change::Maint(true), Change::Drain(false)],
         );
+        return "CLI : ";
     }
+    ""
 }
 
 /// Flags the server, which the purge task then removes.
@@ -268,19 +271,22 @@ fn purge_server(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let shared = client.shared.clone();
     let server = named(client, args.get(2))?;
-    match dynamic::removable(&shared, server, true) {
+    let by = match dynamic::removable(&shared, server, true) {
         Err(refusal @ Refusal::Never(_)) => return Err(removal_refused(refusal)),
         _ => set_maint(client, server),
-    }
+    };
     let _one_at_a_time = shared.changes.lock();
     let name = name_of(client, server);
     if dynamic::removable(&shared, server, false).is_ok() {
         dynamic::remove(&shared, server);
-        notice(&shared, &format!("Server {name} deleted."));
+        notice(&shared, &format!("{by}Server {name} deleted."));
         Ok(info("Server deleted.\n"))
     } else {
         flag(client, server);
-        notice(&shared, &format!("Server '{name}' flagged for deletion."));
+        notice(
+            &shared,
+            &format!("{by}Server '{name}' flagged for deletion."),
+        );
         Ok(info("Server scheduled for purge.\n"))
     }
 }
@@ -304,16 +310,19 @@ fn purge_all_servers(client: &mut Client, args: &Args<'_>) -> Answer {
             skipped += 1;
             continue;
         }
-        set_maint(client, server);
+        let by = set_maint(client, server);
         let _one_at_a_time = shared.changes.lock();
         let name = name_of(client, server);
         if dynamic::removable(&shared, server, false).is_ok() {
             dynamic::remove(&shared, server);
-            notice(&shared, &format!("Server '{name}' deleted."));
+            notice(&shared, &format!("{by}Server '{name}' deleted."));
             removed += 1;
         } else {
             flag(client, server);
-            notice(&shared, &format!("Server '{name}' flagged for deletion."));
+            notice(
+                &shared,
+                &format!("{by}Server '{name}' flagged for deletion."),
+            );
             scheduled += 1;
         }
     }

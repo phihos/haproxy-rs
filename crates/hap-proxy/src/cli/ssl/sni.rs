@@ -35,8 +35,9 @@ fn filter(client: &Client, args: &Args<'_>) -> Result<Filter, Reply> {
                 let found = client
                     .shared
                     .proxies
-                    .iter()
-                    .position(|p| p.caps.contains(Caps::FE) && p.name == value);
+                    .live()
+                    .find(|(_, p)| p.caps.contains(Caps::FE) && p.name == value)
+                    .map(|(at, _)| at);
                 let not_found = || refused(&[b"Couldn't find the specified frontend!\n"]);
                 filter.frontend = Some(found.ok_or_else(not_found)?);
                 at += 1;
@@ -161,7 +162,7 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     let mut out =
         b"# Frontend/Bind\tSNI\tNegative Filter\tType\tFilename\tNotAfter\tNotBefore\n".to_vec();
     let proxies = &client.shared.proxies;
-    for (at, proxy) in proxies.iter().enumerate() {
+    for (at, proxy) in proxies.live() {
         if proxy.caps.contains(Caps::FE) && filter.frontend.is_none_or(|f| f == at) {
             frontend(&mut out, client, &state, at, &filter);
         }

@@ -166,7 +166,7 @@ pub(super) fn apply(shared: &Arc<Shared>, page: &StatsPage, owner: usize, body: 
 /// could be done. What is so already counts for neither.
 fn change(shared: &Arc<Shared>, backend: usize, action: Action, name: &[u8], chosen: &mut Chosen) {
     let proxy = &shared.proxies[backend];
-    let Some(at) = proxy.servers.iter().position(|s| s.name == name) else {
+    let Some((at, _)) = proxy.servers.live().find(|(_, s)| s.name == name) else {
         chosen.total += 1;
         return;
     };

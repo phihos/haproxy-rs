@@ -41,8 +41,9 @@ fn find(asking: Asking<'_>, name: &[u8], side: Caps) -> Option<usize> {
     asking
         .shared
         .proxies
-        .iter()
-        .position(|p| p.caps.contains(side) && p.name == name)
+        .live()
+        .find(|(_, p)| p.caps.contains(side) && p.name == name)
+        .map(|(at, _)| at)
 }
 
 pub fn proxy_value(asking: Asking<'_>, name: &[u8], what: ProxyValue) -> Option<i64> {
@@ -98,7 +99,8 @@ fn free_connections(shared: &Shared, at: usize) -> i64 {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let mut free = 0;
-    for (server, (configured, run)) in proxy.servers.iter().zip(&state.servers).enumerate() {
+    let listed = proxy.servers.iter().zip(&state.servers).enumerate();
+    for (server, (configured, run)) in listed.filter(|&(n, _)| !proxy.servers.is_removed(n)) {
         let settings = run.settings();
         // A backup counts only while it may be chosen.
         if !settings.usable() || configured.settings.backup && state.balancer.is_spare(server) {
@@ -118,7 +120,8 @@ fn connection_slots(shared: &Shared, at: usize) -> i64 {
     let proxy: &Proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let mut slots = 0;
-    for (server, (configured, run)) in proxy.servers.iter().zip(&state.servers).enumerate() {
+    let listed = proxy.servers.iter().zip(&state.servers).enumerate();
+    for (server, (configured, run)) in listed.filter(|&(n, _)| !proxy.servers.is_removed(n)) {
         let settings = run.settings();
         if settings.operational == Operational::Stopped {
             continue;
@@ -143,7 +146,7 @@ pub fn server_value(
     use ServerValue as V;
     let at = find(asking, backend, Caps::BE)?;
     let proxy = &asking.shared.proxies[at];
-    let number = proxy.servers.iter().position(|s| s.name == server)?;
+    let (number, _) = proxy.servers.live().find(|(_, s)| s.name == server)?;
     let configured = &proxy.servers[number].settings;
     let state = &asking.shared.states[at];
     let run = &state.servers[number];

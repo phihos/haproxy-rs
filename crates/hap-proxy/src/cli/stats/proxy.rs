@@ -623,12 +623,12 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
 
 /// How many servers are up and how many there are (`(2/3)`).
 fn servers_up(state: &ProxyState) -> (usize, usize) {
-    let up = state
-        .servers
-        .iter()
-        .filter(|s| s.settings().operational != Operational::Stopped)
-        .count();
-    (up, state.servers.len())
+    let (mut up, mut all) = (0, 0);
+    for (_, server) in state.servers.live() {
+        up += usize::from(server.settings().operational != Operational::Stopped);
+        all += 1;
+    }
+    (up, all)
 }
 
 fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> Line {
@@ -647,7 +647,7 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     line.set(px::SMAX, Field::u32(MAXIMUM, c.max_connections));
     line.set(px::SLIM, Field::u32(LIMIT, state.full_conn.into()));
     // C keeps an `int`, and the sums of `sticky` can go below none.
-    let serving = totals.weight as i32 > 0 || proxy.servers.is_empty();
+    let serving = totals.weight as i32 > 0 || !proxy.servers.any_live();
     let mut status = if serving { "UP" } else { "DOWN" }.to_string();
     if state.unpublished.load(Ordering::Relaxed) {
         status.push_str(" (UNPUB)");
@@ -669,7 +669,7 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     line.set(px::UWEIGHT, Field::u32(AVERAGE, totals.user_weight));
     line.set(px::ACT, gauge(totals.active));
     line.set(px::BCK, gauge(totals.backup));
-    if !proxy.servers.is_empty() {
+    if proxy.servers.any_live() {
         let mut down = *state.down_time.lock();
         if totals.weight == 0 {
             down += epoch_seconds().saturating_sub(c.last_change);
@@ -743,7 +743,8 @@ pub(crate) fn next_line(
             let settings = state.servers[number].settings();
             let hidden = selection.hide_maintenance && settings.maint
                 || selection.hide_down && hidden_down(shared, at, number, &settings);
-            if picked(proxy.servers[number].id) && !hidden {
+            let gone = proxy.servers.is_removed(number);
+            if !gone && picked(proxy.servers[number].id) && !hidden {
                 return Some(server_line(shared, at, number, now, selection.legends));
             }
         } else if step == listeners + servers + 1 {
@@ -884,7 +885,7 @@ pub(crate) fn prologue(form: Form, size: usize) -> Vec<u8> {
 pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
     let mut out = prologue(form, shared.global.tune.bufsize as usize);
     let mut started = false;
-    for (at, proxy) in shared.proxies.iter().enumerate() {
+    for (at, proxy) in shared.proxies.live() {
         let other = selection
             .bound
             .is_some_and(|(id, _, _)| id != -1 && proxy.uuid as i32 != id);

@@ -105,8 +105,8 @@ pub(crate) fn use_server(stream: &mut Stream<'_>) {
             ServerTarget::Dynamic(format) => {
                 let name = format.render(stream, shared.global.tune.bufsize as usize);
                 // A name of no server ends the rules.
-                match backend.servers.iter().position(|s| s.name == name) {
-                    Some(server) => server,
+                match backend.servers.live().find(|(_, s)| s.name == name) {
+                    Some((server, _)) => server,
                     None => break,
                 }
             }
@@ -153,14 +153,14 @@ pub(crate) fn rdp_cookie(stream: &mut Stream<'_>) {
         return;
     };
     let state = &shared.states[stream.backend];
-    let found = state.servers.iter().position(|server| {
+    let found = state.servers.live().find(|(_, server)| {
         let settings = server.settings();
         matches!(settings.address, Address::V4(ip) if IpAddr::V4(ip) == address)
             && settings.port == port
             && (settings.operational != Operational::Stopped
                 || backend.options.on.contains(Flags::PERSIST))
     });
-    if let Some(server) = found {
+    if let Some((server, _)) = found {
         assign(stream, server);
     }
 }
@@ -195,7 +195,7 @@ pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
     let insists = backend.options.on.contains(Flags::PERSIST) || force;
     let lookup = |value: &[u8]| {
         let mut found = Found::None;
-        for (at, server) in state.servers.iter().enumerate() {
+        for (at, server) in state.servers.live() {
             if state.cookies.of(at).as_deref() != Some(value) {
                 continue;
             }

@@ -6,6 +6,7 @@
 //! table is one line in [`command::TABLES`].
 //! C: cli.c: cli_io_handler
 
+mod backends;
 mod cache;
 mod command;
 mod dynamic;

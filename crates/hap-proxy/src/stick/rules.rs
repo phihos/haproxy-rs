@@ -88,13 +88,22 @@ fn stored_server(stream: &Stream<'_>, entry: &EntryRef) -> Option<usize> {
         (key, values.sint(DataType::ServerId, 0).unwrap_or(0))
     };
     let named = key.and_then(|key| match by_key {
-        ServerKeyType::Name => proxy.servers.iter().position(|s| s.name == key),
+        ServerKeyType::Name => proxy
+            .servers
+            .live()
+            .find(|(_, s)| s.name == key)
+            .map(|(at, _)| at),
         ServerKeyType::Address => (0..proxy.servers.len())
+            .filter(|&server| !proxy.servers.is_removed(server))
             .find(|&server| address_key(stream, server).is_some_and(|a| a == key)),
     });
     named.or_else(|| {
         let id = u32::try_from(id).ok().filter(|&id| id != 0)?;
-        proxy.servers.iter().position(|s| s.id == id)
+        proxy
+            .servers
+            .live()
+            .find(|(_, s)| s.id == id)
+            .map(|(at, _)| at)
     })
 }
 

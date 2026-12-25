@@ -216,8 +216,6 @@ pub fn backend_removable(shared: &Shared, name: &[u8], purging: bool) -> Result<
         if servers.any(|(n, _)| !state.servers[n].to_purge.load(Ordering::Relaxed)) {
             return never("At least one server not flagged for purge.");
         }
-        // They go first.
-        return Err(Refusal::Busy("Backend still has attached streams on it."));
     }
     if state.current.load(Ordering::Relaxed) != 0 {
         return Err(Refusal::Busy("Backend still has attached streams on it."));
@@ -237,6 +235,11 @@ fn backend_referred(shared: &Shared, at: usize) -> bool {
 /// Takes the backend out of the list. The caller holds [`Shared::changes`].
 pub fn remove_backend(shared: &Shared, at: usize) {
     shared.states[at].to_purge.store(false, Ordering::Relaxed);
+    // Those which still wait for their purge go with it.
+    let left: Vec<usize> = shared.proxies[at].servers.live().map(|(n, _)| n).collect();
+    for server in left {
+        remove(shared, (at, server));
+    }
     shared.proxies.remove(at);
     shared.states.remove(at);
 }
@@ -295,7 +298,7 @@ fn purge_pass(shared: &Shared) -> bool {
             }
         }
         if state.to_purge.load(Ordering::Relaxed) {
-            if !proxy.servers.any_live() && state.current.load(Ordering::Relaxed) == 0 {
+            if state.current.load(Ordering::Relaxed) == 0 {
                 let name = String::from_utf8_lossy(&proxy.name);
                 notice(shared, &format!("Backend '{name}' purged."));
                 remove_backend(shared, at);

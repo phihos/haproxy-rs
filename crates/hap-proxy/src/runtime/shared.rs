@@ -309,7 +309,8 @@ impl Shared {
 
     /// The proxy of this name, which a section of defaults is not.
     pub fn proxy_named(&self, name: &[u8]) -> Option<usize> {
-        self.proxies.iter().position(|p| p.name == name)
+        let mut found = self.proxies.live();
+        found.find(|(_, p)| p.name == name).map(|(at, _)| at)
     }
 
     /// The file a rule names (`pat_ref_lookup`).

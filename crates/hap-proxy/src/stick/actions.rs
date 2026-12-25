@@ -192,7 +192,7 @@ impl Stream<'_> {
         }
         let message = format!("stick table: invalid expression or data type while setting {what}.");
         let shared = &self.shared;
-        if let Some(at) = shared.proxies.iter().position(|p| p.name == proxy) {
+        if let Some(at) = shared.proxy_named(proxy) {
             shared.logs.send(
                 at,
                 WARNING,

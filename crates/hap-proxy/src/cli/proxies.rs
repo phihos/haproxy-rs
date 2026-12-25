@@ -53,13 +53,15 @@ pub(crate) fn find(shared: &Shared, name: &[u8], caps: Caps) -> Option<usize> {
             let number = u32::try_from(atol(number)).ok()?;
             shared
                 .proxies
-                .iter()
-                .position(|p| fits(p) && p.uuid == number)
+                .live()
+                .find(|(_, p)| fits(p) && p.uuid == number)
+                .map(|(at, _)| at)
         }
         None => shared
             .proxies
-            .iter()
-            .position(|p| fits(p) && p.name == name),
+            .live()
+            .find(|(_, p)| fits(p) && p.name == name)
+            .map(|(at, _)| at),
     }
 }
 

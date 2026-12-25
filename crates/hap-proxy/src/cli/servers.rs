@@ -95,11 +95,11 @@ fn lookup(client: &Client, text: &[u8]) -> Result<Target, &'static str> {
     let server = match server.strip_prefix(b"#") {
         Some(number) => {
             let number = u32::try_from(atol(number)).ok();
-            servers.iter().position(|s| Some(s.id) == number)
+            servers.live().find(|(_, s)| Some(s.id) == number)
         }
-        None => servers.iter().position(|s| s.name == server),
+        None => servers.live().find(|(_, s)| s.name == server),
     };
-    let server = server.ok_or("No such server.\n")?;
+    let (server, _) = server.ok_or("No such server.\n")?;
     Ok(Target { proxy, server })
 }
 
@@ -203,7 +203,8 @@ fn dumped(address: Option<&Address>) -> String {
 fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
-    for (server, run) in proxy.servers.iter().zip(&state.servers) {
+    for (number, server) in proxy.servers.live() {
+        let run = &state.servers[number];
         let settings = run.settings();
         let check = run.health.snapshot();
         let operational = match settings.operational {
@@ -256,7 +257,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
                 |n| String::from_utf8_lossy(n).into_owned()
             ),
             settings.port,
-            server.settings.ssl.enabled,
+            run.use_ssl(),
             check.port,
             dumped(configured),
             dumped(
@@ -285,7 +286,7 @@ fn show_state(client: &mut Client, args: &Args<'_>) -> Answer {
         Some(find(shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?)
     };
     let mut out = STATE_HEADER.as_bytes().to_vec();
-    for (at, proxy) in shared.proxies.iter().enumerate() {
+    for (at, proxy) in shared.proxies.live() {
         if proxy.caps.contains(Caps::BE) && only.is_none_or(|only| only == at) {
             state_lines(shared, at, &mut out);
         }

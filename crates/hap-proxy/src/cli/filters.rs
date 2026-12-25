@@ -76,7 +76,7 @@ fn classes(client: &mut Client, args: &Args<'_>) -> Answer {
 
 /// The filters of the proxy or, without one of that name, of the `defaults` section.
 fn find<'a>(client: &'a Client, name: &[u8]) -> Option<&'a Filters> {
-    let proxies = client.shared.proxies.iter();
+    let proxies = client.shared.proxies.live().map(|(_, p)| p);
     let mut named = proxies.filter(|p| p.name == name).map(|p| &p.filters);
     let defaults = client.shared.default_filters.iter();
     named
