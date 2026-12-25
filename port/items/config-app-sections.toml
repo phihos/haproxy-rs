@@ -1,0 +1,15 @@
+title = "Parsing of fcgi-app, acme, decompression, state files and the jwt globals"
+status = "ready"
+priority = 2
+depends_on = ["config-tcp-rules", "config-options-errors", "config-bwlim", "tls-certificates"]
+touches = ["crates/hap-config/src/sections/fcgi_app.rs", "crates/hap-config/src/sections/acme.rs", "crates/hap-config/src/filters/decompression.rs", "crates/hap-config/src/global/jwt.rs", "crates/hap-config/src/global/state_files.rs"]
+subsystems = []
+upstream = ["src/fcgi-app.c: cfg_parse_fcgi_app(), proxy_parse_use_fcgi_app(), the checks after reading", "src/acme.c: the section's parsers and its post checks", "src/flt_decomp.c: the parsers and checks", "src/jwt.c, src/ssl_sample.c: the globals jwt.*", "src/stats-file.c, src/server_state.c: their keywords", "whatever registers tune.ring.queues, setcap, ssl-f-use"]
+vtc = []
+details = """
+Only reading and checking, with C's messages and order; about 550 strictness cases wait for it. What runs later is in fastcgi, acme, decompression, server-state and samples-crypto: every setting here goes on the list of unserved ones, Context::not_served(keyword),
+so that a start still refuses and names it. Public types that those items can take over.
+In: the section fcgi-app with all its keywords, use-fcgi-app, `proto fcgi` and filter fcgi-app; the section acme; `decompression` lines and the filters decomp-req and decomp-res; the globals jwt.*; stats-file, shm-stats-file, server-state-file, server-state-base,
+load-server-state-from-file; tune.ring.queues, setcap, ssl-f-use. The `ring` keyword and logs are config-log-sections, OCSP config-ocsp, spoe config-spoe, crt-store config-crt-store.
+Proof: gap_areas.py of compare-with-reference: these areas have no case left alone; port/configs cases for the messages in port/parity/uncompared-messages.json; fuzz_config.py on each section.
+"""

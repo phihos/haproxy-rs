@@ -71,3 +71,6 @@ counts failures of both proxies under the same load. If the reference fails as o
 
 Before `port start`, look at `df -h /home`: each worktree builds up to 7 GB. Below 15 GB free, remove build output first and nothing else: `target/debug/incremental` of a worktree whose agent is not building, or `cargo clean` in the main
 checkout while no merge or parity run uses it. A full disk makes every build and gate fail at once.
+
+Identical configurations are a measure of their own beside the tests: one place works on them until 98% are reached. `gap_areas.py` of compare-with-reference sorts what differs by the keyword ours refuses, which strictness-gaps.json hides.
+The reading of a section is split from the large item that runs it.

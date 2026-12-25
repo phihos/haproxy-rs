@@ -1,8 +1,8 @@
 title = "Configuration: ring, log-forward, log-profile and loggers sections"
 status = "ready"
-priority = 6
+priority = 1
 depends_on = ["config-options-errors", "logging-core"]
-touches = ["crates/hap-config/src/sections/ring.rs", "crates/hap-config/src/sections/log_forward.rs", "crates/hap-config/src/sections/log_profile.rs", "crates/hap-config/src/global/"]
+touches = ["crates/hap-config/src/sections/ring.rs", "crates/hap-config/src/sections/log_forward.rs", "crates/hap-config/src/sections/log_profile.rs", "crates/hap-config/src/global/ring.rs"]
 subsystems = []
 upstream = ["src/sink.c: cfg_parse_ring(), cfg_post_parse_ring()", "src/log.c: cfg_parse_log_forward(), cfg_parse_log_profile(), cfg_parse_log_loggers(), parse_logger()", "src/cfgparse-global.c: log, log-tag, log-send-hostname"]
 vtc = []

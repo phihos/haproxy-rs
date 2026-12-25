@@ -1,6 +1,6 @@
 title = "Configuration: resolvers and peers sections"
 status = "ready"
-priority = 8
+priority = 4
 depends_on = ["config-server-options", "config-tcp-rules"]
 touches = ["crates/hap-config/src/sections/resolvers.rs", "crates/hap-config/src/sections/peers.rs"]
 subsystems = []

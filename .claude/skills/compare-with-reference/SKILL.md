@@ -126,6 +126,8 @@ What a `bind` or `server` option work ran into, and others will:
 cargo build && python3 -B .claude/skills/compare-with-reference/scripts/strict_causes.py mut:listen
 ```
 
+Which area keeps cases from being identical, by the keyword ours refuses: `python3 -B .claude/skills/compare-with-reference/scripts/gap_areas.py target/debug/haproxy`, some minutes.
+
 Run it after every family of keywords instead of reading `strict.py` output: it sets aside the cases that stop at
 something not written yet and shows what is left, one case per cause.
 
