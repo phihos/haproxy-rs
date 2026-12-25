@@ -16,6 +16,5 @@ To be examined: secp256k1, brainpool, P-224, Ed448, DSA, ML-DSA, RSA below 2048 
 Expected to be impossible: SSLv3, TLS 1.0 and 1.1, static RSA, CBC, PSK, SRP, NULL, engines. Verify it in the source of rustls and give the reason.
 First hand in the table (possible, crate, version, advisory, constant time, or the reason against), then build in the order of what users have: P-521, RSA-PSS, DHE, the rest.
 Proof: compare-tls-handshakes with each addition against the reference and openssl s_client, both directions; known-answer tests; compare-tls-lists for what a list selects.
-SHA-1 in signatures of certificates and revocation lists, which the reference accepts at its default level where OpenSSL does: crl-auth.pem of ssl/ssl_client_samples.vtc is signed with it, and with verify required a valid
-client is refused today. RSA client keys of 1024 bits where crt-ignore-err ignores the size.
+SHA-1 is tls-sha1. RSA client keys of 1024 bits where crt-ignore-err ignores the size.
 """

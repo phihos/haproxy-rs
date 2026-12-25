@@ -1,14 +1,16 @@
 title = "Runtime API: the ssl commands"
 status = "ready"
-priority = 6
+priority = 4
 depends_on = ["cli-core", "tls-frontend"]
 touches = ["crates/hap-proxy/src/cli/ssl/"]
 subsystems = []
 upstream = ["src/ssl_ckch.c, src/ssl_crtlist.c: the CLI part", "src/ssl_sock.c: tls keys, sni, crt-list", "src/jwt.c, src/ssl_ocsp.c: their commands"]
-vtc = ["reg-tests/ssl/show_ssl_sni_filter.vtc", "reg-tests/ssl/issuers_chain_path.vtc"]
+vtc = ["reg-tests/ssl/show_ssl_sni_filter.vtc", "reg-tests/ssl/issuers_chain_path.vtc", "reg-tests/ssl/add_ssl_crt-list.vtc", "reg-tests/ssl/del_ssl_crt-list.vtc", "reg-tests/ssl/new_del_ssl_cafile.vtc", "reg-tests/ssl/new_del_ssl_crlfile.vtc", "reg-tests/ssl/set_ssl_bug_2265.vtc", "reg-tests/ssl/set_ssl_cafile.vtc", "reg-tests/ssl/set_ssl_cert_noext.vtc", "reg-tests/ssl/set_ssl_crlfile.vtc", "reg-tests/ssl/set_ssl_cert.vtc", "reg-tests/ssl/set_ssl_server_cert.vtc"]
 details = """
 32 tests use them: show, new, set, commit, abort and del of ssl cert, ca-file and crl-file, crt-list with add, del and show, show ssl sni, tls-keys, providers, jwt. Transactions as in C: nothing changes before the
 commit, a commit that fails changes nothing, and it reaches every bind line, crt-list and server that uses the file. Handshakes go on meanwhile with the old or the new certificate, never with a mix; a revoked list
 counts for resumed sessions as in C. OCSP commands come with the runtime of OCSP.
 Take care of `tls-details` on stapling only if a command needs it.
+Before the start: run each test of `vtc` with vtc.py and name those which need more than the commands (a ring, lists signed with SHA-1 from tls-sha1): the coordinator moves them. set_ssl_cert_bundle needs ssl_s_sha1
+of samples-tls-servers, show_ssl_ocspresponse the runtime of OCSP.
 """

@@ -1,0 +1,16 @@
+title = "Signatures with SHA-1 on certificates and revocation lists"
+status = "ready"
+priority = 2
+depends_on = ["tls-frontend", "samples-tls"]
+touches = ["crates/hap-tls/src/server/chain.rs", "crates/hap-tls/src/crypto/"]
+subsystems = []
+upstream = ["OpenSSL 3.5: crypto/x509/x509_vfy.c: check_auth_level(), check_crl(); crypto/x509/x_all.c", "src/ssl_sock.c"]
+vtc = ["reg-tests/ssl/ssl_client_auth.vtc", "reg-tests/ssl/ssl_client_samples.vtc"]
+details = """
+Taken out of tls-algorithms because users are turned away: with verify required, a valid client is refused when the revocation list of its CA is signed with SHA-1. graviola verifies no SHA-1 signatures. RSA PKCS#1 v1.5 and
+ECDSA over SHA-1, for verification only: no secret key is involved, so the timing advisory on the rsa crate does not concern this use. No C, a maintained released crate, reason in the report; look first at whether graviola's
+public interface gives the RSA public operation.
+Accept it only where OpenSSL 3.5 does, at the security level in force (ssl-security-level and @SECLEVEL): lists, certificates in a chain, the anchor's own signature, the client's certificate. Never in a handshake signature.
+The review will try certificates and lists signed with SHA-1 and MD5 in every place of a chain, at levels 0 to 3, on both proxies, for clients and for servers: whatever only ours accepts is a fault.
+Proof: certificates.py of compare-tls-handshakes with these cases for clients and servers, recorded for the unit test; both tests.
+"""

@@ -5,11 +5,12 @@ depends_on = ["cli-core", "server-queues", "balance-algorithms"]
 touches = ["crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/server/"]
 subsystems = []
 upstream = ["src/server.c: add server, del server, purge", "src/proxy.c: publish, unpublish and purge backend, add backend", "src/cli.c: wait"]
-vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc"]
+vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc", "reg-tests/server/cli_set_ssl.vtc"]
 details = """
 add, del, enable, disable and purge of servers, publish, unpublish, add and purge of backends, `wait` with its conditions, -u and kill unintr, show servers state and conn, set server name.
 Server and backend lists are fixed vectors indexed by number today (states, balancer members, idle pools, counters): decide first how they grow and shrink while other threads use them, without a lock on the way of each
 request, and write it into the report. A server that is removed ends its idle connections and is never reached again through a kept number.
 Proof: the tests, compare-cli, and adding and removing servers for a minute under load from 4 threads.
 reg-tests/filters/legacy-mode.vtc waits for `add backend` too: take it into `vtc` if it needs nothing else.
+ssl/dynamic_server_ssl.vtc: servers added at run time with ssl and `set server ... ssl`; take it into `vtc` if it needs nothing else.
 """
