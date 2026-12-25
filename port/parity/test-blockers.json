@@ -10,54 +10,24 @@
   "tests": 36
  },
  {
-  "alone": 33,
-  "cause": "feature LUA",
-  "examples": [
-   "reg-tests/compression/large_buffers.vtc",
-   "reg-tests/compression/lua_validation.vtc",
-   "reg-tests/compression/output_margin_buf.vtc"
-  ],
-  "tests": 33
- },
- {
-  "alone": 13,
+  "alone": 27,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/cli/unintr.vtc"
   ],
-  "tests": 13
+  "tests": 27
  },
  {
-  "alone": 12,
-  "cause": "not served: 'bind proto'",
+  "alone": 13,
+  "cause": "not served: 'server proto'",
   "examples": [
-   "reg-tests/balance/balance-uri-path-only.vtc",
-   "reg-tests/connection/h2_glitches.vtc",
-   "reg-tests/connection/reverse_connect_full.vtc"
+   "reg-tests/cache/zero_copy_eom.vtc",
+   "reg-tests/checks/http-check.vtc",
+   "reg-tests/connection/tcp_to_http_upgrade.vtc"
   ],
-  "tests": 28
- },
- {
-  "alone": 9,
-  "cause": "not served: 'server ssl'",
-  "examples": [
-   "reg-tests/connection/http_reuse_conn_hash.vtc",
-   "reg-tests/connection/proxy_protocol_send_unique_id_alpn.vtc",
-   "reg-tests/connection/reverse_server_name.vtc"
-  ],
-  "tests": 43
- },
- {
-  "alone": 8,
-  "cause": "unknown keyword: 'http-check'",
-  "examples": [
-   "reg-tests/checks/4be_1srv_smtpchk_httpchk_layer47errors.vtc",
-   "reg-tests/checks/extcheck.vtc",
-   "reg-tests/checks/healthcheck-section.vtc"
-  ],
-  "tests": 10
+  "tests": 17
  },
  {
   "alone": 6,
@@ -70,34 +40,34 @@
   "tests": 6
  },
  {
-  "alone": 4,
+  "alone": 6,
   "cause": "unknown keyword: 'stats'",
   "examples": [
    "reg-tests/converter/when_debug.vtc",
    "reg-tests/http-rules/http_after_response.vtc",
-   "reg-tests/mcli/mcli_proc_ids.vtc"
+   "reg-tests/lua/txn_get_priv-thread.vtc"
   ],
-  "tests": 4
+  "tests": 6
+ },
+ {
+  "alone": 4,
+  "cause": "not served: 'ssl_bc_is_resumed'",
+  "examples": [
+   "reg-tests/ssl/ssl_conn_samples.vtc",
+   "reg-tests/ssl/tls12_0rtt_stateful.vtc",
+   "reg-tests/ssl/tls12_0rtt_stateless.vtc"
+  ],
+  "tests": 9
  },
  {
   "alone": 3,
-  "cause": "not served: 'server proto'",
+  "cause": "not served: 'ssl_s_sha1'",
   "examples": [
-   "reg-tests/connection/tcp_to_http_upgrade.vtc",
-   "reg-tests/http-messaging/connect_tunnels.vtc",
-   "reg-tests/http-messaging/drop_trailers.vtc"
+   "reg-tests/ssl/del_ssl_crt-list.vtc",
+   "reg-tests/ssl/set_ssl_cert.vtc",
+   "reg-tests/ssl/set_ssl_cert_bundle.vtc"
   ],
-  "tests": 15
- },
- {
-  "alone": 3,
-  "cause": "unknown keyword: 'tcp-check'",
-  "examples": [
-   "reg-tests/checks/healthcheck-section.vtc",
-   "reg-tests/checks/tcp-check-ssl.vtc",
-   "reg-tests/checks/tcp-check_min-recv.vtc"
-  ],
-  "tests": 4
+  "tests": 6
  },
  {
   "alone": 3,
@@ -110,24 +80,43 @@
   "tests": 3
  },
  {
+  "alone": 3,
+  "cause": "not served: 'tcp-request session attach-srv'",
+  "examples": [
+   "reg-tests/connection/reverse_connect_full.vtc",
+   "reg-tests/connection/reverse_server.vtc",
+   "reg-tests/connection/reverse_server_name.vtc"
+  ],
+  "tests": 3
+ },
+ {
   "alone": 2,
   "cause": "not served: 'server check'",
   "examples": [
    "reg-tests/checks/1be_40srv_odd_health_checks.vtc",
    "reg-tests/checks/40be_2srv_odd_health_checks.vtc",
-   "reg-tests/checks/ldap-check.vtc"
+   "reg-tests/checks/4be_1srv_smtpchk_httpchk_layer47errors.vtc"
   ],
-  "tests": 17
+  "tests": 30
  },
  {
   "alone": 2,
-  "cause": "unknown keyword: 'set-var'",
+  "cause": "not served: 'filter trace'",
   "examples": [
-   "reg-tests/sample_fetches/cond_set_var.vtc",
-   "reg-tests/sample_fetches/vars.vtc",
-   "reg-tests/ssl/ssl_errors.vtc"
+   "reg-tests/filters/legacy-implicit-order.vtc",
+   "reg-tests/filters/random-forwarding.vtc"
   ],
-  "tests": 3
+  "tests": 2
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'option httpchk'",
+  "examples": [
+   "reg-tests/checks/4be_1srv_smtpchk_httpchk_layer47errors.vtc",
+   "reg-tests/checks/healthcheck-section.vtc",
+   "reg-tests/checks/http-check-expect.vtc"
+  ],
+  "tests": 15
  },
  {
   "alone": 1,
@@ -141,21 +130,11 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'option httpchk'",
+  "cause": "not served: 'use-server'",
   "examples": [
-   "reg-tests/checks/observe_error_limit.vtc",
-   "reg-tests/checks/tcp-checks-socks4.vtc",
-   "reg-tests/proxy/cli_del_backend.vtc"
-  ],
-  "tests": 6
- },
- {
-  "alone": 1,
-  "cause": "not served: 'so_name'",
-  "examples": [
-   "reg-tests/sample_fetches/conn_addresses.vtc",
-   "reg-tests/sample_fetches/so_name.vtc",
-   "reg-tests/ssl/tls12_0rtt_stateful.vtc"
+   "reg-tests/checks/tcp-check-client-hello.vtc",
+   "reg-tests/http-rules/http-err-fail.vtc",
+   "reg-tests/server/cli_delete_server.vtc"
   ],
   "tests": 6
  },
@@ -176,16 +155,6 @@
    "reg-tests/checks/4be_1srv_health_checks.vtc",
    "reg-tests/server/from_keyword.vtc",
    "reg-tests/server/server_settings.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 1,
-  "cause": "not served: 'default-server ssl'",
-  "examples": [
-   "reg-tests/server/cli_set_ssl.vtc",
-   "reg-tests/ssl/ssl_alpn.vtc",
-   "reg-tests/ssl/ssl_default_server.vtc"
   ],
   "tests": 3
  },
@@ -223,15 +192,6 @@
   "examples": [
    "reg-tests/checks/http-monitor-uri.vtc",
    "reg-tests/proxy/monitor.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'option forwardfor'",
-  "examples": [
-   "reg-tests/http-rules/except-forwardfor-originalto.vtc",
-   "reg-tests/http-rules/ifnone-forwardfor.vtc"
   ],
   "tests": 2
  },
@@ -287,14 +247,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'act_conn'",
-  "examples": [
-   "reg-tests/sample_fetches/proxy_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'bind crt with a key that rustls cannot sign with'",
   "examples": [
    "reg-tests/ssl/ocsp_auto_update.vtc"
@@ -303,9 +255,25 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'curve2name'",
+  "cause": "not served: 'bind generate-certificates'",
   "examples": [
-   "reg-tests/ssl/curve2name.vtc"
+   "reg-tests/ssl/ssl_generate_certificate.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'bind thread'",
+  "examples": [
+   "reg-tests/proxy/rate_limit_sessions_tgroups.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'curves with no group that rustls has'",
+  "examples": [
+   "reg-tests/ssl/ssl_curves.vtc"
   ],
   "tests": 1
  },
@@ -319,14 +287,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'filter trace'",
-  "examples": [
-   "reg-tests/filters/random-forwarding.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'hmac'",
   "examples": [
    "reg-tests/converter/hmac.vtc"
@@ -335,9 +295,9 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'option checkcache'",
+  "cause": "not served: 'http-response wait-for-body'",
   "examples": [
-   "reg-tests/proxy/checkcache.vtc"
+   "reg-tests/compression/large_buffers.vtc"
   ],
   "tests": 1
  },
@@ -359,9 +319,41 @@
  },
  {
   "alone": 1,
+  "cause": "not served: 'ssl_bc_curve'",
+  "examples": [
+   "reg-tests/ssl/ssl_curve_name.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: Lua task: [state-id 0] runtime error: #: attempt to call a nil value (field 'httpclient') from #: in function line 20.",
+  "examples": [
+   "reg-tests/lua/lua_httpclient.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: Lua task: [state-id 0] runtime error: #: attempt to call a nil value (field 'tcp') from #: in function line 16.",
+  "examples": [
+   "reg-tests/lua/lua_socket.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
   "cause": "refused: config : parsing # : 'tcp-request content set-var(txn.gt)' : error detected in frontend 'fe2' while parsing 'if' condition : 'gt' is not a dotted numb",
   "examples": [
    "reg-tests/sample_fetches/ssl_hello_type.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: config : parsing # : Lua runtime error: #: attempt to call a nil value (field 'queue')",
+  "examples": [
+   "reg-tests/mailers/healthcheckmail.vtc"
   ],
   "tests": 1
  },
@@ -375,103 +367,33 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
-  "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/close_delimited.vtc"
-  ],
-  "tests": 30
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'cache'",
-  "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/close_delimited.vtc"
-  ],
-  "tests": 26
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'total-max-size'",
-  "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/close_delimited.vtc"
-  ],
-  "tests": 26
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: 'http-response' expects 'send-spoe-group', 'set-log-level', 'set-nice', 'sc-add-gpc(*)', 'sc-inc-gpc(*)', 'sc-inc-gpc0(*)', 'sc-in",
-  "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/close_delimited.vtc"
-  ],
-  "tests": 24
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'max-age'",
-  "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/close_delimited.vtc"
-  ],
-  "tests": 18
- },
- {
-  "alone": 0,
   "cause": "not served: 'option log-health-checks'",
   "examples": [
    "reg-tests/checks/1be_40srv_odd_health_checks.vtc",
    "reg-tests/checks/40be_2srv_odd_health_checks.vtc",
    "reg-tests/checks/4be_1srv_health_checks.vtc"
   ],
-  "tests": 15
+  "tests": 26
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'max-object-size'",
+  "cause": "refused: config : parsing # : parsing # : 'filter-config' : unknown filter class 'lua'.",
   "examples": [
-   "reg-tests/cache/basic.vtc",
-   "reg-tests/cache/caching_rules.vtc",
-   "reg-tests/cache/early_hints.vtc"
+   "reg-tests/filters/dyn-backend.vtc",
+   "reg-tests/filters/lua-defaults.vtc",
+   "reg-tests/filters/lua-keepalive.vtc"
   ],
-  "tests": 15
+  "tests": 10
  },
  {
   "alone": 0,
-  "cause": "not served: 'ssl_fc_is_resumed'",
+  "cause": "refused: config : parsing # : Lua runtime error: #: attempt to index a nil value (global 'filter')",
   "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_conn_samples.vtc",
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 13
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_bc_is_resumed'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc",
-   "reg-tests/ssl/tls12_0rtt_stateful.vtc",
-   "reg-tests/ssl/tls12_0rtt_stateless.vtc"
+   "reg-tests/filters/dyn-backend.vtc",
+   "reg-tests/filters/lua-defaults.vtc",
+   "reg-tests/filters/lua-eof.vtc"
   ],
   "tests": 9
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_verify'",
-  "examples": [
-   "reg-tests/ssl/new_del_ssl_cafile.vtc",
-   "reg-tests/ssl/new_del_ssl_crlfile.vtc",
-   "reg-tests/ssl/set_ssl_cafile.vtc"
-  ],
-  "tests": 8
  },
  {
   "alone": 0,
@@ -515,16 +437,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'ssl_s_sha1'",
-  "examples": [
-   "reg-tests/ssl/del_ssl_crt-list.vtc",
-   "reg-tests/ssl/set_ssl_cert.vtc",
-   "reg-tests/ssl/set_ssl_cert_bundle.vtc"
-  ],
-  "tests": 6
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'peers'",
   "examples": [
    "reg-tests/peers/basic_sync.vtc",
@@ -532,46 +444,6 @@
    "reg-tests/peers/tls_basic_sync.vtc"
   ],
   "tests": 6
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_ca_err'",
-  "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_client_samples.vtc",
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_err'",
-  "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_client_samples.vtc",
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_sni'",
-  "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_conn_samples.vtc",
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "not served: 'use-server'",
-  "examples": [
-   "reg-tests/checks/tcp-check-client-hello.vtc",
-   "reg-tests/http-rules/http-err-fail.vtc",
-   "reg-tests/server/cli_delete_server.vtc"
-  ],
-  "tests": 5
  },
  {
   "alone": 0,
@@ -590,16 +462,6 @@
    "reg-tests/decompression/basic.vtc",
    "reg-tests/decompression/headers.vtc",
    "reg-tests/decompression/http.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'early-hints'",
-  "examples": [
-   "reg-tests/cache/early_hints.vtc",
-   "reg-tests/cache/early_hints_multiblock.vtc",
-   "reg-tests/cache/early_hints_only.vtc"
   ],
   "tests": 5
  },
@@ -635,51 +497,21 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'fc_err'",
+  "cause": "not served: 'option tcp-check'",
   "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_curves.vtc",
-   "reg-tests/ssl/ssl_curves_selection.vtc"
+   "reg-tests/checks/tcp-check-client-hello.vtc",
+   "reg-tests/checks/tcp-check-ssl.vtc",
+   "reg-tests/checks/tcp-check_min-recv.vtc"
   ],
   "tests": 4
  },
  {
   "alone": 0,
-  "cause": "not served: 'option httpslog'",
+  "cause": "not served: 'server check-ssl'",
   "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_curves.vtc",
-   "reg-tests/ssl/ssl_curves_selection.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_cipher'",
-  "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_conn_samples.vtc",
-   "reg-tests/ssl/ssl_crt-list_ciphers.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_early_rcvd'",
-  "examples": [
-   "reg-tests/ssl/tls12_0rtt_stateful.vtc",
-   "reg-tests/ssl/tls12_0rtt_stateless.vtc",
-   "reg-tests/ssl/tls13_0rtt_stateful.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_err'",
-  "examples": [
-   "reg-tests/ssl/ssl_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_curves.vtc",
-   "reg-tests/ssl/ssl_curves_selection.vtc"
+   "reg-tests/checks/tcp-check-client-hello.vtc",
+   "reg-tests/checks/tcp-check-ssl.vtc",
+   "reg-tests/checks/tls_health_checks.vtc"
   ],
   "tests": 4
  },
@@ -700,6 +532,16 @@
    "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
    "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc",
    "reg-tests/stickiness/lb-services.vtc"
+  ],
+  "tests": 4
+ },
+ {
+  "alone": 0,
+  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
+  "examples": [
+   "reg-tests/resolvers/response_flag.vtc",
+   "reg-tests/resolvers/tcp_fallback.vtc",
+   "reg-tests/spoe/groupframe.vtc"
   ],
   "tests": 4
  },
@@ -755,16 +597,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'tcp-request session attach-srv'",
-  "examples": [
-   "reg-tests/connection/reverse_connect_full.vtc",
-   "reg-tests/connection/reverse_server.vtc",
-   "reg-tests/connection/reverse_server_name.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
   "cause": "refused: config : # : 'server' expects <name> and <addr>[:<port>] as arguments.",
   "examples": [
    "reg-tests/peers/basic_sync.vtc",
@@ -815,16 +647,6 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'process-vary'",
-  "examples": [
-   "reg-tests/cache/vary.vtc",
-   "reg-tests/cache/vary_accept_encoding.vtc",
-   "reg-tests/cache/vary_signature_change.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'resolvers'",
   "examples": [
    "reg-tests/resolvers/response_flag.vtc",
@@ -854,15 +676,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'fc_err_name'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc",
-   "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
   "cause": "not served: 'fc_glitches'",
   "examples": [
    "reg-tests/connection/h2_glitches.vtc",
@@ -876,6 +689,15 @@
   "examples": [
    "reg-tests/filters/bwlim-trailers.vtc",
    "reg-tests/http-messaging/websocket.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'option smtpchk'",
+  "examples": [
+   "reg-tests/checks/4be_1srv_smtpchk_httpchk_layer47errors.vtc",
+   "reg-tests/checks/smtp-check.vtc"
   ],
   "tests": 2
  },
@@ -926,6 +748,15 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'server healthcheck'",
+  "examples": [
+   "reg-tests/checks/extcheck.vtc",
+   "reg-tests/checks/healthcheck-section.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'src_conn_rate'",
   "examples": [
    "reg-tests/stick-table/sc_counters.vtc",
@@ -948,87 +779,6 @@
   "examples": [
    "reg-tests/http-messaging/srv_ws.vtc",
    "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_s_dn'",
-  "examples": [
-   "reg-tests/connection/reverse_server_name.vtc",
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_sha1'",
-  "examples": [
-   "reg-tests/ssl/set_ssl_server_cert.vtc",
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_i_dn'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc",
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_key_alg'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc",
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_s_dn'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc",
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_sha1'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc",
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_sig_alg'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc",
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_alpn'",
-  "examples": [
-   "reg-tests/ssl/ssl_alpn.vtc",
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_curve'",
-  "examples": [
-   "reg-tests/ssl/ssl_curve_name.vtc",
-   "reg-tests/ssl/ssl_curves_selection.vtc"
   ],
   "tests": 2
  },
@@ -1214,15 +964,6 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing # : parsing # : 'filter-config' : unknown filter class 'cache-store'.",
-  "examples": [
-   "reg-tests/filters/config-mode.vtc",
-   "reg-tests/filters/defaults-inheritance.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'dgram-bind'",
   "examples": [
    "reg-tests/log/log_forward.vtc",
@@ -1250,10 +991,28 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'healthcheck'",
+  "cause": "unknown keyword: 'lua.probe-a'",
   "examples": [
-   "reg-tests/checks/extcheck.vtc",
-   "reg-tests/checks/healthcheck-section.vtc"
+   "reg-tests/filters/lua-eof.vtc",
+   "reg-tests/filters/lua-keepalive.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
+  "cause": "unknown keyword: 'lua.rewrite-a'",
+  "examples": [
+   "reg-tests/filters/lua-non-htx.vtc",
+   "reg-tests/filters/lua-tcp.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
+  "cause": "unknown keyword: 'lua.rewrite-b'",
+  "examples": [
+   "reg-tests/filters/lua-non-htx.vtc",
+   "reg-tests/filters/lua-tcp.vtc"
   ],
   "tests": 2
  },
@@ -1263,15 +1022,6 @@
   "examples": [
    "reg-tests/resolvers/response_flag.vtc",
    "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'type'",
-  "examples": [
-   "reg-tests/checks/extcheck.vtc",
-   "reg-tests/checks/healthcheck-section.vtc"
   ],
   "tests": 2
  },
@@ -1320,6 +1070,22 @@
   "cause": "not served: 'bc_dst_port'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'bc_err'",
+  "examples": [
+   "reg-tests/ssl/ssl_errors.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'bc_err_str'",
+  "examples": [
+   "reg-tests/ssl/ssl_errors.vtc"
   ],
   "tests": 1
  },
@@ -1397,17 +1163,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'bind generate-certificates'",
+  "cause": "not served: 'bind proto'",
   "examples": [
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bind thread'",
-  "examples": [
-   "reg-tests/proxy/rate_limit_sessions_tgroups.vtc"
+   "reg-tests/connection/tcp_to_http_upgrade.vtc"
   ],
   "tests": 1
  },
@@ -1432,6 +1190,14 @@
   "cause": "not served: 'bs.rst_code'",
   "examples": [
    "reg-tests/sample_fetches/h2_stream_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'ciphers with no suite that rustls has'",
+  "examples": [
+   "reg-tests/ssl/ssl_errors.vtc"
   ],
   "tests": 1
  },
@@ -1541,14 +1307,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'curves with no group that rustls has'",
-  "examples": [
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'default-server init-state'",
   "examples": [
    "reg-tests/server/server_settings.vtc"
@@ -1608,14 +1366,6 @@
   "cause": "not served: 'fc_dst_is_local'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fc_err_str'",
-  "examples": [
-   "reg-tests/ssl/ssl_curves.vtc"
   ],
   "tests": 1
  },
@@ -1728,6 +1478,30 @@
   "cause": "not served: 'filter bwlim-in'",
   "examples": [
    "reg-tests/http-messaging/websocket.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'filter-config bwlim-in'",
+  "examples": [
+   "reg-tests/filters/global-order.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'filter-config bwlim-out'",
+  "examples": [
+   "reg-tests/filters/global-order.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'filter-config trace'",
+  "examples": [
+   "reg-tests/filters/global-order.vtc"
   ],
   "tests": 1
  },
@@ -1973,9 +1747,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'option forwarded'",
+  "cause": "not served: 'option external-check'",
   "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
+   "reg-tests/checks/extcheck.vtc"
   ],
   "tests": 1
  },
@@ -1997,14 +1771,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'option originalto'",
-  "examples": [
-   "reg-tests/http-rules/except-forwardfor-originalto.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'option pgsql-check'",
   "examples": [
    "reg-tests/checks/pgsql-check.vtc"
@@ -2021,14 +1787,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'option smtpchk'",
-  "examples": [
-   "reg-tests/checks/smtp-check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'option spop-check'",
   "examples": [
    "reg-tests/checks/spop-check.vtc"
@@ -2040,22 +1798,6 @@
   "cause": "not served: 'option ssl-hello-chk'",
   "examples": [
    "reg-tests/checks/ssl-hello-check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'option tcp-check'",
-  "examples": [
-   "reg-tests/checks/tcp-check-client-hello.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rate-limit sessions'",
-  "examples": [
-   "reg-tests/proxy/rate_limit_sessions_tgroups.vtc"
   ],
   "tests": 1
  },
@@ -3061,14 +2803,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'server check-ssl'",
-  "examples": [
-   "reg-tests/checks/tcp-check-client-hello.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'server ciphers with no suite that rustls has'",
   "examples": [
    "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"
@@ -3405,9 +3139,17 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'ssl_bc_curve'",
+  "cause": "not served: 'ssl_bc_err'",
   "examples": [
-   "reg-tests/ssl/ssl_curve_name.vtc"
+   "reg-tests/ssl/ssl_errors.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'ssl_bc_err_str'",
+  "examples": [
+   "reg-tests/ssl/ssl_errors.vtc"
   ],
   "tests": 1
  },
@@ -3493,350 +3235,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'ssl_c_ca_err_depth'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_chain_der'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_der'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_i_dn'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_key_alg'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_notafter'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_notbefore'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_policies'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_policies.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_r_dn'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_san'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_serial'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_sig_alg'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_used'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_c_version'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_der'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_notafter'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_notbefore'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_serial'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_f_version'",
-  "examples": [
-   "reg-tests/ssl/ssl_frontend_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_alg_keysize'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_cipherlist_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_cipherlist_hex'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_cipherlist_str'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_cipherlist_xxh'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_client_handshake_traffic_secret'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_client_random'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_client_traffic_secret_0'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_crtname'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_ecformats_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_eclist_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_err_str'",
-  "examples": [
-   "reg-tests/ssl/ssl_curves.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_exporter_secret'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_extlist_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_has_crt'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_has_early'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_has_sni'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_protocol'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_protocol_hello_id'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_server_handshake_traffic_secret'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_server_random'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_server_traffic_secret_0'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_session_id'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'ssl_fc_session_key'",
   "examples": [
    "reg-tests/ssl/ssl_conn_samples.vtc"
@@ -3845,31 +3243,7 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'ssl_fc_sigalgs_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_supported_versions_bin'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'ssl_fc_unique_id'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_use_keysize'",
   "examples": [
    "reg-tests/ssl/ssl_conn_samples.vtc"
   ],
@@ -4149,14 +3523,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'tune.h2.fe.max-concurrent-streams'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'txn.id32'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
@@ -4168,14 +3534,6 @@
   "cause": "not served: 'waiting_entity'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'x509_v_err_str'",
-  "examples": [
-   "reg-tests/ssl/ssl_client_auth.vtc"
   ],
   "tests": 1
  },
@@ -4221,49 +3579,9 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing #: a defaults section cannot inherit from a defaults section defining filter directives (defaults section at #).",
-  "examples": [
-   "reg-tests/filters/defaults-inheritance.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: a listen section cannot inherit from a defaults section defining filter directives (defaults section at #).",
-  "examples": [
-   "reg-tests/filters/defaults-inheritance.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: frontends and backends cannot inherit from the same defaults section if it defines filter directives (defaults section at #).",
-  "examples": [
-   "reg-tests/filters/defaults-inheritance.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: too many fatal errors (50), stopping now.",
-  "examples": [
-   "reg-tests/checks/healthcheck-section.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: parsing [/tmp/vtc-bckvdmj_/vtc.31433.11212aa5/h1/c",
+  "cause": "refused: parsing [/tmp/vtc-35djj2c3/vtc.11382.173a6972/h1/c",
   "examples": [
    "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: parsing [/tmp/vtc-j8a5e_n",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
   ],
   "tests": 1
  },
@@ -4280,14 +3598,6 @@
   "cause": "unknown keyword: 'bind'",
   "examples": [
    "reg-tests/log/log_forward_tcp_close.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'external-check'",
-  "examples": [
-   "reg-tests/checks/extcheck.vtc"
   ],
   "tests": 1
  },
@@ -4325,6 +3635,22 @@
  },
  {
   "alone": 0,
+  "cause": "unknown keyword: 'lua.probe-b'",
+  "examples": [
+   "reg-tests/filters/lua-eof.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "unknown keyword: 'lua.probe-c'",
+  "examples": [
+   "reg-tests/filters/lua-keepalive.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "unknown keyword: 'ocsp-update.mode'",
   "examples": [
    "reg-tests/ssl/ocsp_compat_check.vtc"
@@ -4336,14 +3662,6 @@
   "cause": "unknown keyword: 'on'",
   "examples": [
    "reg-tests/log/log_profiles.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'set-var-fmt'",
-  "examples": [
-   "reg-tests/sample_fetches/vars.vtc"
   ],
   "tests": 1
  },

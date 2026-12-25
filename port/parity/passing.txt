@@ -1,5 +1,6 @@
 reg-tests/balance/balance-hash-maxconn.vtc
 reg-tests/balance/balance-rr.vtc
+reg-tests/balance/balance-uri-path-only.vtc
 reg-tests/balance/balance-uri.vtc
 reg-tests/cache/basic.vtc
 reg-tests/cache/caching_rules.vtc
@@ -42,6 +43,7 @@ reg-tests/compression/vary.vtc
 reg-tests/connection/cli_src_dst.vtc
 reg-tests/connection/expect_proxy.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
+reg-tests/connection/http_reuse_conn_hash.vtc
 reg-tests/connection/http_reuse_dispatch.vtc
 reg-tests/connection/http_reuse_never.vtc
 reg-tests/connection/http_reuse_safe.vtc
@@ -49,6 +51,7 @@ reg-tests/connection/netscaler_cip.vtc
 reg-tests/connection/proxy_protocol_send_generic.vtc
 reg-tests/connection/proxy_protocol_send_generic_bin.vtc
 reg-tests/connection/proxy_protocol_send_unique_id.vtc
+reg-tests/connection/proxy_protocol_send_unique_id_alpn.vtc
 reg-tests/connection/proxy_protocol_tlv_validation.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/arith.vtc
@@ -71,6 +74,8 @@ reg-tests/converter/tr.vtc
 reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
 reg-tests/converter/word.vtc
+reg-tests/filters/config-mode.vtc
+reg-tests/filters/defaults-inheritance.vtc
 reg-tests/filters/defaults.vtc
 reg-tests/http-capture/multiple_headers.vtc
 reg-tests/http-cookies/h2_cookie_concat.vtc
@@ -80,6 +85,8 @@ reg-tests/http-errorfiles/http-error.vtc
 reg-tests/http-errorfiles/http_deny_errors.vtc
 reg-tests/http-errorfiles/http_errors.vtc
 reg-tests/http-errorfiles/http_return.vtc
+reg-tests/http-messaging/authority_pct_encoding.vtc
+reg-tests/http-messaging/connect_aborted_inflight.vtc
 reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc
 reg-tests/http-messaging/h1_absolute_uri_no_host.vtc
 reg-tests/http-messaging/h1_authority_fragment_char.vtc
@@ -93,9 +100,11 @@ reg-tests/http-messaging/h1_host_normalization.vtc
 reg-tests/http-messaging/h1_request_target_validation.vtc
 reg-tests/http-messaging/h1_set_method_head_resp.vtc
 reg-tests/http-messaging/h1_to_h1.vtc
+reg-tests/http-messaging/h1_to_h2_upgrade.vtc
 reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc
 reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
+reg-tests/http-messaging/h2_to_h1.vtc
 reg-tests/http-messaging/http-ntlm.vtc
 reg-tests/http-messaging/http_hardening_h1.vtc
 reg-tests/http-messaging/http_no_delay.vtc
@@ -104,6 +113,8 @@ reg-tests/http-messaging/http_transfer_encoding.vtc
 reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
 reg-tests/http-messaging/httpclose.vtc
+reg-tests/http-messaging/scheme_based_normalize.vtc
+reg-tests/http-messaging/truncated.vtc
 reg-tests/http-rules/acl_icase_tree.vtc
 reg-tests/http-rules/acl_map_updates.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
@@ -139,6 +150,7 @@ reg-tests/lua/bad_http_clt_req_duration.vtc
 reg-tests/lua/close_wait_lf.vtc
 reg-tests/lua/early_hint_deny.vtc
 reg-tests/lua/h_txn_get_priv.vtc
+reg-tests/lua/httpclient_action.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/proxy/checkcache.vtc
@@ -163,9 +175,17 @@ reg-tests/sample_fetches/str_embedded_nul.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/spoe/wrong_init.vtc
+reg-tests/ssl/curve2name.vtc
+reg-tests/ssl/ssl_ciphersuites.vtc
 reg-tests/ssl/ssl_client_auth.vtc
+reg-tests/ssl/ssl_client_policies.vtc
 reg-tests/ssl/ssl_client_samples.vtc
+reg-tests/ssl/ssl_crt-list_ciphers.vtc
+reg-tests/ssl/ssl_crt-list_ciphersuites.vtc
 reg-tests/ssl/ssl_crt-list_curves.vtc
+reg-tests/ssl/ssl_curves_selection.vtc
+reg-tests/ssl/ssl_default_server.vtc
+reg-tests/ssl/ssl_frontend_samples.vtc
 reg-tests/ssl/ssl_simple_crt-list.vtc
 reg-tests/ssl/verifyhost_san.vtc
 reg-tests/ssl/wrong_ctx_storage.vtc
