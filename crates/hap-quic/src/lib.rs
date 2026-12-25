@@ -32,7 +32,7 @@ pub mod stateless;
 pub mod streams;
 pub mod token;
 pub mod transport_params;
-pub mod varint;
+pub use hap_core::varint;
 mod version;
 
 pub use cid::Cid;

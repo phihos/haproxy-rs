@@ -93,6 +93,19 @@ layer and collects what `qc_send_mux()` is given.
   control frames whatever its budget, and counts a frame with `qc_frm_len()` of what was emitted.
 - Generate mostly valid stream identifiers and limits which fit each other, or `BUG_ON` ends most cases early.
 
+## The HTTP/3 layer of a multiplexer (`crates/hap-http/tests/data/record_h3.py`)
+
+- `#include "h3.c"` in the harness, leave `src/h3.o` out and `--wrap` what it asks of the multiplexer (the script names
+  the functions and the case lines): streams, their buffers and errors are then the harness's, `qcs_attach_sc` dumps the
+  message. Zeroed `qcc`, `connection`, `proxy`, `h3c` will do; `conn.target` is a `listener` or `server` `obj_type` and
+  says which side it is; make streams with `h3_attach`.
+- Per stream keep the pending bytes and `h3_rcv_buf` them as `qcc_decode_qcs` does: drop what it returns, stop at `< 0`,
+  `0` or `QC_SF_DEM_FULL`, and make no call while that flag is set, or you report differences no multiplexer can show.
+- `b_alloc()` takes its size from `pool_head_buffer`, not from `global.tune.bufsize`: for cases with other sizes, one
+  pool per size (`create_pool`), and no size of another buffer pool (1024 is the small buffers').
+- A request stream is opened by the client only: give the client's side no new one after its own GOAWAY.
+- A harness is C and is not committed (the gates refuse it); it stays in your temporary directory.
+
 ## Static state and the clock (`crates/hap-stick/tests/record.py`)
 
 - `#include "stick_table.c"` in the harness and leave its object out (`link-harness.sh h.c out src/stick_table.o`):

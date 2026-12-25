@@ -5,6 +5,7 @@ pub mod cookie;
 pub mod error_file;
 pub mod h1;
 pub mod h2;
+pub mod h3;
 pub mod header;
 pub mod header_list;
 pub mod hpack;

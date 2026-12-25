@@ -22,4 +22,5 @@ pub mod slz;
 pub mod text;
 pub mod time;
 pub mod units;
+pub mod varint;
 pub mod version;

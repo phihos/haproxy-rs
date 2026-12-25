@@ -437,6 +437,7 @@ dependencies = [
 name = "hap-http"
 version = "0.1.0"
 dependencies = [
+ "hap-core",
  "sha1",
 ]
 
