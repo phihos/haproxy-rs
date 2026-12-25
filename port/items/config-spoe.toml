@@ -1,5 +1,5 @@
 title = "Configuration: SPOE filters, agents, groups and messages"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["config-tcp-rules", "config-options-errors", "config-bwlim"]
 touches = ["crates/hap-config/src/filters/spoe.rs"]
