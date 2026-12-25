@@ -6,9 +6,10 @@ touches = ["crates/hap-config/src/filters/spoe.rs"]
 subsystems = []
 upstream = ["src/flt_spoe.c: parse_spoe_flt(), cfg_parse_spoe_*(), parse_send_spoe_group()"]
 vtc = []
-strict = ["kw:listen.http-request_send-spoe-group.", "kw:listen.http-response_send-spoe-group.", "kw:listen.tcp-request_content_send-spoe-group.", "kw:listen.tcp-response_content_send-spoe-group."]
+strict = ["kw:listen.http-response_send-spoe-group.", "kw:listen.tcp-response_content_send-spoe-group.", "mut:backend.backend.be_spoe", "mut:frontend.acl.req_rdy.", "mut:frontend.use_backend.be_spoe."]
 details = """
 `filter spoe`, the SPOE file with its own sections and scopes, and the action send-spoe-group in all rule sets. The checks which tie agents, groups and messages together run after reading, in C's order.
 A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
 port/parity/uncompared-messages.json.
+The groups that mix send-spoe-group with do-resolve and OCSP are named by config-ocsp, which comes last; what they still show here must come from resolvers and OCSP alone.
 """

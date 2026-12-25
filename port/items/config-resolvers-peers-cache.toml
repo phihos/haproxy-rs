@@ -6,7 +6,7 @@ touches = ["crates/hap-config/src/sections/resolvers.rs", "crates/hap-config/src
 subsystems = []
 upstream = ["src/resolvers.c: cfg_parse_resolvers(), resolvers_finalize_config()", "src/cfgparse-peers.c", "src/cfgparse.c: checks of peers in check_config_validity()"]
 vtc = []
-strict = ["mut:resolvers.", "mut:peers.", "kw:listen.http-request_do-resolve.", "kw:listen.tcp-request_content_do-resolve."]
+strict = ["mut:resolvers.accepted_payload_size.", "mut:resolvers.hold.", "mut:resolvers.nameserver.W.", "mut:resolvers.nameserver.dns.N", "mut:resolvers.resolvers.disabled", "mut:resolvers.resolvers.fallback", "mut:resolvers.resolvers.family_prefix", "mut:resolvers.resolvers.systemdns", "mut:resolvers.resolvers.tcp_only", "mut:resolvers.resolvers.unavailable", "mut:peers.", "mut:backend.server-template.", "mut:backend.server.resolvers."]
 details = """
 The rule action do-resolve, for http-request and tcp-request content, is part of this (resolvers.c: resolv_parse_do_resolve()).
 One module per section with its data as public types for the later runtimes (DNS, peers protocol). `parse-resolv-conf` reads /etc/resolv.conf as C does. The implicit `default` resolvers section
@@ -15,4 +15,5 @@ A setting whose part of the runtime does not exist goes on the list of unserved 
 Call Context::not_served(keyword) for it (crates/hap-config/src/unserved.rs).
 Proof: `strict.py` for the groups, strict_causes.py of compare-with-reference to sort what is left, and port/configs cases for the messages of your C functions in
 port/parity/uncompared-messages.json. `strict` names what must be complete; the report says which other groups became identical.
+The groups that mix do-resolve with SPOE and OCSP (kw:listen.*_do-resolve and others) are complete only with config-spoe and config-ocsp, whose last item names them; what they still show here must come from those two alone.
 """

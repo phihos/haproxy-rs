@@ -1,12 +1,12 @@
 title = "OCSP: update settings and the action do-ocsp-request"
 status = "ready"
-priority = 12
-depends_on = ["config-tcp-rules", "tls-certificates"]
+priority = 5
+depends_on = ["config-tcp-rules", "tls-certificates", "config-spoe", "config-resolvers-peers-cache"]
 touches = ["crates/hap-tls/src/ocsp/", "crates/hap-config/src/global/ocsp.rs"]
 subsystems = []
 upstream = ["src/ssl_ocsp.c"]
 vtc = []
-strict = ["kw:listen.http-request_do-ocsp-request.", "kw:listen.tcp-request_content_do-ocsp-request.", "kw:global.ocsp-update."]
+strict = ["kw:global.ocsp-update.", "kw:global.tune.ssl.ocsp-update.", "kw:listen.http-request_do-ocsp-request.", "kw:listen.tcp-request_content_do-ocsp-request.", "kw:listen.http-request_do-resolve.", "kw:listen.tcp-request_content_do-resolve.", "kw:listen.http-request_send-spoe-group.", "kw:listen.tcp-request_content_send-spoe-group.", "mut:resolvers.", "mut:backend.mode.spop", "mut:backend.timeout.", "mut:backend.backend.spoe-backend", "mut:frontend.filter.spoe", "mut:frontend.http-request.do-resolve.", "mut:frontend.http-request.send-spoe-group."]
 details = """
 Reading and checking OCSP responses, the ocsp-update.* keywords, and the action. Fetching responses needs the HTTP client and comes later.
 A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
@@ -14,4 +14,5 @@ port/parity/uncompared-messages.json.
 The converter ocsp_check_err_str, registered by sample-registry.
 reg-tests/ssl/ocsp_compat_check.vtc needs only -c with ocsp-update on crt-list lines and bind lines that contradict each other: take it into `vtc`.
 The globals ocsp-update.* belong here.
+Last of three items whose cases mix do-ocsp-request, do-resolve and send-spoe-group: its `strict` groups need all three.
 """
