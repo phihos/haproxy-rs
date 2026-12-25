@@ -7,7 +7,7 @@ mod reader;
 #[cfg(test)]
 mod tests;
 
-pub use encode::{Exchange, Modes, Want, Writer};
+pub use encode::{Exchange, Modes, Want, WriteError, Writer};
 pub use front::Front;
 pub use reader::{ReadError, Reader, write_all};
 

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{MsgFlags, Options, Parser};
-use hap_http::message::Message;
+use hap_http::message::{Block, Message};
 use hap_http::method::Method;
 
 use super::{Exchange, Modes, Want, Writer};
@@ -128,4 +128,72 @@ fn only_the_proxy_names_the_server() {
     let at = writer.server_name_at.expect("a place for the name");
     assert_eq!(&out[..at], b"GET / HTTP/1.1\r\nb: 2\r\n");
     assert_eq!(&out[at..], b"\r\n");
+}
+
+/// A request whose `content-length` a rule has set to `length`, its head and
+/// `bytes` of its body written by one call.
+fn resized(length: &str, bytes: &str) -> (Writer, Exchange, Result<String, String>) {
+    let text = format!("POST / HTTP/1.1\r\ncontent-length: {length}\r\n\r\n{bytes}");
+    let mut writer = Writer::new(false);
+    let mut exchange = Exchange::default();
+    let out = write(&mut writer, &mut exchange, &mut request(&text));
+    (writer, exchange, out)
+}
+
+fn part(data: &str, end: bool) -> Message {
+    let mut message = Message::new(16_000);
+    message
+        .push(Block::Data(data.as_bytes().to_vec()))
+        .expect("fits");
+    if end {
+        message.set_eom();
+    }
+    message
+}
+
+#[test]
+fn a_body_longer_than_announced_fails_without_its_data() {
+    let head = "POST / HTTP/1.1\r\ncontent-length: 2\r\n\r\n";
+    let (mut writer, mut exchange, out) = resized("2", "");
+    assert_eq!(out.as_deref(), Ok(head));
+    let out = write(&mut writer, &mut exchange, &mut part("abc", false));
+    assert_eq!(out, Err(String::new()));
+}
+
+#[test]
+fn a_body_shorter_than_announced() {
+    // Copied straight through, the data goes out first.
+    for (fast_forward, sent) in [(true, "abc"), (false, "")] {
+        let (mut writer, mut exchange, _) = resized("10", "");
+        writer.fast_forward = fast_forward;
+        let out = write(&mut writer, &mut exchange, &mut part("abc", true));
+        assert_eq!(out, Err(sent.to_owned()));
+    }
+}
+
+#[test]
+fn what_follows_the_announced_length_of_a_later_part_is_dropped() {
+    let (mut writer, mut exchange, _) = resized("2", "");
+    let out = write(&mut writer, &mut exchange, &mut part("ab", false));
+    assert_eq!(out.as_deref(), Ok("ab"));
+    assert!(!writer.cut);
+    let out = write(&mut writer, &mut exchange, &mut part("c", true));
+    assert_eq!(out.as_deref(), Ok(""));
+    assert!(writer.cut && writer.is_done());
+}
+
+#[test]
+fn a_header_which_cannot_be_written_takes_the_others_with_it() {
+    let mut message = request("GET / HTTP/1.1\r\nhost: a\r\ncontent-length: 0\r\n\r\n");
+    let mut out = Vec::new();
+    let mut writer = Writer::new(false);
+    let mut at = message
+        .find_header(b"content-length", None, false)
+        .expect("there");
+    message
+        .replace_header_value(&mut at, b"abc", false)
+        .expect("fits");
+    let written = writer.write(&mut Exchange::default(), &mut message, 0, false, &mut out);
+    assert!(written.is_err());
+    assert_eq!(out, b"GET / HTTP/1.1\r\n");
 }

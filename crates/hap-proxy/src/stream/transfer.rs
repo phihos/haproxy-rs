@@ -30,7 +30,8 @@ use super::{Outcome, Stream, options, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters};
 use crate::h1::{
-    Exchange, ReadError, Reader, Want, Writer, announced, response_options, server_modes, write_all,
+    Exchange, ReadError, Reader, Want, WriteError, Writer, announced, response_options,
+    server_modes, write_all,
 };
 use crate::log;
 use crate::lua::Wake;
@@ -58,6 +59,8 @@ enum ResponseError<'a> {
     Invalid,
     /// The response cannot be written as it is.
     Unwritable,
+    /// Its body ended short of the announced length on the way to the client.
+    Short,
     /// The server closed inside the head, which is a bad one.
     Truncated,
     ClientGone,
@@ -76,6 +79,7 @@ impl From<SendError> for ResponseError<'_> {
     fn from(error: SendError) -> Self {
         match error {
             SendError::Unwritable => ResponseError::Unwritable,
+            SendError::Short => ResponseError::Short,
             SendError::Gone => ResponseError::ClientGone,
             SendError::TimedOut => ResponseError::ClientTimeout(false),
         }
@@ -88,6 +92,11 @@ enum UploadError {
     Client(RequestError),
     /// The server took nothing for `timeout server`.
     ServerStalled,
+    /// The request cannot be written as it is; `short` as
+    /// [`WriteError::Short`].
+    Unwritable {
+        short: bool,
+    },
 }
 
 impl From<RequestError> for UploadError {
@@ -107,6 +116,8 @@ struct Progress {
     upgrade_asked: bool,
     /// The client has sent more than its request.
     client_sent: Cell<bool>,
+    /// Part of the request was not passed on, or not as announced.
+    request_cut: Cell<bool>,
     /// An interim response has gone to the client, after which the request
     /// is not sent again.
     interim_sent: Cell<bool>,
@@ -578,7 +589,12 @@ async fn forward<C: Client>(
             )
             .is_err()
         {
-            stream.end(b"IC");
+            // The server has what preceded the fault.
+            let mut writer = writer;
+            let timeout = millis(backend.timeouts.server);
+            let _ = write_all(&mut writer, &head, timeout).await;
+            close_server(Reader::new(read, 0), writer, true).await;
+            stream.end(b"IH");
             return Some(answer(stream, client, Local::Error(500)).await);
         }
         // The server's answer is checked against a key made up here.
@@ -643,6 +659,11 @@ async fn forward<C: Client>(
     let client_timeout = millis(frontend.timeouts.client);
     let server_timeout = millis(shared.proxies[stream.backend].timeouts.server);
     let (mut client_request, mut client_response) = client.split();
+    let fast_forward = shared.global.tune.fast_forward && filters.is_none();
+    request_writer.fast_forward = fast_forward && !client_response.multiplexed();
+    if !fast_forward {
+        client_response.no_fast_forward();
+    }
     if backend.options.on.contains(Flags::HTTP_NO_DELAY) {
         client_response.no_delay();
     }
@@ -792,6 +813,7 @@ async fn forward<C: Client>(
             }
             // Kept if both messages are through and the server does not close.
             let reusable = !matches!(upload, Some(Err(_)))
+                && !progress.request_cut.get()
                 && progress.request_done.get()
                 && back.exchange.want == Want::KeepAlive
                 && back.parser.is_done()
@@ -890,6 +912,19 @@ async fn forward<C: Client>(
             }
             response_failed(stream, client, &progress, error).await
         }
+        (None, Some(Err(UploadError::Unwritable { short }))) => {
+            close_server(back.reader, back.writer, true).await;
+            // The side which was written to is blamed (`SH`), or else the
+            // proxy itself (`IH`).
+            let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
+            let started = progress.head_sent.get();
+            stream.end(&[cause, if started { b'D' } else { b'H' }]);
+            if started {
+                Outcome::Close
+            } else {
+                answer(stream, client, Local::Error(status)).await
+            }
+        }
         (None, Some(Err(UploadError::Client(error)))) => {
             // A multiplexed stream knows that only the client's side is left
             // once the whole response is in.
@@ -920,6 +955,7 @@ fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
         ResponseError::Invalid | ResponseError::Truncated => on.contains(RetryOn::JUNK_RESPONSE),
         ResponseError::Status => true,
         ResponseError::Unwritable
+        | ResponseError::Short
         | ResponseError::ClientGone
         | ResponseError::ClientTimeout(_)
         | ResponseError::ClientGoneLast
@@ -987,6 +1023,7 @@ async fn response_failed<C: Client>(
         ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
         ResponseError::Invalid | ResponseError::Truncated => (b'P', Some(Local::Error(502))),
         ResponseError::Unwritable => (b'I', Some(Local::Error(500))),
+        ResponseError::Short => (b'C', None),
         ResponseError::ClientGone => (b'C', None),
         // Not retried after all.
         ResponseError::Status => return Outcome::Close,
@@ -1102,16 +1139,21 @@ async fn send_request(
             Some(_) => 0,
             None => client.announced(),
         };
-        writer
-            .write(
-                &mut exchange,
-                filtered.as_mut().unwrap_or(&mut message),
-                more,
-                shared.closing(backend),
-                &mut out,
-            )
-            .map_err(|_| RequestError::Invalid(500))?;
+        let written = writer.write(
+            &mut exchange,
+            filtered.as_mut().unwrap_or(&mut message),
+            more,
+            shared.closing(backend),
+            &mut out,
+        );
+        if writer.cut || written.is_err() {
+            progress.request_cut.set(true);
+        }
+        // What could be written before a fault still goes out.
         forward_to(server, &out, server_timeout, &mut server_reads).await?;
+        written.map_err(|error| UploadError::Unwritable {
+            short: error == WriteError::Short,
+        })?;
     }
     progress.request_done.set(true);
     progress.changed.notify_one();

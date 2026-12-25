@@ -12,7 +12,7 @@ use hap_http::message::Message;
 use hap_net::Transport;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
-use super::{Exchange, ReadError, Reader, Want, Writer, announced, write_all};
+use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
 use crate::runtime::Shared;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
@@ -251,6 +251,11 @@ impl Response for H1Response<'_> {
             stopping,
             &mut self.buffer,
         );
+        // A response of which something was left out leaves the client with a
+        // connection which carries nothing more.
+        if self.writer.cut {
+            self.exchange.want = Want::Close;
+        }
         // What could be formatted before an error still goes out.
         if let Some(more) = self.more {
             let wait = !*self.no_delay && self.writer.expects_more(self.exchange);
@@ -261,7 +266,10 @@ impl Response for H1Response<'_> {
             more.store(false, Ordering::Relaxed);
         }
         sent.map_err(|_| SendError::Gone)?;
-        written.map_err(|_| SendError::Unwritable)
+        written.map_err(|error| match error {
+            WriteError::Unwritable => SendError::Unwritable,
+            WriteError::Short => SendError::Short,
+        })
     }
 
     fn complete(&self) -> bool {
@@ -282,6 +290,10 @@ impl Response for H1Response<'_> {
 
     fn early_data(&mut self) {
         self.exchange.early_data();
+    }
+
+    fn no_fast_forward(&mut self) {
+        self.writer.fast_forward = false;
     }
 
     async fn finish(&mut self) {

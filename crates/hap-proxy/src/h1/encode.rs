@@ -127,9 +127,16 @@ pub enum Progress {
     Tunnel,
 }
 
-/// The message cannot be written as it is (`H1S_F_PROCESSING_ERROR`).
+/// Why a message could not be written (`H1S_F_PROCESSING_ERROR`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unwritable;
+pub enum WriteError {
+    /// It cannot be written as it is; what preceded the fault is in `out`.
+    Unwritable,
+    /// The body ended short of its `content-length` while it was copied
+    /// straight from one connection to the other: all of it is in `out`, and
+    /// C blames the side which was written to.
+    Short,
+}
 
 /// The writer of one message (C's output `struct h1m`).
 #[derive(Debug)]
@@ -156,6 +163,16 @@ pub struct Writer {
     pub server_name_at: Option<usize>,
     /// Bytes still to come of the chunk whose size has gone out.
     chunk_left: u64,
+    /// Data which follows the head may go straight from one connection to the
+    /// other (C's fast-forwarding), which changes how a body shorter than
+    /// announced fails.
+    pub fast_forward: bool,
+    /// Something of the body was left out, so the peer's idea of the
+    /// connection is not to be trusted.
+    pub cut: bool,
+    /// The announced length went out in a later part of the message than the
+    /// head, after which C's mux drops whatever else comes (`H1_MSG_TRAILERS`).
+    exhausted: bool,
 }
 
 impl Writer {
@@ -180,6 +197,9 @@ impl Writer {
             server_name: None,
             server_name_at: None,
             chunk_left: 0,
+            fast_forward: true,
+            cut: false,
+            exhausted: false,
         }
     }
 
@@ -238,18 +258,35 @@ impl Writer {
         announced: u64,
         stopping: bool,
         out: &mut Vec<u8>,
-    ) -> Result<(), Unwritable> {
+    ) -> Result<(), WriteError> {
         let ended = message.eom();
+        // Whether an earlier call has written the head.
+        let later = self.progress == Progress::Body;
+        // Where the headers and the data of this call began: C gives up all
+        // of either on a fault (`h1_make_headers`, `h1_make_data`).
+        let (mut headers_at, mut data_at) = (None, None);
         while let Some(block) = message.pop_front() {
             let last = ended && message.is_empty();
             match block {
                 Block::Request(line) => self.request_line(ex, &line, out),
                 Block::Response(line) => self.status_line(ex, &line, out),
-                Block::Header(field) => self.header(ex, field, out)?,
+                Block::Header(field) => {
+                    let start = *headers_at.get_or_insert(out.len());
+                    self.header(ex, field, out)
+                        .inspect_err(|_| out.truncate(start))?;
+                }
                 Block::EndOfHeaders => self.end_of_headers(ex, last, stopping, out),
-                Block::Data(data) => self.data(ex, &data, announced, last, out)?,
+                Block::Data(data) => {
+                    let start = *data_at.get_or_insert(out.len());
+                    self.data(ex, &data, announced, (last, later), out)
+                        .inspect_err(|&error| {
+                            if error == WriteError::Unwritable {
+                                out.truncate(start);
+                            }
+                        })?;
+                }
                 Block::Trailer(field) => {
-                    self.last_chunk(ex, out);
+                    self.last_chunk(ex, out)?;
                     if self.chunked()
                         && !self.skips_payload(ex)
                         && !self.drop_trailers
@@ -259,7 +296,7 @@ impl Writer {
                     }
                 }
                 Block::EndOfTrailers => {
-                    self.last_chunk(ex, out);
+                    self.last_chunk(ex, out)?;
                     if self.chunked() && !self.skips_payload(ex) {
                         out.extend_from_slice(b"\r\n");
                     }
@@ -270,6 +307,7 @@ impl Writer {
         }
         // The end came with nothing to carry it.
         if ended && self.progress == Progress::Body {
+            self.all_sent(ex)?;
             if self.chunked() && !self.skips_payload(ex) {
                 out.extend_from_slice(b"0\r\n\r\n");
             }
@@ -278,14 +316,25 @@ impl Writer {
         Ok(())
     }
 
+    /// Fails if the body is to end with less than was announced.
+    fn all_sent(&self, ex: &Exchange) -> Result<(), WriteError> {
+        let short = self.chunk_left != 0 || has(self.flags, MsgFlags::CLEN) && self.remaining != 0;
+        if short && !self.skips_payload(ex) {
+            return Err(WriteError::Unwritable);
+        }
+        Ok(())
+    }
+
     /// The zero chunk that opens the trailer section.
-    fn last_chunk(&mut self, ex: &Exchange, out: &mut Vec<u8>) {
+    fn last_chunk(&mut self, ex: &Exchange, out: &mut Vec<u8>) -> Result<(), WriteError> {
         if self.progress == Progress::Body {
+            self.all_sent(ex)?;
             self.progress = Progress::Trailers;
             if self.chunked() && !self.skips_payload(ex) {
                 out.extend_from_slice(serialize::LAST_CHUNK);
             }
         }
+        Ok(())
     }
 
     fn line_flags(&mut self, flags: LineFlags) {
@@ -356,7 +405,7 @@ impl Writer {
         ex: &Exchange,
         mut field: Field,
         out: &mut Vec<u8>,
-    ) -> Result<(), Unwritable> {
+    ) -> Result<(), WriteError> {
         let response = self.response();
         let mut value = std::mem::take(&mut field.value);
         match field.name.as_slice() {
@@ -373,8 +422,8 @@ impl Writer {
             }
             b"content-length" => {
                 let previous = self.have_length.then_some(self.body_len);
-                let (length, keep) =
-                    parse_content_length(&value, previous, |_| false).map_err(|_| Unwritable)?;
+                let (length, keep) = parse_content_length(&value, previous, |_| false)
+                    .map_err(|_| WriteError::Unwritable)?;
                 if length == 0 && response && (ex.status < 200 || ex.status == 204) {
                     self.flags |= MsgFlags::CLEN;
                 }
@@ -605,20 +654,35 @@ impl Writer {
         ex: &Exchange,
         data: &[u8],
         announced: u64,
-        last: bool,
+        (last, later): (bool, bool),
         out: &mut Vec<u8>,
-    ) -> Result<(), Unwritable> {
+    ) -> Result<(), WriteError> {
+        if self.exhausted {
+            self.cut |= !data.is_empty();
+            if last {
+                self.progress = Progress::Done;
+            }
+            return Ok(());
+        }
         if self.progress != Progress::Body {
-            return Err(Unwritable);
+            return Err(WriteError::Unwritable);
         }
         if !self.skips_payload(ex) {
             // Nothing goes out of data which does not agree with the length.
             if has(self.flags, MsgFlags::CLEN) {
                 let sent = data.len() as u64;
-                if sent > self.remaining || last && sent < self.remaining {
-                    return Err(Unwritable);
+                if sent > self.remaining {
+                    return Err(WriteError::Unwritable);
+                }
+                if last && sent < self.remaining {
+                    if !(later && self.fast_forward) {
+                        return Err(WriteError::Unwritable);
+                    }
+                    out.extend_from_slice(data);
+                    return Err(WriteError::Short);
                 }
                 self.remaining -= sent;
+                self.exhausted = later && !last && sent != 0 && self.remaining == 0;
             }
             if self.chunked() {
                 self.chunk(data, announced, out);
@@ -629,7 +693,7 @@ impl Writer {
         if last {
             if self.chunked() && !self.skips_payload(ex) {
                 if self.chunk_left != 0 {
-                    return Err(Unwritable);
+                    return Err(WriteError::Unwritable);
                 }
                 out.extend_from_slice(b"0\r\n\r\n");
             }

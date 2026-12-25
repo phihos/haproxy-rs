@@ -24,6 +24,9 @@ pub enum RequestError {
 pub enum SendError {
     /// The message cannot be written as it is.
     Unwritable,
+    /// The body ended short of its `content-length`, all of it sent, while it
+    /// was copied straight through ([`crate::h1::WriteError::Short`]).
+    Short,
     /// The client takes no more.
     Gone,
     /// It took nothing for the time allowed.
@@ -95,6 +98,10 @@ pub trait Response {
     /// After a `CONNECT` or an upgrade that belongs to the tunnel, so the
     /// connection does not outlive a refusal (`h1s_is_tunnel_attempt`).
     fn early_data(&mut self);
+
+    /// The body does not go straight from the server to the client, as it
+    /// does where no filter looks at it.
+    fn no_fast_forward(&mut self) {}
 
     /// Ends the sending direction.
     async fn finish(&mut self);
