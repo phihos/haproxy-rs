@@ -123,6 +123,9 @@ What a `bind` or `server` option work ran into, and others will:
 - This sandbox has no IPv6 `SO_REUSEPORT`: `shards` on `[::1]` or `quic6@` warns here as `noreuseport` would.
 - `strict.py`'s case directory collects files that runs of the reference left behind (`0`, `1`, `-1`, `bogus`), so
   `crt bogus` finds a file there. Reproduce such a case in an empty directory before believing it.
+- Try `off` wherever a keyword has `on`, and look at `show ssl cert` too.
+- What a keyword does at load time can depend on whether the store has its options yet: `crt-list` lines copy them
+  after loading, `crt-store` lines before.
 - C unions are behaviour: `thread 65 thread 2/all` is wrong because both forms share their words. Fuzz repeated options.
 - Put the lines of one spec into proxies that mostly parse, and a second spec with every bad word: one refusal hides all
   checks after reading.
@@ -192,6 +195,7 @@ A suggestion naming a keyword we do not implement yet is an expected difference.
 - Arguments of `balance hash` that are resolved late are reported at whatever `conf.args` holds by then: the last line
   of the section, a `use_backend` rule's line, or `(null):0` once a log format has been compiled.
 - `guid` given twice renames without looking for another owner.
+- `-c` never returns for a directory as the `crt` of a `crt-store` `load` line.
 - `-c` never returns for `ssl-f-use crt <directory>`. Put `timeout 10` in front of every run of the reference, in
   one-off shell loops too: without it such a case blocks the call for minutes.
 - After a fatal error, "already specified" may come from a value C left uninitialised (`parse_size_err()`).
