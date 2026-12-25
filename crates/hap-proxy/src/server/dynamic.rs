@@ -18,9 +18,11 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::{Caps, Mode, Proxy, Server, ServerTarget, Target};
+use hap_core::number::atol;
 use tokio::time::sleep;
 
-use super::state::ServerState;
+use super::state::{Operational, ServerState};
+use crate::cli::proxies::find;
 use crate::runtime::Shared;
 
 /// Why a removal does not happen.
@@ -40,23 +42,22 @@ impl Refusal {
     }
 }
 
+/// The server of `backend` called `name`, or numbered `#<id>`
+/// (`server_find`).
+pub fn find_server(shared: &Shared, backend: usize, name: &[u8]) -> Option<usize> {
+    let mut servers = shared.proxies[backend].servers.live();
+    match name.strip_prefix(b"#") {
+        Some(number) => {
+            let number = u32::try_from(atol(number)).ok()?;
+            servers.find(|(_, s)| s.id == number)
+        }
+        None => servers.find(|(_, s)| s.name == name),
+    }
+    .map(|(at, _)| at)
+}
+
 const REFERRED_SERVER: &str = "This server cannot be removed at runtime due to other configuration \
                                elements pointing to it.";
-
-/// The backend called `name`.
-pub fn backend(shared: &Shared, name: &[u8]) -> Option<usize> {
-    let found = shared
-        .proxies
-        .live()
-        .find(|(_, p)| p.caps.contains(Caps::BE) && p.name == name);
-    found.map(|(at, _)| at)
-}
-
-/// The server of `backend` called `name`.
-pub fn server(shared: &Shared, backend: usize, name: &[u8]) -> Option<usize> {
-    let mut servers = shared.proxies[backend].servers.live();
-    servers.find(|(_, s)| s.name == name).map(|(at, _)| at)
-}
 
 /// The lowest number no server of the backend has (`server_get_next_id`).
 pub fn free_id(proxy: &Proxy) -> u32 {
@@ -80,6 +81,12 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     let run = ServerState::new(&server);
     run.health.lock().enabled = false;
     run.mark_dynamic();
+    // It waits in maintenance for somebody to let it serve.
+    run.change(|s| {
+        s.forced_maint = true;
+        s.maint = true;
+        s.operational = Operational::Stopped;
+    });
     let at = state.servers.add(run);
     state.balancer.add(&server);
     state.queues.lock().add_server();
@@ -87,6 +94,23 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     let listed = proxy.servers.add(server);
     debug_assert_eq!(listed, at);
     at
+}
+
+/// Makes `server` follow `followed` (`srv_apply_track`), taking on its
+/// state. The caller holds [`Shared::changes`].
+pub fn follow(shared: &Shared, server: (usize, usize), followed: (usize, usize)) {
+    let of = &shared.states[followed.0].servers[followed.1];
+    of.trackers.lock().insert(0, server);
+    // `srv_cancel_purge` of what is now tracked.
+    cancel_purge(shared, followed);
+    let settings = of.settings();
+    let run = &shared.states[server.0].servers[server.1];
+    run.change(|s| {
+        s.inherited_maint |= settings.maint;
+        s.inherited_drain |= settings.drain;
+        s.maint |= settings.maint;
+        s.drain |= settings.drain;
+    });
 }
 
 /// Whether something still uses the server (`srv_in_use`).
@@ -143,6 +167,11 @@ pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Resu
 pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     let run = &shared.states[backend].servers[at];
     run.to_purge.store(false, Ordering::Relaxed);
+    let tracked = shared.proxies[backend].servers[at].tracked;
+    if let Some((p, s)) = tracked {
+        let trackers = &shared.states[p].servers[s].trackers;
+        trackers.lock().retain(|&t| t != (backend, at));
+    }
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);
     run.idle.clear();
@@ -156,7 +185,7 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
 /// each flagged.
 pub fn backend_removable(shared: &Shared, name: &[u8], purging: bool) -> Result<usize, Refusal> {
     let never = |text| Err(Refusal::Never(text));
-    let Some(at) = backend(shared, name) else {
+    let Some(at) = find(shared, name, Caps::BE) else {
         return never("No such backend.");
     };
     let proxy = &shared.proxies[at];

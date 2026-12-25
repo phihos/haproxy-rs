@@ -15,6 +15,7 @@ use super::proxies::find;
 use crate::checks;
 use crate::runtime::counters::epoch_seconds;
 use crate::runtime::{Shared, Status};
+use crate::server::dynamic;
 use crate::server::state::{Change, Operational};
 use crate::stream::queue;
 
@@ -115,6 +116,10 @@ pub(super) fn target(client: &Client, text: &[u8]) -> Result<Target, Reply> {
 
 /// Changes the state of a server and says what follows.
 fn change(client: &Client, target: Target, changes: &[Change]) {
+    let states = |c: &Change| matches!(c, Change::Maint(_) | Change::Drain(_));
+    if changes.iter().any(states) {
+        dynamic::cancel_purge(&client.shared, (target.proxy, target.server));
+    }
     checks::command(&client.shared, (target.proxy, target.server), changes);
 }
 

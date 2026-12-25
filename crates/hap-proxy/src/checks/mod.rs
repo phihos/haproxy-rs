@@ -19,13 +19,13 @@ pub mod status;
 use hap_core::slots::Slots;
 use std::sync::Arc;
 
-use hap_config::proxy::Proxy;
 use hap_config::proxy::checks::{Action, CheckTarget, Protocol};
 use hap_config::proxy::http_rules::Action as Rule;
 use hap_config::proxy::server::Mux;
+use hap_config::proxy::{Proxy, Server};
 
 pub use observe::{Observed, observe};
-pub use schedule::start;
+pub use schedule::{added, start, watch};
 
 use crate::cli::announce;
 use crate::runtime::{ProxyState, Shared};
@@ -36,43 +36,47 @@ use crate::server::state::{self, Cause, Change, Operational};
 pub fn refusal(proxies: &[Proxy]) -> Result<(), String> {
     for proxy in proxies.iter().filter(|p| !p.disabled) {
         for server in &proxy.servers {
-            let Some(check) = &server.check else {
-                continue;
-            };
-            let CheckTarget::Rules(rules) = &check.target else {
-                continue;
-            };
-            let other = |mux: Option<&Mux>| {
-                mux.filter(|m| !matches!(m.name, "h1" | "h2" | "spop" | "none"))
-                    .map(|m| format!("checks over '{}'", m.name))
-            };
-            let mut why = other(check.mux);
-            if check.reuse_pool && rules.protocol == Protocol::Http {
-                why = why.or(Some("'check-reuse-pool'".to_string()));
-            }
-            if rules.protocol == Protocol::Agent {
-                why = why.or(Some("an agent check as health check".to_string()));
-            }
-            for step in &rules.steps {
-                why = why.or(match &step.action {
-                    Action::Connect(connect) => other(connect.mux),
-                    Action::Variable(rule) => {
-                        (!matches!(**rule, Rule::SetVar { .. } | Rule::UnsetVar(_)))
-                            .then(|| "'set-var-from-map' in check rules".to_string())
-                    }
-                    _ => None,
-                });
-            }
-            if let Some(why) = why {
-                return Err(format!(
-                    "Proxy '{}': cannot serve the check of server '{}' at [{}:{}]: {why}.",
-                    String::from_utf8_lossy(&proxy.name),
-                    String::from_utf8_lossy(&server.name),
-                    String::from_utf8_lossy(&server.file),
-                    server.line
-                ));
-            }
+            refusal_of(proxy, server)?;
         }
+    }
+    Ok(())
+}
+
+/// The same for one server.
+pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
+    let Some(check) = &server.check else {
+        return Ok(());
+    };
+    let CheckTarget::Rules(rules) = &check.target else {
+        return Ok(());
+    };
+    let other = |mux: Option<&Mux>| {
+        mux.filter(|m| !matches!(m.name, "h1" | "h2" | "spop" | "none"))
+            .map(|m| format!("checks over '{}'", m.name))
+    };
+    let mut why = other(check.mux);
+    if check.reuse_pool && rules.protocol == Protocol::Http {
+        why = why.or(Some("'check-reuse-pool'".to_string()));
+    }
+    if rules.protocol == Protocol::Agent {
+        why = why.or(Some("an agent check as health check".to_string()));
+    }
+    for step in &rules.steps {
+        why = why.or(match &step.action {
+            Action::Connect(connect) => other(connect.mux),
+            Action::Variable(rule) => (!matches!(**rule, Rule::SetVar { .. } | Rule::UnsetVar(_)))
+                .then(|| "'set-var-from-map' in check rules".to_string()),
+            _ => None,
+        });
+    }
+    if let Some(why) = why {
+        return Err(format!(
+            "Proxy '{}': cannot serve the check of server '{}' at [{}:{}]: {why}.",
+            String::from_utf8_lossy(&proxy.name),
+            String::from_utf8_lossy(&server.name),
+            String::from_utf8_lossy(&server.file),
+            server.line
+        ));
     }
     Ok(())
 }

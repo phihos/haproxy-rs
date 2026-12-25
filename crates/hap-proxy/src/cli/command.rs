@@ -9,9 +9,9 @@ use hap_core::fingerprint::Fingerprint;
 
 use super::input::{self, Command as Line};
 use super::{
-    cache,
+    cache, dynamic,
     events::{self, Follow},
-    filters, general, patterns, persistence, proxies, servers, ssl, stats,
+    filters, general, patterns, persistence, proxies, servers, ssl, stats, wait,
 };
 use crate::runtime::Shared;
 
@@ -37,6 +37,8 @@ pub(super) enum Reply {
     Dump(Dump),
     /// The messages of a ring, followed if asked.
     Follow(Follow),
+    /// What answers once a condition holds.
+    Wait(wait::Wait),
 }
 
 /// What makes a long answer a part at a time.
@@ -131,12 +133,14 @@ pub(super) const TABLES: &[&[Command]] = &[
     stats::COMMANDS,
     proxies::COMMANDS,
     servers::COMMANDS,
+    dynamic::COMMANDS,
     patterns::COMMANDS,
     cache::COMMANDS,
     filters::COMMANDS,
     persistence::COMMANDS,
     events::COMMANDS,
     ssl::COMMANDS,
+    wait::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {

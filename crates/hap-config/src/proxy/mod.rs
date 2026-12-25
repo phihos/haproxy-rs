@@ -27,9 +27,9 @@ mod validate;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use hap_core::slots::Slots;
 use hap_sample::expr::{ArgContext, Expr};
 use std::sync::Arc;
-use hap_core::slots::Slots;
 
 use bitflags::bitflags;
 use hap_http::error_file::ErrorMessages;
@@ -309,6 +309,11 @@ impl Proxy {
     /// parsed against (`vars_parse_global_set_var`).
     pub(crate) fn of_global() -> Proxy {
         Proxy::new(b"CFG", Caps::empty(), 0)
+    }
+
+    /// Whether a `default-server` line declared this name.
+    pub fn has_default_server(&self, name: &[u8]) -> bool {
+        self.named_defaults.iter().any(|d| d.name == name)
     }
 
     /// What a line of `add server` may look at of its backend: its settings,

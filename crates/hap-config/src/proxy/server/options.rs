@@ -369,7 +369,12 @@ fn id(t: &mut Target) -> Result<(), Problem> {
         return fatal(format!(
             "'id' : custom id {} already used at {}:{} ('server {}')",
             number as i32,
-            lossy(&other.file),
+            // C's `(null)` for one added at run time.
+            if other.file.is_empty() {
+                "(null)".into()
+            } else {
+                lossy(&other.file)
+            },
             other.line,
             lossy(&other.name)
         ));

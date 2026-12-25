@@ -211,7 +211,7 @@ async fn task(
                 continue;
             }
         }
-        if shared.closing(server.0) {
+        if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
             return;
         }
         if !health.lock().active() {
@@ -281,6 +281,26 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         }
         let first = now + Duration::from_millis(wait * position / count.max(1));
         spawn_local(task(shared.clone(), server, thread, first, running.clone()));
+    }
+}
+
+/// Asks for the task of a server added at run time.
+pub fn watch(shared: &Arc<Shared>, server: (usize, usize)) {
+    shared.new_checks.lock().push(server);
+    shared.check_added.notify_one();
+}
+
+/// Starts the tasks of the servers added at run time, on the one thread which
+/// runs this.
+pub async fn added(shared: Arc<Shared>, thread: ThreadInfo) {
+    loop {
+        shared.check_added.notified().await;
+        let servers = std::mem::take(&mut *shared.new_checks.lock());
+        for server in servers {
+            let wait = Duration::from_millis(interval(&shared, server).into());
+            let first = Instant::now() + wait;
+            spawn_local(task(shared.clone(), server, thread, first, None));
+        }
     }
 }
 

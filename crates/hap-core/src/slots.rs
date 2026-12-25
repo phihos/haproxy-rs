@@ -101,7 +101,11 @@ impl<T> Slots<T> {
     pub fn get_mut(&mut self, at: usize) -> Option<&mut T> {
         if let Some(n) = at.checked_sub(self.base.len()) {
             let (chunk, index) = place(n);
-            return Some(&mut self.chunks.get_mut(chunk)?.get_mut()?[index].get_mut()?.value);
+            return Some(
+                &mut self.chunks.get_mut(chunk)?.get_mut()?[index]
+                    .get_mut()?
+                    .value,
+            );
         }
         self.base.get_mut(at).map(|e| &mut e.value)
     }

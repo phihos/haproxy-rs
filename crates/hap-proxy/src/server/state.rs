@@ -172,6 +172,11 @@ impl ServerState {
             || self.idle.evict()
     }
 
+    /// Whether it waits to be removed.
+    pub fn is_purged(&self) -> bool {
+        self.to_purge.load(Ordering::Relaxed)
+    }
+
     pub fn mark_dynamic(&self) {
         self.dynamic.store(true, Ordering::Relaxed);
     }

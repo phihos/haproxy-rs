@@ -88,6 +88,11 @@ pub enum Status {
 }
 
 impl ProxyState {
+    /// Whether it waits to be removed.
+    pub fn is_purged(&self) -> bool {
+        self.to_purge.load(Ordering::Relaxed)
+    }
+
     pub fn new(proxy: &Proxy, groups: usize) -> ProxyState {
         let balancer = Balancer::new(proxy, groups);
         let current = balancer.load().streams.clone();
@@ -186,6 +191,9 @@ pub struct Shared {
     pub runtime: Mutex<Option<Box<hap_config::dynamic::Runtime>>>,
     /// The uninterruptible commands under way, each told when it is killed.
     pub cli_jobs: Mutex<Vec<Arc<Notify>>>,
+    /// The servers added at run time whose check tasks are to be started.
+    pub new_checks: Mutex<Vec<(usize, usize)>>,
+    pub check_added: Notify,
     /// Told when something waits to be purged.
     pub purge: Notify,
     /// Counts the times a server has been removed (`srv_id_reuse_cnt`), which

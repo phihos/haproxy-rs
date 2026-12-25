@@ -19,8 +19,8 @@ use crate::proxy::persistence::Reuse;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::fingerprint::best_match;
-use hap_core::slots::Slots;
 use hap_core::number::atol;
+use hap_core::slots::Slots;
 use hap_core::text::{invalid_name_char, invalid_prefix_char};
 use hap_sample::expr::{ArgContext, Expr, ParseEnv};
 use hap_sample::logformat;
@@ -904,10 +904,6 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         return Ok(());
     };
     let weight = parsed.settings.weight;
-    // `add server` leaves it in maintenance.
-    if kind == Kind::Dynamic {
-        parsed.settings.disabled = true;
-    }
     for (number, name) in names.enumerate() {
         if let Some(other) = defined_at(line.proxy, &name) {
             let message = already_defined(&name, other);

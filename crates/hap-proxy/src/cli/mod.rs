@@ -8,6 +8,7 @@
 
 mod cache;
 mod command;
+mod dynamic;
 mod events;
 mod filters;
 mod general;
@@ -18,6 +19,7 @@ pub(crate) mod proxies;
 mod servers;
 pub(crate) mod ssl;
 pub(crate) mod stats;
+mod wait;
 
 pub(crate) use proxies::announce;
 use std::sync::Arc;
@@ -101,6 +103,20 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                             match waited {
                                 Ok(out) => out,
                                 Err(()) => break 'connection,
+                            }
+                        }
+                        Reply::Wait(wait) => {
+                            let from = wait::Input {
+                                reader: &mut reader,
+                                buffer: &mut buffer,
+                                chunk: &mut chunk,
+                                ended: &mut ended,
+                            };
+                            match wait::run(&client.shared, wait, from).await {
+                                Some(Reply::Message(severity, text)) => {
+                                    message(&client, severity, &text)
+                                }
+                                _ => break 'connection,
                             }
                         }
                         Reply::Silent => Vec::new(),

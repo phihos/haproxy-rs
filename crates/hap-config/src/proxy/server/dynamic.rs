@@ -4,6 +4,8 @@
 
 use hap_core::slots::Slots;
 
+use hap_core::addr::Address;
+
 use super::validate::{self, mux_fits};
 use super::{Kind, auto_sni, parse};
 use crate::certificates::{self, Files};
@@ -62,38 +64,48 @@ impl Runtime {
         words: &[Vec<u8>],
     ) -> Option<Server> {
         let statement = Statement::from_words(words.to_vec());
-        let from = words.windows(2).find(|w| w[0] == b"from").map(|w| &w[1]);
-        let mut proxy = backend.shell(from.is_some());
-        // `from be:<name>` and `from srv:<name>/...` look at another one.
-        let named = from.and_then(|from| {
+        let word = |name: &[u8]| {
+            let at = words.iter().position(|w| w == name)?;
+            words.get(at + 1).map(Vec::as_slice)
+        };
+        let (from, track) = (word(b"from"), word(b"track"));
+        let looks = from.is_some() || track.is_some() || word(b"id").is_some();
+        let mut proxy = backend.shell(looks);
+        let existing = proxy.servers.len();
+        // `from be:<name>`, `from srv:<name>/...` and `track <name>/...`
+        // look at another one.
+        let from = from.and_then(|from| {
             let text = from
                 .strip_prefix(b"be:")
                 .or_else(|| from.strip_prefix(b"srv:"))?;
             text.split(|&c| c == b'/').next()
         });
-        self.proxies.list = named
-            .and_then(|name| {
-                let found = others.live().find(|(_, p)| p.name == name)?;
-                Some(found.1.shell(true))
-            })
-            .into_iter()
-            .collect();
+        let track = track.and_then(|t| t.iter().rposition(|&c| c == b'/').map(|at| &t[..at]));
+        let other = |name: &[u8]| {
+            let found = others.live().find(|(_, p)| p.name == name)?;
+            Some(found.1.shell(true))
+        };
+        self.proxies.list = from.and_then(other).into_iter().collect();
         let mut parsed = |line: &mut Line| parse(line, Kind::Dynamic);
-        let before = proxy.servers.len();
         let outcome = self.with_line(diag, &mut proxy, &statement, &mut parsed);
         self.proxies.list.clear();
         outcome.ok()?;
-        if proxy.servers.len() == before {
+        if proxy.servers.len() == existing {
             return None;
         }
-        let server = proxy.servers.pop()?;
-        // What C checks, on a proxy which has this server alone.
-        proxy.servers = Slots::from(vec![server]);
-        self.check_server(diag, proxy)
+        let tracked = track.filter(|&name| name != backend.name).and_then(other);
+        self.check_server(diag, proxy, tracked)
     }
 
-    fn check_server(&mut self, diag: &mut Diagnostics, mut proxy: Proxy) -> Option<Server> {
-        let server = proxy.servers.first()?;
+    /// What C checks of the last server of `proxy`, which `tracked` may be
+    /// the other side of.
+    fn check_server(
+        &mut self,
+        diag: &mut Diagnostics,
+        mut proxy: Proxy,
+        tracked: Option<Proxy>,
+    ) -> Option<Server> {
+        let server = proxy.servers.last()?;
         if let Some(mux) = server.settings.mux
             && !mux_fits(proxy.mode, mux)
         {
@@ -105,13 +117,15 @@ impl Runtime {
             diag.alert(message);
             return None;
         }
-        let mut list = [proxy];
+        let first = proxy.servers.len() - 1;
+        let mut list: Vec<Proxy> = [proxy].into_iter().chain(tracked).collect();
         let mut fatal = false;
         let mut certificates = std::mem::take(&mut self.global.tls);
         certificates.store.options.buffer_size = self.global.tune.bufsize as usize;
         let outcome = validate::check_servers(
             &mut list,
             0,
+            first,
             &self.global,
             Files {
                 system: self.system.as_ref(),
@@ -127,7 +141,26 @@ impl Runtime {
         if outcome.errors > 0 || outcome.stopped || fatal {
             return None;
         }
-        [proxy] = list;
+        list.truncate(1);
+        proxy = list.pop()?;
+        // From here on the new one is alone. The caller looks up what it
+        // tracks, by the name.
+        let mut server = proxy.servers.pop()?;
+        server.tracked = None;
+        if let Some(name) = server
+            .address
+            .fqdn
+            .as_ref()
+            .filter(|n| !n.starts_with(b"_"))
+        {
+            let family = match server.address.address {
+                Address::Unresolved(family) => family,
+                _ => None,
+            };
+            server.resolved = self.system.resolve(name, family, self.global.getaddrinfo);
+            server.unresolved = server.resolved.is_none();
+        }
+        proxy.servers = Slots::from(vec![server]);
         if proxy.mode == Mode::Http {
             let surroundings = Surroundings {
                 system: self.system.as_ref(),

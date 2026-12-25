@@ -77,7 +77,28 @@ impl Runtime {
         let mut diag = Diagnostics::captured().0;
         diag.quiet = true;
         let server = self.parse_server(&mut diag, backend, others, words);
-        (server, said(&diag))
+        let mut unserved = std::mem::take(&mut self.unserved);
+        unserved.append(std::mem::take(&mut self.proxies.sample.unserved));
+        let mut said = said(&diag);
+        // What the runtime cannot serve yet refuses the server.
+        let server = match unserved.settings().first() {
+            Some(setting) => {
+                let why = [
+                    b"'",
+                    &setting.keyword[..],
+                    b"' is not served yet by this implementation.",
+                ];
+                said.push(("ALERT".to_string(), why.concat()));
+                None
+            }
+            None => server,
+        };
+        (server, said)
+    }
+
+    /// Whether a `defaults` section is called `name`.
+    pub fn has_defaults(&self, name: &[u8]) -> bool {
+        self.proxies.find_defaults(name).is_some()
     }
 
     /// The certificates and CA files of what has been added.

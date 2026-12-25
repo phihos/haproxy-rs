@@ -35,6 +35,8 @@ pub(in crate::proxy) const HTTP_CLIENT: &[u8] = b"'server <HTTPCLIENT>/<HTTPCLIE
 pub(in crate::proxy) fn check_servers(
     list: &mut [Proxy],
     at: usize,
+    // Those before it have been checked already.
+    first: usize,
     global: &Global,
     files: Files,
     store: &mut Store,
@@ -47,7 +49,7 @@ pub(in crate::proxy) fn check_servers(
         errors,
         stopped: true,
     };
-    for index in 0..list[at].servers.len() {
+    for index in first..list[at].servers.len() {
         let proxy = &mut list[at];
         let settings = &mut proxy.servers[index].settings;
         if settings.min_conn > settings.max_conn {
@@ -107,7 +109,10 @@ pub(in crate::proxy) fn check_servers(
         let server = &proxy.servers[index];
 
         let replayable = RetryOn::DISCONNECTED | RetryOn::TIMEOUT;
-        if server.settings.fast_open && !proxy.connections.retry_on.contains(replayable) {
+        if !server.file.is_empty()
+            && server.settings.fast_open
+            && !proxy.connections.retry_on.contains(replayable)
+        {
             prefix.warning(
                 diag,
                 b"server has tfo activated, the backend should be configured with at least \
@@ -499,6 +504,11 @@ fn track(
     };
     let followed = &other.servers[found];
     let shown = [&other.name[..], b"/", &followed.name].concat();
+    // Only one added at run time has no file.
+    if followed.file.is_empty() {
+        let tail = b" for tracking as it is a dynamic server.";
+        return Err([b"unable to use ", &shown[..], tail].concat());
+    }
     let settings = &followed.settings;
     if !settings.check.enabled
         && !settings.agent.enabled

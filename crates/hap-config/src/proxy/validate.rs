@@ -1,8 +1,8 @@
 //! The checks that need all sections.
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
-use std::collections::HashSet;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use hap_sample::Objects;
@@ -816,6 +816,7 @@ impl Checks<'_> {
         let outcome = server::check_servers(
             list,
             at,
+            0,
             self.global,
             Files {
                 system: self.system,

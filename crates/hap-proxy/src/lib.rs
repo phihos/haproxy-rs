@@ -282,6 +282,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         runtime: Mutex::new(setup.runtime.take()),
         cli_jobs: Mutex::default(),
         purge: Notify::new(),
+        new_checks: Mutex::default(),
+        check_added: Notify::new(),
         removed_servers: AtomicU32::new(0),
         state: watch::Sender::new(State::Running),
         released: Notify::new(),
