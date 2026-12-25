@@ -1,5 +1,5 @@
 title = "QUIC packets, frames, transport parameters and tokens"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["quic-crypto"]
 touches = ["crates/hap-quic/src/"]
