@@ -798,7 +798,8 @@ fn check_rules_name_variables_too() {
     let proxies = crate::proxy::tests::accepted(
         "backend b\n mode http\n option tcp-check\n tcp-check set-var(proc.seen) int(1)\n",
     );
-    assert!(proxies.sample.proc_vars.iter().any(|v| v.name == b"seen"));
+    let entries = proxies.sample.vars.entries();
+    assert!(entries.iter().any(|(name, _)| *name == b"seen"));
 }
 
 #[test]

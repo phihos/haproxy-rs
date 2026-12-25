@@ -4,12 +4,12 @@
 use crate::acl::{Condition, Term, Test};
 use crate::args::{Arg, ArgType, Args, NONE, Spec};
 use crate::context::Context;
-use crate::conv::check_date_unit;
+use crate::conv::{check_date_unit, variable_arg};
 use crate::expr::ParseEnv;
 use crate::place::use_;
 use crate::registry::{Fetch, new_fetch as fetch};
 use crate::sample::{Data, Meth, Sample, SmpType as T, flag};
-use crate::vars::{self, VarDesc};
+use crate::vars;
 use hap_core::msg;
 use hap_http::chars::is_token;
 use std::sync::Arc;
@@ -308,13 +308,8 @@ fn const_meth(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 fn check_var(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let name = args.str_at(0).unwrap_or_default();
     // glibc prints the message C leaves unset as "(null)"
-    let desc = VarDesc::parse(name).map_err(|e| e.unwrap_or_else(|| "(null)".into()))?;
-    if desc.scope == vars::Scope::Proc {
-        env.proc_vars.push(desc.clone());
-    }
-    args[0] = Arg::Var(desc);
+    variable_arg(args, 0, env).map_err(|e| e.unwrap_or_else(|| "(null)".into()))?;
     Ok(())
 }
 

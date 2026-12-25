@@ -7,7 +7,7 @@ use hap_core::msg;
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::logformat::{self, LogContext};
 use hap_sample::place::{source_names, val};
-use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, Vars, cond};
+use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, Vars};
 use hap_sample::{Context as SampleContext, Data, LocalTime, Measure, Names, Sample, opt};
 
 use super::{KeywordResult, System, alert};
@@ -90,7 +90,7 @@ fn parsing<'a>(context: &'a mut Context) -> Parsing<'a> {
         env: context.env,
         hostname: context.system.host_name(),
         bufsize: tune.bufsize as usize,
-        vars: &mut context.global.process_vars,
+        vars: &mut context.proxies.sample.vars,
         limits,
     }
 }
@@ -112,15 +112,6 @@ fn store(context: &mut Context, var: &VarDesc, conditions: u32, value: &VarValue
             scopes.set(var, Some(&data), conditions, limits);
         });
     }
-}
-
-/// Makes a `proc` variable exist, if the size limits leave room for it.
-pub(crate) fn declare(context: &mut Context, var: &VarDesc) -> bool {
-    let mut fits = true;
-    parsing(context).with_vars(&mut |scopes, limits| {
-        fits = scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
-    });
-    fits
 }
 
 pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordResult {
@@ -145,11 +136,6 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
     let state::VariableName {
         var, conditions, ..
     } = state::variable_name(context, &action).map_err(|error| alert(&[&error]))?;
-    // A `proc` name exists from here on, whatever becomes of the value. Where
-    // it does not fit `tune.vars.proc-max-size` C has no message.
-    if var.scope == Scope::Proc && !declare(context, &var) {
-        return Err(alert(&[b"(null)"]));
-    }
     let mut proxy = Proxy::of_global();
     let value = if formatted {
         let format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {

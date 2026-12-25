@@ -208,6 +208,21 @@ fn value_size(data: &Data) -> u64 {
     }
 }
 
+impl Vars {
+    /// Makes a `proc` variable which something names exist
+    /// (`vars_check_arg`), if the limits leave room for it.
+    pub fn declare(&mut self, desc: &VarDesc, limits: &VarLimits) -> bool {
+        let mut scopes = VarScopes {
+            proc: self,
+            sess: None,
+            txn: None,
+            reqres: None,
+            check: None,
+        };
+        scopes.set(desc, None, cond::CREATEONLY | cond::PERMANENT, limits)
+    }
+}
+
 /// The variable lists reachable at a point of processing.
 pub struct VarScopes<'a> {
     pub proc: &'a mut Vars,

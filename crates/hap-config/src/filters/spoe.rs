@@ -21,7 +21,7 @@ pub(crate) use sections::SECTIONS;
 use super::FilterConfig;
 use crate::cond::Facts;
 use crate::diag::{Diagnostics, ErrorCode};
-use crate::global::{Global, System, declare_proc_var};
+use crate::global::{Global, System};
 use crate::parse::ParseState;
 use crate::parse::{self, Context};
 use crate::proxy::logging::Logger;
@@ -378,14 +378,12 @@ fn tie(
     for name in &reading.var_names {
         let full = [b"proc.", prefix, b".", name].concat();
         let parsed = VarDesc::parse(&full).and_then(|var| {
-            if declare_proc_var(context, &var) {
-                Ok(var)
-            } else {
-                Err(None)
-            }
+            let sample = &mut context.proxies.sample;
+            let fits = sample.vars.declare(&var, &sample.var_limits);
+            fits.then_some(()).ok_or(None)
         });
         match parsed {
-            Ok(var) => context.proxies.sample.proc_vars.push(var),
+            Ok(()) => {}
             Err(why) => {
                 let mut why = why.unwrap_or_else(|| b"(null)".to_vec());
                 // C prints the byte it stopped at as it is, which a `String` cannot hold.

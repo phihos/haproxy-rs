@@ -72,7 +72,7 @@ use hap_http::h1::{Options, Violations};
 use hap_net::Receiver;
 use hap_sample::LocalTime;
 use hap_sample::pattern::File as PatternFile;
-use hap_sample::vars::{VarDesc, VarLimits, VarScopes, Vars, cond};
+use hap_sample::vars::{VarLimits, Vars};
 use parking_lot::Mutex;
 use tokio::sync::{Notify, watch};
 
@@ -144,7 +144,7 @@ pub struct Setup {
     /// Something unpredictable.
     pub seed: u64,
     /// The `proc` variables the configuration names, which exist from the start.
-    pub proc_vars: Vec<VarDesc>,
+    pub vars: Vars,
     /// The pattern files the configuration has loaded.
     pub patterns: Vec<Arc<PatternFile>>,
     /// The `http-errors` sections, which replies name.
@@ -220,22 +220,6 @@ fn set_full_conn(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>, global:
             state.balancer.load().set_full_conn(state.full_conn);
         }
     }
-}
-
-/// The variables of the process with those which are declared but not set (`vars_check_arg`), added to
-/// what the `global` section has set.
-fn declared(names: &[VarDesc], mut vars: Vars, limits: &VarLimits) -> Vars {
-    for name in names {
-        let mut scopes = VarScopes {
-            proc: &mut vars,
-            sess: None,
-            txn: None,
-            reqres: None,
-            check: None,
-        };
-        scopes.set(name, None, cond::CREATEONLY | cond::PERMANENT, limits);
-    }
-    vars
 }
 
 fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
@@ -326,11 +310,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         max_accept,
         max_fd: setup.max_fd,
         limits,
-        proc_vars: Mutex::new(declared(
-            &setup.proc_vars,
-            global.process_vars.clone(),
-            &var_limits,
-        )),
+        proc_vars: Mutex::new(std::mem::take(&mut setup.vars)),
         var_limits,
         env: std::mem::take(&mut setup.env),
         hostname: std::mem::take(&mut setup.hostname),

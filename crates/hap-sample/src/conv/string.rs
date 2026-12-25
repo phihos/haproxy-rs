@@ -144,8 +144,8 @@ pub(crate) fn variable_arg(
         return Err(Some("unexpected argument type".into()));
     };
     let desc = VarDesc::parse(name)?;
-    if desc.scope == vars::Scope::Proc {
-        env.proc_vars.push(desc.clone());
+    if desc.scope == vars::Scope::Proc && !env.vars.declare(&desc, &env.var_limits) {
+        return Err(None);
     }
     args[at] = Arg::Var(desc);
     Ok(())

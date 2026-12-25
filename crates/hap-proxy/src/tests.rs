@@ -206,7 +206,7 @@ impl Proxying {
             mailers: Vec::new(),
             tls: Default::default(),
             lua,
-            proc_vars: std::mem::take(&mut parser.proxies.sample.proc_vars),
+            vars: std::mem::take(&mut parser.proxies.sample.vars),
             quiet: false,
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),

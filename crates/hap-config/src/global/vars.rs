@@ -48,6 +48,9 @@ pub(super) fn limit(context: &mut Context, statement: &Statement) -> KeywordResu
     };
     let (number, used) = strtol(value, 10);
     *slot = number as u32;
+    let read = &mut context.proxies.sample.var_limits;
+    read.global = limits.global.into();
+    read.proc = limits.process.into();
     if used != value.len() {
         return Err(alert(&[keyword, b": '", value, b"' is an invalid size"]));
     }

@@ -10,7 +10,6 @@ use hap_sample::Keywords;
 use hap_sample::expr::JwtCertificates;
 use hap_sample::expr::{ArgContext, Own, ParseEnv, Warning};
 use hap_sample::pattern::PatternStore;
-use hap_sample::vars::VarDesc;
 
 use super::{Caps, Proxy};
 use crate::diag::Diagnostics;
@@ -18,6 +17,7 @@ use crate::global::System;
 use crate::parse::Context;
 use crate::sections::ring::Sinks;
 use crate::unserved::Unserved;
+use hap_sample::vars::{VarLimits, Vars};
 
 /// What the sample engine keeps from one line to the next.
 #[derive(Debug, Default)]
@@ -27,8 +27,11 @@ pub struct SampleState {
     pub keywords: Arc<Keywords>,
     /// The filters scripts have registered so far.
     pub lua_filters: Vec<(Vec<u8>, hap_lua::api::FilterClassInfo)>,
-    /// `proc` variables that rules declare.
-    pub proc_vars: Vec<VarDesc>,
+    /// The `proc` variables of the process: those which lines name, and the
+    /// values `set-var` of the `global` section gave.
+    pub vars: Vars,
+    /// What of `tune.vars` holds for those names.
+    pub var_limits: VarLimits,
     /// The fetches and converters in use that the runtime cannot answer.
     pub unserved: Unserved,
     /// All sinks, which the `debug` converter names too.
@@ -131,7 +134,8 @@ impl Surroundings<'_> {
         env.bufsize = self.bufsize;
         env.deprecated_allowed = self.deprecated_allowed;
         env.patterns = std::mem::take(&mut state.patterns);
-        env.proc_vars = std::mem::take(&mut state.proc_vars);
+        env.vars = std::mem::take(&mut state.vars);
+        env.var_limits = state.var_limits;
         env.acls = std::mem::take(&mut proxy.acls);
         env.keywords_of_scripts = state.keywords.clone();
 
@@ -148,7 +152,7 @@ impl Surroundings<'_> {
         }
 
         state.patterns = std::mem::take(&mut env.patterns);
-        state.proc_vars = std::mem::take(&mut env.proc_vars);
+        state.vars = std::mem::take(&mut env.vars);
         proxy.acls = std::mem::take(&mut env.acls);
         proxy.arguments = env.context;
         proxy.bad_regexes.append(&mut env.bad_regexes);

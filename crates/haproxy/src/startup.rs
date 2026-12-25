@@ -336,7 +336,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     hap_sample::pattern::number_files(&patterns);
     let default_filters = proxies.default_filters();
     let list = std::mem::take(&mut proxies.list);
-    let proc_vars = std::mem::take(&mut proxies.sample.proc_vars);
+    let vars = std::mem::take(&mut proxies.sample.vars);
     let runtime = hap_config::dynamic::Runtime::new(
         proxies,
         global.clone(),
@@ -348,7 +348,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         process: info,
         tls,
         global,
-        proc_vars,
+        vars,
         patterns,
         http_errors,
         userlists,

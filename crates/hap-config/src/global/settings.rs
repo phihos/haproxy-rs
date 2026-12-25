@@ -322,8 +322,6 @@ impl Default for Tune {
 /// The `global` section.
 #[derive(Debug, Clone)]
 pub struct Global {
-    /// The `proc` variables as `set-var` and `set-var-fmt` left them.
-    pub process_vars: hap_sample::vars::Vars,
     pub startup: Startup,
     /// `expose-experimental-directives`
     pub experimental_allowed: bool,
@@ -455,7 +453,6 @@ impl Default for Global {
         Self {
             tls: Default::default(),
             ssl: Default::default(),
-            process_vars: Default::default(),
             startup: Startup::default(),
             experimental_allowed: false,
             deprecated_allowed: false,

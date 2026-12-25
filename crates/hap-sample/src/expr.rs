@@ -8,7 +8,7 @@ use crate::late::Late;
 use crate::pattern::{Parser, PatternStore, Reader, Resolver};
 use crate::registry::{Conv, Fetch, Keywords, LUA_PREFIX};
 use crate::sample::{Cast, Sample, SmpType};
-use crate::vars::VarDesc;
+use crate::vars::{VarLimits, Vars};
 use hap_core::msg;
 use std::sync::Arc;
 
@@ -133,8 +133,10 @@ pub struct ParseEnv<'a> {
     /// `defaults` section, where the proxy running the rule is meant.
     pub own: Option<Own>,
     pub patterns: PatternStore,
-    /// `proc` variables that exist from the start.
-    pub proc_vars: Vec<VarDesc>,
+    /// The `proc` variables of the process, which a line that names one adds
+    /// to as far as `var_limits` allows.
+    pub vars: Vars,
+    pub var_limits: VarLimits,
     /// The ACLs of the current proxy.
     pub acls: AclSet,
     /// The keywords used that the runtime cannot answer yet (see `served`).
@@ -166,7 +168,8 @@ impl<'a> ParseEnv<'a> {
             bad_regexes: Vec::new(),
             own: None,
             patterns: PatternStore::default(),
-            proc_vars: Vec::new(),
+            vars: Vars::default(),
+            var_limits: VarLimits::default(),
             acls: AclSet::default(),
             unanswered: Vec::new(),
             keywords_of_scripts: Arc::default(),

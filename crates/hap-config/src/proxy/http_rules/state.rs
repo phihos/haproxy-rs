@@ -61,8 +61,11 @@ pub(crate) fn variable_name(context: &mut Context, action: &[u8]) -> Result<Vari
     let var = VarDesc::parse(name)
         // C leaves no message for some names and prints the null pointer.
         .map_err(|error| error.unwrap_or_else(|| b"(null)".to_vec()))?;
-    if var.scope == Scope::Proc {
-        context.proxies.sample.proc_vars.push(var.clone());
+    // A `proc` name exists from here on, whatever becomes of the value. Where
+    // it does not fit `tune.vars.proc-max-size` C has no message.
+    let sample = &mut context.proxies.sample;
+    if var.scope == Scope::Proc && !sample.vars.declare(&var, &sample.var_limits) {
+        return Err(b"(null)".to_vec());
     }
     Ok(VariableName {
         var,
