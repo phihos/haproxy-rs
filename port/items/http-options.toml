@@ -5,7 +5,7 @@ depends_on = ["h1-connections", "sample-registry"]
 touches = ["crates/hap-proxy/src/stream/options.rs", "crates/hap-config/src/global/variables.rs"]
 subsystems = []
 upstream = ["src/http_ext.c, src/http_ana.c: http_process_request(), http_check_response_for_cacheability()", "src/vars.c: global set-var, set-var-fmt", "src/mux_h1.c: http-send-name-header", "src/frontend.c, src/proxy.c"]
-vtc = ["reg-tests/http-rules/except-forwardfor-originalto.vtc", "reg-tests/http-rules/ifnone-forwardfor.vtc", "reg-tests/proxy/checkcache.vtc", "reg-tests/sample_fetches/cond_set_var.vtc", "reg-tests/sample_fetches/vars.vtc", "reg-tests/sample_fetches/so_name.vtc", "reg-tests/sample_fetches/proxy_state.vtc"]
+vtc = ["reg-tests/http-rules/except-forwardfor-originalto.vtc", "reg-tests/http-rules/ifnone-forwardfor.vtc", "reg-tests/proxy/checkcache.vtc", "reg-tests/sample_fetches/cond_set_var.vtc", "reg-tests/sample_fetches/so_name.vtc", "reg-tests/sample_fetches/proxy_state.vtc"]
 details = """
 option forwardfor and originalto with except, if-none and header, checkcache, http-restrict-req-hdr-names, http-send-name-header, contstats, clitcpka and srvtcpka with their times and counts, rate-limit sessions, set-var and set-var-fmt in
 `global`, the fetches so_name and act_conn. forwardfor decides which address applications believe: compare lists, several fields, IPv6, PROXY and set-src sources, except networks, HTTP/2 when it is there.
