@@ -144,6 +144,11 @@ impl<'a> CheckContext<'a> {
 }
 
 impl Context for CheckContext<'_> {
+    fn debug_event(&mut self, sink: &[u8], line: &[u8]) {
+        let logs = &self.shared.logs;
+        logs.event(sink, line, self.shared.local_time);
+    }
+
     fn bufsize(&self) -> usize {
         CheckContext::bufsize(self)
     }

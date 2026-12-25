@@ -496,6 +496,11 @@ impl Context for Failed<'_> {
         Some(connection_error(self.code))
     }
 
+    fn debug_event(&mut self, sink: &[u8], line: &[u8]) {
+        let logs = &self.shared.logs;
+        logs.event(sink, line, self.shared.local_time);
+    }
+
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
     }
