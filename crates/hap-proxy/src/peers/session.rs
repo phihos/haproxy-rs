@@ -614,7 +614,7 @@ async fn messages(
                 continue;
             }
             // What has arrived has been taken, and no more will come.
-            Turn::Wait if closed => break End::Close,
+            Turn::Wait if closed && out.bytes.is_empty() => break End::Close,
             // The section's task has yet to take note of the session, also
             // of one which has sent all it will.
             Turn::Wait | Turn::Held => {}
