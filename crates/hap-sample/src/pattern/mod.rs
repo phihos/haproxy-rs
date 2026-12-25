@@ -151,10 +151,6 @@ impl IndexKind {
     }
 }
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 /// A loaded map, the first argument of the `map` converters.
 #[derive(Debug)]
 pub struct Map {

@@ -3,6 +3,7 @@
 //! C: http_htx.c: proxy_parse_error*(), proxy_check_http_errors(),
 //! proxy_finalize_http_errors()
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::number::atol;
@@ -107,8 +108,8 @@ fn failed(line: &Line, error: &[u8]) -> super::keywords::Failure {
 fn two_arguments(line: &Line, second: &str) -> Outcome {
     let keyword = line.arg(0);
     if line.arg(1).is_empty() || line.arg(2).is_empty() {
-        let tail = format!(" : expects <status_code> and <{second}> as arguments.\n");
-        return Err(alert(&[keyword, tail.as_bytes()]));
+        let tail = msg!(" : expects <status_code> and <{}> as arguments.\n", second);
+        return Err(alert(&[keyword, tail.as_slice()]));
     }
     if !line.arg(3).is_empty() {
         return Err(alert(&[keyword, b" : expects exactly two arguments.\n"]));
@@ -121,8 +122,8 @@ fn status_index(line: &Line, status: i32) -> Result<usize, super::keywords::Fail
         .iter()
         .position(|&c| i32::from(c) == status)
         .ok_or_else(|| {
-            let message = format!("status code '{status}' not handled.");
-            failed(line, message.as_bytes())
+            let message = msg!("status code '{}' not handled.", status);
+            failed(line, message.as_slice())
         })
 }
 
@@ -191,8 +192,8 @@ fn http_error(line: &mut Line) -> Outcome {
         return Err(failed(line, b"expects at least a <status> as arguments.\n"));
     }
     let Some(index) = ERROR_CODES.iter().position(|&c| c == status) else {
-        let message = format!(": status code '{status}' not handled.");
-        return Err(alert(&[line.arg(0), message.as_bytes()]));
+        let message = msg!(": status code '{}' not handled.", status);
+        return Err(alert(&[line.arg(0), message.as_slice()]));
     };
     if let Some(extra) = words.get(at) {
         let message = [b"unknown keyword '", *extra, b"'."].concat();
@@ -220,7 +221,7 @@ pub(super) fn check(
     proxy: &Proxy,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
-    let name = String::from_utf8_lossy(&proxy.name);
+    let name = &proxy.name;
     for ErrorRule { rule, file, line } in &proxy.errors.rules {
         let Rule::Section {
             name: wanted,
@@ -229,20 +230,27 @@ pub(super) fn check(
         else {
             continue;
         };
-        let wanted = String::from_utf8_lossy(wanted);
-        let file = String::from_utf8_lossy(file);
-        let Some(section) = sections.iter().find(|s| s.name == wanted.as_bytes()) else {
-            diag.alert(format!(
-                "proxy '{name}': unknown http-errors section '{wanted}' (at {file}:{line})."
+        let Some(section) = sections.iter().find(|s| s.name == wanted.as_slice()) else {
+            diag.alert(msg!(
+                "proxy '{}': unknown http-errors section '{}' (at {}:{}).",
+                name,
+                wanted,
+                file,
+                line
             ));
             status |= ErrorCode::ALERT_FATAL;
             continue;
         };
         for ((code, import), reply) in ERROR_CODES.iter().zip(imports).zip(&section.replies) {
             if *import == Import::Explicit && reply.is_none() {
-                diag.warning(format!(
-                    "config: proxy '{name}' : status '{code}' not declared in http-errors section \
-                     '{wanted}' (at {file}:{line})."
+                diag.warning(msg!(
+                    "config: proxy '{}' : status '{}' not declared in http-errors section \
+                     '{}' (at {}:{}).",
+                    name,
+                    code,
+                    wanted,
+                    file,
+                    line
                 ));
                 status |= ErrorCode::WARN;
             }

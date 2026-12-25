@@ -2,7 +2,7 @@
 //! C: log.c: parse_logger(), cfgparse-listen.c: proxy_parse_logformat(),
 //! proxy_parse_log_opts()
 
-use std::os::unix::ffi::OsStrExt;
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
@@ -288,11 +288,12 @@ fn sampling(word: &[u8]) -> Result<Sampling, Vec<u8>> {
         .concat());
     }
     if size < highest {
-        return Err(format!(
-            "sample size {size} should be greater or equal to {highest} the maximum of the high \
-             ranges limits"
-        )
-        .into_bytes());
+        return Err(msg!(
+            "sample size {} should be greater or equal to {} the maximum of the high \
+             ranges limits",
+            size,
+            highest
+        ));
     }
     Ok(Sampling { ranges, size })
 }
@@ -388,8 +389,8 @@ fn logger(context: &mut Context, words: &[&[u8]]) -> Result<Logger, Vec<u8>> {
     ] {
         if !word(at).is_empty() {
             *value = number(&LEVELS, word(at)).ok_or_else(|| {
-                let head = format!("unknown {what} '");
-                [head.as_bytes(), word(at), b"'"].concat()
+                let head = msg!("unknown {} '", what);
+                [head.as_slice(), word(at), b"'"].concat()
             })?;
             at += 1;
         }
@@ -492,7 +493,7 @@ pub(crate) fn parse_logger(
     }
     if word(1).is_empty() || word(2).is_empty() {
         let or = if global.is_some() { "or global" } else { "" };
-        return Err(format!("expects <address> and <facility> {or} as arguments").into_bytes());
+        return Err(msg!("expects <address> and <facility> {} as arguments", or));
     }
     let logger = logger(context, words)?;
     // Rings, log backends and profiles are not served yet.
@@ -580,8 +581,8 @@ fn log_format(line: &mut Line) -> Outcome {
             _ => None,
         };
         if let Some(origin) = origin {
-            let tail = format!("' overrides previous '{origin}' in 'defaults' section.");
-            line.context.warning(&[b": '", keyword, tail.as_bytes()]);
+            let tail = msg!("' overrides previous '{}' in 'defaults' section.", origin);
+            line.context.warning(&[b": '", keyword, tail.as_slice()]);
         }
     }
     if keyword != b"unique-id-format" && !caps.intersects(Caps::DEF | Caps::FE) {
@@ -595,12 +596,12 @@ fn log_format(line: &mut Line) -> Outcome {
 /// `log-steps <all|step[,step]...>`
 fn log_steps(line: &mut Line) -> Outcome {
     if !line.proxy.caps.contains(Caps::FE) {
-        let tail = format!(
+        let tail = msg!(
             " will be ignored because {} '{}' has no frontend capability",
             line.proxy.type_name(),
-            String::from_utf8_lossy(&line.proxy.name)
+            &line.proxy.name
         );
-        return Err(warning(&[line.arg(0), tail.as_bytes()]));
+        return Err(warning(&[line.arg(0), tail.as_slice()]));
     }
     let value = line.statement.arg(1);
     let mut steps = 0;
@@ -612,9 +613,9 @@ fn log_steps(line: &mut Line) -> Outcome {
             let end = rest.iter().position(|&c| c == b',').unwrap_or(rest.len());
             let step = &rest[..end];
             let Some(at) = STEPS.iter().position(|s| s.as_bytes() == step) else {
-                let expected = format!("). Expected values are: {}", STEPS.join(", "));
+                let expected = msg!("). Expected values are: {}", STEPS.join(", "));
                 return Err(Failure::Alert(
-                    [b"invalid log step name (", step, expected.as_bytes()].concat(),
+                    [b"invalid log step name (", step, expected.as_slice()].concat(),
                 ));
             };
             steps |= 1 << at;
@@ -633,7 +634,7 @@ pub(super) fn fall_back_to_tcp(diag: &mut Diagnostics, proxy: &mut Proxy) {
         return;
     }
     let kind = proxy.type_name();
-    let name = String::from_utf8_lossy(&proxy.name);
+    let name = &proxy.name;
     let Some(line) = &mut proxy.logging.format else {
         return;
     };
@@ -642,12 +643,14 @@ pub(super) fn fall_back_to_tcp(diag: &mut Diagnostics, proxy: &mut Proxy) {
         Format::HttpLogClf => Format::TcpLogClf,
         _ => return,
     };
-    diag.warning(format!(
-        "parsing [{}:{}] : '{}' not usable with {kind} '{name}' (needs 'mode http'). Falling back \
+    diag.warning(msg!(
+        "parsing [{}:{}] : '{}' not usable with {} '{}' (needs 'mode http'). Falling back \
          to '{}'.",
-        String::from_utf8_lossy(&line.file),
+        &line.file,
         line.line,
         line.format.origin(),
+        kind,
+        name,
         replacement.origin()
     ));
     line.format = replacement;
@@ -721,7 +724,7 @@ pub(super) fn compile(
             file: &line.file,
             line: line.line,
         };
-        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+        let name = proxy.name.to_vec();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
             defaults: false,
@@ -735,7 +738,7 @@ pub(super) fn compile(
                 format.nodes.push(Node::Separator);
             }
             format.check(described, env);
-            Ok::<_, String>((format, std::mem::take(&mut env.warnings)))
+            Ok::<_, Vec<u8>>((format, std::mem::take(&mut env.warnings)))
         });
         match compiled {
             Ok((format, warnings)) => {
@@ -746,10 +749,12 @@ pub(super) fn compile(
             // samples which are not there yet.
             Err(_) if !matches!(line.format, Format::Text(_)) => {}
             Err(error) => {
-                diag.alert(format!(
-                    "Parsing [{}:{}]: failed to parse {what} : {error}.",
-                    std::ffi::OsStr::from_bytes(&line.file).to_string_lossy(),
-                    line.line
+                diag.alert(msg!(
+                    "Parsing [{}:{}]: failed to parse {} : {}.",
+                    &line.file,
+                    line.line,
+                    what,
+                    error
                 ));
                 errors += 1;
                 // C keeps nothing of a format that failed.
@@ -776,10 +781,10 @@ pub(super) fn report_unused(diag: &mut Diagnostics, proxy: &Proxy) -> ErrorCode 
         .flatten()
         .any(|l| l.compiled.as_ref().is_none_or(|f| !f.is_empty()));
     if applies && logging.loggers.is_empty() && used {
-        diag.warning(format!(
+        diag.warning(msg!(
             "log format ignored for {} '{}' since it has no log address.",
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
         return ErrorCode::WARN;
     }

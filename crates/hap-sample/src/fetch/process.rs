@@ -10,6 +10,7 @@ use crate::logformat::{Counts, Timing};
 use crate::place::use_;
 use crate::registry::{Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Sample, SmpType as T, flag};
+use hap_core::msg;
 
 const fn plain(name: &'static str, use_bits: u32, run: FetchFn) -> Fetch {
     fetch(name, NONE, None, T::Sint, use_bits, run)
@@ -222,14 +223,14 @@ fn process_uuid(smp: &mut Sample, ctx: &dyn Context, master: bool) -> bool {
     true
 }
 
-fn check_uuid(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_uuid(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.sint_at(0) {
         None => {
             *args = vec![Arg::Sint(4)];
             Ok(())
         }
         Some(4 | 7) => Ok(()),
-        Some(other) => Err(format!("Unsupported UUID version: '{other}'")),
+        Some(other) => Err(msg!("Unsupported UUID version: '{}'", other)),
     }
 }
 

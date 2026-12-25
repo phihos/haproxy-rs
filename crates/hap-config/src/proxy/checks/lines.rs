@@ -8,6 +8,7 @@ use super::{Method, Protocol, RulesetId};
 use crate::parse::{Context, Statement};
 use crate::proxy::keywords::{Failure, Line, Outcome, alert};
 use crate::proxy::{Caps, Proxy};
+use hap_core::msg;
 
 /// The actions `tcp-check` and `http-check` take besides their own, in C's
 /// order.
@@ -23,12 +24,16 @@ fn action(word: &[u8]) -> Option<&'static str> {
 
 /// The message about a word that is neither a rule nor an action.
 fn unsupported(statement: &Statement, own: &str) -> Vec<u8> {
-    let actions: Vec<String> = ACTIONS.iter().map(|a| format!("'{a}(*)'")).collect();
-    let supports = format!("' only supports {own}, {}. but got '", actions.join(", "));
+    let actions: Vec<Vec<u8>> = ACTIONS.iter().map(|a| msg!("'{}(*)'", a)).collect();
+    let supports = msg!(
+        "' only supports {}, {}. but got '",
+        own,
+        actions.join(&b", "[..])
+    );
     [
         b"'",
         statement.arg(0),
-        supports.as_bytes(),
+        supports.as_slice(),
         statement.arg(1),
         b"'",
     ]
@@ -248,11 +253,13 @@ pub(super) fn add_http_rule(rules: &mut Vec<Step>, mut step: Step) -> Result<(),
         && !from_option(last)
     {
         let missing = |what: &str, missing: &str| {
-            let message = format!(
-                "unable to add http-check {what} rule at step {} (missing {missing} rule).",
-                step.index + 1
+            let message = msg!(
+                "unable to add http-check {} rule at step {} (missing {} rule).",
+                what,
+                step.index + 1,
+                missing
             );
-            Err(message.into_bytes())
+            Err(message)
         };
         match step.action {
             Action::Send(_) if !matches!(last, Action::Connect(_)) => {
@@ -300,8 +307,8 @@ pub(super) fn own_ruleset(context: &mut Context, proxy: &Proxy, protocol: Protoc
     } else {
         &proxy.name
     };
-    let line = format!("-{}", proxy.line);
-    let name = [kind, name, b"_", &proxy.file, line.as_bytes()].concat();
+    let line = msg!("-{}", proxy.line);
+    let name = [kind, name, b"_", &proxy.file, line.as_slice()].concat();
     context
         .proxies
         .rulesets

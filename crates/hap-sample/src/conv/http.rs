@@ -7,6 +7,7 @@ use crate::expr::ParseEnv;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Sample, SmpType as T, flag};
 use crate::strftime::strftime;
+use hap_core::msg;
 use hap_core::time::{parse_http_date, timegm};
 use hap_http::header::{language_range_matches, parse_qvalue};
 
@@ -116,17 +117,14 @@ fn capture_res(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 /// The time units of `date` and `http_date`, as fractions of a second.
-pub(crate) fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+pub(crate) fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if let Some(unit) = args.str_at(1) {
         let per_second = match unit {
             b"s" => 1,
             b"ms" => 1000,
             b"us" => 1_000_000,
             _ => {
-                return Err(format!(
-                    "expects 's', 'ms' or 'us', got '{}'",
-                    String::from_utf8_lossy(unit)
-                ));
+                return Err(msg!("expects 's', 'ms' or 'us', got '{}'", unit));
             }
         };
         args[1] = Arg::Sint(per_second);
@@ -257,13 +255,13 @@ fn url_dec(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     }
 }
 
-fn check_url_enc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_url_enc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.str_at(0).unwrap_or_default() {
         b"" | b"query" => {
             *args = vec![Arg::Sint(0)];
             Ok(())
         }
-        _ => Err("Unexpected encode type. Allowed value is 'query'".to_string()),
+        _ => Err("Unexpected encode type. Allowed value is 'query'".into()),
     }
 }
 

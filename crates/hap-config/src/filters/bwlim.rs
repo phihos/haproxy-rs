@@ -2,6 +2,7 @@
 //! `set-bandwidth-limit` action which turns one on for a stream.
 //! C: flt_bwlim.c
 
+use hap_core::msg;
 use hap_core::units::{TimeUnit, parse_size_u32, parse_time};
 use hap_sample::expr::Expr;
 use hap_sample::place::{source_names, val};
@@ -321,8 +322,8 @@ pub(crate) fn action(a: &mut Args) -> Parsed {
 fn amount(a: &mut Args, what: &str) -> Result<Amount, Vec<u8>> {
     a.expression().map(Amount::Expression).map_err(|_| {
         let before = a.word(a.at.saturating_sub(1));
-        let middle = format!("': invalid {what} value or unknown fetch method '");
-        [b"'", before, middle.as_bytes(), a.peek(0), b"'"].concat()
+        let middle = msg!("': invalid {} value or unknown fetch method '", what);
+        [b"'", before, middle.as_slice(), a.peek(0), b"'"].concat()
     })
 }
 
@@ -347,9 +348,11 @@ pub(crate) fn check_rule(
         Sharing::PerStream { .. } => None,
     };
     let refused = |what: &str| {
-        let text =
-            format!("set-bandwidth-limit rule cannot define a {what} for a shared bwlim filter");
-        Err(text.into_bytes())
+        let text = msg!(
+            "set-bandwidth-limit rule cannot define a {} for a shared bwlim filter",
+            what
+        );
+        Err(text)
     };
     if key.is_some() && rule.limit.is_some() {
         return refused("limit");
@@ -375,13 +378,17 @@ pub(crate) fn check_rule(
             _ => return,
         };
         if missing {
-            diag.warning(format!(
-                "{} '{}' : a 'tcp-{direction} content set-bandwidth-limit*' rule explicitly \
-                 depending on {direction} contents without any 'tcp-{direction} inspect-delay' \
+            diag.warning(msg!(
+                "{} '{}' : a 'tcp-{} content set-bandwidth-limit*' rule explicitly \
+                 depending on {} contents without any 'tcp-{} inspect-delay' \
                  setting. This means that this rule will randomly find its contents. This can be \
-                 fixed by setting the tcp-{direction} inspect-delay.",
+                 fixed by setting the tcp-{} inspect-delay.",
                 caps.type_name(),
-                String::from_utf8_lossy(&proxy.name),
+                &proxy.name,
+                direction,
+                direction,
+                direction,
+                direction
             ));
         }
     };
@@ -390,22 +397,23 @@ pub(crate) fn check_rule(
             continue;
         };
         if expr.fetch.places() & places == 0 {
-            let text = format!(
-                "set-bandwidth-limit rule uses a {what} extracting information from '{}', none \
+            let text = msg!(
+                "set-bandwidth-limit rule uses a {} extracting information from '{}', none \
                  of which is available here",
+                what,
                 source_names(expr.fetch.use_bits)
             );
-            return Err(text.into_bytes());
+            return Err(text);
         }
         warn(diag, expr);
     }
     if let Some(expr) = key {
         if expr.fetch.places() & places == 0 {
-            let tail = format!(
+            let tail = msg!(
                 " uses a key extracting information from '{}', none of which is available here",
                 source_names(expr.fetch.use_bits)
             );
-            return Err([b"bwlim filter '", &filter.name[..], tail.as_bytes()].concat());
+            return Err([b"bwlim filter '", &filter.name[..], tail.as_slice()].concat());
         }
         warn(diag, expr);
     }

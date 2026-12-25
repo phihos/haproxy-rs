@@ -1,5 +1,6 @@
 //! The keywords of a section that set one value.
 
+use hap_core::msg;
 use hap_core::number::atol;
 use hap_core::units::TimeError;
 
@@ -179,11 +180,7 @@ pub(super) fn id(line: &mut Line) -> Outcome {
     let own = again.then_some(&*line.proxy);
     let other = others.iter().find(|p| p.uuid == number).or(own);
     if let Some(other) = other {
-        let at = format!(
-            " (declared at {}:{}).",
-            String::from_utf8_lossy(&other.file),
-            other.line,
-        );
+        let at = msg!(" (declared at {}:{}).", &other.file, other.line);
         return Err(alert(&[
             line.proxy.type_name().as_bytes(),
             b" ",
@@ -192,7 +189,7 @@ pub(super) fn id(line: &mut Line) -> Outcome {
             other.type_name().as_bytes(),
             b" ",
             &other.name,
-            at.as_bytes(),
+            at.as_slice(),
         ]));
     }
     Ok(())
@@ -423,12 +420,15 @@ pub(super) fn removed(line: &mut Line) -> Outcome {
         ),
         _ => ("2.5", None),
     };
-    let mut message = format!("' keyword is not supported anymore since HAProxy {version}.");
+    let mut message = msg!(
+        "' keyword is not supported anymore since HAProxy {}.",
+        version
+    );
     if let Some(hint) = hint {
-        message.push(' ');
-        message.push_str(hint);
+        message.push(b' ');
+        message.extend_from_slice(hint.as_bytes());
     }
     Err(Failure::Alert(
-        [b"the '", keyword, message.as_bytes()].concat(),
+        [b"the '", keyword, message.as_slice()].concat(),
     ))
 }

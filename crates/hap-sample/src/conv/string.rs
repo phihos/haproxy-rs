@@ -8,6 +8,7 @@ use crate::regex;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Data, Sample, SmpType as T, flag, opt};
 use crate::vars::{self, VarDesc};
+use hap_core::msg;
 use hap_core::number::{hex_value, str2ui_unchecked, strtol};
 
 const STR1: Spec = Spec {
@@ -138,9 +139,9 @@ pub(crate) fn variable_arg(
     args: &mut [Arg],
     at: usize,
     env: &mut ParseEnv,
-) -> Result<(), Option<String>> {
+) -> Result<(), Option<Vec<u8>>> {
     let Some(Arg::Str(name)) = args.get(at) else {
-        return Err(Some("unexpected argument type".to_string()));
+        return Err(Some("unexpected argument type".into()));
     };
     let desc = VarDesc::parse(name)?;
     if desc.scope == vars::Scope::Proc {
@@ -150,22 +151,19 @@ pub(crate) fn variable_arg(
     Ok(())
 }
 
-fn check_concat(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_concat(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = text(args, 1).to_vec();
     if !name.is_empty() && variable_arg(args, 1, env).is_err() {
-        return Err(format!(
-            "failed to register variable name '{}'",
-            String::from_utf8_lossy(&name)
-        ));
+        return Err(msg!("failed to register variable name '{}'", &name));
     }
     Ok(())
 }
 
-fn check_add_item(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_add_item(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_concat(args, env)?;
     let has_var = matches!(args.get(1), Some(Arg::Var(_)));
     if !has_var && text(args, 2).is_empty() {
-        return Err("one of the optional arguments has to be nonempty".to_string());
+        return Err("one of the optional arguments has to be nonempty".into());
     }
     Ok(())
 }
@@ -314,14 +312,14 @@ fn hex2i(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_dec(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_dec(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let chunk = args.sint_at(1).unwrap_or(0);
     if !(1..=8).contains(&chunk) {
-        return Err(format!("chunk_size out of [1..8] range ({chunk})"));
+        return Err(msg!("chunk_size out of [1..8] range ({})", chunk));
     }
     let truncate = args.sint_at(2).unwrap_or(0);
     if truncate != 0 && truncate != 1 {
-        return Err(format!("Unsupported truncate value ({truncate})"));
+        return Err(msg!("Unsupported truncate value ({})", truncate));
     }
     Ok(())
 }
@@ -380,14 +378,14 @@ fn le2dec(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     dec(args, smp, ctx, false)
 }
 
-fn check_be2hex(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_be2hex(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let chunk = args.sint_at(1).unwrap_or(0);
     let truncate = args.sint_at(2).unwrap_or(0);
     if chunk <= 0 && (!text(args, 0).is_empty() || truncate != 0) {
-        return Err(format!("chunk_size needs to be positive ({chunk})"));
+        return Err(msg!("chunk_size needs to be positive ({})", chunk));
     }
     if truncate != 0 && truncate != 1 {
-        return Err(format!("Unsupported truncate value ({truncate})"));
+        return Err(msg!("Unsupported truncate value ({})", truncate));
     }
     Ok(())
 }
@@ -431,10 +429,10 @@ fn be2hex(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     true
 }
 
-fn check_be_sort(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_be_sort(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.sint_at(0).unwrap_or(0) {
         1 | 2 | 4 | 8 => Ok(()),
-        other => Err(format!("element size must be 1, 2, 4 or 8 (got {other})")),
+        other => Err(msg!("element size must be 1, 2, 4 or 8 (got {})", other)),
     }
 }
 
@@ -451,7 +449,7 @@ fn be_sort(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_has_ctl(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_has_ctl(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let value = match text(args, 0) {
         b"" => &b"0x1FFFFFDFF"[..],
         b"any" => b"0x1FFFFFFFF",
@@ -460,16 +458,17 @@ fn check_has_ctl(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
     };
     let (mask, used) = strtol(value, 0);
     if used < value.len() {
-        return Err(format!(
-            "cannot parse value '{}', problem at position {used}; expecting an integer value (decimal or hex with '0x' prefix).\n",
-            String::from_utf8_lossy(value)
+        return Err(msg!(
+            "cannot parse value '{}', problem at position {}; expecting an integer value (decimal or hex with '0x' prefix).\n",
+            value,
+            used
         ));
     }
     if mask & !0x1_FFFF_FFFF != 0 {
-        return Err(format!(
-            "unsupported excess bits 0x{:x} in argument value {}",
-            mask & !0x1_FFFF_FFFF,
-            String::from_utf8_lossy(value)
+        return Err(msg!(
+            "unsupported excess bits 0x{} in argument value {}",
+            format!("{:x}", mask & !0x1_FFFF_FFFF),
+            value
         ));
     }
     *args = vec![Arg::Sint(mask)];
@@ -489,7 +488,7 @@ fn has_ctl(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 /// An integer or a variable name (`check_operator`).
-pub(crate) fn operand(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), String> {
+pub(crate) fn operand(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if variable_arg(args, at, env).is_ok() {
         return Ok(());
     }
@@ -497,7 +496,7 @@ pub(crate) fn operand(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result
     let word = word.split(|&c| c == 0).next().unwrap_or_default();
     let (value, used) = hap_core::number::read_i64(word);
     if used < word.len() {
-        return Err("expects an integer or a variable name".to_string());
+        return Err("expects an integer or a variable name".into());
     }
     args[at] = Arg::Sint(value);
     Ok(())
@@ -521,15 +520,15 @@ pub(crate) fn operand_value(
     }
 }
 
-fn check_bytes(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_bytes(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     operand(args, 0, env)?;
     if !matches!(args.first(), Some(Arg::Var(_))) && args.sint_at(0).is_none_or(|v| v < 0) {
-        return Err("expects a non-negative integer".to_string());
+        return Err("expects a non-negative integer".into());
     }
     if args.len() > 1 {
         operand(args, 1, env)?;
         if !matches!(args.get(1), Some(Arg::Var(_))) && args.sint_at(1).is_none_or(|v| v <= 0) {
-            return Err("expects a positive integer".to_string());
+            return Err("expects a positive integer".into());
         }
     }
     Ok(())
@@ -578,13 +577,13 @@ fn bytes(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     true
 }
 
-fn check_field(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_field(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.sint_at(0) {
-        None => Err("Unexpected arg type".to_string()),
-        Some(0) => Err("Unexpected value 0 for index".to_string()),
+        None => Err("Unexpected arg type".into()),
+        Some(0) => Err("Unexpected value 0 for index".into()),
         Some(_) => match args.str_at(1) {
-            None => Err("Unexpected arg type".to_string()),
-            Some([]) => Err("Empty separators list".to_string()),
+            None => Err("Unexpected arg type".into()),
+            Some([]) => Err("Empty separators list".into()),
             Some(_) => Ok(()),
         },
     }
@@ -710,7 +709,7 @@ fn word(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let Some(delim) = args.str_at(1) else {
         return Ok(());
     };
@@ -723,7 +722,7 @@ fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
     }
     if args.str_at(1).is_some_and(|d| d.len() != 1) {
         return Err(
-            "Delimiter must be either exactly 1 character, or 0xHH for an ASCII code .".to_string(),
+            "Delimiter must be either exactly 1 character, or 0xHH for an ASCII code .".into(),
         );
     }
     Ok(())
@@ -767,7 +766,7 @@ fn param(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     clear(smp)
 }
 
-fn check_regsub(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_regsub(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let mut ignore_case = false;
     let mut global = false;
     for &c in args.str_at(2).unwrap_or_default() {
@@ -775,9 +774,9 @@ fn check_regsub(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
             b'i' => ignore_case = true,
             b'g' => global = true,
             other => {
-                return Err(format!(
+                return Err(msg!(
                     "invalid regex flag '{}', only 'i' and 'g' are supported",
-                    char::from(other)
+                    [other]
                 ));
             }
         }
@@ -858,17 +857,12 @@ fn sha1(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_strcmp(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_strcmp(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = text(args, 0).to_vec();
     if name.is_empty() {
-        return Err("missing variable name".to_string());
+        return Err("missing variable name".into());
     }
-    variable_arg(args, 0, env).map_err(|_| {
-        format!(
-            "failed to register variable name '{}'",
-            String::from_utf8_lossy(&name)
-        )
-    })
+    variable_arg(args, 0, env).map_err(|_| msg!("failed to register variable name '{}'", &name))
 }
 
 fn strcmp(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {

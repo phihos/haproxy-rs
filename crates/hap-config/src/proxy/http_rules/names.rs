@@ -3,6 +3,7 @@
 //! C: action.c: action_lookup(), action_build_list(), action_suggest()
 
 use hap_core::fingerprint::Fingerprint;
+use hap_core::msg;
 
 /// Action names; a `*` marks those followed by arguments in the same word.
 pub(crate) type Names = &'static [&'static str];
@@ -177,22 +178,22 @@ pub(crate) fn lookup(table: Names, word: &[u8]) -> Option<&'static str> {
 }
 
 /// `'a', 'b(*)', 'c'`
-pub(crate) fn list(table: Names) -> String {
-    let names: Vec<String> = table
+pub(crate) fn list(table: Names) -> Vec<u8> {
+    let names: Vec<Vec<u8>> = table
         .iter()
         .map(|&entry| match split(entry) {
-            (name, true) => format!("'{name}(*)'"),
-            (name, false) => format!("'{name}'"),
+            (name, true) => msg!("'{}(*)'", name),
+            (name, false) => msg!("'{}'", name),
         })
         .collect();
-    names.join(", ")
+    names.join(&b", "[..])
 }
 
 /// ` Did you mean 'x' maybe ?`, or nothing. `extra` are words without a
 /// registered action.
-pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> String {
+pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> Vec<u8> {
     if word.is_empty() {
-        return String::new();
+        return Vec::new();
     }
     let wanted = Fingerprint::new(word);
     let others = extra.iter().map(|&name| (name, false));
@@ -210,8 +211,8 @@ pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> String {
         Some((distance, name, prefix))
             if distance <= (2 + usize::from(prefix)) * word.len().min(name.len()) =>
         {
-            format!(" Did you mean '{name}' maybe ?")
+            msg!(" Did you mean '{}' maybe ?", name)
         }
-        _ => String::new(),
+        _ => Vec::new(),
     }
 }

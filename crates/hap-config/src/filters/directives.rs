@@ -1,6 +1,7 @@
 //! `filter`, `filter-config`, `filter-enable`, `filter-disable` and
 //! `filter-sequence`. C: filters.c: parse_filter() and its siblings
 
+use hap_core::msg;
 use hap_core::text::invalid_prefix_char;
 use hap_sample::expr::{ArgContext, Expr};
 
@@ -213,7 +214,6 @@ fn filter(line: &mut Line) -> Outcome {
                     Expr::parse(words, at, env)
                 })
                 .map(Box::new)
-                .map_err(String::into_bytes)
             };
             let mut warnings = Vec::new();
             let parsed = bwlim::parse_filter(
@@ -379,7 +379,7 @@ fn config(line: &mut Line) -> Outcome {
     if let Some(existing) = existing {
         let old = &filters.instances[existing];
         if !old.inherited && !old.implicit {
-            let declared = format!(":{}.", old.line);
+            let declared = msg!(":{}.", old.line);
             let parts = [
                 &b"'"[..],
                 keyword,
@@ -390,7 +390,7 @@ fn config(line: &mut Line) -> Outcome {
                 if enabled { &b" enabled"[..] } else { &[] },
                 b"' : duplicate filter instance, already declared at ",
                 &old.file,
-                declared.as_bytes(),
+                declared.as_slice(),
             ];
             return Err(alert(&parts));
         }

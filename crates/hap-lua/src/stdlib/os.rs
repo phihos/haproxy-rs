@@ -116,7 +116,7 @@ pub(super) fn check_option(
         Some(i) => Ok(i),
         None => {
             let name = String::from_utf8_lossy(name).into_owned();
-            Err(lua.arg_error(index, &format!("invalid option '{name}'")))
+            Err(lua.arg_error(index, format!("invalid option '{name}'")))
         }
     }
 }
@@ -345,7 +345,7 @@ fn date(lua: &mut Lua) -> Outcome {
             2
         } else {
             let shown = crate::vm::debug::c_text(rest);
-            return Err(lua.arg_error(1, &format!("invalid conversion specifier '%{shown}'")));
+            return Err(lua.arg_error(1, format!("invalid conversion specifier '%{shown}'")));
         };
         text.clear();
         conversion(&mut text, rest[length - 1], &tm);

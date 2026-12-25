@@ -1,6 +1,7 @@
 //! The line that opens a section, and the dispatch of the lines in it.
 //! C: cfgparse-listen.c: cfg_parse_listen()
 
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 
 use super::checks::Protocol;
@@ -19,13 +20,9 @@ pub(super) fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     open(context, statement, section, caps)
 }
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 /// `file:line` of a section, as messages name it.
-fn place(file: &[u8], line: u32) -> String {
-    format!("{}:{line}", lossy(file))
+fn place(file: &[u8], line: u32) -> Vec<u8> {
+    msg!("{}:{}", file, line)
 }
 
 pub(super) fn open(
@@ -73,10 +70,10 @@ pub(super) fn open(
                 .map(|f| &*f.proxy)
         });
         if let Some(other) = found {
-            let other = format!(
+            let other = msg!(
                 "{} '{}' declared at {}.",
                 other.type_name(),
-                lossy(&other.name),
+                &other.name,
                 place(&other.file, other.line)
             );
             collision(context, caps, first, &other);
@@ -102,9 +99,9 @@ pub(super) fn open(
     }
 
     if let Some(forward) = context.sections.log_forwards.find(first) {
-        let other = format!(
+        let other = msg!(
             "log forward section '{}' declared at {}.",
-            lossy(first),
+            first,
             place(&forward.proxy.file, forward.proxy.line)
         );
         collision(context, caps, first, &other);
@@ -121,13 +118,14 @@ pub(super) fn open(
             let existing = &mut context.proxies.defaults[at];
             let declared = place(&existing.proxy.file, existing.proxy.line);
             if existing.explicit {
-                let message = format!(
+                let message = msg!(
                     "Parsing [{}:{}]: defaults '{}' has the same name as another defaults section \
-                     declared at {declared} which was explicitly referenced hence cannot be \
+                     declared at {} which was explicitly referenced hence cannot be \
                      replaced. Please remove or rename one of the offending defaults section.",
-                    lossy(context.file),
+                    context.file,
                     context.line,
-                    lossy(first),
+                    first,
+                    declared
                 );
                 context.diag.alert(message);
                 return status | ErrorCode::ALERT | ErrorCode::ABORT;
@@ -151,11 +149,11 @@ pub(super) fn open(
         })
         .filter(|_| !first.is_empty())
         .map(|other| {
-            format!(
+            msg!(
                 "{} '{}' declared at {}. This is no longer supported as of 3.3. Please rename one \
                  or the other.",
                 other.type_name(),
-                lossy(&other.name),
+                &other.name,
                 place(&other.file, other.line)
             )
         });
@@ -189,29 +187,29 @@ pub(super) fn open(
         let entry = &context.proxies.defaults[at];
         let (file, line) = (entry.proxy.file.clone(), entry.proxy.line);
         if let Some((previous_file, previous_line)) = entry.previous.clone() {
-            let found = format!(
+            let found = msg!(
                 "' referenced by {} '{}' exists at least at {} and {}.",
                 caps.type_name(),
-                lossy(name),
+                name,
                 place(&file, line),
                 place(&previous_file, previous_line)
             );
             context.alert(&[
                 b" : ambiguous defaults section name '",
                 wanted,
-                found.as_bytes(),
+                found.as_slice(),
             ]);
             status |= ErrorCode::ALERT_FATAL;
         }
         if let Some(bad) = invalid_name_char(wanted) {
-            let found = format!(" (section found at {}).", place(&file, line));
+            let found = msg!(" (section found at {}).", place(&file, line));
             context.alert(&[
                 b" : character '",
                 wanted.get(bad..=bad).unwrap_or_default(),
                 b"' is not permitted in defaults section name '",
                 wanted,
                 b"' when designated by its name",
-                found.as_bytes(),
+                found.as_slice(),
             ]);
             status |= ErrorCode::ALERT_FATAL;
         }
@@ -230,14 +228,14 @@ pub(super) fn open(
     if let Some(at) = defaults {
         let entry = &context.proxies.defaults[at];
         if entry.explicit && entry.implicit {
-            let text = format!(
+            let text = msg!(
                 "' (declared at {}) is explicitly referenced by another proxy and implicitly used \
                  here. To avoid any ambiguity don't mix both usage. Add a last defaults section \
                  not explicitly used or always use explicit references.",
                 place(&entry.proxy.file, entry.proxy.line)
             );
             let other = entry.proxy.name.clone();
-            context.warning(&[b" : defaults section '", &other, text.as_bytes()]);
+            context.warning(&[b" : defaults section '", &other, text.as_slice()]);
             status |= ErrorCode::WARN;
         }
     }
@@ -253,7 +251,7 @@ pub(super) fn open(
         let shared = share_rules(context, &mut proxy, at)
             .and_then(|()| share_filters(context, &mut proxy, at));
         if let Err(message) = shared {
-            context.alert(&[b": ", message.as_bytes(), b"."]);
+            context.alert(&[b": ", message.as_slice(), b"."]);
             status |= ErrorCode::ALERT | ErrorCode::ABORT;
         }
     }
@@ -266,20 +264,14 @@ pub(super) fn open(
     status
 }
 
-fn collision(context: &mut Context, caps: Caps, name: &[u8], other: &str) {
-    let head = format!(
+fn collision(context: &mut Context, caps: Caps, name: &[u8], other: &[u8]) {
+    let head = msg!(
         "Parsing [{}:{}]: {} '",
-        lossy(context.file),
+        context.file,
         context.line,
         caps.type_name()
     );
-    let message = [
-        head.as_bytes(),
-        name,
-        b"' has the same name as ",
-        other.as_bytes(),
-    ]
-    .concat();
+    let message = [head.as_slice(), name, b"' has the same name as ", other].concat();
     context.diag.alert(message);
 }
 
@@ -296,12 +288,12 @@ fn find_defaults(context: &Context, name: &[u8]) -> Option<usize> {
 
 /// The rules of a defaults section are not copied: the proxy refers to them
 /// (`proxy_ref_defaults()`).
-fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), String> {
+fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), Vec<u8>> {
     let entry = &mut context.proxies.defaults[at];
     let from = &entry.proxy;
     let captures = from.request_captures > 0 || from.response_captures > 0;
     if proxy.caps.contains(Caps::BE) && captures {
-        return Err(format!(
+        return Err(msg!(
             "backend or defaults sections cannot inherit from a defaults section defining \
              captures (defaults section at {})",
             place(&from.file, from.line)
@@ -315,35 +307,39 @@ fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<()
     }
     let declared = place(&from.file, from.line);
     if proxy.caps.contains(Caps::DEF) {
-        return Err(format!(
+        return Err(msg!(
             "a defaults section cannot inherit from a defaults section defining TCP/HTTP rules \
-             (defaults section at {declared})"
+             (defaults section at {})",
+            declared
         ));
     }
     if proxy.caps.contains(Caps::LISTEN) {
         return Err(
             "a listen section cannot inherit from a defaults section defining TCP/HTTP rules"
-                .to_string(),
+                .into(),
         );
     }
     if entry.shared_with != Caps::LISTEN && entry.shared_with != proxy.caps {
-        return Err(format!(
+        return Err(msg!(
             "frontends and backends cannot inherit from the same defaults section if it defines \
-             TCP/HTTP rules (defaults section at {declared})"
+             TCP/HTTP rules (defaults section at {})",
+            declared
         ));
     }
     let on_connections = !from.tcp.connection.is_empty() || !from.tcp.session.is_empty();
     if !proxy.caps.contains(Caps::FE) && on_connections {
-        return Err(format!(
+        return Err(msg!(
             "a backend section cannot inherit from a defaults section defining \
              'tcp-request connection' or 'tcp-request session' rules (defaults section at \
-             {declared})"
+             {})",
+            declared
         ));
     }
     if !proxy.caps.contains(Caps::BE) && !from.tcp.response.is_empty() {
-        return Err(format!(
+        return Err(msg!(
             "a frontend section cannot inherit from a defaults section defining \
-             'tcp-response content' rules (defaults section at {declared})"
+             'tcp-response content' rules (defaults section at {})",
+            declared
         ));
     }
     entry.shared_with = proxy.caps;
@@ -354,15 +350,17 @@ fn share_rules(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<()
 
 /// Proxies take over the filter instances of their defaults section, which
 /// binds it to their kind as rules do (`proxy_ref_defaults()`).
-fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), String> {
+fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<(), Vec<u8>> {
     let entry = &mut context.proxies.defaults[at];
     let from = &entry.proxy;
     if from.filters.has_directives() {
         let declared = place(&from.file, from.line);
         let refused = |what: &str| {
-            Err(format!(
-                "{what} from a defaults section defining filter directives (defaults section \
-                 at {declared})"
+            Err(msg!(
+                "{} from a defaults section defining filter directives (defaults section \
+                 at {})",
+                what,
+                declared
             ))
         };
         if proxy.caps.contains(Caps::DEF) {
@@ -372,9 +370,10 @@ fn share_filters(context: &mut Context, proxy: &mut Proxy, at: usize) -> Result<
             return refused("a listen section cannot inherit");
         }
         if entry.shared_with != Caps::LISTEN && entry.shared_with != proxy.caps {
-            return Err(format!(
+            return Err(msg!(
                 "frontends and backends cannot inherit from the same defaults section if it \
-                 defines filter directives (defaults section at {declared})"
+                 defines filter directives (defaults section at {})",
+                declared
             ));
         }
         entry.shared_with = proxy.caps;

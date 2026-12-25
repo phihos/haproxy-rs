@@ -8,6 +8,7 @@ use crate::proxy::Proxy;
 use crate::proxy::http_rules::Action;
 use crate::proxy::keywords::Line;
 use crate::sections::cache::Caches;
+use hap_core::msg;
 
 /// `filter cache <name>`: `words` begin with `cache`. How many were taken.
 pub(super) fn filter_line(line: &mut Line, words: &[&[u8]]) -> Result<usize, Vec<u8>> {
@@ -94,10 +95,10 @@ pub(crate) fn check_compression(proxy: &Proxy) -> Option<Vec<u8>> {
     for filter in &proxy.filters.all {
         compressed |= matches!(filter.config, FilterConfig::CompResponse);
         if compressed && filter.explicit && matches!(filter.config, FilterConfig::Cache(_)) {
-            let head = format!("config: {} '", proxy.type_name());
+            let head = msg!("config: {} '", proxy.type_name());
             let tail = b"': unable to enable the compression filter on response before any cache \
                          filter.";
-            return Some([head.as_bytes(), &proxy.name, tail].concat());
+            return Some([head.as_slice(), &proxy.name, tail].concat());
         }
     }
     None
@@ -106,10 +107,10 @@ pub(crate) fn check_compression(proxy: &Proxy) -> Option<Vec<u8>> {
 /// The alert about the filter at `at`, which uses the cache `name`, if it
 /// cannot work (`cache_store_check()`).
 pub(crate) fn check(proxy: &Proxy, caches: &Caches, at: usize, name: &[u8]) -> Result<(), Vec<u8>> {
-    let head = format!("config: {} '", proxy.type_name());
+    let head = msg!("config: {} '", proxy.type_name());
     if caches.index(name).is_none() {
         return Err([
-            head.as_bytes(),
+            head.as_slice(),
             &proxy.name,
             b"': unable to find the cache '",
             name,
@@ -127,7 +128,7 @@ pub(crate) fn check(proxy: &Proxy, caches: &Caches, at: usize, name: &[u8]) -> R
         .any(|f| f.explicit && matches!(f.config, FilterConfig::CompResponse));
     if compressed {
         return Err([
-            head.as_bytes(),
+            head.as_slice(),
             &proxy.name,
             b"': unable to enable the compression filter before the cache '",
             name,
@@ -146,7 +147,7 @@ pub(crate) fn check(proxy: &Proxy, caches: &Caches, at: usize, name: &[u8]) -> R
             .any(|f| matches!(f.config, FilterConfig::DecompResponse));
     if decompressed {
         return Err([
-            head.as_bytes(),
+            head.as_slice(),
             &proxy.name,
             b"': unable to enable the decomp-res filter after the cache '",
             name,

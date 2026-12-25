@@ -1,6 +1,7 @@
 //! The options of `bind` lines that are about the socket and the listener.
 //! C: listener.c, cfgparse-tcp.c, cfgparse-unix.c, cli.c: bind keywords
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_tls::store::Report;
@@ -110,8 +111,8 @@ pub(super) fn count(
     let is_backlog = word.starts_with(b"backlog");
     let Ok(number) = u32::try_from(number) else {
         let bound = if is_backlog { "> 0" } else { ">= 0" };
-        let tail = format!("' : invalid value {number}, must be {bound}");
-        return Err([b"'", word, tail.as_bytes()].concat().into());
+        let tail = msg!("' : invalid value {}, must be {}", number, bound);
+        return Err([b"'", word, tail.as_slice()].concat().into());
     };
     if is_backlog {
         bind.backlog = number;
@@ -173,14 +174,14 @@ pub(super) fn id(
     let own = Some(&*bind).filter(|b| b.id.is_some());
     let taken = || options.others.iter().find(|b| b.id == Some(number));
     if let Some(other) = own.or_else(taken) {
-        let head = format!("' : custom id {number} already used at ");
-        let at = format!(":{} ('bind ", other.line);
+        let head = msg!("' : custom id {} already used at ", number);
+        let at = msg!(":{} ('bind ", other.line);
         let message = [
             b"'",
             word,
-            head.as_bytes(),
+            head.as_slice(),
             &other.file,
-            at.as_bytes(),
+            at.as_slice(),
             &other.argument,
             b"')",
         ]
@@ -422,7 +423,7 @@ pub(super) fn idle_ping(
                 );
             }
         };
-        let tail = format!("> on bind line, {limit}.");
+        let tail = msg!("> on bind line, {}.", limit);
         Error::Fatal(
             [
                 b"timer ",
@@ -431,7 +432,7 @@ pub(super) fn idle_ping(
                 value,
                 b"> to <",
                 word,
-                tail.as_bytes(),
+                tail.as_slice(),
             ]
             .concat(),
         )
@@ -475,8 +476,8 @@ pub(super) fn nbconn(
     }
     let number = atol(value) as i32;
     let Some(number) = u32::try_from(number).ok().filter(|&n| n > 0) else {
-        let tail = format!("' : invalid value {number}, must be > 0.");
-        return Err([b"'", word, tail.as_bytes()].concat().into());
+        let tail = msg!("' : invalid value {}, must be > 0.", number);
+        return Err([b"'", word, tail.as_slice()].concat().into());
     };
     bind.nbconn = number;
     Ok(())
@@ -490,8 +491,8 @@ pub(super) fn nice(
 ) -> Result<(), Error> {
     let number = atol(required(word, value, "value")?) as i32;
     if !(-1024..=1024).contains(&number) {
-        let tail = format!("' : invalid value {number}, allowed range is -1024..1024");
-        return Err([b"'", word, tail.as_bytes()].concat().into());
+        let tail = msg!("' : invalid value {}, allowed range is -1024..1024", number);
+        return Err([b"'", word, tail.as_slice()].concat().into());
     }
     bind.nice = number;
     Ok(())
@@ -556,10 +557,12 @@ pub(super) fn shards(
         _ => {
             let number = atol(value) as i32;
             if !(1..=MAX_THREADS as i32).contains(&number) {
-                let tail = format!(
-                    "' : invalid value {number}, allowed range is 1..{MAX_THREADS} or 'by-thread'"
+                let tail = msg!(
+                    "' : invalid value {}, allowed range is 1..{} or 'by-thread'",
+                    number,
+                    MAX_THREADS
                 );
-                return Err([b"'", word, tail.as_bytes()].concat().into());
+                return Err([b"'", word, tail.as_slice()].concat().into());
             }
             BindShards::Count(number as u32)
         }
@@ -611,8 +614,11 @@ pub(super) fn tcp_md5sig(
     let value = required(word, value, "TCP MD5 signature password")?;
     bind.tcp_md5sig = None;
     if value.len() > MD5_KEY {
-        let tail = format!("' : password too long (at most {MD5_KEY} characters expected)");
-        return Err(Error::Alert([b"'", word, tail.as_bytes()].concat()));
+        let tail = msg!(
+            "' : password too long (at most {} characters expected)",
+            MD5_KEY
+        );
+        return Err(Error::Alert([b"'", word, tail.as_slice()].concat()));
     }
     bind.tcp_md5sig = Some(value.to_vec());
     Ok(())

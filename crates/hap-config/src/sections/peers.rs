@@ -4,6 +4,7 @@
 //! check_config_validity() does with the sections.
 
 use hap_core::addr::ParsedAddr;
+use hap_core::msg;
 
 use crate::bind::{self, BindLine, BindShards, Listen, add_listeners};
 use crate::certificates::Certificates;
@@ -216,17 +217,17 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         .map(|p| (p.file.clone(), p.line))
         .collect();
     for (file, line) in others {
-        let at = format!("Parsing [{}", "");
-        let here = format!(":{}]: peers section '", context.line);
-        let there = format!(":{line}.");
+        let at = msg!("Parsing [{}", "");
+        let here = msg!(":{}]: peers section '", context.line);
+        let there = msg!(":{}.", line);
         let message = [
-            at.as_bytes(),
+            at.as_slice(),
             context.file,
-            here.as_bytes(),
+            here.as_slice(),
             name,
             b"' has the same name as another peers section declared at ",
             &file,
-            there.as_bytes(),
+            there.as_slice(),
         ]
         .concat();
         context.diag.alert(message);
@@ -330,12 +331,12 @@ fn listen(
 ) -> (ErrorCode, bool) {
     let mut status = ErrorCode::empty();
     if !bind.listen.is_empty() {
-        let place = format!(":{}].", bind.line);
+        let place = msg!(":{}].", bind.line);
         context.alert(&[
             b" : One listener per \"peers\" section is authorized but another is already \
               configured at [",
             &bind.file,
-            place.as_bytes(),
+            place.as_slice(),
         ]);
         status = ErrorCode::ALERT_FATAL;
     }
@@ -396,7 +397,7 @@ fn peer(context: &mut Context, section: &mut PeersSection, statement: &Statement
             if let Some(other) = section.local.filter(|_| local) {
                 let frontend = section.frontend.as_deref();
                 let file = frontend.map_or(&[][..], |f| &f.file);
-                let place = format!(":{}. ", frontend.map_or(0, |f| f.line));
+                let place = msg!(":{}. ", frontend.map_or(0, |f| f.line));
                 let other = section.peers.get(other).map_or(&[][..], |p| &p.name);
                 return fail(
                     context,
@@ -407,7 +408,7 @@ fn peer(context: &mut Context, section: &mut PeersSection, statement: &Statement
                         name,
                         b"' : local peer name already referenced at ",
                         file,
-                        place.as_bytes(),
+                        place.as_slice(),
                         other,
                     ],
                 );
@@ -487,11 +488,12 @@ fn peer(context: &mut Context, section: &mut PeersSection, statement: &Statement
     };
     let shards = context.sections.peers.shards;
     if shards != 0 && settings.shard > shards {
-        let tail = format!(
-            "' : {} peer shard greater value than {shards} shards value is ignored.",
-            settings.shard
+        let tail = msg!(
+            "' : {} peer shard greater value than {} shards value is ignored.",
+            settings.shard,
+            shards
         );
-        context.warning(&[b" : '", keyword, b" ", name, tail.as_bytes()]);
+        context.warning(&[b" : '", keyword, b" ", name, tail.as_slice()]);
         settings.shard = 0;
         status |= ErrorCode::WARN;
     }
@@ -566,7 +568,7 @@ fn table(context: &mut Context, section: &mut PeersSection, statement: &Statemen
     let tables = &context.sections.peers.tables;
     if let Some(other) = tables.iter().find(|t| t.name == name) {
         let holder = other.name.split(|&c| c == b'/').next().unwrap_or_default();
-        let place = format!(":{}.", other.line);
+        let place = msg!(":{}.", other.line);
         let message = [
             b"stick-table name '",
             statement.arg(1),
@@ -574,7 +576,7 @@ fn table(context: &mut Context, section: &mut PeersSection, statement: &Statemen
             holder,
             b"' at ",
             &other.file,
-            place.as_bytes(),
+            place.as_slice(),
         ]
         .concat();
         return fail(context, &[&message]);
@@ -702,19 +704,19 @@ impl PeersSection {
                 .skip(at + 1)
                 .rfind(|p| p.name == peer.name);
             if let Some(other) = other {
-                let here = format!(":{}]: another peer named '", peer.line);
-                let there = format!(":{}, please use distinct names.", other.line);
+                let here = msg!(":{}]: another peer named '", peer.line);
+                let there = msg!(":{}, please use distinct names.", other.line);
                 diag.alert(
                     [
                         b"Peer section '",
                         &frontend.name[..],
                         b"' [",
                         &peer.file,
-                        here.as_bytes(),
+                        here.as_slice(),
                         &other.name,
                         b"' was already defined at line ",
                         &other.file,
-                        there.as_bytes(),
+                        there.as_slice(),
                     ]
                     .concat(),
                 );
@@ -747,15 +749,15 @@ impl PeersSection {
                 } else {
                     "local peer have a SSL listener and a non-SSL server"
                 };
-                let middle = format!("': {what} configured at line ");
-                let place = format!(":{}.", local.line);
+                let middle = msg!("': {} configured at line ", what);
+                let place = msg!(":{}.", local.line);
                 diag.warning(
                     [
                         b"Peers section '",
                         &frontend.name[..],
-                        middle.as_bytes(),
+                        middle.as_slice(),
                         &local.file,
-                        place.as_bytes(),
+                        place.as_slice(),
                     ]
                     .concat(),
                 );
@@ -775,14 +777,15 @@ impl PeersSection {
                 if server.shard == 0 {
                     continue;
                 }
-                String::new()
+                Vec::new()
             } else {
                 if server.shard <= self.shards {
                     continue;
                 }
-                format!(
+                msg!(
                     " because {} shard value is greater than the section number of shards ({})",
-                    server.shard, self.shards
+                    server.shard,
+                    self.shards
                 )
             };
             diag.warning(
@@ -792,7 +795,7 @@ impl PeersSection {
                     b"': shard ignored for '",
                     &peer.name,
                     b"' local peer",
-                    why.as_bytes(),
+                    &why,
                 ]
                 .concat(),
             );

@@ -349,8 +349,8 @@ pub trait Host {
         _file: &[u8],
         _method: Match,
         _used_at: (&str, u32),
-    ) -> Result<Arc<Map>, String> {
-        Err("map: cannot load map at runtime".to_string())
+    ) -> Result<Arc<Map>, Vec<u8>> {
+        Err("map: cannot load map at runtime".into())
     }
 }
 

@@ -1,5 +1,6 @@
 //! Finds the configuration files and reads them into memory.
 
+use hap_core::msg;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
@@ -118,13 +119,13 @@ fn read_unsized(
     loop {
         let wanted = content.len() + step;
         if wanted > MAX_SIZE {
-            let sizes = format!(
+            let sizes = msg!(
                 " : input is too large {}MB, limited to {}MB. Exiting.",
                 wanted / (1024 * 1024),
                 MAX_SIZE / (1024 * 1024)
             );
             // C has no space before the colon.
-            diag.alert([b"Loading ", name, &sizes.as_bytes()[1..]].concat());
+            diag.alert([b"Loading ", name, &sizes.as_slice()[1..]].concat());
             return Err(Reported);
         }
         if wanted > capacity {

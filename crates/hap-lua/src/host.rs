@@ -105,13 +105,15 @@ impl Lua {
     }
 
     /// `bad argument #n to 'f' (message)` (`luaL_argerror`).
-    pub fn arg_error(&mut self, index: usize, message: &str) -> LuaError {
+    pub fn arg_error(&mut self, index: usize, message: impl AsRef<[u8]>) -> LuaError {
+        let message = message.as_ref();
         let (name, function) = self.running_name();
         let mut index = index;
         if let Some(("method", method)) = &name {
             index -= 1;
             if index == 0 {
-                return self.error_from_host(format!("calling '{method}' on bad self ({message})"));
+                let head = format!("calling '{method}' on bad self (");
+                return self.error_from_host([head.as_bytes(), message, b")"].concat());
             }
         }
         let name = match name {
@@ -120,7 +122,8 @@ impl Lua {
                 .global_function_name(function)
                 .unwrap_or_else(|| "?".to_string()),
         };
-        self.error_from_host(format!("bad argument #{index} to '{name}' ({message})"))
+        let head = format!("bad argument #{index} to '{name}' (");
+        self.error_from_host([head.as_bytes(), message, b")"].concat())
     }
 
     /// An argument of the wrong type (`luaL_typeerror`).
@@ -136,7 +139,7 @@ impl Lua {
             (None, Some(t)) => t.name().to_string(),
             (None, None) => "no value".to_string(),
         };
-        self.arg_error(index, &format!("{expected} expected, got {got}"))
+        self.arg_error(index, format!("{expected} expected, got {got}"))
     }
 
     pub fn check_any(&mut self, index: usize) -> Result<Value, LuaError> {

@@ -5,6 +5,7 @@
 
 use bitflags::bitflags;
 use hap_core::addr::{AddrOpts, ParsedAddr};
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
@@ -283,8 +284,8 @@ fn backend_only(line: &Line, tail: &str) -> Outcome {
     if line.proxy.caps.contains(Caps::BE) {
         return Ok(());
     }
-    let tail = format!("' only available in backend or listen section{tail}");
-    Err(alert(&[b"'", line.arg(0), tail.as_bytes()]))
+    let tail = msg!("' only available in backend or listen section{}", tail);
+    Err(alert(&[b"'", line.arg(0), tail.as_slice()]))
 }
 
 fn retry_on(line: &mut Line) -> Outcome {
@@ -388,11 +389,11 @@ fn tcpka_time(line: &mut Line) -> Outcome {
     }
     let out_of_range = |what: &str, limit: &str| {
         alert(&[
-            format!("timer {what} in argument '").as_bytes(),
+            &msg!("timer {} in argument '", what),
             value,
             b"' to '",
             keyword,
-            format!("' ({limit})").as_bytes(),
+            &msg!("' ({})", limit),
         ])
     };
     let seconds = parse_time(value, TimeUnit::Seconds)
@@ -547,10 +548,11 @@ pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
     };
     if *occurrence != 0 {
         *occurrence = 0;
-        diag.warning(format!(
-            "{kind} '{}' : ignoring use of header {} as source IP in non-HTTP mode.",
-            String::from_utf8_lossy(&proxy.name),
-            String::from_utf8_lossy(name)
+        diag.warning(msg!(
+            "{} '{}' : ignoring use of header {} as source IP in non-HTTP mode.",
+            kind,
+            &proxy.name,
+            name
         ));
     }
 }

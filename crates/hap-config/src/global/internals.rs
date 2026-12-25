@@ -4,6 +4,7 @@
 //! C: applet.c, mux_h1.c, fd.c, ev_epoll.c, task.c, twork.c, wdt.c, pool.c,
 //! event_hdl.c
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
@@ -121,7 +122,7 @@ pub(super) fn warn_blocked(context: &mut Context, statement: &Statement) -> Keyw
     }
     let range = |kind: &str, limit: &str| {
         alert(&[
-            format!("timer {kind} in argument '").as_bytes(),
+            &msg!("timer {} in argument '", kind),
             value,
             b"' to '",
             keyword,

@@ -1,6 +1,7 @@
 //! The reply of `return` and `deny`.
 //! C: http_htx.c: http_parse_http_reply()
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -169,7 +170,7 @@ pub(crate) fn parse(
             b"status" => {
                 let code = atol(needs(i, "<status_code> as argument")?) as i32;
                 if !(200..=599).contains(&code) {
-                    return Err(format!("Unexpected status code '{code}'").into_bytes());
+                    return Err(msg!("Unexpected status code '{}'", code));
                 }
                 reply.status = code as u16;
                 i += 1;
@@ -254,7 +255,6 @@ fn log_format(
         logformat::compile(text, env, forced, places)
     })
     .map(Box::new)
-    .map_err(String::into_bytes)
 }
 
 fn read(context: &mut Context, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
@@ -264,8 +264,8 @@ fn read(context: &mut Context, path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         if size <= limit {
             return Ok(());
         }
-        let sizes = format!("' exceeds the buffer size ({size} > {limit})");
-        Err([b"file '", path, sizes.as_bytes()].concat())
+        let sizes = msg!("' exceeds the buffer size ({} > {})", size, limit);
+        Err([b"file '", path, sizes.as_slice()].concat())
     };
     let file = OsStr::from_bytes(path).as_ref();
     match context.system.read_file(file) {
@@ -302,8 +302,8 @@ pub(crate) fn error_file(context: &mut Context, path: &[u8]) -> Result<Arc<Messa
         |warning| diag.warning(warning),
     );
     if directory_size > limits.buffer_size as u64 {
-        let size = format!("' larger than {} bytes. Truncating.", limits.buffer_size);
-        diag.warning([b"custom error message file '", path, size.as_bytes()].concat());
+        let size = msg!("' larger than {} bytes. Truncating.", limits.buffer_size);
+        diag.warning([b"custom error message file '", path, size.as_slice()].concat());
     }
     message
 }
@@ -328,7 +328,7 @@ fn finish(
     source: Option<Vec<u8>>,
 ) -> Result<Box<Reply>, Vec<u8>> {
     let status = reply.status;
-    let no_body = || format!("No body expected for {status} responses").into_bytes();
+    let no_body = || msg!("No body expected for {} responses", status);
     let dropped_type = |context: &mut Context, reply: &mut Reply, why: &str| {
         if let Some(content_type) = reply.content_type.take() {
             context.warning(&[
@@ -358,8 +358,8 @@ fn finish(
         Body::ErrorMessage | Body::ErrorFiles(_) | Body::ErrorFile(_) => {
             // A file brings its own status.
             if !matches!(reply.body, Body::ErrorFile(_)) && !ERROR_CODES.contains(&status) {
-                let message = format!("status code '{status}' not handled by default with '");
-                return Err([message.as_bytes(), chosen, b"' argument."].concat());
+                let message = msg!("status code '{}' not handled by default with '", status);
+                return Err([message.as_slice(), chosen, b"' argument."].concat());
             }
             dropped_type(context, &mut reply, "when used with an errorfile.");
             if !reply.headers.is_empty() {

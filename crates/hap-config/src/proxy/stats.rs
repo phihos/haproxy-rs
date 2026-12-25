@@ -3,6 +3,7 @@
 //! C: cfgparse-listen.c: proxy_parse_stats(), uri_auth.c
 
 use bitflags::bitflags;
+use hap_core::msg;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_sample::acl::Condition;
 use hap_sample::expr::ArgContext;
@@ -256,7 +257,7 @@ fn admin(line: &mut Line) -> Outcome {
             b" ",
             second,
             b"' rule : ",
-            error.as_bytes(),
+            error.as_slice(),
             b".",
         ])
     })?;
@@ -280,12 +281,12 @@ fn http_request(line: &mut Line) -> Outcome {
         .last()
         .is_some_and(|r| r.condition.is_none())
     {
-        let message = format!(
+        let message = msg!(
             "parsing [{}:{}]: previous '{}' action has no condition attached, further entries \
              are NOOP.",
-            String::from_utf8_lossy(line.context.file),
+            line.context.file,
             line.context.line,
-            String::from_utf8_lossy(first),
+            first
         );
         line.context.diag.warning(message);
     }
@@ -325,12 +326,12 @@ fn show_description(line: &mut Line) {
     let words: Vec<&[u8]> = line.statement.args_from(2).collect();
     let text = (!words.is_empty()).then(|| words.join(&b' '));
     if text.is_none() && line.context.global.description.is_none() {
-        let message = format!(
+        let message = msg!(
             "parsing [{}:{}]: '{}' requires a parameter or 'desc' to be set in the global \
              section.",
-            String::from_utf8_lossy(line.context.file),
+            line.context.file,
             line.context.line,
-            String::from_utf8_lossy(line.statement.arg(1)),
+            line.statement.arg(1)
         );
         line.context.diag.warning(message);
         return;

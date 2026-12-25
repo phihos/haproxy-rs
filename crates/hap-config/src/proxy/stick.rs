@@ -2,6 +2,7 @@
 //! C: stick_table.c: parse_stick_table(), cfgparse-listen.c:
 //! proxy_parse_stick(), proxy.c: resolve_stick_rule()
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, parse_size_u32};
 use hap_sample::Cast;
@@ -146,10 +147,6 @@ pub struct StickRule {
 
 /// The line is wrong and has been said so.
 struct Refused;
-
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
 
 /// The messages of a `stick-table` line.
 struct Lines<'a, 'c> {
@@ -348,11 +345,13 @@ fn table_options(
     let bytes = table.message_size();
     let bufsize = lines.context.global.tune.bufsize;
     if i64::from(bytes) > i64::from(bufsize) {
-        let text = format!(
-            "too large key+data ({bytes} bytes on wire) for bufsize ({bufsize}). Reduce key len, \
-             reduce stored data, or increase tune.bufsize."
+        let text = msg!(
+            "too large key+data ({} bytes on wire) for bufsize ({}). Reduce key len, \
+             reduce stored data, or increase tune.bufsize.",
+            bytes,
+            bufsize
         );
-        return Err(lines.refuse(&[text.as_bytes()]));
+        return Err(lines.refuse(&[text.as_slice()]));
     }
     Ok(table)
 }
@@ -364,14 +363,14 @@ fn expiry(lines: &mut Lines, value: &[u8]) -> Result<u32, Refused> {
             TimeError::Underflow => ("underflow", "minimum non-null value is 1 ms"),
             TimeError::Invalid(at) => return lines.unexpected(value, at, b"expire"),
         };
-        let head = format!(": timer {what} in argument <");
-        let tail = format!("> to <expire>, {limit}.");
+        let head = msg!(": timer {} in argument <", what);
+        let tail = msg!("> to <expire>, {}.", limit);
         let message = [
             b": ",
             &lines.keyword[..],
-            head.as_bytes(),
+            head.as_slice(),
             value,
-            tail.as_bytes(),
+            tail.as_slice(),
         ]
         .concat();
         lines.context.alert(&[&message]);
@@ -500,11 +499,15 @@ fn exclusive(lines: &mut Lines, table: &StickTable) -> Result<(), Refused> {
     ];
     for (array, singles, name, others) in pairs {
         if table.stores(array) && singles.iter().any(|&s| table.stores(s)) {
-            let text = format!(
-                "simultaneous usage of '{name}' and '{others}' in a same table is not permitted as \
-                 '{name}' overrides '{others}'."
+            let text = msg!(
+                "simultaneous usage of '{}' and '{}' in a same table is not permitted as \
+                 '{}' overrides '{}'.",
+                name,
+                others,
+                name,
+                others
             );
-            return Err(lines.refuse(&[text.as_bytes()]));
+            return Err(lines.refuse(&[text.as_slice()]));
         }
     }
     Ok(())
@@ -530,15 +533,15 @@ fn stick_table(line: &mut Line) -> Outcome {
     if let Some(other) = taken
         && let Some(table) = &other.table
     {
-        let message = format!(
+        let message = msg!(
             "stick-table name '{}' conflicts with table declared in {} '{}' at {}:{}.",
-            lossy(&name),
+            &name,
             other.type_name(),
-            lossy(&other.name),
-            lossy(&table.file),
+            &other.name,
+            &table.file,
             table.line
         );
-        return Err(Failure::Alert(message.into_bytes()));
+        return Err(Failure::Alert(message));
     }
     let table = parse_stick_table(line.context, line.statement, 1, &name)
         .map_err(|()| Failure::Reported)?;
@@ -582,7 +585,7 @@ fn stick(line: &mut Line) -> Outcome {
     let key = with_env(line.context, line.proxy, ArgContext::Stk, |env| {
         Expr::parse(&words, &mut at, env)
     })
-    .map_err(|error| refused(&[error.as_bytes()]))?;
+    .map_err(|error| refused(&[error.as_slice()]))?;
     let response = kind == StickKind::StoreResponse;
     let places = if response {
         val::BE_STO_RUL
@@ -590,7 +593,7 @@ fn stick(line: &mut Line) -> Outcome {
         val::BE_SET_SRV
     };
     if key.fetch.places() & places == 0 {
-        let tail = format!(
+        let tail = msg!(
             "fetch method '{}' extracts information from '{}', none of which is available {}.",
             key.fetch.name,
             source_names(key.fetch.use_bits),
@@ -600,7 +603,7 @@ fn stick(line: &mut Line) -> Outcome {
                 "during request"
             }
         );
-        return Err(refused(&[tail.as_bytes()]));
+        return Err(refused(&[tail.as_slice()]));
     }
     let mut table = None;
     if word(at) == b"table" {
@@ -614,7 +617,7 @@ fn stick(line: &mut Line) -> Outcome {
         let parsed = condition(line.context, line.proxy, rest).map_err(|error| {
             refused(&[
                 b"error detected while parsing sticking condition : ",
-                error.as_bytes(),
+                error.as_slice(),
                 b".",
             ])
         })?;

@@ -3,6 +3,7 @@
 //! parse_tcpcheck_send_http(), parse_tcpcheck_comment(),
 //! parse_tcpcheck_expect(), parse_tcpcheck_action(), vars.c: parse_store()
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::addr::{AddrOpts, AddrRequest, parse_address};
@@ -70,7 +71,6 @@ impl<'s> Source<'_, '_, 's> {
             logformat::compile(text, env, 0, val::BE_CHK_RUL)
         })
         .map(Arc::new)
-        .map_err(String::into_bytes)
     }
 
     /// A log-format string whose mistakes are named with it.
@@ -84,12 +84,12 @@ impl<'s> Source<'_, '_, 's> {
         let parsed = with_env(self.context, self.proxy, ArgContext::Tck, |env| {
             Expr::parse(&[text], &mut 0, env)
         });
-        let head = format!("error detected while parsing {what} expression : ");
-        let expr = parsed.map_err(|why| cat(&[head.as_bytes(), why.as_bytes()]))?;
+        let head = msg!("error detected while parsing {} expression : ", what);
+        let expr = parsed.map_err(|why| cat(&[head.as_slice(), why.as_slice()]))?;
         if expr.fetch.places() & val::BE_CHK_RUL == 0 {
             let from = source_names(expr.fetch.use_bits);
             return fail(&[
-                head.as_bytes(),
+                head.as_slice(),
                 b" fetch method '",
                 text,
                 b"' extracts information from '",
@@ -329,8 +329,8 @@ impl<'s> Source<'_, '_, 's> {
                         continue;
                     }
                     if headers.len() + 1 >= limit {
-                        let text = format!("too many headers (tune.http.maxhdr is {limit})");
-                        return Err(text.into_bytes());
+                        let text = msg!("too many headers (tune.http.maxhdr is {})", limit);
+                        return Err(text);
                     }
                     headers.push((name, value));
                 }
@@ -408,11 +408,7 @@ impl<'s> Source<'_, '_, 's> {
     }
 
     fn matcher(&mut self, kind: Kind, pattern: &[u8]) -> Result<Matcher, Vec<u8>> {
-        let regex = |source: &[u8]| {
-            Regex::new(source, false)
-                .map(Arc::new)
-                .map_err(String::into_bytes)
-        };
+        let regex = |source: &[u8]| Regex::new(source, false).map(Arc::new);
         Ok(match kind {
             Kind::Custom => Matcher::Custom(Custom::Unset),
             Kind::Status => Matcher::Status(status_ranges(pattern)?),
@@ -434,9 +430,7 @@ impl<'s> Source<'_, '_, 's> {
 
     fn header(&mut self, words: &HeaderWords<'s>) -> Result<HeaderMatch, Vec<u8>> {
         let name = match words.name_method {
-            None => HeaderName::Regex(Arc::new(
-                Regex::new(words.name, true).map_err(String::into_bytes)?,
-            )),
+            None => HeaderName::Regex(Arc::new(Regex::new(words.name, true)?)),
             Some(method) if words.name_format => {
                 HeaderName::Compare(method, Text::Format(self.quoted_format(words.name)?))
             }
@@ -444,9 +438,7 @@ impl<'s> Source<'_, '_, 's> {
         };
         let value = match words.value {
             None => None,
-            Some((None, _, text)) => Some(HeaderValue::Regex(Arc::new(
-                Regex::new(text, false).map_err(String::into_bytes)?,
-            ))),
+            Some((None, _, text)) => Some(HeaderValue::Regex(Arc::new(Regex::new(text, false)?))),
             Some((Some(method), true, text)) => Some(HeaderValue::Compare(
                 method,
                 Text::Format(self.quoted_format(text)?),
@@ -489,8 +481,7 @@ impl<'s> Source<'_, '_, 's> {
             let words: Vec<&[u8]> = (2..2 + count.max(1)).map(|i| self.arg(i)).collect();
             let expr = with_env(self.context, self.proxy, ArgContext::Tck, |env| {
                 Expr::parse(&words, &mut 0, env)
-            })
-            .map_err(String::into_bytes)?;
+            })?;
             if expr.fetch.places() & val::BE_CHK_RUL == 0 {
                 let from = source_names(expr.fetch.use_bits);
                 return fail(&[

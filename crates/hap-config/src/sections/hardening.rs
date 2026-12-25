@@ -6,6 +6,7 @@
 //! before the line, as in C.
 
 use hap_core::fingerprint::best_match;
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 use hap_http::h1::Hardening;
 
@@ -196,14 +197,14 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     let profiles = &context.sections.hardening;
     if let Some(other) = profiles.declared(name) {
-        let place = format!("{}).", other.line);
+        let place = msg!("{}).", other.line);
         let message = [
             b" : http-hardening '",
             name,
             b"' has same name as another one (declared at ",
             &other.file,
             b":",
-            place.as_bytes(),
+            place.as_slice(),
         ]
         .concat();
         context.alert(&[&message]);

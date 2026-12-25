@@ -1,6 +1,7 @@
 //! The actions which change the start line and the headers.
 //! C: http_act.c
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_http::chars::is_token;
@@ -91,9 +92,7 @@ pub(super) fn del_header(a: &mut Args) -> Parsed {
         how = match a.peek(0) {
             b"" => return Err(b"-m flag expects exactly 1 argument".to_vec()),
             // The name is the expression.
-            b"reg" => NameMatch::Regex(Arc::new(
-                Regex::new(name, false).map_err(String::into_bytes)?,
-            )),
+            b"reg" => NameMatch::Regex(Arc::new(Regex::new(name, false)?)),
             word => matching(word)?,
         };
     }
@@ -138,7 +137,7 @@ pub(super) fn replace_header(a: &mut Args) -> Parsed {
     if name.is_empty() || source.is_empty() || text.is_empty() {
         return Err(b"expects exactly 3 arguments".to_vec());
     }
-    let regex = Arc::new(Regex::new(source, false).map_err(String::into_bytes)?);
+    let regex = Arc::new(Regex::new(source, false)?);
     let value = a.http_format(text)?;
     a.at += 3;
     Ok(Action::ReplaceHeader {
@@ -164,8 +163,8 @@ pub(super) fn replace_line(a: &mut Args) -> Parsed {
     if source.is_empty() || text.is_empty() || !a.ends(2) {
         return Err(b"expects exactly 2 arguments <match-regex> and <replace-format>".to_vec());
     }
-    let regex = Regex::new(source, false)
-        .map_err(|error| format!("failed to parse the regex : {error}").into_bytes())?;
+    let regex =
+        Regex::new(source, false).map_err(|error| msg!("failed to parse the regex : {}", error))?;
     let value = a.http_format(text)?;
     a.at += 2;
     Ok(Action::ReplaceLine {

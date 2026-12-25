@@ -8,6 +8,7 @@ pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
 
+use hap_core::msg;
 use hap_core::number::atol;
 use hap_core::units::TimeError;
 use hap_sample::acl::Condition;
@@ -506,7 +507,7 @@ fn condition_of(
                 b" while parsing '",
                 next,
                 b"' condition : ",
-                error.as_bytes(),
+                error.as_slice(),
             ])
         });
     }
@@ -532,13 +533,13 @@ fn unknown(
     head: &[u8],
     word: &[u8],
     counters: u32,
-    lua: &[String],
+    lua: &[Vec<u8>],
 ) -> Failure {
     let response = set == RuleSet::TcpResponse;
     let (own, extra) = if response {
-        ("'accept', 'close', 'reject', ".to_string(), RESPONSE_EXTRA)
+        (b"'accept', 'close', 'reject', ".to_vec(), RESPONSE_EXTRA)
     } else {
-        let own = format!(
+        let own = msg!(
             "'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', \
              'track-sc0' ... 'track-sc{}', ",
             i64::from(counters) - 1
@@ -548,21 +549,21 @@ fn unknown(
     let mut list = action_names::list(table);
     let mut others: Vec<&str> = extra.to_vec();
     for name in lua {
-        list.push_str(&format!(", '{name}'"));
-        others.push(name);
+        list.extend(msg!(", '{}'", name));
+        others.extend(std::str::from_utf8(name));
     }
-    let expects = format!("' expects {own}{list} in ");
+    let expects = msg!("' expects {}{} in ", own, list);
     let suggestion = action_names::suggestion(table, &others, word);
     let end: &[u8] = if response { b"" } else { b"\n" };
     alert(&[
         b"'",
         head,
-        expects.as_bytes(),
+        &expects,
         &kind_and_name(proxy),
         b" (got '",
         word,
         b"').",
-        suggestion.as_bytes(),
+        &suggestion,
         end,
     ])
 }
@@ -601,7 +602,7 @@ fn capture(
     let expr = with_env(context, proxy, ArgContext::Cap, |env| {
         Expr::parse(words, &mut next, env)
     })
-    .map_err(|error| message(error.as_bytes()))?;
+    .map_err(|error| message(error.as_slice()))?;
     if expr.fetch.places() & set.places(proxy.caps) == 0 {
         let tail = format!(
             "' extracts information from '{}', none of which is available here",
@@ -694,15 +695,16 @@ fn quic_initial(line: &mut Line) -> Outcome {
             } else {
                 ""
             };
-            let expects = format!(
+            let expects = msg!(
                 "'quic-initial' expects {}, but got '",
                 action_names::list(table)
             );
-            let tail = format!(
-                "'{missing}.{}",
+            let tail = msg!(
+                "'{}.{}",
+                missing,
                 action_names::suggestion(table, &[], action)
             );
-            return Err(alert(&[expects.as_bytes(), action, tail.as_bytes()]));
+            return Err(alert(&[&expects, action, &tail]));
         }
     };
     let built = condition_of(line.context, line.proxy, statement, &words, at)?;

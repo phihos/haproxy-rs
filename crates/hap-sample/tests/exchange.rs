@@ -157,7 +157,7 @@ fn evaluate(case: &str, kind: &str, ctx: &mut Ctx) -> String {
         let mut all: Vec<&[u8]> = vec![b"x"];
         all.extend(words.split(' ').map(str::as_bytes));
         if let Err(e) = AclSet::parse(&all, &mut env) {
-            return e;
+            return String::from_utf8_lossy(&e).into_owned();
         }
     }
     let text = if case.starts_with("acl ") {
@@ -168,13 +168,13 @@ fn evaluate(case: &str, kind: &str, ctx: &mut Ctx) -> String {
     let format = logformat::compile(text.as_bytes(), &mut env, options::HTTP, place);
     let mut format = match format {
         Ok(format) => format,
-        Err(e) => return e,
+        Err(e) => return String::from_utf8_lossy(&e).into_owned(),
     };
     let proxy = LogProxy {
         http: kind != "tcp",
         defaults: false,
         kind: "frontend",
-        id: "fe",
+        id: b"fe",
     };
     format.check(proxy, &mut env);
     let out = format.render(ctx, 65535);

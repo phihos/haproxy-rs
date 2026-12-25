@@ -2,6 +2,7 @@
 //! threads run on.
 //! C: cpuset.c, cpu_topo.c
 
+use hap_core::msg;
 use std::collections::BTreeSet;
 
 use hap_core::number::read_uint;
@@ -320,7 +321,7 @@ pub(super) fn cpu_set_keyword(context: &mut Context, statement: &Statement) -> K
         };
         let value = statement.arg(at + 1);
         let parsed = if value.is_empty() {
-            Err(format!("missing {name} set").into_bytes())
+            Err(msg!("missing {} set", name))
         } else {
             cpu_set([value])
         };

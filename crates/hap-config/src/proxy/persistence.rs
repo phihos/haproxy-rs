@@ -3,6 +3,7 @@
 //! C: cfgparse-listen.c: proxy_parse_cookie(), proxy_parse_persist(),
 //! proxy_parse_be_opts(), proxy.c: proxy_parse_force_be_switch()
 
+use hap_core::msg;
 use std::net::IpAddr;
 
 use bitflags::bitflags;
@@ -186,7 +187,7 @@ fn not_in_defaults(line: &Line) -> Outcome {
 }
 
 /// The condition from the word `if` or `unless` at 1 on.
-fn rule_condition(line: &mut Line) -> Result<Condition, Result<Failure, String>> {
+fn rule_condition(line: &mut Line) -> Result<Condition, Result<Failure, Vec<u8>>> {
     if !matches!(line.arg(1), b"if" | b"unless") {
         return Err(Ok(refuse(
             line,
@@ -207,7 +208,7 @@ fn force_persist(line: &mut Line) -> Outcome {
                 b"error detected while parsing a '",
                 line.arg(0),
                 b"' rule : ",
-                why.as_bytes(),
+                why.as_slice(),
                 b".",
             ])
         })
@@ -234,7 +235,7 @@ fn force_be_switch(line: &mut Line) -> Outcome {
         ));
     }
     let failed =
-        |line: &Line, why: String| alert(&[b"'", line.arg(0), b"' : ", why.as_bytes(), b"."]);
+        |line: &Line, why: Vec<u8>| alert(&[b"'", line.arg(0), b"' : ", why.as_slice(), b"."]);
     let condition =
         rule_condition(line).map_err(|error| error.unwrap_or_else(|why| failed(line, why)))?;
     if let Some(why) = conflict_message(&condition, val::FE_REQ_CNT) {
@@ -478,11 +479,17 @@ pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
             }
             if cookies[other].as_deref() == Some(&cookie[..]) {
                 let (kind, name) = (proxy.type_name(), text(&proxy.name));
-                diag.warning(format!(
-                    "We generated two equal cookies for two different servers in {kind} '{name}' \
-                     ('{name}/{}' and '{name}/{}').\nPlease change the secret key for {kind} '{name}'.",
-                    text(&server.name),
-                    text(&peer.name),
+                diag.warning(msg!(
+                    "We generated two equal cookies for two different servers in {} '{}' \
+                     ('{}/{}' and '{}/{}').\nPlease change the secret key for {} '{}'.",
+                    kind,
+                    name,
+                    name,
+                    &server.name,
+                    name,
+                    &peer.name,
+                    kind,
+                    name
                 ));
             }
         }
@@ -492,10 +499,10 @@ pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
 /// C: proxy.c: proxy_cfg_ensure_no_http()
 pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &Proxy) {
     if !proxy.persistence.cookie.name.is_empty() && proxy.mode != Mode::Http {
-        diag.warning(format!(
+        diag.warning(msg!(
             "cookie will be ignored for {} '{}' (needs 'mode http').",
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
     }
 }

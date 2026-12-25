@@ -111,7 +111,7 @@ impl Out {
         let negative = value < 0;
         let magnitude = value.unsigned_abs().to_string();
         if pad == b'-' {
-            let text = format!("{}{magnitude}", if negative { "-" } else { "" });
+            let text = format!("{}{}", if negative { "-" } else { "" }, magnitude);
             return self.put(text.as_bytes(), spec.width, b' ');
         }
         let sign = usize::from(negative);
@@ -323,7 +323,7 @@ mod tests {
             tm: hap_core::time::gmtime(seconds),
             seconds,
             offset: 0,
-            zone: "GMT".to_string(),
+            zone: "GMT".into(),
         }
     }
 

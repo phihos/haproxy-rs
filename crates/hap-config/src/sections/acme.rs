@@ -4,6 +4,7 @@
 //! C: acme.c: cfg_parse_acme(), cfg_postsection_acme(),
 //! cfg_postparser_acme()
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
@@ -326,7 +327,7 @@ fn line(
 ) -> Result<(), Said> {
     let keyword = statement.arg(0);
     let value = statement.arg(1);
-    let about = |tail: &str| cat(&[b"keyword '", keyword, tail.as_bytes()]);
+    let about = |tail: &[u8]| cat(&[b"keyword '", keyword, tail]);
     let fail = |context: &mut Context, message: Vec<u8>| {
         refuse(context, &[&message]);
         Err(Said)
@@ -340,7 +341,7 @@ fn line(
         if !value.is_empty() {
             return Ok(());
         }
-        let message = about(&format!("' in 'acme' section requires {what}"));
+        let message = about(&msg!("' in 'acme' section requires {}", what));
         fail(context, message)
     };
 
@@ -348,7 +349,7 @@ fn line(
         let known: [&[u8]; 3] = [b"http-01", b"dns-01", b"dns-persist-01"];
         if !known.iter().any(|k| value.eq_ignore_ascii_case(k)) {
             let message =
-                about("' in 'acme' must be one of the following: http-01, dns-01, dns-persist-01");
+                about(b"' in 'acme' must be one of the following: http-01, dns-01, dns-persist-01");
             return fail(context, message);
         }
         at_most_one(context)?;
@@ -397,7 +398,7 @@ fn line(
                 b"HS512" => MacAlgorithm::Hs512,
                 _ => {
                     let message =
-                        about("' in 'acme' must be one of the following: HS256, HS384, HS512");
+                        about(b"' in 'acme' must be one of the following: HS256, HS384, HS512");
                     return fail(context, message);
                 }
             };
@@ -406,7 +407,7 @@ fn line(
             // Profile names go into a JSON string as they are.
             let allowed = |c: &&u8| !c.is_ascii_alphanumeric() && !b"-_".contains(c);
             if let Some(&bad) = value.iter().find(allowed) {
-                let mut message = about("' in 'acme' section contains unauthorized character '");
+                let mut message = about(b"' in 'acme' section contains unauthorized character '");
                 message.extend([bad, b'\'']);
                 return fail(context, message);
             }
@@ -424,7 +425,7 @@ fn line(
                 b"off" => false,
                 _ => {
                     let message =
-                        about("' in 'acme' section requires either the 'on' or 'off' parameter");
+                        about(b"' in 'acme' section requires either the 'on' or 'off' parameter");
                     return fail(context, message);
                 }
             };
@@ -435,7 +436,7 @@ fn line(
                 b"ECDSA" => false,
                 _ => {
                     let message =
-                        about("' in 'acme' section requires either 'RSA' or 'ECDSA' argument");
+                        about(b"' in 'acme' section requires either 'RSA' or 'ECDSA' argument");
                     return fail(context, message);
                 }
             };
@@ -557,8 +558,8 @@ fn duration(context: &mut Context, keyword: &[u8], value: &[u8]) -> Result<u32, 
                 return Said;
             }
         };
-        let head = format!("timer {what} in argument <");
-        refuse(context, &[head.as_bytes(), value, b"> to '", keyword, b"'"]);
+        let head = msg!("timer {} in argument <", what);
+        refuse(context, &[head.as_slice(), value, b"> to '", keyword, b"'"]);
         Said
     })
 }
@@ -614,7 +615,7 @@ fn external_account(context: &mut Context, section: &mut AcmeSection) -> Result<
         }
     };
     let cannot = |context: &mut Context, what: &str, file: &[u8], name: &[u8], code: i32| {
-        let tail = format!("', code {code}.");
+        let tail = msg!("', code {}.", code);
         context.diag.alert(cat(&[
             b"acme: section '",
             name,
@@ -622,7 +623,7 @@ fn external_account(context: &mut Context, section: &mut AcmeSection) -> Result<
             what.as_bytes(),
             b" from '",
             file,
-            tail.as_bytes(),
+            tail.as_slice(),
         ]));
         Err(())
     };
@@ -667,17 +668,18 @@ fn external_account(context: &mut Context, section: &mut AcmeSection) -> Result<
             };
             let wanted = section.eab_mac_algorithm.key_length();
             if key.len() < wanted {
-                let tail = format!(
-                    "' is only {} bytes long, but at least {wanted} bytes is required for the \
+                let tail = msg!(
+                    "' is only {} bytes long, but at least {} bytes is required for the \
                      specified mac type.",
-                    key.len()
+                    key.len(),
+                    wanted
                 );
                 context.diag.alert(cat(&[
                     b"acme: section '",
                     &section.name,
                     b"': EAB mac key from '",
                     &mac_file,
-                    tail.as_bytes(),
+                    tail.as_slice(),
                 ]));
                 return Err(());
             }

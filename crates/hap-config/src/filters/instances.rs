@@ -2,6 +2,7 @@
 //! configured, switched on and off, and ordered.
 //! C: filters.c: flt_preinit_instances_all()
 
+use hap_core::msg;
 use std::collections::HashMap;
 
 use hap_sample::expr::{ArgContext, Expr};
@@ -88,10 +89,10 @@ pub(crate) type SpoeReader<'a> = dyn FnMut(
 
 /// `"config: <type> '<name>' : <rest> (from <file>:<line>).\n"`
 fn alert_from(diag: &mut Diagnostics, proxy: &Proxy, parts: &[&[u8]], file: &[u8], line: u32) {
-    let place = format!(":{line}).");
+    let place = msg!(":{}).", line);
     let mut message = head(proxy);
     message.extend(parts.concat());
-    message.extend([b" (from ", file, place.as_bytes()].concat());
+    message.extend([b" (from ", file, place.as_slice()].concat());
     diag.alert(message);
 }
 
@@ -149,8 +150,8 @@ pub(crate) fn finalize(
 }
 
 fn failed(diag: &mut Diagnostics, proxy: &Proxy, what: &str) {
-    let head = format!("Failed to {what} of proxy '");
-    diag.alert([head.as_bytes(), &proxy.name, b"'."].concat());
+    let head = msg!("Failed to {} of proxy '", what);
+    diag.alert([head.as_slice(), &proxy.name, b"'."].concat());
 }
 
 /// The configuration of every instance, or the messages about those in the
@@ -170,16 +171,16 @@ fn configure(
         if !class.has_several() && of_class().count() > 1 {
             ok = false;
             for instance in of_class() {
-                let what = format!(
+                let what = msg!(
                     "several instances of filter class '{}', but only one is allowed (see ",
                     class.name()
                 );
-                let place = format!(":{}).", instance.line);
+                let place = msg!(":{}).", instance.line);
                 let parts = [
                     &head(proxy),
-                    what.as_bytes(),
+                    what.as_slice(),
                     &instance.file,
-                    place.as_bytes(),
+                    place.as_slice(),
                 ];
                 diag.alert(parts.concat());
             }
@@ -193,14 +194,14 @@ fn configure(
                 Ok(config) => configs[at] = Some(config),
                 Err(error) => {
                     ok = false;
-                    let from = format!(":{} : ", instance.line);
+                    let from = msg!(":{} : ", instance.line);
                     let parts = [
                         &head(proxy),
                         &b"error in instance of filter class '"[..],
                         class.name().as_bytes(),
                         b"' from ",
                         &instance.file,
-                        from.as_bytes(),
+                        from.as_slice(),
                         &error,
                         b".",
                     ];
@@ -224,8 +225,8 @@ fn configure_one(
     let class = instance.class;
     let args = instance.args.iter().map(Vec::as_slice);
     let leftover = |word: &[u8]| {
-        let head = format!("'filter-config {}' : unknown keyword '", class.name());
-        [head.as_bytes(), word, b"'"].concat()
+        let head = msg!("'filter-config {}' : unknown keyword '", class.name());
+        [head.as_slice(), word, b"'"].concat()
     };
     let (direction, other) = match class {
         FilterClass::CompRequest | FilterClass::CompResponse => {
@@ -286,7 +287,6 @@ fn configure_one(
             Expr::parse(words, index, env)
         })
         .map(Box::new)
-        .map_err(String::into_bytes)
     };
     // Instances are told apart by their ids, so none is taken.
     let mut warnings = Vec::new();
@@ -339,13 +339,14 @@ fn switch(proxy: &mut Proxy, diag: &mut Diagnostics) -> bool {
         if !found {
             ok = false;
             let word = if toggle.enable { "enable" } else { "disable" };
-            let what = format!(
-                "'filter-{word}' : no instance of filter class '{}'",
+            let what = msg!(
+                "'filter-{}' : no instance of filter class '{}'",
+                word,
                 toggle.class.name()
             );
             let id = toggle.id.as_ref();
             let id = id.map_or_else(Vec::new, |id| [b" with id '", &id[..], b"'"].concat());
-            let parts = [what.as_bytes(), &id];
+            let parts = [what.as_slice(), &id];
             alert_from(diag, proxy, &parts, &toggle.file, toggle.line);
         }
     }
@@ -492,8 +493,8 @@ fn order(proxy: &mut Proxy, diag: &mut Diagnostics) -> Option<[Vec<usize>; 3]> {
             continue;
         };
         if !FilterClass::order(side).contains(&anchor) {
-            let tail = format!("' has no {} side", side.name());
-            let what = [b"filter class '", &sequence.anchor[..], tail.as_bytes()];
+            let tail = msg!("' has no {} side", side.name());
+            let what = [b"filter class '", &sequence.anchor[..], tail.as_slice()];
             say(&what, diag);
             continue;
         }

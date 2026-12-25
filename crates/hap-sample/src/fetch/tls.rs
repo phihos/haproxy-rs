@@ -15,11 +15,10 @@ use hap_tls::x509::{self, Certificate, Name};
 use sha1::{Digest, Sha1};
 
 /// Only one format of distinguished names is supported (`val_dnfmt`).
-fn check_dn_format(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_dn_format(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.str_at(2) {
         Some(format) if !format.is_empty() && format != b"rfc2253" => Err(
-            "only rfc2253 or a blank value are currently supported as the format argument."
-                .to_string(),
+            "only rfc2253 or a blank value are currently supported as the format argument.".into(),
         ),
         _ => Ok(()),
     }

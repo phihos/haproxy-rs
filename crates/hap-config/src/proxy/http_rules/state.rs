@@ -1,6 +1,7 @@
 //! The actions about variables, maps and captures.
 //! C: vars.c, http_act.c
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_sample::expr::ArgContext;
 use hap_sample::place::val;
@@ -55,11 +56,11 @@ pub(crate) fn variable_name(context: &mut Context, action: &[u8]) -> Result<Vari
                     .to_vec(),
             );
         }
-        conditions |= vars::cond::parse(condition).map_err(String::into_bytes)?;
+        conditions |= vars::cond::parse(condition)?;
     }
     let var = VarDesc::parse(name)
         // C leaves no message for some names and prints the null pointer.
-        .map_err(|error| error.map_or_else(|| b"(null)".to_vec(), String::into_bytes))?;
+        .map_err(|error| error.unwrap_or_else(|| b"(null)".to_vec()))?;
     if var.scope == Scope::Proc {
         context.proxies.sample.proc_vars.push(var.clone());
     }
@@ -133,9 +134,9 @@ pub(crate) fn from_map(
         .concat());
     }
     let bad = |what: &str, value: &[u8], tail: &str| {
-        let head = format!("invalid {what} '");
+        let head = msg!("invalid {} '", what);
         [
-            head.as_bytes(),
+            head.as_slice(),
             value,
             b"' in action '",
             action,
@@ -169,7 +170,7 @@ pub(crate) fn from_map(
             .map(|file| file.loaded_by_variables(map, &env.file, env.line))
     })
     .map_err(|error| {
-        if error.contains("is already used as one column") {
+        if hap_core::text::contains(&error, b"is already used as one column") {
             [
                 b"the file '",
                 map,
@@ -178,7 +179,7 @@ pub(crate) fn from_map(
             ]
             .concat()
         } else {
-            error.into_bytes()
+            error
         }
     })?;
     Ok(Action::SetVarsFromMap {

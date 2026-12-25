@@ -29,7 +29,7 @@ pub(crate) fn utc(seconds: i64) -> LocalTime {
         tm: hap_core::time::gmtime(seconds),
         seconds,
         offset: 0,
-        zone: "GMT".to_string(),
+        zone: "GMT".into(),
     }
 }
 

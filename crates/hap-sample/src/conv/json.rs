@@ -38,7 +38,7 @@ const UTF8S: i64 = 2;
 const UTF8P: i64 = 3;
 const UTF8PS: i64 = 4;
 
-fn check_json(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_json(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let kind = match args.str_at(0).unwrap_or_default() {
         b"" | b"ascii" => ASCII,
         b"utf8" => UTF8,
@@ -46,7 +46,7 @@ fn check_json(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
         b"utf8p" => UTF8P,
         b"utf8ps" => UTF8PS,
         _ => {
-            return Err("Unexpected input code type. Allowed value are 'ascii', 'utf8', 'utf8s', 'utf8p' and 'utf8ps'".to_string());
+            return Err("Unexpected input code type. Allowed value are 'ascii', 'utf8', 'utf8s', 'utf8p' and 'utf8ps'".into());
         }
     };
     *args = vec![Arg::Sint(kind)];
@@ -150,14 +150,14 @@ fn json(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     true
 }
 
-fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if args.str_at(0).unwrap_or_default().is_empty() {
-        return Err("json_path must not be empty".to_string());
+        return Err("json_path must not be empty".into());
     }
     let kind = args.str_at(1).unwrap_or_default();
     if !kind.is_empty() {
         if kind != b"int" {
-            return Err("output_type only supports \"int\" as argument".to_string());
+            return Err("output_type only supports \"int\" as argument".into());
         }
         args[1] = Arg::Sint(0);
     }
@@ -636,16 +636,16 @@ mod tests {
     #[test]
     fn paths() {
         let doc = r#"{"a":{"b":[1,{"c.d":"x"},[]]},"e":null}"#;
-        assert_eq!(get(doc, "$.a.b[0]"), Some("1".to_string()));
-        assert_eq!(get(doc, "$.a.b[1].c\\.d"), Some("\"x\"".to_string()));
-        assert_eq!(get(doc, "$.a.b[2]"), Some("[]".to_string()));
-        assert_eq!(get(doc, "$.e"), Some("null".to_string()));
+        assert_eq!(get(doc, "$.a.b[0]"), Some("1".into()));
+        assert_eq!(get(doc, "$.a.b[1].c\\.d"), Some("\"x\"".into()));
+        assert_eq!(get(doc, "$.a.b[2]"), Some("[]".into()));
+        assert_eq!(get(doc, "$.e"), Some("null".into()));
         assert_eq!(get(doc, "$.a.x"), None);
         assert_eq!(get(doc, "a"), None);
         assert_eq!(get("[1", "$[1]"), None);
         // C finds an empty number
         assert_eq!(get("-", "$"), Some(String::new()));
-        assert_eq!(get("7", "$"), Some("7".to_string()));
+        assert_eq!(get("7", "$"), Some("7".into()));
     }
 
     #[test]

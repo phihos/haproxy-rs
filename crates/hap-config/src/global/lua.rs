@@ -1,5 +1,6 @@
 //! `tune.lua.*`: the limits and switches of the Lua interpreter.
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::net::Ipv4Addr;
 use std::os::unix::ffi::OsStrExt;
@@ -192,7 +193,7 @@ impl Host for Loader<'_> {
         name: &[u8],
         method: Match,
         (script, line): (&str, u32),
-    ) -> Result<Arc<Map>, String> {
+    ) -> Result<Arc<Map>, Vec<u8>> {
         let system = self.system;
         let read = |path: &[u8]| system.read_file(OsStr::from_bytes(path).as_ref());
         let file = self.patterns.load(name, true, &read)?;
@@ -200,7 +201,7 @@ impl Host for Loader<'_> {
             map: true,
             acl: false,
         };
-        file.used_by(usage, name, script, line);
+        file.used_by(usage, name, script.as_bytes(), line);
         let resolve = |_: &[u8]| -> Option<Ipv4Addr> { None };
         let parser = Parser {
             bufsize: self.buffer_size,
@@ -215,10 +216,9 @@ impl Host for Loader<'_> {
             },
             values: Some(SmpType::Str),
         };
-        let index = file.index(kind, parser).map_err(|e| {
-            let name = String::from_utf8_lossy(name);
-            format!("{} at line {} of file '{name}'", e.message, e.line)
-        })?;
+        let index = file
+            .index(kind, parser)
+            .map_err(|e| msg!("{} at line {} of file '{}'", e.message, e.line, name))?;
         Ok(Arc::new(Map { file, index }))
     }
 
@@ -261,8 +261,8 @@ impl StderrLine {
             "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug",
         ];
         let level = LEVELS[usize::from(self.level.min(7))];
-        let head = format!("[{level}] {stamp} : ");
-        [head.as_bytes(), &self.message, b"\n"].concat()
+        let head = msg!("[{}] {} : ", level, stamp);
+        [head.as_slice(), &self.message, b"\n"].concat()
     }
 }
 
@@ -441,11 +441,11 @@ pub(super) fn timeout(context: &mut Context, statement: &Statement) -> KeywordRe
             TimeError::Invalid(_) => return alert(&[keyword, b": invalid timeout"]),
         };
         alert(&[
-            format!("timer {kind} in argument <").as_bytes(),
+            &msg!("timer {} in argument <", kind),
             value,
             b"> to <",
             keyword,
-            format!("> ({limit})").as_bytes(),
+            &msg!("> ({})", limit),
         ])
     })?;
     let lua = &mut context.global.lua;

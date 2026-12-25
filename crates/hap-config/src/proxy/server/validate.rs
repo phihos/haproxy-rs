@@ -3,6 +3,7 @@
 //! check.c: init_srv_check(), ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx()
 
 use hap_core::addr::{Address, SockType};
+use hap_core::msg;
 use hap_core::slots::Slots;
 use hap_tls::algorithms;
 use hap_tls::store::Store;
@@ -10,7 +11,7 @@ use hap_tls::store::Store;
 use super::settings::{
     MUXES, Mux, MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify,
 };
-use super::target::{Prefix, lossy};
+use super::target::Prefix;
 use super::{Server, ServerSettings, is_quic};
 use crate::certificates::{self, CA_DIR, Certificates, Files};
 use crate::diag::Diagnostics;
@@ -77,7 +78,7 @@ pub(in crate::proxy) fn check_servers(
                 Some(id)
             });
             if found.is_none() {
-                let place = format!(":{}]: healthcheck section '", server.line);
+                let place = msg!(":{}]: healthcheck section '", server.line);
                 // One added at run time has no file, as C prints one.
                 let file = match &server.file[..] {
                     b"" => &b"(null)"[..],
@@ -86,7 +87,7 @@ pub(in crate::proxy) fn check_servers(
                 let message = [
                     b"parsing [",
                     file,
-                    place.as_bytes(),
+                    place.as_slice(),
                     name,
                     b"' not found for server '",
                     &server.name,
@@ -174,25 +175,28 @@ pub(in crate::proxy) fn check_modes(
 ) -> Result<usize, usize> {
     let mut errors = 0;
     let http = proxy.mode == Mode::Http;
-    let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
+    let about = msg!("{} '{}' : ", proxy.type_name(), &proxy.name);
     for server in &mut proxy.servers {
         if !http && server.settings.redirect.is_some() {
-            diag.alert(format!(
-                "{about}server cannot have cookie or redirect prefix in non-HTTP mode."
+            diag.alert(msg!(
+                "{}server cannot have cookie or redirect prefix in non-HTTP mode.",
+                about
             ));
             errors += 1;
         }
         if !http && server.settings.cookie.is_some() {
-            diag.warning(format!(
-                "{about}ignoring cookie for server '{}' as HTTP mode is disabled.",
-                lossy(&server.name)
+            diag.warning(msg!(
+                "{}ignoring cookie for server '{}' as HTTP mode is disabled.",
+                about,
+                &server.name
             ));
         }
         if server.map_ports && proxy.persistence.rdp {
-            diag.warning(format!(
-                "{about}RDP cookie persistence will not work for server '{}' because it lacks \
+            diag.warning(msg!(
+                "{}RDP cookie persistence will not work for server '{}' because it lacks \
                  an explicit port number.",
-                lossy(&server.name)
+                about,
+                &server.name
             ));
         }
         if !http
@@ -200,17 +204,19 @@ pub(in crate::proxy) fn check_modes(
             && *occurrence != 0
         {
             *occurrence = 0;
-            diag.warning(format!(
-                "{about}server {} cannot use header {} as source IP in non-HTTP mode.",
-                lossy(&server.name),
-                lossy(name)
+            diag.warning(msg!(
+                "{}server {} cannot use header {} as source IP in non-HTTP mode.",
+                about,
+                &server.name,
+                name
             ));
         }
         if !http && server.address.address == Address::Rhttp {
-            diag.alert(format!(
-                "{about}server {} uses reverse HTTP addressing which can only be used with HTTP \
+            diag.alert(msg!(
+                "{}server {} uses reverse HTTP addressing which can only be used with HTTP \
                  mode.",
-                lossy(&server.name)
+                about,
+                &server.name
             ));
             return Err(errors + 1);
         }
@@ -221,7 +227,7 @@ pub(in crate::proxy) fn check_modes(
 /// The protocols of the servers, which C checks after the filters.
 pub(in crate::proxy) fn check_muxes(proxy: &mut Proxy, diag: &mut Diagnostics) -> usize {
     let mut errors = 0;
-    let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
+    let about = msg!("{} '{}' : ", proxy.type_name(), &proxy.name);
     let mode = proxy.mode;
     for server in &mut proxy.servers {
         let quic = is_quic(&server.address);
@@ -231,11 +237,13 @@ pub(in crate::proxy) fn check_muxes(proxy: &mut Proxy, diag: &mut Diagnostics) -
         // What `from srv:` copies at run time.
         server.settings.mux = Some(mux);
         if !mux_fits(mode, mux, quic) {
-            let tail = format!("' at [{}:{}].", lossy(&server.file), server.line);
-            diag.alert(format!(
-                "{about}MUX protocol '{}' is not usable for server '{}{tail}",
+            let tail = msg!("' at [{}:{}].", &server.file, server.line);
+            diag.alert(msg!(
+                "{}MUX protocol '{}' is not usable for server '{}{}",
+                about,
                 mux.name,
-                lossy(&server.name)
+                &server.name,
+                tail
             ));
             errors += 1;
         }
@@ -292,25 +300,26 @@ fn check_versions(
     }
     let range = crate::tls::version_range(disabled);
     for hole in range.holes {
-        let message = format!(
+        let message = msg!(
             "{} '{}': SSL/TLS versions range not contiguous for server '{}'. Hole find for \
-             {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
+             {}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
             names.kind,
-            lossy(names.proxy),
-            lossy(names.server)
+            names.proxy,
+            names.server,
+            hole
         );
-        prefix.warning(diag, message.as_bytes());
+        prefix.warning(diag, message.as_slice());
     }
     if range.any {
         return 0;
     }
-    let message = format!(
+    let message = msg!(
         "{} '{}': all SSL/TLS versions are disabled for server '{}'.",
         names.kind,
-        lossy(names.proxy),
-        lossy(names.server)
+        names.proxy,
+        names.server
     );
-    prefix.alert(diag, message.as_bytes());
+    prefix.alert(diag, message.as_slice());
     1
 }
 
@@ -458,8 +467,8 @@ fn refused_lists(names: Names, ssl: &SslSettings) -> Vec<Vec<u8>> {
     ];
     for (what, list) in unnamed {
         if let Some(list) = list {
-            let head = format!("unable to set {what} to '");
-            messages.push([head.as_bytes(), &list, b"'."].concat());
+            let head = msg!("unable to set {} to '", what);
+            messages.push([head.as_slice(), &list, b"'."].concat());
         }
     }
     let named = [
@@ -478,12 +487,12 @@ fn refused_lists(names: Names, ssl: &SslSettings) -> Vec<Vec<u8>> {
     ];
     for (what, list) in named {
         if let Some(list) = list {
-            let middle = format!("': unable to set {what} to '");
+            let middle = msg!("': unable to set {} to '", what);
             messages.push(
                 [
                     b"Proxy '",
                     names.proxy,
-                    middle.as_bytes(),
+                    middle.as_slice(),
                     &list,
                     b"' for server '",
                     names.server,
@@ -515,7 +524,7 @@ pub(in crate::proxy) fn check_http_clients(global: &Global, diag: &mut Diagnosti
     let query = global.ssl.property_query.as_deref();
     let no_context = query.and_then(algorithms::property_query) == Some(true);
     for proxy in HTTP_CLIENTS {
-        let mut prefix = Prefix::new(format!("'server {proxy}/<HTTPSCLIENT>' : ").into_bytes());
+        let mut prefix = Prefix::new(msg!("'server {}/<HTTPSCLIENT>' : ", proxy));
         if no_context {
             prefix.alert(diag, b"unable to allocate ssl context.");
             return true;
@@ -647,8 +656,8 @@ fn track(
 
 /// What `srv_postinit()` says about the proxy's mode. True on an error.
 pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnostics) -> bool {
-    let place = format!(":{}] : ", server.line);
-    let mut prefix = Prefix::new([b"[", &server.file[..], place.as_bytes()].concat());
+    let place = msg!(":{}] : ", server.line);
+    let mut prefix = Prefix::new([b"[", &server.file[..], place.as_slice()].concat());
     let address = &server.address;
     // Only an unusable family keeps the PROXY protocol from being looked at.
     let mut failed = false;
@@ -672,11 +681,11 @@ pub(super) fn check_mode(proxy: &Proxy, server: &mut Server, diag: &mut Diagnost
             failed = true;
         }
     } else if address.transport != SockType::Stream {
-        let message = format!(
+        let message = msg!(
             "unsupported transport for server address in '{}' backend.",
             proxy.mode.name()
         );
-        prefix.alert(diag, message.as_bytes());
+        prefix.alert(diag, &message);
         failed = true;
     }
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http) && !server.settings.proxy_protocol.is_empty() {

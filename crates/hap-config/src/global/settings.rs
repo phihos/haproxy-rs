@@ -1,6 +1,7 @@
 //! What the `global` section configures. Defaults are those of C's `global`
 //! variable; `None` means that no line has set the value.
 
+use hap_core::msg;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroI32, NonZeroI64};
 
@@ -557,20 +558,22 @@ impl Global {
         let size = tune.bufsize;
         if tune.bufsize_large != 0 && tune.bufsize_large <= size {
             if tune.bufsize_large < size {
-                diag.warning(format!(
-                    "tune.bufsize.large ({}) is lower than tune.bufsize ({size}). large buffers \
+                diag.warning(msg!(
+                    "tune.bufsize.large ({}) is lower than tune.bufsize ({}). large buffers \
                      support is disabled. Please fix either value to remove this warning.",
-                    tune.bufsize_large
+                    tune.bufsize_large,
+                    size
                 ));
             }
             tune.bufsize_large = 0;
         }
         if tune.bufsize_small >= size {
             if tune.bufsize_small > size {
-                diag.warning(format!(
+                diag.warning(msg!(
                     "invalid small buffer size {} bytes which is greater than default bufsize \
-                     {size} bytes.",
-                    tune.bufsize_small
+                     {} bytes.",
+                    tune.bufsize_small,
+                    size
                 ));
             }
             tune.bufsize_small = 0;
@@ -586,9 +589,10 @@ impl Global {
             ("tune.bufsize_large", self.tune.bufsize_large),
         ] {
             if value >= 256 << 20 {
-                diag.alert(format!(
-                    "global.{keyword} must be below 256 MB when HTTP is in use (current value = \
+                diag.alert(msg!(
+                    "global.{} must be below 256 MB when HTTP is in use (current value = \
                      {}).",
+                    keyword,
                     value.cast_signed()
                 ));
                 status |= ErrorCode::ALERT_FATAL;

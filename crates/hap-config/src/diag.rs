@@ -1,5 +1,6 @@
 //! All diagnostics of start-up, in C's format. Nothing else reports problems.
 
+use hap_core::msg;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::Write;
@@ -222,8 +223,8 @@ impl Diagnostics {
             return;
         }
         self.exec_path_shown = true;
-        let version = format!("haproxy version is {}", hap_core::version::version());
-        self.print_bare("NOTICE", version.as_bytes());
+        let version = msg!("haproxy version is {}", hap_core::version::version());
+        self.print_bare("NOTICE", version.as_slice());
         if let Some(path) = &self.exec_path {
             let message = [&b"path to executable is "[..], path].concat();
             self.print_bare("NOTICE", &message);

@@ -2,6 +2,7 @@
 //! C: vars.c
 
 use crate::sample::{Data, Sample};
+use hap_core::msg;
 use std::collections::HashMap;
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -60,9 +61,9 @@ pub fn check_name(name: &[u8]) -> Result<(), usize> {
 impl VarDesc {
     /// Resolves `name` (`vars_fill_desc`). The error message is missing in the
     /// cases where C leaves it unset.
-    pub fn parse(full: &[u8]) -> Result<VarDesc, Option<String>> {
+    pub fn parse(full: &[u8]) -> Result<VarDesc, Option<Vec<u8>>> {
         if full.is_empty() {
-            return Err(Some("Empty variable name cannot be accepted".to_string()));
+            return Err(Some("Empty variable name cannot be accepted".into()));
         }
         let dot = full.iter().position(|&c| c == b'.');
         let scope = match &full[..dot.unwrap_or(full.len())] {
@@ -96,10 +97,10 @@ impl VarDesc {
             return Err(None);
         }
         if let Err(at) = check_name(name) {
-            return Err(Some(format!(
+            return Err(Some(msg!(
                 "Invalid character '{}' in variable name {}",
-                char::from(name[at]),
-                String::from_utf8_lossy(name)
+                [name[at]],
+                name
             )));
         }
         Ok(VarDesc::new(scope, parent, name))
@@ -117,6 +118,8 @@ impl VarDesc {
 
 /// The conditions of `set-var` (`VF_COND_*`) and how to create the variable.
 pub mod cond {
+    use hap_core::msg;
+
     pub const IFEXISTS: u32 = 1 << 0;
     pub const IFNOTEXISTS: u32 = 1 << 1;
     pub const IFEMPTY: u32 = 1 << 2;
@@ -131,7 +134,7 @@ pub mod cond {
     pub const PERMANENT: u32 = 1 << 9;
 
     /// The flag of a condition word.
-    pub fn parse(word: &[u8]) -> Result<u32, String> {
+    pub fn parse(word: &[u8]) -> Result<u32, Vec<u8>> {
         Ok(match word {
             b"ifexists" => IFEXISTS,
             b"ifnotexists" => IFNOTEXISTS,
@@ -142,10 +145,7 @@ pub mod cond {
             b"ifgt" => IFGT,
             b"iflt" => IFLT,
             _ => {
-                return Err(format!(
-                    "unknown condition \"{}\"",
-                    String::from_utf8_lossy(word)
-                ));
+                return Err(msg!("unknown condition \"{}\"", word));
             }
         })
     }
@@ -427,9 +427,7 @@ mod tests {
         assert_eq!(VarDesc::parse(b"txn.").map(drop), Err(None));
         assert_eq!(
             VarDesc::parse(b"req.a-b").map(drop),
-            Err(Some(
-                "Invalid character '-' in variable name a-b".to_string()
-            ))
+            Err(Some("Invalid character '-' in variable name a-b".into()))
         );
     }
 

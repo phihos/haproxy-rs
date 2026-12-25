@@ -2,6 +2,7 @@
 //! complete.
 //! C: log.c: postcheck_log_backend()
 
+use hap_core::msg;
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::{Cast, SmpType};
 
@@ -29,14 +30,16 @@ pub(super) fn post_check(
     let mut status = ignore(proxy, diag);
     let kind = proxy.type_name();
     let name = proxy.name.clone();
-    let shown = String::from_utf8_lossy(&name);
+    let shown = &name;
     if !matches!(
         proxy.balance,
         Balance::RoundRobin | Balance::Random { .. } | Balance::Sticky | Balance::LogHash(_)
     ) {
-        diag.alert(format!(
-            "in {kind} '{shown}': \"balance\" only supports 'roundrobin', 'random', 'sticky' and \
-             'log-hash'."
+        diag.alert(msg!(
+            "in {} '{}': \"balance\" only supports 'roundrobin', 'random', 'sticky' and \
+             'log-hash'.",
+            kind,
+            shown
         ));
         return status | ErrorCode::ALERT_FATAL;
     }
@@ -50,11 +53,15 @@ pub(super) fn post_check(
 
 fn ignore(proxy: &mut Proxy, diag: &mut Diagnostics) -> ErrorCode {
     let kind = proxy.type_name();
-    let name = String::from_utf8_lossy(&proxy.name).into_owned();
+    let name = proxy.name.to_vec();
     let mut status = ErrorCode::empty();
     let mut say = |start: &str, pronoun: &str| {
-        diag.warning(format!(
-            "Cannot {start} with 'mode log' in {kind} '{name}'. {pronoun} will be ignored."
+        diag.warning(msg!(
+            "Cannot {} with 'mode log' in {} '{}'. {} will be ignored.",
+            start,
+            kind,
+            name,
+            pronoun
         ));
         status = ErrorCode::WARN;
     };
@@ -125,7 +132,7 @@ fn log_hash(
     });
     let about = " (from converter list argument in \"balance log-hash\")";
     match parsed {
-        Err(error) => Some([error.as_bytes(), about.as_bytes()].concat()),
+        Err(error) => Some([error.as_slice(), about.as_bytes()].concat()),
         Ok(expr) if expr.output_type().cast_to(SmpType::Bin) == Cast::No => Some(
             b"invalid output type at the end of converter list for \"balance log-hash\" \
               directive"

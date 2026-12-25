@@ -6,6 +6,7 @@ use crate::context::Context;
 use crate::expr::ParseEnv;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Sample, SmpType as T, flag};
+use hap_core::msg;
 use std::sync::Arc;
 
 pub(super) const TABLE: &[Conv] = &[conv(
@@ -76,7 +77,7 @@ fn read_char(set: &[u8]) -> (u8, &[u8]) {
 }
 
 /// The characters of a set definition, in order.
-fn expand(mut set: &[u8]) -> impl Iterator<Item = Result<u8, String>> {
+fn expand(mut set: &[u8]) -> impl Iterator<Item = Result<u8, Vec<u8>>> {
     let mut pending: std::collections::VecDeque<u8> = Default::default();
     std::iter::from_fn(move || {
         loop {
@@ -92,9 +93,9 @@ fn expand(mut set: &[u8]) -> impl Iterator<Item = Result<u8, String>> {
             {
                 let name = &set[2..2 + end];
                 let Some(member) = class(name) else {
-                    let shown = String::from_utf8_lossy(&set[..end + 4]).into_owned();
+                    let shown = set[..end + 4].to_vec();
                     set = &[];
-                    return Some(Err(format!("unknown character class '{shown}'")));
+                    return Some(Err(msg!("unknown character class '{}'", shown)));
                 };
                 pending.extend((0..128).filter(|&c| member(c)));
                 set = &set[end + 4..];
@@ -107,10 +108,7 @@ fn expand(mut set: &[u8]) -> impl Iterator<Item = Result<u8, String>> {
                 if last < first {
                     let used = start.len() - after.len();
                     set = &[];
-                    return Some(Err(format!(
-                        "range '{}' is in reverse order",
-                        String::from_utf8_lossy(&start[..used])
-                    )));
+                    return Some(Err(msg!("range '{}' is in reverse order", &start[..used])));
                 }
                 pending.extend(first..=last);
                 set = after;
@@ -122,7 +120,7 @@ fn expand(mut set: &[u8]) -> impl Iterator<Item = Result<u8, String>> {
     })
 }
 
-fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let first = args.str_at(0).unwrap_or_default();
     let mut flags = 0;
     let (set1, set2) = if first.len() > 1 && first[0] == b'-' {
@@ -131,27 +129,27 @@ fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
                 b'd' => flags |= DELETE,
                 b'c' => flags |= COMPLEMENT,
                 other => {
-                    return Err(format!(
+                    return Err(msg!(
                         "invalid flag '{}' in '{}', only 'c' and 'd' are supported (a set starting with '-' must be written '\\-...')",
-                        char::from(other),
-                        String::from_utf8_lossy(first)
+                        [other],
+                        first
                     ));
                 }
             }
         }
         (args.str_at(1).unwrap_or_default(), args.str_at(2))
     } else if args.str_at(2).is_some() {
-        return Err("too many sets, flags must start with '-' (e.g. '-d')".to_string());
+        return Err("too many sets, flags must start with '-' (e.g. '-d')".into());
     } else {
         (first, args.str_at(1))
     };
     let set2 = set2.unwrap_or_default();
     if flags & DELETE != 0 {
         if !set2.is_empty() {
-            return Err("a replacement set is not supported with flag 'd'".to_string());
+            return Err("a replacement set is not supported with flag 'd'".into());
         }
     } else if set2.is_empty() {
-        return Err("a non-empty replacement set is required without flag 'd'".to_string());
+        return Err("a non-empty replacement set is required without flag 'd'".into());
     }
 
     let mut in_set = [false; 256];

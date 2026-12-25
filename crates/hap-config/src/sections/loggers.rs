@@ -2,6 +2,7 @@
 //! configuration has been read.
 //! C: log.c: cfg_parse_log_loggers(), postresolve_loggers()
 
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 use hap_sample::logformat::LogProxy;
 
@@ -87,19 +88,17 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         sections.current = at;
         let other = &sections.list[at];
         let message = [
-            format!(
+            &msg!(
                 "Parsing [{}:{}]: loggers section '",
-                String::from_utf8_lossy(context.file),
+                context.file,
                 context.line
-            )
-            .as_bytes(),
+            ),
             name,
-            format!(
+            &msg!(
                 "' has the same name as another loggers section declared at {}:{}.",
-                String::from_utf8_lossy(&other.file),
+                &other.file,
                 other.line
-            )
-            .as_bytes(),
+            ),
         ]
         .concat();
         context.diag.alert(message);
@@ -151,7 +150,7 @@ enum Place<'a> {
 struct Owner<'a> {
     http: bool,
     kind: &'static str,
-    id: &'a str,
+    id: &'a [u8],
 }
 
 struct Resolver<'a> {
@@ -169,8 +168,8 @@ enum Found {
     Remark(Vec<u8>),
 }
 
-fn named(head: &str, name: &[u8], tail: &str) -> Vec<u8> {
-    [head.as_bytes(), name, tail.as_bytes()].concat()
+fn named(head: &str, name: &[u8], tail: impl AsRef<[u8]>) -> Vec<u8> {
+    [head.as_bytes(), name, tail.as_ref()].concat()
 }
 
 impl Resolver<'_> {
@@ -178,16 +177,17 @@ impl Resolver<'_> {
         let ring = |name: &[u8], size: u64, max_len: u32| {
             let most = ring::max_payload(size);
             if u64::from(logger.max_len) > most {
-                let tail = format!("' supports {most} bytes at most)");
+                let tail = msg!("' supports {} bytes at most)", most);
                 Found::Remark(named(
                     "uses a max length which exceeds ring capacity ('",
                     name,
                     &tail,
                 ))
             } else if logger.max_len > max_len {
-                let tail = format!(
-                    "' has maxlen = {max_len}), logs will be truncated according to the lowest \
-                     maxlen between the two"
+                let tail = msg!(
+                    "' has maxlen = {}), logs will be truncated according to the lowest \
+                     maxlen between the two",
+                    max_len
                 );
                 Found::Remark(named(
                     "uses a ring with a smaller maxlen than the one specified on the log \
@@ -221,8 +221,8 @@ impl Resolver<'_> {
             },
             LogTarget::Stream(_) => {
                 let number = logger.ring_number.unwrap_or_default();
-                let name = format!("ring#{number}");
-                ring(name.as_bytes(), ring::implicit_size(), u32::MAX)
+                let name = msg!("ring#{}", number);
+                ring(name.as_slice(), ring::implicit_size(), u32::MAX)
             }
             LogTarget::Address(_) => Found::Nothing,
         }
@@ -273,19 +273,22 @@ impl Resolver<'_> {
                 Found::Error(message) => (message, true),
                 Found::Remark(message) => (message, false),
             };
-            let file = String::from_utf8_lossy(&logger.file);
+            let file = &logger.file;
             let line = logger.line;
             let head = match place {
                 Place::Global => {
-                    format!("global log directive declared in file {file} at line '{line}' ")
-                        .into_bytes()
+                    msg!(
+                        "global log directive declared in file {} at line '{}' ",
+                        file,
+                        line
+                    )
                 }
                 Place::In(section, name) => {
-                    let tail = format!("' in file '{file}' at line {line} ");
+                    let tail = msg!("' in file '{}' at line {} ", file, line);
                     [
-                        format!("log directive declared in {section} section '").as_bytes(),
+                        &msg!("log directive declared in {} section '", section),
                         name,
-                        tail.as_bytes(),
+                        tail.as_slice(),
                     ]
                     .concat()
                 }
@@ -295,18 +298,18 @@ impl Resolver<'_> {
                 diag.alert(message);
                 status |= ErrorCode::ALERT_FATAL;
             } else {
-                diag.diag_warning(String::from_utf8_lossy(&message).into_owned());
+                diag.diag_warning(&message);
             }
         }
         status
     }
 }
 
-fn owner(proxy: &Proxy) -> (bool, &'static str, String) {
+fn owner(proxy: &Proxy) -> (bool, &'static str, Vec<u8>) {
     (
         proxy.mode == Mode::Http || proxy.http_upgrade,
         proxy.type_name(),
-        String::from_utf8_lossy(&proxy.name).into_owned(),
+        proxy.name.to_vec(),
     )
 }
 
@@ -360,7 +363,7 @@ pub(crate) fn resolve(
         let owned = Owner {
             http: true,
             kind: "proxy",
-            id: name,
+            id: name.as_bytes(),
         };
         let place = Place::In("proxy", name.as_bytes());
         status |= resolver.list(&global.loggers, place, Some(owned), diag);

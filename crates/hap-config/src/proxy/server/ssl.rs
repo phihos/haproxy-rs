@@ -3,14 +3,15 @@
 //! C: cfgparse-ssl.c: srv_kws, cfgparse-quic.c: srv_parse_quic_cc_algo()
 
 use super::settings::{ProxyProtocol, ServerSettings, Verify};
-use super::target::{Problem, Target, fatal, lossy};
+use super::target::{Problem, Target, fatal};
 use crate::certificates::{self, Files};
 use crate::tls::{self, CcError};
+use hap_core::msg;
 use hap_tls::algorithms::support::Selection;
 use hap_tls::store::CaKind;
 
 fn missing<T>(t: &Target, what: &str) -> Result<T, Problem> {
-    fatal(format!("'{}' : missing {what}", t.keyword()))
+    fatal(msg!("'{}' : missing {}", t.keyword(), what))
 }
 
 /// A value that only has to be there.
@@ -97,10 +98,10 @@ pub(super) fn verify(t: &mut Target) -> Result<(), Problem> {
         b"none" => Verify::None,
         b"required" => Verify::Required,
         _ => {
-            return fatal(format!(
+            return fatal(msg!(
                 "'{}' : unknown verify method '{}', only 'none' and 'required' are supported",
                 t.keyword(),
-                lossy(&value)
+                &value
             ));
         }
     };
@@ -145,7 +146,7 @@ fn store(t: &mut Target, what: &str, kind: CaKind) -> Result<Vec<u8>, Problem> {
         return Ok(value);
     }
     let keyword = t.keyword();
-    fatal(format!("'{keyword}' : unable to load {}", lossy(&value)))
+    fatal(msg!("'{}' : unable to load {}", keyword, &value))
 }
 
 pub(super) fn ca_file(t: &mut Target) -> Result<(), Problem> {
@@ -202,14 +203,16 @@ pub(super) fn check_sni(t: &mut Target) -> Result<(), Problem> {
 fn alpn_list(t: &mut Target) -> Result<Vec<u8>, Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!(
-            "'{keyword}' : missing the comma-delimited ALPN protocol suite"
+        return fatal(msg!(
+            "'{}' : missing the comma-delimited ALPN protocol suite",
+            keyword
         ));
     }
     tls::protocols(t.value()).or_else(|name| {
-        fatal(format!(
-            "'{keyword}' : ALPN protocol name too long : '{}'",
-            lossy(&name)
+        fatal(msg!(
+            "'{}' : ALPN protocol name too long : '{}'",
+            keyword,
+            &name
         ))
     })
 }
@@ -227,14 +230,16 @@ pub(super) fn check_alpn(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn npn(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!(
-            "'{keyword}' : missing the comma-delimited NPN protocol suite"
+        return fatal(msg!(
+            "'{}' : missing the comma-delimited NPN protocol suite",
+            keyword
         ));
     }
     let list = tls::protocols(t.value()).or_else(|name| {
-        fatal(format!(
-            "'{keyword}' : NPN protocol name too long : '{}'",
-            lossy(&name)
+        fatal(msg!(
+            "'{}' : NPN protocol name too long : '{}'",
+            keyword,
+            &name
         ))
     })?;
     t.settings.ssl.npn = Some(list);
@@ -244,14 +249,16 @@ pub(super) fn npn(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn ktls(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!(
-            "'{keyword}' expects \"on\" or \"off\" as an argument."
+        return fatal(msg!(
+            "'{}' expects \"on\" or \"off\" as an argument.",
+            keyword
         ));
     }
     if !t.context.global.experimental_allowed {
-        return fatal(format!(
-            "'{keyword}' directive is experimental, must be allowed via a global \
-             'expose-experimental-directives'"
+        return fatal(msg!(
+            "'{}' directive is experimental, must be allowed via a global \
+             'expose-experimental-directives'",
+            keyword
         ));
     }
     if t.value().eq_ignore_ascii_case(b"on") {
@@ -259,9 +266,10 @@ pub(super) fn ktls(t: &mut Target) -> Result<(), Problem> {
     } else if t.value().eq_ignore_ascii_case(b"off") {
         t.settings.ssl.ktls = false;
     } else {
-        return fatal(format!(
-            "'{keyword}' expects \"on\" or \"off\" as an argument, got '{}'.",
-            lossy(t.value())
+        return fatal(msg!(
+            "'{}' expects \"on\" or \"off\" as an argument, got '{}'.",
+            keyword,
+            t.value()
         ));
     }
     t.context.global.experimental_used = true;
@@ -272,7 +280,7 @@ pub(super) fn ktls(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn tls_method(t: &mut Target) -> Result<(), Problem> {
     let word = t.word().to_vec();
     if !tls::version_option(&word, &mut t.settings.ssl.versions) {
-        return fatal(format!("'{}' : option not implemented", lossy(&word)));
+        return fatal(msg!("'{}' : option not implemented", &word));
     }
     Ok(())
 }
@@ -281,12 +289,12 @@ pub(super) fn tls_method(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn tls_version(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : missing the ssl/tls version"));
+        return fatal(msg!("'{}' : missing the ssl/tls version", keyword));
     }
     let Some(version) = tls::version(t.value()) else {
-        return fatal(format!("'{}' : unknown ssl/tls version", lossy(t.value())));
+        return fatal(msg!("'{}' : unknown ssl/tls version", t.value()));
     };
-    if keyword == "ssl-min-ver" {
+    if keyword == b"ssl-min-ver" {
         t.settings.ssl.versions.min = version;
     } else {
         t.settings.ssl.versions.max = version;

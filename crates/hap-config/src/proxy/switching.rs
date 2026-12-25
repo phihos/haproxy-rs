@@ -1,5 +1,6 @@
 //! `acl`, `default_backend`, `use_backend` and `use-server`.
 
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 use hap_sample::acl::{AclSet, Condition};
 use hap_sample::expr::ArgContext;
@@ -58,7 +59,7 @@ pub(super) fn acl(line: &mut Line) -> Outcome {
             b"error detected while parsing ACL '",
             name,
             b"' : ",
-            error.as_bytes(),
+            error.as_slice(),
             b".",
         ])
     })
@@ -69,7 +70,7 @@ pub(super) fn condition(
     context: &mut Context,
     proxy: &mut Proxy,
     words: &[&[u8]],
-) -> Result<Condition, String> {
+) -> Result<Condition, Vec<u8>> {
     with_env(context, proxy, ArgContext::Acl, |env| {
         Condition::build(words, env)
     })
@@ -78,37 +79,43 @@ pub(super) fn condition(
 /// `warnif_cond_conflicts()`: says when a condition cannot work at `places`.
 pub(super) fn warn_conflicts(context: &mut Context, condition: &Condition, places: u32) {
     if let Some(message) = conflict_message(condition, places) {
-        context.warning(&[b" : '", message.as_bytes(), b"'."]);
+        context.warning(&[b" : '", &message, b"'."]);
     }
 }
 
 /// Why `condition` cannot work at `places`.
-pub(super) fn conflict_message(condition: &Condition, places: u32) -> Option<String> {
-    let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+pub(super) fn conflict_message(condition: &Condition, places: u32) -> Option<Vec<u8>> {
     let place = place_name(places);
     let message = if let Some(acl) = condition.conflict(places) {
         if acl.name.is_empty() {
             let keyword = acl.exprs().first().map_or("", |e| e.keyword);
-            format!(
-                "anonymous acl will never match because it uses keyword '{keyword}' which is \
-                 incompatible with '{place}'"
+            msg!(
+                "anonymous acl will never match because it uses keyword '{}' which is \
+                 incompatible with '{}'",
+                keyword,
+                place
             )
         } else {
-            format!(
+            msg!(
                 "acl '{}' will never match because it only involves keywords that are \
-                 incompatible with '{place}'",
-                lossy(&acl.name)
+                 incompatible with '{}'",
+                &acl.name,
+                place
             )
         }
     } else if let Some((acl, keyword)) = condition.keyword_conflict(places) {
         if acl.name.is_empty() {
-            format!(
-                "anonymous acl involves keyword '{keyword}' which is incompatible with '{place}'"
+            msg!(
+                "anonymous acl involves keyword '{}' which is incompatible with '{}'",
+                keyword,
+                place
             )
         } else {
-            format!(
-                "acl '{}' involves keywords '{keyword}' which is incompatible with '{place}'",
-                lossy(&acl.name)
+            msg!(
+                "acl '{}' involves keywords '{}' which is incompatible with '{}'",
+                &acl.name,
+                keyword,
+                place
             )
         }
     } else {
@@ -142,7 +149,7 @@ pub(super) fn use_server(line: &mut Line) -> Outcome {
     let parsed = condition(line.context, line.proxy, &words).map_err(|error| {
         alert(&[
             b"error detected while parsing switching rule : ",
-            error.as_bytes(),
+            error.as_slice(),
             b".",
         ])
     })?;
@@ -188,7 +195,7 @@ pub(super) fn use_backend(line: &mut Line) -> Outcome {
         let parsed = condition(line.context, line.proxy, &words).map_err(|error| {
             alert(&[
                 b"error detected while parsing switching rule : ",
-                error.as_bytes(),
+                error.as_slice(),
                 b".",
             ])
         })?;

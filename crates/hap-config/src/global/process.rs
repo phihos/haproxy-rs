@@ -1,5 +1,6 @@
 //! How the process runs: modes, identity and files.
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
@@ -154,14 +155,15 @@ pub(super) fn chroot(context: &mut Context, statement: &Statement) -> KeywordRes
         Err(error) => {
             let text = os_error(&error);
             let detail = match error.kind() {
-                ErrorKind::NotFound => format!("{text}."),
-                ErrorKind::PermissionDenied => format!(
-                    "{text} (process is need to be started with root privileges to be able to \
-                     chroot)."
+                ErrorKind::NotFound => msg!("{}.", text),
+                ErrorKind::PermissionDenied => msg!(
+                    "{} (process is need to be started with root privileges to be able to \
+                     chroot).",
+                    text
                 ),
-                _ => format!("stat() is failed: {text}."),
+                _ => msg!("stat() is failed: {}.", text),
             };
-            cat(&[b"'", directory, b"': ", detail.as_bytes()])
+            cat(&[b"'", directory, b"': ", detail.as_slice()])
         }
     };
     let message = context.located(&[b": '", keyword, b"': ", &problem]);
@@ -259,11 +261,12 @@ pub(super) fn uid_gid(context: &mut Context, statement: &Statement) -> KeywordRe
                     keyword,
                     b": string '",
                     value,
-                    format!(
-                        "' is not a number.\n   | You might want to use the '{kind}' parameter to \
-                         use a {instead}."
-                    )
-                    .as_bytes(),
+                    &msg!(
+                        "' is not a number.\n   | You might want to use the '{}' parameter to \
+                         use a {}.",
+                        kind,
+                        instead
+                    ),
                 ]));
             };
             // A negative number leaves the id unset.
@@ -280,9 +283,9 @@ pub(super) fn uid_gid(context: &mut Context, statement: &Statement) -> KeywordRe
                 let kind = if user { "user" } else { "group" };
                 let error = os_error(&std::io::Error::from_raw_os_error(errno));
                 alert(&[
-                    format!("cannot find {kind} id for '").as_bytes(),
+                    &msg!("cannot find {} id for '", kind),
                     value,
-                    format!("' ({errno}:{error})").as_bytes(),
+                    &msg!("' ({}:{})", errno, error),
                 ])
             })?;
             Some(id)

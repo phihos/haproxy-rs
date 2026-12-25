@@ -1,6 +1,7 @@
 //! Reading one pattern, and its value, for one way of matching.
 //! C: pattern.c: pat_parse_*, map.c: map_parse_*
 
+use hap_core::msg;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use hap_core::ip;
 use hap_core::number::{parse_dotted_version, parse_i64, read_i64};
 
 use super::tables::mask6;
-use super::{Entry, IndexKind, Match, Parser, Resolver, lossy};
+use super::{Entry, IndexKind, Match, Parser, Resolver};
 use crate::regex::Regex;
 use crate::sample::{Data, Meth, SmpType};
 
@@ -43,13 +44,13 @@ pub(super) struct Parsed {
 const MAX_INDEXED: usize = 4095;
 
 /// `pat_parse_int()`: a number or a range `a:b`, `a-b`, `:b`, `a:`.
-fn parse_range(text: &[u8]) -> Result<Listed, String> {
-    let invalid = || format!("'{}' is not a valid number range", lossy(text));
+fn parse_range(text: &[u8]) -> Result<Listed, Vec<u8>> {
+    let invalid = || msg!("'{}' is not a valid number range", text);
     if text.is_empty() {
         return Err(invalid());
     }
     let Some(at) = text.iter().position(|&c| c == b':' || c == b'-') else {
-        let v = parse_i64(text).ok_or_else(|| format!("'{}' is not a number", lossy(text)))?;
+        let v = parse_i64(text).ok_or_else(|| msg!("'{}' is not a number", text))?;
         return Ok(Listed::Range(Some(v), Some(v)));
     };
     let number = |t: &[u8]| parse_i64(t).ok_or_else(invalid);
@@ -69,12 +70,12 @@ fn parse_range(text: &[u8]) -> Result<Listed, String> {
 
 /// `pat_parse_dotted_ver()`: a version such as `3.1` or a range of them, as a
 /// range of integers.
-fn parse_versions(text: &[u8]) -> Result<Listed, String> {
-    let range = || format!("'{}' is not a valid dotted number range", lossy(text));
+fn parse_versions(text: &[u8]) -> Result<Listed, Vec<u8>> {
+    let range = || msg!("'{}' is not a valid dotted number range", text);
     let version = |t: &[u8]| parse_dotted_version(t).ok_or_else(range);
     let Some(at) = text.iter().position(|&c| c == b':' || c == b'-') else {
-        let v = parse_dotted_version(text)
-            .ok_or_else(|| format!("'{}' is not a dotted number", lossy(text)))?;
+        let v =
+            parse_dotted_version(text).ok_or_else(|| msg!("'{}' is not a dotted number", text))?;
         return Ok(Listed::Range(Some(v), Some(v)));
     };
     let (low, high) = (&text[..at], &text[at + 1..]);
@@ -92,7 +93,7 @@ fn parse_versions(text: &[u8]) -> Result<Listed, String> {
 }
 
 /// `pat_parse_ip()`: an address or network of either family, else a name.
-fn parse_network(key: &[u8], resolve: Resolver<'_>) -> Result<Shape, String> {
+fn parse_network(key: &[u8], resolve: Resolver<'_>) -> Result<Shape, Vec<u8>> {
     let v4 = |addr: Ipv4Addr, mask: Ipv4Addr| {
         let (addr, mask) = (u32::from(addr), u32::from(mask));
         // A mask of contiguous ones is indexed.
@@ -110,15 +111,12 @@ fn parse_network(key: &[u8], resolve: Resolver<'_>) -> Result<Shape, String> {
     } else if let Some((addr, mask)) = ip::parse_net4(key, resolve) {
         Ok(v4(addr, mask))
     } else {
-        Err(format!(
-            "'{}' is not a valid IPv4 or IPv6 address",
-            lossy(key)
-        ))
+        Err(msg!("'{}' is not a valid IPv4 or IPv6 address", key))
     }
 }
 
 /// The value of a map entry as the output type needs it.
-pub(super) fn parse_value(text: &[u8], output: SmpType) -> Result<Data, String> {
+pub(super) fn parse_value(text: &[u8], output: SmpType) -> Result<Data, Vec<u8>> {
     let data = match output {
         SmpType::Sint => {
             let (value, used) = read_i64(text);
@@ -130,7 +128,7 @@ pub(super) fn parse_value(text: &[u8], output: SmpType) -> Result<Data, String> 
         }
         _ => Some(Data::Str(text.to_vec())),
     };
-    data.ok_or_else(|| format!("unable to parse '{}'", lossy(text)))
+    data.ok_or_else(|| msg!("unable to parse '{}'", text))
 }
 
 impl IndexKind {
@@ -148,7 +146,7 @@ impl IndexKind {
         key: &[u8],
         value: Option<&[u8]>,
         parser: Parser<'_>,
-    ) -> Result<Parsed, String> {
+    ) -> Result<Parsed, Vec<u8>> {
         let data = match (self.values, value) {
             (Some(output), Some(value)) => Some(parse_value(value, output)?),
             _ => None,
@@ -162,10 +160,9 @@ impl IndexKind {
                 Shape::Listed(Listed::Text(key.to_vec()))
             }
             Match::Bin => {
-                let bytes =
-                    hap_core::text::parse_binary(key).map_err(|e| lossy(&e).into_owned())?;
+                let bytes = hap_core::text::parse_binary(key)?;
                 if bytes.len() > parser.bufsize {
-                    return Err(format!(
+                    return Err(msg!(
                         "no space available in the buffer. expect {}, provides {}",
                         bytes.len(),
                         parser.bufsize

@@ -5,6 +5,7 @@
 
 use crate::args::ArgType;
 use crate::expr::ArgContext;
+use hap_core::msg;
 
 /// What the configuration declares, for resolving names.
 pub trait Objects {
@@ -43,7 +44,7 @@ impl Objects for Nothing {}
 /// The proxy whose arguments are resolved.
 #[derive(Debug, Clone, Copy)]
 pub struct Proxy<'a> {
-    pub name: &'a str,
+    pub name: &'a [u8],
     /// Whether it is a `defaults` section.
     pub defaults: bool,
     pub frontend: bool,
@@ -53,9 +54,9 @@ pub struct Proxy<'a> {
 #[derive(Debug, Clone)]
 pub(crate) enum Late {
     Regex {
-        source: String,
+        source: Vec<u8>,
         /// `None` if there is no regex at all.
-        error: Option<String>,
+        error: Option<Vec<u8>>,
     },
     Name {
         kind: ArgType,
@@ -70,7 +71,7 @@ pub struct BadRegex {
     context: ArgContext,
     fetch: &'static str,
     conv: &'static str,
-    file: String,
+    file: Vec<u8>,
     line: u32,
     arg: usize,
     what: Late,
@@ -79,15 +80,11 @@ pub struct BadRegex {
 /// The better name of [`BadRegex`].
 pub type LateArg = BadRegex;
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 impl BadRegex {
     pub(crate) fn new(
         context: ArgContext,
         (fetch, conv): (&'static str, &'static str),
-        (file, line): (String, u32),
+        (file, line): (Vec<u8>, u32),
         arg: usize,
         what: Late,
     ) -> BadRegex {
@@ -109,7 +106,7 @@ impl BadRegex {
     /// The message for the proxy `proxy` in a configuration that declares
     /// nothing. Use [`BadRegex::resolve`] to take the declarations into
     /// account.
-    pub fn message(&self, proxy: &str) -> String {
+    pub fn message(&self, proxy: &[u8]) -> Vec<u8> {
         let proxy = Proxy {
             name: proxy,
             defaults: false,
@@ -120,7 +117,7 @@ impl BadRegex {
     }
 
     /// The message if the argument cannot be resolved (`smp_resolve_args`).
-    pub fn resolve(&self, proxy: Proxy<'_>, objects: &dyn Objects) -> Option<String> {
+    pub fn resolve(&self, proxy: Proxy<'_>, objects: &dyn Objects) -> Option<Vec<u8>> {
         let ctx = if self.context == ArgContext::Acl {
             "ACL keyword"
         } else {
@@ -132,10 +129,13 @@ impl BadRegex {
             ("conversion keyword '", "' for ")
         };
         // "in arg 1 of ... 'x' in ... proxy 'p'"
-        let at = format!(
-            "arg {} of {conv_pre}{}{conv_pos}{ctx} '{}' {} proxy '{}'",
+        let at = msg!(
+            "arg {} of {}{}{}{} '{}' {} proxy '{}'",
             self.arg + 1,
+            conv_pre,
             self.conv,
+            conv_pos,
+            ctx,
             self.fetch,
             self.context.place(),
             proxy.name
@@ -145,11 +145,11 @@ impl BadRegex {
             Late::Regex {
                 source,
                 error: Some(error),
-            } => format!("error in regex '{source}' in {at} : {error}."),
-            Late::Regex { error: None, .. } => format!("missing regex in {at}."),
+            } => msg!("error in regex '{}' in {} : {}.", source, at, error),
+            Late::Regex { error: None, .. } => msg!("missing regex in {}.", at),
             Late::Name { kind, name } => unresolved(*kind, name, &at, proxy, objects)?,
         };
-        Some(format!("parsing [{file}:{line}]: {text}\n"))
+        Some(msg!("parsing [{}:{}]: {}\n", file, line, text))
     }
 }
 
@@ -157,40 +157,42 @@ impl BadRegex {
 fn unresolved(
     kind: ArgType,
     name: &[u8],
-    at: &str,
+    at: &[u8],
     proxy: Proxy<'_>,
     objects: &dyn Objects,
-) -> Option<String> {
-    let shown = lossy(name);
+) -> Option<Vec<u8>> {
+    let shown = name;
     match kind {
         ArgType::Srv => {
             if name.is_empty() {
-                return Some(format!("missing server name in {at}."));
+                return Some(msg!("missing server name in {}.", at));
             }
             let (backend, server) = match name.iter().rposition(|&c| c == b'/') {
                 Some(slash) => {
                     let backend = &name[..slash];
                     if !objects.has_backend(backend) {
-                        return Some(format!(
-                            "unable to find proxy '{}' referenced in {at}.",
-                            lossy(backend)
+                        return Some(msg!(
+                            "unable to find proxy '{}' referenced in {}.",
+                            backend,
+                            at
                         ));
                     }
                     (backend, &name[slash + 1..])
                 }
                 None if proxy.defaults => {
-                    return Some(format!("backend name must be set in {at}."));
+                    return Some(msg!("backend name must be set in {}.", at));
                 }
-                None => (proxy.name.as_bytes(), name),
+                None => (proxy.name, name),
             };
             if objects.has_server(backend, server) {
                 objects.refers_server(backend, server);
             }
             (!objects.has_server(backend, server)).then(|| {
-                format!(
-                    "unable to find server '{}' in proxy '{}', referenced in {at}.",
-                    lossy(server),
-                    lossy(backend)
+                msg!(
+                    "unable to find server '{}' in proxy '{}', referenced in {}.",
+                    server,
+                    backend,
+                    at
                 )
             })
         }
@@ -209,9 +211,11 @@ fn unresolved(
             };
             if name.is_empty() {
                 (!own).then(|| {
-                    format!(
-                        "proxy '{}', referenced in {at}, has not {side} capability.",
-                        proxy.name
+                    msg!(
+                        "proxy '{}', referenced in {}, has not {} capability.",
+                        proxy.name,
+                        at,
+                        side
                     )
                 })
             } else {
@@ -219,27 +223,23 @@ fn unresolved(
                     objects.refers_proxy(name);
                 }
                 (!found(name))
-                    .then(|| format!("unable to find {side} '{shown}' referenced in {at}."))
+                    .then(|| msg!("unable to find {} '{}' referenced in {}.", side, shown, at))
             }
         }
         ArgType::Tab => {
             if name.is_empty() && proxy.defaults {
-                return Some(format!("table name must be set in {at}."));
+                return Some(msg!("table name must be set in {}.", at));
             }
-            let name = if name.is_empty() {
-                proxy.name.as_bytes()
-            } else {
-                name
-            };
+            let name = if name.is_empty() { proxy.name } else { name };
             (!objects.has_table(name))
-                .then(|| format!("unable to find table '{}' referenced in {at}.", lossy(name)))
+                .then(|| msg!("unable to find table '{}' referenced in {}.", name, at))
         }
         ArgType::Usr => {
             if name.is_empty() {
-                return Some(format!("missing userlist name in {at}."));
+                return Some(msg!("missing userlist name in {}.", at));
             }
             (!objects.has_userlist(name))
-                .then(|| format!("unable to find userlist '{shown}' referenced in {at}."))
+                .then(|| msg!("unable to find userlist '{}' referenced in {}.", shown, at))
         }
         _ => None,
     }
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn userlists() {
         let proxy = Proxy {
-            name: "px",
+            name: b"px",
             defaults: false,
             frontend: true,
             backend: false,
@@ -282,13 +282,13 @@ mod tests {
         assert_eq!(
             late(ArgType::Usr, "no").resolve(proxy, &OneList).as_deref(),
             Some(
-                "parsing [t.cfg:3]: unable to find userlist 'no' referenced in arg 1 of \
-                 ACL keyword 'http_auth' in proxy 'px'.\n"
+                &b"parsing [t.cfg:3]: unable to find userlist 'no' referenced in arg 1 of \
+                 ACL keyword 'http_auth' in proxy 'px'.\n"[..]
             )
         );
         assert_eq!(
-            late(ArgType::Be, "").message("px"),
-            "",
+            late(ArgType::Be, "").message(b"px"),
+            b"",
             "the proxy itself has both sides"
         );
     }

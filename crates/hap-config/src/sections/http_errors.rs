@@ -2,6 +2,7 @@
 //! section's name.
 //! C: http_htx.c: cfg_parse_http_errors()
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::number::atol;
@@ -57,16 +58,16 @@ fn open(context: &mut Context, statement: &Statement) -> ErrorCode {
         status |= ErrorCode::ALERT_FATAL;
     }
     let same = |s: &&ErrorsSection<Arc<Reply>>| s.name == name;
-    let declared: Vec<String> = context
+    let declared: Vec<Vec<u8>> = context
         .sections
         .http_errors
         .iter()
         .filter(same)
-        .map(|s| format!("{}:{}", String::from_utf8_lossy(&s.file), s.line))
+        .map(|s| msg!("{}:{}", &s.file, s.line))
         .collect();
     for place in declared {
-        let tail = format!("' already exists (declared at {place}).");
-        context.alert(&[b": http-errors section '", name, tail.as_bytes()]);
+        let tail = msg!("' already exists (declared at {}).", place);
+        context.alert(&[b": http-errors section '", name, tail.as_slice()]);
         status |= ErrorCode::ALERT_FATAL;
     }
     let mut section = ErrorsSection::new(name);
@@ -84,8 +85,8 @@ fn errorfile(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     let code = atol(code) as i32;
     let Some(index) = ERROR_CODES.iter().position(|&c| i32::from(c) == code) else {
-        let message = format!(" : errorfile : status code '{code}' not handled.");
-        context.alert(&[message.as_bytes()]);
+        let message = msg!(" : errorfile : status code '{}' not handled.", code);
+        context.alert(&[message.as_slice()]);
         return ErrorCode::ALERT_FATAL;
     };
     match error_file(context, path) {

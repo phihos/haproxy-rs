@@ -63,7 +63,7 @@ pub(super) const TABLE: &[Conv] = &[
     ),
 ];
 
-fn check_operand(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_operand(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     operand(args, 0, env)
 }
 

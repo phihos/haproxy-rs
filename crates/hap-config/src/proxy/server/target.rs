@@ -1,6 +1,6 @@
 //! What a server option works on and how it answers.
 
-use std::borrow::Cow;
+use hap_core::msg;
 
 use super::settings::ServerSettings;
 use crate::diag::Diagnostics;
@@ -48,10 +48,6 @@ pub(super) fn fatal<T>(message: impl AsRef<[u8]>) -> Result<T, Problem> {
     Err(Problem::Fatal(message.as_ref().to_vec()))
 }
 
-pub(super) fn lossy(bytes: &[u8]) -> Cow<'_, str> {
-    String::from_utf8_lossy(bytes)
-}
-
 /// The line, the settings being made and what else an option may look at.
 pub(super) struct Target<'a, 'c> {
     pub context: &'a mut Context<'c>,
@@ -78,13 +74,13 @@ impl Target<'_, '_> {
     }
 
     /// The keyword as messages show it.
-    pub fn keyword(&self) -> String {
-        lossy(self.word()).into_owned()
+    pub fn keyword(&self) -> Vec<u8> {
+        self.word().to_vec()
     }
 
     /// The value as messages show it.
-    pub fn shown(&self) -> String {
-        lossy(self.value()).into_owned()
+    pub fn shown(&self) -> Vec<u8> {
+        self.value().to_vec()
     }
 
     /// The word after the keyword.
@@ -95,14 +91,13 @@ impl Target<'_, '_> {
     /// The value, or `'<keyword>' <what>.`
     pub fn required(&self, what: &str) -> Result<Vec<u8>, Problem> {
         if self.value().is_empty() {
-            return fatal(format!("'{}' {what}.", lossy(self.word())));
+            return fatal(msg!("'{}' {}.", self.word(), what));
         }
         Ok(self.value().to_vec())
     }
 
-    pub fn server_id(&self) -> String {
-        self.name
-            .map_or_else(|| "(null)".to_string(), |n| lossy(n).into_owned())
+    pub fn server_id(&self) -> Vec<u8> {
+        self.name.map_or_else(|| b"(null)".to_vec(), |n| n.to_vec())
     }
 
     pub fn warn(&mut self, message: Vec<u8>) {

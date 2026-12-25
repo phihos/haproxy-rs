@@ -1,6 +1,7 @@
 //! What can only be checked of rules once the proxy is complete.
 //! C: action.c: check_action_rules() and the `check_ptr` of the actions
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::number::atol;
@@ -48,8 +49,11 @@ pub(crate) fn check(
                 Action::CacheUse { .. } => "cache-use",
                 _ => "cache-store",
             };
-            let message = format!("'{keyword}' rules are not supported in a defaults section");
-            return Err(message.into_bytes());
+            let message = msg!(
+                "'{}' rules are not supported in a defaults section",
+                keyword
+            );
+            return Err(message);
         }
         Action::SetBandwidthLimit(rule) => bwlim::check_rule(diag, proxy, caps, rule)?,
         Action::SendSpoeGroup {
@@ -103,22 +107,25 @@ pub(crate) fn check(
                 (proxy.request_captures, "http-request")
             };
             if caps.contains(Caps::FE) && *id >= declared {
-                let message =
-                    format!("unable to find capture id '{id}' referenced by {set} capture rule");
-                return Err(message.into_bytes());
+                let message = msg!(
+                    "unable to find capture id '{}' referenced by {} capture rule",
+                    id,
+                    set
+                );
+                return Err(message);
             }
         }
         Action::WaitForBody {
             large_buffer: true, ..
         } if global.tune.bufsize_large == 0 => {
-            let line = format!(
+            let line = msg!(
                 ":{}, 'tune.bufsize.large' global parameter must be set",
                 rule.line
             );
             return Err([
                 b"unable to use large buffers at ",
                 &rule.file[..],
-                line.as_bytes(),
+                line.as_slice(),
             ]
             .concat());
         }
@@ -133,12 +140,12 @@ pub(crate) fn check(
                 };
                 // Nothing of a profile can be wrong before the proxy is
                 // complete; this is for what diagnostic mode says.
-                let id = String::from_utf8_lossy(&proxy.name);
+                let id = &proxy.name;
                 let about = LogProxy {
                     http: proxy.mode == Mode::Http || proxy.http_upgrade,
                     defaults: caps.contains(Caps::DEF),
                     kind: proxy.type_name(),
-                    id: &id,
+                    id,
                 };
                 found.check(about, false, diag)?;
             }
@@ -146,12 +153,12 @@ pub(crate) fn check(
             while !names.is_empty() {
                 let end = names.iter().position(|&c| c == b',').unwrap_or(names.len());
                 if named.loggers.find(&names[..end]).is_none() {
-                    let head = format!(
+                    let head = msg!(
                         "error while parsing loggers for do-log action on {} ",
                         proxy.type_name()
                     );
                     return Err([
-                        head.as_bytes(),
+                        head.as_slice(),
                         &proxy.name,
                         b" : no valid loggers section with '",
                         &names[..end],
@@ -178,12 +185,15 @@ fn track(
 ) -> Result<(), Vec<u8>> {
     let name = table.unwrap_or(&proxy.name);
     let Some(target) = find_table(list, shared, proxy, table) else {
-        let tail = format!("' referenced by track-sc{counter}");
-        return Err([b"unable to find table '", name, tail.as_bytes()].concat());
+        let tail = msg!("' referenced by track-sc{}", counter);
+        return Err([b"unable to find table '", name, tail.as_slice()].concat());
     };
     if !accepts(target.key_type, key) {
-        let tail = format!("' uses a type incompatible with the 'track-sc{counter}' rule");
-        return Err([b"stick-table '", name, tail.as_bytes()].concat());
+        let tail = msg!(
+            "' uses a type incompatible with the 'track-sc{}' rule",
+            counter
+        );
+        return Err([b"stick-table '", name, tail.as_slice()].concat());
     }
     Ok(())
 }
@@ -200,8 +210,8 @@ fn attach_server(list: &[Proxy], proxy: &Proxy, path: &[u8], named: bool) -> Res
         return Err([b"attach-srv rule: invalid server name '", path, b"'"].concat());
     }
     let missing = |what: &str| {
-        let head = format!("attach-srv rule: no such {what} '");
-        [head.as_bytes(), backend, b"/", server, b"'"].concat()
+        let head = msg!("attach-srv rule: no such {} '", what);
+        [head.as_slice(), backend, b"/", server, b"'"].concat()
     };
     let by_number = |name: &[u8]| name.strip_prefix(b"#").map(atol);
     let found = list.iter().find(|p| {

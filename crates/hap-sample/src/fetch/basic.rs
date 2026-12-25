@@ -10,6 +10,7 @@ use crate::place::use_;
 use crate::registry::{Fetch, new_fetch as fetch};
 use crate::sample::{Data, Meth, Sample, SmpType as T, flag};
 use crate::vars::{self, VarDesc};
+use hap_core::msg;
 use hap_http::chars::is_token;
 use std::sync::Arc;
 
@@ -229,14 +230,14 @@ fn const_str(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_bool(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_bool(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let word = args.str_at(0).unwrap_or_default();
     let value = if word.eq_ignore_ascii_case(b"true") || word == b"1" {
         1
     } else if word.eq_ignore_ascii_case(b"false") || word == b"0" {
         0
     } else {
-        return Err("Expects 'true', 'false', '0' or '1'".to_string());
+        return Err("Expects 'true', 'false', '0' or '1'".into());
     };
     args[0] = Arg::Sint(value);
     Ok(())
@@ -268,14 +269,13 @@ fn const_ipv6(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_bin(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_bin(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let text = args.str_at(0).unwrap_or_default();
     // C takes the empty result for a failure without a message.
     if text.is_empty() {
-        return Err("(null)".to_string());
+        return Err("(null)".into());
     }
-    let bytes =
-        hap_core::text::parse_binary(text).map_err(|e| String::from_utf8_lossy(&e).into_owned())?;
+    let bytes = hap_core::text::parse_binary(text)?;
     args[0] = Arg::Str(bytes);
     Ok(())
 }
@@ -286,12 +286,12 @@ fn const_bin(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_meth(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_meth(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default();
     if hap_http::method::Method::from_bytes(name) == hap_http::method::Method::Other
         && !name.iter().all(|&c| is_token(c))
     {
-        return Err("expects valid method.".to_string());
+        return Err("expects valid method.".into());
     }
     Ok(())
 }
@@ -307,10 +307,10 @@ fn const_meth(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     true
 }
 
-fn check_var(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_var(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default();
     // glibc prints the message C leaves unset as "(null)"
-    let desc = VarDesc::parse(name).map_err(|e| e.unwrap_or_else(|| "(null)".to_string()))?;
+    let desc = VarDesc::parse(name).map_err(|e| e.unwrap_or_else(|| "(null)".into()))?;
     if desc.scope == vars::Scope::Proc {
         env.proc_vars.push(desc.clone());
     }
@@ -325,7 +325,7 @@ fn var(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     vars::fetch(ctx, desc, smp, args.str_at(1))
 }
 
-fn check_acl(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_acl(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let mut suite = Vec::new();
     let mut condition = Condition {
         places: !0,
@@ -337,8 +337,8 @@ fn check_acl(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
             Some(rest) => (true, rest),
             None => (false, &name[..]),
         };
-        let acl = crate::acl::find_or_default(name, env)
-            .map_err(|_| format!("ACL '{}' not found", String::from_utf8_lossy(name)))?;
+        let acl =
+            crate::acl::find_or_default(name, env).map_err(|_| msg!("ACL '{}' not found", name))?;
         condition.use_bits |= acl.use_bits();
         condition.places &= acl.places();
         suite.push(Term { acl, negated });

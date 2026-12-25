@@ -91,7 +91,7 @@ fn settings(name: &str, line: &str) -> Settings {
 }
 
 fn parse(text: &str, env: &mut ParseEnv) -> Expr {
-    Expr::parse(&[text.as_bytes()], &mut 0, env).unwrap_or_else(|e| panic!("{text}: {e}"))
+    Expr::parse(&[text.as_bytes()], &mut 0, env).unwrap_or_else(|e| panic!("{text}: {e:?}"))
 }
 
 fn evaluate(expr: &Expr, ctx: &mut Ctx) -> String {

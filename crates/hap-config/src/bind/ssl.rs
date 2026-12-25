@@ -1,6 +1,7 @@
 //! The TLS and QUIC options of `bind` lines that load nothing.
 //! C: cfgparse-ssl.c: bind_kws, cfgparse-quic.c: bind_kws
 
+use hap_core::msg;
 use hap_tls::algorithms::support::Selection;
 use hap_tls::store::SniNames;
 
@@ -372,8 +373,12 @@ pub(super) fn ignore_errors(
         let code = if token.first().is_some_and(u8::is_ascii_digit) {
             let code = i64::from(hap_core::number::atol(token) as i32);
             if code <= 0 || code > most {
-                let range = format!("' : ID '{code}' out of range (1..{most}) in error IDs list '");
-                return message(&[b"'", word, range.as_bytes(), value, b"'"]);
+                let range = msg!(
+                    "' : ID '{}' out of range (1..{}) in error IDs list '",
+                    code,
+                    most
+                );
+                return message(&[b"'", word, range.as_slice(), value, b"'"]);
             }
             code
         } else {
@@ -404,7 +409,7 @@ pub(super) fn ignore_errors(
 const TICKET_KEYS: usize = 3;
 
 /// The keys are 128 or 256 bit ones, all alike, in base64.
-fn ticket_keys(content: &[u8]) -> Result<(), String> {
+fn ticket_keys(content: &[u8]) -> Result<(), Vec<u8>> {
     let mut size = None;
     let mut count = 0;
     // `fgets()` with a buffer of `LINESIZE` cuts longer lines.
@@ -417,17 +422,18 @@ fn ticket_keys(content: &[u8]) -> Result<(), String> {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let decoded = hap_core::base64::decode(line).ok().map(|key| key.len());
         let Some(decoded) = decoded.filter(|&length| length <= 80) else {
-            return Err(format!("unable to decode base64 key on line {}", count + 1));
+            return Err(msg!("unable to decode base64 key on line {}", count + 1));
         };
         let expected = *size.get_or_insert(decoded);
         if !matches!(decoded, 48 | 80) || decoded != expected {
-            return Err(format!("wrong sized key on line {}", count + 1));
+            return Err(msg!("wrong sized key on line {}", count + 1));
         }
         count += 1;
     }
     if count < TICKET_KEYS {
-        return Err(format!(
-            "please supply at least {TICKET_KEYS} keys in the tls-tickets-file"
+        return Err(msg!(
+            "please supply at least {} keys in the tls-tickets-file",
+            TICKET_KEYS
         ));
     }
     Ok(())
@@ -447,7 +453,7 @@ pub(super) fn tls_ticket_keys(
         Err(_) => return message(&[b"'", value, b"' : unable to load ssl tickets keys file"]),
     };
     if let Err(reason) = ticket_keys(&content) {
-        return message(&[b"'", value, b"' : ", reason.as_bytes()]);
+        return message(&[b"'", value, b"' : ", reason.as_slice()]);
     }
     bind.tls.ticket_keys = Some(value.to_vec());
     Ok(())
@@ -554,8 +560,8 @@ pub(super) fn quic_cc_algo(
     word: &[u8],
     value: &[u8],
 ) -> Outcome {
-    let keyword = String::from_utf8_lossy(word);
-    match tls::congestion(&keyword, value, options.experimental_allowed) {
+    let keyword = word;
+    match tls::congestion(keyword, value, options.experimental_allowed) {
         Ok((congestion, experimental)) => {
             options.experimental_used |= experimental;
             bind.quic.congestion = Some(congestion);

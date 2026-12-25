@@ -12,7 +12,7 @@ use crate::sample::Data;
 /// Why a file could not be indexed: the message and the line at fault.
 #[derive(Debug)]
 pub struct IndexError {
-    pub message: String,
+    pub message: Vec<u8>,
     pub line: u32,
 }
 

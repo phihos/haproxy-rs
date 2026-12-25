@@ -377,7 +377,7 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
             None => file.add(key, value, parser),
         }
         .map(drop)
-        .map_err(|message| error(format!("{message}.\n")))
+        .map_err(|message| error([&message[..], b".\n"].concat()))
     };
     let Some(payload) = args.payload else {
         add(args.get(at + 1), map.then(|| args.get(at + 2)))?;
@@ -459,7 +459,7 @@ fn set(client: &mut Client, args: &Args<'_>) -> Answer {
     match result {
         Ok(()) => Ok(Reply::Silent),
         Err(SetError::NotFound) => Err(error(absent)),
-        Err(SetError::Value(message)) => Err(error(format!("{message}.\n"))),
+        Err(SetError::Value(message)) => Err(error([&message[..], b".\n"].concat())),
     }
 }
 

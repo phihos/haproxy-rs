@@ -50,7 +50,7 @@ fn new(lua: &mut Lua, _: &Shared, class: TableRef) -> Outcome {
     Ok(Action::Host(Box::new(move |lua, host| {
         let map = host
             .load_map(&file, method, (&script, line))
-            .map_err(|e| lua.error_from_host(format!("'new': {e}.")))?;
+            .map_err(|e| lua.error_from_host([&b"'new': "[..], &e, b"."].concat()))?;
         let object = lua.create_table(1, 0)?;
         let data = lua.create_userdata(map, 0)?;
         lua.raw_set(object, Value::Int(0), data)?;

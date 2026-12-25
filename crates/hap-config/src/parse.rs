@@ -1,6 +1,7 @@
 //! Reads one configuration file line by line: scopes, conditional blocks,
 //! directives, and dispatch to the section parsers (C's `parse_cfg()`).
 
+use hap_core::msg;
 use hap_core::number::is_space;
 use hap_lua::api::States;
 
@@ -491,14 +492,14 @@ impl File<'_, '_> {
             rest = &rest[take..];
 
             if let Some(position) = truncated.take() {
-                let message = format!(": Stray NUL character at position {}.", position + 1);
-                self.fail(&[message.as_bytes()]);
+                let message = msg!(": Stray NUL character at position {}.", position + 1);
+                self.fail(&[message.as_slice()]);
                 break;
             }
             self.context.line += 1;
             if self.fatal >= MAX_FATAL_ERRORS {
-                let message = format!(": too many fatal errors ({}), stopping now.", self.fatal);
-                self.context.alert(&[message.as_bytes()]);
+                let message = msg!(": too many fatal errors ({}), stopping now.", self.fatal);
+                self.context.alert(&[message.as_slice()]);
                 break;
             }
             let length = c_str(&buffer).len();
@@ -521,11 +522,11 @@ impl File<'_, '_> {
         }
 
         if let Some(position) = truncated {
-            let message = format!(
+            let message = msg!(
                 ": Missing LF on last line, file might have been truncated at position {}.",
                 position + 1
             );
-            self.fail(&[message.as_bytes()]);
+            self.fail(&[message.as_slice()]);
         }
         // Not reached where a line aborted the file.
         self.context.state.section_name = None;
@@ -636,9 +637,9 @@ impl File<'_, '_> {
             if let Some((_, what)) = kinds.iter().find(|(e, _)| parsed.errors.contains(*e)) {
                 let at = parsed.error_at.unwrap_or_default();
                 let column = lexer::sanitize_for_printing(line, at, 80);
-                let message = format!(": {what} at position {}:\n  ", indent + at + 1);
+                let message = msg!(": {} at position {}:\n  ", what, indent + at + 1);
                 let caret = format!("\n  {:>w$}", "^", w = column + 1);
-                self.fail(&[message.as_bytes(), c_str(line), caret.as_bytes()]);
+                self.fail(&[message.as_slice(), c_str(line), caret.as_bytes()]);
                 self.fatal += 1;
                 return None;
             }
@@ -650,11 +651,12 @@ impl File<'_, '_> {
             if parsed.errors.contains(Errors::TOO_MANY_WORDS) {
                 let last = parsed.word(&self.out, MAX_WORDS - 1);
                 let at = parsed.starts.get(MAX_WORDS - 1).copied().unwrap_or(0);
-                let message = format!(
-                    ": too many words, truncating after word {MAX_WORDS}, position {}: <",
+                let message = msg!(
+                    ": too many words, truncating after word {}, position {}: <",
+                    MAX_WORDS,
                     at + 1
                 );
-                let message = cat(&[message.as_bytes(), last, b">."]);
+                let message = cat(&[message.as_slice(), last, b">."]);
                 self.fail(&[&message]);
                 self.fatal += 1;
                 return None;
@@ -731,7 +733,7 @@ impl File<'_, '_> {
     fn dump(&mut self, dump: Dump, statement: &Statement) {
         let mut text = Vec::new();
         if dump.line_numbers {
-            text.extend(format!("{}\t", self.context.line).into_bytes());
+            text.extend(msg!("{}\t", self.context.line));
         }
         let opens_section = self
             .sections()
@@ -755,8 +757,8 @@ impl File<'_, '_> {
             b".if" => {
                 if self.blocks.len() + 1 >= MAX_NESTED_CONDITIONS {
                     let message =
-                        format!(": too many nested '.if', max is {MAX_NESTED_CONDITIONS}.");
-                    return Some(self.abort(&[message.as_bytes()]));
+                        msg!(": too many nested '.if', max is {}.", MAX_NESTED_CONDITIONS);
+                    return Some(self.abort(&[message.as_slice()]));
                 }
                 if self.blocks.last().is_some_and(|b| b.masked()) {
                     self.blocks.push(Block::IfSkip);
@@ -845,15 +847,17 @@ impl File<'_, '_> {
             .collect();
         cond::evaluate(&text, self.context.env, self.context.facts).map_err(|error| {
             let column = lexer::sanitize_for_printing(&mut text, error.at, width);
-            let found = format!(
-                " in '{keyword}' at position {}:\n  {keyword} ",
-                error.at + 1
+            let found = msg!(
+                " in '{}' at position {}:\n  {} ",
+                keyword,
+                error.at + 1,
+                keyword
             );
             let caret = format!("\n  {:>w$}", "^", w = column + keyword.len() + 2);
             self.abort(&[
                 b": ",
                 &error.message,
-                found.as_bytes(),
+                found.as_slice(),
                 c_str(&text),
                 caret.as_bytes(),
             ])
@@ -908,9 +912,10 @@ impl File<'_, '_> {
             }
         };
         let column = lexer::sanitize_for_printing(line, at, 80);
-        let found = format!(
-            ": argument number {empty} at position {} is empty and marks the end of the argument \
+        let found = msg!(
+            ": argument number {} at position {} is empty and marks the end of the argument \
              list:\n  ",
+            empty,
             indent + at + 1
         );
         let mut tail = format!("\n  {:>w$}", "^", w = column + 1);
@@ -921,7 +926,7 @@ impl File<'_, '_> {
                  section 2.3 of the configuration manual to find solutions to address this.",
             );
         }
-        self.fail(&[found.as_bytes(), c_str(line), tail.as_bytes()]);
+        self.fail(&[found.as_slice(), c_str(line), tail.as_bytes()]);
         self.fatal += 1;
 
         if suggest {

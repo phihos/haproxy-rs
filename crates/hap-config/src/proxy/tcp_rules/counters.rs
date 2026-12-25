@@ -2,6 +2,7 @@
 //! C: stick_table.c: parse_inc_gpc() and its siblings, http_act.c:
 //! parse_http_track_sc(), tcp_rules.c, cfgparse.c: cfg_parse_track_sc_num()
 
+use hap_core::msg;
 use hap_core::number::{read_uint, strtol};
 use hap_sample::Expr;
 use hap_sample::expr::ArgContext;
@@ -26,26 +27,28 @@ fn counter(context: &Context, digits: &[u8]) -> Result<u32, Vec<u8>> {
     let counters = context.global.stick_counters;
     if number >= counters {
         let message = if counters == 0 {
-            format!(
-                "{number} track-sc number not usable, stick-counters are disabled by tune.stick-counters"
+            msg!(
+                "{} track-sc number not usable, stick-counters are disabled by tune.stick-counters",
+                number
             )
         } else {
-            format!(
-                "{number} track-sc number exceeding {} (tune.stick-counters-1) value",
+            msg!(
+                "{} track-sc number exceeding {} (tune.stick-counters-1) value",
+                number,
                 counters - 1
             )
         };
-        return Err(message.into_bytes());
+        return Err(message);
     }
     Ok(number)
 }
 
 fn unavailable(name: &[u8], expr: &Expr) -> Vec<u8> {
-    let tail = format!(
+    let tail = msg!(
         "' extracts information from '{}', none of which is available here",
         source_names(expr.fetch.use_bits)
     );
-    [b"fetch method '", name, tail.as_bytes()].concat()
+    [b"fetch method '", name, tail.as_slice()].concat()
 }
 
 /// `http-request track-sc<n> <key> [table <table>]`
@@ -87,7 +90,7 @@ pub(super) fn track_tcp(
     let key = with_env(context, proxy, ArgContext::Trk, |env| {
         Expr::parse(words, &mut next, env)
     })
-    .map_err(|error| message(error.as_bytes()))?;
+    .map_err(|error| message(error.as_slice()))?;
     if key.fetch.places() & set.places(proxy.caps) == 0 {
         let used = word(next.saturating_sub(1));
         return Err(message(&unavailable(used, &key)));
@@ -135,8 +138,8 @@ fn max_id(a: &Args) -> i64 {
     i64::from(a.context.global.stick_counters) - 1
 }
 
-fn quoted(head: &str, word: &[u8], tail: &str) -> Vec<u8> {
-    [head.as_bytes(), b"'", word, b"'", tail.as_bytes()].concat()
+fn quoted(head: &str, word: &[u8], tail: impl AsRef<[u8]>) -> Vec<u8> {
+    [head.as_bytes(), b"'", word, b"'", tail.as_ref()].concat()
 }
 
 fn disabled(a: &Args) -> Result<(), Vec<u8>> {
@@ -180,7 +183,7 @@ pub(crate) fn inc_gpc(a: &mut Args) -> Parsed {
                 ));
             };
             let Some(counter) = in_range(a, number) else {
-                let tail = format!(
+                let tail = msg!(
                     ". The max allowed ID is {} (tune.stick-counters)",
                     max_id(a)
                 );
@@ -203,12 +206,11 @@ pub(crate) fn inc_gpc(a: &mut Args) -> Parsed {
                 let number = rest.strip_prefix(b"(").and_then(closed_number);
                 let number = number.ok_or_else(expects)?;
                 in_range(a, number).ok_or_else(|| {
-                    format!(
+                    msg!(
                         "invalid stick table track ID. The max allowed ID is {} \
                          (tune.stick-counters)",
                         max_id(a)
                     )
-                    .into_bytes()
                 })?
             };
             let gpc = if which == b'1' { Gpc::Gpc1 } else { Gpc::Gpc0 };
@@ -267,7 +269,7 @@ pub(crate) fn set_gpt(a: &mut Args) -> Parsed {
                 ));
             };
             let Some(counter) = in_range(a, number) else {
-                let tail = format!(". The max allowed ID is {}", max_id(a));
+                let tail = msg!(". The max allowed ID is {}", max_id(a));
                 return Err(quoted("invalid stick table track ID ", action, &tail));
             };
             (counter, Some(index))
@@ -285,7 +287,7 @@ pub(crate) fn set_gpt(a: &mut Args) -> Parsed {
                     ));
                 };
                 in_range(a, number).ok_or_else(|| {
-                    let tail = format!(". The max allowed ID is {}", max_id(a));
+                    let tail = msg!(". The max allowed ID is {}", max_id(a));
                     quoted("invalid stick table track ID ", action, &tail)
                 })?
             };
@@ -340,7 +342,7 @@ pub(crate) fn add_gpc(a: &mut Args) -> Parsed {
         .concat());
     };
     let Some(counter) = in_range(a, number) else {
-        let tail = format!(
+        let tail = msg!(
             ". The max allowed ID is {} (tune.stick-counters)",
             max_id(a)
         );

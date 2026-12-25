@@ -2,6 +2,7 @@
 //! `hash-balance-factor`.
 //! C: cfgparse-listen.c: proxy_parse_balance(), backend.c: backend_parse_balance()
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::place::{source_names, use_, val};
@@ -251,11 +252,11 @@ fn balance(line: &mut Line) -> Outcome {
 pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
     if proxy.mode != Mode::Http && proxy.balance.needs_http() {
         proxy.balance = Balance::RoundRobin;
-        diag.warning(format!(
+        diag.warning(msg!(
             "Layer 7 hash not possible for {} '{}' (needs 'mode http'). Falling back to round \
              robin.",
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
     }
 }
@@ -265,11 +266,11 @@ pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
 pub(super) fn ignored_without_log(diag: &mut Diagnostics, proxy: &mut Proxy) {
     if proxy.mode != Mode::Log && matches!(proxy.balance, Balance::LogHash(_)) {
         proxy.balance = Balance::RoundRobin;
-        diag.warning(format!(
+        diag.warning(msg!(
             "Unusable balance algorithm for {} '{}' (needs 'mode log'). Falling back to round \
              robin.",
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
     }
 }
@@ -325,34 +326,41 @@ pub(super) fn compile_hash(
     let parsed = surroundings.run(state, diag, proxy, ArgContext::Usrv, |env| {
         Expr::parse(&[&text], &mut 0, env)
     });
-    let about = format!(
+    let about = msg!(
         "{} '{}' [{}:{}]",
         proxy.type_name(),
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&proxy.file),
+        &proxy.name,
+        &proxy.file,
         proxy.line
     );
-    let expression = String::from_utf8_lossy(&text);
+    let expression = &text;
     match parsed {
         Err(error) => {
-            diag.alert(format!(
-                "{about}: failed to parse 'balance hash' expression '{expression}' in : {error}."
+            diag.alert(msg!(
+                "{}: failed to parse 'balance hash' expression '{}' in : {}.",
+                about,
+                expression,
+                error
             ));
             1
         }
         Ok(expr) if expr.fetch.places() & val::BE_SET_SRV == 0 => {
-            diag.alert(format!(
-                "{about}: error detected while parsing 'balance hash' expression '{expression}' \
+            diag.alert(msg!(
+                "{}: error detected while parsing 'balance hash' expression '{}' \
                  which requires information from {}, which is not available here.",
+                about,
+                expression,
                 source_names(expr.fetch.use_bits)
             ));
             1
         }
         Ok(expr) => {
             if proxy.mode == Mode::Http && expr.fetch.use_bits & use_::L6REQ != 0 {
-                diag.warning(format!(
-                    "{about}: L6 sample fetch <{expression}> will be ignored in 'balance hash' \
-                     expression in HTTP mode."
+                diag.warning(msg!(
+                    "{}: L6 sample fetch <{}> will be ignored in 'balance hash' \
+                     expression in HTTP mode.",
+                    about,
+                    expression
                 ));
             }
             proxy.balance_expr = Some(expr);

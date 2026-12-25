@@ -9,6 +9,7 @@ use crate::pattern::{Parser, PatternStore, Reader, Resolver};
 use crate::registry::{Conv, Fetch, Keywords, LUA_PREFIX};
 use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::VarDesc;
+use hap_core::msg;
 use std::sync::Arc;
 
 pub use crate::late::BadRegex;
@@ -79,7 +80,7 @@ impl ArgContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
     pub diag: bool,
-    pub message: String,
+    pub message: Vec<u8>,
 }
 
 /// The proxy whose line is parsed.
@@ -111,7 +112,7 @@ pub enum JwtKey {
 
 /// What parsing needs to know and what it leaves behind.
 pub struct ParseEnv<'a> {
-    pub file: String,
+    pub file: Vec<u8>,
     pub line: u32,
     pub context: ArgContext,
     /// `expose-deprecated-directives`.
@@ -153,7 +154,7 @@ impl<'a> ParseEnv<'a> {
     /// An empty environment. All that touches the system is the caller's.
     pub fn new(resolve: Resolver<'a>, read_file: Reader<'a>) -> ParseEnv<'a> {
         ParseEnv {
-            file: String::new(),
+            file: Vec::new(),
             line: 0,
             context: ArgContext::default(),
             deprecated_allowed: false,
@@ -182,14 +183,14 @@ impl<'a> ParseEnv<'a> {
         }
     }
 
-    pub(crate) fn warn(&mut self, message: String) {
+    pub(crate) fn warn(&mut self, message: Vec<u8>) {
         self.warnings.push(Warning {
             diag: false,
             message,
         });
     }
 
-    pub(crate) fn diag(&mut self, message: String) {
+    pub(crate) fn diag(&mut self, message: Vec<u8>) {
         self.warnings.push(Warning {
             diag: true,
             message,
@@ -215,7 +216,7 @@ impl<'a> ParseEnv<'a> {
 
     /// The first of `args` which would have to be resolved later, where that
     /// cannot be: its position and what C says.
-    fn refused(&self, spec: Spec, args: &[Arg]) -> Option<(usize, String)> {
+    fn refused(&self, spec: Spec, args: &[Arg]) -> Option<(usize, Vec<u8>)> {
         if !self.no_late_arguments {
             return None;
         }
@@ -224,7 +225,7 @@ impl<'a> ParseEnv<'a> {
         let (at, kind) = (0..args.len())
             .zip(spec.types)
             .find(|(_, kind)| late(kind))?;
-        let message = format!(
+        let message = msg!(
             "unresolved argument of type '{}' at position {} not allowed",
             kind.name(),
             at + 1
@@ -237,7 +238,7 @@ impl<'a> ParseEnv<'a> {
         let Some(Arg::RegexSource(source)) = args.get(at) else {
             return;
         };
-        let shown = String::from_utf8_lossy(source).into_owned();
+        let shown = source.clone();
         let compiled = if source.is_empty() {
             Err(None)
         } else {
@@ -318,10 +319,6 @@ pub(crate) fn keyword_len(text: &[u8]) -> usize {
     text.iter().take_while(|&&c| is_keyword_char(c)).count()
 }
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 #[derive(Debug, Clone)]
 pub struct Converter {
     pub conv: &'static Conv,
@@ -362,7 +359,7 @@ impl Expr {
     /// Parses the expression starting at `words[*index]`. Further words that
     /// name converters belong to it; `*index` is left at the last one looked at
     /// as in C.
-    pub fn parse(words: &[&[u8]], index: &mut usize, env: &mut ParseEnv) -> Result<Expr, String> {
+    pub fn parse(words: &[&[u8]], index: &mut usize, env: &mut ParseEnv) -> Result<Expr, Vec<u8>> {
         let mut w = Words {
             words,
             index: *index,
@@ -376,7 +373,7 @@ impl Expr {
 
     /// Parses an expression at the start of `text` and returns how much of it
     /// was used.
-    pub fn parse_prefix(text: &[u8], env: &mut ParseEnv) -> Result<(Expr, usize), String> {
+    pub fn parse_prefix(text: &[u8], env: &mut ParseEnv) -> Result<(Expr, usize), Vec<u8>> {
         let words = [text];
         let mut w = Words {
             words: &words,
@@ -387,18 +384,18 @@ impl Expr {
         Expr::parse_words(&mut w, env)
     }
 
-    fn parse_words(w: &mut Words<'_, '_>, env: &mut ParseEnv) -> Result<(Expr, usize), String> {
+    fn parse_words(w: &mut Words<'_, '_>, env: &mut ParseEnv) -> Result<(Expr, usize), Vec<u8>> {
         let text = w.words.get(w.index).copied().unwrap_or_default();
         let len = keyword_len(text);
         if len == 0 {
-            return Err("missing fetch method".to_string());
+            return Err("missing fetch method".into());
         }
         let name = &text[..len];
         let Some(fetch) = env.keywords_of_scripts.find_fetch(name) else {
-            return Err(format!("unknown fetch method '{}'", lossy(name)));
+            return Err(msg!("unknown fetch method '{}'", name));
         };
-        let (args, end) = Expr::fetch_args(fetch, &text[len..], env)
-            .map_err(|e| e.message(lossy(name).as_ref()))?;
+        let (args, end) =
+            Expr::fetch_args(fetch, &text[len..], env).map_err(|e| e.message(name))?;
         let mut expr = Expr {
             fetch,
             args,
@@ -451,7 +448,7 @@ impl Expr {
         w: &mut Words<'_, '_>,
         mut pos: usize,
         env: &mut ParseEnv,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, Vec<u8>> {
         let mut previous = self.fetch.output;
         let mut last: Option<&'static str> = None;
         let mut text = w.words.get(w.index).copied().unwrap_or_default();
@@ -462,8 +459,8 @@ impl Expr {
                     break;
                 }
                 return Err(match last {
-                    Some(name) => format!("missing comma after converter '{name}'"),
-                    None => "missing comma after fetch keyword".to_string(),
+                    Some(name) => msg!("missing comma after converter '{}'", name),
+                    None => "missing comma after fetch keyword".into(),
                 });
             }
             while at(text, pos) == b',' {
@@ -489,12 +486,12 @@ impl Expr {
                 if w.spaced && (new_word || pos == 0) {
                     break;
                 }
-                return Err(format!("unknown converter '{}'", lossy(name)));
+                return Err(msg!("unknown converter '{}'", name));
             };
             last = Some(conv.name);
             let cast = previous.cast_to(conv.input);
             if cast == Cast::No {
-                return Err(format!("converter '{}' cannot be applied", conv.name));
+                return Err(msg!("converter '{}' cannot be applied", conv.name));
             }
             if conv.output != SmpType::Same {
                 previous = conv.output;
@@ -503,11 +500,12 @@ impl Expr {
             }
             pos += len;
             env.set_keywords(self.fetch.name, conv.name);
-            let refusal = |at: usize, why: &str| {
-                format!(
-                    "invalid arg {} in converter '{}' : {why}",
+            let refusal = |at: usize, why: &[u8]| {
+                msg!(
+                    "invalid arg {} in converter '{}' : {}",
                     at + 1,
-                    conv.name
+                    conv.name,
+                    why
                 )
             };
             let parsed = args::parse(text.get(pos..).unwrap_or_default(), conv.args, env.bufsize)
@@ -529,7 +527,7 @@ impl Expr {
             if let Some(check) = conv.check {
                 check(&mut list, env).map_err(|e| {
                     env.bad_regexes.truncate(queued);
-                    format!("invalid args in converter '{}' : {e}", conv.name)
+                    msg!("invalid args in converter '{}' : {}", conv.name, e)
                 })?;
             }
             env.note_use(conv.name);
@@ -602,15 +600,15 @@ impl Expr {
 }
 
 pub(crate) enum FetchArgError {
-    Syntax(String),
-    Check(String),
+    Syntax(Vec<u8>),
+    Check(Vec<u8>),
 }
 
 impl FetchArgError {
-    fn message(self, name: &str) -> String {
+    fn message(self, name: &[u8]) -> Vec<u8> {
         match self {
-            FetchArgError::Syntax(e) => format!("fetch method '{name}' : {e}"),
-            FetchArgError::Check(e) => format!("invalid args in fetch method '{name}' : {e}"),
+            FetchArgError::Syntax(e) => msg!("fetch method '{}' : {}", name, e),
+            FetchArgError::Check(e) => msg!("invalid args in fetch method '{}' : {}", name, e),
         }
     }
 }

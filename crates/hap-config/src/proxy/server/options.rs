@@ -1,13 +1,14 @@
 //! The options of `server` and `default-server` lines, and those of server.c.
 //! C: server.c: srv_kws, the list of all modules in registration order
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
 use super::settings::{
     HashKey, InitAddr, InitState, LogProto, MUXES, Namespace, Observe, OnError, Websocket,
 };
-use super::target::{Problem, Target, fatal, lossy};
+use super::target::{Problem, Target, fatal};
 use super::{check, network, ssl};
 use crate::proxy::Mode;
 
@@ -257,11 +258,11 @@ fn redirect(t: &mut Target) -> Result<(), Problem> {
 fn positive(t: &mut Target) -> Result<i32, Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' expects an integer argument."));
+        return fatal(msg!("'{}' expects an integer argument.", keyword));
     }
     let number = atol(t.value()) as i32;
     if number <= 0 {
-        return fatal(format!("{keyword} has to be > 0."));
+        return fatal(msg!("{} has to be > 0.", keyword));
     }
     Ok(number)
 }
@@ -278,12 +279,9 @@ fn log_bufsize(t: &mut Target) -> Result<(), Problem> {
 
 fn from(t: &mut Target) -> Result<(), Problem> {
     if t.proxy.mode == Mode::Peers {
-        return fatal(format!(
-            "'{}' not supported in a peers section",
-            t.keyword()
-        ));
+        return fatal(msg!("'{}' not supported in a peers section", t.keyword()));
     }
-    fatal(format!(
+    fatal(msg!(
         "'{}' is a positional keyword. It must be specified before any other server setting",
         t.keyword()
     ))
@@ -336,7 +334,7 @@ fn websocket(t: &mut Target) -> Result<(), Problem> {
         b"h2" => Websocket::H2,
         b"auto" => Websocket::Auto,
         _ => {
-            return fatal(format!("'{}' has to be 'auto', 'h1' or 'h2'", t.keyword()));
+            return fatal(msg!("'{}' has to be 'auto', 'h1' or 'h2'", t.keyword()));
         }
     };
     Ok(())
@@ -350,7 +348,7 @@ fn hash_key(t: &mut Target) -> Result<(), Problem> {
         b"addr" => HashKey::Address,
         b"addr-port" => HashKey::AddressPort,
         _ => {
-            return fatal(format!(
+            return fatal(msg!(
                 "'{}' has to be 'id', 'id32', 'guid', 'addr', or 'addr-port'",
                 t.keyword()
             ));
@@ -369,17 +367,16 @@ fn id(t: &mut Target) -> Result<(), Problem> {
     };
     *t.id = number;
     if let Some(other) = t.proxy.servers.iter().find(|s| s.id == number) {
-        return fatal(format!(
+        return fatal(msg!(
             "'id' : custom id {} already used at {}:{} ('server {}')",
-            number as i32,
-            // C's `(null)` for one added at run time.
+            number as i32, // C's `(null)` for one added at run time.
             if other.file.is_empty() {
-                "(null)".into()
+                &b"(null)"[..]
             } else {
-                lossy(&other.file)
+                other.file.as_slice()
             },
             other.line,
-            lossy(&other.name)
+            &other.name
         ));
     }
     Ok(())
@@ -397,12 +394,12 @@ pub(super) fn time(t: &mut Target) -> Result<u32, TimeError> {
 
 /// The character `TimeError::Invalid` points at, and what follows a message
 /// with it: `%c` of the end of the string cuts the message off.
-pub(super) fn bad_character(t: &Target, at: usize, head: &str, tail: String) -> Problem {
+pub(super) fn bad_character(t: &Target, at: usize, head: &str, tail: Vec<u8>) -> Problem {
     let mut message = head.as_bytes().to_vec();
     match t.value().get(at).copied() {
         Some(c) if c != 0 => {
             message.push(c);
-            message.extend_from_slice(tail.as_bytes());
+            message.extend_from_slice(&tail);
         }
         _ => {}
     }
@@ -412,21 +409,27 @@ pub(super) fn bad_character(t: &Target, at: usize, head: &str, tail: String) -> 
 fn idle_ping(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' expects an argument."));
+        return fatal(msg!("'{}' expects an argument.", keyword));
     }
     let (value, server) = (t.shown(), t.server_id());
     match time(t) {
         Ok(delay) => t.settings.idle_ping = delay,
         Err(TimeError::Overflow) => {
-            return fatal(format!(
-                "timer overflow in argument <{value}> to <{keyword}> of server {server}, \
-                 maximum value is 2147483647 ms (~24.8 days)."
+            return fatal(msg!(
+                "timer overflow in argument <{}> to <{}> of server {}, \
+                 maximum value is 2147483647 ms (~24.8 days).",
+                value,
+                keyword,
+                server
             ));
         }
         Err(TimeError::Underflow) => {
-            return fatal(format!(
-                "timer underflow in argument <{value}> to <{keyword}> of server {server}, \
-                 minimum non-null value is 1 ms."
+            return fatal(msg!(
+                "timer underflow in argument <{}> to <{}> of server {}, \
+                 minimum non-null value is 1 ms.",
+                value,
+                keyword,
+                server
             ));
         }
         Err(TimeError::Invalid(at)) => {
@@ -434,7 +437,7 @@ fn idle_ping(t: &mut Target) -> Result<(), Problem> {
                 t,
                 at,
                 "unexpected character '",
-                format!("' in '{keyword}' argument of server {server}."),
+                msg!("' in '{}' argument of server {}.", keyword, server),
             ));
         }
     }
@@ -461,19 +464,21 @@ fn init_addr(t: &mut Target) -> Result<(), Problem> {
             b"none" => InitAddr::None,
             _ => {
                 let Some(ip) = hap_core::addr::parse_ip(method, None, None) else {
-                    return fatal(format!(
-                        "'{keyword}' : unknown init-addr method '{}', supported methods are \
+                    return fatal(msg!(
+                        "'{}' : unknown init-addr method '{}', supported methods are \
                          'libc', 'last', 'none'.",
-                        lossy(method)
+                        keyword,
+                        method
                     ));
                 };
                 if t.settings
                     .init_addr_ip
                     .is_some_and(|ip| !ip.is_unspecified())
                 {
-                    return fatal(format!(
-                        "'{keyword}' : initial address already specified, cannot add '{}'.",
-                        lossy(method)
+                    return fatal(msg!(
+                        "'{}' : initial address already specified, cannot add '{}'.",
+                        keyword,
+                        method
                     ));
                 }
                 t.settings.init_addr_ip = Some(ip);
@@ -481,9 +486,10 @@ fn init_addr(t: &mut Target) -> Result<(), Problem> {
             }
         };
         if t.settings.init_addr.len() >= MAX_INIT_ADDR {
-            return fatal(format!(
-                "'{keyword}' : too many init-addr methods when trying to add '{}'",
-                lossy(method)
+            return fatal(msg!(
+                "'{}' : too many init-addr methods when trying to add '{}'",
+                keyword,
+                method
             ));
         }
         t.settings.init_addr.push(step);
@@ -499,11 +505,11 @@ fn init_state(t: &mut Target) -> Result<(), Problem> {
         b"down" => InitState::Down,
         b"fully-down" => InitState::FullyDown,
         other => {
-            return fatal(format!(
+            return fatal(msg!(
                 "'{}' expects one of 'none', 'fully-up', 'up', 'down', or 'fully-down' but got \
                  '{}'",
                 t.keyword(),
-                lossy(other)
+                other
             ));
         }
     };
@@ -565,7 +571,7 @@ fn max_reuse(t: &mut Target) -> Result<(), Problem> {
 fn namespace(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : expects <name> as argument"));
+        return fatal(msg!("'{}' : expects <name> as argument", keyword));
     }
     let name = t.value().to_vec();
     if name == b"*" {
@@ -662,7 +668,7 @@ fn on_marked_up(t: &mut Target) -> Result<(), Problem> {
 
 fn pool_conn_name(t: &mut Target) -> Result<(), Problem> {
     if t.value().is_empty() {
-        return fatal(format!("'{}' expects <value> as argument", t.keyword()));
+        return fatal(msg!("'{}' expects <value> as argument", t.keyword()));
     }
     t.settings.pool_conn_name = Some(t.value().to_vec());
     Ok(())
@@ -679,26 +685,30 @@ fn pool_max_conn(t: &mut Target) -> Result<(), Problem> {
     let number = atol(&value) as i32;
     t.settings.pool_max_conn = number;
     if number < -1 {
-        return fatal(format!("'{}' must be >= -1", t.keyword()));
+        return fatal(msg!("'{}' must be >= -1", t.keyword()));
     }
     Ok(())
 }
 
 fn pool_purge_delay(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
-    let value = lossy(&t.required("expects <value> as argument")?).into_owned();
+    let value = t.required("expects <value> as argument")?.to_vec();
     t.settings.pool_purge_delay = match time(t) {
         Ok(delay) => delay,
         Err(TimeError::Overflow) => {
-            return fatal(format!(
-                "timer overflow in argument '{value}' to '{keyword}' (maximum value is \
-                 2147483647 ms or ~24.8 days)"
+            return fatal(msg!(
+                "timer overflow in argument '{}' to '{}' (maximum value is \
+                 2147483647 ms or ~24.8 days)",
+                value,
+                keyword
             ));
         }
         Err(TimeError::Underflow) => {
-            return fatal(format!(
-                "timer underflow in argument '{value}' to '{keyword}' (minimum non-null value \
-                 is 1 ms)"
+            return fatal(msg!(
+                "timer underflow in argument '{}' to '{}' (minimum non-null value \
+                 is 1 ms)",
+                value,
+                keyword
             ));
         }
         Err(TimeError::Invalid(at)) => {
@@ -706,7 +716,7 @@ fn pool_purge_delay(t: &mut Target) -> Result<(), Problem> {
                 t,
                 at,
                 "unexpected character '",
-                format!("' in argument to <{keyword}>."),
+                msg!("' in argument to <{}>.", keyword),
             ));
         }
     };
@@ -716,22 +726,24 @@ fn pool_purge_delay(t: &mut Target) -> Result<(), Problem> {
 fn proto(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : missing value"));
+        return fatal(msg!("'{}' : missing value", keyword));
     }
     let name = t.shown();
     let Some(mux) = MUXES.iter().find(|m| m.name.as_bytes() == t.value()) else {
-        return fatal(format!("'{keyword}' :  unknown MUX protocol '{name}'"));
+        return fatal(msg!("'{}' :  unknown MUX protocol '{}'", keyword, name));
     };
     t.settings.mux = Some(mux);
     if !matches!(mux.name, "h1" | "h2" | "none") {
-        let what = format!("server proto {}", mux.name);
-        t.context.not_served(what.as_bytes());
+        let what = msg!("server proto {}", mux.name);
+        t.context.not_served(what.as_slice());
     }
     if mux.experimental {
         if !t.context.global.experimental_allowed {
-            return fatal(format!(
-                "'{keyword}' : '{name}' protocol is experimental, must be allowed via a global \
-                 'expose-experimental-directives'"
+            return fatal(msg!(
+                "'{}' : '{}' protocol is experimental, must be allowed via a global \
+                 'expose-experimental-directives'",
+                keyword,
+                name
             ));
         }
         t.context.global.experimental_used = true;
@@ -745,15 +757,21 @@ fn slow_start(t: &mut Target) -> Result<(), Problem> {
     match time(t) {
         Ok(delay) => t.settings.slow_start = delay.div_ceil(1000),
         Err(TimeError::Overflow) => {
-            return fatal(format!(
-                "overflow in argument <{value}> to <{keyword}> of server {server}, maximum value \
-                 is 2147483647 ms (~24.8 days)."
+            return fatal(msg!(
+                "overflow in argument <{}> to <{}> of server {}, maximum value \
+                 is 2147483647 ms (~24.8 days).",
+                value,
+                keyword,
+                server
             ));
         }
         Err(TimeError::Underflow) => {
-            return fatal(format!(
-                "underflow in argument <{value}> to <{keyword}> of server {server}, minimum \
-                 non-null value is 1 ms."
+            return fatal(msg!(
+                "underflow in argument <{}> to <{}> of server {}, minimum \
+                 non-null value is 1 ms.",
+                value,
+                keyword,
+                server
             ));
         }
         Err(TimeError::Invalid(at)) => {
@@ -761,7 +779,7 @@ fn slow_start(t: &mut Target) -> Result<(), Problem> {
                 t,
                 at,
                 "unexpected character '",
-                format!("' in 'slowstart' argument of server {server}."),
+                msg!("' in 'slowstart' argument of server {}.", server),
             ));
         }
     }
@@ -771,14 +789,15 @@ fn slow_start(t: &mut Target) -> Result<(), Problem> {
 fn http_hardening(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : expects a profile name as argument"));
+        return fatal(msg!("'{}' : expects a profile name as argument", keyword));
     }
     let name = t.value();
     let profile = t.context.sections.hardening.lookup(name);
     if name != b"auto" && profile.is_none() {
-        return fatal(format!(
-            "'{keyword}' : unknown http-hardening profile '{}' (it must be declared before)",
-            lossy(name)
+        return fatal(msg!(
+            "'{}' : unknown http-hardening profile '{}' (it must be declared before)",
+            keyword,
+            name
         ));
     }
     t.settings.hardening = profile;
@@ -800,9 +819,11 @@ fn usesrc(_: &mut Target) -> Result<(), Problem> {
 fn weight(t: &mut Target) -> Result<(), Problem> {
     let number = atol(t.value()) as i32;
     if !(0..=MAX_WEIGHT).contains(&i64::from(number)) {
-        return fatal(format!(
-            "weight of server {} is not within 0 and {MAX_WEIGHT} ({number}).",
-            t.server_id()
+        return fatal(msg!(
+            "weight of server {} is not within 0 and {} ({}).",
+            t.server_id(),
+            MAX_WEIGHT,
+            number
         ));
     }
     t.settings.weight = number as u16;

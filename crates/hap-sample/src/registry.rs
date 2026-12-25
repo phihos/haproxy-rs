@@ -3,6 +3,7 @@
 //! C: sample.c: sample_register_fetches, find_sample_fetch, find_sample_conv
 
 use hap_core::ip;
+use hap_core::msg;
 
 use crate::args::{Arg, ArgType, Spec};
 use crate::context::Context;
@@ -17,7 +18,7 @@ pub type FetchFn = fn(&[Arg], &mut Sample, &mut dyn Context) -> bool;
 
 /// Validates and rewrites arguments at parse time. The error is the text C
 /// puts after "invalid args in ... : ".
-pub type CheckFn = fn(&mut Vec<Arg>, &mut ParseEnv) -> Result<(), String>;
+pub type CheckFn = fn(&mut Vec<Arg>, &mut ParseEnv) -> Result<(), Vec<u8>>;
 
 pub struct Fetch {
     pub name: &'static str,
@@ -225,7 +226,7 @@ pub fn unanswered(keyword: &str) -> Option<&'static str> {
 pub struct ArgFault {
     /// Counted from 0.
     pub at: usize,
-    pub message: String,
+    pub message: Vec<u8>,
 }
 
 /// The type of a value as a script gives it.
@@ -267,10 +268,10 @@ pub fn args_from_values(
     let mut out: Vec<Arg> = Vec::new();
     loop {
         let at = out.len();
-        let fault = |message: &str| {
+        let fault = |message: &[u8]| {
             Err(ArgFault {
                 at,
-                message: message.to_string(),
+                message: message.to_vec(),
             })
         };
         let kind = spec.types.get(at).copied();
@@ -279,19 +280,19 @@ pub fn args_from_values(
                 return Ok(out);
             }
             // Only the first may be left out: it then means the proxy of the rules.
-            let own_name = || Arg::Str(own.name.as_bytes().to_vec());
+            let own_name = || Arg::Str(own.name.to_vec());
             match (at, kind) {
                 (0, Some(ArgType::Fe)) if own.frontend => out.push(own_name()),
                 (0, Some(ArgType::Be)) if own.backend => out.push(own_name()),
-                (0, Some(ArgType::Tab)) if objects.has_table(own.name.as_bytes()) => {
+                (0, Some(ArgType::Tab)) if objects.has_table(own.name) => {
                     out.push(own_name());
                 }
-                _ => return fault("Mandatory argument expected"),
+                _ => return fault(b"Mandatory argument expected"),
             }
             return Ok(out);
         };
         let Some(kind) = kind else {
-            return fault("Last argument expected");
+            return fault(b"Last argument expected");
         };
         let text = match &value {
             Arg::Str(text) => {
@@ -303,28 +304,28 @@ pub fn args_from_values(
         let value = match (kind, text) {
             (ArgType::Sint | ArgType::Time | ArgType::Size, None) => value,
             (ArgType::Sint | ArgType::Time | ArgType::Size, Some(_)) => {
-                return fault("integer expected");
+                return fault(b"integer expected");
             }
             (ArgType::Mask4, None) => Arg::Ipv4(len_to_mask4(value_of(&value))),
             (ArgType::Mask4, Some(text)) => match ip::parse_mask4(&text) {
                 Some(mask) => Arg::Ipv4(mask),
-                None => return fault("invalid IPv4 mask"),
+                None => return fault(b"invalid IPv4 mask"),
             },
             (ArgType::Mask6, None) => Arg::Ipv6(len_to_mask6(value_of(&value))),
             (ArgType::Mask6, Some(text)) => match ip::parse_mask6(&text) {
                 Some(mask) => Arg::Ipv6(mask),
-                None => return fault("invalid IPv6 mask"),
+                None => return fault(b"invalid IPv6 mask"),
             },
             // C refuses the addresses which are valid, and keeps what it has of the others.
             (ArgType::Ipv4, Some(text)) => match ip::parse_ipv4(&text) {
-                Some(_) => return fault("invalid IPv4 address"),
+                Some(_) => return fault(b"invalid IPv4 address"),
                 None => Arg::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
             },
             (ArgType::Ipv6, Some(text)) => match ip::parse_ipv6(&text) {
-                Some(_) => return fault("invalid IPv6 address"),
+                Some(_) => return fault(b"invalid IPv6 address"),
                 None => Arg::Ipv6(std::net::Ipv6Addr::UNSPECIFIED),
             },
-            (ArgType::Str, None) => return fault("unable to duplicate string arg"),
+            (ArgType::Str, None) => return fault(b"unable to duplicate string arg"),
             (
                 ArgType::Fe
                 | ArgType::Be
@@ -335,41 +336,39 @@ pub fn args_from_values(
                 | ArgType::Ipv4
                 | ArgType::Ipv6,
                 None,
-            ) => return fault("string expected"),
+            ) => return fault(b"string expected"),
             (ArgType::Str, Some(text)) => Arg::Str(text),
             (ArgType::Fe, Some(name)) if objects.has_frontend(&name) => Arg::Str(name),
-            (ArgType::Fe, Some(_)) => return fault("frontend doesn't exist"),
+            (ArgType::Fe, Some(_)) => return fault(b"frontend doesn't exist"),
             (ArgType::Be, Some(name)) if objects.has_backend(&name) => Arg::Str(name),
-            (ArgType::Be, Some(_)) => return fault("backend doesn't exist"),
+            (ArgType::Be, Some(_)) => return fault(b"backend doesn't exist"),
             (ArgType::Tab, Some(name)) if objects.has_table(&name) => Arg::Str(name),
-            (ArgType::Tab, Some(_)) => return fault("table doesn't exist"),
+            (ArgType::Tab, Some(_)) => return fault(b"table doesn't exist"),
             (ArgType::Srv, Some(name)) => {
                 let (backend, server) = match name.iter().rposition(|&c| c == b'/') {
                     Some(slash) => {
                         let backend = &name[..slash];
                         if !objects.has_backend(backend) {
-                            return fault("backend doesn't exist");
+                            return fault(b"backend doesn't exist");
                         }
                         (backend, &name[slash + 1..])
                     }
-                    None => (own.name.as_bytes(), &name[..]),
+                    None => (own.name, &name[..]),
                 };
                 if !objects.has_server(backend, server) {
-                    return fault("server doesn't exist");
+                    return fault(b"server doesn't exist");
                 }
                 Arg::Str([backend, b"/", server].concat())
             }
             (ArgType::Usr, Some(name)) if objects.has_userlist(&name) => Arg::Str(name),
             (ArgType::Usr, Some(name)) => {
-                let name = String::from_utf8_lossy(&name);
-                return fault(&format!("unable to find userlist '{name}'"));
+                return fault(&msg!("unable to find userlist '{}'", name));
             }
             // Flags are only known once the keyword's own check has run.
             (ArgType::Reg, Some(source)) => match Regex::new(&source, false) {
                 Ok(regex) => Arg::Regex(std::sync::Arc::new(regex)),
                 Err(error) => {
-                    let source = String::from_utf8_lossy(&source);
-                    return fault(&format!("error compiling regex '{source}' : '{error}'"));
+                    return fault(&msg!("error compiling regex '{}' : '{}'", source, error));
                 }
             },
             (ArgType::Id | ArgType::PbufFnum, _) => {
@@ -379,7 +378,7 @@ pub fn args_from_values(
                     "Protocol buffers field number"
                 };
                 let got = given_name(&value);
-                return fault(&format!("'{wanted}' expected, got '{got}'"));
+                return fault(&msg!("'{}' expected, got '{}'", wanted, got));
             }
         };
         out.push(value);
@@ -410,7 +409,7 @@ mod tests {
 
     fn convert(spec: Spec, given: &[Arg]) -> Result<Vec<Arg>, ArgFault> {
         let own = Proxy {
-            name: "be",
+            name: b"be",
             defaults: false,
             frontend: false,
             backend: true,
@@ -423,7 +422,7 @@ mod tests {
         let spec = find_conv(b"ipmask").expect("ipmask").args;
         let fault = |given: &[Arg]| match convert(spec, given) {
             Ok(_) => String::new(),
-            Err(e) => format!("{} {}", e.at, e.message),
+            Err(e) => format!("{} {}", e.at, String::from_utf8_lossy(&e.message)),
         };
         assert_eq!(fault(&[]), "0 Mandatory argument expected");
         assert_eq!(fault(&[Arg::Str(b"x".to_vec())]), "0 invalid IPv4 mask");

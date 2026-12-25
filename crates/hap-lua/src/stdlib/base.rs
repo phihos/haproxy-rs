@@ -514,7 +514,7 @@ fn collectgarbage(lua: &mut Lua) -> Outcome {
         }
         _ => {
             let option = crate::vm::debug::c_text(&option);
-            Err(lua.arg_error(1, &format!("invalid option '{option}'")))
+            Err(lua.arg_error(1, format!("invalid option '{option}'")))
         }
     }
 }

@@ -2,6 +2,7 @@
 //! bytes, with ASCII classes and case folding. PCRE syntax is used by the C build; the `regex` crate covers it except
 //! for lookaround and backreferences, which `fancy-regex` adds.
 
+use hap_core::msg;
 /// Capture groups that replacements can use (`MAX_MATCH`).
 pub const MAX_MATCH: usize = 10;
 
@@ -96,7 +97,7 @@ fn translate(source: &[u8], high: fn(u8) -> String) -> String {
 
 impl Regex {
     /// Compiles `source`. The error is a complete message.
-    pub fn new(source: &[u8], ignore_case: bool) -> Result<Regex, String> {
+    pub fn new(source: &[u8], ignore_case: bool) -> Result<Regex, Vec<u8>> {
         let plain =
             ::regex::bytes::RegexBuilder::new(&translate(source, |b| format!("\\x{b:02X}")))
                 .case_insensitive(ignore_case)
@@ -121,9 +122,10 @@ impl Regex {
                 let why = error.to_string();
                 let why = why.lines().last().unwrap_or_default();
                 let why = why.strip_prefix("error: ").unwrap_or(why);
-                Err(format!(
-                    "regex '{}' is invalid (error={why}, erroffset=0)",
-                    String::from_utf8_lossy(source)
+                Err(msg!(
+                    "regex '{}' is invalid (error={}, erroffset=0)",
+                    source,
+                    why
                 ))
             }
         }

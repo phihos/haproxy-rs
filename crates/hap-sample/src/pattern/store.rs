@@ -2,12 +2,13 @@
 //! command line interface names them.
 //! C: pattern.c: pat_ref_new, pat_ref_read_from_file*, pattern_finalize_config
 
+use hap_core::msg;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use hap_core::number::read_i64;
 
-use super::{File, IndexKind, Line, Match, MatchFlags, Parser, Reader, lossy};
+use super::{File, IndexKind, Line, Match, MatchFlags, Parser, Reader};
 
 pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
     let blank = |c: &u8| *c == b' ' || *c == b'\t';
@@ -55,15 +56,15 @@ impl PatternStore {
     }
 
     /// The id `-u` asks for, which no other ACL may have.
-    pub(crate) fn check_id(&mut self, id: &[u8]) -> Result<i32, String> {
+    pub(crate) fn check_id(&mut self, id: &[u8]) -> Result<i32, Vec<u8>> {
         let (value, used) = read_i64(id);
         if id.is_empty() || used < id.len() {
-            return Err("the argument of -u must be an integer".to_string());
+            return Err("the argument of -u must be an integer".into());
         }
         // C keeps an int, whose -1 means that none is given.
         let value = value as i32;
         if value != -1 && self.ids.contains(&value) {
-            return Err("the id is already used".to_string());
+            return Err("the id is already used".into());
         }
         Ok(value)
     }
@@ -89,7 +90,7 @@ impl PatternStore {
         name: &[u8],
         two_columns: bool,
         read: Reader<'_>,
-    ) -> Result<Arc<File>, String> {
+    ) -> Result<Arc<File>, Vec<u8>> {
         let virtual_only = name.len() > 5 && name.starts_with(b"virt@");
         let optional = name.len() > 4 && name.starts_with(b"opt@");
         let path = path_of(name);
@@ -100,9 +101,11 @@ impl PatternStore {
                 } else {
                     ("two", "one")
                 };
-                return Err(format!(
-                    "The file \"{}\" is already used as {old} column file and cannot be used by as {new} column file.",
-                    lossy(name)
+                return Err(msg!(
+                    "The file \"{}\" is already used as {} column file and cannot be used by as {} column file.",
+                    name,
+                    old,
+                    new
                 ));
             }
             return Ok(file.clone());
@@ -114,7 +117,7 @@ impl PatternStore {
                 Ok(content) => parse_file(&content, two_columns),
                 Err(_) if optional => Vec::new(),
                 Err(_) => {
-                    return Err(format!("failed to open pattern file <{}>", lossy(path)));
+                    return Err(msg!("failed to open pattern file <{}>", path));
                 }
             }
         };
@@ -124,15 +127,15 @@ impl PatternStore {
     /// [`PatternStore::load`] for `set-vars-from-map` (`parse_set_vars_from_map`),
     /// which unlike every other user keeps the name of a file it could not
     /// take: whoever asks for it next gets an empty file of keys and values.
-    pub fn load_keeping(&mut self, name: &[u8], read: Reader<'_>) -> Result<Arc<File>, String> {
+    pub fn load_keeping(&mut self, name: &[u8], read: Reader<'_>) -> Result<Arc<File>, Vec<u8>> {
         let path = path_of(name);
         if self.named.contains_key(path) {
             return self.load(name, true, read);
         }
         let result = if path.len() > 5 && path.starts_with(b"virt@") {
-            Err(format!(
+            Err(msg!(
                 "set-vars-from-map only accepts file-based maps ('{}')",
-                lossy(name)
+                name
             ))
         } else {
             self.load(name, true, read)
@@ -231,7 +234,7 @@ pub fn http_client_acls() -> Vec<Arc<File>> {
     };
     for _ in 0..6 {
         let file = store.inline();
-        file.inline_of("var", "httpclient", 0);
+        file.inline_of("var", b"httpclient", 0);
         // A literal address cannot be refused.
         let indexed = file.index(kind, parser);
         let added = file.add(b"0.0.0.0", None, parser);

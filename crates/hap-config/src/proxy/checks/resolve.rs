@@ -2,6 +2,7 @@
 //! configuration has been read.
 //! C: check.c: init_srv_check(), init_srv_agent_check()
 
+use hap_core::msg;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -209,12 +210,8 @@ pub(crate) fn init_server_check(
         return true;
     };
     let protocol = ruleset.protocol;
-    let about = format!(
-        "config: {} '{}': ",
-        proxy.type_name(),
-        String::from_utf8_lossy(&proxy.name)
-    );
-    let name = String::from_utf8_lossy(&server.name);
+    let about = msg!("config: {} '{}': ", proxy.type_name(), &proxy.name);
+    let name = &server.name;
     let check = &server.settings.check;
     let http = protocol == Protocol::Http;
     let unfit = check.mux.is_some_and(|m| match m.mode {
@@ -223,8 +220,10 @@ pub(crate) fn init_server_check(
         MuxMode::Tcp => http,
     });
     if unfit {
-        diag.alert(format!(
-            "{about}server '{name}' uses an incompatible MUX protocol for the selected check type"
+        diag.alert(msg!(
+            "{}server '{}' uses an incompatible MUX protocol for the selected check type",
+            about,
+            name
         ));
         return false;
     }
@@ -233,26 +232,34 @@ pub(crate) fn init_server_check(
     let inherited = !overridden_or_added(server) && !server.settings.proxy_protocol.is_empty();
     if proxy.mode != Mode::Log && over_quic(server) {
         if mux.is_some_and(|m| m.name != "quic") {
-            diag.alert(format!(
-                "{about}QUIC server '{name}' uses an incompatible MUX protocol for checks."
+            diag.alert(msg!(
+                "{}QUIC server '{}' uses an incompatible MUX protocol for checks.",
+                about,
+                name
             ));
             return false;
         }
         if check.use_ssl < 0 {
-            diag.alert(format!(
-                "{about}SSL is mandatory for checks on QUIC server '{name}'."
+            diag.alert(msg!(
+                "{}SSL is mandatory for checks on QUIC server '{}'.",
+                about,
+                name
             ));
             fine = false;
         }
         if check.send_proxy || inherited {
-            diag.alert(format!(
-                "{about}cannot use PROXY protocol for checks on QUIC server '{name}'."
+            diag.alert(msg!(
+                "{}cannot use PROXY protocol for checks on QUIC server '{}'.",
+                about,
+                name
             ));
             fine = false;
         }
     } else if mux.is_some_and(|m| m.name == "quic") {
-        diag.alert(format!(
-            "{about}QUIC checks on non-QUIC server '{name}' is not yet supported."
+        diag.alert(msg!(
+            "{}QUIC checks on non-QUIC server '{}' is not yet supported.",
+            about,
+            name
         ));
         return false;
     }
@@ -262,8 +269,11 @@ pub(crate) fn init_server_check(
     let known = check_port(server) != 0
         || (!check_is_inet && (is_address(address) || !is_inet(server.address.address.ip())));
     if !known && let Err(why) = has_rules_port(&ruleset.steps) {
-        diag.alert(format!(
-            "{about}server '{name}' has neither service port nor check port{why}"
+        diag.alert(msg!(
+            "{}server '{}' has neither service port nor check port{}",
+            about,
+            name,
+            why
         ));
         return false;
     }

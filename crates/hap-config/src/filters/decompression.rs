@@ -7,6 +7,7 @@
 use super::{Filter, FilterClass, FilterConfig, Filters};
 use crate::proxy::keywords::{Line, Outcome, Table, alert};
 use crate::proxy::{Caps, Mode, Proxy};
+use hap_core::msg;
 
 pub(crate) const KEYWORDS: Table = &[("decompression", keyword)];
 
@@ -91,7 +92,7 @@ fn keyword(line: &mut Line) -> Outcome {
     let tcp = line.proxy.mode == Mode::Tcp;
     let refused = || {
         let side = if request { "frontend" } else { "backend" };
-        let head = format!("' has no {side} capability.");
+        let head = msg!("' has no {} capability.", side);
         alert(&[
             b"'",
             what,
@@ -99,7 +100,7 @@ fn keyword(line: &mut Line) -> Outcome {
             kind.as_bytes(),
             b" '",
             &id,
-            head.as_bytes(),
+            head.as_slice(),
         ])
     };
     let decompression = line.proxy.decompression.get_or_insert_default();
@@ -185,12 +186,13 @@ pub(super) fn filter_line(proxy: &mut Proxy, class: FilterClass) -> Result<Filte
     };
     let name = class.name();
     if !proxy.caps.intersects(needed) {
-        let head = format!(
-            "'{name}' filter not allowed because {} '",
+        let head = msg!(
+            "'{}' filter not allowed because {} '",
+            name,
             proxy.type_name()
         );
-        let tail = format!("' has no {side} capability\n");
-        return Err([head.as_bytes(), &proxy.name, tail.as_bytes()].concat());
+        let tail = msg!("' has no {} capability\n", side);
+        return Err([head.as_slice(), &proxy.name, tail.as_slice()].concat());
     }
     let config = if request {
         FilterConfig::DecompRequest
@@ -224,16 +226,17 @@ pub(super) fn instance(
     };
     let name = class.name();
     if !proxy.caps.intersects(needed) && !inherited {
-        let head = format!(
-            "'{name}' filter not allowed because {} '",
+        let head = msg!(
+            "'{}' filter not allowed because {} '",
+            name,
             proxy.type_name()
         );
-        let tail = format!("' has no {side} capability\n");
-        return Err([head.as_bytes(), &proxy.name, tail.as_bytes()].concat());
+        let tail = msg!("' has no {} capability\n", side);
+        return Err([head.as_slice(), &proxy.name, tail.as_slice()].concat());
     }
     if let Some(word) = args.first().filter(|w| !w.is_empty()) {
-        let head = format!("'filter-config {name}' : unexpected argument '");
-        return Err([head.as_bytes(), word, b"'"].concat());
+        let head = msg!("'filter-config {}' : unexpected argument '", name);
+        return Err([head.as_slice(), word, b"'"].concat());
     }
     proxy.decompression.get_or_insert_default();
     Ok(if request {
@@ -254,10 +257,10 @@ pub(crate) fn check_order(proxy: &Proxy) -> Option<Vec<u8>> {
             && proxy.caps.intersects(Caps::BE)
             && matches!(filter.config, FilterConfig::DecompResponse)
         {
-            let head = format!("config: {} '", proxy.type_name());
+            let head = msg!("config: {} '", proxy.type_name());
             let tail = b"': cache filter declared before a decompression filter on the response \
                          is invalid.";
-            return Some([head.as_bytes(), &proxy.name, tail].concat());
+            return Some([head.as_slice(), &proxy.name, tail].concat());
         }
     }
     None

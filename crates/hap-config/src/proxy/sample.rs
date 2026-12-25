@@ -115,7 +115,7 @@ impl Surroundings<'_> {
         let mut env = ParseEnv::new(&resolve, &read);
         // A reborrow, for the closures' shorter life.
         env.certificates = certificates.map(|c| c as &mut dyn JwtCertificates);
-        env.file = String::from_utf8_lossy(self.file).into_owned();
+        env.file = self.file.to_vec();
         env.line = self.line;
         // No caller says `Acl` for the C context of that name, which only the
         // ACL parser sets: it stands for the context left from before.
@@ -139,7 +139,9 @@ impl Surroundings<'_> {
 
         for (name, line) in env.sinks.drain(..) {
             let place = (self.file, line);
-            state.sinks.find_or_declare(&name, "debug converter", place);
+            state
+                .sinks
+                .find_or_declare(&name, b"debug converter", place);
         }
         for keyword in env.unanswered.drain(..) {
             state.unserved.add(keyword.as_bytes(), self.file, self.line);
@@ -159,7 +161,7 @@ pub(super) fn print(diag: &mut Diagnostics, warnings: Vec<Warning>) {
     for warning in warnings {
         let message = warning
             .message
-            .strip_suffix('\n')
+            .strip_suffix(b"\n")
             .unwrap_or(&warning.message);
         if warning.diag {
             diag.diag_warning(message);

@@ -10,6 +10,7 @@ use crate::expr::ParseEnv;
 use crate::place::{use_, use_ as U};
 use crate::registry::{Fetch, later_fetch, new_fetch as fetch, spec};
 use crate::sample::{Cursor, Data, Sample, SmpType as T, flag};
+use hap_core::msg;
 use hap_core::number::{read_uint, strtol};
 use std::net::{IpAddr, SocketAddr};
 
@@ -38,7 +39,7 @@ const TLV: Spec = Spec {
 
 /// The type a name of `fc_pp_tlv` stands for, or a number
 /// (`smp_check_tlv_type`).
-fn check_tlv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_tlv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     const NAMES: &[(&str, u8)] = &[
         ("ALPN", 0x01),
         ("AUTHORITY", PP2_AUTHORITY),
@@ -61,11 +62,11 @@ fn check_tlv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
         Some(&(_, kind)) => kind,
         None => {
             let (value, used) = strtol(&text, 0);
-            let shown = String::from_utf8_lossy(&text);
+            let shown = &text;
             if used < text.len() {
-                return Err(format!("Could not convert type '{shown}'"));
+                return Err(msg!("Could not convert type '{}'", shown));
             }
-            u8::try_from(value as i32).map_err(|_| format!("Invalid TLV Type '{shown}'"))?
+            u8::try_from(value as i32).map_err(|_| msg!("Invalid TLV Type '{}'", shown))?
         }
     };
     if let Some(arg) = args.first_mut() {
@@ -261,12 +262,10 @@ object!(backend, be_id, be_name);
 object!(server, srv_id, srv_name);
 
 /// Leaves the number of units in a second (`smp_check_accept_date_unit`).
-fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if let Some(unit) = args.str_at(0) {
-        let per_second = per_second(unit).ok_or_else(|| {
-            let unit = String::from_utf8_lossy(unit);
-            format!("expects 's', 'ms' or 'us', got '{unit}'")
-        })?;
+        let per_second =
+            per_second(unit).ok_or_else(|| msg!("expects 's', 'ms' or 'us', got '{}'", unit))?;
         args[0] = Arg::Sint(per_second);
     }
     Ok(())
@@ -282,25 +281,22 @@ fn per_second(unit: &[u8]) -> Option<i64> {
 }
 
 /// `val_fc_time_value`.
-fn check_time_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_time_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let Some(unit) = args.str_at(0) else {
-        return Err("Unexpected arg type".to_string());
+        return Err("Unexpected arg type".into());
     };
     match per_second(unit) {
         Some(per_second) if per_second > 1 => {
             args[0] = Arg::Sint(per_second);
             Ok(())
         }
-        _ => Err(format!(
-            "expects 'us' or 'ms', got '{}'",
-            String::from_utf8_lossy(unit)
-        )),
+        _ => Err(msg!("expects 'us' or 'ms', got '{}'", unit)),
     }
 }
 
 /// The counters take no argument, and one is only worth a warning
 /// (`var_fc_counter`).
-fn check_counter(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_counter(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if !args.is_empty() {
         env.warn(
             "no argument supported for 'fc_*' sample expressions returning counters.\n".into(),
@@ -311,24 +307,24 @@ fn check_counter(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> 
 }
 
 /// The position of an HTX block, or one of the special names (`val_blk_arg`).
-fn check_block(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_block(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let text = args.str_at(0).unwrap_or_default();
     let position = match text {
         b"" => {
             return Err(
                 "a block position is expected (> 0) or a special block name (head, tail, first)"
-                    .to_string(),
+                    .into(),
             );
         }
         b"head" => -1,
         b"tail" => -2,
         b"first" => -3,
         _ if !text.iter().all(u8::is_ascii_digit) => {
-            return Err("invalid block position".to_string());
+            return Err("invalid block position".into());
         }
         _ => match read_uint(text).0 as i32 {
             position @ 0.. => i64::from(position),
-            _ => return Err("block position must not be negative".to_string()),
+            _ => return Err("block position must not be negative".into()),
         },
     };
     args[0] = Arg::Sint(position);

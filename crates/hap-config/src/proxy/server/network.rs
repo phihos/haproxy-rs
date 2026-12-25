@@ -2,6 +2,7 @@
 //! protocol, TCP settings and name resolution.
 //! C: server.c, cfgparse-tcp.c: srv_kws
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::ffi::OsStrExt;
@@ -14,7 +15,7 @@ use hap_core::units::TimeError;
 
 use super::options::{number, time};
 use super::settings::{ProxyProtocol, Tlv, UseSource};
-use super::target::{Problem, Target, fatal, lossy};
+use super::target::{Problem, Target, fatal};
 use crate::global::ParserEnv;
 use crate::parse::Context;
 
@@ -110,19 +111,19 @@ pub(super) fn proxy_v2_options(t: &mut Target) -> Result<(), Problem> {
 /// `set-proxy-v2-tlv-fmt(<id>) <format>`
 pub(super) fn tlv_format(t: &mut Target) -> Result<(), Problem> {
     let word = t.word().to_vec();
-    let keyword = lossy(&word);
+    let keyword = &word;
     let rest = word.get("set-proxy-v2-tlv-fmt".len()..).unwrap_or_default();
     let mut id = 0;
     if let Some(digits) = rest.strip_prefix(b"(") {
         let (value, end) = number(digits);
         if end == 0 {
-            return fatal(format!("'{keyword}' : could not convert TLV ID"));
+            return fatal(msg!("'{}' : could not convert TLV ID", keyword));
         }
         if digits.get(end) != Some(&b')') {
-            return fatal(format!("'{keyword}' : expects set-proxy-v2-tlv(<TLV ID>)"));
+            return fatal(msg!("'{}' : expects set-proxy-v2-tlv(<TLV ID>)", keyword));
         }
         let Ok(value) = u8::try_from(value) else {
-            return fatal(format!("'{keyword}' : the maximum allowed TLV ID is 255"));
+            return fatal(msg!("'{}' : the maximum allowed TLV ID is 255", keyword));
         };
         id = value;
     }
@@ -138,9 +139,10 @@ pub(super) fn tlv_format(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn source(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!(
-            "'{keyword}' expects <addr>[:<port>[-<port>]], and optionally 'usesrc' <addr>, and \
-             'interface' <name> as argument."
+        return fatal(msg!(
+            "'{}' expects <addr>[:<port>[-<port>]], and optionally 'usesrc' <addr>, and \
+             'interface' <name> as argument.",
+            keyword
         ));
     }
     let text = t.value().to_vec();
@@ -230,7 +232,7 @@ pub(in crate::proxy) fn header_source(text: &[u8]) -> UseSource {
 pub(super) fn socks4(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' expects <addr>:<port> as argument."));
+        return fatal(msg!("'{}' expects <addr>:<port> as argument.", keyword));
     }
     let text = t.value().to_vec();
     let through = address(t, &text, AddrOpts::PORT_MAND).map_err(|e| bad_address(t, &text, &e))?;
@@ -249,7 +251,7 @@ const MAX_PREFERRED_NETS: usize = 5;
 pub(super) fn resolve_net(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' expects a list of networks."));
+        return fatal(msg!("'{}' expects a list of networks.", keyword));
     }
     let value = t.value().to_vec();
     let mut networks: Vec<&[u8]> = value.split(|&c| c == b',').collect();
@@ -258,7 +260,11 @@ pub(super) fn resolve_net(t: &mut Target) -> Result<(), Problem> {
     }
     for network in networks {
         if t.settings.resolve.preferred_nets.len() >= MAX_PREFERRED_NETS {
-            return fatal(format!("'{keyword}' exceed {MAX_PREFERRED_NETS} networks."));
+            return fatal(msg!(
+                "'{}' exceed {} networks.",
+                keyword,
+                MAX_PREFERRED_NETS
+            ));
         }
         let parsed: Option<(IpAddr, IpAddr)> = parse_net4(network, |_| None::<Ipv4Addr>)
             .map(|(a, m)| (a.into(), m.into()))
@@ -268,14 +274,7 @@ pub(super) fn resolve_net(t: &mut Target) -> Result<(), Problem> {
             });
         let Some(parsed) = parsed else {
             return Err(Problem::Fatal(
-                [
-                    b"'",
-                    keyword.as_bytes(),
-                    b"' invalid network '",
-                    network,
-                    b"'.",
-                ]
-                .concat(),
+                [&b"'"[..], &keyword, b"' invalid network '", network, b"'."].concat(),
             ));
         };
         t.settings.resolve.preferred_nets.push(parsed);
@@ -295,11 +294,11 @@ pub(super) fn resolve_opts(t: &mut Target) -> Result<(), Problem> {
             b"ignore-weight" => t.settings.resolve.ignore_weight = true,
             b"prevent-dup-ip" => t.settings.resolve.allow_duplicate_ip = false,
             _ => {
-                return fatal(format!(
+                return fatal(msg!(
                     "'{}' : unknown resolve-opts option '{}', supported methods are \
                      'allow-dup-ip', 'ignore-weight', and 'prevent-dup-ip'.",
                     t.keyword(),
-                    lossy(option)
+                    option
                 ));
             }
         }
@@ -312,7 +311,7 @@ pub(super) fn resolve_prefer(t: &mut Target) -> Result<(), Problem> {
         b"ipv4" => true,
         b"ipv6" => false,
         _ => {
-            return fatal(format!(
+            return fatal(msg!(
                 "'{}' expects either ipv4 or ipv6 as argument.",
                 t.keyword()
             ));
@@ -323,7 +322,7 @@ pub(super) fn resolve_prefer(t: &mut Target) -> Result<(), Problem> {
 
 pub(super) fn congestion_control(t: &mut Target) -> Result<(), Problem> {
     if t.value().is_empty() {
-        return fatal(format!(
+        return fatal(msg!(
             "'{}' : missing TCP congestion control algorithm",
             t.keyword()
         ));
@@ -338,15 +337,17 @@ const MAX_MD5_KEY: usize = 80;
 pub(super) fn tcp_md5sig(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : missing TCP MD5 signature password"));
+        return fatal(msg!("'{}' : missing TCP MD5 signature password", keyword));
     }
     if t.inet {
         if t.value().len() > MAX_MD5_KEY {
             // An abort that does not end the line.
-            let message = format!(
-                "'{keyword}' : password too long (at most {MAX_MD5_KEY} characters expected)"
+            let message = msg!(
+                "'{}' : password too long (at most {} characters expected)",
+                keyword,
+                MAX_MD5_KEY
             );
-            return Err(Problem::Alert(message.into_bytes()));
+            return Err(Problem::Alert(message));
         }
         t.settings.tcp_md5sig = Some(t.value().to_vec());
     }
@@ -356,26 +357,31 @@ pub(super) fn tcp_md5sig(t: &mut Target) -> Result<(), Problem> {
 pub(super) fn tcp_user_timeout(t: &mut Target) -> Result<(), Problem> {
     let keyword = t.keyword();
     if t.value().is_empty() {
-        return fatal(format!("'{keyword}' : missing TCP User Timeout value"));
+        return fatal(msg!("'{}' : missing TCP User Timeout value", keyword));
     }
     let value = t.shown();
     let timeout = match time(t) {
         Ok(timeout) => timeout,
         Err(TimeError::Overflow) => {
-            return fatal(format!(
-                "timer overflow in argument '{value}' to '{keyword}' (maximum value is \
-                 2147483647 ms or ~24.8 days)"
+            return fatal(msg!(
+                "timer overflow in argument '{}' to '{}' (maximum value is \
+                 2147483647 ms or ~24.8 days)",
+                value,
+                keyword
             ));
         }
         Err(TimeError::Underflow) => {
-            return fatal(format!(
-                "timer underflow in argument '{value}' to '{keyword}' (minimum non-null value \
-                 is 1 ms)"
+            return fatal(msg!(
+                "timer underflow in argument '{}' to '{}' (minimum non-null value \
+                 is 1 ms)",
+                value,
+                keyword
             ));
         }
         Err(TimeError::Invalid(_)) => {
-            return fatal(format!(
-                "'{keyword}' : expects a positive delay in milliseconds"
+            return fatal(msg!(
+                "'{}' : expects a positive delay in milliseconds",
+                keyword
             ));
         }
     };

@@ -1,6 +1,7 @@
 //! The `compression` keyword, the options it collects per proxy and the
 //! filters it implies. C: flt_http_comp.c, compression.c
 
+use hap_core::msg;
 use hap_core::units::parse_size_u32;
 
 use super::{FilterClass, FilterConfig, Filters};
@@ -202,8 +203,8 @@ pub(super) fn filter_line(proxy: &mut Proxy, which: Declared) -> Result<(), Vec<
         Declared::Response => (response, "comp-res"),
     };
     if taken {
-        let tail = format!(": Proxy supports only one {what} filter\n");
-        return Err([&proxy.name[..], tail.as_bytes()].concat());
+        let tail = msg!(": Proxy supports only one {} filter\n", what);
+        return Err([&proxy.name[..], tail.as_slice()].concat());
     }
     let comp = proxy.compression.get_or_insert_default();
     match which {
@@ -224,8 +225,8 @@ pub(super) fn instance(
     args: &[Vec<u8>],
 ) -> Result<FilterConfig, Vec<u8>> {
     if let Some(word) = args.first().filter(|w| !w.is_empty()) {
-        let head = format!("'filter-config {}' : unexpected argument '", class.name());
-        return Err([head.as_bytes(), word, b"'"].concat());
+        let head = msg!("'filter-config {}' : unexpected argument '", class.name());
+        return Err([head.as_slice(), word, b"'"].concat());
     }
     let comp = proxy.compression.get_or_insert_default();
     let request = class == FilterClass::CompRequest;

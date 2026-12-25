@@ -69,9 +69,9 @@ pub(super) const TABLE: &[Fetch] = &[
     }),
 ];
 
-fn check_capture(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_capture(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if args.sint_at(0).is_some_and(|id| id < 0) {
-        return Err("capture identifier must be >= 0".to_string());
+        return Err("capture identifier must be >= 0".into());
     }
     Ok(())
 }

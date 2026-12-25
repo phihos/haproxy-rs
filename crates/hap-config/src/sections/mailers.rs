@@ -5,6 +5,7 @@
 //! is left to Lua in C too (`mailers_post_check()` warns about that).
 
 use hap_core::addr::{AddrOpts, AddrRequest, ParsedAddr, Protocol, parse_address};
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
@@ -113,7 +114,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
             name,
             b"' has the same name as another mailers section declared at ",
             &file,
-            format!(":{line}.").as_bytes(),
+            msg!(":{}.", line).as_slice(),
         ]
         .concat();
         context.diag.alert(message);

@@ -8,6 +8,7 @@ use crate::dynamic::Runtime;
 use crate::filters::spoe;
 use crate::parse::ParseState;
 use crate::parse::Statement;
+use hap_core::msg;
 
 const FAILED: ErrorCode = ErrorCode::ALERT
     .union(ErrorCode::FATAL)
@@ -37,24 +38,26 @@ impl Runtime {
         diag: &mut Diagnostics,
         wanted: &Backend,
     ) -> Result<Proxy, Failure> {
-        let shown = String::from_utf8_lossy(wanted.from);
+        let shown = wanted.from;
         let Some(defaults) = self.proxies.find_defaults(wanted.from) else {
-            let text = format!("Cannot find default proxy '{shown}'.\n");
-            return Err(Failure::Answer(text.into_bytes()));
+            let text = msg!("Cannot find default proxy '{}'.\n", shown);
+            return Err(Failure::Answer(text));
         };
         if !defaults.explicit_mode && wanted.mode.is_none() {
-            let text = format!(
-                "Mode is required as '{shown}' default proxy does not explicitly defines it.\n"
+            let text = msg!(
+                "Mode is required as '{}' default proxy does not explicitly defines it.\n",
+                shown
             );
-            return Err(Failure::Answer(text.into_bytes()));
+            return Err(Failure::Answer(text));
         }
         if !matches!(defaults.mode, Mode::Tcp | Mode::Http) {
-            let text = format!(
-                "Dynamic backends only support TCP or HTTP mode, whereas default proxy '{shown}' \
+            let text = msg!(
+                "Dynamic backends only support TCP or HTTP mode, whereas default proxy '{}' \
                  uses 'mode {}'.\n",
+                shown,
                 defaults.mode.name()
             );
-            return Err(Failure::Answer(text.into_bytes()));
+            return Err(Failure::Answer(text));
         }
         // The page is made of the configuration once, at the start.
         if defaults.stats_index.is_some() {

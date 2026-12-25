@@ -2,6 +2,7 @@
 //! C: flt_spoe.c: cfg_parse_spoe_agent(), cfg_parse_spoe_group(),
 //! cfg_parse_spoe_message()
 
+use hap_core::msg;
 use hap_core::number::atol;
 use hap_core::text::invalid_name_char;
 use hap_core::units::TimeError;
@@ -193,12 +194,13 @@ fn agent_line(context: &mut Context, statement: &Statement) -> ErrorCode {
                     agent.max_frame_size = size;
                 }
                 if size < MIN_FRAME_SIZE || size > limit {
-                    let range = format!(
-                        "' expects a positive integer argument in the range [{MIN_FRAME_SIZE}, \
+                    let range = msg!(
+                        "' expects a positive integer argument in the range [{}, \
                          {}].",
+                        MIN_FRAME_SIZE,
                         limit as i32
                     );
-                    return fail(context, &[b" : '", keyword, range.as_bytes()]);
+                    return fail(context, &[b" : '", keyword, range.as_slice()]);
                 }
             }
         }
@@ -257,9 +259,9 @@ fn timeout(context: &mut Context, statement: &Statement) -> ErrorCode {
     // It gives the warning about a unit with more after it.
     let parsed = time(context, value);
     let out_of_range = |which: &str, limit: &str| {
-        let head = format!(": timer {which} in argument <");
+        let head = msg!(": timer {} in argument <", which);
         [
-            head.as_bytes(),
+            head.as_slice(),
             value,
             b"> to <timeout ",
             what,
@@ -431,7 +433,7 @@ fn group_line(context: &mut Context, statement: &Statement) -> ErrorCode {
 }
 
 fn duplicate(context: &mut Context, kind: &[u8], name: &[u8], file: &[u8], line: u32) -> ErrorCode {
-    let place = format!(":{line}.");
+    let place = msg!(":{}.", line);
     let parts = [
         b": ",
         kind,
@@ -439,7 +441,7 @@ fn duplicate(context: &mut Context, kind: &[u8], name: &[u8], file: &[u8], line:
         name,
         b"' has the same name as another one declared at ",
         file,
-        place.as_bytes(),
+        place.as_slice(),
     ];
     fail(context, &parts)
 }
@@ -516,7 +518,7 @@ fn arguments(
         match parsed {
             Ok(expr) => message.args.push((name, expr)),
             Err(why) => {
-                let parts = [b" : '", statement.arg(0), b"': ", why.as_bytes(), b"."];
+                let parts = [b" : '", statement.arg(0), b"': ", why.as_slice(), b"."];
                 return fail(context, &parts);
             }
         }
@@ -580,7 +582,7 @@ fn acl(
                 b" : error detected while parsing ACL '",
                 name,
                 b"' : ",
-                why.as_bytes(),
+                why.as_slice(),
                 b".",
             ];
             fail(context, &parts)
@@ -615,7 +617,7 @@ fn event(
                         b" : error detected while parsing an 'event ",
                         name,
                         b"' condition : ",
-                        why.as_bytes(),
+                        why.as_slice(),
                         b".",
                     ];
                     return fail(context, &parts);

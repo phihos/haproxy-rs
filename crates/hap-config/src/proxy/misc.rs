@@ -3,6 +3,7 @@
 //! C: cfgparse-listen.c: proxy_parse_capture(), proxy_parse_monitor(),
 //! proxy_parse_be_opts(), proxy.c: proxy_parse_declare(), proxy_parse_guid()
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::text::invalid_name_char;
 use hap_sample::acl::Condition;
@@ -266,7 +267,7 @@ fn monitor(line: &mut Line) -> Outcome {
             b" ",
             what,
             b"' condition : ",
-            why.as_bytes(),
+            why.as_slice(),
             b".",
         ])
     })?;
@@ -378,10 +379,10 @@ pub(super) fn finish_server_state(
         StateSource::Global if global.state_files.server_state_file.is_some() => {}
         StateSource::None => {}
         StateSource::Global => {
-            diag.warning(format!(
+            diag.warning(msg!(
                 "backend '{}' configured to load server state file from global section \
                  'server-state-file' directive. Unfortunately, 'server-state-file' is not set!",
-                String::from_utf8_lossy(&proxy.name)
+                &proxy.name
             ));
             return ErrorCode::WARN;
         }
@@ -405,7 +406,7 @@ pub(super) fn truncate_cookie(
 ) -> ErrorCode {
     let limit = global.tune.cookie_len.map_or(64, |n| n.get().max(0) as u32);
     let kind = proxy.type_name();
-    let name = String::from_utf8_lossy(&proxy.name);
+    let name = &proxy.name;
     let Some((_, length)) = &mut proxy.captures.cookie else {
         return ErrorCode::empty();
     };
@@ -413,8 +414,11 @@ pub(super) fn truncate_cookie(
         return ErrorCode::empty();
     }
     *length = limit.saturating_sub(1);
-    diag.warning(format!(
-        "truncating capture length to {length} bytes for {kind} '{name}'."
+    diag.warning(msg!(
+        "truncating capture length to {} bytes for {} '{}'.",
+        length,
+        kind,
+        name
     ));
     ErrorCode::WARN
 }
@@ -430,10 +434,11 @@ pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
         ("monitor-uri", proxy.monitor.uri.is_some()),
     ];
     for (statement, _) in statements.iter().filter(|(_, there)| *there) {
-        diag.warning(format!(
-            "'{statement}' statement ignored for {} '{}' as it requires HTTP mode.",
+        diag.warning(msg!(
+            "'{}' statement ignored for {} '{}' as it requires HTTP mode.",
+            statement,
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
     }
 }

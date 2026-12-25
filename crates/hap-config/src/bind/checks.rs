@@ -3,6 +3,7 @@
 //! C: listener.c: bind_parse_args_list(), proxy.c: proxy_finalize(),
 //! ssl_sock.c: ssl_sock_prepare_bind_conf()
 
+use hap_core::msg;
 use std::collections::HashMap;
 
 use hap_core::addr::{Address, Protocol, SockType};
@@ -155,17 +156,17 @@ pub(crate) fn finalize(
     if front.mode == Mode::Http && global.tune.bufsize < 16384 {
         for (list, how) in [(tls.npn.as_ref(), "NPN"), (alpn.as_ref(), "ALPN")] {
             if contains(list, b"\x02h2") {
-                let middle = format!("' enables HTTP/2 via {how} at [");
-                let tail = format!(
+                let middle = msg!("' enables HTTP/2 via {} at [", how);
+                let tail = msg!(
                     "], so global.tune.bufsize must be at least 16384 bytes ({} now).",
                     global.tune.bufsize
                 );
                 diag.alert(cat(&[
                     b"HTTP frontend '",
                     front.name,
-                    middle.as_bytes(),
+                    middle.as_slice(),
                     &place,
-                    tail.as_bytes(),
+                    tail.as_slice(),
                 ]));
                 found.errors += 1;
             }
@@ -271,9 +272,9 @@ pub(crate) fn finalize(
                 );
                 let reusable = reusable && global.reuseport && !(ipv6 && global.no_ipv6_reuseport);
                 let disabled = |what: &str| {
-                    let middle = format!("]: Disabling {what} for listener in ");
-                    let tail = format!(" because SO_REUSEPORT is disabled for {name} protocol.");
-                    cat(&[b"[", &place, middle.as_bytes(), &named, tail.as_bytes()])
+                    let middle = msg!("]: Disabling {} for listener in ", what);
+                    let tail = msg!(" because SO_REUSEPORT is disabled for {} protocol.", name);
+                    cat(&[b"[", &place, middle.as_slice(), &named, tail.as_slice()])
                 };
                 let mut shards = match bind.shards {
                     BindShards::ByThread if reusable => threads,
@@ -301,8 +302,8 @@ pub(crate) fn finalize(
     if let Some(prefix) = &bind.guid_prefix {
         let owner = cat(&[b"listener ", front.name, b" (", &place, b")"]);
         for index in 0..listeners {
-            let number = format!("-{index}");
-            let guid = cat(&[prefix, number.as_bytes()]);
+            let number = msg!("-{}", index);
+            let guid = cat(&[prefix, number.as_slice()]);
             let error = if guid.len() > 127 {
                 Some(b"invalid length".to_vec())
             } else if let Some(bad) = invalid_name_char(&guid) {
@@ -360,7 +361,7 @@ struct Line<'a> {
 
 impl Line<'_> {
     /// `Proxy 'x': <head> '<bind>' at [file:line]<tail>`
-    fn message(&self, head: impl AsRef<[u8]>, tail: &str) -> Vec<u8> {
+    fn message(&self, head: impl AsRef<[u8]>, tail: impl AsRef<[u8]>) -> Vec<u8> {
         let line = self.bind.line.to_string();
         cat(&[
             b"Proxy '",
@@ -374,7 +375,7 @@ impl Line<'_> {
             b":",
             line.as_bytes(),
             b"]",
-            tail.as_bytes(),
+            tail.as_ref(),
         ])
     }
 }
@@ -420,9 +421,9 @@ pub(crate) fn prepare(
         ));
     }
     if tls.generate_certificates && !tls.has_default() {
-        let place = format!(
+        let place = msg!(
             "' and 'generate-certificates' option at [{}:{}] (use 'crt').",
-            String::from_utf8_lossy(&bind.file),
+            &bind.file,
             bind.line
         );
         diag.alert(cat(&[
@@ -430,7 +431,7 @@ pub(crate) fn prepare(
             front.name,
             b"': no SSL certificate specified for bind '",
             &bind.argument,
-            place.as_bytes(),
+            place.as_slice(),
         ]));
         return true;
     }
@@ -460,14 +461,14 @@ pub(crate) fn prepare(
     if tls.generate_certificates {
         match &tls.ca_sign_file {
             None => {
-                let at = format!(":{}].", bind.line);
+                let at = msg!(":{}].", bind.line);
                 diag.alert(cat(&[
                     b"Proxy '",
                     front.name,
                     b"': cannot enable certificate generation, no CA certificate File configured \
                       at [",
                     &bind.file,
-                    at.as_bytes(),
+                    at.as_slice(),
                 ]));
                 failed = true;
             }
@@ -485,9 +486,9 @@ pub(crate) fn prepare(
                     }
                 }
                 if let Err(why) = loaded {
-                    let at = format!(
+                    let at = msg!(
                         "' at [{}:{}]. Chain loading failed: ",
-                        String::from_utf8_lossy(&bind.file),
+                        &bind.file,
                         bind.line
                     );
                     diag.alert(cat(&[
@@ -495,7 +496,7 @@ pub(crate) fn prepare(
                         front.name,
                         b"': Failed to read CA certificate file '",
                         file,
-                        at.as_bytes(),
+                        at.as_slice(),
                         &why,
                     ]));
                     failed = true;
@@ -541,8 +542,8 @@ fn refused_lists(line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
     .into_iter()
     .filter_map(|(what, list, accepts)| {
         let list = list.filter(|l| !accepts(l))?;
-        let head = format!("unable to set {what} to '");
-        Some([head.as_bytes(), list, b"' for bind"].concat())
+        let head = msg!("unable to set {} to '", what);
+        Some([head.as_slice(), list, b"' for bind"].concat())
     })
     .collect()
 }
@@ -597,10 +598,11 @@ fn check_versions(line: &Line, diag: &mut Diagnostics) -> (u8, u8) {
             let below = name(max).unwrap_or_default();
             diag.warning(line.message(
                 "Ambiguous configuration for bind",
-                &format!(
+                &msg!(
                     ": the ssl-min-ver value is not configured and the ssl-max-ver value is lower \
                      than the default ssl-min-ver value (TLSv1.2). Setting the ssl-min-ver to \
-                     {below}. Use 'ssl-min-ver' to fix this."
+                     {}. Use 'ssl-min-ver' to fix this.",
+                    below
                 ),
             ));
             min = max;
@@ -614,7 +616,10 @@ fn check_versions(line: &Line, diag: &mut Diagnostics) -> (u8, u8) {
     for hole in &range.holes {
         diag.warning(line.message(
             "SSL/TLS versions range not contiguous for bind",
-            &format!(". Hole find for {hole}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix."),
+            &msg!(
+                ". Hole find for {}. Use only 'ssl-min-ver' and 'ssl-max-ver' to fix.",
+                hole
+            ),
         ));
     }
     if !range.any {

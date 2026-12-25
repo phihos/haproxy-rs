@@ -1,6 +1,7 @@
 //! The actions about timeouts, marks, addresses and the like.
 //! C: http_act.c, tcp_act.c, action.c, log.c: do_log_parse_act()
 
+use hap_core::msg;
 use hap_core::number::strtol;
 use hap_core::units::{TimeError, parse_size_u32};
 use hap_sample::place::{source_names, val};
@@ -40,11 +41,11 @@ fn delay(a: &mut Args, rule: &[u8], zero: &[u8]) -> Result<Delay, Vec<u8>> {
     let text = a.peek(0);
     let range = |what: &str, limit: &str| {
         [
-            format!("timer {what} in argument '").as_bytes(),
+            &msg!("timer {} in argument '", what),
             text,
             b"' to rule ",
             rule,
-            format!(" ({limit})").as_bytes(),
+            &msg!(" ({})", limit),
         ]
         .concat()
     };
@@ -266,8 +267,8 @@ pub(super) fn do_log(a: &mut Args) -> Parsed {
             _ => break,
         };
         if a.peek(1).is_empty() {
-            let tail = format!("': {expects}");
-            return Err([b"action '", a.action(), tail.as_bytes()].concat());
+            let tail = msg!("': {}", expects);
+            return Err([b"action '", a.action(), tail.as_slice()].concat());
         }
         *target = Some(a.peek(1).to_vec());
         a.at += 2;
@@ -477,11 +478,11 @@ pub(super) fn do_resolve(a: &mut Args) -> Parsed {
     // The same places for the rules of `tcp-request content`.
     if name.fetch.places() & RuleSet::Request.places(a.proxy.caps) == 0 {
         let last = a.word(a.at.saturating_sub(1));
-        let tail = format!(
+        let tail = msg!(
             "' extracts information from '{}', none of which is available here",
             source_names(name.fetch.use_bits)
         );
-        return Err([b"fetch method '", last, tail.as_bytes()].concat());
+        return Err([b"fetch method '", last, tail.as_slice()].concat());
     }
     Ok(Action::DoResolve {
         variable,

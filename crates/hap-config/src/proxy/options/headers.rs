@@ -2,6 +2,7 @@
 //! and `forwarded`.
 //! C: http_ext.c
 
+use hap_core::msg;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use hap_core::addr::IpFamily;
@@ -222,9 +223,13 @@ pub(super) fn forwarded(line: &mut Line, mut state: Line2) -> Outcome {
     ] {
         if port.is_some() && node.is_none() {
             *port = None;
-            let tail = format!("' : '{port_name}' will be ignored because both {names} are unset");
+            let tail = msg!(
+                "' : '{}' will be ignored because both {} are unset",
+                port_name,
+                names
+            );
             line.context
-                .warning(&[b" : 'option ", line.statement.arg(1), tail.as_bytes()]);
+                .warning(&[b" : 'option ", line.statement.arg(1), tail.as_slice()]);
             state.warned = true;
         }
     }
@@ -244,7 +249,7 @@ pub(in crate::proxy) fn check_headers(
     proxy: &mut Proxy,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
-    let name = String::from_utf8_lossy(&proxy.name).into_owned();
+    let name = proxy.name.to_vec();
     let kind = proxy.type_name();
     if proxy.mode != Mode::Http && !proxy.http_upgrade {
         let options = &mut proxy.options;
@@ -254,8 +259,11 @@ pub(in crate::proxy) fn check_headers(
             ("originalto", options.originalto.take().is_some()),
         ] {
             if set {
-                diag.warning(format!(
-                    "'option {option}' ignored for {kind} '{name}' as it requires HTTP mode."
+                diag.warning(msg!(
+                    "'option {}' ignored for {} '{}' as it requires HTTP mode.",
+                    option,
+                    kind,
+                    name
                 ));
                 status |= ErrorCode::WARN;
             }
@@ -267,10 +275,7 @@ pub(in crate::proxy) fn check_headers(
     };
     if proxy.caps.contains(Caps::BE) {
         let (file, line) = (fields.file.clone(), fields.line);
-        let at = format!(
-            "{kind} '{name}' [{}:{line}]",
-            String::from_utf8_lossy(&file)
-        );
+        let at = msg!("{} '{}' [{}:{}]", kind, name, &file, line);
         let surroundings = Surroundings {
             system,
             gai,
@@ -294,20 +299,20 @@ pub(in crate::proxy) fn check_headers(
             });
             match parsed {
                 Err(error) => {
-                    let head = format!("{at}: failed to parse 'option forwarded' expression '");
-                    let tail = format!("' in : {error}.");
-                    diag.alert([head.as_bytes(), text, tail.as_bytes()].concat());
+                    let head = msg!("{}: failed to parse 'option forwarded' expression '", at);
+                    let tail = msg!("' in : {}.", error);
+                    diag.alert([head.as_slice(), text, tail.as_slice()].concat());
                     status |= ErrorCode::ALERT_FATAL;
                 }
                 Ok(expr) => {
                     if expr.fetch.places() & val::BE_HRQ_HDR == 0 {
-                        let head = format!("{at}: in 'option forwarded' sample expression '");
-                        let tail = format!(
+                        let head = msg!("{}: in 'option forwarded' sample expression '", at);
+                        let tail = msg!(
                             "' : some args extract information from '{}', none of which is \
                              available here.",
                             place::place_name(expr.fetch.use_bits)
                         );
-                        diag.warning([head.as_bytes(), text, tail.as_bytes()].concat());
+                        diag.warning([head.as_slice(), text, tail.as_slice()].concat());
                         status |= ErrorCode::WARN;
                     }
                     *field = Some(ForwardedValue::Compiled(Box::new(expr)));

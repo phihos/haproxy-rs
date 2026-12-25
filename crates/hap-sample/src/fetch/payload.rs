@@ -9,6 +9,7 @@ use crate::expr::ParseEnv;
 use crate::place::use_;
 use crate::registry::{CheckFn, Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Data, Sample, SmpType as T, flag, opt};
+use hap_core::msg;
 use hap_core::number::read_i64;
 
 const L6: u32 = use_::L6REQ | use_::L6RES;
@@ -138,11 +139,11 @@ fn unsigned(args: &[Arg], at: usize) -> usize {
     args.sint_at(at).map_or(0, |v| v as u32 as usize)
 }
 
-fn check_payload(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_payload(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let range = 0..=i64::from(i32::MAX);
     for (at, what) in ["offset", "length"].into_iter().enumerate() {
         if !range.contains(&args.sint_at(at).unwrap_or(0)) {
-            return Err(format!("payload {what} must be between 0 and {}", i32::MAX));
+            return Err(msg!("payload {} must be between 0 and {}", what, i32::MAX));
         }
     }
     Ok(())
@@ -175,15 +176,15 @@ fn payload(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 
 /// Checks `(<offset>,<length>[,[+-]<offset2>])` and packs the third as
 /// `offset2 * 2 + relative`.
-fn check_lv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_lv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     const MAX: i64 = i32::MAX as i64;
     let first = args.sint_at(0).unwrap_or(0);
     let length = args.sint_at(1).unwrap_or(0);
     if !(0..=MAX).contains(&first) {
-        return Err(format!("payload offset1 must be between 0 and {MAX}"));
+        return Err(msg!("payload offset1 must be between 0 and {}", MAX));
     }
     if !(1..=MAX).contains(&length) {
-        return Err(format!("payload length must be between 1 and {MAX}"));
+        return Err(msg!("payload length must be between 1 and {}", MAX));
     }
     let Some(text) = args.str_at(2).filter(|t| !t.is_empty()) else {
         return Ok(());
@@ -192,16 +193,16 @@ fn check_lv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
     let text = text.split(|&c| c == 0).next().unwrap_or_default();
     let (second, used) = read_i64(text);
     if used < text.len() {
-        return Err("payload offset2 is not a number".to_string());
+        return Err("payload offset2 is not a number".into());
     }
     if !(-2 * MAX..=MAX).contains(&second) {
-        return Err("payload offset2 out of range".to_string());
+        return Err("payload offset2 out of range".into());
     }
     if first + length + second < 0 {
-        return Err("payload offset2 too negative".to_string());
+        return Err("payload offset2 too negative".into());
     }
     if relative && first + length + second > MAX {
-        return Err("payload offset2 too large".to_string());
+        return Err("payload offset2 too large".into());
     }
     args[2] = Arg::Sint(second * 2 + i64::from(relative));
     Ok(())
@@ -321,9 +322,9 @@ fn rdp_cookie_cnt(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool
 }
 
 /// Rewrites `(<token>[,<occurrence>])` as two integers.
-fn check_distcc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_distcc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let Some(&[a, b, c, d]) = args.str_at(0) else {
-        return Err("token name must be exactly 4 characters".to_string());
+        return Err("token name must be exactly 4 characters".into());
     };
     // C adds up `char`s, which are signed.
     let token = [a, b, c, d].iter().fold(0u32, |t, &byte| {

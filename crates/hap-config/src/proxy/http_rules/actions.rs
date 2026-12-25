@@ -3,6 +3,7 @@
 //! and the argument context, so that other rule sets can register them.
 //! C: the `action_kw_list` tables of http_act.c, tcp_act.c and vars.c
 
+use hap_core::msg;
 use hap_sample::acl::Condition;
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::logformat::{self, LogFormat, options};
@@ -123,7 +124,7 @@ fn lua_action(a: &mut Args) -> Parsed {
     for _ in 0..count {
         let word = a.peek(0);
         if word.is_empty() {
-            return Err(format!("expect {count} arguments").into_bytes());
+            return Err(msg!("expect {} arguments", count));
         }
         args.push(word.to_vec());
         a.at += 1;
@@ -168,7 +169,6 @@ impl<'w> Args<'_, '_, 'w> {
             logformat::compile(text, env, forced, places)
         })
         .map(Box::new)
-        .map_err(String::into_bytes)
     }
 
     /// A log-format word in the HTTP encoding.
@@ -190,7 +190,7 @@ impl<'w> Args<'_, '_, 'w> {
             Expr::parse(words, &mut at, env)
         });
         self.at = at;
-        parsed.map(Box::new).map_err(String::into_bytes)
+        parsed.map(Box::new)
     }
 
     /// An expression which must be available at one of `places`. The message
@@ -213,11 +213,11 @@ impl<'w> Args<'_, '_, 'w> {
         let expr = self.expression_in(arguments)?;
         if expr.fetch.places() & places == 0 {
             let name = name.unwrap_or_else(|| self.word(self.at.saturating_sub(1)));
-            let tail = format!(
+            let tail = msg!(
                 "' extracts information from '{}', none of which is available here",
                 source_names(expr.fetch.use_bits)
             );
-            return Err([b"fetch method '", name, tail.as_bytes()].concat());
+            return Err([b"fetch method '", name, tail.as_slice()].concat());
         }
         Ok(expr)
     }

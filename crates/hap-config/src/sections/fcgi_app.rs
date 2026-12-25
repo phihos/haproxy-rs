@@ -4,6 +4,7 @@
 //! Only reading and checking: what runs later takes over [`FcgiApp`] and
 //! [`FcgiFilter`], and until then a start refuses these settings.
 
+use hap_core::msg;
 use std::sync::Arc;
 
 use hap_core::number::atol;
@@ -159,14 +160,15 @@ impl FcgiApps {
     /// ends it.
     pub(crate) fn check(&self, diag: &mut Diagnostics) -> bool {
         for app in self.list.iter().rev() {
-            let name = String::from_utf8_lossy(&app.name);
+            let name = &app.name;
             if app.docroot.is_none() {
-                diag.alert(format!("fcgi-app '{name}': no docroot configured."));
+                diag.alert(msg!("fcgi-app '{}': no docroot configured.", name));
                 return false;
             }
             if !app.mpxs_conns && !app.get_values && app.max_reqs > 1 {
-                diag.warning(format!(
-                    "fcgi-app '{name}': multiplexing not supported, ignore the option 'max-reqs'."
+                diag.warning(msg!(
+                    "fcgi-app '{}': multiplexing not supported, ignore the option 'max-reqs'.",
+                    name
                 ));
             }
         }
@@ -246,14 +248,14 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         .map(|app| (app.file.clone(), app.line))
         .collect();
     for (file, line) in others {
-        let place = format!(":{line}.");
+        let place = msg!(":{}.", line);
         let mut message = b"Parsing [".to_vec();
         message.extend_from_slice(context.file);
-        message.extend(format!(":{}]: fcgi-app section '", context.line).into_bytes());
+        message.extend(msg!(":{}]: fcgi-app section '", context.line));
         message.extend_from_slice(name);
         message.extend_from_slice(b"' has the same name as another one declared at ");
         message.extend(file);
-        message.extend(place.into_bytes());
+        message.extend(place);
         context.diag.alert(message);
         status |= ErrorCode::ALERT_FATAL;
     }
@@ -299,7 +301,7 @@ fn path_info(context: &mut Context, statement: &Statement) -> ErrorCode {
         }
         Err(error) => {
             current(context).path_info = None;
-            refuse(context, &[b" : '", value, b"' : ", error.as_bytes(), b"."])
+            refuse(context, &[b" : '", value, b"' : ", error.as_slice(), b"."])
         }
     }
 }
@@ -344,7 +346,7 @@ fn acl(context: &mut Context, statement: &Statement) -> ErrorCode {
                 b" : error detected while parsing ACL '",
                 name,
                 b"' : ",
-                error.as_bytes(),
+                error.as_slice(),
                 b".",
             ],
         ),
@@ -379,8 +381,8 @@ fn rule(
                 // C has no message for a word which is neither.
                 let error = failed
                     .and_then(Result::err)
-                    .unwrap_or_else(|| "(null)".to_string());
-                status = refuse(context, &[b" : '", name, b"' : ", error.as_bytes(), b"."]);
+                    .unwrap_or_else(|| b"(null)".to_vec());
+                status = refuse(context, &[b" : '", name, b"' : ", error.as_slice(), b"."]);
             }
         }
     }
@@ -602,7 +604,7 @@ pub(crate) fn compile(
                     match parsed {
                         Ok(format) => Some(Arc::new(format)),
                         Err(error) => {
-                            let parts = [&head[..], error.as_bytes(), b"."];
+                            let parts = [&head[..], error.as_slice(), b"."];
                             *message = Some(parts.concat());
                             break;
                         }

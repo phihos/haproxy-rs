@@ -6,9 +6,10 @@ use crate::args::{Arg, ArgType as A, Args, NONE, Spec};
 use crate::expr::ParseEnv;
 use crate::registry::{Conv, later_conv as conv, spec};
 use crate::sample::SmpType as T;
+use hap_core::msg;
 use hap_core::number::{read_uint, str2ui_unchecked};
 
-use super::{c_str, shown};
+use super::c_str;
 
 /// The wire types a field may be read as, in the order of `PBUF_T_*`, which
 /// starts at 1.
@@ -19,7 +20,7 @@ const PROTOBUF_TYPES: [&str; 15] = [
 
 /// Leaves the number of the type, `binary` by default
 /// (`sample_conv_protobuf_check`).
-fn check_protobuf(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_protobuf(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let kind = match args.str_at(1) {
         None => 1,
         Some(name) => {
@@ -29,7 +30,7 @@ fn check_protobuf(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
                 .iter()
                 .skip(1)
                 .position(|t| t.as_bytes() == name)
-                .ok_or_else(|| format!("Wrong protocol buffer type '{}'", shown(name)))?;
+                .ok_or_else(|| msg!("Wrong protocol buffer type '{}'", name))?;
             at as i64 + 2
         }
     };
@@ -49,7 +50,7 @@ const FIX_TAGS: [(&str, u32); 6] = [
     ("SenderCompID", 49),
 ];
 
-fn check_fix_tag(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_fix_tag(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let text = args.str_at(0).unwrap_or_default();
     let (number, used) = read_uint(text);
     let tag = if used == text.len() && number != 0 {
@@ -60,7 +61,7 @@ fn check_fix_tag(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
             .find(|(name, _)| name.as_bytes().eq_ignore_ascii_case(text))
             .map(|&(_, tag)| tag)
     };
-    let tag = tag.ok_or_else(|| format!("Unknown FIX tag name '{}'", shown(c_str(text))))?;
+    let tag = tag.ok_or_else(|| msg!("Unknown FIX tag name '{}'", text))?;
     args[0] = Arg::Sint(tag.into());
     Ok(())
 }
@@ -148,7 +149,7 @@ const MQTT_PACKET_FIELDS: [&str; 15] = [
 
 /// Leaves the numbers of the packet type and the field
 /// (`sample_conv_mqtt_field_value_check`).
-fn check_mqtt_field(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_mqtt_field(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let kind = args.str_at(0).unwrap_or_default();
     let field = args.str_at(1).unwrap_or_default();
     // `strl2ui` checks nothing: every byte counts as a digit
@@ -161,17 +162,17 @@ fn check_mqtt_field(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String>
             .position(|t| t.as_bytes().eq_ignore_ascii_case(kind))
             .map(|at| at + 1)
     };
-    let id = id.ok_or_else(|| format!("Unknown MQTT type '{}'", shown(c_str(kind))))?;
+    let id = id.ok_or_else(|| msg!("Unknown MQTT type '{}'", kind))?;
     let fields = MQTT_PACKET_FIELDS[id - 1];
     let found = MQTT_FIELDS
         .iter()
         .position(|f| f.as_bytes().eq_ignore_ascii_case(field))
         .filter(|&at| fields.split(' ').any(|f| f == MQTT_FIELDS[at]));
     let Some(at) = found else {
-        return Err(format!(
+        return Err(msg!(
             "Unknown MQTT field name '{}' for packet type '{}'",
-            shown(c_str(field)),
-            shown(c_str(kind))
+            field,
+            kind
         ));
     };
     args.clear();

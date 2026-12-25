@@ -40,8 +40,3 @@ pub(crate) const TABLES: &[&[Conv]] = &[
 fn c_str(text: &[u8]) -> &[u8] {
     text.split(|&c| c == 0).next().unwrap_or_default()
 }
-
-/// An argument as a message shows it.
-fn shown(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(c_str(text))
-}

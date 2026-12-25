@@ -114,7 +114,7 @@ pub trait Context {
             tm: hap_core::time::gmtime(seconds),
             seconds,
             offset: 0,
-            zone: "UTC".to_string(),
+            zone: "UTC".into(),
         }
     }
 

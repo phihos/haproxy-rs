@@ -332,8 +332,7 @@ fn request(
     if !host.is_empty() {
         let format = with_env(context, proxy, ArgContext::Tck, |env| {
             logformat::compile(host, env, 0, val::BE_CHK_RUL)
-        })
-        .map_err(String::into_bytes)?;
+        })?;
         send.headers.push((b"host".to_vec(), Arc::new(format)));
     }
     Ok(Step {
@@ -441,9 +440,7 @@ const PGSQL_REQUEST: &str = "%[var(check.plen),htonl,hex]00030000757365720\
 0%[var(check.username),hex]0000";
 
 fn regex(pattern: &str) -> Result<Arc<Regex>, Vec<u8>> {
-    Regex::new(pattern.as_bytes(), false)
-        .map(Arc::new)
-        .map_err(String::into_bytes)
+    Regex::new(pattern.as_bytes(), false).map(Arc::new)
 }
 
 /// Writes the steps of a protocol.

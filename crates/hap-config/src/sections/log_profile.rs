@@ -2,6 +2,7 @@
 //! step of a transaction.
 //! C: log.c: cfg_parse_log_profile(), log_profile_postcheck()
 
+use hap_core::msg;
 use std::collections::BTreeMap;
 
 use hap_core::text::invalid_name_char;
@@ -101,19 +102,24 @@ impl LogProfile {
                         }
                         _ => None,
                     });
-                    let (file, line) = structured.map_or(("(null)", 0), |f| (&f.file, f.line));
-                    let message = format!(
-                        "'on {} {what}' in file '{file}' at line {line}: error while configuring \
+                    let (file, line) =
+                        structured.map_or((&b"(null)"[..], 0), |f| (&f.file[..], f.line));
+                    let message = msg!(
+                        "'on {} {}' in file '{}' at line {}: error while configuring \
                          format alias '{}'",
                         STEPS[at],
+                        what,
+                        file,
+                        line,
                         backend_alias.unwrap_or_default()
                     );
-                    return Err(message.into_bytes());
+                    return Err(message);
                 }
             }
         }
         for warning in env.warnings {
-            diag.diag_warning(warning.message.trim_end_matches('\n'));
+            let message = &warning.message;
+            diag.diag_warning(message.strip_suffix(b"\n").unwrap_or(message));
         }
         Ok(())
     }
@@ -197,19 +203,17 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         profiles.current = at;
         let other = &profiles.list[at];
         let message = [
-            format!(
+            &msg!(
                 "Parsing [{}:{}]: log-profile section '",
-                String::from_utf8_lossy(context.file),
+                context.file,
                 context.line
-            )
-            .as_bytes(),
+            ),
             name,
-            format!(
+            &msg!(
                 "' has the same name as another log-profile section declared at {}:{}.",
-                String::from_utf8_lossy(&other.file),
+                &other.file,
                 other.line
-            )
-            .as_bytes(),
+            ),
         ]
         .concat();
         context.diag.alert(message);
@@ -232,14 +236,15 @@ fn on(context: &mut Context, statement: &Statement) -> ErrorCode {
     let Some(at) = STEPS.iter().position(|s| s.as_bytes() == step_name) else {
         let extra = STEPS[FIRST_EXTRA..]
             .iter()
-            .map(|s| format!("'{s}'"))
+            .map(|s| msg!("'{}'", s))
             .collect::<Vec<_>>()
-            .join(", ");
-        let tail = format!(
+            .join(&b", "[..]);
+        let tail = msg!(
             "' expects a log step.\nexpected values are: 'accept', 'request', 'connect', \
-             'response', 'close', 'error' or 'any'.\nOr one of the additional log steps: {extra}."
+             'response', 'close', 'error' or 'any'.\nOr one of the additional log steps: {}.",
+            extra
         );
-        context.alert(&[b": '", statement.arg(0), tail.as_bytes()]);
+        context.alert(&[b": '", statement.arg(0), tail.as_slice()]);
         return ErrorCode::ALERT_FATAL;
     };
     // C keeps only the first line of a step of the rules; a later one is
@@ -292,13 +297,9 @@ fn step_words(context: &mut Context, statement: &Statement, step: &mut Step) -> 
         match compile(context, text) {
             Ok(format) => *target = Some(format),
             Err(why) => {
-                let message = format!(": failed to parse logformat: {why}.");
+                let message = msg!(": failed to parse logformat: {}.", why);
                 // This one C writes with a capital.
-                let place = format!(
-                    "Parsing [{}:{}]",
-                    String::from_utf8_lossy(context.file),
-                    context.line
-                );
+                let place = msg!("Parsing [{}:{}]", context.file, context.line);
                 context.diag.alert([place, message].concat());
                 return ErrorCode::ALERT_FATAL;
             }
@@ -321,7 +322,7 @@ fn step_words(context: &mut Context, statement: &Statement, step: &mut Step) -> 
 }
 
 /// A format of no proxy: names which need one to be resolved are refused.
-fn compile(context: &mut Context, text: &[u8]) -> Result<LogFormat, String> {
+fn compile(context: &mut Context, text: &[u8]) -> Result<LogFormat, Vec<u8>> {
     let mut none = Proxy::of_global();
     let forced = options::MANDATORY | options::MERGE_SPACES;
     with_env(context, &mut none, ArgContext::Log, |env| {
@@ -333,7 +334,7 @@ fn compile(context: &mut Context, text: &[u8]) -> Result<LogFormat, String> {
             http: true,
             defaults: true,
             kind: "",
-            id: "",
+            id: b"",
         };
         format.check(anyone, env);
         Ok(format)

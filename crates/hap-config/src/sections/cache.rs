@@ -1,6 +1,7 @@
 //! `cache <name>` sections.
 //! C: cache.c: cfg_parse_cache, cfg_post_parse_section_cache
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 
 use crate::diag::ErrorCode;
@@ -188,8 +189,8 @@ fn total_max_size(context: &mut Context, value: &[u8]) -> ErrorCode {
     };
     let most = u32::MAX >> 20;
     if size > u64::from(most) {
-        let tail = format!(") must not be greater than {most}");
-        context.warning(&[b": \"total-max-size\" (", value, tail.as_bytes()]);
+        let tail = msg!(") must not be greater than {}", most);
+        context.warning(&[b": \"total-max-size\" (", value, tail.as_slice()]);
         return ErrorCode::ABORT;
     }
     // Megabytes.
@@ -315,7 +316,7 @@ fn close(context: &mut Context) -> ErrorCode {
         // A 256th of the store.
         cache.max_object_size = bytes >> 8;
     } else if cache.max_object_size > bytes / 2 {
-        let message = format!(
+        let message = msg!(
             "\"max-object-size\" is limited to an half of \"total-max-size\" => {}",
             bytes / 2
         );

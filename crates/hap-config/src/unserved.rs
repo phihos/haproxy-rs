@@ -4,6 +4,7 @@
 //! that adds the entry, and at the end this module goes.
 
 use crate::diag::Diagnostics;
+use hap_core::msg;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
@@ -43,11 +44,11 @@ impl Unserved {
     /// Alerts about every entry. True if there is one: the start must end.
     pub fn refuse(&self, diag: &mut Diagnostics) -> bool {
         for setting in &self.0 {
-            let place = format!(":{}] : '", setting.line);
+            let place = msg!(":{}] : '", setting.line);
             let message = [
                 b"parsing [",
                 &setting.file[..],
-                place.as_bytes(),
+                place.as_slice(),
                 &setting.keyword,
                 b"' is not served yet by this implementation, not starting.",
             ];

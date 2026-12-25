@@ -34,10 +34,11 @@ use super::sample::with_env;
 use super::{Caps, Mode, Proxies, Proxy};
 use crate::diag::Diagnostics;
 use crate::global::{ParserEnv, System};
+use hap_core::msg;
 pub(super) use network::{header_source, source_address};
 use options::{EXTRA, OPTIONS};
 pub use settings::*;
-use target::{Prefix, Problem, Target, lossy};
+use target::{Prefix, Problem, Target};
 pub(crate) use validate::prepare_peer_tls;
 pub(super) use validate::{
     HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_servers, post_check,
@@ -784,14 +785,14 @@ fn apply_options(
 
 /// Parses `text` as an expression that is evaluated for each connection to the
 /// server (`parse_srv_expr()`).
-fn server_expression(line: &mut Line, text: &[u8]) -> Result<Expr, String> {
+fn server_expression(line: &mut Line, text: &[u8]) -> Result<Expr, Vec<u8>> {
     let parsed = with_env(line.context, line.proxy, ArgContext::Srv, |env| {
         Expr::parse(&[text], &mut 0, env)
     })?;
     if parsed.fetch.places() & val::BE_SRV_CON == 0 {
-        return Err(format!(
+        return Err(msg!(
             "fetch method '{}' extracts information from '{}', none of which is available here.",
-            String::from_utf8_lossy(text),
+            text,
             source_names(parsed.fetch.use_bits)
         ));
     }
@@ -802,7 +803,7 @@ fn server_expression(line: &mut Line, text: &[u8]) -> Result<Expr, String> {
 fn expressions(
     line: &mut Line,
     settings: &ServerSettings,
-) -> Result<(Option<Expr>, Option<Expr>), String> {
+) -> Result<(Option<Expr>, Option<Expr>), Vec<u8>> {
     let sni_text = settings.ssl.sni.as_deref();
     let pool = settings.pool_conn_name.as_deref();
     let pool = pool.or(sni_text.filter(|_| settings.ssl.enabled == 1));
@@ -915,9 +916,11 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     let (sni, pool_conn_name) = match expressions(line, &parsed.settings) {
         Ok(parsed) => parsed,
         Err(why) => {
-            let message =
-                format!("error detected while parsing sni or pool-conn-name expressions : {why}.");
-            return Err(reject(line, prefix, message.as_bytes()));
+            let message = msg!(
+                "error detected while parsing sni or pool-conn-name expressions : {}.",
+                why
+            );
+            return Err(reject(line, prefix, &message));
         }
     };
     let mut tlvs = std::mem::take(&mut parsed.settings.tlvs);
@@ -927,7 +930,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         });
         match compiled {
             Ok(format) => tlv.compiled = Some(std::sync::Arc::new(format)),
-            Err(why) => return Err(reject(line, prefix, why.as_bytes())),
+            Err(why) => return Err(reject(line, prefix, why.as_slice())),
         }
     }
     parsed.settings.tlvs = tlvs;
@@ -1043,19 +1046,20 @@ impl Proxies {
         for proxy in &self.list {
             let mut cookies = std::collections::BTreeSet::new();
             for server in &proxy.servers {
-                let about = format!(
+                let about = msg!(
                     "parsing [{}:{}] : 'server {}'",
-                    lossy(&server.file),
+                    &server.file,
                     server.line,
-                    lossy(&server.name)
+                    &server.name
                 );
                 if let Some(cookie) = &server.settings.cookie
                     && !server.settings.backup
                     && !cookies.insert(cookie)
                 {
-                    diag.diag_warning(format!(
-                        "{about} : same cookie value is set for a previous non-backup server in \
-                         the same backend, it may break connection persistence"
+                    diag.diag_warning(msg!(
+                        "{} : same cookie value is set for a previous non-backup server in \
+                         the same backend, it may break connection persistence",
+                        about
                     ));
                 }
                 if server.settings.check.enabled && server.settings.check.reuse_pool {
@@ -1070,7 +1074,7 @@ impl Proxies {
                     } else {
                         continue;
                     };
-                    diag.diag_warning(format!("{about}: check-reuse-pool is ineffective {why}."));
+                    diag.diag_warning(msg!("{}: check-reuse-pool is ineffective {}.", about, why));
                 }
             }
         }

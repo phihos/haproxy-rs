@@ -226,12 +226,13 @@ fn rooted(case: &str, files: &std::path::Path) -> String {
 
 /// A format as `http-request return hdr` compiles and checks it.
 fn compile(text: &str, env: &mut ParseEnv) -> Result<LogFormat, String> {
-    let mut format = logformat::compile(text.as_bytes(), env, options::HTTP, val::FE_HRQ_HDR)?;
+    let mut format = logformat::compile(text.as_bytes(), env, options::HTTP, val::FE_HRQ_HDR)
+        .map_err(|e| String::from_utf8_lossy(&e).into_owned())?;
     let proxy = LogProxy {
         http: true,
         defaults: false,
         kind: "frontend",
-        id: "fe",
+        id: b"fe",
     };
     format.check(proxy, env);
     Ok(format)
@@ -278,10 +279,10 @@ fn refusals() {
         let mut env = environment();
         let said = if mode == "lf" {
             match compile(case, &mut env) {
-                Ok(_) => env
-                    .bad_regexes
-                    .first()
-                    .map_or_else(|| "OK".to_string(), |b| b.message("fe")),
+                Ok(_) => env.bad_regexes.first().map_or_else(
+                    || "OK".to_string(),
+                    |b| String::from_utf8_lossy(&b.message(b"fe")).into_owned(),
+                ),
                 Err(e) => e,
             }
         } else {
@@ -289,7 +290,7 @@ fn refusals() {
             words.extend(case.split('\x1f').map(str::as_bytes));
             match AclSet::parse(&words, &mut env) {
                 Ok(_) => "OK".to_string(),
-                Err(e) => e,
+                Err(e) => String::from_utf8_lossy(&e).into_owned(),
             }
         };
         let expected = expected.replace("proxy 'f'", "proxy 'fe'");
@@ -434,7 +435,7 @@ fn lines() {
                     http: true,
                     defaults: false,
                     kind: "frontend",
-                    id: frontend,
+                    id: frontend.as_bytes(),
                 };
                 format.check(proxy, &mut env);
                 let mut line = format.render(&mut ctx, 1024);
@@ -447,7 +448,7 @@ fn lines() {
         );
         let said = match &logged {
             Ok(line) => line.iter().map(|b| format!("{b:02x}")).collect(),
-            Err(e) => e.clone(),
+            Err(e) => String::from_utf8_lossy(e).into_owned(),
         };
         if said != *expected {
             // from where they differ on

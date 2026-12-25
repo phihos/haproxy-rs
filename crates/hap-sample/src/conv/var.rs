@@ -40,8 +40,8 @@ pub(super) const TABLE: &[Conv] = &[
     ),
 ];
 
-fn check(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
-    variable_arg(args, 0, env).map_err(|e| e.unwrap_or_else(|| "(null)".to_string()))?;
+fn check(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
+    variable_arg(args, 0, env).map_err(|e| e.unwrap_or_else(|| "(null)".into()))?;
     let mut flags = 0;
     for word in args.iter().skip(1) {
         let Arg::Str(word) = word else { break };

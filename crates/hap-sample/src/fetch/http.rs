@@ -9,6 +9,7 @@ use crate::registry::{Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Cursor, Data, Meth, Sample, SmpType as T, flag, opt};
 use hap_core::hash::full_hash;
 use hap_core::ip;
+use hap_core::msg;
 use hap_core::number::{parse_i32, str2ui_unchecked, strl2ic};
 use hap_http::message::{Block, LineFlags, MAX_HEADER_HISTORY, Message, RequestLine};
 use hap_http::{params, uri};
@@ -138,10 +139,10 @@ pub(super) const TABLE: &[Fetch] = &[
     fetch("urlp_val", PARAM, None, T::Sint, ALIAS, url_param_val),
 ];
 
-fn check_occurrence(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_occurrence(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let history = MAX_HEADER_HISTORY as i64;
     if args.sint_at(1).is_some_and(|occ| occ < -history) {
-        return Err(format!("header occurrence must be >= -{history}"));
+        return Err(msg!("header occurrence must be >= -{}", history));
     }
     Ok(())
 }
@@ -390,17 +391,17 @@ fn url32_src(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     with_source(smp, ctx, true)
 }
 
-fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let Some(option) = args.first() else {
         return Ok(());
     };
     let Arg::Str(option) = option else {
-        return Err("first argument must be a string".to_string());
+        return Err("first argument must be a string".into());
     };
     let with_mark = match &option[..] {
         b"" => 0,
         b"with_qm" => 1,
-        _ => return Err("supported options are: 'with_qm'".to_string()),
+        _ => return Err("supported options are: 'with_qm'".into()),
     };
     args[0] = Arg::Sint(with_mark);
     Ok(())

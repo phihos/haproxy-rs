@@ -3,6 +3,7 @@
 //! C: stick_table.c: smp_fetch_sc_stkctr(), smp_fetch_src_stkctr() and the
 //! smp_fetch_*() of each value
 
+use hap_core::msg;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
@@ -21,10 +22,11 @@ const ARRAY_SIZE: i64 = 100;
 
 /// The index of a counter array, where the keyword takes one first
 /// (`smp_check_gpc_gpt_idx`).
-pub(crate) fn check_index(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+pub(crate) fn check_index(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.first() {
-        Some(&Arg::Sint(index)) if !(0..ARRAY_SIZE).contains(&index) => Err(format!(
-            "invalid array index {index}, must be between 0 and {}",
+        Some(&Arg::Sint(index)) if !(0..ARRAY_SIZE).contains(&index) => Err(msg!(
+            "invalid array index {}, must be between 0 and {}",
+            index,
             ARRAY_SIZE - 1
         )),
         _ => Ok(()),

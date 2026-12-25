@@ -4,6 +4,7 @@
 use crate::regex::Regex;
 use crate::vars::VarDesc;
 use hap_core::ip;
+use hap_core::msg;
 use hap_core::number::read_i64;
 use hap_core::units;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -137,16 +138,12 @@ pub struct Parsed {
 /// Why a list was rejected.
 #[derive(Debug)]
 pub struct ArgError {
-    pub message: String,
+    pub message: Vec<u8>,
     /// Number of the arguments accepted before the fault.
     pub at_arg: usize,
     /// Those arguments: C has queued the names among them to be looked up
     /// already.
     pub accepted: Vec<Arg>,
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// `parse_dotted_uints()`: numbers separated by dots, as far as a NUL.
@@ -203,10 +200,10 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                     let next = at(pos + 1);
                     if next == 0 {
                         return Err(ArgError {
-                            message: format!(
+                            message: msg!(
                                 "failed to parse '{}' after '{}' as type '{}' at position {}",
-                                text(input.get(pos..).unwrap_or_default()),
-                                text(&word),
+                                input.get(pos..).unwrap_or_default(),
+                                &word,
                                 kind.name(),
                                 out.count + 1
                             ),
@@ -233,7 +230,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
             }
             if parens && !matches!(at(pos), 0 | b',' | b')') {
                 return Err(ArgError {
-                    message: format!(
+                    message: msg!(
                         "too small buffer size to store decoded argument {}, increase bufsize ?",
                         out.count + 1
                     ),
@@ -258,7 +255,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                     break;
                 }
                 return Err(ArgError {
-                    message: format!(
+                    message: msg!(
                         "expected type '{}' at position {}, but got nothing",
                         kind.name(),
                         out.count + 1
@@ -297,9 +294,9 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
             };
             let Some(value) = value else {
                 return Err(ArgError {
-                    message: format!(
+                    message: msg!(
                         "failed to parse '{}' as type '{}' at position {}",
-                        text(&word),
+                        &word,
                         kind.name(),
                         out.count + 1
                     ),
@@ -323,9 +320,11 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
             .get(out.count)
             .map_or("end of arguments", |k| k.name());
         return Err(ArgError {
-            message: format!(
-                "missing arguments (got {}/{}), type '{kind}' expected",
-                out.count, spec.min
+            message: msg!(
+                "missing arguments (got {}/{}), type '{}' expected",
+                out.count,
+                spec.min,
+                kind
             ),
             at_arg: out.count,
             accepted: out.args,
@@ -337,9 +336,9 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
         } else {
             let rest = input.get(pos..).unwrap_or_default();
             let message = if rest.is_empty() {
-                "expected ')'".to_string()
+                "expected ')'".into()
             } else {
-                format!("expected ')' before '{}'", text(rest))
+                msg!("expected ')' before '{}'", rest)
             };
             let at_arg = if out.count > 1 {
                 out.count - 1
@@ -367,9 +366,10 @@ mod tests {
     };
 
     fn error(input: &str, spec: Spec) -> String {
-        parse(input.as_bytes(), spec, 16384)
+        let message = parse(input.as_bytes(), spec, 16384)
             .expect_err("accepted")
-            .message
+            .message;
+        String::from_utf8(message).expect("text")
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `http-request`, `http-response`, `http-after-response` and `redirect`.
 //! C: http_rules.c, http_act.c, cfgparse-listen.c: proxy_parse_http_rules()
 
+use hap_core::msg;
 pub(crate) mod actions;
 pub(crate) mod checks;
 mod headers;
@@ -528,9 +529,12 @@ fn placed_after(context: &mut Context, words: &[&[u8]], earlier: &str) {
     } else {
         "a"
     };
-    let tail =
-        format!("' rule placed after {article} '{earlier}' rule will still be processed before.");
-    context.warning(&[b" : a '", &what, tail.as_bytes()]);
+    let tail = msg!(
+        "' rule placed after {} '{}' rule will still be processed before.",
+        article,
+        earlier
+    );
+    context.warning(&[b" : a '", &what, tail.as_slice()]);
 }
 
 /// `warnif_misplaced_redirect()`. `words` name the line's keyword.
@@ -573,12 +577,13 @@ fn rule(line: &mut Line, set: RuleSet) -> Outcome {
         .last()
         .is_some_and(|r| r.condition.is_none() && r.action.is_final())
     {
-        let text = format!(
-            "]: previous '{keyword}' action is final and has no condition attached, further \
-             entries are NOOP."
+        let text = msg!(
+            "]: previous '{}' action is final and has no condition attached, further \
+             entries are NOOP.",
+            keyword
         );
-        let file = String::from_utf8_lossy(line.context.file);
-        let message = format!("parsing [{file}:{}{text}", line.context.line);
+        let file = line.context.file;
+        let message = msg!("parsing [{}:{}{}", file, line.context.line, text);
         line.context.diag.warning(message);
     }
     let rule = parse(line.context, line.proxy, set, line.statement)?;
@@ -638,35 +643,41 @@ fn redirect_line(line: &mut Line) -> Outcome {
 }
 
 /// The names of the actions scripts have registered for `set`, as `lua.<name>`.
-pub(crate) fn lua_names(context: &Context, set: RuleSet) -> Vec<String> {
+pub(crate) fn lua_names(context: &Context, set: RuleSet) -> Vec<Vec<u8>> {
     let (Some(states), Some(kind)) = (context.lua.as_ref(), set.lua_kind()) else {
         return Vec::new();
     };
     states
         .action_names(kind)
         .iter()
-        .map(|name| format!("lua.{}", String::from_utf8_lossy(name)))
+        .map(|name| msg!("lua.{}", name))
         .collect()
 }
 
 /// The message about a word that is no action.
-fn unknown(set: RuleSet, word: &[u8], lua: &[String]) -> Vec<u8> {
-    let lua: Vec<&str> = lua.iter().map(String::as_str).collect();
+fn unknown(set: RuleSet, word: &[u8], lua: &[Vec<u8>]) -> Vec<u8> {
     let mut list = names::list(set.actions());
-    for name in &lua {
-        list.push_str(&format!(", '{name}'"));
+    for name in lua {
+        list.extend(msg!(", '{}'", name));
     }
-    let head = format!("'{}' expects {list}, but got '", set.keyword());
+    let head = msg!("'{}' expects {}, but got '", set.keyword(), list);
     let missing = if word.is_empty() {
         " (missing argument)"
     } else {
         ""
     };
-    let tail = format!(
-        "'{missing}.{}",
-        names::suggestion(set.actions(), &lua, word)
+    let tail = msg!(
+        "'{}.{}",
+        missing,
+        names::suggestion(
+            set.actions(),
+            &lua.iter()
+                .filter_map(|name| std::str::from_utf8(name).ok())
+                .collect::<Vec<_>>(),
+            word
+        )
     );
-    [head.as_bytes(), word, tail.as_bytes()].concat()
+    [head.as_slice(), word, tail.as_slice()].concat()
 }
 
 /// Whether the runtime does what the action says. Every rule set may use what
@@ -773,8 +784,8 @@ fn parse_words(
     let found = names::lookup(set.actions(), action);
     let registered = found.and_then(|n| Some((n, actions::keyword(n)?)));
     let Some((name, kind)) = lua.map(|kind| ("", kind)).or(registered) else {
-        let file = String::from_utf8_lossy(context.file);
-        let mut message = format!("parsing [{file}:{}]: ", context.line).into_bytes();
+        let file = context.file;
+        let mut message = msg!("parsing [{}:{}]: ", file, context.line);
         let lua = lua_names(context, set);
         message.extend(unknown(set, action, &lua));
         context.diag.alert(message);
@@ -799,11 +810,12 @@ fn parse_words(
     }
     if kind.experimental {
         if !context.global.experimental_allowed {
-            let text = format!(
-                " : '{name}' action is experimental, must be allowed via a global \
-                 'expose-experimental-directives'"
+            let text = msg!(
+                " : '{}' action is experimental, must be allowed via a global \
+                 'expose-experimental-directives'",
+                name
             );
-            context.alert(&[text.as_bytes()]);
+            context.alert(&[text.as_slice()]);
             return Err(Failure::Reported);
         }
         context.global.experimental_used = true;
@@ -855,7 +867,7 @@ fn parse_words(
                     b" ",
                     action,
                     b"' condition : ",
-                    error.as_bytes(),
+                    error.as_slice(),
                     b".",
                 ]);
                 return Err(Failure::Reported);
@@ -901,21 +913,24 @@ fn unreliable(context: &mut Context, condition: &Condition, action: &[u8], word:
         return;
     };
     let from = if acl.name.is_empty() {
-        String::new()
+        Vec::new()
     } else {
-        format!(" (from ACL '{}')", String::from_utf8_lossy(&acl.name))
+        msg!(" (from ACL '{}')", &acl.name)
     };
-    let action = String::from_utf8_lossy(action);
-    let word = String::from_utf8_lossy(word);
-    let text = format!(
-        " : 'http-request {action}' applies when '{keyword}'{from} matches a pattern, which may be \
+    let text = msg!(
+        " : 'http-request {}' applies when '{}'{} matches a pattern, which may be \
          bypassed since HTTP allows many equivalent forms of a same request (case, %-encoding, \
          '//', '/./', '/../', '\\', etc). Only rejecting what was not explicitly accepted is \
-         reliable (e.g. 'http-request {action} unless <accepted>'). If this rule is only an extra \
-         filter, add 'no-warn' before '{word}' to silence this warning. See 'Secure filtering of \
-         HTTP requests' in the configuration manual."
+         reliable (e.g. 'http-request {} unless <accepted>'). If this rule is only an extra \
+         filter, add 'no-warn' before '{}' to silence this warning. See 'Secure filtering of \
+         HTTP requests' in the configuration manual.",
+        action,
+        keyword,
+        from,
+        action,
+        word
     );
-    let message = context.located(&[text.as_bytes()]);
+    let message = context.located(&[text.as_slice()]);
     if context.global.on_unreliable_rules == UnreliableRules::Warn {
         context.diag.warning(message);
     } else {

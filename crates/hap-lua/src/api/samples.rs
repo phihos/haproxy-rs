@@ -145,9 +145,8 @@ fn arguments(
     first: usize,
 ) -> Result<Vec<Arg>, LuaError> {
     let own = txn.proxy();
-    let shown = String::from_utf8_lossy(&own.name).into_owned();
     let proxy = Proxy {
-        name: &shown,
+        name: &own.name,
         defaults: false,
         frontend: own.frontend,
         backend: own.backend,
@@ -172,7 +171,7 @@ fn arguments(
         });
         env.bufsize = txn.sample().map_or(16384, |c| c.bufsize());
         check(&mut args, &mut env)
-            .map_err(|e| bare_error(lua, format!("error in arguments: {e}").as_bytes()))?;
+            .map_err(|e| bare_error(lua, &[&b"error in arguments: "[..], &e].concat()))?;
         if let Some(keyword) = env.unanswered.first() {
             return Err(lua.error_from_host(not_served(keyword)));
         }

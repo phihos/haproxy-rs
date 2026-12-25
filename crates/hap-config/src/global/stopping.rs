@@ -1,6 +1,7 @@
 //! How long stopping takes.
 //! C: proxy.c
 
+use hap_core::msg;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
 use super::{KeywordResult, alert};
@@ -33,7 +34,7 @@ fn delay(context: &mut Context, statement: &Statement) -> Result<u32, super::Key
             }
         };
         alert(&[
-            format!("timer {kind} in argument '").as_bytes(),
+            &msg!("timer {} in argument '", kind),
             value,
             b"' to '",
             keyword,

@@ -1,7 +1,6 @@
 //! Lines of this module as whole configurations; messages and values as the
 //! reference has them.
 
-use super::target::lossy;
 use super::*;
 use crate::cond::{Facts, Switches};
 use crate::diag::ErrorCode;
@@ -79,7 +78,7 @@ fn templates_and_from() {
         .iter()
         .map(|s| {
             (
-                lossy(&s.name).into_owned(),
+                String::from_utf8_lossy(&s.name).into_owned(),
                 s.id,
                 s.settings.backup,
                 s.settings.weight,
@@ -156,7 +155,7 @@ fn settings_nobody_serves() {
         .unserved
         .settings()
         .iter()
-        .map(|s| lossy(&s.keyword).into_owned())
+        .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
         .collect();
     assert_eq!(names, ["default-server agent-check"]);
 }
@@ -259,7 +258,7 @@ fn servers_over_quic() {
         .unserved
         .settings()
         .iter()
-        .map(|s| lossy(&s.keyword).into_owned())
+        .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
         .collect();
     assert!(unserved.is_empty(), "{unserved:?}");
 }

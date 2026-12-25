@@ -4,6 +4,7 @@
 //! C: flt_spoe.c: parse_spoe_flt(), cfg_parse_spoe_*(), spoe_check(),
 //! check_send_spoe_group()
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
@@ -296,18 +297,13 @@ fn tie(
     mut reading: Reading,
     mut agent: Agent,
 ) -> Result<SpoeFilter, Vec<u8>> {
-    let at = [
-        &b" declared at "[..],
-        &agent.file,
-        format!(":{}", agent.line).as_bytes(),
-    ]
-    .concat();
+    let at = [&b" declared at "[..], &agent.file, &msg!(":{}", agent.line)].concat();
     if agent.backend.is_empty() {
         let parts = [b"No backend declared for SPOE agent '", &agent.id[..], b"'"];
         return Err([&parts.concat()[..], &at].concat());
     }
     if agent.processing == 0 {
-        let tail = format!(
+        let tail = msg!(
             ":{}.\n   | While not properly invalid, you will certainly encounter various \
                  problems\n   | with such a configuration. To fix this, please ensure it is set \
                  to a non-zero value.",
@@ -320,7 +316,7 @@ fn tie(
             &agent.id,
             b"' declare at ",
             &agent.file,
-            tail.as_bytes(),
+            tail.as_slice(),
         ];
         context.diag.warning(parts.concat());
     }
@@ -359,7 +355,7 @@ fn tie(
     } else {
         for wanted in &reading.wanted_messages {
             let Some(found) = messages.iter().position(|m| m.id == *wanted) else {
-                let place = format!(":{}", agent.line);
+                let place = msg!(":{}", agent.line);
                 let parts = [
                     b"SPOE agent '",
                     &agent.id[..],
@@ -367,7 +363,7 @@ fn tie(
                     wanted,
                     b"' at ",
                     &agent.file,
-                    place.as_bytes(),
+                    place.as_slice(),
                 ];
                 return Err(parts.concat());
             };
@@ -391,7 +387,7 @@ fn tie(
         match parsed {
             Ok(var) => context.proxies.sample.proc_vars.push(var),
             Err(why) => {
-                let mut why = why.unwrap_or_else(|| "(null)".to_string()).into_bytes();
+                let mut why = why.unwrap_or_else(|| b"(null)".to_vec());
                 // C prints the byte it stopped at as it is, which a `String` cannot hold.
                 let allowed = |c: &&u8| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'.';
                 if let Some(&byte) = name.iter().find(|c| !allowed(c)) {
@@ -435,7 +431,7 @@ fn attach(context: &mut Context, proxy: &Proxy, message: &mut Message) -> Result
             other => other,
         });
     }
-    let place = [&message.file[..], format!(":{}", message.line).as_bytes()].concat();
+    let place = [&message.file[..], &msg!(":{}", message.line)].concat();
     let mut ignore = |parts: &[&[u8]]| {
         let head = [b"Proxy '", &proxy.name[..], b"': "].concat();
         let parts = [&head[..], &parts.concat(), b" at ", &place, b"."];
@@ -452,7 +448,7 @@ fn attach(context: &mut Context, proxy: &Proxy, message: &mut Message) -> Result
     for (_, expr) in &message.args {
         if expr.fetch.places() & places == 0 {
             // C names the sources read as if they were places.
-            let tail = format!(
+            let tail = msg!(
                 ": some args extract information from '{}', none of which is available here \
                  ('{}')",
                 place_name(expr.fetch.use_bits),
@@ -463,7 +459,7 @@ fn attach(context: &mut Context, proxy: &Proxy, message: &mut Message) -> Result
                 &message.id[..],
                 b"' at ",
                 &place,
-                tail.as_bytes(),
+                tail.as_slice(),
             ];
             return Err(parts.concat());
         }
@@ -474,8 +470,8 @@ fn attach(context: &mut Context, proxy: &Proxy, message: &mut Message) -> Result
 /// The groups the agent names, with their messages.
 fn group(reading: &Reading, agent: &Agent, messages: &[Message]) -> Result<Vec<Group>, Vec<u8>> {
     let undefined = |parts: &[&[u8]]| {
-        let place = format!(":{}", agent.line);
-        let tail = [b"' at ", &agent.file[..], place.as_bytes()].concat();
+        let place = msg!(":{}", agent.line);
+        let tail = [b"' at ", &agent.file[..], place.as_slice()].concat();
         [&parts.concat()[..], &tail].concat()
     };
     let mut named = Vec::new();
@@ -505,7 +501,7 @@ fn group(reading: &Reading, agent: &Agent, messages: &[Message]) -> Result<Vec<G
                 ]));
             };
             if let Some(other) = owners[found] {
-                let place = format!(":{}", other.line);
+                let place = msg!(":{}", other.line);
                 let parts = [
                     b"SPOE message '",
                     &messages[found].id[..],
@@ -513,7 +509,7 @@ fn group(reading: &Reading, agent: &Agent, messages: &[Message]) -> Result<Vec<G
                     &other.id,
                     b"' declare at ",
                     &other.file,
-                    place.as_bytes(),
+                    place.as_slice(),
                 ];
                 return Err(parts.concat());
             }
@@ -613,14 +609,14 @@ pub(crate) fn check(
 
 /// The message about the backend of the agent: `text`, then where the agent is.
 fn about_backend(proxy: &Proxy, agent: &Agent, text: &[&[u8]]) -> Vec<u8> {
-    let tail = format!(":{}", agent.line);
+    let tail = msg!(":{}", agent.line);
     let head = [b"Proxy ", &proxy.name[..], b" : "].concat();
     let parts = [
         &head[..],
         &text.concat(),
         b" declared at ",
         &agent.file,
-        tail.as_bytes(),
+        tail.as_slice(),
         b".",
     ];
     parts.concat()
@@ -663,8 +659,8 @@ pub(crate) fn check_rule(
             if expr.fetch.places() & places != 0 {
                 continue;
             }
-            let place = format!(":{}", message.line);
-            let tail = format!(
+            let place = msg!(":{}", message.line);
+            let tail = msg!(
                 ": some args extract information from '{}',none of which is available here ('{}')",
                 place_name(expr.fetch.use_bits),
                 place_name(places)
@@ -676,8 +672,8 @@ pub(crate) fn check_rule(
                 &found.id,
                 b"' at ",
                 &message.file,
-                place.as_bytes(),
-                tail.as_bytes(),
+                place.as_slice(),
+                tail.as_slice(),
             ];
             return Err(parts.concat());
         }

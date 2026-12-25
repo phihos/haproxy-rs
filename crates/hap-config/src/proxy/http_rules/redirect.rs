@@ -116,7 +116,7 @@ pub(super) fn parse(
             b"if" | b"unless" => {
                 let rest = words.get(i..).unwrap_or_default();
                 let parsed = condition(context, proxy, rest)
-                    .map_err(|error| [b"error in condition: ", error.as_bytes()].concat())?;
+                    .map_err(|error| [b"error in condition: ", error.as_slice()].concat())?;
                 built = Some(parsed);
                 break;
             }
@@ -147,7 +147,6 @@ pub(super) fn parse(
             logformat::compile(text, env, options::HTTP, places)
         })
         .map(|format| RedirectText::Format(Box::new(format)))
-        .map_err(String::into_bytes)
     };
     if !formats {
         redirect.destination = Some(RedirectText::Plain(destination.to_vec()));

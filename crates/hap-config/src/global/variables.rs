@@ -3,6 +3,7 @@
 //! line.
 //! C: vars.c: vars_parse_global_set_var(), parse_store(), action_store()
 
+use hap_core::msg;
 use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::logformat::{self, LogContext};
 use hap_sample::place::{source_names, val};
@@ -154,19 +155,21 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
         let format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
             logformat::compile(value, env, 0, val::CFG_PARSER)
         })
-        .map_err(|error| alert(&[error.as_bytes()]))?;
+        .map_err(|error| alert(&[error.as_slice()]))?;
         VarValue::Format(Box::new(format))
     } else {
         let words: Vec<&[u8]> = statement.args_from(2).collect();
         let expr = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
             Expr::parse(&words, &mut 0, env)
         })
-        .map_err(|error| alert(&[error.as_bytes()]))?;
+        .map_err(|error| alert(&[error.as_slice()]))?;
         if expr.fetch.places() & val::CFG_PARSER == 0 {
             let from = source_names(expr.fetch.use_bits);
-            let tail =
-                format!("' extracts information from '{from}', none of which is available here");
-            return Err(alert(&[b"fetch method '", &action, tail.as_bytes()]));
+            let tail = msg!(
+                "' extracts information from '{}', none of which is available here",
+                from
+            );
+            return Err(alert(&[b"fetch method '", &action, tail.as_slice()]));
         }
         VarValue::Expression(Box::new(expr))
     };

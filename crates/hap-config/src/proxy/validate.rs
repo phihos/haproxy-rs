@@ -1,6 +1,7 @@
 //! The checks that need all sections.
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
+use hap_core::msg;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -455,11 +456,11 @@ fn init_tables(list: &[Proxy], shared: &[StickTable], diag: &mut Diagnostics) ->
             continue;
         };
         broken.insert(&table.name);
-        let place = format!(":{}]: failed to initialize '", table.line);
+        let place = msg!(":{}]: failed to initialize '", table.line);
         let message = [
             b"Parsing [",
             &table.file[..],
-            place.as_bytes(),
+            place.as_slice(),
             &table.name,
             b"' stick-table: ",
             &why,
@@ -571,26 +572,26 @@ fn write_target(
         ]
         .concat());
     }
-    let mixed = |what: &str, theirs: String, ours: String| {
+    let mixed = |what: &str, theirs: Vec<u8>, ours: Vec<u8>| {
         [
-            format!("write-to: cannot mix {what} ('").as_bytes(),
+            &msg!("write-to: cannot mix {} ('", what)[..],
             &target.name,
             b"' has '",
-            theirs.as_bytes(),
+            &theirs,
             b" and '",
             &table.name,
             b"' has '",
-            ours.as_bytes(),
+            &ours,
             b")",
         ]
         .concat()
     };
     if target.key_type != table.key_type {
-        let shown = |t: &StickTable| format!("{}' type", t.key_type.name());
+        let shown = |t: &StickTable| msg!("{}' type", t.key_type.name());
         return Err(mixed("table types", shown(target), shown(table)));
     }
     if target.key_size != table.key_size {
-        let shown = |t: &StickTable| format!("{}' key_size", t.key_size);
+        let shown = |t: &StickTable| msg!("{}' key_size", t.key_size);
         return Err(mixed("key sizes", shown(target), shown(table)));
     }
     Ok(())
@@ -693,28 +694,31 @@ fn check_groups(
 /// `smp_resolve_args()`: unknown names, and the regular expressions that did
 /// not compile.
 fn resolve_arguments(proxy: &Proxy, names: &Own, diag: &mut Diagnostics) -> usize {
-    let name = String::from_utf8_lossy(&proxy.name);
+    let name = &proxy.name;
     let described = hap_sample::Proxy {
-        name: &name,
+        name,
         defaults: proxy.caps.contains(Caps::DEF),
         frontend: proxy.caps.contains(Caps::FE),
         backend: proxy.caps.contains(Caps::BE),
     };
-    let messages: Vec<String> = proxy
+    let messages: Vec<Vec<u8>> = proxy
         .bad_regexes
         .iter()
         .filter_map(|b| b.resolve(described, names))
         .collect();
     match messages.as_slice() {
         [] => {}
-        [message] => diag.alert(message.trim_end_matches('\n')),
+        [message] => diag.alert(message.strip_suffix(b"\n").unwrap_or(message)),
         messages => {
-            let lines: String = messages
+            let lines: Vec<u8> = messages
                 .iter()
-                .flat_map(|m| m.lines())
-                .map(|line| format!("\n        {line}"))
+                .flat_map(|m| {
+                    let m = m.strip_suffix(b"\n").unwrap_or(m);
+                    m.split(|&c| c == b'\n')
+                })
+                .flat_map(|line| msg!("\n        {}", line))
                 .collect();
-            diag.alert(format!("multiple argument resolution errors:{lines}"));
+            diag.alert(msg!("multiple argument resolution errors:{}", lines));
         }
     }
     messages.len()
@@ -747,12 +751,14 @@ impl Checks<'_> {
         balance::ignored_without_log(self.diag, &mut list[at]);
         let proxy = &list[at];
         let kind = proxy.type_name();
-        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+        let name = proxy.name.to_vec();
 
         if proxy.caps.contains(Caps::FE) && proxy.binds.iter().all(|b| b.listen.is_empty()) {
-            self.diag.warning(format!(
-                "{kind} '{name}' has no 'bind' directive. Please declare it as a backend if this \
-                 was intended."
+            self.diag.warning(msg!(
+                "{} '{}' has no 'bind' directive. Please declare it as a backend if this \
+                 was intended.",
+                kind,
+                name
             ));
         }
 
@@ -779,10 +785,12 @@ impl Checks<'_> {
             && proxy.http_upgrade
             && proxy.mode == Mode::Tcp
         {
-            self.diag.warning(format!(
-                "Proxy '{name}' : 'switch-mode http' configured for a {} {kind} with no backend. \
+            self.diag.warning(msg!(
+                "Proxy '{}' : 'switch-mode http' configured for a {} {} with no backend. \
                  Incoming connections upgraded to HTTP cannot be routed to TCP servers",
-                proxy.mode.name()
+                name,
+                proxy.mode.name(),
+                kind
             ));
         }
         errors += sync_peers(proxy, self.peers, &self.global.local_peer, self.diag);
@@ -813,11 +821,13 @@ impl Checks<'_> {
             && !proxy.servers.is_empty()
             && (t.connect == 0 || (t.server == 0 && (http || t.tunnel == 0)));
         if matches!(proxy.mode, Mode::Tcp | Mode::Http) && (no_client || no_server_side) {
-            self.diag.warning(format!(
-                "missing timeouts for {kind} '{name}'.\n   \
+            self.diag.warning(msg!(
+                "missing timeouts for {} '{}'.\n   \
                  | While not properly invalid, you will certainly encounter various problems\n   \
                  | with such a configuration. To fix this, please ensure that all following\n   \
-                 | timeouts are set to a non-zero value: 'client', 'connect', 'server'."
+                 | timeouts are set to a non-zero value: 'client', 'connect', 'server'.",
+                kind,
+                name
             ));
         }
         // Once inherited from the connect timeout.
@@ -828,9 +838,11 @@ impl Checks<'_> {
             proxy.timeouts.queue = proxy.timeouts.connect;
         }
         if proxy.checks.unused_tcp {
-            self.diag.warning(format!(
-                "{kind} '{name}' uses tcp-check rules without 'option tcp-check', so the rules \
-                 are ignored."
+            self.diag.warning(msg!(
+                "{} '{}' uses tcp-check rules without 'option tcp-check', so the rules \
+                 are ignored.",
+                kind,
+                name
             ));
         }
         proxy.number_servers();
@@ -873,8 +885,11 @@ impl Checks<'_> {
                 (&proxy.redirects, "redirect"),
             ] {
                 if !rules.is_empty() {
-                    self.diag.warning(format!(
-                        "'{keyword}' rules ignored for {kind} '{name}' as they require HTTP mode."
+                    self.diag.warning(msg!(
+                        "'{}' rules ignored for {} '{}' as they require HTTP mode.",
+                        keyword,
+                        kind,
+                        name
                     ));
                 }
             }
@@ -943,22 +958,19 @@ impl Checks<'_> {
     ) -> Option<usize> {
         let proxy = &list[at];
         let found = find(list, wanted);
-        let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         let target = match found {
             None => {
-                let head = format!(
-                    "Proxy '{}': unable to find required {keyword}: '",
-                    lossy(&proxy.name)
+                let head = msg!(
+                    "Proxy '{}': unable to find required {}: '",
+                    &proxy.name,
+                    keyword
                 );
-                self.diag.alert([head.as_bytes(), wanted, b"'."].concat());
+                self.diag.alert([head.as_slice(), wanted, b"'."].concat());
                 return None;
             }
             Some(target) if target == at => {
-                let head = format!(
-                    "Proxy '{}': loop detected for {keyword}: '",
-                    lossy(&proxy.name)
-                );
-                self.diag.alert([head.as_bytes(), wanted, b"'."].concat());
+                let head = msg!("Proxy '{}': loop detected for {}: '", &proxy.name, keyword);
+                self.diag.alert([head.as_slice(), wanted, b"'."].concat());
                 return None;
             }
             Some(target) => target,
@@ -967,13 +979,18 @@ impl Checks<'_> {
         if other.mode != proxy.mode && !(proxy.mode == Mode::Tcp && other.mode == Mode::Http) {
             let describe = |p: &Proxy| {
                 (
-                    format!("{} {} '{}'", p.mode.name(), p.type_name(), lossy(&p.name)),
-                    format!("({}:{})", lossy(&p.file), p.line),
+                    msg!("{} {} '{}'", p.mode.name(), p.type_name(), &p.name),
+                    msg!("({}:{})", &p.file, p.line),
                 )
             };
             let ((this, here), (that, there)) = (describe(proxy), describe(other));
-            self.diag.alert(format!(
-                "{this} {here} tries to use incompatible {that} {there} {how} (see 'mode')."
+            self.diag.alert(msg!(
+                "{} {} tries to use incompatible {} {} {} (see 'mode').",
+                this,
+                here,
+                that,
+                there,
+                how
             ));
             return None;
         }
@@ -999,10 +1016,10 @@ impl Checks<'_> {
         proxy.default_backend = Some(Target::Proxy(target));
         proxy.http_upgrade |= http;
         if !proxy.servers.is_empty() {
-            self.diag.warning(format!(
+            self.diag.warning(msg!(
                 "In proxy '{}', the 'default_backend' rule always has precedence over the \
                  servers, which will never be used.",
-                String::from_utf8_lossy(&proxy.name)
+                &proxy.name
             ));
         }
         0
@@ -1020,13 +1037,14 @@ impl Checks<'_> {
             let compiled = match self.format(proxy, ArgContext::Usrv, &wanted, &file, line) {
                 Ok(compiled) => compiled,
                 Err(error) => {
-                    let head = format!(
-                        "Parsing [{}:{line}]; use-server rule failed to parse log-format '",
-                        String::from_utf8_lossy(&file)
+                    let head = msg!(
+                        "Parsing [{}:{}]; use-server rule failed to parse log-format '",
+                        &file,
+                        line
                     );
-                    let tail = format!("' : {error}.");
+                    let tail = msg!("' : {}.", error);
                     self.diag
-                        .alert([head.as_bytes(), &wanted, tail.as_bytes()].concat());
+                        .alert([head.as_slice(), &wanted, tail.as_slice()].concat());
                     errors += 1;
                     continue;
                 }
@@ -1040,13 +1058,13 @@ impl Checks<'_> {
             match found {
                 Some(server) => proxy.server_rules[i].target = ServerTarget::Server(server),
                 None => {
-                    let head = format!(
+                    let head = msg!(
                         "{} '{}' : unable to find server '",
                         proxy.type_name(),
-                        String::from_utf8_lossy(&proxy.name)
+                        &proxy.name
                     );
                     let tail = b"' referenced in a 'use-server' rule.";
-                    self.diag.alert([head.as_bytes(), &wanted, tail].concat());
+                    self.diag.alert([head.as_slice(), &wanted, tail].concat());
                     errors += 1;
                 }
             }
@@ -1106,7 +1124,7 @@ impl Checks<'_> {
         text: &[u8],
         file: &[u8],
         line: u32,
-    ) -> Result<LogFormat, String> {
+    ) -> Result<LogFormat, Vec<u8>> {
         let surroundings = Surroundings {
             system: self.system,
             gai: self.global.getaddrinfo,
@@ -1131,13 +1149,14 @@ impl Checks<'_> {
             let compiled = self.format(&mut list[at], ArgContext::Ubk, &wanted, &file, line);
             let target = match compiled {
                 Err(error) => {
-                    let head = format!(
-                        "Parsing [{}:{line}]: failed to parse use_backend rule '",
-                        String::from_utf8_lossy(&file)
+                    let head = msg!(
+                        "Parsing [{}:{}]: failed to parse use_backend rule '",
+                        &file,
+                        line
                     );
-                    let tail = format!("' : {error}.");
+                    let tail = msg!("' : {}.", error);
                     self.diag
-                        .alert([head.as_bytes(), &wanted, tail.as_bytes()].concat());
+                        .alert([head.as_slice(), &wanted, tail.as_slice()].concat());
                     errors += 1;
                     continue;
                 }
@@ -1346,23 +1365,27 @@ fn early_track(diag: &mut Diagnostics, proxy: &Proxy, caps: Caps, rule: &HttpRul
     if !caps.contains(Caps::FE) {
         return;
     }
-    let (kind, name) = (caps.type_name(), String::from_utf8_lossy(&proxy.name));
+    let (kind, name) = (caps.type_name(), &proxy.name);
     if proxy.tcp.request_inspect_delay == 0 && key.fetch.places() & val::FE_SES_ACC == 0 {
-        diag.warning(format!(
-            "{kind} '{name}' : a 'tcp-request content track-sc*' rule explicitly depending on \
+        diag.warning(msg!(
+            "{} '{}' : a 'tcp-request content track-sc*' rule explicitly depending on \
              request contents without any 'tcp-request inspect-delay' setting. This means that \
              this rule will randomly find its contents. This can be fixed by setting the \
-             tcp-request inspect-delay."
+             tcp-request inspect-delay.",
+            kind,
+            name
         ));
     }
     // Errors of the HTTP parser end a connection before content rules run.
     let request = use_::L6REQ | use_::HRQHV | use_::HRQHP | use_::HRQBO;
     let condition = rule.condition.as_ref().map_or(0, |c| c.use_bits);
     if proxy.mode == Mode::Http && (key.fetch.use_bits | condition) & request == 0 {
-        diag.warning(format!(
-            "{kind} '{name}' : a 'tcp-request content track-sc*' rule not depending on request \
+        diag.warning(msg!(
+            "{} '{}' : a 'tcp-request content track-sc*' rule not depending on request \
              contents for an HTTP frontend should be executed at the session level, using a \
-             'tcp-request session' rule (mandatory to track invalid HTTP requests)."
+             'tcp-request session' rule (mandatory to track invalid HTTP requests).",
+            kind,
+            name
         ));
     }
 }
@@ -1377,13 +1400,13 @@ fn early_capture(diag: &mut Diagnostics, proxy: &Proxy, caps: Caps, rule: &HttpR
         && proxy.tcp.request_inspect_delay == 0
         && expr.fetch.places() & val::FE_SES_ACC == 0
     {
-        diag.warning(format!(
+        diag.warning(msg!(
             "{} '{}' : a 'tcp-request capture' rule explicitly depending on request contents \
              without any 'tcp-request inspect-delay' setting. This means that this rule will \
              randomly find its contents. This can be fixed by setting the tcp-request \
              inspect-delay.",
             caps.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            &proxy.name
         ));
     }
 }
@@ -1394,9 +1417,9 @@ fn l6_ignored(diag: &mut Diagnostics, proxy: &Proxy, condition: Option<&Conditio
         return;
     };
     if proxy.mode == Mode::Http && condition.use_bits & (use_::L6REQ | use_::L6RES) != 0 {
-        diag.warning(format!(
+        diag.warning(msg!(
             "Proxy '{}': L6 sample fetches ignored on HTTP proxies (declared at {}:{}).",
-            String::from_utf8_lossy(&proxy.name),
+            &proxy.name,
             condition.file,
             condition.line
         ));
@@ -1542,7 +1565,7 @@ fn check_each(
         let mut servers = std::mem::take(&mut proxy.servers);
         let mut tcp = std::mem::take(&mut proxy.tcp);
         let mut server_rules = std::mem::take(&mut proxy.server_rules);
-        let name = String::from_utf8_lossy(&proxy.name).into_owned();
+        let name = proxy.name.to_vec();
         let described = LogProxy {
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
             defaults: false,
@@ -1586,7 +1609,7 @@ fn check_each(
                     }
                 }
             }
-            rulesets.for_owned(described.id.as_bytes(), |ruleset| {
+            rulesets.for_owned(described.id, |ruleset| {
                 for format in ruleset.steps.iter_mut().flat_map(|s| s.formats()) {
                     Arc::make_mut(format).check(described, env);
                 }
@@ -1621,8 +1644,8 @@ fn check_decompression(proxy: &Proxy) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let head = format!("{} '", proxy.type_name());
+    let head = msg!("{} '", proxy.type_name());
     let tail = b"': cannot use 'auto' decompression mode with non HTTP proxy. Please review \
                  decompression options on the proxy.";
-    Some([head.as_bytes(), &proxy.name, tail].concat())
+    Some([head.as_slice(), &proxy.name, tail].concat())
 }

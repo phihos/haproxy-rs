@@ -10,6 +10,7 @@ use crate::proxy::Proxy;
 use crate::proxy::keywords::{Line, Outcome, alert};
 use crate::proxy::logging::LEVELS;
 use crate::sections::mailers::Mailers;
+use hap_core::msg;
 
 pub(super) fn email_alert(line: &mut Line) -> Outcome {
     let statement = line.statement;
@@ -86,18 +87,18 @@ pub(super) fn external_check_line(line: &mut Line) -> Outcome {
     Ok(())
 }
 
-fn about(proxy: &Proxy) -> String {
-    let name = String::from_utf8_lossy(&proxy.name);
-    format!("{} '{name}'", proxy.type_name())
+fn about(proxy: &Proxy) -> Vec<u8> {
+    let name = &proxy.name;
+    msg!("{} '{}'", proxy.type_name(), name)
 }
 
 /// The warning about `http-check` rules nothing runs, then what `option
 /// external-check`, `email-alert` and `external-check` miss. Returns the number
 /// of errors.
 pub(crate) fn external_check(proxy: &mut Proxy, global: &Global, diag: &mut Diagnostics) -> usize {
-    let name = String::from_utf8_lossy(&proxy.name).into_owned();
+    let name = proxy.name.to_vec();
     if proxy.checks.unused_http {
-        diag.warning(format!(
+        diag.warning(msg!(
             "{} uses http-check rules without 'option httpchk', so the rules are ignored.",
             about(proxy)
         ));
@@ -106,7 +107,11 @@ pub(crate) fn external_check(proxy: &mut Proxy, global: &Global, diag: &mut Diag
     let mut errors = 0;
     if external {
         let missing = |what: &str| {
-            format!("Proxy '{name}' : 'option external-check' unable to find required '{what}'.")
+            msg!(
+                "Proxy '{}' : 'option external-check' unable to find required '{}'.",
+                name,
+                what
+            )
         };
         if global.external_check.is_none() {
             diag.alert(missing("global.external-check"));
@@ -117,16 +122,17 @@ pub(crate) fn external_check(proxy: &mut Proxy, global: &Global, diag: &mut Diag
             errors += 1;
         }
         if !global.insecure_fork {
-            diag.warning(format!(
-                "Proxy '{name}' : 'insecure-fork-wanted' not enabled in the global section, \
-                 'option external-check' will likely fail."
+            diag.warning(msg!(
+                "Proxy '{}' : 'insecure-fork-wanted' not enabled in the global section, \
+                 'option external-check' will likely fail.",
+                name
             ));
         }
     }
 
     let email = &proxy.email_alert;
     if email.set && (email.mailers.is_none() || email.from.is_none() || email.to.is_none()) {
-        diag.warning(format!(
+        diag.warning(msg!(
             "'email-alert' will be ignored for {} (the presence any of 'email-alert from', \
              'email-alert level' 'email-alert mailers', 'email-alert myhostname', or \
              'email-alert to' requires each of 'email-alert from', 'email-alert mailers' and \
@@ -140,17 +146,22 @@ pub(crate) fn external_check(proxy: &mut Proxy, global: &Global, diag: &mut Diag
         };
     }
 
-    let ignored = |what: &str, about: String| {
-        format!("'{what}' will be ignored for {about} (requires 'option external-check').")
+    let ignored = |what: &str, about: Vec<u8>| {
+        msg!(
+            "'{}' will be ignored for {} (requires 'option external-check').",
+            what,
+            about
+        )
     };
     if let Some(command) = &proxy.checks.command {
         if !external {
             diag.warning(ignored("external-check command", about(proxy)));
         }
         if command.first() != Some(&b'/') && proxy.checks.path.is_none() {
-            diag.alert(format!(
-                "Proxy '{name}': 'external-check command' does not have a leading '/' and \
-                 'external-check path' is not set."
+            diag.alert(msg!(
+                "Proxy '{}': 'external-check command' does not have a leading '/' and \
+                 'external-check path' is not set.",
+                name
             ));
             errors += 1;
         }

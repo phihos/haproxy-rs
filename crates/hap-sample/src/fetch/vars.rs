@@ -9,6 +9,7 @@ use crate::registry::{Fetch, new_fetch as fetch};
 use crate::sample::{Data, Sample, SmpType as T, flag};
 use crate::vars::Scope;
 use hap_core::ip;
+use hap_core::msg;
 
 pub(super) const TABLE: &[Fetch] = &[fetch(
     "dump_all_vars",
@@ -32,7 +33,7 @@ const SCOPES: [Scope; 6] = [
 ];
 
 /// Turns the scope into its number, -1 for all of them.
-fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default();
     let number = if name.is_empty() {
         -1
@@ -42,9 +43,9 @@ fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
             .position(|s| s.prefix().as_bytes().strip_suffix(b".") == Some(name))
             .map(|i| i as i64)
             .ok_or_else(|| {
-                format!(
+                msg!(
                     "invalid scope '{}', must be one of: sess, txn, req, res, proc",
-                    String::from_utf8_lossy(name)
+                    name
                 )
             })?
     };
@@ -157,7 +158,7 @@ mod tests {
         args[0] = Arg::Str(b"nope".to_vec());
         assert_eq!(
             check(&mut args, &mut env),
-            Err("invalid scope 'nope', must be one of: sess, txn, req, res, proc".to_string())
+            Err("invalid scope 'nope', must be one of: sess, txn, req, res, proc".into())
         );
         let mut out = Vec::new();
         value(&mut out, Some(&Data::Str(b"a\"\n\0".to_vec())));

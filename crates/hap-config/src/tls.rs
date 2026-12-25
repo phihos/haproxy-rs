@@ -2,6 +2,7 @@
 //! same way: protocol lists, versions, QUIC congestion control.
 //! C: cfgparse-ssl.c, cfgparse-quic.c, ssl_sock.c
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -170,14 +171,15 @@ pub(crate) enum CcError {
 /// `parse_cc_algo()`: `<algorithm>[([<window>][,])]`. True if something
 /// experimental was used.
 pub(crate) fn congestion(
-    keyword: &str,
+    keyword: &[u8],
     value: &[u8],
     experimental_allowed: bool,
 ) -> Result<(Congestion, bool), CcError> {
-    let message = |text: String| CcError::Message(text.into_bytes());
+    let message = CcError::Message;
     if value.is_empty() {
-        return Err(message(format!(
-            "'{keyword}' : missing control congestion algorithm"
+        return Err(message(msg!(
+            "'{}' : missing control congestion algorithm",
+            keyword
         )));
     }
     let name_len = value.iter().position(|&c| c == b'(').unwrap_or(value.len());
@@ -222,16 +224,20 @@ pub(crate) fn congestion(
                     Some(b')') => closed = true,
                     Some(b',') => {}
                     _ => {
-                        return Err(message(format!(
-                            "'{keyword}' : cannot parse max-window argument for '{algorithm}' \
-                             algorithm"
+                        return Err(message(msg!(
+                            "'{}' : cannot parse max-window argument for '{}' \
+                             algorithm",
+                            keyword,
+                            algorithm
                         )));
                     }
                 }
             }
             if !closed && value.get(at + 1) != Some(&b')') {
-                return Err(message(format!(
-                    "'{keyword}' : too many argument for '{algorithm}' algorithm"
+                return Err(message(msg!(
+                    "'{}' : too many argument for '{}' algorithm",
+                    keyword,
+                    algorithm
                 )));
             }
         }
@@ -244,11 +250,12 @@ pub(crate) fn congestion(
 }
 
 /// The window of `quic-cc-algo name(window,)`, read as `strtoul(.., 0)` does.
-fn window(keyword: &str, text: &[u8]) -> Result<(u64, usize), String> {
+fn window(keyword: &[u8], text: &[u8]) -> Result<(u64, usize), Vec<u8>> {
     let (value, mut end) = hap_core::number::strtol(text, 0);
     if end == 0 {
-        return Err(format!(
-            "'{keyword}' : could not parse congestion window value"
+        return Err(msg!(
+            "'{}' : could not parse congestion window value",
+            keyword
         ));
     }
     let mut size = value as u64;
@@ -263,7 +270,7 @@ fn window(keyword: &str, text: &[u8]) -> Result<(u64, usize), String> {
         end += 1;
     }
     if !(10240..=4 << 30).contains(&size) {
-        return Err(format!("'{keyword}' : should be between 10k and 4g"));
+        return Err(msg!("'{}' : should be between 10k and 4g", keyword));
     }
     Ok((size, end))
 }

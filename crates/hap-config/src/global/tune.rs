@@ -1,5 +1,6 @@
 //! The `tune.*` keywords of the core.
 
+use hap_core::msg;
 use std::num::{NonZeroI32, NonZeroI64};
 
 use hap_core::number::{atol, strtol};
@@ -88,8 +89,8 @@ pub(super) fn bufsize(context: &mut Context, statement: &Statement) -> KeywordRe
     let value = argument(statement, "")?;
     let size = parse_size(keyword, value)?;
     if size > MAX {
-        let max = format!("' expects a size in bytes from 0 to {MAX}.");
-        return Err(alert(&[b"'", keyword, max.as_bytes()]));
+        let max = msg!("' expects a size in bytes from 0 to {}.", MAX);
+        return Err(alert(&[b"'", keyword, max.as_slice()]));
     }
     let size = size.next_multiple_of(WORD);
     if size == 0 {
@@ -227,8 +228,8 @@ pub(super) fn size(context: &mut Context, statement: &Statement) -> KeywordResul
     if keyword == b"tune.pipesize" {
         context.global.tune.pipe_size = size;
     } else if size > i32::MAX as u32 {
-        let max = format!("' expects a size in bytes from 0 to {}.", i32::MAX);
-        return Err(alert(&[b"'", keyword, max.as_bytes()]));
+        let max = msg!("' expects a size in bytes from 0 to {}.", i32::MAX);
+        return Err(alert(&[b"'", keyword, max.as_slice()]));
     } else {
         context.global.no_effect.recv_enough = size;
     }
@@ -337,11 +338,11 @@ pub(super) fn quoted_time(
             }
         };
         alert(&[
-            format!("timer {kind} in argument '").as_bytes(),
+            &msg!("timer {} in argument '", kind),
             value,
             b"' to '",
             keyword,
-            format!("' ({limit})").as_bytes(),
+            &msg!("' ({})", limit),
         ])
     })
 }
@@ -364,7 +365,7 @@ pub(super) fn time_error(error: TimeError, keyword: &[u8], value: &[u8]) -> Keyw
         }
     };
     alert(&[
-        format!("timer {kind} in argument <").as_bytes(),
+        &msg!("timer {} in argument <", kind),
         value,
         b"> to <",
         keyword,
@@ -572,8 +573,9 @@ pub(super) fn renice(context: &mut Context, statement: &Statement) -> KeywordRes
     };
     if let Err(error) = context.system.set_niceness(niceness) {
         left = os_error(&error);
-        let message = format!(
-            "couldn't set the startup nice value to {niceness}: {}",
+        let message = msg!(
+            "couldn't set the startup nice value to {}: {}",
+            niceness,
             os_error(&error)
         );
         context.diag.warning(message);
@@ -585,7 +587,7 @@ pub(super) fn renice(context: &mut Context, statement: &Statement) -> KeywordRes
             context.global.tune.renice_runtime.get_or_insert(now);
         }
         Err(_) => {
-            let message = format!("couldn't get the runtime nice value: {left}");
+            let message = msg!("couldn't get the runtime nice value: {}", left);
             context.diag.warning(message);
         }
     }

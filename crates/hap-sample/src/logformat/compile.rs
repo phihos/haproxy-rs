@@ -7,6 +7,7 @@ use super::options;
 use crate::expr::{Expr, ParseEnv};
 use crate::place::{source_names, use_, val};
 use crate::sample::SmpType;
+use hap_core::msg;
 
 const ARGUMENT_FLAGS: [(&[u8], u32); 8] = [
     (b"M", options::MANDATORY),
@@ -53,7 +54,7 @@ pub struct LogFormat {
     pub nodes: Vec<Node>,
     /// The options `%o` sets for all of it.
     pub options: u32,
-    pub file: String,
+    pub file: Vec<u8>,
     pub line: u32,
 }
 
@@ -66,7 +67,7 @@ pub struct LogProxy<'a> {
     pub defaults: bool,
     /// `frontend`, `backend` or `proxy`.
     pub kind: &'a str,
-    pub id: &'a str,
+    pub id: &'a [u8],
 }
 
 /// What the proxy has to provide for a log-format.
@@ -132,10 +133,6 @@ struct Pending {
     raw: bool,
 }
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 impl Pending {
     fn format(&self, fmt: &[u8], options: u32) -> Format {
         let typecast = match self.typecast {
@@ -168,7 +165,7 @@ pub fn compile(
     env: &mut ParseEnv,
     forced: u32,
     places: u32,
-) -> Result<LogFormat, String> {
+) -> Result<LogFormat, Vec<u8>> {
     let fmt = fmt.split(|&c| c == 0).next().unwrap_or_default();
     let mut out = LogFormat {
         source: fmt.to_vec(),
@@ -178,7 +175,7 @@ pub fn compile(
     };
     let mut defaults = forced;
     let at = |i: usize| fmt.get(i).copied().unwrap_or(0);
-    let shown = lossy(fmt);
+    let shown = fmt;
     let mut pending = Pending::default();
     let mut state = State::Init;
     let mut start = 0;
@@ -222,19 +219,22 @@ pub fn compile(
                             b"sint" => pending.typecast = Some(SmpType::Sint),
                             b"bool" => pending.typecast = Some(SmpType::Bool),
                             _ => {
-                                return Err(format!(
-                                    "unexpected output type '{}' at position {} line : '{shown}'. Supported types are: str, sint, bool, raw",
-                                    lossy(word),
-                                    pending.typecast_at
+                                return Err(msg!(
+                                    "unexpected output type '{}' at position {} line : '{}'. Supported types are: str, sint, bool, raw",
+                                    word,
+                                    pending.typecast_at,
+                                    shown
                                 ));
                             }
                         }
                     }
                     state = State::AfterName;
                 } else if !(c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
-                    return Err(format!(
-                        "invalid character in custom name near '{}' at position {i} line : '{shown}'",
-                        char::from(c)
+                    return Err(msg!(
+                        "invalid character in custom name near '{}' at position {} line : '{}'",
+                        [c],
+                        i,
+                        shown
                     ));
                 }
             }
@@ -255,9 +255,9 @@ pub fn compile(
                     pending.alias = Some(i);
                 } else {
                     let arg = pending.argument(fmt).unwrap_or_default();
-                    return Err(format!(
+                    return Err(msg!(
                         "parse argument modifier without alias name near '%{{{}}}'",
-                        lossy(arg)
+                        arg
                     ));
                 }
             }
@@ -271,13 +271,13 @@ pub fn compile(
                     previous = state;
                     start = i;
                 } else if at(i).is_ascii_graphic() || at(i) == b' ' {
-                    return Err(format!(
+                    return Err(msg!(
                         "expected ']' after '{}', but found '{}'",
-                        lossy(&text[..used]),
-                        char::from(at(i))
+                        &text[..used],
+                        [at(i)]
                     ));
                 } else {
-                    return Err(format!("missing ']' after '{}'", lossy(&text[..used])));
+                    return Err(msg!("missing ']' after '{}'", &text[..used]));
                 }
             }
             State::Alias => {
@@ -299,9 +299,11 @@ pub fn compile(
             } else if c == b'%' {
                 state = State::Text;
             } else if c.is_ascii_digit() || c == b' ' || c == b'\t' {
-                return Err(format!(
-                    "unexpected alias name near '{}' at position {i} line : '{shown}'. Maybe you want to write a single '%', use the syntax '%%'",
-                    char::from(c)
+                return Err(msg!(
+                    "unexpected alias name near '{}' at position {} line : '{}'. Maybe you want to write a single '%', use the syntax '%%'",
+                    [c],
+                    i,
+                    shown
                 ));
             } else {
                 state = State::Init;
@@ -321,9 +323,9 @@ pub fn compile(
                     let from = pending.alias.unwrap_or(i);
                     let name = &fmt[from.min(i)..i.min(fmt.len())];
                     let Some(alias) = ALIASES.iter().find(|a| a.name.as_bytes() == name) else {
-                        return Err(format!(
+                        return Err(msg!(
                             "no such format alias '{}'. If you wanted to emit the '%' character verbatim, you need to use '%%'",
-                            lossy(name)
+                            name
                         ));
                     };
                     let mut opts = defaults;
@@ -360,10 +362,10 @@ pub fn compile(
         State::Percent | State::Arg | State::Expr | State::Name | State::Type | State::AfterName
     ) {
         let rest = match pending.arg {
-            Some((from, _)) if previous == State::Arg => lossy(&fmt[from..]).into_owned(),
-            _ => "%".to_string(),
+            Some((from, _)) if previous == State::Arg => fmt[from..].to_vec(),
+            _ => "%".into(),
         };
-        return Err(format!("truncated line after '{rest}'"));
+        return Err(msg!("truncated line after '{}'", rest));
     }
     Ok(out)
 }
@@ -377,10 +379,10 @@ fn expression(
     fmt: &[u8],
     options: u32,
     places: u32,
-) -> Result<(Node, usize), String> {
+) -> Result<(Node, usize), Vec<u8>> {
     let queued = env.bad_regexes.len();
     let (expr, used) = Expr::parse_prefix(text, env)
-        .map_err(|e| format!("failed to parse sample expression <{}> : {e}", lossy(text)))?;
+        .map_err(|e| msg!("failed to parse sample expression <{}> : {}", text, e))?;
     let mut opts = options;
     if let Some(arg) = pending.argument(fmt) {
         opts = apply_flags(opts, arg);
@@ -396,16 +398,18 @@ fn expression(
     if usable == 0 {
         // C frees the expression, and with it the names queued from it
         env.bad_regexes.truncate(queued);
-        return Err(format!(
+        return Err(msg!(
             "sample fetch <{}> may not be reliably used here because it needs '{}' which is not available here",
             fetch.name,
             source_names(fetch.use_bits)
         ));
     }
     if opts & options::HTTP != 0 && fetch.use_bits & (use_::L6REQ | use_::L6RES) != 0 {
-        env.warn(format!(
+        env.warn(msg!(
             "parsing [{}:{}] : L6 sample fetch <{}> ignored in HTTP log-format string.\n",
-            env.file, env.line, fetch.name
+            env.file,
+            env.line,
+            fetch.name
         ));
     }
     let format = pending.format(fmt, opts);
@@ -449,10 +453,7 @@ impl LogFormat {
                     let used = expr.fetch.use_bits;
                     let http = used & use_::HTTP_ANY != 0;
                     if !proxy.defaults && !proxy.http && http {
-                        env.diag(format!(
-                            "parsing [{file}:{line}]: sample fetch '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n",
-                            expr.fetch.name, proxy.kind, proxy.id
-                        ));
+                        env.diag(msg!("parsing [{}:{}]: sample fetch '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n", file, line, expr.fetch.name, proxy.kind, proxy.id));
                     }
                     needs.http |= http;
                     needs.response |= used & (use_::HRSHP | use_::HRSHV | use_::HRSBO) != 0;
@@ -466,10 +467,7 @@ impl LogFormat {
                         && !proxy.http
                         && (alias.http || alias.lw & (lw::REQ | lw::RESP) != 0)
                     {
-                        env.diag(format!(
-                            "parsing [{file}:{line}]: format alias '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n",
-                            alias.name, proxy.kind, proxy.id
-                        ));
+                        env.diag(msg!("parsing [{}:{}]: format alias '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n", file, line, alias.name, proxy.kind, proxy.id));
                     }
                     needs.source_address |= alias.lw & lw::BCKIP != 0;
                     needs.response |= alias.lw & lw::RESP != 0;

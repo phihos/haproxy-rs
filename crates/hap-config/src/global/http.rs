@@ -1,6 +1,7 @@
 //! What HTTP accepts and how it counts statuses, and the H1 settings.
 //! C: http.c, h1.c, mux_h1.c
 
+use hap_core::msg;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -81,13 +82,13 @@ pub(super) fn status_codes(context: &mut Context, statement: &Statement) -> Keyw
             _ => (None, 0),
         };
         let invalid = |at: usize| {
-            let position = format!("' at position {at}. Ranges must be in the form ");
+            let position = msg!("' at position {}. Ranges must be in the form ", at);
             alert(&[
                 b"Invalid status codes range '",
                 word,
                 b"' in '",
                 keyword,
-                position.as_bytes(),
+                position.as_slice(),
                 b"[+-]{low[-{high}]}[,...].",
             ])
         };
@@ -176,13 +177,13 @@ pub(super) fn acceptable_violations(context: &mut Context, statement: &Statement
             let Some((_, violation, directions)) = found else {
                 // C counts from the start of the keyword.
                 let position = keyword.len() + 1 + start;
-                let position = format!("' at position {position}.");
+                let position = msg!("' at position {}.", position);
                 let mut message = cat(&[
                     b"Invalid http-violation type '",
                     word,
                     b"' in '",
                     keyword,
-                    position.as_bytes(),
+                    position.as_slice(),
                 ]);
                 let names = violation_names().map(|(name, ..)| name.as_bytes());
                 if let Some(best) = best_match(word, names) {
@@ -335,13 +336,13 @@ pub(super) fn load_case_adjust_file(global: &mut Global, diag: &mut Diagnostics)
         let value = &value[..value.iter().position(end).unwrap_or(value.len())];
         let length = value.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
         if let Err(error) = add_case(global, key, &value[..length]) {
-            let at = format!(" at line {}.", number + 1);
+            let at = msg!(" at line {}.", number + 1);
             diag.alert(cat(&[
                 b"h1-headers-case-adjust-file '",
                 &name,
                 b"' : ",
                 &error,
-                at.as_bytes(),
+                at.as_slice(),
             ]));
             return ErrorCode::ALERT_FATAL;
         }

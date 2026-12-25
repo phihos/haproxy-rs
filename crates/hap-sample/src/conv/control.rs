@@ -6,6 +6,7 @@ use crate::context::{Condition, Context};
 use crate::expr::ParseEnv;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Sample, SmpType as T};
+use hap_core::msg;
 
 pub(super) const TABLE: &[Conv] = &[
     conv(
@@ -33,7 +34,7 @@ pub(super) const TABLE: &[Conv] = &[
 ];
 
 /// Leaves the prefix and the name of the sink.
-fn check_debug(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_debug(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let prefix = args.str_at(0).unwrap_or_default().to_vec();
     let sink = args.str_at(1).unwrap_or(b"buf0").to_vec();
     env.sinks.push((sink.clone(), env.line));
@@ -46,7 +47,7 @@ fn debug(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let prefix = args.str_at(0).unwrap_or_default();
     let mut line = b"[debug] ".to_vec();
     line.extend(prefix.iter().take_while(|&&c| c != 0));
-    line.extend_from_slice(format!(": type={} ", smp.data.kind().name()).as_bytes());
+    line.extend_from_slice(&msg!(": type={} ", smp.data.kind().name()));
     let mut shown = smp.data.clone();
     if shown.convert(T::Str) {
         line.push(b'<');
@@ -79,26 +80,26 @@ const CONDITIONS: [&str; 7] = [
 
 /// Turns `([!]<condition>[,<acl>])` into the negation, the number of the
 /// condition and the ACL.
-fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let word = args.str_at(0).unwrap_or_default();
     let (negated, word) = match word.strip_prefix(b"!") {
         Some(rest) => (true, rest),
         None => (false, word),
     };
     let Some(which) = CONDITIONS.iter().position(|c| c.as_bytes() == word) else {
-        return Err(format!(
+        return Err(msg!(
             "expects a supported keyword among {{{}}} but got '{}'",
             CONDITIONS.join(","),
-            String::from_utf8_lossy(word)
+            word
         ));
     };
     let mut out = vec![Arg::Sint(negated.into()), Arg::Sint(which as i64)];
     if CONDITIONS[which] == "acl" {
         let Some(name) = args.str_at(1).filter(|n| !n.is_empty()) else {
-            return Err("'acl' selector requires an extra argument with the ACL name".to_string());
+            return Err("'acl' selector requires an extra argument with the ACL name".into());
         };
-        let acl = crate::acl::find_or_default(name, env)
-            .map_err(|_| format!("ACL '{}' not found", String::from_utf8_lossy(name)))?;
+        let acl =
+            crate::acl::find_or_default(name, env).map_err(|_| msg!("ACL '{}' not found", name))?;
         let condition = crate::acl::Condition {
             use_bits: acl.use_bits(),
             places: acl.places(),

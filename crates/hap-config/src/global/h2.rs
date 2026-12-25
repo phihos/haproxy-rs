@@ -1,5 +1,6 @@
 //! `tune.h2.*`: what HTTP/2 connections are set up with.
 
+use hap_core::msg;
 use hap_core::number::{parse_i32, parse_u32};
 use hap_core::units::parse_size_u32;
 
@@ -189,12 +190,13 @@ pub(super) fn max_concurrent_streams(
                     ])
                 })?;
                 if h2.fe_min_concurrent_streams > value {
-                    let numbers = format!(
+                    let numbers = msg!(
                         "' minimum number of streams ({}) cannot be higher than the maximum \
-                         ({value})'.",
-                        h2.fe_min_concurrent_streams
+                         ({})'.",
+                        h2.fe_min_concurrent_streams,
+                        value
                     );
-                    return Err(alert(&[b"'", keyword, numbers.as_bytes()]));
+                    return Err(alert(&[b"'", keyword, numbers.as_slice()]));
                 }
             }
             word => {
@@ -226,12 +228,12 @@ fn within(
         .filter(|v| range.contains(v))
         .map(i32::unsigned_abs)
         .ok_or_else(|| {
-            let range = format!(
+            let range = msg!(
                 "' expects a numeric value between {} and {}.",
                 range.start(),
                 range.end()
             );
-            alert(&[b"'", statement.arg(0), range.as_bytes()])
+            alert(&[b"'", statement.arg(0), range.as_slice()])
         })
 }
 

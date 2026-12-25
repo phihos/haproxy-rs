@@ -1,6 +1,7 @@
 //! The keywords of proxy sections.
 
 use hap_core::fingerprint::best_match;
+use hap_core::msg;
 
 use super::server::PeerServer;
 use super::{
@@ -56,7 +57,7 @@ impl Line<'_, '_> {
             super::Caps::FE => "no frontend",
             _ => "neither frontend nor backend",
         };
-        let tail = format!("' has {what} capability.{hint}");
+        let tail = msg!("' has {} capability.{}", what, hint);
         let kind = self.proxy.type_name();
         let name = self.proxy.name.clone();
         self.context.warning(&[
@@ -66,7 +67,7 @@ impl Line<'_, '_> {
             kind.as_bytes(),
             b" '",
             &name,
-            tail.as_bytes(),
+            tail.as_slice(),
         ]);
         true
     }

@@ -94,7 +94,7 @@ fn render(text: &str, stream: &mut Stream, size: usize) -> String {
         http: true,
         defaults: false,
         kind: "frontend",
-        id: "fe",
+        id: b"fe",
     };
     format.check(proxy, &mut env);
     String::from_utf8_lossy(&format.render(stream, size)).into_owned()

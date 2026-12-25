@@ -1,5 +1,6 @@
 //! Process-wide limits and rates.
 
+use hap_core::msg;
 use hap_core::number::{atol, strtol};
 use hap_core::units::TimeError;
 
@@ -149,7 +150,7 @@ pub(super) fn max_spread_checks(context: &mut Context, statement: &Statement) ->
             }
         };
         alert(&[
-            format!("timer {kind} in argument <").as_bytes(),
+            &msg!("timer {} in argument <", kind),
             value,
             b"> to <",
             keyword,
@@ -170,9 +171,11 @@ pub(super) fn stick_counters(context: &mut Context, statement: &Statement) -> Ke
     }
     let counters = counters as i32;
     if !(0..=100).contains(&counters) {
-        let tail =
-            format!(": the number of stick-counters must be between 1 and 100 (was {counters})");
-        return Err(alert(&[keyword, tail.as_bytes()]));
+        let tail = msg!(
+            ": the number of stick-counters must be between 1 and 100 (was {})",
+            counters
+        );
+        return Err(alert(&[keyword, tail.as_slice()]));
     }
     context.global.stick_counters = counters as u32;
     Ok(())

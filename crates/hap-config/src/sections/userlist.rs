@@ -1,6 +1,7 @@
 //! `userlist` sections: users, groups and passwords.
 //! C: cfgparse.c: cfg_parse_users(), auth.c: userlist_postinit()
 
+use hap_core::msg;
 use std::time::Instant;
 
 use hap_core::crypt::crypt;
@@ -325,13 +326,14 @@ fn options(context: &mut Context, statement: &Statement, user: &mut User) -> Err
                     return status | ErrorCode::ALERT_FATAL;
                 };
                 if milliseconds >= SLOW_HASH {
-                    let message = format!(
-                        ": the hash algorithm used for this password takes {milliseconds} \
+                    let message = msg!(
+                        ": the hash algorithm used for this password takes {} \
                          milliseconds to verify, which can have devastating performance and \
                          stability impacts. Please hash this password using a lighter algorithm \
-                         (one that is compatible with web usage)."
+                         (one that is compatible with web usage).",
+                        milliseconds
                     );
-                    context.warning(&[message.as_bytes()]);
+                    context.warning(&[message.as_slice()]);
                     status |= ErrorCode::WARN;
                 }
                 user.password = Some(value.to_vec());

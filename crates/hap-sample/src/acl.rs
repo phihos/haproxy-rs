@@ -6,6 +6,7 @@ use crate::expr::{Expr, ParseEnv, Words, keyword_len};
 use crate::pattern::{Index, IndexKind, Match, MatchFlags, Usage};
 use crate::registry;
 use crate::sample::{Sample, SmpType, flag, opt};
+use hap_core::msg;
 use hap_core::number::parse_i64;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -231,10 +232,6 @@ const DEFAULTS: &[(&str, &[&str])] = &[
     ("WAIT_END", &["wait_end"]),
 ];
 
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
-}
-
 /// `get_std_op()`.
 fn operator(word: &[u8]) -> Option<&'static str> {
     ["eq", "ne", "lt", "le", "gt", "ge"]
@@ -244,17 +241,12 @@ fn operator(word: &[u8]) -> Option<&'static str> {
 
 /// Rewrites a pattern given after an operator as a range, for integers and for
 /// dotted versions (`parse_acl_expr`). Ranges are left alone, and so is `eq`.
-fn apply_operator(op: &str, word: &[u8], versions: bool) -> Result<Vec<u8>, String> {
+fn apply_operator(op: &str, word: &[u8], versions: bool) -> Result<Vec<u8>, Vec<u8>> {
     if op == "eq" || word.iter().any(|&c| c == b':' || c == b'-') {
         return Ok(word.to_vec());
     }
-    let neither = || {
-        format!(
-            "'{}' is neither a number nor a supported operator",
-            lossy(word)
-        )
-    };
-    let too_large = |part| format!("'{}' contains too large a {part} value", lossy(word));
+    let neither = || msg!("'{}' is neither a number nor a supported operator", word);
+    let too_large = |part| msg!("'{}' contains too large a {} value", word, part);
     let dot = word.iter().position(|&c| c == b'.');
     let mut minor = 0;
     if let Some(dot) = dot.filter(|_| versions) {
@@ -294,7 +286,7 @@ fn apply_operator(op: &str, word: &[u8], versions: bool) -> Result<Vec<u8>, Stri
 
 /// Parses `<subject> [<options>] [<pattern>...]` (`parse_acl_expr`). The words
 /// end at the first empty one.
-pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String> {
+pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, Vec<u8>> {
     let end = words
         .iter()
         .position(|w| w.is_empty())
@@ -310,10 +302,10 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         let late = env.bad_regexes.len();
         let (args, used) = Expr::fetch_args(fetch, &subject[len..], env).map_err(|e| match e {
             crate::expr::FetchArgError::Syntax(e) => {
-                format!("ACL keyword '{}' : {e}", keyword.name)
+                msg!("ACL keyword '{}' : {}", keyword.name, e)
             }
             crate::expr::FetchArgError::Check(e) => {
-                format!("in argument to '{}', {e}", keyword.name)
+                msg!("in argument to '{}', {}", keyword.name, e)
             }
         })?;
         env.rename_late(late, keyword.name);
@@ -329,13 +321,13 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             partial: false,
         };
         expr.parse_converters(&mut w, len + used, env)
-            .map_err(|e| format!("ACL keyword '{}' : {e}", keyword.name))?;
+            .map_err(|e| msg!("ACL keyword '{}' : {}", keyword.name, e))?;
         let converted = !expr.convs.is_empty();
         (expr, converted)
     } else {
         let mut index = 0;
         let expr = Expr::parse(words, &mut index, env)
-            .map_err(|e| format!("{e} in ACL expression '{}'", lossy(subject)))?;
+            .map_err(|e| msg!("{} in ACL expression '{}'", e, subject))?;
         (expr, false)
     };
 
@@ -364,10 +356,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
 
     let mut rest = words.get(1..).unwrap_or_default();
     if method.is_some() && current != SmpType::Bool && rest.is_empty() {
-        env.warn(format!(
-            "parsing acl keyword '{}' :\n  no pattern to match against were provided, so this ACL will never match.\n  If this is what you intended, please add '--' to get rid of this warning.\n  If you intended to match only for existence, please use '-m found'.\n  If you wanted to force an int to match as a bool, please use '-m bool'.\n\n",
-            lossy(subject)
-        ));
+        env.warn(msg!("parsing acl keyword '{}' :\n  no pattern to match against were provided, so this ACL will never match.\n  If this is what you intended, please add '--' to get rid of this warning.\n  If you intended to match only for existence, please use '-m found'.\n  If you wanted to force an int to match as a bool, please use '-m bool'.\n\n", subject));
     }
 
     let dotted = matches!(name, "req_ssl_ver" | "req.ssl_ver");
@@ -378,8 +367,9 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let mut loaded = false;
     let mut unique_id = None;
     let need_method = || {
-        format!(
-            "matching method must be specified first (using '-m') when using a sample fetch of this type ('{name}')"
+        msg!(
+            "matching method must be specified first (using '-m') when using a sample fetch of this type ('{}')",
+            name
         )
     };
     while let Some((&word, tail)) = rest.split_first() {
@@ -404,21 +394,22 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             }
             b"-m" => {
                 if loaded {
-                    return Err("'-m' must only be specified before patterns and files in parsing ACL expression".to_string());
+                    return Err("'-m' must only be specified before patterns and files in parsing ACL expression".into());
                 }
                 if forced {
-                    return Err("only one explicit matching method can be defined with '-m' parameter. if migrating from an old version, just keep the last one".to_string());
+                    return Err("only one explicit matching method can be defined with '-m' parameter. if migrating from an old version, just keep the last one".into());
                 }
                 let m = Match::from_name(argument).ok_or_else(|| {
-                    format!(
+                    msg!(
                         "unknown matching method '{}' when parsing ACL expression",
-                        lossy(argument)
+                        argument
                     )
                 })?;
                 if m != Match::Found && current.cast_to(m.expects()) == crate::sample::Cast::No {
-                    return Err(format!(
-                        "matching method '{}' cannot be used with fetch keyword '{name}'",
-                        lossy(argument)
+                    return Err(msg!(
+                        "matching method '{}' cannot be used with fetch keyword '{}'",
+                        argument,
+                        name
                     ));
                 }
                 method = Some(m);
@@ -429,9 +420,9 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             b"-M" => two_columns = true,
             b"--" => break,
             _ => {
-                return Err(format!(
+                return Err(msg!(
                     "'{}' is not a valid ACL option. Please use '--' before any pattern beginning with a '-'",
-                    lossy(word)
+                    word
                 ));
             }
         }
@@ -462,10 +453,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             _ => positional && method != k.method,
         };
         if replaced {
-            env.warn(format!(
-                "parsing [{}:{}] : original matching method '{}' was overwritten and will not be applied as expected.\n",
-                env.file, env.line, k.name
-            ));
+            env.warn(msg!("parsing [{}:{}] : original matching method '{}' was overwritten and will not be applied as expected.\n", env.file, env.line, k.name));
         }
     }
 
@@ -518,11 +506,12 @@ fn check_pattern(env: &mut ParseEnv, word: &[u8]) {
     } else {
         return;
     };
-    env.diag(format!(
-        "parsing [{}:{}] : pattern '{}' {what}\n",
+    env.diag(msg!(
+        "parsing [{}:{}] : pattern '{}' {}\n",
         env.file,
         env.line,
-        lossy(word)
+        word,
+        what
     ));
 }
 
@@ -533,7 +522,7 @@ fn load(
     method: Match,
     flags: MatchFlags,
     two_columns: bool,
-) -> Result<Arc<Index>, String> {
+) -> Result<Arc<Index>, Vec<u8>> {
     let file = env.patterns.load(name, two_columns, env.read_file)?;
     let usage = Usage {
         map: two_columns,
@@ -546,16 +535,16 @@ fn load(
         values: None,
     };
     file.index(kind, env.parser())
-        .map_err(|e| format!("{} at line {} of file '{}'", e.message, e.line, lossy(name)))
+        .map_err(|e| msg!("{} at line {} of file '{}'", e.message, e.line, name))
 }
 
 /// Whether using `expr` in `acl` would make `acl` depend on itself.
-fn recursion(acl: &Arc<Acl>, expr: &AclExpr, mut left: u32) -> Result<u32, String> {
+fn recursion(acl: &Arc<Acl>, expr: &AclExpr, mut left: u32) -> Result<u32, Vec<u8>> {
     if expr.expr.fetch.name != "acl" {
         return Ok(left);
     }
     left -= 1;
-    let too_deep = || "too deep acl() tree".to_string();
+    let too_deep = || "too deep acl() tree".into();
     if left == 0 {
         return Err(too_deep());
     }
@@ -564,7 +553,7 @@ fn recursion(acl: &Arc<Acl>, expr: &AclExpr, mut left: u32) -> Result<u32, Strin
     };
     for term in condition.suites.iter().flatten() {
         if Arc::ptr_eq(&term.acl, acl) {
-            return Err("have a recursive loop".to_string());
+            return Err("have a recursive loop".into());
         }
         for e in term.acl.exprs() {
             left = recursion(acl, &e, left)?;
@@ -580,26 +569,18 @@ impl AclSet {
     /// Parses `<name> <subject> ...` and adds the expression to the ACL of that
     /// name, creating it if needed (`parse_acl`). An empty name is an anonymous
     /// ACL.
-    pub fn parse(words: &[&[u8]], env: &mut ParseEnv) -> Result<Arc<Acl>, String> {
+    pub fn parse(words: &[&[u8]], env: &mut ParseEnv) -> Result<Arc<Acl>, Vec<u8>> {
         let name = words.first().copied().unwrap_or_default();
         if let Some(&c) = name
             .iter()
             .find(|c| !(c.is_ascii_alphanumeric() || b".:_-".contains(c)))
         {
-            return Err(format!(
-                "invalid character in ACL name : '{}'",
-                char::from(c)
-            ));
+            return Err(msg!("invalid character in ACL name : '{}'", [c]));
         }
         let expr = parse_expr(words.get(1..).unwrap_or_default(), env)?;
         let at = |i: usize| words.get(i).copied().unwrap_or_default();
         if !at(1).contains(&b'(') && at(2).first() == Some(&b'(') {
-            env.warn(format!(
-                "parsing acl '{}' :\n  matching '{}' for pattern '{}' is likely a mistake and probably\n  not what you want. Maybe you need to remove the extraneous space before '('.\n  If you are really sure this is not an error, please insert '--' between the\n  match and the pattern to make this warning message disappear.\n",
-                lossy(name),
-                lossy(at(1)),
-                lossy(at(2))
-            ));
+            env.warn(msg!("parsing acl '{}' :\n  matching '{}' for pattern '{}' is likely a mistake and probably\n  not what you want. Maybe you need to remove the extraneous space before '('.\n  If you are really sure this is not an error, please insert '--' between the\n  match and the pattern to make this warning message disappear.\n", name, at(1), at(2)));
         }
         let known = (!name.is_empty())
             .then(|| env.acls.get(name).cloned())
@@ -628,12 +609,12 @@ impl AclSet {
 }
 
 /// The ACL called `name`, declaring the predefined one if needed.
-pub(crate) fn find_or_default(name: &[u8], env: &mut ParseEnv) -> Result<Arc<Acl>, String> {
+pub(crate) fn find_or_default(name: &[u8], env: &mut ParseEnv) -> Result<Arc<Acl>, Vec<u8>> {
     if let Some(acl) = env.acls.get(name) {
         return Ok(acl.clone());
     }
     let Some((_, words)) = DEFAULTS.iter().find(|(n, _)| n.as_bytes() == name) else {
-        return Err(format!("no such ACL : '{}'", lossy(name)));
+        return Err(msg!("no such ACL : '{}'", name));
     };
     let words: Vec<&[u8]> = words.iter().map(|w| w.as_bytes()).collect();
     let context = env.context;
@@ -681,13 +662,13 @@ pub struct Condition {
     pub unless: bool,
     pub use_bits: u32,
     pub places: u32,
-    pub file: String,
+    pub file: Vec<u8>,
     pub line: u32,
 }
 
 impl Condition {
     /// Parses terms joined by `or`, `||` or nothing (`parse_acl_cond`).
-    pub fn parse(words: &[&[u8]], env: &mut ParseEnv) -> Result<Condition, String> {
+    pub fn parse(words: &[&[u8]], env: &mut ParseEnv) -> Result<Condition, Vec<u8>> {
         let mut out = Condition {
             file: env.file.clone(),
             line: env.line,
@@ -722,7 +703,7 @@ impl Condition {
                     end += 1;
                 }
                 if at(end).is_empty() {
-                    return Err("missing closing '}' in condition".to_string());
+                    return Err("missing closing '}' in condition".into());
                 }
                 let mut inner: Vec<&[u8]> = vec![b""];
                 inner.extend_from_slice(&words[i + 1..end]);
@@ -749,11 +730,11 @@ impl Condition {
 
     /// Parses a condition that starts with `if` or `unless`
     /// (`build_acl_cond`).
-    pub fn build(words: &[&[u8]], env: &mut ParseEnv) -> Result<Condition, String> {
+    pub fn build(words: &[&[u8]], env: &mut ParseEnv) -> Result<Condition, Vec<u8>> {
         let unless = match words.first().copied() {
             Some(b"if") => false,
             Some(b"unless") => true,
-            _ => return Err("conditions must start with either 'if' or 'unless'".to_string()),
+            _ => return Err("conditions must start with either 'if' or 'unless'".into()),
         };
         let mut out = Condition::parse(&words[1..], env)?;
         out.unless = unless;

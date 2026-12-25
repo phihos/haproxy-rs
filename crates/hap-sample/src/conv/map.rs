@@ -8,6 +8,7 @@ use crate::pattern::{IndexKind, Map, Match, MatchFlags, Usage};
 use crate::regex;
 use crate::registry::{Conv, new_conv as conv};
 use crate::sample::{Data, Sample, SmpType as T, flag};
+use hap_core::msg;
 use std::sync::Arc;
 
 const STR2: Spec = Spec {
@@ -25,7 +26,7 @@ const KEY: Spec = Spec {
 
 macro_rules! map {
     ($name:literal, $spec:ident, $method:ident, $input:ident, $output:ident, $run:ident) => {{
-        fn check(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+        fn check(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
             load(args, env, Match::$method, T::$output)
         }
         conv($name, $spec, Some(check), T::$input, T::$output, $run)
@@ -75,7 +76,7 @@ pub(super) const TABLE: &[Conv] = &[
 ];
 
 /// Reads the map file of the first argument (`sample_load_map`).
-fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> Result<(), String> {
+fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default().to_vec();
     let file = env.patterns.load(&name, true, env.read_file)?;
     let usage = Usage {
@@ -92,14 +93,9 @@ fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> R
         },
         values: Some(output),
     };
-    let index = file.index(kind, env.parser()).map_err(|e| {
-        format!(
-            "{} at line {} of file '{}'",
-            e.message,
-            e.line,
-            String::from_utf8_lossy(&name)
-        )
-    })?;
+    let index = file
+        .index(kind, env.parser())
+        .map_err(|e| msg!("{} at line {} of file '{}'", e.message, e.line, &name))?;
     if output == T::Addr
         && let Some(default) = args.str_at(1)
     {
@@ -108,10 +104,7 @@ fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> R
             Some(Data::Ipv4(a)) => Arg::Ipv4(a),
             Some(Data::Ipv6(a)) => Arg::Ipv6(a),
             _ => {
-                return Err(format!(
-                    "map: cannot parse default ip <{}>.",
-                    String::from_utf8_lossy(default)
-                ));
+                return Err(msg!("map: cannot parse default ip <{}>.", default));
             }
         };
     }

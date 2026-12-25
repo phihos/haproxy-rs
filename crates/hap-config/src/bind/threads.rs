@@ -3,6 +3,7 @@
 //! listener.c: bind_complete_thread_setup()
 
 use crate::global::{MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP};
+use hap_core::msg;
 
 const GROUPS: usize = MAX_GROUPS as usize;
 const WORDS: usize = (MAX_THREADS / 64) as usize;
@@ -66,11 +67,11 @@ impl ThreadSet {
             if group != 0 || !relative {
                 if byte(sep) == b'/' {
                     if group != 0 {
-                        let tail = format!("' for group {group}");
+                        let tail = msg!("' for group {}", group);
                         return fail(&[
                             b"redundant thread group specification '",
                             set,
-                            tail.as_bytes(),
+                            tail.as_slice(),
                         ]);
                     }
                     return fail(&[
@@ -91,11 +92,13 @@ impl ThreadSet {
                     ]);
                 }
                 if number < 1 || number > i64::from(MAX_GROUPS) {
-                    let head = format!(
-                        "invalid thread group number '{number}', permitted range is \
-                         1..{MAX_GROUPS} in '"
+                    let head = msg!(
+                        "invalid thread group number '{}', permitted range is \
+                         1..{} in '",
+                        number,
+                        MAX_GROUPS
                     );
-                    return fail(&[head.as_bytes(), set, b"'."]);
+                    return fail(&[head.as_slice(), set, b"'."]);
                 }
                 group = number as usize;
                 at = sep + 1;
@@ -124,8 +127,11 @@ impl ThreadSet {
                 _ => (min, max) = (number, number),
             }
             if min < 1 || min > i64::from(limit) {
-                let tail = format!("', permitted range is 1..{limit}, or 'all', 'odd', 'even'.");
-                return fail(&[b"invalid first thread number '", set, tail.as_bytes()]);
+                let tail = msg!(
+                    "', permitted range is 1..{}, or 'all', 'odd', 'even'.",
+                    limit
+                );
+                return fail(&[b"invalid first thread number '", set, tail.as_slice()]);
             }
             if byte(sep) == b'-' {
                 if min != max {
@@ -146,8 +152,8 @@ impl ThreadSet {
                     }
                 }
                 if max < 1 || max > i64::from(limit) {
-                    let tail = format!("', permitted range is 1..{limit}.");
-                    return fail(&[b"invalid last thread number '", rest(from), tail.as_bytes()]);
+                    let tail = msg!("', permitted range is 1..{}.", limit);
+                    return fail(&[b"invalid last thread number '", rest(from), tail.as_slice()]);
                 }
                 if max < min {
                     (min, max) = (max, min);
@@ -222,18 +228,16 @@ impl ThreadSet {
                     continue;
                 }
                 let Some(group) = groups.get(g) else {
-                    return Err(format!(
+                    return Err(msg!(
                         "'thread' directive references non-existing thread group {}",
                         g + 1
-                    )
-                    .into_bytes());
+                    ));
                 };
                 if named & group.mask() == 0 {
-                    return Err(format!(
+                    return Err(msg!(
                         "'thread' directive only references threads not belonging to group {}",
                         g + 1
-                    )
-                    .into_bytes());
+                    ));
                 }
                 found[g] = named & group.mask();
             }

@@ -42,9 +42,143 @@ pub fn parse_binary(text: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         .collect()
 }
 
+/// Whether `part` is somewhere in `text`.
+pub fn contains(text: &[u8], part: &[u8]) -> bool {
+    part.is_empty() || text.windows(part.len()).any(|w| w == part)
+}
+
+/// What [`msg!`](crate::msg) puts in the place of a `{}`.
+pub trait Part {
+    fn put(&self, out: &mut Vec<u8>);
+}
+
+/// A word of the configuration goes in as C's `%s` puts it: its bytes, as far
+/// as a NUL.
+impl Part for [u8] {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.split(|&c| c == 0).next().unwrap_or_default());
+    }
+}
+
+impl Part for Vec<u8> {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.as_slice().put(out);
+    }
+}
+
+/// Bytes as they are; `[c]` is what C's `%c` puts.
+impl<const N: usize> Part for [u8; N] {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.as_slice().put(out);
+    }
+}
+
+impl Part for str {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl Part for String {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.as_str().put(out);
+    }
+}
+
+impl<T: Part + ?Sized> Part for &T {
+    fn put(&self, out: &mut Vec<u8>) {
+        (**self).put(out);
+    }
+}
+
+impl<T: Part + ?Sized> Part for &mut T {
+    fn put(&self, out: &mut Vec<u8>) {
+        (**self).put(out);
+    }
+}
+
+impl<T: Part + ToOwned + ?Sized> Part for std::borrow::Cow<'_, T> {
+    fn put(&self, out: &mut Vec<u8>) {
+        (**self).put(out);
+    }
+}
+
+macro_rules! number_parts {
+    ($($t:ty)*) => {$(
+        impl Part for $t {
+            fn put(&self, out: &mut Vec<u8>) {
+                out.extend_from_slice(self.to_string().as_bytes());
+            }
+        }
+    )*};
+}
+number_parts!(u8 u16 u32 u64 usize i8 i16 i32 i64 isize);
+
+/// The number of `{}` in `template`, for [`msg!`](crate::msg).
+pub const fn places(template: &str) -> usize {
+    let bytes = template.as_bytes();
+    let (mut at, mut found) = (0, 0);
+    while at + 1 < bytes.len() {
+        match (bytes[at], bytes[at + 1]) {
+            (b'{', b'}') => {
+                found += 1;
+                at += 2;
+            }
+            (b'{', b'{') | (b'}', b'}') => at += 2,
+            _ => at += 1,
+        }
+    }
+    found
+}
+
+/// Fills the `{}` of `template` with `parts`; `{{` and `}}` are one brace.
+pub fn splice(template: &str, parts: &[&dyn Part]) -> Vec<u8> {
+    let bytes = template.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() + 32);
+    let mut parts = parts.iter();
+    let mut at = 0;
+    while at < bytes.len() {
+        match (bytes[at], bytes.get(at + 1)) {
+            (b'{', Some(b'}')) => {
+                if let Some(part) = parts.next() {
+                    part.put(&mut out);
+                }
+                at += 2;
+            }
+            (c @ b'{', Some(b'{')) | (c @ b'}', Some(b'}')) => {
+                out.push(c);
+                at += 2;
+            }
+            (c, _) => {
+                out.push(c);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `format!` for messages, which are bytes: a `{}` takes a [`text::Part`](Part).
+#[macro_export]
+macro_rules! msg {
+    ($template:literal $(, $part:expr)* $(,)?) => {{
+        const { assert!($crate::text::places($template) == $crate::msg!(@count $($part,)*)) };
+        $crate::text::splice($template, &[$(&$part as &dyn $crate::text::Part),*])
+    }};
+    (@count) => { 0 };
+    (@count $first:expr, $($rest:expr,)*) => { 1 + $crate::msg!(@count $($rest,)*) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_keep_bytes() {
+        let word = b"a\xe9\xff\0z";
+        assert_eq!(crate::msg!("'{}' {{{}}}", word, 7u32), b"'a\xe9\xff' {7}");
+        assert_eq!(crate::msg!("{}{}", [0xe9u8], 7u8), b"\xe97");
+    }
 
     #[test]
     fn names() {

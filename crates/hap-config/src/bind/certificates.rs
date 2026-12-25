@@ -5,6 +5,7 @@
 //! ssl_sock.c: ssl_sock_load_cert(), ssl_sock_load_cert_list_file(),
 //! ssl_sock_load_ckchs()
 
+use hap_core::msg;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,10 +74,10 @@ fn ocsp(
     let update = store.described(&entry.path).and_then(|how| how.ocsp_update);
     let outcome = store.load_ocsp(&entry.path, data, update, unix_time());
     if let Some(why) = outcome.ignored {
-        let message = format!("Loading: {why}. Content will be ignored.");
+        let message = msg!("Loading: {}. Content will be ignored.", why);
         reports.push(Report {
             alert: false,
-            message: message.into_bytes(),
+            message,
         });
     }
     said.extend(outcome.warning.unwrap_or_default());

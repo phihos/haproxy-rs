@@ -4,6 +4,7 @@
 use std::ops::Deref;
 
 use hap_core::slots::Slots;
+use hap_core::text::Part;
 
 #[derive(Debug)]
 pub struct Name(Slots<Vec<u8>>);
@@ -27,6 +28,12 @@ impl Deref for Name {
     fn deref(&self) -> &Vec<u8> {
         static NONE: Vec<u8> = Vec::new();
         self.0.last().unwrap_or(&NONE)
+    }
+}
+
+impl Part for Name {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.as_slice().put(out);
     }
 }
 

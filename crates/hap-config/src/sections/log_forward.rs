@@ -2,6 +2,7 @@
 //! and datagram sockets and send them on as their `log` lines say.
 //! C: log.c: cfg_parse_log_forward()
 
+use hap_core::msg;
 use hap_core::number::atol;
 use hap_core::text::invalid_name_char;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
@@ -130,23 +131,14 @@ fn named_like(
     line: u32,
 ) {
     let message = [
-        format!(
-            "Parsing [{}:{}]: {what} '",
-            lossy(context.file),
-            context.line
-        )
-        .as_bytes(),
+        &msg!("Parsing [{}:{}]: {} '", context.file, context.line, what),
         name,
         b"' has the same name as ",
         other,
-        format!(" declared at {}:{line}.", lossy(file)).as_bytes(),
+        &msg!(" declared at {}:{}.", file, line),
     ]
     .concat();
     context.diag.alert(message);
-}
-
-fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(text)
 }
 
 fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
@@ -176,18 +168,17 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         let (file, line) = (other.file.clone(), other.line);
         forwards.current = Some(Current::Section(at));
         let message = [
-            format!(
+            &msg!(
                 "Parsing [{}:{}]: log-forward section '",
-                lossy(context.file),
+                context.file,
                 context.line
-            )
-            .as_bytes(),
+            ),
             name,
-            format!(
-                "' has the same name as another log-forward section declared at {}:{line}.",
-                lossy(&file)
-            )
-            .as_bytes(),
+            &msg!(
+                "' has the same name as another log-forward section declared at {}:{}.",
+                &file,
+                line
+            ),
         ]
         .concat();
         context.diag.alert(message);
@@ -215,22 +206,20 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     let mut status = ErrorCode::empty();
     if let Some(other) = context.proxies.find_defaults(name) {
         let message = [
-            format!(
+            &msg!(
                 "Parsing [{}:{}]: log-forward section '",
-                lossy(context.file),
+                context.file,
                 context.line
-            )
-            .as_bytes(),
+            ),
             name,
             b"' has the same name as defaults '",
             name,
-            format!(
+            &msg!(
                 "' declared at {}:{}. This is dangerous and will not be supported anymore in \
                  version 3.3.",
-                lossy(&other.file),
+                &other.file,
                 other.line
-            )
-            .as_bytes(),
+            ),
         ]
         .concat();
         context.diag.warning(message);

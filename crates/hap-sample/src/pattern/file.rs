@@ -2,6 +2,7 @@
 //! over them and what `show map` says about it.
 //! C: pattern.c: pat_ref_*
 
+use hap_core::msg;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,7 +30,7 @@ pub enum SetError {
     /// No entry has the key, or the reference.
     NotFound,
     /// An index cannot read the value.
-    Value(String),
+    Value(Vec<u8>),
 }
 
 /// What a configuration line loaded a file for.
@@ -178,7 +179,7 @@ impl Contents {
         key: &[u8],
         value: Option<&[u8]>,
         parser: Parser<'_>,
-    ) -> Result<u64, String> {
+    ) -> Result<u64, Vec<u8>> {
         let mut parsed: Vec<Parsed> = Vec::with_capacity(self.indexes.len());
         let mut refused = None;
         for index in &self.indexes {
@@ -312,30 +313,30 @@ impl File {
 
     /// Records a configuration line that uses the file `name`
     /// (`pattern_read_from_file`).
-    pub fn used_by(&self, usage: Usage, name: &[u8], config: &str, line: u32) {
+    pub fn used_by(&self, usage: Usage, name: &[u8], config: &[u8], line: u32) {
         let mut contents = self.lock();
         let what = if usage.map { "map" } else { "acl" };
-        let by = format!("{what} at file '{config}' line {line}");
+        let by = msg!("{} at file '{}' line {}", what, config, line);
         if contents.display.is_empty() {
             contents.display = [b"pattern loaded from file '", name, b"' used by "].concat();
         } else {
             contents.display.extend_from_slice(b", by ");
         }
-        contents.display.extend_from_slice(by.as_bytes());
+        contents.display.extend_from_slice(&by);
         contents.usage.0 |= usage.map;
         contents.usage.1 |= usage.acl;
     }
 
     /// The same for `set-vars-from-map`, which says nothing about a file that
     /// is already loaded.
-    pub fn loaded_by_variables(&self, name: &[u8], config: &str, line: u32) {
+    pub fn loaded_by_variables(&self, name: &[u8], config: &[u8], line: u32) {
         let mut contents = self.lock();
         if contents.display.is_empty() {
             contents.display = [
                 b"map file '",
                 name,
                 b"' loaded by set-vars-from-map at ",
-                format!("{config}:{line}").as_bytes(),
+                msg!("{}:{}", config, line).as_slice(),
             ]
             .concat();
             contents.usage.0 = true;
@@ -343,9 +344,9 @@ impl File {
     }
 
     /// Records the `acl` line whose inline patterns these are.
-    pub(crate) fn inline_of(&self, keyword: &str, config: &str, line: u32) {
+    pub(crate) fn inline_of(&self, keyword: &str, config: &[u8], line: u32) {
         let mut contents = self.lock();
-        contents.display = format!("acl '{keyword}' file '{config}' line {line}").into_bytes();
+        contents.display = msg!("acl '{}' file '{}' line {}", keyword, config, line);
         contents.usage.1 = true;
     }
 
@@ -489,7 +490,12 @@ impl File {
     /// Appends an entry to the generation in use and returns its id. It is
     /// stored in the file and all its indexes, or nowhere if one of them
     /// refuses it.
-    pub fn add(&self, key: &[u8], value: Option<&[u8]>, parser: Parser<'_>) -> Result<u64, String> {
+    pub fn add(
+        &self,
+        key: &[u8],
+        value: Option<&[u8]>,
+        parser: Parser<'_>,
+    ) -> Result<u64, Vec<u8>> {
         let mut contents = self.lock();
         let current = contents.current;
         contents.add(current, key, value, parser)
@@ -502,12 +508,12 @@ impl File {
         key: &[u8],
         value: Option<&[u8]>,
         parser: Parser<'_>,
-    ) -> Result<u64, String> {
+    ) -> Result<u64, Vec<u8>> {
         self.lock().add(generation, key, value, parser)
     }
 
     /// Appends an entry unless one has this key as written (`add-acl`).
-    pub fn add_new(&self, key: &[u8], parser: Parser<'_>) -> Result<(), String> {
+    pub fn add_new(&self, key: &[u8], parser: Parser<'_>) -> Result<(), Vec<u8>> {
         let mut contents = self.lock();
         let current = contents.current;
         let found = contents.generations.get(&current);
@@ -540,7 +546,7 @@ impl File {
     }
 
     /// Gives every entry with this key the value, or appends one (`set-map`).
-    pub fn set_key(&self, key: &[u8], value: &[u8], parser: Parser<'_>) -> Result<(), String> {
+    pub fn set_key(&self, key: &[u8], value: &[u8], parser: Parser<'_>) -> Result<(), Vec<u8>> {
         let mut contents = self.lock();
         let current = contents.current;
         let found = contents.generations.get(&current);

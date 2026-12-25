@@ -2,6 +2,7 @@
 //! binary; here the lines are only checked and recorded.
 //! C: thread.c
 
+use hap_core::msg;
 use hap_core::number::strtol;
 
 use super::{KeywordResult, alert, too_many};
@@ -92,8 +93,8 @@ fn in_range(keyword: &[u8], value: i64, max: u32) -> Result<u32, super::KeywordE
         .ok()
         .filter(|v| (1..=max).contains(v))
         .ok_or_else(|| {
-            let range = format!("' value must be between 1 and {max} (was {value})");
-            alert(&[b"'", keyword, range.as_bytes()])
+            let range = msg!("' value must be between 1 and {} (was {})", max, value);
+            alert(&[b"'", keyword, range.as_slice()])
         })
 }
 
@@ -149,8 +150,8 @@ pub(super) fn thread_hard_limit(context: &mut Context, statement: &Statement) ->
         .ok()
         .filter(|v| (1..=MAX_THREADS).contains(v))
     else {
-        let was = format!("' value must be at least 1 (was {value})");
-        return Err(alert(&[b"'", statement.arg(0), was.as_bytes()]));
+        let was = msg!("' value must be at least 1 (was {})", value);
+        return Err(alert(&[b"'", statement.arg(0), was.as_slice()]));
     };
     context.global.threads.hard_limit = Some(limit);
     Ok(())
@@ -186,8 +187,11 @@ pub(super) fn thread_group(context: &mut Context, statement: &Statement) -> Keyw
         .ok()
         .filter(|&g| (1..=MAX_GROUPS).contains(&u32::from(g)))
     else {
-        let was = format!("' thread-group number must be between 1 and 32 (was {group})");
-        return Err(alert(&[b"'", keyword, was.as_bytes()]));
+        let was = msg!(
+            "' thread-group number must be between 1 and 32 (was {})",
+            group
+        );
+        return Err(alert(&[b"'", keyword, was.as_slice()]));
     };
     let named = |keyword: &[u8]| [keyword, b" ", group.to_string().as_bytes()].concat();
     let index = usize::from(group) - 1;
@@ -240,15 +244,16 @@ pub(super) fn thread_group(context: &mut Context, statement: &Statement) -> Keyw
             total += 1;
             let what = match before {
                 Some(before) if before == group => {
-                    "assigned more than once on the same line.".to_string()
+                    "assigned more than once on the same line.".into()
                 }
-                Some(before) => format!(
-                    "was previously assigned to thread group {before} and will be overridden."
+                Some(before) => msg!(
+                    "was previously assigned to thread group {} and will be overridden.",
+                    u32::from(before)
                 ),
                 None => continue,
             };
-            let text = format!("': thread {thread} {what}");
-            context.warning(&[b" : '", &named(keyword), text.as_bytes()]);
+            let text = msg!("': thread {} {}", thread, what);
+            context.warning(&[b" : '", &named(keyword), text.as_slice()]);
         }
     }
 

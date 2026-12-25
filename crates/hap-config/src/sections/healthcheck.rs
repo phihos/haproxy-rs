@@ -1,6 +1,7 @@
 //! `healthcheck` sections: named rulesets which `server` lines ask for.
 //! C: tcpcheck.c: cfg_parse_healthchecks(), cfg_post_parse_healthchecks()
 
+use hap_core::msg;
 use hap_core::text::invalid_name_char;
 
 use crate::diag::ErrorCode;
@@ -70,7 +71,7 @@ fn header(context: &mut Context, proxy: &mut Proxy, statement: &Statement) -> Er
     let rulesets = &mut context.proxies.rulesets;
     let earlier = rulesets.find(&full);
     if let Some(section) = earlier.and_then(|id| rulesets.get(id)?.section.as_ref()) {
-        let at = format!(":{}.", section.line);
+        let at = msg!(":{}.", section.line);
         let file = section.file.clone();
         return abort(
             context,
@@ -79,7 +80,7 @@ fn header(context: &mut Context, proxy: &mut Proxy, statement: &Statement) -> Er
                 name,
                 b"' already defined at ",
                 &file,
-                at.as_bytes(),
+                at.as_slice(),
             ],
         );
     }
@@ -111,8 +112,8 @@ fn kind(context: &mut Context, proxy: &mut Proxy, statement: &Statement) -> Erro
         (b"httpchk", proxy.checks.unused_http, "http-check"),
     ] {
         if wanted != kind && unused {
-            let tail = format!("' type with '{rules}' rules");
-            return abort(context, &[b"cannot set '", wanted, tail.as_bytes()]);
+            let tail = msg!("' type with '{}' rules", rules);
+            return abort(context, &[b"cannot set '", wanted, tail.as_slice()]);
         }
     }
     let Some(kind) = protocols::Kind::named(wanted) else {
@@ -153,10 +154,10 @@ fn rule(
     };
     let protocol = context.proxies.rulesets.protocol(Some(id));
     if proxy.checks.method == Some(Method::Rules) && protocol != wanted {
-        let tail = format!("' rule for '{}' healthcheck", protocol.name());
+        let tail = msg!("' rule for '{}' healthcheck", protocol.name());
         return abort(
             context,
-            &[b"unable to configure '", statement.arg(0), tail.as_bytes()],
+            &[b"unable to configure '", statement.arg(0), tail.as_slice()],
         );
     }
     let mixed = match wanted {
@@ -195,17 +196,20 @@ fn close(context: &mut Context) -> ErrorCode {
             if !unused {
                 continue;
             }
-            let at = format!(":{}] : healthcheck section '", section.line);
-            let tail =
-                format!("' : {rules} rules without 'type {kind}', so the rules are ignored.");
+            let at = msg!(":{}] : healthcheck section '", section.line);
+            let tail = msg!(
+                "' : {} rules without 'type {}', so the rules are ignored.",
+                rules,
+                kind
+            );
             // C prints this warning as an alert.
             context.diag.alert(
                 [
                     b"parsing [",
                     &section.file[..],
-                    at.as_bytes(),
+                    at.as_slice(),
                     &ruleset.name,
-                    tail.as_bytes(),
+                    tail.as_slice(),
                 ]
                 .concat(),
             );

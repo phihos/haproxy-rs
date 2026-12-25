@@ -3,6 +3,7 @@
 //! C: resolvers.c: cfg_parse_resolvers(), resolvers_create_default(),
 //! resolvers_finalize_config()
 
+use hap_core::msg;
 use std::net::IpAddr;
 use std::path::Path;
 
@@ -152,13 +153,13 @@ impl ResolversSections {
     pub(crate) fn warn_empty(&self, diag: &mut Diagnostics) -> ErrorCode {
         let mut status = ErrorCode::empty();
         for section in self.list.iter().filter(|r| r.nameservers.is_empty()) {
-            let place = format!(":{}] has no nameservers configured!", section.line);
+            let place = msg!(":{}] has no nameservers configured!", section.line);
             let message = [
                 b"resolvers '",
                 &section.name[..],
                 b"' [",
                 &section.file,
-                place.as_bytes(),
+                place.as_slice(),
             ];
             diag.warning(message.concat());
             status |= ErrorCode::WARN;
@@ -319,8 +320,8 @@ fn abort(context: &mut Context, message: &[&[u8]]) -> ErrorCode {
 
 /// `Parsing [file:line]: <rest>`, with C's capital.
 fn alert_capital(context: &mut Context, rest: &[&[u8]]) {
-    let at = format!(":{}]: ", context.line);
-    let message = [b"Parsing [", context.file, at.as_bytes(), &rest.concat()].concat();
+    let at = msg!(":{}]: ", context.line);
+    let message = [b"Parsing [", context.file, at.as_slice(), &rest.concat()].concat();
     context.diag.alert(message);
 }
 
@@ -342,7 +343,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
         );
     }
     if let Some(other) = context.sections.resolvers.find(name) {
-        let place = format!(":{}).", other.line);
+        let place = msg!(":{}).", other.line);
         let file = other.file.clone();
         alert_capital(
             context,
@@ -351,7 +352,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
                 name,
                 b"' has same name as another resolvers (declared at ",
                 &file,
-                place.as_bytes(),
+                place.as_slice(),
             ],
         );
         return ErrorCode::ALERT | ErrorCode::ABORT;
@@ -388,7 +389,7 @@ fn nameserver(context: &mut Context, section: &mut Resolvers, statement: &Statem
         );
     }
     if let Some(other) = section.nameserver(name) {
-        let place = format!(":{}).", other.line);
+        let place = msg!(":{}).", other.line);
         alert_capital(
             context,
             &[
@@ -396,7 +397,7 @@ fn nameserver(context: &mut Context, section: &mut Resolvers, statement: &Statem
                 name,
                 b"' has same name as another nameserver (declared at ",
                 &other.file,
-                place.as_bytes(),
+                place.as_slice(),
             ],
         );
         return ErrorCode::ALERT_FATAL;
@@ -495,8 +496,8 @@ fn add_from_file(
             continue;
         }
         let at = |what: &[&[u8]]| {
-            let place = format!("[{RESOLV_CONF}:{number}] : ");
-            [b"arsing ", place.as_bytes(), &what.concat()].concat()
+            let place = msg!("[{}:{}] : ", RESOLV_CONF, number);
+            [b"arsing ", place.as_slice(), &what.concat()].concat()
         };
         let Some(start) = start else {
             warnings.push([&b"p"[..], &at(&[b"nameserver line is missing address."])].concat());
@@ -506,13 +507,13 @@ fn add_from_file(
         let end = rest.iter().position(space).unwrap_or(rest.len());
         let address = &rest[..end];
         if let Some(other) = section.nameserver(address) {
-            let place = format!(":{}), it appears to be a duplicate", other.line);
+            let place = msg!(":{}), it appears to be a duplicate", other.line);
             let message = at(&[
                 b"generated name for /etc/resolv.conf nameserver '",
                 address,
                 b"' conflicts with another nameserver (declared at ",
                 &other.file,
-                place.as_bytes(),
+                place.as_slice(),
                 b" and will be excluded.",
             ]);
             warnings.push([&b"P"[..], &message].concat());
@@ -628,11 +629,13 @@ fn suspicious(context: &mut Context, value: &[u8], words: &[&[u8]], time: u32) -
     if !plain || !(1..100).contains(&atol(value)) {
         return ErrorCode::empty();
     }
-    let tail = format!(
-        " {time}' looks suspiciously small for a value in milliseconds. Please use an explicit \
-         unit ('{time}ms') if that was the intent."
+    let tail = msg!(
+        " {}' looks suspiciously small for a value in milliseconds. Please use an explicit \
+         unit ('{}ms') if that was the intent.",
+        time,
+        time
     );
-    context.alert(&[b" : '", &words.join(&b' '), tail.as_bytes()]);
+    context.alert(&[b" : '", &words.join(&b' '), tail.as_slice()]);
     ErrorCode::WARN
 }
 
@@ -694,12 +697,12 @@ fn payload_size(
     // `atoi()`
     let size = atol(value) as i32;
     if !PAYLOAD_SIZES.contains(&size) {
-        let range = format!(
+        let range = msg!(
             "' must be between {} and {} inclusive (was ",
             PAYLOAD_SIZES.start(),
             PAYLOAD_SIZES.end()
         );
-        return fail(context, &[b"'", keyword, range.as_bytes(), value, b")."]);
+        return fail(context, &[b"'", keyword, range.as_slice(), value, b")."]);
     }
     section.accepted_payload_size = size.unsigned_abs();
     ErrorCode::empty()

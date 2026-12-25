@@ -147,7 +147,10 @@ fn a_failed_load_is_kept_only_on_request() {
     assert!(store.load_keeping(b"m", missing).is_ok());
     assert!(store.load(b"m", true, missing).is_ok());
     let one_column = store.load(b"m", false, missing).unwrap_err();
-    assert!(one_column.contains("already used as two column"));
+    assert!(hap_core::text::contains(
+        &one_column,
+        b"already used as two column"
+    ));
     assert!(store.load_keeping(b"virt@v", missing).is_err());
     assert!(store.load_keeping(b"virt@v", missing).is_ok());
 }
@@ -260,6 +263,6 @@ fn versions() {
         ("2:1", "'2:1' is not a valid dotted number range"),
     ] {
         let refused = file.add(text.as_bytes(), None, PARSER);
-        assert_eq!(refused, Err(message.to_string()));
+        assert_eq!(refused, Err(message.into()));
     }
 }

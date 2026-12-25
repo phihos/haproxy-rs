@@ -4,6 +4,7 @@
 //! term is a number, a parenthesized expression or a predicate call, each
 //! optionally negated.
 
+use hap_core::msg;
 use std::cmp::Ordering;
 
 use hap_core::args::parse_str_args;
@@ -302,12 +303,13 @@ impl Parser<'_> {
                 Ok(Some(Negatable { negate, term }))
             }
             Err(e) => {
-                let context = format!(
-                    " in argument {} of predicate '{name}' used in conditional expression",
-                    e.arg
+                let context = msg!(
+                    " in argument {} of predicate '{}' used in conditional expression",
+                    e.arg,
+                    name
                 );
                 Err(CondError {
-                    message: cat(&[&e.message, context.as_bytes()]),
+                    message: cat(&[&e.message, context.as_slice()]),
                     at: self.pos + e.at,
                 })
             }
@@ -393,8 +395,11 @@ impl Evaluator<'_> {
     fn call(&self, name: &str, predicate: Predicate, args: &[Vec<u8>]) -> Result<bool, Vec<u8>> {
         let arg = |i: usize| args.get(i).map_or(&[][..], Vec::as_slice);
         let invalid = || {
-            let start = format!("invalid argument to conditional expression predicate '{name}': '");
-            cat(&[start.as_bytes(), arg(0), b"'"])
+            let start = msg!(
+                "invalid argument to conditional expression predicate '{}': '",
+                name
+            );
+            cat(&[start.as_slice(), arg(0), b"'"])
         };
         let current = || version::compare(version::version(), arg(0));
         // How the given version compares with OpenSSL's.

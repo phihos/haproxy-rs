@@ -2,6 +2,7 @@
 //! are produced yet, so a source that would be started is not served.
 //! C: trace.c: cfg_parse_traces(), _trace_parse_statement()
 
+use hap_core::msg;
 mod sources;
 
 use hap_core::fingerprint::best_match;
@@ -169,16 +170,16 @@ enum Said {
     Error(Vec<u8>),
 }
 
-fn warning(text: String) -> Option<Said> {
-    Some(Said::Warning(text.into_bytes()))
+fn warning(text: Vec<u8>) -> Option<Said> {
+    Some(Said::Warning(text))
 }
 
 fn error(parts: &[&[u8]]) -> Option<Said> {
     Some(Said::Error(parts.concat()))
 }
 
-fn mark(current: bool) -> char {
-    if current { '*' } else { ' ' }
+fn mark(current: bool) -> &'static str {
+    if current { "*" } else { " " }
 }
 
 fn find_source(name: &[u8]) -> Option<usize> {
@@ -203,17 +204,16 @@ impl Traces {
     }
 
     /// Lists the sources with their states.
-    fn list_sources(&self, out: &mut String) {
+    fn list_sources(&self, out: &mut Vec<u8>) {
         for (source, settings) in sources::SOURCES.iter().zip(&self.settings) {
             let state = match settings.run {
                 Run::Running => 'R',
                 Run::Waiting => 'w',
                 Run::Stopped => '.',
             };
-            out.push_str(&format!(
-                " [{state}] {:<10} : {}\n",
-                source.name, source.desc
-            ));
+            out.extend_from_slice(
+                format!(" [{state}] {:<10} : {}\n", source.name, source.desc).as_bytes(),
+            );
         }
     }
 
@@ -230,7 +230,8 @@ impl Traces {
                 "Supported trace sources and states (.=stopped, w=waiting, R=running) :\n\
                  \x20[.] 0          : not a source, will immediately stop all traces\n\
                  \x20[.] all        : all sources below, only for 'sink', 'level' and 'follow'\n"
-                    .to_string();
+                    .as_bytes()
+                    .to_vec();
             self.list_sources(&mut out);
             return warning(out);
         }
@@ -249,7 +250,7 @@ impl Traces {
         };
         if args.arg(2).is_empty() {
             return warning(
-                "Supported commands:\n\
+                b"Supported commands:\n\
                  \x20 event     : list/enable/disable source-specific event reporting\n\
                  \x20 level     : list/set trace reporting level\n\
                  \x20 lock      : automatic lock on thread/connection/stream/...\n\
@@ -259,7 +260,7 @@ impl Traces {
                  \x20 start     : start immediately or after a specific event\n\
                  \x20 stop      : stop immediately or after a specific event\n\
                  \x20 verbosity : list/set trace output verbosity\n"
-                    .to_string(),
+                    .to_vec(),
             );
         }
         for at in (2..).step_by(2) {
@@ -295,15 +296,15 @@ impl Traces {
     fn follow(&mut self, source: Option<usize>, value: &[u8]) -> Option<Said> {
         if value.is_empty() {
             let mut out = match source.map(|s| self.settings[s].follow) {
-                Some(Some(origin)) => format!(
+                Some(Some(origin)) => msg!(
                     "Currently following source '{}'.\n",
                     sources::SOURCES[origin].name
                 ),
-                Some(None) => "Not currently following any other source.\n".to_string(),
-                None => String::new(),
+                Some(None) => "Not currently following any other source.\n".into(),
+                None => Vec::new(),
             };
-            out.push_str(
-                "Please specify another source to follow, among the following ones:\n\
+            out.extend_from_slice(
+                b"Please specify another source to follow, among the following ones:\n\
                  \x20[.] none       : follow no other source\n",
             );
             self.list_sources(&mut out);
@@ -344,17 +345,17 @@ impl Traces {
         let settings = &mut self.settings[source];
         let index = kind as usize;
         if name.is_empty() {
-            let mut out = format!(
+            let mut out = msg!(
                 "Supported events for source {} (+=enabled, -=disabled):\n",
                 described.name
             );
             if kind != Events::Report {
-                out.push_str(
-                    "  - now          : don't wait for events, immediately change the state\n",
+                out.extend_from_slice(
+                    b"  - now          : don't wait for events, immediately change the state\n",
                 );
             }
-            out.push_str(
-                "  - none         : disable all event types\n\
+            out.extend_from_slice(
+                b"  - none         : disable all event types\n\
                  \x20 - any          : enable all event types\n",
             );
             for (bit, (event, desc)) in described.events.iter().enumerate() {
@@ -363,7 +364,7 @@ impl Traces {
                 } else {
                     '-'
                 };
-                out.push_str(&format!("  {on} {event:<12} : {desc}\n"));
+                out.extend_from_slice(format!("  {on} {event:<12} : {desc}\n").as_bytes());
             }
             return warning(out);
         }
@@ -419,11 +420,11 @@ impl Traces {
         let current = source.and_then(|s| self.settings[s].sink);
         if value.is_empty() {
             let name = source.map_or("all", |s| sources::SOURCES[s].name);
-            let mut out = format!("Supported sinks for source {name} (*=current):\n").into_bytes();
-            out.extend(format!("  {} none       : no sink\n", mark(current.is_none())).bytes());
+            let mut out = msg!("Supported sinks for source {} (*=current):\n", name);
+            out.extend(msg!("  {} none       : no sink\n", mark(current.is_none())));
             for (at, sink) in sinks.list().iter().enumerate() {
                 let (name, desc) = (&sink.name[..], &sink.description[..]);
-                out.extend(format!("  {} ", mark(current == Some(at))).bytes());
+                out.extend(msg!("  {} ", mark(current == Some(at))));
                 out.extend_from_slice(name);
                 out.resize(out.len() + 10usize.saturating_sub(name.len()), b' ');
                 out.extend_from_slice(b" : ");
@@ -436,7 +437,7 @@ impl Traces {
         let sink = if value == b"none" {
             None
         } else {
-            Some(sinks.find_or_declare(value, "traces", place))
+            Some(sinks.find_or_declare(value, b"traces", place))
         };
         match source {
             Some(source) => self.settings[source].sink = sink,
@@ -453,7 +454,7 @@ impl Traces {
                 out = [b"No such trace level '", value, b"'. "].concat();
             }
             let name = source.map_or("all", |s| sources::SOURCES[s].name);
-            out.extend(format!("Supported trace levels for source {name}:\n").bytes());
+            out.extend(msg!("Supported trace levels for source {}:\n", name));
             let current = source.map(|s| self.settings[s].level);
             for (at, (level, desc)) in LEVELS.iter().enumerate() {
                 out.extend(
@@ -476,14 +477,16 @@ impl Traces {
         let described = &sources::SOURCES[source];
         let settings = &mut self.settings[source];
         if value.is_empty() {
-            let mut out = format!(
+            let mut out = msg!(
                 "Supported lock-on criteria for source {}:\n",
                 described.name
             );
             let current = settings.lock;
             let mut line = |word: &str, shown: &str, desc: &str| {
                 let current = current.unwrap_or("nothing") == word;
-                out.push_str(&format!("  {} {shown:<10} : {desc}\n", mark(current)));
+                out.extend_from_slice(
+                    format!("  {} {shown:<10} : {desc}\n", mark(current)).as_bytes(),
+                );
             };
             // "nothing" is listed after the listener, the thread after all locks.
             let mut nothing_listed = false;
@@ -502,8 +505,8 @@ impl Traces {
                     line("nothing", "nothing", "do not lock on anything");
                     nothing_listed = true;
                 }
-                let desc = format!("lock on {what} that started the trace");
-                line(word, shown, &desc);
+                let desc = msg!("lock on {} that started the trace", what);
+                line(word, shown, std::str::from_utf8(&desc).unwrap_or_default());
             }
             if !nothing_listed {
                 line("nothing", "nothing", "do not lock on anything");
@@ -549,23 +552,17 @@ impl Traces {
             out = [b"No such verbosity level '", value, b"'. "].concat();
         }
         let current = settings.verbosity;
-        out.extend(
-            format!(
-                "Supported trace verbosities for source {}:\n  {} quiet      : only report basic \
+        out.extend(msg!(
+            "Supported trace verbosities for source {}:\n  {} quiet      : only report basic \
                  information with no decoding\n",
-                described.name,
-                mark(current == 0)
-            )
-            .bytes(),
-        );
+            described.name,
+            mark(current == 0)
+        ));
         if described.verbosities.is_empty() {
-            out.extend(
-                format!(
-                    "  {} default    : report extra information when available\n",
-                    mark(current > 0)
-                )
-                .bytes(),
-            );
+            out.extend(msg!(
+                "  {} default    : report extra information when available\n",
+                mark(current > 0)
+            ));
         }
         for (at, (name, desc)) in described.verbosities.iter().enumerate() {
             out.extend(format!("  {} {name:<10} : {desc}\n", mark(current == at + 1)).bytes());

@@ -3,6 +3,7 @@
 
 use bitflags::bitflags;
 use hap_core::fingerprint::best_match;
+use hap_core::msg;
 use hap_core::number::atol;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
@@ -488,12 +489,13 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
                 state.warned = true;
                 return state.outcome();
             }
-            let hint = format!(
-                "' is deprecated. please use 'option accept-unsafe-violations-in-http-{side}' if \
-                 absolutely needed."
+            let hint = msg!(
+                "' is deprecated. please use 'option accept-unsafe-violations-in-http-{}' if \
+                 absolutely needed.",
+                side
             );
             line.context
-                .warning(&[b": option '", name, hint.as_bytes()]);
+                .warning(&[b": option '", name, hint.as_slice()]);
             line.proxy.options.off.remove(flag);
             line.proxy.options.on.insert(flag);
             state.outcome()
@@ -659,15 +661,16 @@ fn set_log_format(line: &mut Line, format: Format, keyword: &str) {
     let caps = line.proxy.caps;
     let previous = line.proxy.logging.format.as_ref();
     if let Some(previous) = previous.filter(|_| caps.contains(Caps::DEF)) {
-        let text = format!(
-            ": '{keyword}' overrides previous '{}' in 'defaults' section.",
+        let text = msg!(
+            ": '{}' overrides previous '{}' in 'defaults' section.",
+            keyword,
             previous.format.origin()
         );
-        line.context.warning(&[text.as_bytes()]);
+        line.context.warning(&[text.as_slice()]);
     } else if !caps.intersects(Caps::DEF | Caps::FE) {
-        let tail = format!("' : '{keyword}' directive is ignored in backends.");
+        let tail = msg!("' : '{}' directive is ignored in backends.", keyword);
         line.context
-            .warning(&[b" : backend '", &line.proxy.name, tail.as_bytes()]);
+            .warning(&[b" : backend '", &line.proxy.name, tail.as_slice()]);
     }
     line.proxy.logging.format = Some(FormatLine {
         format,
@@ -683,11 +686,11 @@ pub(super) fn ignored_without_http(diag: &mut Diagnostics, proxy: &mut Proxy) {
     for entry in OPTIONS.iter().chain(OPTIONS2) {
         if entry.http && proxy.caps.intersects(entry.caps) && proxy.options.on.contains(entry.flag)
         {
-            diag.warning(format!(
+            diag.warning(msg!(
                 "'option {}' ignored for {} '{}' as it requires HTTP mode.",
                 entry.name,
                 proxy.type_name(),
-                String::from_utf8_lossy(&proxy.name)
+                &proxy.name
             ));
             proxy.options.on.remove(entry.flag);
         }

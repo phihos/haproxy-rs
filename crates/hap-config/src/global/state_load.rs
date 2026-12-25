@@ -3,6 +3,7 @@
 //! C: server_state.c: apply_server_state(), stats-file.c: apply_stats_file(),
 //! shm_stats_file_prepare()
 
+use hap_core::msg;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read};
@@ -138,10 +139,10 @@ pub(crate) fn stats_file(
     guids: &[(Vec<u8>, Vec<u8>)],
     diag: &mut Diagnostics,
 ) {
-    let about = |head: &str, tail: &str| cat(&[head.as_bytes(), name, tail.as_bytes()]);
+    let about = |head: &[u8], tail: &str| cat(&[head, name, tail.as_bytes()]);
     let Ok(mut lines) = Lines::open(system, name, STATS_LINE) else {
         diag.warning(about(
-            "config: Can't load stats-file '",
+            b"config: Can't load stats-file '",
             "': cannot open file.",
         ));
         return;
@@ -150,7 +151,7 @@ pub(crate) fn stats_file(
         .iter()
         .map(|(guid, owner)| (guid.as_slice(), owner.as_slice()))
         .collect();
-    let invalid = about("config: Invalid stats-file format in file '", "'.");
+    let invalid = about(b"config: Invalid stats-file format in file '", "'.");
     let mut valid = false;
     let mut domain = Domain::Unset;
     let mut number = 0u64;
@@ -167,7 +168,10 @@ pub(crate) fn stats_file(
                     diag.warning(&invalid);
                     break;
                 }
-                let head = format!("config: Ignored stats-file header line '{number}' in file '");
+                let head = msg!(
+                    "config: Ignored stats-file header line '{}' in file '",
+                    number
+                );
                 diag.warning(about(&head, "'."));
             }
             valid = true;
@@ -181,7 +185,7 @@ pub(crate) fn stats_file(
                         && (!is_server(owner) || domain == Domain::Backend)
                 });
             if !fits {
-                let head = format!("config: Ignored stats-file line {number} in file '");
+                let head = msg!("config: Ignored stats-file line {} in file '", number);
                 diag.warning(about(&head, "'."));
             }
         } else if !valid {
@@ -317,23 +321,15 @@ fn read_state(
     diag: &mut Diagnostics,
 ) -> Result<(), Unread> {
     let mut lines = Lines::open(system, name, STATE_LINE).map_err(Unread::Open)?;
-    let about = |head: &str, tail: &str| {
-        cat(&[
-            subject,
-            head.as_bytes(),
-            what.as_bytes(),
-            b" '",
-            name,
-            tail.as_bytes(),
-        ])
-    };
+    let about =
+        |head: &[u8], tail: &[u8]| cat(&[subject, head, what.as_bytes(), b" '", name, tail]);
     let Some(first) = lines.next() else {
-        diag.notice(about("Empty ", "'."));
+        diag.notice(about(b"Empty ", b"'."));
         return Err(Unread::Refused);
     };
     let (version, used) = strtol(&first, 10);
     if used == 0 || first.get(used) != Some(&b'\n') || version != 1 {
-        diag.warning(about("Can't get version of the ", "'."));
+        diag.warning(about(b"Can't get version of the ", b"'."));
         return Err(Unread::Refused);
     }
     let mut number = 1u64;
@@ -342,8 +338,8 @@ fn read_state(
             Ok(Some(line)) => store(line, proxy, stored, diag),
             Ok(None) => {}
             Err(()) => {
-                let tail = format!("' at line {number}.");
-                diag.warning(about("corrupted ", &tail));
+                let tail = msg!("' at line {}.", number);
+                diag.warning(about(b"corrupted ", &tail));
                 return Err(Unread::Refused);
             }
         }
@@ -366,8 +362,8 @@ fn refused(line: &StateLine) -> Vec<u8> {
     let mut message = Vec::new();
     let mut check = |at: usize, name: &str, ok: bool| {
         if !ok {
-            let head = format!(", invalid {name} value '");
-            message.extend(cat(&[head.as_bytes(), param(at), b"'"]));
+            let head = msg!(", invalid {} value '", name);
+            message.extend(cat(&[head.as_slice(), param(at), b"'"]));
         }
     };
     let among = |at: usize, fits: &dyn Fn(i64) -> bool| number(param(at)).is_some_and(fits);
@@ -509,8 +505,8 @@ fn update(
             why = [&b", "[..], &misfit].concat();
         }
         if !why.is_empty() {
-            let head = format!("server-state {how} for server '");
-            let message = [head.as_bytes(), &proxy.name, b"/", &server.name, b"'", &why].concat();
+            let head = msg!("server-state {} for server '", how);
+            let message = [head.as_slice(), &proxy.name, b"/", &server.name, b"'", &why].concat();
             diag.warning(message);
         }
     }

@@ -2,6 +2,7 @@
 //! `debug` converter name.
 //! C: sink.c: cfg_parse_ring(), cfg_post_parse_ring(), sink_find_early()
 
+use hap_core::msg;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -126,10 +127,10 @@ impl Sinks {
 
     /// The position of the sink `name`, which some later line may define.
     /// `from` says who asked first. C: sink_find_early()
-    pub fn find_or_declare(&mut self, name: &[u8], from: &str, place: (&[u8], u32)) -> usize {
+    pub fn find_or_declare(&mut self, name: &[u8], from: &[u8], place: (&[u8], u32)) -> usize {
         self.position(name).unwrap_or_else(|| {
             let mut description = [b"parsing [", place.0].concat();
-            description.extend(format!(":{}] : {from}", place.1).bytes());
+            description.extend(msg!(":{}] : {}", place.1, from));
             self.list.push(Sink {
                 name: name.to_vec(),
                 description,
@@ -324,11 +325,13 @@ fn size(context: &mut Context, current: Option<usize>, value: &[u8]) -> ErrorCod
         );
     };
     if size > LARGEST {
-        let message = format!(
-            "too large size '{size}' for new sink buffer, the limit on this platform is \
-             {LARGEST} bytes."
+        let message = msg!(
+            "too large size '{}' for new sink buffer, the limit on this platform is \
+             {} bytes.",
+            size,
+            LARGEST
         );
-        return fail(context, &[message.as_bytes()]);
+        return fail(context, &[message.as_slice()]);
     }
     let ring = &mut context.sections.rings.list[at];
     if ring.backing_file.is_some() {
@@ -345,9 +348,9 @@ fn size(context: &mut Context, current: Option<usize>, value: &[u8]) -> ErrorCod
         return ErrorCode::empty();
     }
     if size > ADDRESSABLE {
-        let message = format!("fail to set sink buffer size '{}' for ring '", ring.size);
+        let message = msg!("fail to set sink buffer size '{}' for ring '", ring.size);
         let name = ring.name.clone();
-        return fail(context, &[message.as_bytes(), &name, b"'."]);
+        return fail(context, &[message.as_slice(), &name, b"'."]);
     }
     ring.size = size - STORAGE;
     ErrorCode::empty()
@@ -552,11 +555,12 @@ fn close(context: &mut Context) -> ErrorCode {
     if ring.max_len == 0 {
         ring.max_len = u32::MAX;
     } else if u64::from(ring.max_len) > most {
-        let tail = format!(
-            "' event max length '{}' exceeds max payload size, forced to '{most}'.",
-            ring.max_len
+        let tail = msg!(
+            "' event max length '{}' exceeds max payload size, forced to '{}'.",
+            ring.max_len,
+            most
         );
-        let message = [b"ring '", &ring.name[..], tail.as_bytes()].concat();
+        let message = [b"ring '", &ring.name[..], tail.as_slice()].concat();
         context.diag.warning(message);
         ring.max_len = most as u32;
         status |= ErrorCode::WARN;
@@ -592,7 +596,7 @@ mod tests {
     #[test]
     fn a_sink_named_before_its_ring() {
         let mut sinks = Sinks::default();
-        let at = sinks.find_or_declare(b"r", "traces", (b"a.cfg", 3));
+        let at = sinks.find_or_declare(b"r", b"traces", (b"a.cfg", 3));
         assert_eq!(sinks.find(b"r").map(|s| s.kind), None);
         sinks.define(b"r", 0);
         assert_eq!(sinks.position(b"r"), Some(at));

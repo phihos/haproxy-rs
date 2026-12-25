@@ -8,11 +8,12 @@ use crate::expr::{JwtKey, ParseEnv};
 use crate::registry::{Conv, later_conv as conv, new_conv, spec};
 use crate::sample::{Data, Sample, SmpType as T, flag};
 use hap_core::base64;
+use hap_core::msg;
 use hap_tls::x509;
 
+use super::c_str;
 use super::json::string_at;
 use super::string::variable_arg;
-use super::{c_str, shown};
 
 /// What `EVP_get_digestbyname()` of the reference's OpenSSL knows, in any
 /// case.
@@ -42,17 +43,17 @@ const DIGESTS: &[&str] = &[
 ];
 
 /// The error of `vars_check_arg`, which C often leaves unset.
-fn variable(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), String> {
-    variable_arg(args, at, env).map_err(|e| e.unwrap_or_else(|| "(null)".to_string()))
+fn variable(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
+    variable_arg(args, at, env).map_err(|e| e.unwrap_or_else(|| "(null)".into()))
 }
 
 /// Makes argument `at` a variable or decodes it from base64; an empty one stays
 /// (`sample_check_arg_base64`).
-fn base64_arg(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), String> {
+fn base64_arg(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     const BAD: &str =
         "argument needs to be base64 encoded, and can either be a string or a variable";
     let Some(Arg::Str(text)) = args.get(at) else {
-        return Err("unexpected argument type".to_string());
+        return Err("unexpected argument type".into());
     };
     if text.is_empty() {
         return Ok(());
@@ -66,52 +67,52 @@ fn base64_arg(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), Str
     Ok(())
 }
 
-fn check_sha2(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_sha2(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.first() {
         Some(&Arg::Sint(bits)) if !matches!(bits, 224 | 256 | 384 | 512) => {
-            Err(format!("Unsupported number of bits: '{bits}'"))
+            Err(msg!("Unsupported number of bits: '{}'", bits))
         }
         _ => Ok(()),
     }
 }
 
 /// Checks one argument of a list.
-type ArgCheck = fn(&mut [Arg], usize, &mut ParseEnv) -> Result<(), String>;
+type ArgCheck = fn(&mut [Arg], usize, &mut ParseEnv) -> Result<(), Vec<u8>>;
 
 /// `check_aes`: the key size, then the nonce, the key, the tag of GCM and the
 /// optional additional data. `tag` is how a GCM tag is taken.
-fn check_aes(args: &mut [Arg], env: &mut ParseEnv, tag: Option<ArgCheck>) -> Result<(), String> {
+fn check_aes(args: &mut [Arg], env: &mut ParseEnv, tag: Option<ArgCheck>) -> Result<(), Vec<u8>> {
     if !matches!(args.sint_at(0), Some(128 | 192 | 256)) {
-        return Err("key size must be 128, 192 or 256 (bits).".to_string());
+        return Err("key size must be 128, 192 or 256 (bits).".into());
     }
-    base64_arg(args, 1, env).map_err(|e| format!("failed to parse nonce : {e}"))?;
-    base64_arg(args, 2, env).map_err(|e| format!("failed to parse key : {e}"))?;
+    base64_arg(args, 1, env).map_err(|e| msg!("failed to parse nonce : {}", e))?;
+    base64_arg(args, 2, env).map_err(|e| msg!("failed to parse key : {}", e))?;
     let mut data = 3;
     if let Some(tag) = tag {
-        tag(args, 3, env).map_err(|e| format!("failed to parse aead_tag : {e}"))?;
+        tag(args, 3, env).map_err(|e| msg!("failed to parse aead_tag : {}", e))?;
         data = 4;
     }
     if args.len() > data {
-        base64_arg(args, data, env).map_err(|e| format!("failed to parse aad : {e}"))?;
+        base64_arg(args, data, env).map_err(|e| msg!("failed to parse aad : {}", e))?;
     }
     Ok(())
 }
 
-fn check_cbc(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_cbc(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_aes(args, env, None)
 }
 
 /// The tag is stored in a variable.
-fn check_gcm_enc(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_gcm_enc(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_aes(args, env, Some(variable))
 }
 
 /// The tag is given.
-fn check_gcm_dec(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_gcm_dec(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_aes(args, env, Some(base64_arg))
 }
 
-fn check_digest(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_digest(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = c_str(args.str_at(0).unwrap_or_default());
     if DIGESTS
         .iter()
@@ -119,25 +120,25 @@ fn check_digest(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("algorithm must be a valid OpenSSL message digest name.".to_string())
+        Err("algorithm must be a valid OpenSSL message digest name.".into())
     }
 }
 
-fn check_hmac(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_hmac(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_digest(args, env)?;
-    base64_arg(args, 1, env).map_err(|e| format!("failed to parse key : {e}"))
+    base64_arg(args, 1, env).map_err(|e| msg!("failed to parse key : {}", e))
 }
 
-fn check_secure_memcmp(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_secure_memcmp(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default();
     if name.is_empty() {
-        return Err("missing variable name".to_string());
+        return Err("missing variable name".into());
     }
-    let name = shown(c_str(name)).into_owned();
-    variable_arg(args, 0, env).map_err(|_| format!("failed to register variable name '{name}'"))
+    let name = name.to_vec();
+    variable_arg(args, 0, env).map_err(|_| msg!("failed to register variable name '{}'", name))
 }
 
-fn check_curve_name(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_curve_name(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let format = c_str(args.str_at(0).unwrap_or_default());
     if [&b"iana"[..], b"ansi", b"nist"]
         .iter()
@@ -145,16 +146,16 @@ fn check_curve_name(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String>
     {
         Ok(())
     } else {
-        Err("expected 'iana', 'ansi' or 'nist'".to_string())
+        Err("expected 'iana', 'ansi' or 'nist'".into())
     }
 }
 
-fn check_secret(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
-    base64_arg(args, 0, env).map_err(|e| format!("failed to parse secret: {e}"))
+fn check_secret(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
+    base64_arg(args, 0, env).map_err(|e| msg!("failed to parse secret: {}", e))
 }
 
 /// `sample_conv_jwt_decrypt_cert_check`
-fn check_certificate(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_certificate(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     // a variable is looked up when it runs
     if variable_arg(args, 0, env).is_ok() {
         return Ok(());
@@ -163,17 +164,17 @@ fn check_certificate(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Stri
     let key = env.certificates.as_ref().map(|c| c.key(&name));
     match key.unwrap_or(JwtKey::Unknown) {
         JwtKey::Private => Ok(()),
-        JwtKey::Unknown => Err(format!("unknown certificate {}", shown(&name))),
-        JwtKey::Unavailable => Err(format!(
+        JwtKey::Unknown => Err(msg!("unknown certificate {}", name)),
+        JwtKey::Unavailable => Err(msg!(
             "unusable certificate {} (missing private key or \"jwt\" option not set to \"on\")",
-            shown(&name)
+            name
         )),
     }
 }
 
 /// A literal JSON web key has a known type and the fields of it. C has OpenSSL
 /// build the key too, which also refuses numbers that are no key.
-fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if variable_arg(args, 0, env).is_ok() {
         return Ok(());
     }
@@ -182,7 +183,7 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
     // `base64url_to_BIGNUM`
     let number = |name: &str| field(name).is_some_and(|v| base64::decode_url(&v).is_ok());
     let Some(kind) = field("$.kty") else {
-        return Err("Missing key type (expected 'oct', 'RSA' or 'EC')".to_string());
+        return Err("Missing key type (expected 'oct', 'RSA' or 'EC')".into());
     };
     let problem = match c_str(&kind) {
         b"oct" => field("$.k").is_none().then_some("Missing 'k' field in JWK"),
@@ -198,7 +199,7 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
         }
         _ => Some("Unmanaged key type (expected 'oct', 'RSA' or 'EC'"),
     };
-    problem.map_or(Ok(()), |p| Err(p.to_string()))
+    problem.map_or(Ok(()), |p| Err(p.to_string().into()))
 }
 
 const CURVES: &str = "\
@@ -221,11 +222,11 @@ fn is_curve(name: &[u8]) -> bool {
 }
 
 /// The integer form of a claim is asked with `int`.
-fn check_jwt_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
+fn check_jwt_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     match args.str_at(1) {
         Some(kind) if !kind.is_empty() => {
             if c_str(kind) != b"int" {
-                return Err("output_type only supports \"int\" as argument".to_string());
+                return Err("output_type only supports \"int\" as argument".into());
             }
             args[1] = Arg::Sint(0);
         }
@@ -249,16 +250,13 @@ fn check_jwt_verify(
     env: &mut ParseEnv,
     expect: Key,
     name: &str,
-) -> Result<(), String> {
+) -> Result<(), Vec<u8>> {
     for at in 0..2 {
         // what names no variable stays text
         let _ = variable_arg(args, at, env);
     }
     if expect == Key::Either && !env.deprecated_allowed {
-        env.warn(format!(
-            "parsing [{}:{}]: 'jwt_verify' converter is deprecated, use 'jwt_verify_secret' or 'jwt_verify_cert' instead.\n",
-            env.file, env.line
-        ));
+        env.warn(msg!("parsing [{}:{}]: 'jwt_verify' converter is deprecated, use 'jwt_verify_secret' or 'jwt_verify_cert' instead.\n", env.file, env.line));
     }
     // `jwt_parse_alg`
     let algorithm = match args.first() {
@@ -266,7 +264,7 @@ fn check_jwt_verify(
             b"none" => Some(b'n'),
             text @ (b"HS256" | b"HS384" | b"HS512" | b"RS256" | b"RS384" | b"RS512" | b"ES256"
             | b"ES384" | b"ES512" | b"PS256" | b"PS384" | b"PS512") => Some(text[0]),
-            text => return Err(format!("unknown JWT algorithm: {}", shown(text))),
+            text => return Err(msg!("unknown JWT algorithm: {}", text)),
         },
         _ => None,
     };
@@ -276,11 +274,12 @@ fn check_jwt_verify(
         _ if !literal_key => Ok(()),
         Some(b'n') => Ok(()),
         Some(b'H') if expect == Key::Certificate => {
-            Err(format!("Can't use HMAC-based tokens with {name} converter"))
+            Err(msg!("Can't use HMAC-based tokens with {} converter", name))
         }
         Some(b'H') => Ok(()),
-        _ if expect == Key::Secret && literal_algorithm => Err(format!(
-            "Can't use non-HMAC-based tokens with {name} converter"
+        _ if expect == Key::Secret && literal_algorithm => Err(msg!(
+            "Can't use non-HMAC-based tokens with {} converter",
+            name
         )),
         _ => {
             if expect != Key::Secret
@@ -294,15 +293,15 @@ fn check_jwt_verify(
     }
 }
 
-fn check_verify(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_verify(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_jwt_verify(args, env, Key::Either, "jwt_verify")
 }
 
-fn check_verify_secret(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_verify_secret(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_jwt_verify(args, env, Key::Secret, "jwt_verify_secret")
 }
 
-fn check_verify_cert(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), String> {
+fn check_verify_cert(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     check_jwt_verify(args, env, Key::Certificate, "jwt_verify_cert")
 }
 
