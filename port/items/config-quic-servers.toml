@@ -1,0 +1,18 @@
+title = "QUIC on server lines, and the last small differences of -c"
+status = "ready"
+priority = 27
+depends_on = ["config-spoe"]
+touches = ["crates/hap-config/src/proxy/server.rs", "crates/hap-config/src/proxy/server/", "crates/hap-sample/src/acl.rs"]
+subsystems = []
+upstream = ["src/server.c: _srv_parse_init(), srv_init_addr(), what it says about QUIC and QMUX", "src/cfgparse.c: check_config_validity() for servers over QUIC", "src/pattern.c: pat_parse_dotted_ver()", "src/http_ext.c: option forwarded", "src/cfgparse-global.c: tune.renice"]
+vtc = []
+strict = ["kw:global.tune.renice.startup.", "mut:backend.backend.be_h3.", "mut:backend.backend.quic_be.", "mut:backend.backend.quic_be_retry.", "mut:backend.option.forwarded.for-expr.", "mut:backend.option.forwarded.host-expr.", "mut:backend.retries.N.", "mut:backend.server.ssl.verify.", "mut:frontend.default_backend.be_h3.", "mut:frontend.frontend.fe_with_retry.", "mut:frontend.frontend.fe_wo_retry.", "mut:frontend.log-format.W.ver.", "mut:frontend.log-format.type.ver.", "mut:frontend.use_backend.quic_be.", "mut:frontend.use_backend.quic_be_retry.", "mut:global.expose-experimental-directives.", "mut:listen.http-reuse.always.", "mut:listen.server.ssl.verify.", "vtc-diag:quic/h3_unknown_length_req", "vtc-diag:quic/retry", "vtc-diag:quic/retry_wildcard", "vtc-diag:quic/scid_initial_backend", "vtc-diag:quic/stream_max_total", "vtc-diag:quic/unknown_version_backend", "vtc-diag:sample_fetches/ssl_hello_type", "vtc:quic/h3_unknown_length_req", "vtc:quic/retry", "vtc:quic/retry_wildcard", "vtc:quic/scid_initial_backend", "vtc:quic/stream_max_total", "vtc:quic/unknown_version_backend", "vtc:sample_fetches/ssl_hello_type"]
+details = """
+What is left of the strictness cases beside OCSP (config-ocsp) and reg-tests/mailers (lua-classes). Reading and checking only:
+- `server x quic4@...`, quic6@, quic+fd and the like, `server-template` and `default-server` with them, `add server`: today "servers over QUIC are not implemented yet". Every check C makes of such a server (experimental, ssl needed, ALPN, proto, check
+  over QUIC, tune.quic.be.*) and what `proto qmux` says. A start refuses them through Context::not_served() until quic-backend.
+- `req_ssl_ver gt 3.0`: gt, ge, eq, le, lt before a dotted number.
+- `option forwarded host-expr -1` where the option is switched off or replaced later: C says nothing, ours refuses the expression. When C looks at expressions of forwarded, forwardfor and the other http-ext options, and of which proxies.
+- `tune.renice.startup -1`: the warning "couldn't get the runtime nice value" of C carries what errno happens to be.
+Proof: the groups, and random server lines with every option beside a QUIC address, as with the other config items.
+"""
