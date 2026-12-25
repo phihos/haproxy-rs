@@ -288,3 +288,24 @@ fn a_refused_certificate_leaves_what_was_agreed_before() {
         assert!(data.client_random.is_some() && data.server_random.is_some());
     }
 }
+
+#[test]
+fn a_quic_client_offers_the_suite_of_initial_packets_without_taking_it() {
+    let client = |ciphersuites: &'static [u8]| {
+        Client::new(ServerSpec {
+            tls13: true,
+            quic: true,
+            ciphersuites: Some(ciphersuites),
+            ..ServerSpec::default()
+        })
+        .expect("client")
+    };
+    let aes128 = Some(rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
+    let other = client(b"TLS_AES_256_GCM_SHA384").connect(None);
+    assert_eq!(other.unwanted, aes128);
+    let offered: Vec<_> = other.config.crypto_provider().cipher_suites.iter().collect();
+    assert_eq!(offered.last().map(|s| s.suite()), aes128);
+    assert_eq!(offered.len(), 2);
+    let selected = client(b"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256").connect(None);
+    assert_eq!(selected.unwanted, None);
+}

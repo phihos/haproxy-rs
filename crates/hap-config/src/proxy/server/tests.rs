@@ -261,7 +261,7 @@ fn servers_over_quic() {
         .iter()
         .map(|s| lossy(&s.keyword).into_owned())
         .collect();
-    assert_eq!(unserved, ["server with a QUIC address"]);
+    assert!(unserved.is_empty(), "{unserved:?}");
 }
 
 #[test]
