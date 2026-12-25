@@ -90,10 +90,8 @@ fn read(
         && state.servers_of_certificate(&path).is_empty()
         && !certificate.described.from_store
     {
-        // C loads the files a line names into the certificate here.
-        if options.files.iter().any(Option::is_some) {
-            return Err(b"loading files which a line names is not served over the CLI".to_vec());
-        }
+        // Files which the line names are not read while the process runs; C
+        // only keeps the names.
         if let [word, ..] = options.unserved()[..] {
             return Err(text(&[b"'", word.as_bytes(), b"' is not served yet"]));
         }
@@ -173,6 +171,8 @@ impl Add {
         {
             certificate.jwt |= described.jwt;
             certificate.described = described;
+            // Nor is it known any longer where it was loaded from.
+            certificate.configured = false;
         }
         let id = state.next_entry;
         for (&at, made) in self.binds.iter().zip(std::mem::take(&mut self.made)) {
