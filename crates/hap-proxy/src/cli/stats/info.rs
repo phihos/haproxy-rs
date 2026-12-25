@@ -210,7 +210,7 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         .iter()
         .map(|(_, idle)| u32::from(idle.load(Ordering::Relaxed)))
         .sum();
-    let idle = idle / u32::try_from(shared.idle.len()).unwrap_or(1).max(1);
+    let idle = u64::from(idle) / shared.idle.len().max(1) as u64;
     set(inf::IDLE_PCT, Field::u32(AVERAGE, idle));
     let node = global
         .node
