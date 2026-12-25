@@ -98,6 +98,12 @@ reg-tests/converter/word.vtc
 reg-tests/filters/config-mode.vtc
 reg-tests/filters/defaults-inheritance.vtc
 reg-tests/filters/defaults.vtc
+reg-tests/filters/lua-defaults.vtc
+reg-tests/filters/lua-eof.vtc
+reg-tests/filters/lua-keepalive.vtc
+reg-tests/filters/lua-per-thread.vtc
+reg-tests/filters/lua-resume.vtc
+reg-tests/filters/lua-retry.vtc
 reg-tests/http-capture/multiple_headers.vtc
 reg-tests/http-cookies/h2_cookie_concat.vtc
 reg-tests/http-errorfiles/errorfiles.vtc
