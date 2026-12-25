@@ -22,6 +22,8 @@ effect, is named only in your report, marked private: not in code, tests, commit
 A connection which stays open or a stream which waits in C because of a mistake is copied too, as long as `maxconn` or another limit bounds it;
 only the CPU it may burn there is not.
 
+- Your first command is `.claude/skills/catch-up/seed_target.sh`: it copies the libraries that are built already, and the first build takes a third of the time.
+- While you write, `cargo check -p <crate>` shows errors in a few seconds; build only to run something. Make all edits of one step, then build once.
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.
 - `port/items/`, `docs/DEVIATIONS.md`, `port/parity/` and the files already in `port/configs/` belong to the coordinator: a hand-in that changes them
@@ -37,7 +39,8 @@ only the CPU it may burn there is not.
   `run_in_background` and go on, its end is reported to you; or wait in a loop that ends with it and has a limit:
   `for i in $(seq 280); do grep -q "all gates pass\|failed\|error" log && break; sleep 2; done`. Ten fixed sleeps cost an hour in one day. Unit tests run in every item's gates: a crate's tests take seconds. A test that
   does not end is a bug to find, not a timeout to wait for.
-- Compare and load test with `target/debug` (opt-level 1), which the gates build anyway. A release build compiles all dependencies a second time: at most
+- Compare and load test with `target/debug` (opt-level 1), which the gates build anyway. The debug binary
+  needs about half as much CPU again per request as an optimised one, so do not judge speed by it. A release build compiles all dependencies a second time: at most
   one per item, only to measure speed.
 - Correct first, then fast: measure speed once, fix what is cheap, name the factor and hand in.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more

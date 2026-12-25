@@ -1,13 +1,13 @@
 title = "Peers: synchronising stick tables"
 status = "ready"
-priority = 12
+priority = 5
 depends_on = ["config-resolvers-peers-cache", "stick-table-runtime"]
 touches = ["crates/hap-proxy/src/peers/"]
 subsystems = []
 upstream = ["src/peers.c"]
-vtc = []
+vtc = ["reg-tests/peers/basic_sync.vtc", "reg-tests/peers/basic_sync_wo_stkt_backend.vtc", "reg-tests/peers/tls_basic_sync.vtc", "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc", "reg-tests/stickiness/lb-services.vtc", "reg-tests/stickiness/srvkey-addr.vtc"]
 details = """
-The protocol with every message and data type, teaching and learning, local peer over a reload, show peers. Byte exact, since C and our instances must understand each other. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+The protocol with every message and data type, teaching and learning, local peer over a reload, show peers. Byte exact, since C and our instances must understand each other.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: peers/basic_sync.vtc, peers/basic_sync_wo_stkt_backend.vtc, peers/tls_basic_sync.vtc, peers/tls_basic_sync_wo_stkt_backend.vtc, stickiness/lb-services.vtc, stickiness/srvkey-addr.vtc.
 From stick-table-store: update ordering, shards, recv-only, write-to and dictionary ids are not done; every change of an entry goes through touch() and expire_at(), hook there.
 """
