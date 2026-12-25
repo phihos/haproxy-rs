@@ -20,7 +20,11 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # max
 ## Options that change headers
 
 `exchange.py cases_options.py` (address headers, `except`, header name restrictions, `http-send-name-header`,
-`checkcache`, retries) and `cases_options_proxy.py` (the addresses of the PROXY protocol). A case's `config` may open a
+`checkcache`, retries), `cases_options_proxy.py` (the addresses of the PROXY protocol) and `cases_forwarded.py` (`option
+forwarded`; only the client's port differs from run to run). `ratelimits.py` floods a frontend under `maxconnrate`,
+`maxsessrate` and `maxsslrate` with connections that rules refuse and prints what each side counted: C counts
+connections at accept, the process's sessions only once the accept has kept them, a frontend's sessions after its
+`tcp-request session` rules. A case's `config` may open a
 `bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
 There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
 
