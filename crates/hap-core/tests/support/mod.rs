@@ -152,7 +152,7 @@ fn time_case(a: &[Vec<u8>]) -> String {
         4 => TimeUnit::Hours,
         _ => TimeUnit::Days,
     };
-    match units::parse_time(&a[1], unit).value {
+    match units::parse_time(&a[1], unit).value(|_| ()) {
         Ok(v) => format!("ok {v}"),
         Err(TimeError::Overflow) => "over".into(),
         Err(TimeError::Underflow) => "under".into(),

@@ -242,34 +242,39 @@ pub(super) fn tcp_ut(
 ) -> Result<(), Error> {
     let value = required(word, value, "TCP User Timeout value")?;
     let parsed = parse_time(value, TimeUnit::Millis);
-    options.notes.extend(parsed.warning.map(|message| Report {
-        alert: false,
-        message,
-    }));
-    bind.tcp_user_timeout = parsed.value.map_err(|error| {
-        let limit = match error {
-            TimeError::Overflow => "' (maximum value is 2147483647 ms or ~24.8 days)".to_string(),
-            TimeError::Underflow => "' (minimum non-null value is 1 ms)".to_string(),
-            TimeError::Invalid(_) => {
-                return [b"'", word, b"' : expects a positive delay in milliseconds"].concat();
-            }
-        };
-        let kind: &[u8] = if error == TimeError::Overflow {
-            b"overflow"
-        } else {
-            b"underflow"
-        };
-        [
-            b"timer ",
-            kind,
-            b" in argument '",
-            value,
-            b"' to '",
-            word,
-            limit.as_bytes(),
-        ]
-        .concat()
-    })?;
+    bind.tcp_user_timeout = parsed
+        .value(|message| {
+            options.notes.push(Report {
+                alert: false,
+                message,
+            })
+        })
+        .map_err(|error| {
+            let limit = match error {
+                TimeError::Overflow => {
+                    "' (maximum value is 2147483647 ms or ~24.8 days)".to_string()
+                }
+                TimeError::Underflow => "' (minimum non-null value is 1 ms)".to_string(),
+                TimeError::Invalid(_) => {
+                    return [b"'", word, b"' : expects a positive delay in milliseconds"].concat();
+                }
+            };
+            let kind: &[u8] = if error == TimeError::Overflow {
+                b"overflow"
+            } else {
+                b"underflow"
+            };
+            [
+                b"timer ",
+                kind,
+                b" in argument '",
+                value,
+                b"' to '",
+                word,
+                limit.as_bytes(),
+            ]
+            .concat()
+        })?;
     Ok(())
 }
 
@@ -401,42 +406,45 @@ pub(super) fn idle_ping(
         return Err([b"'", word, b"' expects an argument."].concat().into());
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    options.notes.extend(parsed.warning.map(|message| Report {
-        alert: false,
-        message,
-    }));
-    bind.idle_ping = parsed.value.map_err(|error| {
-        let (kind, limit): (&[u8], &str) = match error {
-            TimeError::Overflow => (b"overflow", "maximum value is 2147483647 ms (~24.8 days)"),
-            TimeError::Underflow => (b"underflow", "minimum non-null value is 1 ms"),
-            TimeError::Invalid(at) => {
-                let bad = value.get(at..=at).unwrap_or_default();
-                return Error::Fatal(
-                    [
-                        b"unexpected character '",
-                        bad,
-                        b"' in '",
-                        word,
-                        b"' argument on bind line.",
-                    ]
-                    .concat(),
-                );
-            }
-        };
-        let tail = msg!("> on bind line, {}.", limit);
-        Error::Fatal(
-            [
-                b"timer ",
-                kind,
-                b" in argument <",
-                value,
-                b"> to <",
-                word,
-                tail.as_slice(),
-            ]
-            .concat(),
-        )
-    })?;
+    bind.idle_ping = parsed
+        .value(|message| {
+            options.notes.push(Report {
+                alert: false,
+                message,
+            })
+        })
+        .map_err(|error| {
+            let (kind, limit): (&[u8], &str) = match error {
+                TimeError::Overflow => (b"overflow", "maximum value is 2147483647 ms (~24.8 days)"),
+                TimeError::Underflow => (b"underflow", "minimum non-null value is 1 ms"),
+                TimeError::Invalid(at) => {
+                    let bad = value.get(at..=at).unwrap_or_default();
+                    return Error::Fatal(
+                        [
+                            b"unexpected character '",
+                            bad,
+                            b"' in '",
+                            word,
+                            b"' argument on bind line.",
+                        ]
+                        .concat(),
+                    );
+                }
+            };
+            let tail = msg!("> on bind line, {}.", limit);
+            Error::Fatal(
+                [
+                    b"timer ",
+                    kind,
+                    b" in argument <",
+                    value,
+                    b"> to <",
+                    word,
+                    tail.as_slice(),
+                ]
+                .concat(),
+            )
+        })?;
     Ok(())
 }
 

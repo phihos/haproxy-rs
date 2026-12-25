@@ -537,11 +537,7 @@ fn challenge_ready(
 
 fn duration(context: &mut Context, keyword: &[u8], value: &[u8]) -> Result<u32, Said> {
     let parsed = parse_time(value, TimeUnit::Seconds);
-    if let Some(warning) = parsed.warning {
-        let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-        context.diag.warning(warning);
-    }
-    parsed.value.map_err(|error| {
+    parsed.value(|w| context.diag.warning(w)).map_err(|error| {
         let what = match error {
             TimeError::Overflow => "overflow",
             TimeError::Underflow => "underflow",

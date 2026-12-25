@@ -224,10 +224,7 @@ fn timeout(context: &mut Context, statement: &Statement) -> ErrorCode {
         return ErrorCode::ALERT_FATAL;
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        context.diag.warning(warning);
-    }
-    match parsed.value {
+    match parsed.value(|w| context.diag.warning(w)) {
         Ok(timeout) => {
             if let Some(section) = context.sections.mailers.sections.last_mut() {
                 section.timeout = timeout;

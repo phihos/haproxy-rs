@@ -413,7 +413,10 @@ impl Expr {
     ) -> Result<(Vec<Arg>, usize), FetchArgError> {
         env.note_use(fetch.name);
         env.set_keywords(fetch.name, "");
-        let parsed = args::parse(text, fetch.args, env.bufsize).map_err(|mut e| {
+        let mut warnings = Vec::new();
+        let parsed = args::parse(text, fetch.args, env.bufsize, &mut warnings);
+        warnings.into_iter().for_each(|w| env.warn(w));
+        let parsed = parsed.map_err(|mut e| {
             if let Some(late) = env.refused(fetch.args, &e.accepted) {
                 return FetchArgError::Syntax(late.1);
             }
@@ -508,8 +511,11 @@ impl Expr {
                     why
                 )
             };
-            let parsed = args::parse(text.get(pos..).unwrap_or_default(), conv.args, env.bufsize)
-                .map_err(|e| {
+            let mut warnings = Vec::new();
+            let given = text.get(pos..).unwrap_or_default();
+            let parsed = args::parse(given, conv.args, env.bufsize, &mut warnings);
+            warnings.into_iter().for_each(|w| env.warn(w));
+            let parsed = parsed.map_err(|e| {
                 if let Some((at, why)) = env.refused(conv.args, &e.accepted) {
                     return refusal(at, &why);
                 }

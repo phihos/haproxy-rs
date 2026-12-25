@@ -116,10 +116,6 @@ pub(super) fn warn_blocked(context: &mut Context, statement: &Statement) -> Keyw
         ]));
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-        context.diag.warning(warning);
-    }
     let range = |kind: &str, limit: &str| {
         alert(&[
             &msg!("timer {} in argument '", kind),
@@ -130,17 +126,19 @@ pub(super) fn warn_blocked(context: &mut Context, statement: &Statement) -> Keyw
             limit.as_bytes(),
         ])
     };
-    let delay = parsed.value.map_err(|error| match error {
-        TimeError::Overflow => range("overflow", "(maximum value is 1000 ms)"),
-        TimeError::Underflow => range("underflow", "(minimum value is 1 ms)"),
-        TimeError::Invalid(at) => alert(&[
-            b"unexpected character '",
-            &[value.get(at).copied().unwrap_or(0)],
-            b"' in argument to <",
-            keyword,
-            b">.\n",
-        ]),
-    })?;
+    let delay = parsed
+        .value(|w| context.diag.warning(w))
+        .map_err(|error| match error {
+            TimeError::Overflow => range("overflow", "(maximum value is 1000 ms)"),
+            TimeError::Underflow => range("underflow", "(minimum value is 1 ms)"),
+            TimeError::Invalid(at) => alert(&[
+                b"unexpected character '",
+                &[value.get(at).copied().unwrap_or(0)],
+                b"' in argument to <",
+                keyword,
+                b">.\n",
+            ]),
+        })?;
     if !(1..=1000).contains(&delay) {
         return Err(range(
             "out of range",

@@ -590,11 +590,8 @@ fn time(
     keyword: &[u8],
 ) -> Result<u32, ErrorCode> {
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        context.diag.warning(warning);
-    }
     let [argument, about] = named;
-    let limit: &[u8] = match parsed.value {
+    let limit: &[u8] = match parsed.value(|w| context.diag.warning(w)) {
         Ok(time) => return Ok(time),
         Err(TimeError::Overflow) => {
             b"overflow in argument <%>, maximum value is 2147483647 ms (~24.8 days)."

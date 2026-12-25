@@ -15,11 +15,7 @@ use crate::text::{c_str, cat, os_error};
 /// here, whatever becomes of the value.
 pub(crate) fn time(context: &mut Context, text: &[u8]) -> Result<u32, TimeError> {
     let parsed = parse_time(text, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-        context.diag.warning(warning);
-    }
-    parsed.value
+    parsed.value(|w| context.diag.warning(w))
 }
 
 fn integer_expected(keyword: &[u8], period: &str) -> KeywordError {

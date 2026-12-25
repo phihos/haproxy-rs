@@ -169,7 +169,15 @@ fn dotted_uints(text: &[u8]) -> Option<Vec<u32>> {
 
 /// Parses the arguments `spec` describes from `input`, which starts right after
 /// the keyword (`make_arg_list`). `max_len` is `tune.bufsize`.
-pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgError> {
+///
+/// `warnings` takes what C prints by itself while it parses, which is the
+/// case for a time with more after its unit.
+pub fn parse(
+    input: &[u8],
+    spec: Spec,
+    max_len: usize,
+    warnings: &mut Vec<Vec<u8>>,
+) -> Result<Parsed, ArgError> {
     let at = |i: usize| input.get(i).copied().unwrap_or(0);
     let parens = at(0) == b'(';
     let mut pos = usize::from(parens);
@@ -285,7 +293,7 @@ pub fn parse(input: &[u8], spec: Spec, max_len: usize) -> Result<Parsed, ArgErro
                 ArgType::Ipv6 => ip::parse_ipv6(&word).map(Arg::Ipv6),
                 ArgType::Mask6 => ip::parse_mask6(&word).map(Arg::Ipv6),
                 ArgType::Time => units::parse_time(&word, units::TimeUnit::Millis)
-                    .value
+                    .value(|w| warnings.push(w))
                     .ok()
                     .map(|v| Arg::Sint(i64::from(v))),
                 ArgType::Size => units::parse_size_u32(&word)
@@ -366,7 +374,7 @@ mod tests {
     };
 
     fn error(input: &str, spec: Spec) -> String {
-        let message = parse(input.as_bytes(), spec, 16384)
+        let message = parse(input.as_bytes(), spec, 16384, &mut Vec::new())
             .expect_err("accepted")
             .message;
         String::from_utf8(message).expect("text")
@@ -375,9 +383,9 @@ mod tests {
     #[test]
     fn lists() {
         // a backslash does not protect the parenthesis
-        let p = parse(br#"(1,"a,b"\)',',x"#, INT_STR, 16384).expect("list");
+        let p = parse(br#"(1,"a,b"\)',',x"#, INT_STR, 16384, &mut Vec::new()).expect("list");
         assert_eq!(p.args.str_at(1), Some(&b"a,b\\"[..]));
-        let p = parse(br#"(-2,a\,7)x"#, INT_STR, 16384).expect("list");
+        let p = parse(br#"(-2,a\,7)x"#, INT_STR, 16384, &mut Vec::new()).expect("list");
         assert_eq!(p.count, 3);
         assert_eq!(p.args.str_at(1), Some(&b"a\\"[..]));
         assert_eq!(
@@ -390,7 +398,7 @@ mod tests {
         );
         assert_eq!(error("(1", INT_STR), "expected ')'");
         assert_eq!(error("(x)", NONE), "expected ')' before 'x)'");
-        let p = parse(b"(1,a,)", INT_STR, 16384).expect("empty last");
+        let p = parse(b"(1,a,)", INT_STR, 16384, &mut Vec::new()).expect("empty last");
         assert_eq!((p.count, p.args.sint_at(2)), (2, Some(0)));
     }
 }

@@ -247,7 +247,8 @@ fn set_timeout(client: &mut Client, args: &Args<'_>) -> Answer {
     if args.get(3).is_empty() {
         return Err(error("Expects an integer value.\n"));
     }
-    match parse_time(args.get(3), TimeUnit::Seconds).value {
+    let time = parse_time(args.get(3), TimeUnit::Seconds);
+    match time.value(|w| client.time_warning(&w)) {
         Ok(seconds) if seconds >= 1 => {
             client.timeout = Some(Duration::from_secs(seconds.into()));
             Ok(Reply::Silent)

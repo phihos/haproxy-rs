@@ -15,11 +15,7 @@ fn delay(context: &mut Context, statement: &Statement) -> Result<u32, super::Key
         return Err(alert(&[b"'", keyword, b"' expects <time> as argument.\n"]));
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-        context.diag.warning(warning);
-    }
-    parsed.value.map_err(|error| {
+    parsed.value(|w| context.diag.warning(w)).map_err(|error| {
         let (kind, limit) = match error {
             TimeError::Overflow => ("overflow", "(maximum value is 2147483647 ms or ~24.8 days)"),
             TimeError::Underflow => ("underflow", "(minimum non-null value is 1 ms)"),

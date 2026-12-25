@@ -21,12 +21,25 @@ pub enum TimeError {
     Underflow,
 }
 
-/// A parsed time. The warning, if any, is to be emitted even when the value
-/// is rejected, as C prints it before looking at the range.
+/// A parsed time which has not been taken yet: the value cannot be had without
+/// saying where the warning goes.
 #[derive(Debug, PartialEq, Eq)]
+#[must_use]
 pub struct ParsedTime {
-    pub value: Result<u32, TimeError>,
-    pub warning: Option<Vec<u8>>,
+    value: Result<u32, TimeError>,
+    warning: Option<Vec<u8>>,
+}
+
+impl ParsedTime {
+    /// The value, after handing the warning to `warn`: C prints it while it
+    /// parses, so also for a value which is then rejected. It has no line
+    /// feed; whoever prints it adds one, as to any other message.
+    pub fn value(self, warn: impl FnOnce(Vec<u8>)) -> Result<u32, TimeError> {
+        if let Some(warning) = self.warning {
+            warn(warning);
+        }
+        self.value
+    }
 }
 
 fn digit(text: &[u8], i: usize) -> Option<u8> {
@@ -102,7 +115,7 @@ fn time_value(
         w.extend_from_slice(text.split(|&c| c == 0).next().unwrap_or(text));
         w.extend_from_slice(
             b"', only (us=microseconds,ms=milliseconds,s=seconds,m=minutes,h=hours,d=days) \
-are supported. This will be reported as an error in next versions.\n",
+are supported. This will be reported as an error in next versions.",
         );
         *warning = Some(w);
     }
@@ -193,12 +206,12 @@ mod tests {
         assert_eq!(t(b"1x", TimeUnit::Millis), Err(TimeError::Invalid(1)));
         assert_eq!(t(b"1u", TimeUnit::Millis), Err(TimeError::Invalid(1)));
         let p = parse_time(b"1sx", TimeUnit::Millis);
-        assert_eq!(p.value, Ok(1000));
+        let mut warnings = Vec::new();
+        assert_eq!(p.value(|w| warnings.push(w)), Ok(1000));
         assert!(
-            p.warning
-                .unwrap()
-                .starts_with(b"unexpected character 'x' after the timer value '1sx', only ")
+            warnings[0].starts_with(b"unexpected character 'x' after the timer value '1sx', only ")
         );
+        assert!(warnings[0].ends_with(b"next versions."));
         assert!(parse_time(b"1ms", TimeUnit::Millis).warning.is_none());
     }
 

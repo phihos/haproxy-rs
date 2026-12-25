@@ -125,7 +125,7 @@ fn parse_wait(client: &mut Client, args: &Args<'_>) -> Answer {
         return Err(error("Expects a duration in milliseconds.\n"));
     }
     let time = parse_time(text, TimeUnit::Millis);
-    let millis = match time.value {
+    let millis = match time.value(|w| client.time_warning(&w)) {
         Ok(millis) if millis >= 1 => millis,
         // C then finds the `-h` where the condition is.
         _ if text == b"-h" => {

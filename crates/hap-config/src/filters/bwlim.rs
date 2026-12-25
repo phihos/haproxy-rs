@@ -127,8 +127,7 @@ pub(super) fn parse_filter(
                 }
                 per_stream = true;
                 let parsed = parse_time(value, TimeUnit::Millis);
-                warnings.extend(parsed.warning.map(trimmed));
-                period = parsed.value.map_err(|error| {
+                period = parsed.value(|w| warnings.push(w)).map_err(|error| {
                     // The reference crashes on a number out of range.
                     let at = match error {
                         hap_core::units::TimeError::Invalid(at) => at,
@@ -189,12 +188,6 @@ pub(super) fn parse_filter(
         min_size,
     };
     Ok((filter, at))
-}
-
-/// The time parser ends its warnings with the newline the printer adds.
-fn trimmed(mut warning: Vec<u8>) -> Vec<u8> {
-    warning.pop_if(|c| *c == b'\n');
-    warning
 }
 
 fn invalid(keyword: &[u8], option: &[u8], value: &[u8], at: usize) -> Vec<u8> {
@@ -302,10 +295,7 @@ pub(crate) fn action(a: &mut Args) -> Parsed {
             b"period" => {
                 a.at += 1;
                 let parsed = parse_time(a.peek(0), TimeUnit::Millis);
-                if let Some(warning) = parsed.warning {
-                    a.context.diag.warning(trimmed(warning));
-                }
-                rule.period = match parsed.value {
+                rule.period = match parsed.value(|w| a.context.diag.warning(w)) {
                     Ok(value) => {
                         a.at += 1;
                         constant(value)

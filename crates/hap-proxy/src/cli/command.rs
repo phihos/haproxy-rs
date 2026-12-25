@@ -194,6 +194,12 @@ impl Client {
         self.show_prompt
     }
 
+    /// The warning a time of a command leaves, which `parse_time_err()`
+    /// prints itself.
+    pub fn time_warning(&self, warning: &[u8]) {
+        crate::usermsgs::say("WARNING", b"", warning, self.shared.quiet);
+    }
+
     /// Whether the client has `level` at least (`cli_has_level`).
     pub fn require(&self, level: AccessLevel) -> Result<(), Reply> {
         let rank = |level| match level {

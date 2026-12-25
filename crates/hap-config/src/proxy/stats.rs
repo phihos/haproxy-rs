@@ -2,6 +2,7 @@
 //! and who may change servers on it.
 //! C: cfgparse-listen.c: proxy_parse_stats(), uri_auth.c
 
+use crate::diag::Diagnostics;
 use bitflags::bitflags;
 use hap_core::msg;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
@@ -123,7 +124,10 @@ fn stats(line: &mut Line) -> Outcome {
         b"admin" => admin(line)?,
         b"uri" => page(line).uri = needs("'uri' needs an URI prefix.")?,
         b"realm" => page(line).realm = Some(needs("'realm' needs an realm name.")?),
-        b"refresh" => page(line).refresh = refresh(value)?,
+        b"refresh" => {
+            let seconds = refresh(line.context.diag, value)?;
+            page(line).refresh = seconds;
+        }
         b"http-request" => http_request(line)?,
         b"auth" => auth(line, &needs("'auth' needs a user:password account.")?),
         b"scope" => {
@@ -165,8 +169,9 @@ fn stats(line: &mut Line) -> Outcome {
     Ok(())
 }
 
-fn refresh(value: &[u8]) -> Result<u32, Failure> {
-    parse_time(value, TimeUnit::Seconds).value.map_err(|error| {
+fn refresh(diag: &mut Diagnostics, value: &[u8]) -> Result<u32, Failure> {
+    let parsed = parse_time(value, TimeUnit::Seconds);
+    parsed.value(|w| diag.warning(w)).map_err(|error| {
         let argument = |head: &str, tail: &str| {
             alert(&[
                 head.as_bytes(),

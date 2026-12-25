@@ -48,7 +48,7 @@ fn filter(client: &Client, args: &Args<'_>) -> Result<Filter, Reply> {
                     return Err(refused(&[b"'-t' requires an offset argument!\n"]));
                 }
                 let offset = parse_time(value, TimeUnit::Seconds)
-                    .value
+                    .value(|w| client.time_warning(&w))
                     .map_err(|e| match e {
                         TimeError::Overflow => refused(&[
                             b"offset overflow '",

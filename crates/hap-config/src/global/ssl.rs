@@ -537,9 +537,6 @@ fn lifetime(context: &mut Context, statement: &Statement) -> KeywordResult {
         ]));
     }
     let parsed = parse_time(value, TimeUnit::Seconds);
-    if let Some(warned) = parsed.warning {
-        context.diag.warning(crate::certificates::message(&warned));
-    }
     let range = |what: &str, limit: &str| {
         alert(&[
             what.as_bytes(),
@@ -551,20 +548,25 @@ fn lifetime(context: &mut Context, statement: &Statement) -> KeywordResult {
             limit.as_bytes(),
         ])
     };
-    context.global.ssl.lifetime_s = parsed.value.map_err(|error| match error {
-        TimeError::Overflow => range(
-            "timer overflow",
-            "(maximum value is 2147483647 s or ~68 years).",
-        ),
-        TimeError::Underflow => range("timer underflow", "(minimum non-null value is 1 s)."),
-        TimeError::Invalid(at) => alert(&[
-            b"unexpected character '",
-            value.get(at..at + 1).unwrap_or_default(),
-            b"' in argument to <",
-            keyword,
-            b">.",
-        ]),
-    })?;
+    context.global.ssl.lifetime_s =
+        parsed
+            .value(|w| context.diag.warning(w))
+            .map_err(|error| match error {
+                TimeError::Overflow => range(
+                    "timer overflow",
+                    "(maximum value is 2147483647 s or ~68 years).",
+                ),
+                TimeError::Underflow => {
+                    range("timer underflow", "(minimum non-null value is 1 s).")
+                }
+                TimeError::Invalid(at) => alert(&[
+                    b"unexpected character '",
+                    value.get(at..at + 1).unwrap_or_default(),
+                    b"' in argument to <",
+                    keyword,
+                    b">.",
+                ]),
+            })?;
     Ok(())
 }
 

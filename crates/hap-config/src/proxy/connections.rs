@@ -397,7 +397,7 @@ fn tcpka_time(line: &mut Line) -> Outcome {
         ])
     };
     let seconds = parse_time(value, TimeUnit::Seconds)
-        .value
+        .value(|w| line.context.diag.warning(w))
         .map_err(|error| match error {
             TimeError::Overflow => {
                 out_of_range("overflow", "maximum value is 2147483647 ms or ~24.8 days")

@@ -249,31 +249,33 @@ fn force_be_switch(line: &mut Line) -> Outcome {
 }
 
 /// The seconds of `maxidle` and `maxlife`.
-fn seconds(keyword: &[u8], value: &[u8]) -> Result<u32, Failure> {
+fn seconds(diag: &mut Diagnostics, keyword: &[u8], value: &[u8]) -> Result<u32, Failure> {
     let parsed = parse_time(value, TimeUnit::Seconds);
-    parsed.value.map_err(|error| match error {
-        TimeError::Overflow => alert(&[
-            b"timer overflow in argument <",
-            value,
-            b"> to <",
-            keyword,
-            b">, maximum value is 2147483647 s (~68 years).",
-        ]),
-        TimeError::Underflow => alert(&[
-            b"timer underflow in argument <",
-            value,
-            b"> to <",
-            keyword,
-            b">, minimum non-null value is 1 s.",
-        ]),
-        TimeError::Invalid(at) => alert(&[
-            b"unexpected character '",
-            value.get(at..=at).unwrap_or_default(),
-            b"' in argument to <",
-            keyword,
-            b">.",
-        ]),
-    })
+    parsed
+        .value(|w| diag.warning(w))
+        .map_err(|error| match error {
+            TimeError::Overflow => alert(&[
+                b"timer overflow in argument <",
+                value,
+                b"> to <",
+                keyword,
+                b">, maximum value is 2147483647 s (~68 years).",
+            ]),
+            TimeError::Underflow => alert(&[
+                b"timer underflow in argument <",
+                value,
+                b"> to <",
+                keyword,
+                b">, minimum non-null value is 1 s.",
+            ]),
+            TimeError::Invalid(at) => alert(&[
+                b"unexpected character '",
+                value.get(at..=at).unwrap_or_default(),
+                b"' in argument to <",
+                keyword,
+                b">.",
+            ]),
+        })
 }
 
 /// C: cfgparse-listen.c: proxy_parse_cookie()
@@ -352,7 +354,7 @@ fn cookie(line: &mut Line) -> Outcome {
                         b"> in seconds as argument.",
                     ]));
                 }
-                let delay = seconds(word, value)?;
+                let delay = seconds(line.context.diag, word, value)?;
                 if idle {
                     cookie.max_idle = delay;
                 } else {

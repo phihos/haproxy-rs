@@ -424,10 +424,7 @@ fn timeout(context: &mut Context, proxy: &mut Proxy, statement: &Statement) -> E
         return fail(context, &[b"missing timeout client value."]);
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        context.diag.warning(warning);
-    }
-    let why = match parsed.value {
+    let why = match parsed.value(|w| context.diag.warning(w)) {
         Ok(time) => {
             proxy.timeouts.client = time;
             return ErrorCode::empty();

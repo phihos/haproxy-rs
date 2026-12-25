@@ -501,11 +501,8 @@ fn timeout(context: &mut Context, statement: &Statement, current: Option<usize>)
         );
     }
     let parsed = parse_time(value, TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        context.diag.warning(warning);
-    }
     let named = [b"<", keyword, b" ", what, b">"].concat();
-    let problem = match parsed.value {
+    let problem = match parsed.value(|w| context.diag.warning(w)) {
         Ok(time) => {
             let timeouts = &mut context.sections.rings.list[at].proxy.timeouts;
             if what == b"connect" {

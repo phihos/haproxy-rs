@@ -385,11 +385,7 @@ fn id(t: &mut Target) -> Result<(), Problem> {
 /// A value of `parse_time_err()`, with the warning it prints.
 pub(super) fn time(t: &mut Target) -> Result<u32, TimeError> {
     let parsed = parse_time(t.value(), TimeUnit::Millis);
-    if let Some(warning) = parsed.warning {
-        let warning = warning.strip_suffix(b"\n").unwrap_or(&warning);
-        t.warn(warning.to_vec());
-    }
-    parsed.value
+    parsed.value(|w| t.warn(w))
 }
 
 /// The character `TimeError::Invalid` points at, and what follows a message
