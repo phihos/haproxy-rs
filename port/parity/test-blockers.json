@@ -136,24 +136,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'protobuf'",
-  "examples": [
-   "reg-tests/protobuf/grpc.vtc",
-   "reg-tests/protobuf/nested_and_flat.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'ungrpc'",
-  "examples": [
-   "reg-tests/protobuf/grpc.vtc",
-   "reg-tests/protobuf/ungrpc_realign.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
   "cause": "feature PROMEX",
   "examples": [
    "reg-tests/contrib/prometheus.vtc"
@@ -517,38 +499,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'eth.data'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'eth.hdr'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'eth.proto'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'eth.vlan'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'fc_dst_is_local'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
@@ -656,22 +606,6 @@
   "cause": "not served: 'fc_unacked'",
   "examples": [
    "reg-tests/sample_fetches/tcpinfo_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fix_is_valid'",
-  "examples": [
-   "reg-tests/converter/fix.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'fix_tag_value'",
-  "examples": [
-   "reg-tests/converter/fix.vtc"
   ],
   "tests": 1
  },
@@ -797,73 +731,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'mqtt_field_value'",
-  "examples": [
-   "reg-tests/converter/mqtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'mqtt_is_valid'",
-  "examples": [
-   "reg-tests/converter/mqtt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'request_date'",
   "examples": [
    "reg-tests/sample_fetches/http_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_field'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_is_valid'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_n2nn'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_n2np'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_nn'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'rfc7239_np'",
-  "examples": [
-   "reg-tests/http-rules/forwarded-header-7239.vtc"
   ],
   "tests": 1
  },
@@ -960,30 +830,6 @@
   "cause": "not served: 'tcp-request content switch-mode'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp.options.mss'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp.options.tsval'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp.options.wscale'",
-  "examples": [
-   "reg-tests/converter/net_helper.vtc"
   ],
   "tests": 1
  },

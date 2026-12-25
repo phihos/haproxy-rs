@@ -134,6 +134,7 @@ port/configs/cond-predicates.cfg
 port/configs/cond-too-deep.cfg
 port/configs/cond-unclosed.cfg
 port/configs/context-cut.cfg
+port/configs/conv-binary-protocol-args.cfg
 port/configs/crt-store-alias-slash.cfg
 port/configs/crt-store-base-empty.cfg
 port/configs/crt-store-base-late.cfg
