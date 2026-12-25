@@ -20,10 +20,10 @@ use hap_http::h3::{self, Code};
 use hap_net::{Datagrams, Transcript};
 use hap_quic::connection::accept::Initial;
 use hap_quic::connection::{Accept, Config, Connection, Event, Phase, State as Handshake, Streams};
+use hap_quic::error::{CONNECTION_REFUSED, NO_ERROR};
 use hap_quic::recovery::{Algorithm, Settings, Time};
 use hap_quic::streams::{Elasticity, Load, Mux, Settings as MuxSettings};
 use hap_quic::transport_params::{LocalSettings, TransportParameters};
-use hap_quic::error::{CONNECTION_REFUSED, NO_ERROR};
 use hap_quic::{Cid, ConnectionError, Side};
 use hap_stick::Event as Counted;
 use tokio::sync::{Notify, mpsc};
@@ -533,10 +533,14 @@ impl Task {
             .quic
             .timeout()
             .map(|at| now_instant + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64));
-        let mux = conn.app.as_ref().filter(|_| !conn.gone && !self.over).and_then(|app| {
-            let sending = conn.quic.streams().wants_to_send();
-            app.deadline(&self.timeouts, sending, self.active)
-        });
+        let mux = conn
+            .app
+            .as_ref()
+            .filter(|_| !conn.gone && !self.over)
+            .and_then(|app| {
+                let sending = conn.quic.streams().wants_to_send();
+                app.deadline(&self.timeouts, sending, self.active)
+            });
         // A connection which waits for a soft stop's window looks again in it.
         let spread = self
             .spread_end
@@ -601,8 +605,7 @@ impl Task {
             Taken::Refused => {
                 self.unaccepted.leave();
                 if conn.closing.is_none() {
-                    conn.quic
-                        .close(ConnectionError::transport(NO_ERROR));
+                    conn.quic.close(ConnectionError::transport(NO_ERROR));
                 }
             }
         }
@@ -658,7 +661,12 @@ impl Task {
 }
 
 /// Drives the connection until it is over.
-pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mpsc::Receiver<Datagram>) {
+pub(super) async fn run(
+    new: New,
+    process: Reserved,
+    tls: Permit,
+    mut inbox: mpsc::Receiver<Datagram>,
+) {
     let shared = new.shared.clone();
     let proxy = &shared.proxies[new.proxy];
     let wake: Rc<Notify> = Rc::default();

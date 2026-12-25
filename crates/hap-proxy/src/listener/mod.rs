@@ -193,7 +193,9 @@ pub(crate) fn admit(
     };
     shared.jobs.fetch_add(1, Ordering::AcqRel);
     count(shared, socket);
-    shared.states[proxy].accepted.fetch_add(1, Ordering::Relaxed);
+    shared.states[proxy]
+        .accepted
+        .fetch_add(1, Ordering::Relaxed);
     let slot = Slot {
         shared: shared.clone(),
         counts: Some(Counts {

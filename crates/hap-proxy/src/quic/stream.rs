@@ -16,12 +16,12 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::conn::Link;
-use hap_quic::recovery::Time;
 use super::streams::Head;
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream};
+use hap_quic::recovery::Time;
 
 /// What the response of a stream takes from the proxies and the settings.
 #[derive(Debug, Clone, Copy)]
@@ -190,8 +190,7 @@ impl H3Request<'_> {
             }
         }
         *self.received += moved as u64;
-        let rest =
-            !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
+        let rest = !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
         let ended = stream.message.eom() || stream.ended && !*self.tunnel;
         let reset = stream.reset || stream.stopped || stream.failed;
         let readable = stream.readable.clone();
@@ -352,12 +351,9 @@ impl H3Response<'_> {
             .blocks()
             .position(|b| *b == Block::EndOfHeaders)
             .is_some_and(|at| at + 1 == message.blocks().count());
-        let Ok(frame) = h3::response_head(
-            message,
-            self.sending.max_headers,
-            self.sending.room,
-            false,
-        ) else {
+        let Ok(frame) =
+            h3::response_head(message, self.sending.max_headers, self.sending.room, false)
+        else {
             return Err(self.unwritable());
         };
         while let Some(block) = message.pop_front() {

@@ -148,10 +148,7 @@ enum Level {
 /// QUIC (`session_accept_fd`, `conn_complete_session`). `Err` if it was
 /// refused, with the time for which `silent-drop` wants the other side left
 /// alone.
-pub(crate) fn admit(
-    shared: &Arc<Shared>,
-    session: &mut Session,
-) -> Result<(), Option<u8>> {
+pub(crate) fn admit(shared: &Arc<Shared>, session: &mut Session) -> Result<(), Option<u8>> {
     let frontend = &shared.proxies[session.frontend];
     let mut expect = Expect {
         proxy: false,

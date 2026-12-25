@@ -1,6 +1,7 @@
 //! What a connection asks of the runtime ([`hap_quic::connection::Host`]):
 //! randomness, connection IDs and the TLS of its `bind` line.
 
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use hap_quic::connection::{Host as Needs, ServerTls};
@@ -62,8 +63,8 @@ impl Needs for Host {
                 return None;
             }
             let cid = Cid::random(bytes);
-            if !table.contains_key(&cid) {
-                table.insert(cid, self.inbox.clone());
+            if let Entry::Vacant(free) = table.entry(cid) {
+                free.insert(self.inbox.clone());
                 return Some(cid);
             }
         }
