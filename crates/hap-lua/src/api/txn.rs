@@ -582,10 +582,27 @@ macro_rules! unserved_methods {
 unserved_methods!(
     set_fc_mark => ("set_fc_mark", "txn:set_fc_mark"),
     set_fc_tos => ("set_fc_tos", "txn:set_fc_tos"),
-    set_loglevel => ("set_loglevel", "txn:set_loglevel"),
-    set_priority_class => ("set_priority_class", "txn:set_priority_class"),
-    set_priority_offset => ("set_priority_offset", "txn:set_priority_offset")
+    set_loglevel => ("set_loglevel", "txn:set_loglevel")
 );
+
+/// `txn:set_priority_class` and `:set_priority_offset`, by which the queues order.
+fn set_priority(lua: &mut Lua, data: &Shared, class: bool, name: &str) -> Outcome {
+    check_args(lua, 2, name)?;
+    check_txn(lua, data)?;
+    let value = i64::from(lua.check_integer(2)? as i32);
+    on_txn(move |_, txn| {
+        txn.set_priority(class, value);
+        nothing()
+    })
+}
+
+fn set_priority_class(lua: &mut Lua, data: &Shared) -> Outcome {
+    set_priority(lua, data, true, "set_priority_class")
+}
+
+fn set_priority_offset(lua: &mut Lua, data: &Shared) -> Outcome {
+    set_priority(lua, data, false, "set_priority_offset")
+}
 
 fn class(lua: &mut Lua, data: &Shared, methods: &[(&str, Method)]) -> Result<TableRef, LuaError> {
     let class = lua.create_table(0, 1)?;

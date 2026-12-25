@@ -244,6 +244,8 @@ pub trait Txn: Objects {
     /// False when the variable is not set (bad name, no room, `ifexist`).
     fn set_var(&mut self, name: &[u8], value: Scalar, ifexist: bool) -> bool;
     fn unset_var(&mut self, name: &[u8]) -> bool;
+    /// The class, or else the offset, by which the stream is queued.
+    fn set_priority(&mut self, _class: bool, _value: i64) {}
     /// `txn:done` of an HTTP stream: sends the reply, or closes without one. False when the reply cannot be
     /// sent.
     fn done(&mut self, reply: Option<Reply>) -> bool;

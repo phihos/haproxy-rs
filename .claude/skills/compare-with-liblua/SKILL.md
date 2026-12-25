@@ -97,3 +97,19 @@ answers and standard output.
 - `core.set_map` on a file which only `Map.new` loaded, then a lookup: segfault.
 - `txn.res:send()` in a `tcp-request` rule is not woken by the client taking bytes: one buffer goes at once, the
   next when the inspect delay ends. This one is behaviour to keep.
+
+## Services and tasks
+
+A service is reached with `http-request use-service lua.x if { path /x }` or, in `mode tcp`, `tcp-request content
+use-service lua.x`. Put one service per behaviour in a script and drive both binaries with raw sockets (not curl):
+send, send in pieces with pauses, half-close, close, keep-alive with two requests, and read with a timeout which tells
+`<EOF>` from `<open>`. Log `%TR/%Tw/%Tc/%Tr/%Tt %ST %B %U %ts`: a service shows `LR` in HTTP, `--` or `SD` (client
+bytes left unread) in TCP. `timeout server` never applies to a service; `timeout client` only while the request is
+read or the response written.
+
+What C does that looks like a bug and is kept: `applet.length` is 0; `AppletTCP:receive(n, ms)` returns nil and
+drops what it had gathered when the time runs out with nothing new; `txn.f:path()` and other fetches of the buffers
+raise in a service; `use-service` ends the rules like `allow`, and a frontend's service gets no backend.
+
+Kept out of tests: the order of different response header names (table order), a second `start_response`, and a
+task which only ever calls `core.yield()`, with which C does not exit on a soft stop.

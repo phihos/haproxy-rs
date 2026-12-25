@@ -326,6 +326,10 @@ impl Txn for StreamHost<'_> {
         unset
     }
 
+    fn set_priority(&mut self, class: bool, value: i64) {
+        self.target.set_priority(class, value);
+    }
+
     fn done(&mut self, reply: Option<Reply>) -> bool {
         let Some(reply) = reply else {
             self.done = Some(None);
