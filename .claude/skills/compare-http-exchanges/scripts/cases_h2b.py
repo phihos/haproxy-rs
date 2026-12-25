@@ -97,4 +97,9 @@ CASES = [
     c("upload-big", [[REQ, ("read", DATA), lambda s: wu(s[-1], 1 << 20), lambda s: wu(0, 1 << 20), 1.0, both(r(), d())]], clients=[[b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 200000\r\n\r\n" + b"x" * 200000, ("wait", 2.0)]]),
     c("early-answer", [[REQ, both(r(413), d()), 1.0]], clients=[[b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 200000\r\n\r\n" + b"x" * 1000, ("wait", 2.6)]]),
     c("server-half-close", [[REQ, both(r(), d(es=False)), CLOSE]]),
+    # Interim responses which arrive together and fill more than a buffer.
+    c("103x3x6000", [[REQ, both(*[r(103, [("x", "y" * 6000)])] * 3, r(), d())]]),
+    c("103x40x1000", [[REQ, both(*[r(103, [("x", "y" * 1000)])] * 40, r(), d())]]),
+    c("103x3000", [[REQ, both(*[r(103)] * 3000, r(), d())]], clients=[[GET, ("wait", 1.5)]]),
+    c("103-trailers", [[REQ, both(r(103), r(103), r(), d(es=False), trailers())]]),
 ]

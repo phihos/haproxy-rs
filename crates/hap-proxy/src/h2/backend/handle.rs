@@ -37,6 +37,78 @@ pub struct Handle {
     refused: Cell<bool>,
 }
 
+/// What [`drain`] moved.
+pub(super) struct Drained {
+    /// Anything at all.
+    something: bool,
+    /// Bytes of data.
+    moved: usize,
+    /// A head, whose place the next may take.
+    heads: bool,
+    tunnel: bool,
+}
+
+/// Moves what is queued for `stream` into `message` as far as there is room:
+/// heads, then data up to `limit` bytes in the message, then trailers. An
+/// error is a head or trailers too large for a message of their own.
+pub(super) fn drain(
+    stream: &mut H2s,
+    message: &mut Message,
+    tunnel: bool,
+    limit: usize,
+) -> Result<Drained, ()> {
+    let mut something = false;
+    let mut heads = false;
+    while let Some(head) = stream.rx.heads.front_mut() {
+        // One which has no room behind what is there goes in the next round;
+        // alone it has to fit.
+        if head.used() > message.free() && !message.is_empty() {
+            break;
+        }
+        while let Some(block) = head.pop_front() {
+            message.push(block).map_err(|_| ())?;
+        }
+        stream.rx.heads.pop_front();
+        (something, heads) = (true, true);
+    }
+    let tunnel = tunnel || stream.flags.tunnel;
+    let mut moved = 0;
+    while stream.rx.heads.is_empty()
+        && let Some(chunk) = stream.rx.data.front_mut()
+    {
+        let most = chunk.len().min(limit.saturating_sub(message.used()));
+        if most == 0 {
+            break;
+        }
+        let taken = message.push_data(&chunk[..most], tunnel);
+        moved += taken;
+        if taken < chunk.len() {
+            chunk.drain(..taken);
+            break;
+        }
+        stream.rx.data.pop_front();
+    }
+    stream.rx.length = stream.rx.length.saturating_sub(moved);
+    something |= moved != 0;
+    // Data and trailers come after the head.
+    let drained = stream.rx.data.is_empty() && stream.rx.heads.is_empty();
+    if drained && stream.flags.end_received && !message.eom() && !tunnel {
+        if let Some(mut trailers) = stream.rx.trailers.take() {
+            while let Some(block) = trailers.pop_front() {
+                message.push(block).map_err(|_| ())?;
+            }
+        }
+        message.set_eom();
+        something = true;
+    }
+    Ok(Drained {
+        something,
+        moved,
+        heads,
+        tunnel,
+    })
+}
+
 /// What one look for the response gave.
 pub enum Taken {
     /// Something was added to the message.
@@ -390,50 +462,23 @@ impl Handle {
         if stream.malformed {
             return Taken::Invalid;
         }
-        let mut something = false;
-        while let Some(head) = stream.rx.heads.front_mut() {
-            while let Some(block) = head.pop_front() {
-                if message.push(block).is_err() {
-                    return Taken::Invalid;
-                }
-            }
-            stream.rx.heads.pop_front();
-            something = true;
-        }
-        let tunnel = tunnel || stream.flags.tunnel;
-        let mut moved = 0;
-        while let Some(chunk) = stream.rx.data.front_mut() {
-            let most = chunk.len().min(limit.saturating_sub(message.used()));
-            if most == 0 {
-                break;
-            }
-            let taken = message.push_data(&chunk[..most], tunnel);
-            moved += taken;
-            if taken < chunk.len() {
-                chunk.drain(..taken);
-                break;
-            }
-            stream.rx.data.pop_front();
-        }
-        stream.rx.length = stream.rx.length.saturating_sub(moved);
+        let Ok(drained) = drain(stream, message, tunnel, limit) else {
+            return Taken::Invalid;
+        };
+        let Drained {
+            something,
+            moved,
+            heads,
+            tunnel,
+        } = drained;
         conn.held = conn.held.saturating_sub(moved);
-        something |= moved != 0;
-        let drained = stream.rx.data.is_empty();
-        if drained && stream.flags.end_received && !message.eom() && !tunnel {
-            if let Some(mut trailers) = stream.rx.trailers.take() {
-                while let Some(block) = trailers.pop_front() {
-                    if message.push(block).is_err() {
-                        return Taken::Invalid;
-                    }
-                }
-            }
-            message.set_eom();
-            something = true;
-        }
         let over = stream.state >= StreamState::Error || stream.gone;
         let ended = stream.flags.end_received;
         if moved != 0 {
             conn.regrant(sid);
+        }
+        // What was taken makes room for the frames which waited.
+        if moved != 0 || heads {
             conn.wake.notify_one();
         }
         if something {

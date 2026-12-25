@@ -617,7 +617,14 @@ impl Demux {
             if length != 0 {
                 stream.rx.length += length;
                 conn.held += length;
-                stream.rx.data.push_back(data);
+                // Small pieces are joined, so that what is held costs what it
+                // is long.
+                match stream.rx.data.back_mut() {
+                    Some(last) if back && last.len() + length <= conn.config.bufsize => {
+                        last.extend_from_slice(&data);
+                    }
+                    _ => stream.rx.data.push_back(data),
+                }
             }
             stream.readable.notify_one();
         }
@@ -695,9 +702,20 @@ impl Demux {
         events: &mut Events,
     ) -> Step {
         let sid = current.sid;
+        let back = conn.config.back;
+        // A server's next head waits until the last one has been taken:
+        // HEADERS are not flow controlled, and a stream holds no more than one
+        // (`H2_CF_DEM_SFULL`).
+        if back
+            && conn
+                .streams
+                .get(&sid)
+                .is_some_and(|s| s.state < State::Error && !s.rx.heads.is_empty())
+        {
+            return Step::Wait;
+        }
         conn.count(h2::HEADERS_RECEIVED);
         let exists = sid <= conn.max_id;
-        let back = conn.config.back;
         if !exists {
             if sid & 1 == 0 {
                 conn.glitch(1);

@@ -4,10 +4,12 @@
 use hap_config::global::H2LogErrors;
 use hap_http::h1::Options;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
+use hap_http::message::Message;
 
 use super::super::conn::{Config, Conn, ErrorCode, H2s, Phase, State as StreamState};
 use super::super::demux::{Demux, Events, Parsing};
 use super::State;
+use super::handle::drain;
 use crate::server::idle::Place;
 
 fn config() -> Config {
@@ -205,4 +207,49 @@ fn a_server_opens_no_streams() {
     );
     assert_eq!(conn.phase, Phase::Error);
     assert_eq!(conn.error, ErrorCode::ProtocolError);
+}
+
+#[test]
+fn a_head_waits_until_the_last_one_is_taken() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    request(&mut conn, 3);
+    let interim = head(1, flag::END_HEADERS, &[(":status", "103")]);
+    let mut bytes = [interim.clone(), interim.clone(), interim].concat();
+    bytes.extend(head(3, flag::END_HEADERS, &[(":status", "200")]));
+    feed(&mut conn, &mut demux, &bytes);
+    // The connection is held up, the other stream included.
+    assert_eq!(conn.streams[&1].rx.heads.len(), 1);
+    assert!(conn.streams[&3].rx.heads.is_empty());
+    for _ in 0..3 {
+        conn.streams.get_mut(&1).expect("stream").rx.heads.clear();
+        feed(&mut conn, &mut demux, &[0]);
+        demux.buffer.pop();
+    }
+    assert_eq!(conn.streams[&3].rx.heads.len(), 1);
+}
+
+#[test]
+fn a_head_without_room_stays_for_the_next_round() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let long = "v".repeat(120);
+    let fields = [(":status", "103"), ("x-a", long.as_str())];
+    feed(&mut conn, &mut demux, &head(1, flag::END_HEADERS, &fields));
+    let stream = conn.streams.get_mut(&1).expect("stream");
+    let size = stream.rx.heads[0].used();
+    // Room for one and a half.
+    let mut message = Message::new(size * 3 / 2);
+    let mut copy = Message::new(size);
+    for block in stream.rx.heads[0].blocks() {
+        copy.push(block.clone()).expect("room");
+    }
+    stream.rx.heads.push_back(copy);
+    assert!(drain(stream, &mut message, false, usize::MAX).is_ok());
+    assert_eq!(stream.rx.heads.len(), 1);
+    // Alone it has to fit.
+    let mut small = Message::new(size - 1);
+    assert!(drain(stream, &mut small, false, usize::MAX).is_err());
 }
