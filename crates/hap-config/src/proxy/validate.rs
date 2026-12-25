@@ -63,7 +63,7 @@ impl Declared {
                 all.backends.insert(proxy.name.clone());
                 for server in &proxy.servers {
                     all.servers
-                        .insert((proxy.name.clone(), server.name.clone()));
+                        .insert((proxy.name.clone(), server.name.to_vec()));
                 }
             }
         }
@@ -584,7 +584,7 @@ fn mark_referred(proxies: &mut [Proxy], declared: Declared) {
         }
         let backend = proxy.name.clone();
         for server in proxy.servers.iter_mut() {
-            server.name_referred = servers.contains(&(backend.clone(), server.name.clone()));
+            server.name_referred = servers.contains(&(backend.clone(), server.name.to_vec()));
         }
     }
 }

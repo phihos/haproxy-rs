@@ -161,7 +161,7 @@ pub(crate) fn response(stream: &mut Stream<'_>) {
         return;
     };
     let id = backend.servers[server].id;
-    let by_name = backend.servers[server].name.clone();
+    let by_name = backend.servers[server].name.to_vec();
     let by_address = address_key(stream, server);
     let now = now(shared.clock);
     for (table, key) in stores.0 {

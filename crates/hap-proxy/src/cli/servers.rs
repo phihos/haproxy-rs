@@ -463,6 +463,34 @@ const SET_SERVER: &str = "usage: set server <backend>/<server> addr | agent | ag
      agent-port | agent-send | check-addr | check-port | fqdn | health | name | ssl | state | \
      weight\n";
 
+/// `set server ... ssl on|off`, for a server which has the settings of TLS.
+fn set_ssl(client: &Client, at: Target, value: &[u8]) -> Answer {
+    let shared = &client.shared;
+    let server = &shared.proxies[at.proxy].servers[at.server];
+    let run = &shared.states[at.proxy].servers[at.server];
+    if run.is_dynamic() {
+        return Err(error(
+            "'set server <srv> ssl' not supported on dynamic servers\n",
+        ));
+    }
+    let ssl = &server.settings.ssl;
+    if ssl.enabled != 1 && server.settings.check.use_ssl != 1 && !ssl.inherited {
+        return Err(error(
+            "'set server <srv> ssl' cannot be set.  default-server should define ssl \
+             settings\n",
+        ));
+    }
+    match value {
+        b"on" => run.set_use_ssl(true),
+        b"off" => run.set_use_ssl(false),
+        _ => return Err(error("'set server <srv> ssl' expects 'on' or 'off'.\n")),
+    }
+    Ok(Reply::Message(
+        Severity::Notice,
+        "server ssl setting updated.\n".into(),
+    ))
+}
+
 fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = target(client, args.get(2))?;
@@ -540,17 +568,14 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
                 "set server <b>/<s> fqdn failed because no resolution is configured.\n",
             ));
         }
-        // TLS to servers is not there yet, so no server has its settings.
-        b"ssl" => {
-            return Err(error(
-                "'set server <srv> ssl' cannot be set.  default-server should define ssl \
-                 settings\n",
-            ));
-        }
+        b"ssl" => return set_ssl(client, at, value),
         b"name" => {
             needs("set server <b>/<s> name requires a new name.\n")?;
-            // Renaming is not there.
-            return Err(error(SET_SERVER));
+            dynamic::rename(&client.shared, (at.proxy, at.server), value).map_err(error)?;
+            return Ok(Reply::Message(
+                Severity::Notice,
+                "Server name updated.\n".into(),
+            ));
         }
         _ => return Err(error(SET_SERVER)),
     }

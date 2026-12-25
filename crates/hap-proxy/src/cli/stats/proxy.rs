@@ -550,7 +550,7 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         };
         line.set(px::THROTTLE, Field::u32(AVERAGE, percent));
     }
-    line.set(px::SVNAME, Field::str(NAME, config.name.clone()));
+    line.set(px::SVNAME, Field::str(NAME, config.name.to_vec()));
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
     line.set(
         px::QCUR,

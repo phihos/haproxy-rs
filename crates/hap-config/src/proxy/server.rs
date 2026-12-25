@@ -3,6 +3,7 @@
 
 mod check;
 mod dynamic;
+mod name;
 mod network;
 mod options;
 mod settings;
@@ -13,6 +14,8 @@ mod tests;
 mod validate;
 
 use std::net::IpAddr;
+
+pub use name::Name;
 
 use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};
 use crate::proxy::persistence::Reuse;
@@ -50,7 +53,7 @@ pub(super) const KEYWORDS: Table = &[
 /// A `server` line, or one server of a `server-template` line.
 #[derive(Debug, Clone)]
 pub struct Server {
-    pub name: Vec<u8>,
+    pub name: Name,
     /// The number within its backend (`puid`).
     pub id: u32,
     /// `id` gave it.
@@ -910,7 +913,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             return Err(reject(line, prefix, &message));
         }
         line.proxy.servers.push(Server {
-            name,
+            name: name.into(),
             id: if number == 0 { parsed.id } else { 0 },
             forced_id: number == 0 && parsed.id != 0,
             file: line.context.file.to_vec(),
@@ -1046,7 +1049,7 @@ impl Server {
     fn label(&self, proxy: &[u8]) -> Vec<u8> {
         let (keyword, name) = match &self.template {
             Some(prefix) => ("server-template", prefix),
-            None => ("server", &self.name),
+            None => ("server", &*self.name),
         };
         // One added at run time has no line.
         if self.file.is_empty() {

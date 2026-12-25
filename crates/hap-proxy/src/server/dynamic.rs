@@ -136,6 +136,51 @@ fn referred(shared: &Shared, (backend, at): (usize, usize)) -> bool {
     used || proxy.servers[at].name_referred || !trackers.lock().is_empty()
 }
 
+/// Why a server cannot be renamed, or its new name.
+/// `srv_update_server_name`
+pub fn rename(shared: &Shared, server: (usize, usize), to: &[u8]) -> Result<(), &'static str> {
+    let (backend, at) = server;
+    let proxy = &shared.proxies[backend];
+    let named = |c: &u8| c.is_ascii_alphanumeric() || b".:_-".contains(c);
+    if !to.iter().all(named) {
+        return Err("Server name contains invalid characters.\n");
+    }
+    // The size of the event which tells of it.
+    if to.len() >= 64 {
+        return Err("Server name too long.\n");
+    }
+    let _one_at_a_time = shared.changes.lock();
+    if !shared.states[backend].servers[at].settings().maint {
+        return Err(
+            "Server must be in maintenance mode to be renamed (set server <b>/<s> state maint).\n",
+        );
+    }
+    if referred(shared, server) {
+        return Err(
+            "Cannot rename: server's name is statically referenced (use-server, track, or sample \
+             argument).\n",
+        );
+    }
+    let current = &proxy.servers[at].name;
+    if current == to {
+        return Ok(());
+    }
+    if proxy.servers.live().any(|(_, s)| s.name == to) || proxy.has_default_server(to) {
+        return Err("A server with the same name already exists in this backend.\n");
+    }
+    let old = current.to_vec();
+    proxy.servers[at].name.rename(to.to_vec());
+    notice(
+        shared,
+        &format!(
+            "Server {} renamed from '{}'.",
+            name_of(shared, server),
+            String::from_utf8_lossy(&old)
+        ),
+    );
+    Ok(())
+}
+
 /// `srv_check_for_deletion`. With `purging`, maintenance is not asked for,
 /// which the caller sees to.
 pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Result<(), Refusal> {

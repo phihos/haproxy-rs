@@ -473,12 +473,14 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // shared from here on.
     let server_line = &backend.servers[server];
     let ssl = &server_line.settings.ssl;
+    // `set server ... ssl` may have switched it.
+    let tls_on = state.servers[server].use_ssl() == 1;
     let fixed = server_line.settings.mux.is_some_and(|m| m.name == "h2")
-        && !(ssl.enabled == 1 && ssl.alpn.is_some())
+        && !(tls_on && ssl.alpn.is_some())
         && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
     let max_reuse = server_line.settings.max_reuse;
     let (mut pending, mut single) = (None, None);
-    if fixed && ssl.enabled != 1 {
+    if fixed && !tls_on {
         // Without TLS C has no connect stage for it: the request is taken at
         // once, and what becomes of the connection is learnt as of the
         // response.
@@ -599,7 +601,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
-    let negotiated = ssl.enabled == 1 && ssl.alpn.is_some();
+    let negotiated = tls_on && ssl.alpn.is_some();
     list(stream, &connection, negotiated);
     Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
 }
@@ -915,7 +917,7 @@ async fn forward<C: Client>(
         .map(|(header, at)| {
             (
                 header.to_ascii_lowercase(),
-                backend.servers[at].name.clone(),
+                backend.servers[at].name.to_vec(),
             )
         });
     let max_headers = shared.client_parser.max_headers;
