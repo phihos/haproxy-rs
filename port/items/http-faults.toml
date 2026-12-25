@@ -1,5 +1,5 @@
 title = "Faults the reference tests show in merged HTTP code"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["h2-frontend", "h1-connections"]
 touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/h1/"]

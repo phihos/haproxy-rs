@@ -114,6 +114,7 @@ reg-tests/http-messaging/h1_authority_fragment_char.vtc
 reg-tests/http-messaging/h1_big_chunk_size_line.vtc
 reg-tests/http-messaging/h1_chunk_extensions.vtc
 reg-tests/http-messaging/h1_chunked_resp_to_http10.vtc
+reg-tests/http-messaging/h1_clen_short_payload.vtc
 reg-tests/http-messaging/h1_connect_no_host_no_body.vtc
 reg-tests/http-messaging/h1_connect_target_validation.vtc
 reg-tests/http-messaging/h1_error_after_content_length.vtc
@@ -126,9 +127,11 @@ reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc
 reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
 reg-tests/http-messaging/h2_to_h1.vtc
+reg-tests/http-messaging/h2_upgrade_early_data.vtc
 reg-tests/http-messaging/http-ntlm.vtc
 reg-tests/http-messaging/http_abortonclose.vtc
 reg-tests/http-messaging/http_hardening_h1.vtc
+reg-tests/http-messaging/http_hardening_report.vtc
 reg-tests/http-messaging/http_no_delay.vtc
 reg-tests/http-messaging/http_request_buffer.vtc
 reg-tests/http-messaging/http_transfer_encoding.vtc
