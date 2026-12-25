@@ -68,3 +68,13 @@ for name, words in waits:
     for size in (17000, 60000, 70000):
         body = b"z" * size
         case("res-%s-%d" % (name, size), rule, get, serve=["req", b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % size + body], wait=1.5)
+
+# A filter which holds data behind the wait.
+GZ = ("    filter compression\n    compression algo gzip\n    compression type text/plain\n")
+for name, words in waits:
+    rule = GZ + "    http-response wait-for-body {}\n".format(words)
+    get = b"GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n"
+    for size in (10, 40000, 70000):
+        body = b"z" * size
+        case("res-gz-%s-%d" % (name, size), rule, get, serve=["req", b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % size + body], wait=1.5)
+    case("res-gz-" + name + "-slow", rule, get, serve=["req", b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\n0123", 0.1, b"456789"], wait=1.5)
