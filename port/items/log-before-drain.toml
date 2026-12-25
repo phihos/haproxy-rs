@@ -1,5 +1,5 @@
 title = "A stream answered early is logged and ended before the rest of its body is read"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["h2-backend-faults", "actions-rest"]
 touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/service.rs"]
