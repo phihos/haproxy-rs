@@ -169,6 +169,10 @@ pub trait Target: LogContext {
     fn is_http(&self) -> bool;
     /// Whether the request came as HTTP/1.1.
     fn client_is_11(&self) -> bool;
+    /// The stream's number (`uniq_id`).
+    fn stream_number(&self) -> u32;
+    /// The filters of the stream.
+    fn filters(&self) -> Option<crate::filters::Filters>;
     /// What the Lua functions of the stream keep: in the shared state and in the thread's.
     fn lua_contexts(&mut self) -> &mut [hap_lua::api::StreamContext; 2];
     /// Whether the request came as to a proxy, under
@@ -292,6 +296,9 @@ fn apply<'a>(
             return Ok(hints.map(|hints| Verdict::Wait(Wait::Interim(hints))));
         }
         Action::CacheStore(cache) => target.cache_store(proxy, cache),
+        Action::SetBandwidthLimit(rule) => {
+            crate::filters::set_bandwidth_limit(proxy, rule, phase.options(), target);
+        }
         Action::Allow => return Ok(Some(Verdict::Stop)),
         Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),
         Action::Tarpit(reply) => return Ok(Some(Verdict::Tarpit(reply))),

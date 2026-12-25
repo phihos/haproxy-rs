@@ -14,6 +14,7 @@
 //! The phases that nothing fills yet are empty functions in [`phases`], where
 //! their items plug in.
 
+pub(crate) mod analyse;
 mod captures;
 pub mod client;
 pub mod context;

@@ -20,12 +20,13 @@ use hap_sample::{Context, Direction, opt};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use super::analyse;
 use super::client::{Client, Request, RequestError, Response};
 use super::filtering;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
-use crate::filters;
+use crate::filters::{self, analysers as ana};
 use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Target as _, Verdict, Wait};
 use crate::log;
@@ -93,15 +94,24 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if let Err(intercept) = filtering::start(stream, client).await {
         return answer(stream, client, intercept).await;
     }
-    if !stream.upgraded
-        && let Err(intercept) = content_rules(stream, client, frontend, None).await
-    {
-        return answer(stream, client, intercept).await;
+    if !stream.upgraded {
+        analyse::before(stream, ana::REQ_INSPECT_FE);
+        if let Err(intercept) = content_rules(stream, client, frontend, None).await {
+            return answer(stream, client, intercept).await;
+        }
+        analyse::after(stream, ana::REQ_INSPECT_FE);
     }
     stream.count_request();
+    analyse::before(stream, ana::REQ_WAIT_HTTP);
     if let Err(intercept) = wait_request(stream) {
         return answer(stream, client, intercept).await;
     }
+    if buffers_requests(frontend)
+        && let Some(filters) = &stream.filters
+    {
+        filters.expects(ana::REQ_HTTP_BODY);
+    }
+    analyse::after(stream, ana::REQ_WAIT_HTTP);
     stream.cache = filters::cache::transaction(&stream.request);
     stream
         .captured
@@ -109,13 +119,17 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     log::request_read(stream);
     // wait for the body: `option http-buffer-request` of the proxy the stream
     // is on, the frontend unless it was upgraded.
+    analyse::before(stream, ana::REQ_HTTP_BODY);
     if let Err(intercept) = buffer_request(stream, client).await {
         return answer(stream, client, intercept).await;
     }
-    if !stream.abandoned[0]
-        && let Err(intercept) = http_process(stream, client, frontend).await
-    {
-        return answer(stream, client, intercept).await;
+    analyse::after(stream, ana::REQ_HTTP_BODY);
+    if !stream.abandoned[0] {
+        analyse::before(stream, ana::REQ_HTTP_PROCESS_FE);
+        if let Err(intercept) = http_process(stream, client, frontend).await {
+            return answer(stream, client, intercept).await;
+        }
+        analyse::after(stream, ana::REQ_HTTP_PROCESS_FE);
     }
     // A service of the frontend's rules: no backend is chosen, and none counts the stream.
     if stream.service.is_some() {
@@ -125,6 +139,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if stream.abandoned[0] {
         return forward_abandoned(stream, client).await;
     }
+    analyse::before(stream, ana::REQ_SWITCHING_RULES);
     if !stream.backend_chosen {
         switching(stream, frontend);
     }
@@ -148,19 +163,24 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if stream.backend != stream.session.frontend {
         // A backend which asks for it where the frontend did not gets the body
         // before its rules (`stream_set_backend`).
-        if !stream.upgraded
-            && !buffers_requests(frontend)
-            && let Err(intercept) = buffer_request(stream, client).await
-        {
-            return answer(stream, client, intercept).await;
+        if !stream.upgraded && !buffers_requests(frontend) {
+            analyse::before(stream, ana::REQ_HTTP_BODY);
+            if let Err(intercept) = buffer_request(stream, client).await {
+                return answer(stream, client, intercept).await;
+            }
+            analyse::after(stream, ana::REQ_HTTP_BODY);
         }
+        analyse::before(stream, ana::REQ_INSPECT_BE);
         if let Err(intercept) = content_rules(stream, client, backend, Some(frontend)).await {
             return answer(stream, client, intercept).await;
         }
-        if !stream.abandoned[0]
-            && let Err(intercept) = http_process(stream, client, backend).await
-        {
-            return answer(stream, client, intercept).await;
+        analyse::after(stream, ana::REQ_INSPECT_BE);
+        if !stream.abandoned[0] {
+            analyse::before(stream, ana::REQ_HTTP_PROCESS_BE);
+            if let Err(intercept) = http_process(stream, client, backend).await {
+                return answer(stream, client, intercept).await;
+            }
+            analyse::after(stream, ana::REQ_HTTP_PROCESS_BE);
         }
     }
     if stream.service.is_some() {
@@ -170,8 +190,10 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return transfer::run(stream, client).await;
     }
     // tarpit, `use-server`, cookies, RDP cookie, stickiness: their items
+    analyse::before(stream, ana::REQ_SRV_RULES);
     persistence::use_server(stream);
     persistence::request_cookies(stream);
+    analyse::after(stream, ana::REQ_SRV_RULES);
     stream.record.request = stream.elapsed();
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
@@ -197,6 +219,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
+    analyse::forwarding(stream);
+    analyse::passes(stream, ana::REQ_PRST_RDP_COOKIE);
+    analyse::passes(stream, ana::REQ_STICKING_RULES);
     if let Err(intercept) = filtering::headers(stream, client).await {
         return answer(stream, client, intercept).await;
     }
@@ -232,6 +257,7 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
         stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
+    analyse::forwarding(stream);
     if let Err(intercept) = filtering::headers(stream, client).await {
         return answer(stream, client, intercept).await;
     }

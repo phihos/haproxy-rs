@@ -3,22 +3,55 @@
 //! proxies have none does not have a [`Chain`] at all.
 //! C: filters.c
 
+pub(crate) mod analysers;
 pub(crate) mod body;
+pub(crate) mod bwlim;
 pub(crate) mod cache;
 mod chain;
 mod compression;
 pub(crate) mod load;
 pub(crate) mod lua;
+pub(crate) mod trace;
 
+use hap_config::filters::bwlim::{Amount, SetBandwidthLimit};
 use hap_http::message::{Block, Message};
 use hap_http::method::Method;
-use hap_sample::Direction;
+use hap_sample::{Context, Data, Direction, SmpType};
 use tokio::time::Instant;
 
 use crate::http_rules::Target;
 use body::Body;
 pub(crate) use chain::{Filters, Which, attach, attach_backend};
 pub(crate) use compression::Rates;
+
+/// `set-bandwidth-limit`, a rule of `proxy`: the values are its own or what its expressions give now, with
+/// `options` for them; 0 is the filter's default.
+pub(crate) fn set_bandwidth_limit(
+    proxy: &[u8],
+    rule: &SetBandwidthLimit,
+    options: u32,
+    target: &mut dyn Target,
+) {
+    let Some(filters) = target.filters() else {
+        return;
+    };
+    let mut value = |amount: &Option<Amount>| match amount {
+        None => 0,
+        Some(Amount::Constant(value)) => *value,
+        Some(Amount::Expression(expr)) => {
+            let context: &mut dyn Context = target;
+            match expr.fetch_as(options, SmpType::Sint, context) {
+                Some(sample) => match sample.data {
+                    Data::Sint(value) if value > 0 => value as u32,
+                    _ => 0,
+                },
+                None => 0,
+            }
+        }
+    };
+    let (limit, period) = (value(&rule.limit), value(&rule.period));
+    filters.set_bandwidth_limit(proxy, &rule.name, limit, period);
+}
 
 /// What a filter is told about the exchange besides the message at hand.
 #[derive(Debug, Clone, Copy)]
@@ -77,9 +110,29 @@ pub(crate) struct Cx<'a> {
     pub closed: bool,
 }
 
+/// What happens to a stream that only an observer of filters is told (`trace`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Event<'a> {
+    Attached,
+    Detached,
+    StreamStart,
+    StreamStop,
+    /// The stream has a backend of this name (`stream_set_backend`).
+    SetBackend(&'a [u8]),
+    /// Before an analyser runs, or after (`channel_pre_analyze`, `channel_post_analyze`).
+    Analyze {
+        bit: u32,
+        post: bool,
+    },
+    /// The message is begun anew (`http_reset`).
+    Reset(Direction),
+}
+
 /// One filter of one stream. The callbacks are in the order in which C has
 /// them; a filter leaves out what it has no use for.
 pub(crate) trait Filter {
+    fn event(&mut self, _: Event<'_>) {}
+
     /// The stream has been given the backend.
     fn set_backend(&mut self, _backend: usize) {}
 
@@ -191,6 +244,11 @@ pub(crate) trait Filter {
 
     /// When it wants to be asked again (`filter.wake_time`).
     fn wake(&self, _: Direction) -> Option<Instant> {
+        None
+    }
+
+    /// This as a bandwidth limit, if it is one.
+    fn as_bwlim(&mut self) -> Option<&mut dyn bwlim::Settable> {
         None
     }
 

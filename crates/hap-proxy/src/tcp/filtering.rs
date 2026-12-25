@@ -99,6 +99,9 @@ pub(super) async fn set_backend(stream: &mut Stream<'_>) -> bool {
         stream.end(b"IC");
         return false;
     }
+    if let Some(filters) = &stream.filters {
+        filters.switched();
+    }
     backend == frontend || analyse(stream, Which::Backend).await
 }
 
@@ -139,6 +142,7 @@ pub(super) async fn request(stream: &mut Stream<'_>) -> bool {
 
 /// From the server's connection to the end of the stream.
 pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
+    chain.connected();
     // What went to the server with its connection has made room.
     let sent = stream
         .pipe

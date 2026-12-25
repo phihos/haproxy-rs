@@ -434,6 +434,14 @@ impl LogContext for Stream<'_> {
 }
 
 impl Target for Stream<'_> {
+    fn stream_number(&self) -> u32 {
+        self.record.number
+    }
+
+    fn filters(&self) -> Option<crate::filters::Filters> {
+        self.filters.clone()
+    }
+
     fn answered(&self) -> bool {
         self.service.is_some()
     }

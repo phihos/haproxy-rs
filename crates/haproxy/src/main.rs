@@ -290,6 +290,7 @@ fn finish(
             if options.verbose {
                 diag.say("Configuration file is valid\n");
             }
+            hap_proxy::filters_checked(&parser.proxies.list);
             return 0;
         }
         diag.say("Configuration file has no error but will not start (no listener) => exit(2).\n");

@@ -131,6 +131,8 @@ fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Rece
         }
     };
     let local = LocalSet::new();
+    filters::trace::thread(&shared.proxies, place.index, true);
+    let proxies = shared.clone();
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
         crate::checks::start(&shared, place);
@@ -154,4 +156,5 @@ fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Rece
             released.await;
         }
     });
+    filters::trace::thread(&proxies.proxies, place.index, false);
 }

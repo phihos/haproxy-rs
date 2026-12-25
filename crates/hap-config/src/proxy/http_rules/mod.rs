@@ -676,6 +676,7 @@ fn is_served(action: &Action) -> bool {
             | Action::DelHeadersBin { .. }
             | Action::EarlyHint { .. }
             | Action::Lua { .. }
+            | Action::SetBandwidthLimit(_)
             | Action::UseService(Service::Lua(_))
             | Action::Pause(_)
             | Action::UpdateMap { .. }

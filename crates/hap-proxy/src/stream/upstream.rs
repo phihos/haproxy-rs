@@ -90,6 +90,13 @@ impl Source<'_> {
         }
     }
 
+    /// Says that filters keep bytes of the body which count against the message's room.
+    pub fn set_held(&mut self, held: bool) {
+        if let Source::H1 { parser, .. } = self {
+            parser.set_held(held);
+        }
+    }
+
     /// Bytes which have arrived and are not parsed yet.
     pub fn buffered(&self) -> usize {
         match self {

@@ -64,6 +64,17 @@ impl Body {
         self.data.splice(from..to, insert.iter().copied());
     }
 
+    /// The data between the positions `from` and `to`, block by block.
+    pub fn blocks(&self, from: usize, to: usize) -> impl Iterator<Item = &[u8]> {
+        let ends = self.cuts.iter().copied().chain([self.data.len()]);
+        let mut start = 0;
+        ends.filter_map(move |end| {
+            let block = (from.max(start), to.min(end));
+            start = end;
+            (block.0 < block.1).then(|| &self.data[block.0..block.1])
+        })
+    }
+
     /// The trailer blocks which start at or behind the position `from` and before `to`.
     pub fn trailers(&self, from: usize, to: usize) -> impl Iterator<Item = &Block> {
         let mut at = self.data.len();
@@ -161,6 +172,14 @@ mod tests {
             [Block::Data(b"<abc".to_vec()), Block::Data(b"en".to_vec())]
         );
         assert_eq!(body.data(0, 100), b"d");
+    }
+
+    #[test]
+    fn walks_blocks() {
+        let mut body = body();
+        body.splice(5, 5, b"!!");
+        let blocks: Vec<&[u8]> = body.blocks(1, 100).collect();
+        assert_eq!(blocks, [&b"ello"[..], b"!!"]);
     }
 
     #[test]

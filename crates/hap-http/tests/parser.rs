@@ -298,3 +298,21 @@ fn arbitrary_input_does_no_harm() {
         }
     }
 }
+
+/// A filter which holds the body back keeps its room too: the trailers wait for it and are not refused.
+#[test]
+fn trailers_wait_while_the_caller_holds_the_body() {
+    let mut parser = Parser::response(Options::default(), Method::Get, None);
+    let mut buffer =
+        b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n1\r\na\r\n0\r\n".to_vec();
+    let mut msg = Message::new(CAPACITY);
+    let parsed = parser.parse(&mut buffer, &mut msg, LIMIT).expect("head");
+    buffer.drain(..parsed.consumed);
+    buffer.extend_from_slice(b"x-t: end\r\n\r\n");
+    parser.set_held(true);
+    let mut msg = Message::new(CAPACITY);
+    let parsed = parser.parse(&mut buffer, &mut msg, 4).expect("waits");
+    assert_eq!((parsed.consumed, parsed.congested), (0, true));
+    parser.set_held(false);
+    assert!(parser.parse(&mut buffer, &mut msg, 4).is_err());
+}

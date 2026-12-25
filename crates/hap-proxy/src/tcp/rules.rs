@@ -152,6 +152,10 @@ pub fn run(
                     stream.use_service(service);
                     return Verdict::Accept;
                 }
+                Action::SetBandwidthLimit(rule) => {
+                    let options = options | opt::FINAL;
+                    crate::filters::set_bandwidth_limit(proxy, rule, options, stream);
+                }
                 Action::Allow => return Verdict::Accept,
                 Action::Reject => return Verdict::Reject,
                 Action::Close => return Verdict::CloseServer,

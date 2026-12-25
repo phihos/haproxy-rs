@@ -14,11 +14,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hap_config::filters::FilterConfig;
+use hap_config::proxy::options::Flags;
+use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
 use tokio::time::Instant;
 
-use super::{Facts, Failed, Filter, Step, Window, body::Body, cache, compression, lua};
+use super::analysers::{self as ana, Brought, StreamInfo};
+use super::body::Body;
+use super::{Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, lua, trace};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 
@@ -76,6 +80,11 @@ pub(crate) struct Chain {
     state: RefCell<State>,
     /// A script's filter is among them: its callbacks need the stream.
     scripted: std::cell::Cell<bool>,
+    /// A `trace` filter is among them, which is to be told of the analysers.
+    traced: std::cell::Cell<bool>,
+    info: Rc<StreamInfo>,
+    /// What the response's analysers are to be once a server is connected.
+    response_analysers: std::cell::Cell<u32>,
 }
 
 fn side(direction: Direction) -> usize {
@@ -99,10 +108,13 @@ pub(crate) fn attach(
     if !has_filters(shared, frontend) {
         return Ok(None);
     }
-    let chain = Chain::new();
+    let chain = Chain::new(shared, frontend, target);
+    let brought = ana::of_frontend(&shared.proxies[frontend]);
+    chain.info.analysers.add(brought.request);
     chain.add(shared, frontend, (frontend, frontend), target)?;
     let count = chain.filters.borrow().len();
     chain.state.borrow_mut().frontend = count;
+    chain.tell_all(Event::StreamStart);
     Ok((count > 0).then(|| Rc::new(chain)))
 }
 
@@ -121,14 +133,20 @@ pub(crate) fn attach_backend(
     }
     let chain = match filters {
         Some(chain) => chain.clone(),
-        None => Rc::new(Chain::new()),
+        None => Rc::new(Chain::new(shared, frontend, target)),
     };
+    // The switching rules are through before the backend is set.
+    chain.info.analysers.remove(ana::REQ_SWITCHING_RULES);
+    let proxy = &shared.proxies[backend];
+    chain.info.backend_http.set(Some(proxy.mode == Mode::Http));
     for filter in chain.filters.borrow().iter() {
         filter.borrow_mut().set_backend(backend);
     }
     if wanted {
         chain.add(shared, backend, (frontend, backend), target)?;
     }
+    chain.tell_all(Event::SetBackend(&proxy.name));
+    chain.backend_analysers(&shared.proxies[frontend], proxy, frontend == backend);
     chain.state.borrow_mut().response = true;
     if !chain.filters.borrow().is_empty() {
         *filters = Some(chain);
@@ -137,11 +155,146 @@ pub(crate) fn attach_backend(
 }
 
 impl Chain {
-    fn new() -> Chain {
+    fn new(shared: &Shared, frontend: usize, target: &mut dyn Target) -> Chain {
+        let info = StreamInfo {
+            number: target.stream_number(),
+            frontend_http: shared.proxies[frontend].mode == Mode::Http,
+            ..StreamInfo::default()
+        };
         Chain {
             filters: RefCell::default(),
             state: RefCell::default(),
             scripted: std::cell::Cell::new(false),
+            traced: std::cell::Cell::new(false),
+            info: Rc::new(info),
+            response_analysers: std::cell::Cell::new(0),
+        }
+    }
+
+    /// What the choice of the backend adds to the analysers (`stream_set_backend`, `flt_set_stream_backend`).
+    fn backend_analysers(&self, frontend: &Proxy, backend: &Proxy, same: bool) {
+        let fe: Brought = ana::of_frontend(frontend);
+        let be = ana::of_backend(backend);
+        let analysers = &self.info.analysers;
+        // What the listener has had run already is not run again.
+        analysers.add(be.request & !fe.request);
+        if same {
+            analysers
+                .remove(ana::REQ_INSPECT_BE | ana::REQ_HTTP_PROCESS_BE | ana::REQ_FLT_START_BE);
+        }
+        let buffers = |p: &Proxy| p.options.on.contains(Flags::HTTP_BUFFER_REQUEST);
+        if !buffers(frontend) && buffers(backend) {
+            analysers.add(ana::REQ_HTTP_BODY);
+        }
+        let response = fe.response | be.response;
+        if response & (ana::RES_FLT_START_FE | ana::RES_FLT_START_BE) != 0 {
+            analysers.add(ana::RES_FLT_END);
+        }
+        self.response_analysers.set(response);
+    }
+
+    /// A server is connected: the response's analysers are there (`back_establish`).
+    pub fn connected(&self) {
+        self.info.analysers.add(self.response_analysers.take());
+    }
+
+    fn tell(&self, list: &[usize], event: Event<'_>) {
+        if !self.traced.get() {
+            return;
+        }
+        for &at in list {
+            if let Some(filter) = self.filter(at) {
+                filter.borrow_mut().event(event);
+            }
+        }
+    }
+
+    /// Tells every filter, in the order they were attached.
+    fn tell_all(&self, event: Event<'_>) {
+        let all: Vec<usize> = (0..self.filters.borrow().len()).collect();
+        self.tell(&all, event);
+    }
+
+    fn analyser_order(&self, bit: u32) -> Vec<usize> {
+        self.order(match ana::side_of(bit) {
+            0 => Direction::Request,
+            _ => Direction::Response,
+        })
+    }
+
+    /// The analyser `bit` is about to run, if the stream has it to run.
+    pub fn before(&self, bit: u32) {
+        if self.traced.get() && self.info.analysers.has(bit) {
+            let order = self.analyser_order(bit);
+            self.tell(&order, Event::Analyze { bit, post: false });
+        }
+    }
+
+    /// The analyser `bit` is through.
+    pub fn after(&self, bit: u32) {
+        if self.info.analysers.has(bit) {
+            self.info.analysers.remove(bit);
+            let order = self.analyser_order(bit);
+            self.tell(&order, Event::Analyze { bit, post: true });
+        }
+    }
+
+    /// The switching rules are through, whose bit the choice of the backend has taken.
+    pub fn switched(&self) {
+        let bit = ana::REQ_SWITCHING_RULES;
+        let order = self.analyser_order(bit);
+        self.tell(&order, Event::Analyze { bit, post: true });
+    }
+
+    /// The analyser `bit` runs without waiting.
+    pub fn passes(&self, bit: u32) {
+        self.before(bit);
+        self.after(bit);
+    }
+
+    /// Whether the analyser `bit` is still to run.
+    pub fn pending(&self, bit: u32) -> bool {
+        self.info.analysers.has(bit)
+    }
+
+    /// The stream is to run these too, if it does not wait for them already.
+    pub fn expects(&self, bits: u32) {
+        self.info.analysers.add(bits);
+    }
+
+    /// And these no more.
+    pub fn drops(&self, bits: u32) {
+        self.info.analysers.remove(bits);
+    }
+
+    pub fn reset(&self, direction: Direction) {
+        let order = self.order(direction);
+        self.tell(&order, Event::Reset(direction));
+    }
+
+    /// The exchange is over (`flt_stream_release` of the backend's filters, then `flt_stream_stop` and the
+    /// release of the others).
+    pub fn release(&self) {
+        self.info.analysers.remove(u32::MAX);
+        let frontend = self.state.borrow().frontend;
+        let count = self.filters.borrow().len();
+        let of_backend: Vec<usize> = (frontend..count).collect();
+        let of_frontend: Vec<usize> = (0..frontend).collect();
+        self.tell(&of_backend, Event::Detached);
+        self.tell(&of_frontend, Event::StreamStop);
+        self.tell(&of_frontend, Event::Detached);
+    }
+
+    /// Turns on the bandwidth limit `name` of `proxy` (`bwlim_set_limit`).
+    pub fn set_bandwidth_limit(&self, proxy: &[u8], name: &[u8], limit: u32, period: u32) {
+        let filters = self.filters.borrow().clone();
+        for filter in filters {
+            let mut filter = filter.borrow_mut();
+            if let Some(found) = filter.as_bwlim()
+                && found.set(proxy, name, limit, period)
+            {
+                return;
+            }
         }
     }
 
@@ -154,13 +307,14 @@ impl Chain {
     ) -> Result<(), Failed> {
         let proxy = &shared.proxies[at];
         let http = target.is_http();
+        // As the filters of the backend (`FLT_FL_IS_BACKEND_FILTER`).
+        let of_backend = at != frontend;
         // Where each of the proxy's filters is in the chain, if attached.
         let mut attached: Vec<Option<usize>> = Vec::new();
         for (number, filter) in proxy.filters.all.iter().enumerate() {
             let made: Option<Box<dyn Filter>> = if !filter.enabled {
                 None
             } else {
-                // Only scripts have filters for streams which are not of HTTP messages here.
                 match &filter.config {
                     FilterConfig::Lua(config) if !http || config.htx => {
                         let made = lua::attach(shared, (at, number), config, target)?;
@@ -169,8 +323,19 @@ impl Chain {
                         }
                         made
                     }
-                    _ if !http => None,
                     FilterConfig::Lua(_) => None,
+                    FilterConfig::Trace(config) => {
+                        self.traced.set(true);
+                        let info = self.info.clone();
+                        Some(Box::new(trace::TraceFilter::new(
+                            config,
+                            &proxy.name,
+                            info,
+                            of_backend,
+                        )))
+                    }
+                    FilterConfig::Bwlim(config) => bwlim::attach(config, &proxy.name),
+                    _ if !http => None,
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
@@ -178,11 +343,12 @@ impl Chain {
                     FilterConfig::CompResponse => {
                         compression::response(shared, at, frontend, backend)
                     }
-                    // They refuse the start.
-                    FilterConfig::Trace(_) | FilterConfig::Bwlim(_) => None,
                 }
             };
-            attached.push(made.map(|made| {
+            attached.push(made.map(|mut made| {
+                if self.traced.get() {
+                    made.event(Event::Attached);
+                }
                 let mut filters = self.filters.borrow_mut();
                 filters.push(Rc::new(RefCell::new(made)));
                 filters.len() - 1
@@ -245,18 +411,42 @@ impl Chain {
         };
         let order = self.order(direction);
         let frontend = self.state.borrow().frontend;
-        let list: Vec<usize> = match which {
-            Which::Frontend => order.into_iter().filter(|&at| at < frontend).collect(),
-            Which::Backend => order.into_iter().filter(|&at| at >= frontend).collect(),
+        let (list, first, ends): (Vec<usize>, usize, u32) = match which {
+            Which::Frontend => {
+                let list = order.into_iter().filter(|&at| at < frontend).collect();
+                (list, 0, ana::REQ_FLT_END)
+            }
+            Which::Backend => {
+                let list = order.into_iter().filter(|&at| at >= frontend).collect();
+                (list, 0, ana::REQ_FLT_END)
+            }
             Which::Response => {
+                self.connected();
                 let backend = order.iter().copied().filter(|&at| at >= frontend);
                 let all = order.iter().copied().filter(|_| frontend > 0);
-                all.chain(backend).collect()
+                let first = all.clone().count();
+                (all.chain(backend).collect(), first, ana::RES_FLT_END)
             }
         };
-        self.resumable(direction, &list, |filter, _| {
+        self.info.analysers.add(ends);
+        let mut called = 0;
+        let resumed = self.state.borrow().flows[side(direction)].resume;
+        let step = self.resumable(direction, &list, |filter, _| {
+            // The response's filters are all told, and then the backend's once more.
+            if resumed + called == first {
+                self.info.analysers.remove(ana::RES_FLT_START_FE);
+            }
+            called += 1;
             filter.start(direction, target)
-        })
+        })?;
+        if step == Step::Done {
+            self.info.analysers.remove(match which {
+                Which::Frontend => ana::REQ_FLT_START_FE,
+                Which::Backend => ana::REQ_FLT_START_BE,
+                Which::Response => ana::RES_FLT_START_FE | ana::RES_FLT_START_BE,
+            });
+        }
+        Ok(step)
     }
 
     /// `flt_analyze_http_headers`: of the message of `direction` which the stream has.
@@ -267,9 +457,16 @@ impl Chain {
         target: &mut dyn Target,
     ) -> Result<Step, Failed> {
         let list = self.order(direction);
-        self.resumable(direction, &list, |filter, _| {
+        let step = self.resumable(direction, &list, |filter, _| {
             filter.headers(direction, facts, target)
-        })
+        })?;
+        if step == Step::Done {
+            self.info.analysers.remove(match direction {
+                Direction::Request => ana::REQ_FLT_HTTP_HDRS,
+                Direction::Response => ana::RES_FLT_HTTP_HDRS,
+            });
+        }
+        Ok(step)
     }
 
     pub fn request_selected(&self, request: &mut Message) {
@@ -554,6 +751,12 @@ impl Chain {
                 return Ok(Step::Done);
             }
         }
+        // Nothing else is left of this direction.
+        let ends = match direction {
+            Direction::Request => ana::REQ_FLT_END,
+            Direction::Response => ana::RES_FLT_END,
+        };
+        self.info.analysers.keep(side(direction), ends);
         let list = self.order(direction);
         self.resumable(direction, &list, |filter, _| {
             filter.end_analyze(direction, target)

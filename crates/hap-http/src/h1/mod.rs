@@ -79,6 +79,8 @@ pub struct Parser {
     /// What is kept between calls of an unfinished size line or trailer section.
     size_line: LineScan,
     trailers: Option<Box<trailers::Progress>>,
+    /// The caller keeps bytes of the message outside `out` which count against its room.
+    held: bool,
 }
 
 impl Parser {
@@ -100,6 +102,7 @@ impl Parser {
             websocket_key: None,
             size_line: LineScan::default(),
             trailers: None,
+            held: false,
         }
     }
 
@@ -207,6 +210,12 @@ impl Parser {
     /// bytes to it (normally `tune.bufsize` less the message header and
     /// `tune.maxrewrite`).
     ///
+    /// Says whether the caller still holds bytes of the message elsewhere, so that an empty `out` does not
+    /// mean that all of the buffer is free: trailers which do not fit then wait.
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
+    }
+
     /// The input may be modified: folded header lines and `Connection` values are
     /// rewritten in place, as `show errors` prints them.
     /// C: mux_h1.c: h1_process_demux
@@ -297,7 +306,8 @@ impl Parser {
             parsed.congested = true;
             return Ok(false);
         }
-        match trailers::parse(&mut self.ctx, &mut self.trailers, input, out, room) {
+        let held = self.held;
+        match trailers::parse(&mut self.ctx, &mut self.trailers, input, out, (room, held)) {
             Trailers::Added(len) => {
                 parsed.consumed += len;
                 self.state = State::Done;

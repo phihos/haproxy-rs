@@ -72,6 +72,11 @@ use hap_sample::vars::{VarDesc, VarLimits, VarScopes, Vars, cond};
 use parking_lot::Mutex;
 use tokio::sync::{Notify, watch};
 
+/// What filters have to say after `-c`, which has initialized none (`trace_deinit`).
+pub fn filters_checked(proxies: &[Proxy]) {
+    filters::trace::checked(proxies);
+}
+
 pub use runtime::ThreadInfo;
 pub use stream::context::utc;
 
@@ -407,6 +412,7 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
     if shared.lua.init_filters(&shared, threads.len()).is_err() {
         return 1;
     }
+    filters::trace::initialized(&shared.proxies);
     let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
     let running = match runtime::start(&shared, &threads, sockets, on_thread_start) {
         Ok(running) => running,
@@ -443,6 +449,7 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
             }
         }
     }
+    filters::trace::deinitialized(&shared.proxies);
     0
 }
 

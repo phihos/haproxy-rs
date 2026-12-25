@@ -33,7 +33,7 @@ pub(super) fn parse(
     progress: &mut Option<Box<Progress>>,
     input: &mut [u8],
     out: &mut Message,
-    room: usize,
+    (room, held): (usize, bool),
 ) -> Trailers {
     let mut tlr = progress.take().unwrap_or_else(|| {
         Box::new(Progress {
@@ -69,7 +69,7 @@ pub(super) fn parse(
         }
     };
     if headers_size(&tlr.head) > room {
-        if out.is_empty() {
+        if out.is_empty() && !held {
             Trailers::Invalid(tlr.ctx.captured)
         } else {
             // read it all again once there is room

@@ -30,3 +30,32 @@ filter's argument to a copy of `probe.lua`.
   `http_end` callback a reply cannot be compared: ours differs there.
 - Text put behind the data is a block, and so a chunk, of its own.
 - Counts which depend on how reads split (`mark` around every piece of a large body) differ between the two.
+
+## Bandwidth limits
+
+`rate.py` runs a server, the proxy and clients and prints the cumulated bytes at the receiving side over time,
+so the two binaries compare line by line.
+
+```sh
+for b in $R/haproxy target/debug/haproxy; do
+  python3 -I $S/rate.py $b "bwlim-out l default-limit 100k default-period 1s" down 300000; done
+```
+
+- Upload steps of the reference come in clumps of up to 200 ms: it writes with `MSG_MORE`, which corks.
+- At small remainders it forwards a few bytes every millisecond; many tiny chunks are its own behaviour.
+- A rule of `tcp-request content` turns a limit on for both directions; `tcp-response` rules need a filter of the backend.
+
+## The trace filter
+
+Its lines carry C's analyser bits (`filters/analysers.rs`). Normalise time and stream address and diff:
+
+```sh
+sed -E 's/^[0-9]+\.[0-9]+/T/; s/strm 0x[0-9a-f]+/strm P/' log
+```
+
+`nbthread 1`, `-db`, stop with `USR1` (only a soft stop deinitializes). Payload calls with `len=0`,
+`check_timeouts` and, when a filter passes part of a window, the interleaving with the response depend on
+timing. Start with one request and a server that answers after reading the whole body.
+
+A trace filter which holds nothing back is also the cheapest way to see the order of the analysers a proxy
+runs for a configuration.

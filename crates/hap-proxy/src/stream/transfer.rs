@@ -33,7 +33,7 @@ use super::queue::{self, Refusal, Retry};
 use super::upstream::{Sink, Source};
 use super::{Outcome, Stream, options, tunnel};
 use crate::balance;
-use crate::filters::{Facts, Failed, Filters, Step, Which};
+use crate::filters::{Facts, Failed, Filters, Step, Which, analysers as ana};
 use crate::h1::{
     Exchange, ReadError, Reader, Want, WriteError, Writer, response_options, server_modes,
     write_all,
@@ -1854,7 +1854,14 @@ async fn receive_response<'r>(
             && !started
         {
             match filters.start(Which::Response, stream) {
-                Ok(Step::Done) => started = true,
+                Ok(Step::Done) => {
+                    started = true;
+                    // The first of the two which the response has to go through.
+                    filters.before(ana::RES_INSPECT);
+                    if !filters.pending(ana::RES_INSPECT) {
+                        filters.before(ana::RES_WAIT_HTTP);
+                    }
+                }
                 Ok(Step::Wait) => {
                     let wake = filters.wake(Direction::Response);
                     let reads = !closed && source.buffered() < shared.head_read_limit();
@@ -1873,6 +1880,7 @@ async fn receive_response<'r>(
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
+        source.set_held(held_back > 0);
         let parsed = source.parse(
             &mut stream.response,
             shared.payload_limit().saturating_sub(used),
@@ -1906,6 +1914,9 @@ async fn receive_response<'r>(
                 return Err(ResponseError::Invalid);
             }
             if status < 200 && (status == 100 || status >= 102) {
+                if let Some(filters) = &filters {
+                    filters.reset(Direction::Response);
+                }
                 let mut interim = Message::new(shared.message_capacity());
                 while let Some(block) = stream.response.pop_front() {
                     let end = block == Block::EndOfHeaders;
@@ -1952,6 +1963,10 @@ async fn receive_response<'r>(
             if let Some(filters) = &filters {
                 facts.body_size = source.body_len();
                 filters.response_received(&stream.response, facts);
+                filters.after(ana::RES_INSPECT);
+                filters.passes(ana::RES_WAIT_HTTP);
+                filters.passes(ana::RES_STORE_RULES);
+                filters.before(ana::RES_HTTP_PROCESS);
             }
         }
         let finished = closed || head_done && stream.response.free_data() <= max_rewrite;
@@ -2068,6 +2083,11 @@ async fn receive_response<'r>(
                 && !filtered_head
             {
                 facts.body_size = source.body_len();
+                filters.drops(ana::RES_FLT_XFER_DATA);
+                if filters.pending(ana::RES_HTTP_PROCESS) {
+                    filters.expects(ana::RES_FLT_HTTP_HDRS | ana::RES_HTTP_XFER_BODY);
+                    filters.after(ana::RES_HTTP_PROCESS);
+                }
                 match filters.headers(Direction::Response, facts, stream) {
                     Ok(Step::Done) => filtered_head = true,
                     Ok(Step::Wait) => filter_waits = true,

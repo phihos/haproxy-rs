@@ -5,6 +5,7 @@
 //! backend.c: connect_server, back_handle_st_con
 
 use crate::checks::Observed;
+use crate::filters::analysers as ana;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -481,12 +482,15 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if !filtering::start(stream).await {
         return Next::End;
     }
+    crate::stream::analyse::before(stream, ana::REQ_INSPECT_FE);
     match inspect_request(stream, content_lists(frontend, None), frontend).await {
         Next::Go => {}
         next => return next,
     }
+    crate::stream::analyse::after(stream, ana::REQ_INSPECT_FE);
     // The `use_backend` rules may look at the request. `act.ABORT` leaves the frontend as the backend.
     prefetch::request(stream);
+    crate::stream::analyse::before(stream, ana::REQ_SWITCHING_RULES);
     if !stream.abandoned[0] {
         switching(stream, frontend);
     }
@@ -502,10 +506,12 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     persistence::rules(stream);
     if stream.backend != stream.session.frontend && !stream.abandoned[0] {
         let lists = content_lists(backend, Some(frontend));
+        crate::stream::analyse::before(stream, ana::REQ_INSPECT_BE);
         match inspect_request(stream, lists, backend).await {
             Next::Go => {}
             next => return next,
         }
+        crate::stream::analyse::after(stream, ana::REQ_INSPECT_BE);
     }
     let Some(client) = pipe(stream) else {
         return Next::End;
@@ -521,7 +527,10 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     // Before the server is chosen, what the request says of it.
     if !stream.abandoned[0] {
         persistence::use_server(stream);
+        crate::stream::analyse::passes(stream, ana::REQ_SRV_RULES);
         persistence::rdp_cookie(stream);
+        crate::stream::analyse::passes(stream, ana::REQ_PRST_RDP_COOKIE);
+        crate::stream::analyse::passes(stream, ana::REQ_STICKING_RULES);
     }
     // The `req` variables are gone once the server is looked for.
     stream.enter_response_scope();

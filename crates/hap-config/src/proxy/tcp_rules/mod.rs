@@ -464,6 +464,7 @@ fn is_served(action: &Action) -> bool {
             | Action::Capture { .. }
             | Action::SwitchToHttp { proto: None }
             | Action::Lua { .. }
+            | Action::SetBandwidthLimit(_)
             | Action::UseService(Service::Lua(_))
     )
 }

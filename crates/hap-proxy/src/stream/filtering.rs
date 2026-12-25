@@ -101,6 +101,9 @@ pub(super) async fn set_backend<'a, C: Client>(
     if attached.is_err() {
         return Err(Intercept::Abort(*b"IC"));
     }
+    if let Some(filters) = &stream.filters {
+        filters.switched();
+    }
     if backend == frontend {
         return Ok(());
     }
@@ -196,4 +199,5 @@ pub(crate) async fn end(stream: &mut Stream<'_>) {
             sleep_until(at).await;
         }
     }
+    filters.release();
 }
