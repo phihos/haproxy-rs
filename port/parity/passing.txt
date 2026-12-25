@@ -222,6 +222,7 @@ reg-tests/lua/h_txn_get_priv.vtc
 reg-tests/lua/httpclient_action.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
+reg-tests/mailers/healthcheckmail.vtc
 reg-tests/proxy/checkcache.vtc
 reg-tests/proxy/cli_add_backend.vtc
 reg-tests/proxy/cli_del_backend.vtc
