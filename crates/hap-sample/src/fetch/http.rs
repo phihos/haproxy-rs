@@ -180,15 +180,21 @@ pub(super) fn set_const(smp: &mut Sample, value: Vec<u8>, flags: u32) -> bool {
 }
 
 fn method(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    // A known method is remembered after the request has gone.
-    let Some(line) = ctx.message(Q).and_then(Message::request_line) else {
+    let Some(first) = ctx.transaction_method() else {
         return false;
     };
-    let meth = Meth::new(&line.name);
+    let line = ctx.message(Q).and_then(Message::request_line);
+    let Some(name) = first.or_else(|| line.map(|l| l.name.as_slice())) else {
+        return false;
+    };
+    let mut meth = Meth::new(name);
+    // A known method is remembered after the request has gone; the name of
+    // another is read from the request line.
     if !meth.other.is_empty() {
-        if Direction::of(smp.opt) != Q {
+        let Some(line) = line.filter(|_| Direction::of(smp.opt) == Q) else {
             return false;
-        }
+        };
+        meth.other.clone_from(&line.name);
         smp.flags |= flag::CONST;
     }
     smp.data = Data::Meth(meth);

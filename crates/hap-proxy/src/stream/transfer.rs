@@ -331,7 +331,8 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     let mut replay = None;
     loop {
         let choose = match connected(stream, client, server).await {
-            Connected::To(upstream, reused) => {
+            Connected::To(mut upstream, reused) => {
+                describe(stream, &mut upstream);
                 match forward(stream, client, upstream, reused, &mut replay).await {
                     Some(outcome) => return outcome,
                     None => stream.l7_retry(),
@@ -377,6 +378,25 @@ enum Upstream {
     Single(Box<Transport>, Box<Lease>),
     /// A stream of one of HTTP/2.
     Multiplexed(Box<Handle>),
+}
+
+/// Notes on the stream's connection which multiplexer it has got and how to
+/// ask the system about it.
+fn describe(stream: &mut Stream<'_>, upstream: &mut Upstream) {
+    let Some(connection) = &mut stream.server_conn else {
+        return;
+    };
+    match upstream {
+        Upstream::Single(transport, lease) => {
+            connection.mux = server::ServerMux::H1(lease.requests);
+            lease.requests += 1;
+            connection.probe = Some(transport.probe());
+        }
+        Upstream::Multiplexed(handle) => {
+            connection.mux = handle.mux();
+            connection.probe = handle.probe();
+        }
+    }
 }
 
 /// What an attempt to reach a server comes to.
@@ -481,6 +501,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.record.reused = true;
         stream.server_conn = Some(server::ServerConn {
             glitches: None,
+            mux: server::ServerMux::None,
+            probe: None,
             tls,
             error: Some(ErrorCode::None),
         });
@@ -542,6 +564,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         list(stream, &connection, false);
         stream.server_conn = Some(server::ServerConn {
             glitches: None,
+            mux: server::ServerMux::None,
+            probe: None,
             tls: None,
             error: Some(ErrorCode::None),
         });
@@ -615,7 +639,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         }
     }
     let addresses = (stream.record.source_address, stream.record.server_address);
+    let probe = transport.probe();
     let learn = |lease: &mut Lease| {
+        lease.probe = Some(probe);
         lease.tls = tls_data;
         lease.log_addresses = addresses;
     };
@@ -714,6 +740,8 @@ async fn connected_over_quic<C: Client>(
         Err(refused) => {
             stream.server_conn = Some(server::ServerConn {
                 glitches: None,
+                mux: server::ServerMux::None,
+                probe: None,
                 tls: tls.data_of(None, true).map(Arc::new),
                 error: Some(refused.error),
             });
@@ -728,6 +756,8 @@ async fn connected_over_quic<C: Client>(
     stream.server_established();
     stream.server_conn = Some(server::ServerConn {
         glitches: None,
+        mux: server::ServerMux::None,
+        probe: None,
         tls: data.clone(),
         error: Some(error),
     });

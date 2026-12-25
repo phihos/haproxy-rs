@@ -9,6 +9,8 @@
 mod host;
 mod stream;
 
+use crate::session::MuxFacts;
+use hap_sample::ConnInfo;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -70,6 +72,8 @@ struct Exchange {
     reset: bool,
     /// The server's STOP_SENDING.
     stopped: bool,
+    /// Its code (`abort_info`).
+    abort: Option<u64>,
     /// Told when there is more of the response, or none will come.
     readable: Arc<Notify>,
     /// Told when the request can go on, or never will.
@@ -87,6 +91,7 @@ impl Exchange {
             failed: false,
             reset: false,
             stopped: false,
+            abort: None,
             readable: Arc::default(),
             writable: Arc::default(),
         }
@@ -183,9 +188,10 @@ impl Conn {
                         stream.wake();
                     }
                 }
-                StreamEvent::StopSending { id, .. } => {
+                StreamEvent::StopSending { id, code } => {
                     if let Some(stream) = self.streams.get_mut(&id) {
                         stream.stopped = true;
+                        stream.abort.get_or_insert(code);
                         stream.wake();
                     }
                 }
@@ -915,4 +921,23 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
     server.unlist();
     link.borrow_mut().abandon();
     forget(&server, &link);
+}
+
+/// What the fetches ask of a connection to a server and of its stream `id`.
+pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
+    let conn = link.try_borrow().ok()?;
+    Some(MuxFacts {
+        http: Some(3),
+        id: i64::try_from(id).unwrap_or(i64::MAX),
+        abort: conn.streams.get(&id).and_then(|s| s.abort),
+        streams: u32::try_from(conn.streams.len()).unwrap_or(u32::MAX),
+        // The server may open none towards us.
+        limit: 0,
+    })
+}
+
+/// What `TCP_INFO` would say of a QUIC connection to a server.
+pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<i64> {
+    let mut conn = link.try_borrow_mut().ok()?;
+    crate::quic::figure(conn.quic.recovery(), what)
 }

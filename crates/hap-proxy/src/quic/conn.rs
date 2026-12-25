@@ -41,7 +41,7 @@ use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
-use crate::session::{self, Session};
+use crate::session::{self, ClientMux, Session};
 use crate::tls::Permit;
 
 /// What a connection is made from.
@@ -66,7 +66,7 @@ pub(super) struct New {
 }
 
 /// A connection as its task and those of its requests share it.
-pub(super) struct Conn {
+pub(crate) struct Conn {
     pub(super) quic: Connection<Mux, Host>,
     /// The HTTP/3 side, once the connection is accepted.
     pub(super) app: Option<App>,
@@ -84,7 +84,7 @@ pub(super) struct Conn {
     pub(super) pace: Option<Instant>,
 }
 
-pub(super) type Link = Rc<RefCell<Conn>>;
+pub(crate) type Link = Rc<RefCell<Conn>>;
 
 impl Conn {
     /// Gathers what is to be sent now, as the pacer allows.
@@ -350,6 +350,9 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         prefer_last: Rc::default(),
         tlvs: Vec::new(),
         tls: Some(Rc::new(data)),
+        mux: ClientMux::H1(0),
+        probe: None,
+        rcvd_proxy: false,
     };
     drop(arriving);
     // `silent-drop` closes as `reject` does: the connection says so.
@@ -802,7 +805,8 @@ pub(super) async fn run(
         let Some(turn) = task.turn() else {
             break;
         };
-        for (head, session) in turn.requests {
+        for (head, mut session) in turn.requests {
+            session.mux = ClientMux::Quic(task.link.clone(), head.id);
             spawn_local(stream::serve(
                 task.link.clone(),
                 head,

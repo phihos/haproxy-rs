@@ -12,6 +12,7 @@ use hap_tls::connection::ConnectionData;
 
 use crate::h2::backend::{self, Taken};
 use crate::quic::backend as quic;
+use crate::server::ServerMux;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
 
@@ -37,6 +38,20 @@ impl Handle {
     /// The glitches of the connection.
     pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
         each!(self, h => h.glitches())
+    }
+
+    /// The multiplexer and this stream of it.
+    pub(crate) fn mux(&self) -> ServerMux {
+        each!(self, h => h.mux())
+    }
+
+    /// To ask the system about the connection; C has its own figures for
+    /// QUIC, which `mux` leads to.
+    pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
+        match self {
+            Handle::H2(h) => h.probe(),
+            Handle::Quic(_) => None,
+        }
     }
 
     pub fn tls(&self) -> Option<Arc<ConnectionData>> {

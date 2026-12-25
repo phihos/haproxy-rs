@@ -106,6 +106,7 @@ async fn headers(
             session.destination = Some(destination);
         }
         session.tlvs = header.tlvs;
+        session.rcvd_proxy = true;
     }
     Ok(())
 }

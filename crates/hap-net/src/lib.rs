@@ -28,7 +28,7 @@ pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, bind_receiver, listener_backlog,
 };
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
-pub use options::SocketOptions;
+pub use options::{Probe, SocketOptions, TcpInfo, is_local};
 pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy};
 pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 pub use sockaddr::{Peer, to_sockaddr};

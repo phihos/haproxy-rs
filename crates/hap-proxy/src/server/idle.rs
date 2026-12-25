@@ -84,6 +84,10 @@ pub struct Lease {
     pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
     /// What `ssl_bc_*` and `ssl_s_*` say of it, with `ssl`.
     pub tls: Option<Arc<ConnectionData>>,
+    /// Requests an HTTP/1 connection has carried (`req_count`).
+    pub requests: u32,
+    /// To ask the system about it, if its streams are multiplexed.
+    pub probe: Option<hap_net::Probe>,
     /// Only the session which has it may use it again.
     pub private: bool,
     /// It has carried a response before, which makes it safe for the first
@@ -104,6 +108,8 @@ impl Lease {
             place,
             key,
             log_addresses: (None, None),
+            requests: 0,
+            probe: None,
             tls: None,
             private,
             served: false,

@@ -28,6 +28,13 @@ connections at accept, the process's sessions only once the accept has kept them
 `bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
 There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
 
+## Fetches about connections, streams and messages
+
+`scripts/connfetch.py` asks both for the value of each such fetch over HTTP/1, HTTP/2 and HTTP/3 clients, HTTP/1 and
+HTTP/2 servers and `mode tcp`, in request and response rules and in the log, and counts per kind how many had a value.
+`--show` prints what the reference says. The reference is the HTTP/3 client (a `quic4@` gateway). `fc_unacked` and what
+follows from it in the size of headers may differ from run to run.
+
 ## Stick tables
 
 ```sh

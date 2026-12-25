@@ -17,23 +17,8 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("TLS: the sample data of the connections (samples-tls)", &[
         "ssl_bc_session_key", "ssl_bc_unique_id", "ssl_fc_session_key", "ssl_fc_unique_id",
     ]),
-    ("Connection and stream data (samples-connection)", &[
-        "accept_date", "bc_dst", "bc_dst_port",
-        "bc_http_major", "bc_nb_streams", "bc_rtt", "bc_rttvar",
-        "bc_settings_streams_limit", "bc_src", "bc_src_port", "bs.aborted", "bs.debug_str", "bs.id",
-        "bs.rst_code",
-        "dst_conn", "dst_is_local", "fc_dst_is_local", "fc_fackets", "fc_http_major", "fc_lost",
-        "fc_nb_streams", "fc_rcvd_proxy", "fc_reordering",
-        "fc_retrans", "fc_rtt", "fc_rttvar", "fc_sacked", "fc_saved_syn",
-        "fc_settings_streams_limit", "fc_src_is_local", "fc_unacked",
-        "fs.aborted", "fs.debug_str", "fs.id", "fs.rst_code", "internal.htx.data",
-        "internal.htx.free", "internal.htx.free_data", "internal.htx.has_eom",
-        "internal.htx.nbblks", "internal.htx.size", "internal.htx.used", "internal.htx_blk.data",
-        "internal.htx_blk.hdrname", "internal.htx_blk.hdrval", "internal.htx_blk.size",
-        "internal.htx_blk.start_line", "internal.htx_blk.type", "internal.strm.is_htx",
-        "last_entity", "last_rule_file", "last_rule_line", "request_date", "src_is_local",
-        "term_events", "txn.id32",
-        "waiting_entity",
+    ("Internal state of the multiplexers and their events (samples-connection)", &[
+        "bs.debug_str", "fc_saved_syn", "fs.debug_str", "term_events",
     ]),
     ("FastCGI applications", &[
         "fcgi.docroot", "fcgi.index",

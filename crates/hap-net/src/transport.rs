@@ -5,8 +5,8 @@ use std::io::{self, Read};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll, ready};
 
 use nix::sys::socket::{MsgFlags, recv};
@@ -18,7 +18,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
 use crate::connect::{KeepAlive, PortLease};
-use crate::options::SocketOptions;
+use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::sys;
 use crate::tls::{self, HandshakeError, Tls};
@@ -46,6 +46,7 @@ pub struct Detached {
     linger_risk: bool,
     port: Option<PortLease>,
     tls: Option<Box<Tls>>,
+    alive: Option<Arc<Ending>>,
 }
 
 impl Detached {
@@ -57,6 +58,7 @@ impl Detached {
             linger_risk: false,
             port: None,
             tls: None,
+            alive: None,
         }
     }
 
@@ -65,6 +67,7 @@ impl Detached {
         let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);
         transport.linger_risk = self.linger_risk;
         transport.tls = self.tls;
+        transport.alive = self.alive;
         Ok(transport)
     }
 }
@@ -84,6 +87,8 @@ pub struct Transport {
     /// The source port it was taken from, returned when dropped.
     _port: Option<PortLease>,
     tls: Option<Box<Tls>>,
+    /// What it shares with its [`Probe`]s, once there is one.
+    alive: Option<Arc<Ending>>,
 }
 
 impl Transport {
@@ -99,6 +104,7 @@ impl Transport {
             more: None,
             _port: None,
             tls: None,
+            alive: None,
         })
     }
 
@@ -122,6 +128,7 @@ impl Transport {
         let linger_risk = std::mem::take(&mut self.linger_risk);
         let inet = self.inet;
         let tls = self.tls.take();
+        let alive = self.alive.take();
         // `Drop` has nothing left to do, and the descriptor has to outlive the
         // registration.
         let this = std::mem::ManuallyDrop::new(self);
@@ -134,6 +141,7 @@ impl Transport {
             linger_risk,
             port,
             tls,
+            alive,
         }
     }
 
@@ -293,6 +301,14 @@ impl Transport {
             fd: self.as_raw_fd(),
             inet: self.inet,
         }
+    }
+
+    /// A way to ask the system about the connection for as long as it is
+    /// open, on whatever thread.
+    pub fn probe(&mut self) -> Probe {
+        let options = self.options();
+        let ending = self.alive.get_or_insert_default().clone();
+        Probe { options, ending }
     }
 
     /// `silent-drop`: closes without the peer learning of it. With a `ttl` of
@@ -471,6 +487,11 @@ impl Drop for Transport {
         }
         if self.linger_risk {
             let _ = sys::set_linger(self.as_raw_fd(), 1, 0);
+        }
+        // The descriptor is closed after this.
+        if let Some(ending) = &self.alive {
+            let mut ending = ending.lock().unwrap_or_else(PoisonError::into_inner);
+            *ending = Some(self.options().tcp_info());
         }
     }
 }

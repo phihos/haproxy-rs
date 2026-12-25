@@ -5,13 +5,13 @@
 //! stream.c, http_htx.c, queue.c
 
 use crate::args::{Arg, ArgType, ArgType as A, Args, NONE, Spec};
-use crate::context::{Context, Names, ProxyValue};
+use crate::context::{ConnInfo, Context, Entity, Mux, Names, ProxyValue};
 use crate::expr::ParseEnv;
 use crate::place::{use_, use_ as U};
 use crate::registry::{Fetch, later_fetch, new_fetch as fetch, spec};
 use crate::sample::{Cursor, Data, Sample, SmpType as T, flag};
 use hap_core::msg;
-use hap_core::number::{read_uint, strtol};
+use hap_core::number::strtol;
 use std::net::{IpAddr, SocketAddr};
 
 /// A timeout of the stream itself, as `set-timeout` leaves it.
@@ -27,6 +27,172 @@ macro_rules! current_timeout {
         }
         fetch($name, NONE, None, T::Sint, $use, run)
     }};
+}
+
+fn boolean(smp: &mut Sample, value: Option<bool>) -> bool {
+    value.is_some_and(|value| {
+        smp.set_bool(value);
+        smp.flags = 0;
+        true
+    })
+}
+
+/// What a multiplexer says, or that it may say later.
+fn mux(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> Option<Mux> {
+    match ctx.mux(server)? {
+        Some(mux) => Some(mux),
+        None => {
+            smp.flags |= flag::MAY_CHANGE;
+            None
+        }
+    }
+}
+
+/// `smp_fetch_fc_http_major`
+fn http_major(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    let Some(version) = mux(smp, ctx, server).and_then(|m| m.http) else {
+        return false;
+    };
+    smp.set_sint(version.into());
+    true
+}
+
+/// `smp_fetch_fc_nb_streams`
+fn streams(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    let Some(mux) = mux(smp, ctx, server) else {
+        return false;
+    };
+    smp.set_sint(mux.streams.into());
+    smp.flags = flag::VOL_TEST;
+    true
+}
+
+/// `smp_fetch_fc_streams_limit`
+fn streams_limit(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    let Some(mux) = mux(smp, ctx, server) else {
+        return false;
+    };
+    smp.set_sint(mux.limit.into());
+    smp.flags = 0;
+    true
+}
+
+/// `smp_fetch_sid`
+fn stream_id(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    match ctx.mux_stream(server) {
+        Some(Some(id)) => {
+            smp.set_sint(id);
+            smp.flags = flag::VOL_TXN;
+            true
+        }
+        Some(None) => {
+            smp.flags |= flag::MAY_CHANGE;
+            false
+        }
+        None => false,
+    }
+}
+
+/// `smp_fetch_strm_aborted`
+fn aborted(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    let Some(code) = ctx.stream_abort(server) else {
+        return false;
+    };
+    smp.set_bool(code.is_some());
+    smp.flags = flag::VOL_TXN;
+    true
+}
+
+/// `smp_fetch_strm_rst_code`
+fn reset_code(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
+    match ctx.stream_abort(server) {
+        Some(Some(code)) => {
+            smp.set_sint(code as i64);
+            smp.flags = flag::VOL_TXN;
+            true
+        }
+        Some(None) => {
+            smp.flags |= flag::MAY_CHANGE;
+            false
+        }
+        None => false,
+    }
+}
+
+/// The text of `last_entity` and `waiting_entity`.
+fn entity_text(entity: Entity<'_>) -> Vec<u8> {
+    match entity {
+        Entity::Rule { file, line } => {
+            let mut text = file.to_vec();
+            text.extend_from_slice(format!(":{line}").as_bytes());
+            text
+        }
+        Entity::Filter(id) => id.to_vec(),
+        Entity::BufferRequest => b"http-buffer-request".to_vec(),
+    }
+}
+
+fn entity(smp: &mut Sample, text: Option<Vec<u8>>) -> bool {
+    text.is_some_and(|text| {
+        smp.set_str(text);
+        smp.flags = flag::VOL_TXN;
+        true
+    })
+}
+
+/// `smp_fetch_accept_date`, which `request_date` shares.
+fn date(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context, request: bool) -> bool {
+    let Some(timing) = ctx.as_log().map(|log| log.timing()) else {
+        return false;
+    };
+    let (seconds, micros) = timing.accept;
+    // The request is in once the handshake and the wait for it are over.
+    let later = match timing.idle {
+        idle @ 0.. if request => idle + timing.handshake,
+        _ => 0,
+    };
+    let micros = i64::from(micros) + later * 1000;
+    let (seconds, micros) = (seconds + micros / 1_000_000, micros % 1_000_000);
+    smp.set_sint(match args.sint_at(0) {
+        Some(1000) => seconds * 1000 + micros / 1000,
+        Some(1_000_000) => seconds * 1_000_000 + micros,
+        _ => seconds,
+    });
+    smp.flags |= flag::VOL_TEST | flag::MAY_CHANGE;
+    true
+}
+
+/// `fc_rtt` and its siblings, in milliseconds unless asked for microseconds.
+fn time(
+    args: &[Arg],
+    smp: &mut Sample,
+    ctx: &mut dyn Context,
+    server: bool,
+    what: ConnInfo,
+) -> bool {
+    let Some(micros) = ctx.connection_info(server, what) else {
+        return false;
+    };
+    let in_millis = args.sint_at(0).is_none_or(|unit| unit == 1000);
+    smp.set_sint(if in_millis {
+        (micros + 500) / 1000
+    } else {
+        micros
+    });
+    true
+}
+
+fn counter(smp: &mut Sample, ctx: &mut dyn Context, what: ConnInfo) -> bool {
+    ctx.connection_info(false, what).is_some_and(|count| {
+        smp.set_sint(count);
+        true
+    })
+}
+
+/// `smp_fetch_src_is_local` and its siblings.
+fn local(smp: &mut Sample, ctx: &mut dyn Context, addr: Option<SocketAddr>) -> bool {
+    let local = addr.and_then(|a| ctx.is_local(a.ip()));
+    boolean(smp, local)
 }
 
 const PP2_AUTHORITY: u8 = 0x02;
@@ -306,34 +472,8 @@ fn check_counter(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>>
     Ok(())
 }
 
-/// The position of an HTX block, or one of the special names (`val_blk_arg`).
-fn check_block(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let text = args.str_at(0).unwrap_or_default();
-    let position = match text {
-        b"" => {
-            return Err(
-                "a block position is expected (> 0) or a special block name (head, tail, first)"
-                    .into(),
-            );
-        }
-        b"head" => -1,
-        b"tail" => -2,
-        b"first" => -3,
-        _ if !text.iter().all(u8::is_ascii_digit) => {
-            return Err("invalid block position".into());
-        }
-        _ => match read_uint(text).0 as i32 {
-            position @ 0.. => i64::from(position),
-            _ => return Err("block position must not be negative".into()),
-        },
-    };
-    args[0] = Arg::Sint(position);
-    Ok(())
-}
-
 const SINT_0: Spec = spec(0, &[A::Sint]);
 const STR_0: Spec = spec(0, &[A::Str]);
-const STR_1: Spec = spec(1, &[A::Str]);
 
 #[rustfmt::skip]
 pub(super) const LATER: &[Fetch] = &[
@@ -362,9 +502,11 @@ pub(super) const LATER: &[Fetch] = &[
     fetch("bc_glitches", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| {
         glitches(smp, ctx.glitches(true))
     }),
-    later_fetch("bc_http_major", NONE, None, T::Sint, U::L4SRV),
-    later_fetch("bc_nb_streams", NONE, None, T::Sint, U::L5SRV),
-    later_fetch("bc_settings_streams_limit", NONE, None, T::Sint, U::L5SRV),
+    fetch("bc_http_major", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| http_major(smp, ctx, true)),
+    fetch("bc_nb_streams", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| streams(smp, ctx, true)),
+    fetch("bc_settings_streams_limit", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| {
+        streams_limit(smp, ctx, true)
+    }),
     fetch("fc_err", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| {
         ctx.connection_error().is_some_and(|error| {
             smp.set_sint(error.number.into());
@@ -389,36 +531,30 @@ pub(super) const LATER: &[Fetch] = &[
     fetch("fc_glitches", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| {
         glitches(smp, ctx.glitches(false))
     }),
-    later_fetch("fc_http_major", NONE, None, T::Sint, U::L4CLI),
-    later_fetch("fc_nb_streams", NONE, None, T::Sint, U::L4CLI),
-    later_fetch("fc_rcvd_proxy", NONE, None, T::Bool, U::L4CLI),
-    later_fetch("fc_settings_streams_limit", NONE, None, T::Sint, U::L5CLI),
-    // src/http_htx.c
-    later_fetch("internal.htx.data", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.free", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.free_data", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.has_eom", NONE, None, T::Bool, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.nbblks", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.size", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx.used", NONE, None, T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.data", STR_1, Some(check_block), T::Bin, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.hdrname", STR_1, Some(check_block), T::Str, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.hdrval", STR_1, Some(check_block), T::Str, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.size", STR_1, Some(check_block), T::Sint, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.start_line", STR_1, Some(check_block), T::Str, U::HRQHV | U::HRSHV),
-    later_fetch("internal.htx_blk.type", STR_1, Some(check_block), T::Str, U::HRQHV | U::HRSHV),
-    later_fetch("internal.strm.is_htx", NONE, None, T::Bool, U::INTRN),
+    fetch("fc_http_major", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| http_major(smp, ctx, false)),
+    fetch("fc_nb_streams", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| streams(smp, ctx, false)),
+    fetch("fc_rcvd_proxy", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        boolean(smp, ctx.received_proxy())
+    }),
+    fetch("fc_settings_streams_limit", NONE, None, T::Sint, U::L5CLI, |_, smp, ctx| {
+        streams_limit(smp, ctx, false)
+    }),
     // src/listener.c
-    later_fetch("dst_conn", NONE, None, T::Sint, U::FTEND),
+    fetch("dst_conn", NONE, None, T::Sint, U::FTEND, |_, smp, ctx| {
+        ctx.listener_connections().is_some_and(|count| {
+            smp.set_sint(count);
+            true
+        })
+    }),
     // src/stconn.c
-    later_fetch("bs.aborted", NONE, None, T::Sint, U::L5SRV),
+    fetch("bs.aborted", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| aborted(smp, ctx, true)),
+    fetch("bs.id", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| stream_id(smp, ctx, true)),
+    fetch("bs.rst_code", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| reset_code(smp, ctx, true)),
     later_fetch("bs.debug_str", SINT_0, None, T::Str, U::L5SRV),
-    later_fetch("bs.id", NONE, None, T::Sint, U::L5SRV),
-    later_fetch("bs.rst_code", NONE, None, T::Sint, U::L5SRV),
-    later_fetch("fs.aborted", NONE, None, T::Sint, U::L5CLI),
     later_fetch("fs.debug_str", SINT_0, None, T::Str, U::L5CLI),
-    later_fetch("fs.id", NONE, None, T::Str, U::L5CLI),
-    later_fetch("fs.rst_code", NONE, None, T::Sint, U::L5CLI),
+    fetch("fs.aborted", NONE, None, T::Sint, U::L5CLI, |_, smp, ctx| aborted(smp, ctx, false)),
+    fetch("fs.id", NONE, None, T::Str, U::L5CLI, |_, smp, ctx| stream_id(smp, ctx, false)),
+    fetch("fs.rst_code", NONE, None, T::Sint, U::L5CLI, |_, smp, ctx| reset_code(smp, ctx, false)),
     // src/stream.c
     current_timeout!("cur_client_timeout", U::FTEND, ClientTimeout),
     current_timeout!("cur_connect_timeout", U::BKEND, ConnectTimeout),
@@ -426,11 +562,36 @@ pub(super) const LATER: &[Fetch] = &[
     current_timeout!("cur_server_timeout", U::BKEND, ServerTimeout),
     current_timeout!("cur_tarpit_timeout", U::FTEND | U::BKEND, BackendTarpitTimeout),
     current_timeout!("cur_tunnel_timeout", U::BKEND, TunnelTimeout),
-    later_fetch("last_entity", NONE, None, T::Str, U::INTRN),
-    later_fetch("last_rule_file", NONE, None, T::Str, U::INTRN),
-    later_fetch("last_rule_line", NONE, None, T::Sint, U::INTRN),
+    fetch("last_entity", NONE, None, T::Str, U::INTRN, |_, smp, ctx| {
+        let text = ctx.last_entity().map(entity_text);
+        entity(smp, text)
+    }),
+    fetch("last_rule_file", NONE, None, T::Str, U::INTRN, |_, smp, ctx| {
+        let Some(Entity::Rule { file, .. }) = ctx.last_entity() else {
+            return false;
+        };
+        let file = file.to_vec();
+        smp.set_str(file);
+        smp.flags = flag::VOL_TXN | flag::CONST;
+        true
+    }),
+    fetch("last_rule_line", NONE, None, T::Sint, U::INTRN, |_, smp, ctx| {
+        let Some(Entity::Rule { line, .. }) = ctx.last_entity() else {
+            return false;
+        };
+        smp.set_sint(line.into());
+        smp.flags = flag::VOL_TXN;
+        true
+    }),
     later_fetch("term_events", NONE, None, T::Str, U::INTRN),
-    later_fetch("txn.id32", NONE, None, T::Sint, U::INTRN),
+    fetch("txn.id32", NONE, None, T::Sint, U::INTRN, |_, smp, ctx| {
+        let Some(number) = ctx.as_log().map(|log| log.counts().request) else {
+            return false;
+        };
+        smp.set_sint(number.into());
+        smp.flags = flag::VOL_TXN;
+        true
+    }),
     fetch(
         "txn.sess_term_state",
         NONE,
@@ -446,33 +607,80 @@ pub(super) const LATER: &[Fetch] = &[
             true
         },
     ),
-    later_fetch("waiting_entity", NONE, None, T::Str, U::INTRN),
+    fetch("waiting_entity", NONE, None, T::Str, U::INTRN, |_, smp, ctx| {
+        let text = ctx.waiting_entity().map(entity_text);
+        entity(smp, text)
+    }),
     // src/tcp_sample.c
-    later_fetch("accept_date", STR_0, Some(check_date_unit), T::Sint, U::L4CLI),
-    later_fetch("bc_dst", NONE, None, T::Addr, U::L4SRV),
-    later_fetch("bc_dst_port", NONE, None, T::Sint, U::L4SRV),
+    fetch("accept_date", STR_0, Some(check_date_unit), T::Sint, U::L4CLI, |args, smp, ctx| {
+        date(args, smp, ctx, false)
+    }),
+    fetch("bc_dst", NONE, None, T::Addr, U::L4SRV, |_, smp, ctx| {
+        address(smp, ctx.server_connection().and_then(|c| c.destination))
+    }),
+    fetch("bc_dst_port", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| {
+        port(smp, ctx.server_connection().and_then(|c| c.destination))
+    }),
     fetch("bc_reused", NONE, None, T::Bool, U::L4SRV, |_, smp, ctx| {
         ctx.as_log().is_some_and(|log| {
             smp.set_bool(log.counts().reused);
             true
         })
     }),
-    later_fetch("bc_rtt", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
-    later_fetch("bc_rttvar", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
-    later_fetch("bc_src", NONE, None, T::Addr, U::L4SRV),
-    later_fetch("bc_src_port", NONE, None, T::Sint, U::L4SRV),
-    later_fetch("dst_is_local", NONE, None, T::Bool, U::L4CLI),
-    later_fetch("fc_dst_is_local", NONE, None, T::Bool, U::L4CLI),
-    later_fetch("fc_fackets", STR_0, Some(check_counter), T::Sint, U::L4CLI),
-    later_fetch("fc_lost", STR_0, Some(check_counter), T::Sint, U::L4CLI),
-    later_fetch("fc_reordering", STR_0, Some(check_counter), T::Sint, U::L4CLI),
-    later_fetch("fc_retrans", STR_0, Some(check_counter), T::Sint, U::L4CLI),
-    later_fetch("fc_rtt", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
-    later_fetch("fc_rttvar", STR_0, Some(check_time_unit), T::Sint, U::L4CLI),
-    later_fetch("fc_sacked", STR_0, Some(check_counter), T::Sint, U::L4CLI),
+    fetch("bc_rtt", STR_0, Some(check_time_unit), T::Sint, U::L4CLI, |args, smp, ctx| {
+        time(args, smp, ctx, true, ConnInfo::Rtt)
+    }),
+    fetch("bc_rttvar", STR_0, Some(check_time_unit), T::Sint, U::L4CLI, |args, smp, ctx| {
+        time(args, smp, ctx, true, ConnInfo::RttVar)
+    }),
+    fetch("bc_src", NONE, None, T::Addr, U::L4SRV, |_, smp, ctx| {
+        address(smp, ctx.server_connection().and_then(|c| c.source))
+    }),
+    fetch("bc_src_port", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| {
+        port(smp, ctx.server_connection().and_then(|c| c.source))
+    }),
+    fetch("dst_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        let addr = ctx.client().destination;
+        local(smp, ctx, addr)
+    }),
+    fetch("fc_dst_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        let addr = ctx.connection().destination;
+        local(smp, ctx, addr)
+    }),
+    fetch("fc_fackets", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Fackets)
+    }),
+    fetch("fc_lost", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Lost)
+    }),
+    fetch("fc_reordering", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Reordering)
+    }),
+    fetch("fc_retrans", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Retrans)
+    }),
+    fetch("fc_rtt", STR_0, Some(check_time_unit), T::Sint, U::L4CLI, |args, smp, ctx| {
+        time(args, smp, ctx, false, ConnInfo::Rtt)
+    }),
+    fetch("fc_rttvar", STR_0, Some(check_time_unit), T::Sint, U::L4CLI, |args, smp, ctx| {
+        time(args, smp, ctx, false, ConnInfo::RttVar)
+    }),
+    fetch("fc_sacked", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Sacked)
+    }),
     later_fetch("fc_saved_syn", NONE, None, T::Bin, U::L4CLI),
-    later_fetch("fc_src_is_local", NONE, None, T::Bool, U::L4CLI),
-    later_fetch("fc_unacked", STR_0, Some(check_counter), T::Sint, U::L4CLI),
-    later_fetch("request_date", STR_0, Some(check_date_unit), T::Sint, U::HRQHP),
-    later_fetch("src_is_local", NONE, None, T::Bool, U::L4CLI),
+    fetch("fc_src_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        let addr = ctx.connection().source;
+        local(smp, ctx, addr)
+    }),
+    fetch("fc_unacked", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
+        counter(smp, ctx, ConnInfo::Unacked)
+    }),
+    fetch("request_date", STR_0, Some(check_date_unit), T::Sint, U::HRQHP, |args, smp, ctx| {
+        date(args, smp, ctx, true)
+    }),
+    fetch("src_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        let addr = ctx.client().source;
+        local(smp, ctx, addr)
+    }),
 ];

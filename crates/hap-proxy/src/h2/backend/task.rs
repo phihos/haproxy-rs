@@ -174,7 +174,7 @@ async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
             () = wake.notified() => {}
         }
     };
-    let Some(transport) = transport else {
+    let Some(mut transport) = transport else {
         server.unlist();
         {
             let mut conn = link.borrow_mut();
@@ -192,6 +192,9 @@ async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
     };
     if let Some(state) = link.borrow_mut().server.as_mut() {
         state.unconnected = false;
+        if let Some(lease) = &mut state.lease {
+            lease.probe = Some(transport.probe());
+        }
     }
     launch(
         &server,

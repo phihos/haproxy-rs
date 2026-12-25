@@ -24,6 +24,7 @@ use super::super::stream::{send_data, turn};
 use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
+use crate::server::ServerMux;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
 
@@ -41,7 +42,7 @@ pub struct Handle {
     /// That of the stream and of the connection.
     thread: ThreadInfo,
     /// 0 until the request head has gone out.
-    sid: Cell<u32>,
+    sid: Rc<Cell<u32>>,
     /// Told when it has, or will not.
     sent: Notify,
     /// The request cannot go out any more.
@@ -138,7 +139,7 @@ impl Handle {
             server,
             link,
             thread,
-            sid: Cell::new(0),
+            sid: Rc::default(),
             sent: Notify::new(),
             refused: Cell::new(false),
         }
@@ -146,6 +147,14 @@ impl Handle {
 
     pub fn server(&self) -> &Rc<Server> {
         &self.server
+    }
+
+    pub(crate) fn mux(&self) -> ServerMux {
+        ServerMux::H2(self.link.clone(), self.sid.clone())
+    }
+
+    pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
+        probe(&self.link)
     }
 
     pub fn tls(&self) -> Option<Arc<ConnectionData>> {
@@ -667,6 +676,7 @@ impl H2s {
                 ..Flags::default()
             },
             error: ErrorCode::NoError,
+            abort: None,
             window: 0,
             body_len: u64::MAX,
             declared: None,
@@ -683,4 +693,11 @@ impl H2s {
             writable: Default::default(),
         }
     }
+}
+
+/// To ask the system about the connection, once there is one.
+pub(crate) fn probe(link: &Link) -> Option<hap_net::Probe> {
+    let conn = link.try_borrow().ok()?;
+    let lease = conn.server.as_ref().and_then(|s| s.lease.as_ref());
+    lease.and_then(|l| l.probe.clone())
 }

@@ -35,6 +35,10 @@ mod host;
 mod stream;
 mod streams;
 
+pub(crate) use conn::Link;
+
+use crate::session::MuxFacts;
+use hap_sample::ConnInfo;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -399,4 +403,36 @@ fn wall_seconds() -> u32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as u32)
+}
+
+/// What the fetches ask of a client's connection and of its stream `id`,
+/// unless it is being worked on (`qmux_ctl`, `qmux_sctl`).
+pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
+    let conn = link.try_borrow().ok()?;
+    let app = conn.app.as_ref();
+    Some(MuxFacts {
+        http: Some(3),
+        id: i64::try_from(id).unwrap_or(i64::MAX),
+        abort: app.and_then(|a| a.streams.get(&id)).and_then(|s| s.abort),
+        streams: app.map_or(0, |a| a.attached as u32),
+        limit: u32::try_from(conn.quic.streams_ref().bidi_window()).unwrap_or(u32::MAX),
+    })
+}
+
+/// What `TCP_INFO` would say of a client's QUIC connection (`quic_get_info`).
+pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<i64> {
+    let mut conn = link.try_borrow_mut().ok()?;
+    figure(conn.quic.recovery(), what)
+}
+
+/// The figures of a path which C has, both times in microseconds.
+pub(crate) fn figure<F>(recovery: &hap_quic::recovery::Recovery<F>, what: ConnInfo) -> Option<i64> {
+    let value = match what {
+        ConnInfo::Rtt => u64::from(recovery.rtt().smoothed) * 1000,
+        ConnInfo::RttVar => u64::from(recovery.rtt().variation) * 1000,
+        ConnInfo::Lost => recovery.lost_packets(),
+        ConnInfo::Reordering => recovery.reordered_packets(),
+        _ => return None,
+    };
+    i64::try_from(value).ok()
 }

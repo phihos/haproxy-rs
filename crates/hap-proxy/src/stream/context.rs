@@ -16,7 +16,7 @@ use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
 use hap_sample::{Condition, Sample};
-use hap_sample::{ConnectionError, ProxyValue, ServerValue};
+use hap_sample::{ConnInfo, ConnectionError, Entity, Mux, ProxyValue, ServerValue};
 use hap_stick::{EntryRef, Table};
 use hap_tls::connection::ConnectionData;
 
@@ -26,11 +26,43 @@ use crate::http_rules::{Phase, Target};
 use crate::log::Counted;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
+use crate::server::ServerMux;
+use crate::session::{ClientMux, MuxFacts};
 use crate::stick::{self, Source};
 use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
 
+/// What `last_entity` and `waiting_entity` name, kept by the stream.
+pub(crate) enum Marked {
+    Rule { file: Vec<u8>, line: u32 },
+    Filter(&'static str),
+    BufferRequest,
+}
+
+impl Marked {
+    fn entity(&self) -> Entity<'_> {
+        match self {
+            Marked::Rule { file, line } => Entity::Rule { file, line: *line },
+            Marked::Filter(id) => Entity::Filter(id.as_bytes()),
+            Marked::BufferRequest => Entity::BufferRequest,
+        }
+    }
+}
+
 impl Stream<'_> {
+    /// What the multiplexer of one side says, if there is one yet.
+    fn mux_facts(&self, server: bool) -> Option<MuxFacts> {
+        if server {
+            self.server_conn.as_ref()?.mux.facts()
+        } else if self.session_rules {
+            None
+        } else if self.pipe.is_some() {
+            Some(MuxFacts::raw())
+        } else {
+            self.session.mux.facts()
+        }
+    }
+
     /// The statistics page of the proxy whose rules run, whose accounts they
     /// may name: the backend is the frontend until one is chosen.
     fn stats_page_of_rules(&self) -> Option<&hap_config::proxy::StatsPage> {
@@ -277,6 +309,95 @@ impl hap_sample::Context for Stream<'_> {
 
     fn connection(&self) -> Addresses {
         self.session.connection
+    }
+
+    fn server_connection(&self) -> Option<Addresses> {
+        self.server_conn.as_ref()?;
+        let address = |address| match address {
+            Some(LogAddress::Ip(address)) => Some(address),
+            _ => None,
+        };
+        Some(Addresses {
+            source: address(self.record.source_address),
+            destination: address(self.record.server_address),
+        })
+    }
+
+    fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {
+        hap_net::is_local(addr)
+    }
+
+    fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
+        let probe = if server {
+            let connection = self.server_conn.as_ref()?;
+            if let ServerMux::Quic(link, _) = &connection.mux {
+                return crate::quic::backend::info(link, what);
+            }
+            // A multiplexed connection may be made after the stream has
+            // got it.
+            connection.probe.clone().or_else(|| connection.mux.probe())
+        } else {
+            if let ClientMux::Quic(link, _) = &self.session.mux {
+                return crate::quic::info(link, what);
+            }
+            self.session.probe.clone()
+        };
+        let info = probe?.tcp_info()?;
+        Some(i64::from(match what {
+            ConnInfo::Rtt => info.rtt,
+            ConnInfo::RttVar => info.rttvar,
+            ConnInfo::Unacked => info.unacked,
+            ConnInfo::Sacked => info.sacked,
+            ConnInfo::Lost => info.lost,
+            ConnInfo::Retrans => info.retrans,
+            ConnInfo::Fackets => info.fackets,
+            ConnInfo::Reordering => info.reordering,
+        }))
+    }
+
+    fn mux(&self, server: bool) -> Option<Option<Mux>> {
+        if server {
+            self.server_conn.as_ref()?;
+        }
+        Some(self.mux_facts(server).map(|facts| Mux {
+            http: facts.http,
+            streams: facts.streams,
+            limit: facts.limit,
+        }))
+    }
+
+    fn mux_stream(&self, server: bool) -> Option<Option<i64>> {
+        (!self.session_rules).then(|| self.mux_facts(server).map(|facts| facts.id))
+    }
+
+    fn stream_abort(&self, server: bool) -> Option<Option<u64>> {
+        (!self.session_rules).then(|| self.mux_facts(server)?.abort)
+    }
+
+    fn received_proxy(&self) -> Option<bool> {
+        Some(self.session.rcvd_proxy)
+    }
+
+    fn listener_connections(&self) -> Option<i64> {
+        let listener = &self.shared.listeners[self.session.socket];
+        Some(listener.connections.load(Ordering::Relaxed).into())
+    }
+
+    fn htx_stream(&self) -> Option<bool> {
+        (!self.session_rules).then_some(self.pipe.is_none())
+    }
+
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        let transaction = !self.session_rules && (self.pipe.is_none() || self.http_seen.get());
+        transaction.then_some(self.request_method.as_deref())
+    }
+
+    fn last_entity(&self) -> Option<Entity<'_>> {
+        self.last_entity.as_ref().map(Marked::entity)
+    }
+
+    fn waiting_entity(&self) -> Option<Entity<'_>> {
+        self.waiting_entity.as_ref().map(Marked::entity)
     }
 
     fn pp_tlv(&self, kind: u8, from: usize) -> Option<(usize, &[u8])> {

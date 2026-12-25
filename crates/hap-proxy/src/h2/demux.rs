@@ -939,6 +939,7 @@ impl Demux {
                 ..Flags::default()
             },
             error: ErrorCode::NoError,
+            abort: None,
             window: 0,
             body_len: if declared { body_len } else { u64::MAX },
             declared: None,
@@ -1120,6 +1121,7 @@ fn reset_received(conn: &mut Conn, sid: u32, code: u32) -> bool {
         return true;
     }
     stream.error = ErrorCode::from_code(code).unwrap_or(ErrorCode::NoError);
+    stream.abort.get_or_insert(code);
     stream.flags.reset_received = true;
     stream.gone = true;
     let started = stream.started;

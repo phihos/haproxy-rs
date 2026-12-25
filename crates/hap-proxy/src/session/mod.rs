@@ -74,6 +74,78 @@ pub struct Session {
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
     pub tls: Option<Rc<hap_tls::connection::ConnectionData>>,
+    /// The multiplexer of the client's connection and the stream's place in
+    /// it.
+    pub(crate) mux: ClientMux,
+    /// To ask the system about the client's connection, if it is a socket of
+    /// TCP or UNIX.
+    pub(crate) probe: Option<hap_net::Probe>,
+    /// A PROXY protocol header has come (`CO_FL_RCVD_PROXY`).
+    pub(crate) rcvd_proxy: bool,
+}
+
+/// What carries the streams of a client (`fc_*`, `fs.*`). Those of `mode tcp`
+/// are told by their pipe.
+#[derive(Clone)]
+pub(crate) enum ClientMux {
+    /// HTTP/1: the requests before this one on the connection.
+    H1(u32),
+    H2(crate::h2::Link, u32),
+    Quic(crate::quic::Link, u64),
+}
+
+/// What a multiplexer says of a connection and of one of its streams.
+pub(crate) struct MuxFacts {
+    /// The HTTP version; none for the pass-through multiplexer.
+    pub http: Option<u8>,
+    /// The stream's identifier.
+    pub id: i64,
+    /// The code with which the other side gave the stream up.
+    pub abort: Option<u64>,
+    /// Streams the connection has now, and how many it may have.
+    pub streams: u32,
+    pub limit: u32,
+}
+
+impl MuxFacts {
+    /// HTTP/1 carries one stream at a time, numbered by those before it.
+    pub fn h1(before: u32) -> MuxFacts {
+        MuxFacts {
+            http: Some(1),
+            id: before.into(),
+            abort: None,
+            streams: 1,
+            limit: 1,
+        }
+    }
+
+    /// And `mode tcp` one stream for good.
+    pub fn raw() -> MuxFacts {
+        MuxFacts {
+            http: None,
+            ..MuxFacts::h1(0)
+        }
+    }
+}
+
+impl ClientMux {
+    pub fn facts(&self) -> Option<MuxFacts> {
+        match self {
+            ClientMux::H1(before) => Some(MuxFacts::h1(*before)),
+            ClientMux::H2(link, sid) => crate::h2::facts(link, *sid),
+            ClientMux::Quic(link, id) => crate::quic::facts(link, *id),
+        }
+    }
+}
+
+impl std::fmt::Debug for ClientMux {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClientMux::H1(before) => write!(f, "H1({before})"),
+            ClientMux::H2(_, sid) => write!(f, "H2({sid})"),
+            ClientMux::Quic(_, id) => write!(f, "Quic({id})"),
+        }
+    }
 }
 
 impl Session {
@@ -513,6 +585,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         session.accepted_at = Instant::now();
         session.handshake = 0;
         session.idle = None;
+        if let ClientMux::H1(before) = &mut session.mux {
+            *before += 1;
+        }
     }
     let _ = front.writer.shutdown().await;
     front.reader.drain().await;

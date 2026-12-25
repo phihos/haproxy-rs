@@ -24,7 +24,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep};
 
 use crate::runtime::{Shared, State, Status, ThreadInfo};
-use crate::session::{self, Session};
+use crate::session::{self, ClientMux, Session};
 use crate::stream::options;
 use crate::{Owner, cli};
 
@@ -588,6 +588,9 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 prefer_last: Default::default(),
                 tlvs: Vec::new(),
                 tls: None,
+                mux: ClientMux::H1(0),
+                probe: Some(transport.probe()),
+                rcvd_proxy: false,
             };
             spawn_local(async move {
                 let mut run = pin!(session::run(shared, session, bind, transport));

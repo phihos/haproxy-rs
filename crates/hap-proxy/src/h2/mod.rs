@@ -28,13 +28,30 @@ use crate::log;
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::millis;
-use crate::session::Session;
+use crate::session::{ClientMux, MuxFacts, Session};
 
-use conn::{Config, Conn, ErrorCode, Link, Phase};
+pub(crate) use conn::Link;
+use conn::{Config, Conn, ErrorCode, Phase};
 use demux::{Demux, Events, Parsing};
 use stream::Sending;
 
 pub use hap_http::h2::PREFACE;
+
+/// What the fetches ask of the connection and of its stream `sid`, unless it
+/// is being worked on (`h2_ctl`, `h2_sctl`).
+pub(crate) fn facts(link: &Link, sid: u32) -> Option<MuxFacts> {
+    let conn = link.try_borrow().ok()?;
+    Some(MuxFacts {
+        http: Some(2),
+        id: sid.into(),
+        abort: conn.streams.get(&sid).and_then(|s| s.abort).map(u64::from),
+        streams: conn.open,
+        limit: conn
+            .server
+            .as_ref()
+            .map_or(conn.config.streams, |s| s.limit),
+    })
+}
 
 /// Whether what a client of an HTTP/1 connection sent first is the preface of
 /// HTTP/2, all of it or so far (`h1_match_h2_preface`).
@@ -242,7 +259,8 @@ pub(crate) async fn run(
             glitches_counted = glitches;
         }
         for head in events.new.drain(..) {
-            let stream_session = session.for_stream();
+            let mut stream_session = session.for_stream();
+            stream_session.mux = ClientMux::H2(link.clone(), head.sid);
             spawn_local(stream::serve(
                 link.clone(),
                 head,

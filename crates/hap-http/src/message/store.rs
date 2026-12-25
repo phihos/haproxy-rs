@@ -83,6 +83,20 @@ impl Store {
         self.size = to_u32(size);
     }
 
+    /// Bytes of payload (`htx->data`).
+    pub fn data(&self) -> usize {
+        self.data as usize
+    }
+
+    /// The position of the first descriptor, of which there are `count`.
+    pub fn head(&self) -> usize {
+        self.head as usize
+    }
+
+    pub fn count(&self) -> usize {
+        self.slots.len()
+    }
+
     pub fn blocks(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.slots.iter().filter_map(|s| s.block.as_ref())
     }

@@ -25,6 +25,7 @@ use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
 
 pub use super::conn::Link;
+pub(crate) use handle::probe;
 pub use handle::{Handle, Taken};
 pub use task::{Parked, Pending, resume, start_check, start_connecting};
 

@@ -224,6 +224,22 @@ impl Message {
         self.store.blocks()
     }
 
+    /// Bytes of payload in use (`htx->data`).
+    pub fn data_len(&self) -> usize {
+        self.store.data()
+    }
+
+    /// The positions of the descriptors, unused ones included, as HTX numbers
+    /// them: from `htx->head` to `htx->tail`.
+    pub fn positions(&self) -> std::ops::Range<usize> {
+        self.store.head()..self.store.head() + self.store.count()
+    }
+
+    /// The block at one of [`Message::positions`], `None` for a removed one.
+    pub fn block_at(&self, position: usize) -> Option<&Block> {
+        self.store.get(position.checked_sub(self.store.head())?)
+    }
+
     pub fn pop_front(&mut self) -> Option<Block> {
         let (block, _) = self.store.remove(0);
         if self.store.is_empty() {

@@ -208,6 +208,77 @@ pub trait Context {
         Names::default()
     }
 
+    /// The addresses of the connection to the server the stream has, if it has
+    /// one.
+    fn server_connection(&self) -> Option<Addresses> {
+        None
+    }
+
+    /// Whether an address is one of this machine (`addr_is_local`); `None`
+    /// if the system does not say.
+    fn is_local(&self, _addr: std::net::IpAddr) -> Option<bool> {
+        None
+    }
+
+    /// One figure of `TCP_INFO`, or of the QUIC connection, about the client's
+    /// connection, or with `server` the server's. `None` without a connection
+    /// which tells it.
+    fn connection_info(&self, _server: bool, _what: ConnInfo) -> Option<i64> {
+        None
+    }
+
+    /// What the multiplexer of the client's connection, or with `server` the
+    /// server's, says; `None` without a connection, `Some(None)` while there
+    /// is no multiplexer yet.
+    fn mux(&self, _server: bool) -> Option<Option<Mux>> {
+        None
+    }
+
+    /// The stream of that multiplexer the transaction is on; as [`Context::mux`].
+    fn mux_stream(&self, _server: bool) -> Option<Option<i64>> {
+        None
+    }
+
+    /// Why the peer has reset that stream (`sedesc->abort_info`), `Some(None)`
+    /// if it has not. `None` without a stream.
+    fn stream_abort(&self, _server: bool) -> Option<Option<u64>> {
+        None
+    }
+
+    /// Whether the client sent a PROXY protocol header (`CO_FL_RCVD_PROXY`);
+    /// `None` without a client connection.
+    fn received_proxy(&self) -> Option<bool> {
+        None
+    }
+
+    /// The connections the `bind` line's listener has (`li->nbconn`).
+    fn listener_connections(&self) -> Option<i64> {
+        None
+    }
+
+    /// Whether the stream handles HTTP messages (`IS_HTX_STRM`); `None`
+    /// without a stream.
+    fn htx_stream(&self) -> Option<bool> {
+        None
+    }
+
+    /// The method the request came with, which C's transaction remembers
+    /// whatever rules make of it: `None` without a transaction, `Some(None)`
+    /// while the request has not been looked at.
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        Some(None)
+    }
+
+    /// The last rule or filter which interrupted the processing.
+    fn last_entity(&self) -> Option<Entity<'_>> {
+        None
+    }
+
+    /// The one which was waiting to go on.
+    fn waiting_entity(&self) -> Option<Entity<'_>> {
+        None
+    }
+
     /// Gives `f` the variables reachable from here. Does nothing if there are
     /// none.
     fn with_vars(&mut self, _f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {}
@@ -426,6 +497,45 @@ pub struct ConnectionError {
     pub name: &'static str,
     /// `conn_err_code_str()`
     pub text: &'static str,
+}
+
+/// Figures [`Context::connection_info`] is asked for, in the order of C's
+/// `get_info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnInfo {
+    /// Microseconds.
+    Rtt,
+    RttVar,
+    Unacked,
+    Sacked,
+    Lost,
+    Retrans,
+    Fackets,
+    Reordering,
+}
+
+/// What a multiplexer says of its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mux {
+    /// 1, 2 or 3; `None` for one which carries no HTTP messages.
+    pub http: Option<u8>,
+    /// `MUX_CTL_GET_NBSTRM`
+    pub streams: u32,
+    /// `MUX_CTL_GET_MAXSTRM`
+    pub limit: u32,
+}
+
+/// What `last_entity` and `waiting_entity` name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entity<'a> {
+    Rule {
+        file: &'a [u8],
+        line: u32,
+    },
+    /// The id of a filter.
+    Filter(&'a [u8]),
+    /// `http-buffer-request` waiting for the body.
+    BufferRequest,
 }
 
 /// The states of a stream `when` can ask about.

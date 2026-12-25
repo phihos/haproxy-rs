@@ -471,6 +471,12 @@ impl Mux {
         self.schedule(id, true);
     }
 
+    /// How many request streams the peer may have open, as it was last told
+    /// (`ms_bidi_rel`).
+    pub fn bidi_window(&self) -> u64 {
+        self.local.streams_bidi_window
+    }
+
     /// Stops reading with STOP_SENDING (`qcc_abort_stream_read()`).
     pub fn stop_sending(&mut self, id: u64, code: u64) {
         if id & 2 != 0 && self.is_local(id) {

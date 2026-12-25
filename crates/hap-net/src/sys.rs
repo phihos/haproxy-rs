@@ -99,6 +99,34 @@ pub(crate) fn get_int(fd: RawFd, level: i32, name: i32) -> io::Result<i32> {
     Ok(value)
 }
 
+pub(crate) fn tcp_info(fd: RawFd) -> io::Result<crate::options::TcpInfo> {
+    // SAFETY: `tcp_info` is a structure of integers, for which all zero bytes
+    // are a value.
+    let mut value: libc::tcp_info = unsafe { std::mem::zeroed() };
+    let mut len = size_of::<libc::tcp_info>() as libc::socklen_t;
+    // SAFETY: `value` and `len` are valid for writes and `len` holds the size
+    // of `value`.
+    check(unsafe {
+        libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            std::ptr::from_mut(&mut value).cast(),
+            &mut len,
+        )
+    })?;
+    Ok(crate::options::TcpInfo {
+        rtt: value.tcpi_rtt,
+        rttvar: value.tcpi_rttvar,
+        unacked: value.tcpi_unacked,
+        sacked: value.tcpi_sacked,
+        lost: value.tcpi_lost,
+        retrans: value.tcpi_retrans,
+        fackets: value.tcpi_fackets,
+        reordering: value.tcpi_reordering,
+    })
+}
+
 pub(crate) fn get_linger(fd: RawFd) -> io::Result<libc::linger> {
     let mut value = libc::linger {
         l_onoff: 0,

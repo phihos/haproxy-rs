@@ -206,6 +206,8 @@ pub struct H2s {
     pub state: State,
     pub flags: Flags,
     pub error: ErrorCode,
+    /// The code of the peer's RST_STREAM, as it came (`abort_info`).
+    pub abort: Option<u32>,
     /// Added to the client's initial window.
     pub window: i64,
     /// What is left of the announced content-length.

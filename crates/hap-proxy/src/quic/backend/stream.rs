@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use super::{Conn, Link};
 use crate::h2::backend::Taken;
 use crate::runtime::ThreadInfo;
+use crate::server::ServerMux;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
 
@@ -83,6 +84,10 @@ impl Handle {
             std::sync::atomic::Ordering::Relaxed,
         );
         glitches
+    }
+
+    pub(crate) fn mux(&self) -> ServerMux {
+        ServerMux::Quic(self.link.clone(), self.id)
     }
 
     pub fn tls(&self) -> Option<Arc<ConnectionData>> {

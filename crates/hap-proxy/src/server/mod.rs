@@ -17,7 +17,9 @@ pub mod tls;
 
 use state::Settings;
 
+use std::cell::Cell;
 use std::net::{IpAddr, SocketAddr};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
@@ -31,6 +33,7 @@ use hap_tls::connection::ConnectionData;
 use tokio::time::timeout;
 
 use crate::log::Record;
+use crate::session::MuxFacts;
 
 /// Why no connection could be had, which decides the termination state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +60,57 @@ pub struct ServerConn {
     pub error: Option<ErrorCode>,
     /// The glitches of its mux, if that is HTTP/2 (`bc_glitches`).
     pub(crate) glitches: Option<Arc<AtomicU32>>,
+    /// The multiplexer it got and the stream's place in it.
+    pub(crate) mux: ServerMux,
+    /// To ask the system about the connection.
+    pub(crate) probe: Option<hap_net::Probe>,
+}
+
+/// What carries the stream to a server (`bc_*`, `bs.*`).
+#[derive(Clone, Default)]
+pub(crate) enum ServerMux {
+    /// None yet.
+    #[default]
+    None,
+    /// HTTP/1: the requests before this one on the connection.
+    H1(u32),
+    /// The stream's number is 0 until the request head has gone out.
+    H2(crate::h2::Link, Rc<Cell<u32>>),
+    Quic(crate::quic::backend::Link, u64),
+    /// `mode tcp`
+    Raw,
+}
+
+impl ServerMux {
+    /// To ask the system about a multiplexed connection.
+    pub fn probe(&self) -> Option<hap_net::Probe> {
+        match self {
+            ServerMux::H2(link, _) => crate::h2::backend::probe(link),
+            _ => None,
+        }
+    }
+
+    pub fn facts(&self) -> Option<MuxFacts> {
+        match self {
+            ServerMux::None => None,
+            ServerMux::H1(before) => Some(MuxFacts::h1(*before)),
+            ServerMux::H2(link, sid) => crate::h2::facts(link, sid.get()),
+            ServerMux::Quic(link, id) => crate::quic::backend::facts(link, *id),
+            ServerMux::Raw => Some(MuxFacts::raw()),
+        }
+    }
+}
+
+impl std::fmt::Debug for ServerMux {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ServerMux::None => "None",
+            ServerMux::H1(_) => "H1",
+            ServerMux::H2(..) => "H2",
+            ServerMux::Quic(..) => "Quic",
+            ServerMux::Raw => "Raw",
+        })
+    }
 }
 
 /// One attempt at a connection, and what is learned of it even if it is
@@ -90,6 +144,8 @@ impl Opening {
         };
         Some(ServerConn {
             glitches: None,
+            mux: ServerMux::None,
+            probe: None,
             tls,
             error: self.error,
         })

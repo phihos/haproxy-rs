@@ -29,8 +29,8 @@ pub mod table;
 pub mod vars;
 
 pub use context::{
-    Addresses, Buffer, Condition, ConnectionError, Context, Direction, LocalTime, Measure, Names,
-    ProxyValue, ServerValue,
+    Addresses, Buffer, Condition, ConnInfo, ConnectionError, Context, Direction, Entity, LocalTime,
+    Measure, Mux, Names, ProxyValue, ServerValue,
 };
 pub use conv::forwarded;
 pub use expr::{Expr, Own, ParseEnv};

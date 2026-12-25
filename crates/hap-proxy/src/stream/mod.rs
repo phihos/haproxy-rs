@@ -82,6 +82,12 @@ pub struct Stream<'a> {
     /// The connection to it, which stays known to the log after it has gone
     /// back to the pool.
     pub(crate) server_conn: Option<ServerConn>,
+    /// The method the request came with (`txn->meth`).
+    pub(crate) request_method: Option<Vec<u8>>,
+    /// The last rule or filter which interrupted the processing, and the one
+    /// which waits to go on (`last_entity`, `waiting_entity`).
+    pub(crate) last_entity: Option<context::Marked>,
+    pub(crate) waiting_entity: Option<context::Marked>,
     /// The addresses as `src` and `dst` see them: those of the session, which
     /// rules may change for this stream.
     pub client: Addresses,
@@ -238,6 +244,7 @@ impl<'a> Stream<'a> {
         let frontend = &shared.proxies[session.frontend];
         let client_version = request.request_line().map(|line| line.version.clone());
         let captured = Captured::new(frontend);
+        let request_method = request.request_line().map(|line| line.name.clone());
         let timeouts = timeouts::Timeouts::new(&frontend.timeouts);
         let client = Addresses {
             source: session.source,
@@ -256,6 +263,9 @@ impl<'a> Stream<'a> {
             backend,
             server: None,
             server_conn: None,
+            request_method,
+            last_entity: None,
+            waiting_entity: None,
             websocket: false,
             client,
             pipe: None,

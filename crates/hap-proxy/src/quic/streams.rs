@@ -36,6 +36,8 @@ pub(super) struct H3Stream {
     pub(super) reset: bool,
     /// The peer's STOP_SENDING.
     pub(super) stopped: bool,
+    /// Its code (`abort_info`).
+    pub(super) abort: Option<u64>,
     /// Told when there is more of the request, or none will come.
     pub(super) readable: Rc<Notify>,
     /// Told when the response can go on, or never will.
@@ -53,6 +55,7 @@ impl H3Stream {
             failed: false,
             reset: false,
             stopped: false,
+            abort: None,
             readable: Rc::default(),
             writable: Rc::default(),
         }
@@ -151,11 +154,12 @@ impl App {
                         stream.readable.notify_one();
                     }
                 }
-                Event::StopSending { id, .. } => {
+                Event::StopSending { id, code } => {
                     if let Some(stream) = self.streams.get_mut(&id) {
                         // The stream is over for the application, which may
                         // be waiting to read.
                         stream.stopped = true;
+                        stream.abort.get_or_insert(code);
                         stream.readable.notify_one();
                         stream.writable.notify_one();
                     }
@@ -354,6 +358,7 @@ pub(super) struct Timeouts {
 
 #[cfg(test)]
 mod tests {
+    use crate::session::ClientMux;
     use hap_quic::Side;
     use hap_quic::connection::Streams;
     use hap_quic::frame::{self, Frame};
@@ -414,6 +419,9 @@ mod tests {
             prefer_last: Rc::default(),
             tlvs: Vec::new(),
             tls: None,
+            mux: ClientMux::H1(0),
+            probe: None,
+            rcvd_proxy: false,
         };
         let h3 = h3::Connection::new(
             false,

@@ -5,6 +5,7 @@ mod basic;
 mod body;
 mod cookie;
 mod http;
+mod htx;
 mod payload;
 mod process;
 mod proxies;
@@ -35,6 +36,7 @@ pub(crate) const TABLES: &[&[Fetch]] = &[
     vars::TABLE,
     proxies::TABLE,
     stream::LATER,
+    htx::TABLE,
     table::TABLE,
     tls::TABLE,
     tls::LATER,

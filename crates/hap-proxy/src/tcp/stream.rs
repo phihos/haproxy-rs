@@ -413,9 +413,17 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             }
         };
         stream.server_conn = opening.connection(opened.as_ref().ok());
+        if let Some(connection) = &mut stream.server_conn {
+            connection.mux = crate::server::ServerMux::Raw;
+        }
         lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
         let failure = match opened {
-            Ok(transport) => break (transport, lease, opening.tls.is_some()),
+            Ok(mut transport) => {
+                if let Some(connection) = &mut stream.server_conn {
+                    connection.probe = Some(transport.probe());
+                }
+                break (transport, lease, opening.tls.is_some());
+            }
             Err(failure) => failure,
         };
         // The failed attempt counts among the server's no longer.

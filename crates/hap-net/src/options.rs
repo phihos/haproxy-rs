@@ -3,6 +3,7 @@
 
 use std::net::IpAddr;
 use std::os::fd::RawFd;
+use std::sync::{Mutex, PoisonError};
 
 use crate::sys;
 
@@ -16,7 +17,47 @@ pub struct SocketOptions {
     pub(crate) inet: bool,
 }
 
+/// The socket of a connection which may be closed at any time, after which
+/// the system is no longer asked about it: its number may then be another's.
+/// C has the connection as long as the stream, so what it last said is kept.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    pub(crate) options: SocketOptions,
+    pub(crate) ending: std::sync::Arc<Ending>,
+}
+
+/// `None` while the connection is open.
+pub(crate) type Ending = Mutex<Option<Option<TcpInfo>>>;
+
+impl Probe {
+    /// `TCP_INFO`, as of now or of the end of the connection, if it has any.
+    pub fn tcp_info(&self) -> Option<TcpInfo> {
+        // Held while the descriptor is used.
+        let ending = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
+        ending.unwrap_or_else(|| self.options.tcp_info())
+    }
+}
+
+/// What `TCP_INFO` says of a connection (`tcp_get_info`).
+#[derive(Debug, Clone, Copy)]
+pub struct TcpInfo {
+    /// Both in microseconds.
+    pub rtt: u32,
+    pub rttvar: u32,
+    pub unacked: u32,
+    pub sacked: u32,
+    pub lost: u32,
+    pub retrans: u32,
+    pub fackets: u32,
+    pub reordering: u32,
+}
+
 impl SocketOptions {
+    /// `TCP_INFO`; a socket which is not of TCP has none.
+    pub fn tcp_info(self) -> Option<TcpInfo> {
+        sys::tcp_info(self.fd).ok()
+    }
+
     /// `SO_MARK`, for an Internet socket.
     pub fn set_mark(self, mark: u32) {
         if self.inet {
@@ -38,5 +79,17 @@ impl SocketOptions {
             (libc::IPPROTO_IPV6, libc::IPV6_TCLASS)
         };
         let _ = sys::set_int(self.fd, level, name, tos);
+    }
+}
+
+/// Whether `addr` is an address of this machine: one which a datagram socket
+/// can be bound and connected to (`addr_is_local`). `None` if the system does
+/// not say.
+pub fn is_local(addr: IpAddr) -> Option<bool> {
+    let any_port = std::net::SocketAddr::new(addr, 0);
+    match std::net::UdpSocket::bind(any_port) {
+        Ok(socket) => Some(socket.connect(any_port).is_ok()),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable => Some(false),
+        Err(_) => None,
     }
 }
