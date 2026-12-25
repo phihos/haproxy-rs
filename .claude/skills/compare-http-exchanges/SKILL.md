@@ -152,8 +152,9 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/reuseload.py BINARY alw
 
 `reuse.py`'s server numbers connections and requests (`c2r3`), so reuse shows in the body; its steps can also send
 CLI commands. Under load compare the two histograms of `reuseload.py`: the `408`s are the server's junk taken for an
-answer, as often in the reference. The reference closes idle server connections with a reset, and hands a new
-client connection to the threads in turn, which ours does not: cases with `nbthread` compare answers only.
+answer, as often in the reference. The reference closes idle server connections with a reset. Which thread
+gets a new client connection is chosen as C chooses, but which one accepts it is chance in both: cases with
+`nbthread` compare answers and shares, not the thread of one request.
 `ppreuse.py BINARY [mode]` is the check that a connection opened with a PROXY header never serves another client: four
 threads, addresses from `accept-proxy` and `set-src`, a TLV per request. Run it after any change to what names a
 connection (`idle::Key`). Note that a TLV format of `%[req.hdr(..)]` is empty in both proxies; go through a variable.
@@ -176,6 +177,23 @@ behaviour before writing it. Run the files one after another: `for f in cases_tc
 A reference test that fails only on a part that is not yours (a `log` line, a fetch) still proves the rest: copy it, delete
 that part (`sed '/^syslog/,/^} -start/d; /^\s*log\b/d'`) and run `HAPROXY_PROGRAM=target/debug/haproxy
 ../upstream/bin/vtest -t 8 COPY.vtc` (exit 0 passed, 77 skipped), then the same with the reference.
+
+## Threads
+
+```sh
+S=.claude/skills/compare-http-exchanges/scripts
+python3 -B $S/spread.py BINARY [--busy] [--bind 'thread 2-4'] [--unix] [-g 'line of global']  # connections per thread
+python3 -B $S/spread_stop.py BINARY        # connections on their way while the listener closes, and the counters
+python3 -B $S/spreadload.py BINARY [--busy] # rate, latency and CPU per request, new and kept connections
+```
+
+Run each once per proxy. A converter in Lua blocks its thread, which an action or a service does not (they yield): that
+is how `--busy` keeps one thread busy, and ours takes about twice as long for the same loop, so latencies of what
+waits for that thread are not to be compared one to one. A connection sent to a busy thread waits for it in both.
+`multi-queue off` leaves connections where they were accepted, which is uneven and random in both.
+
+A proxy started under `strace` outlives a `kill` of the `strace`, and with `SO_REUSEPORT` the next proxy of the same
+port shares its connections with it: the results look like a bug of the new one. Kill the traced process by its id.
 
 Run `stuck.py` after any change to the forwarding loops or timeouts, `limits.py` after any to accepting.
 

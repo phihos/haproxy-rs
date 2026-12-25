@@ -60,11 +60,8 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn check_user(&mut self, list: &[u8], user: &[u8], password: &[u8]) -> bool {
-        let before = std::time::Instant::now();
         let page = self.stats_page_of_rules();
-        let known = self.shared.accounts.check(list, page, user, password);
-        self.session.held_thread |= before.elapsed().as_millis() > 0;
-        known
+        self.shared.accounts.check(list, page, user, password)
     }
 
     fn user_groups(&self, list: &[u8], user: &[u8]) -> Vec<Vec<u8>> {

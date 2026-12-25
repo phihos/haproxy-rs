@@ -209,7 +209,7 @@ def usage(pid):
 
 async def main():
     binary, seconds, seed = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
-    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=4096)  # an overflow reads as 502 SH--
     fe, sp = free_port(), server.sockets[0].getsockname()[1]
     tls, bind = None, "proto h2"
     if os.environ.get("TLS"):

@@ -31,7 +31,7 @@ pub(super) fn default_shards(context: &mut Context, statement: &Statement) -> Ke
 
 pub(super) fn multi_queue(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 1)?;
-    context.global.no_effect.listener_queue = match statement.arg(1) {
+    context.global.tune.listener_queue = match statement.arg(1) {
         b"on" => ListenerQueue::On,
         b"fair" => ListenerQueue::Fair,
         b"off" => ListenerQueue::Off,

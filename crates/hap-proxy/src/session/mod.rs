@@ -3,10 +3,13 @@
 //! C: session.c, mux_h1.c: h1_process, h1_timeout_task
 
 use std::cell::{Cell, RefCell};
+use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
+use std::time::Duration;
 
 use hap_config::proxy::Mode;
 use hap_config::proxy::options::Flags;
@@ -58,9 +61,6 @@ pub struct Session {
     /// A server asked for authentication which ties it to the connection:
     /// the next request goes there too (`SESS_FL_PREFER_LAST`).
     pub prefer_last: Rc<Cell<bool>>,
-    /// A request has held the thread for long (a password hash was computed):
-    /// the others get their turn before the next one of the connection.
-    pub held_thread: bool,
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
@@ -80,6 +80,15 @@ impl Session {
         self.idle = None;
         stream
     }
+}
+
+/// A connection which has had the thread for this long without waiting gives
+/// the others their turn before its next request.
+const LONG_HELD: Duration = Duration::from_millis(1);
+
+thread_local! {
+    /// When the session being served got the thread.
+    static RESUMED: Cell<Instant> = Cell::new(Instant::now());
 }
 
 /// How the wait for a request ended.
@@ -118,7 +127,7 @@ async fn read_request(
     let client = millis(timeouts.client);
     let request = millis(timeouts.http_request);
     let keep_alive = millis(timeouts.http_keep_alive);
-    let after = |limit: Option<std::time::Duration>| limit.map(|l| Instant::now() + l);
+    let after = |limit: Option<Duration>| limit.map(|l| Instant::now() + l);
 
     let mut waiting = !first && front.reader.buffer.is_empty();
     let mut deadline = after(if waiting {
@@ -312,7 +321,16 @@ fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool
 
 /// Serves a connection accepted on the `bind` line `bind` of the frontend of
 /// `session`.
-pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
+pub async fn run(shared: Arc<Shared>, session: Session, bind: usize, transport: Transport) {
+    let mut served = pin!(serve(shared, session, bind, transport));
+    poll_fn(|context| {
+        RESUMED.set(Instant::now());
+        served.as_mut().poll(context)
+    })
+    .await;
+}
+
+async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
     let mut options = shared.client_parser;
@@ -456,8 +474,10 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
         }
         first = false;
         // A client which sends its next request at once would otherwise keep
-        // the thread; C queues the connection behind what is ready.
-        if std::mem::take(&mut session.held_thread) {
+        // the thread; C queues the connection behind what is ready, where
+        // other connections may have been sent to. A turn of the poller after
+        // every request would cost too much.
+        if RESUMED.get().elapsed() >= LONG_HELD {
             tokio::task::yield_now().await;
         }
         session.accepted = now();

@@ -48,6 +48,17 @@ pub struct Detached {
 }
 
 impl Detached {
+    /// A connected, non-blocking stream socket nothing has been done with.
+    pub(crate) fn new(socket: Socket, inet: bool) -> Detached {
+        Detached {
+            socket,
+            inet,
+            linger_risk: false,
+            port: None,
+            tls: None,
+        }
+    }
+
     /// Registers with the runtime of the calling thread.
     pub fn attach(self) -> io::Result<Transport> {
         let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);

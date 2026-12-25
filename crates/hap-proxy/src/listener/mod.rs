@@ -1,7 +1,12 @@
 //! Accepting connections, with the limits of the `bind` line, the frontend and
 //! the process as backpressure: at a limit connections wait in the backlog.
+//! An accepted connection goes to the thread which has the least of them
+//! ([`spread`]).
 //! C: listener.c
 
+mod spread;
+
+use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
@@ -11,7 +16,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hap_net::{
-    AcceptAction, AcceptError, AcceptOptions, Accepted, ClientOptions, Listener, Pending, Receiver,
+    AcceptAction, AcceptError, AcceptOptions, ClientOptions, Detached, Listener, Peer, Pending,
+    Receiver,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep};
@@ -20,6 +26,9 @@ use crate::runtime::{Shared, State, Status, ThreadInfo};
 use crate::session::{self, Session};
 use crate::stream::options;
 use crate::{Owner, cli};
+
+use self::spread::{Balance, Handed};
+pub use self::spread::{Inbox, Queues, queues};
 
 /// One connection in a count with a limit, 0 being none. It gives back what it
 /// took when it goes, and nothing else.
@@ -59,10 +68,7 @@ impl Counts {
                 let limit = shared.frontend_limit(proxy);
                 let frontend = Count::take(&shared.states[proxy].connections, limit)?;
                 let limit = shared.max_connections.load(Ordering::Relaxed);
-                let Some(process) = Count::take(&shared.connections, limit) else {
-                    shared.totals.lock().maxconn_reached += 1;
-                    return None;
-                };
+                let process = Count::take(&shared.connections, limit)?;
                 (frontend, Some(process))
             }
             // `stats socket` is not held to `global.maxconn`, and has the
@@ -82,14 +88,27 @@ impl Counts {
 
 /// What an accepted connection holds while it lasts. Its end, and nothing
 /// else, wakes the listeners that wait at a limit.
-struct Slot {
+pub(crate) struct Slot {
     shared: Arc<Shared>,
     counts: Option<Counts>,
+    /// The thread which has it, once it is there.
+    held: Option<(Arc<Balance>, usize)>,
+}
+
+impl Slot {
+    /// The connection is `thread`'s from now on.
+    fn arrive(&mut self, balance: &Arc<Balance>, thread: usize) {
+        balance.take(thread);
+        self.held = Some((balance.clone(), thread));
+    }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         self.counts = None;
+        if let Some((balance, thread)) = self.held.take() {
+            balance.release(thread);
+        }
         self.shared.jobs.fetch_sub(1, Ordering::AcqRel);
         self.shared.released.notify_waiters();
     }
@@ -97,7 +116,7 @@ impl Drop for Slot {
 
 /// A connection which may yet become a session, as the limits on sessions
 /// see it until it has been looked at once.
-struct Arriving {
+pub(crate) struct Arriving {
     shared: Arc<Shared>,
     frontend: usize,
 }
@@ -126,7 +145,7 @@ impl Drop for Arriving {
 
 /// What accepting came to.
 enum Taken {
-    Connection(Accepted, Slot, Option<Arriving>),
+    Connection(Detached, Peer, Slot, Option<Arriving>),
     /// A limit is reached: the connection waits in the backlog.
     Full,
     /// A limit on the rate allows no more now.
@@ -159,8 +178,8 @@ fn accept(
     let Some(counts) = Counts::take(shared, socket) else {
         return Taken::Full;
     };
-    match pending.accept(options) {
-        Some(Ok(accepted)) => {
+    match pending.accept_detached(options) {
+        Some(Ok((connection, peer))) => {
             shared.jobs.fetch_add(1, Ordering::AcqRel);
             // While no other thread holds counts it may give back.
             count(shared, socket);
@@ -168,8 +187,9 @@ fn accept(
             let slot = Slot {
                 shared: shared.clone(),
                 counts: Some(counts),
+                held: None,
             };
-            Taken::Connection(accepted, slot, arriving)
+            Taken::Connection(connection, peer, slot, arriving)
         }
         Some(Err(error)) => Taken::Failed(error),
         None => Taken::Nothing,
@@ -186,6 +206,7 @@ pub struct Socket {
     max_connections: u32,
     /// The threads, by number, which accept on it (`thread`).
     pub threads: Arc<[bool]>,
+    balance: Arc<Balance>,
 }
 
 impl Socket {
@@ -201,6 +222,7 @@ impl Socket {
             at,
             connections,
             max_connections,
+            balance: Arc::new(Balance::new(&threads)),
             threads,
         }
     }
@@ -209,7 +231,11 @@ impl Socket {
 /// Counts an accepted connection (`listener_accept`).
 fn count(shared: &Shared, socket: &Socket) {
     let now = shared.clock.now();
+    // `maxconn` counts as reached by the connection which leaves no room.
+    let limit = shared.max_connections.load(Ordering::Relaxed);
+    let reached = shared.connections.load(Ordering::Relaxed).saturating_add(1) >= limit;
     let mut totals = shared.totals.lock();
+    totals.maxconn_reached += u32::from(reached);
     totals.connections += 1;
     let Owner::Frontend { proxy, .. } = socket.owner else {
         // The connection is a stream of the command line's own.
@@ -289,8 +315,16 @@ fn register(receiver: &Receiver) -> Listener {
     }
 }
 
-/// Accepts on `receiver` until the soft stop.
-pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiver: Receiver) {
+/// Accepts on `receiver` until the soft stop, giving each connection to the
+/// thread of `places` which is to serve it.
+pub async fn run(
+    shared: Arc<Shared>,
+    thread: ThreadInfo,
+    places: Arc<[ThreadInfo]>,
+    queues: Arc<Queues>,
+    socket: Socket,
+    receiver: Receiver,
+) {
     let mut registered = Some(register(&receiver));
     let destination = registered
         .as_ref()
@@ -348,8 +382,10 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
         let released = shared.released.notified();
         tokio::pin!(released);
         released.as_mut().enable();
-        let (mut accepted, slot, arriving) = match accept(&shared, &socket, pending, &options) {
-            Taken::Connection(accepted, slot, arriving) => (accepted, slot, arriving),
+        let (connection, peer, slot, arriving) = match accept(&shared, &socket, pending, &options) {
+            Taken::Connection(connection, peer, slot, arriving) => {
+                (connection, peer, slot, arriving)
+            }
             Taken::Nothing => continue,
             Taken::Limited(wait) => {
                 tokio::select! {
@@ -374,77 +410,183 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                 continue;
             }
         };
-        match socket.owner {
-            Owner::Cli { bind } => {
-                let shared = shared.clone();
-                spawn_local(async move {
-                    cli::run(shared, bind, accepted.transport).await;
-                    drop(slot);
-                });
-            }
-            Owner::Frontend { proxy, bind } => {
-                // The number of a socket within its frontend (`luid`).
-                let line = &shared.proxies[proxy].binds[bind];
-                let number = line.id.map_or(bind as i64 + 1, i64::from);
-                shared.states[proxy]
-                    .accepted
-                    .fetch_add(1, Ordering::Relaxed);
-                accepted.transport.apply_client_options(&ClientOptions {
-                    nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
-                    sndbuf: size(shared.global.tune.client_sndbuf),
-                    rcvbuf: size(shared.global.tune.client_rcvbuf),
-                    keepalive: options::client_keep_alive(&shared.proxies[proxy]),
-                    ..ClientOptions::default()
-                });
-                let addresses = hap_sample::Addresses {
-                    source: accepted.peer.inet(),
-                    destination: accepted
-                        .transport
-                        .local_address()
-                        .ok()
-                        .and_then(|a| a.inet())
-                        .or(destination),
-                };
-                let session = Session {
-                    frontend: proxy,
-                    hardening: shared.proxies[proxy].binds[bind].hardening,
-                    thread,
-                    source: addresses.source,
-                    destination: addresses.destination,
-                    connection: addresses,
-                    accepted: (0, 0),
-                    accepted_at: Instant::now(),
-                    handshake: 0,
-                    idle: None,
-                    listener: number,
-                    socket: socket.at,
-                    vars: Default::default(),
-                    private: Default::default(),
-                    prefer_last: Default::default(),
-                    held_thread: false,
-                    tlvs: Vec::new(),
-                    tls: None,
-                };
-                let shared = shared.clone();
-                spawn_local(async move {
-                    let mut run = pin!(session::run(shared, session, bind, accepted.transport));
-                    // As far as it goes without waiting, which is past the
-                    // rules and, without a handshake, past its counting.
-                    let first = poll_fn(|context| Poll::Ready(run.as_mut().poll(context))).await;
-                    drop(arriving);
-                    if first.is_pending() {
-                        run.await;
-                    }
-                    drop(slot);
-                });
-            }
+        if let Owner::Frontend { proxy, .. } = socket.owner {
+            shared.states[proxy]
+                .accepted
+                .fetch_add(1, Ordering::Relaxed);
         }
+        let handed = Handed {
+            socket: socket.clone(),
+            connection,
+            peer,
+            listening: destination,
+            slot,
+            arriving,
+        };
+        dispatch(&shared, thread, &places, &queues, handed);
         // Others get their turn after `tune.maxaccept` connections.
         burst += 1;
         if burst >= shared.max_accept {
             burst = 0;
             yield_now().await;
         }
+    }
+}
+
+/// Sends a connection just accepted by `me` to its thread.
+fn dispatch(
+    shared: &Arc<Shared>,
+    me: ThreadInfo,
+    places: &[ThreadInfo],
+    queues: &Queues,
+    handed: Handed,
+) {
+    // A thread which is stopping may not be there to take it.
+    let mode = if shared.stopping() {
+        ListenerQueue::Off
+    } else {
+        shared.global.tune.listener_queue
+    };
+    let thread = handed.socket.balance.choose(mode, me.index, queues);
+    let handed = if thread == me.index {
+        handed
+    } else {
+        match queues.send(thread, handed) {
+            Ok(()) => return,
+            Err(handed) => *handed,
+        }
+    };
+    start(shared.clone(), places[me.index], handed);
+}
+
+/// Serves a connection on the calling thread, which is `thread`.
+fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
+    let Handed {
+        socket,
+        connection,
+        peer,
+        listening,
+        mut slot,
+        arriving,
+    } = handed;
+    slot.arrive(&socket.balance, thread.index);
+    // Without memory to watch it, it is closed.
+    let Ok(mut transport) = connection.attach() else {
+        return;
+    };
+    match socket.owner {
+        Owner::Cli { bind } => {
+            spawn_local(async move {
+                cli::run(shared, bind, transport).await;
+                drop(slot);
+            });
+        }
+        Owner::Frontend { proxy, bind } => {
+            // The number of a socket within its frontend (`luid`).
+            let line = &shared.proxies[proxy].binds[bind];
+            let number = line.id.map_or(bind as i64 + 1, i64::from);
+            transport.apply_client_options(&ClientOptions {
+                nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
+                sndbuf: size(shared.global.tune.client_sndbuf),
+                rcvbuf: size(shared.global.tune.client_rcvbuf),
+                keepalive: options::client_keep_alive(&shared.proxies[proxy]),
+                ..ClientOptions::default()
+            });
+            let addresses = hap_sample::Addresses {
+                source: peer.inet(),
+                destination: transport
+                    .local_address()
+                    .ok()
+                    .and_then(|a| a.inet())
+                    .or(listening),
+            };
+            let session = Session {
+                frontend: proxy,
+                hardening: shared.proxies[proxy].binds[bind].hardening,
+                thread,
+                source: addresses.source,
+                destination: addresses.destination,
+                connection: addresses,
+                accepted: (0, 0),
+                accepted_at: Instant::now(),
+                handshake: 0,
+                idle: None,
+                listener: number,
+                socket: socket.at,
+                vars: Default::default(),
+                private: Default::default(),
+                prefer_last: Default::default(),
+                tlvs: Vec::new(),
+                tls: None,
+            };
+            spawn_local(async move {
+                let mut run = pin!(session::run(shared, session, bind, transport));
+                // As far as it goes without waiting, which is past the
+                // rules and, without a handshake, past its counting.
+                let first = poll_fn(|context| Poll::Ready(run.as_mut().poll(context))).await;
+                drop(arriving);
+                if first.is_pending() {
+                    run.await;
+                }
+                drop(slot);
+            });
+        }
+    }
+}
+
+/// Takes the connections other threads send to this one. Returns at the soft
+/// stop once no connection is left, with the queue closed: who sends later
+/// keeps the connection.
+pub async fn serve_queue(
+    shared: Arc<Shared>,
+    thread: ThreadInfo,
+    queues: Arc<Queues>,
+    mut inbox: Inbox,
+) {
+    let take = |handed: Handed| {
+        start(shared.clone(), thread, handed);
+        queues.arrived(thread.index);
+    };
+    let mut ended = pin!(ended(&shared));
+    let mut burst = 0;
+    loop {
+        tokio::select! {
+            biased;
+            handed = inbox.0.recv() => match handed {
+                Some(handed) => take(handed),
+                None => return,
+            },
+            () = &mut ended => break,
+        }
+        burst += 1;
+        if burst >= shared.max_accept {
+            burst = 0;
+            yield_now().await;
+        }
+    }
+    // One may have been sent between the last look and now.
+    inbox.0.close();
+    while let Some(handed) = inbox.0.recv().await {
+        take(handed);
+    }
+}
+
+/// Waits for the soft stop and then for the last connection.
+async fn ended(shared: &Shared) {
+    let mut state = shared.state.subscribe();
+    while *state.borrow_and_update() != State::Stopping {
+        if state.changed().await.is_err() {
+            return;
+        }
+    }
+    loop {
+        let released = shared.released.notified();
+        tokio::pin!(released);
+        released.as_mut().enable();
+        if shared.jobs.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        released.await;
     }
 }
 

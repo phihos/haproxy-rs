@@ -12,7 +12,7 @@ use crate::listen::Receiver;
 use crate::sockaddr::{Peer, from_sockaddr};
 use crate::sockpair::recv_fd;
 use crate::sys::{self, errno};
-use crate::transport::Transport;
+use crate::transport::{Detached, Transport};
 
 #[derive(Debug, Clone, Default)]
 pub struct AcceptOptions {
@@ -129,7 +129,30 @@ pub struct Pending<'a> {
 
 impl Pending<'_> {
     /// Takes the connection, without blocking. `None` if another one has.
-    pub fn accept(mut self, options: &AcceptOptions) -> Option<Result<Accepted, AcceptError>> {
+    pub fn accept(self, options: &AcceptOptions) -> Option<Result<Accepted, AcceptError>> {
+        let inet = self.listener.kind == Kind::Inet;
+        Some(self.take(options)?.and_then(|(socket, peer)| {
+            Ok(Accepted {
+                transport: Transport::new(socket, inet).map_err(AcceptError::io)?,
+                peer,
+            })
+        }))
+    }
+
+    /// Like [`Pending::accept`], for a connection which another thread may
+    /// get: it is not registered with any runtime yet ([`Detached::attach`]).
+    pub fn accept_detached(
+        self,
+        options: &AcceptOptions,
+    ) -> Option<Result<(Detached, Peer), AcceptError>> {
+        let inet = self.listener.kind == Kind::Inet;
+        Some(
+            self.take(options)?
+                .map(|(socket, peer)| (Detached::new(socket, inet), peer)),
+        )
+    }
+
+    fn take(mut self, options: &AcceptOptions) -> Option<Result<(Socket, Peer), AcceptError>> {
         let listener = self.listener;
         match self
             .guard
@@ -190,7 +213,7 @@ impl Listener {
         &self,
         accepted: (Option<Socket>, Peer),
         options: &AcceptOptions,
-    ) -> Result<Accepted, AcceptError> {
+    ) -> Result<(Socket, Peer), AcceptError> {
         let (socket, peer) = accepted;
         let Some(socket) = socket else {
             return Err(AcceptError::Closed);
@@ -203,10 +226,7 @@ impl Listener {
                 return Err(AcceptError::PrivilegedPort);
             }
         }
-        Ok(Accepted {
-            transport: Transport::new(socket, self.kind == Kind::Inet).map_err(AcceptError::io)?,
-            peer,
-        })
+        Ok((socket, peer))
     }
 
     fn accept_now(

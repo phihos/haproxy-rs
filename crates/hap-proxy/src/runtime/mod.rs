@@ -23,7 +23,7 @@ pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, is_untru
 pub use signals::{Signals, block_signals};
 
 use crate::filters;
-use crate::listener::{self, Socket};
+use crate::listener::{self, Inbox, Queues, Socket};
 
 /// What the process is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,9 @@ pub(crate) fn start(
 ) -> std::io::Result<Running> {
     let mut handles = Vec::new();
     let (alive, ended) = mpsc::channel();
-    for &place in places {
+    let all: Arc<[ThreadInfo]> = places.into();
+    let (queues, inboxes) = listener::queues(places.len());
+    for (&place, inbox) in places.iter().zip(inboxes) {
         let mut own = Vec::new();
         for (socket, receiver) in sockets
             .iter()
@@ -103,18 +105,26 @@ pub(crate) fn start(
         let shared = shared.clone();
         let on_thread_start = on_thread_start.clone();
         let alive = alive.clone();
+        let (all, queues) = (all.clone(), queues.clone());
         let builder = thread::Builder::new().name(format!("haproxy-{}", place.index + 1));
         handles.push(builder.spawn(move || {
             on_thread_start(place.index);
             seed(shared.seed ^ (place.index as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
-            run_thread(shared, place, own);
+            run_thread(shared, place, all, queues, inbox, own);
             drop(alive);
         })?);
     }
     Ok(Running { handles, ended })
 }
 
-fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Receiver)>) {
+fn run_thread(
+    shared: Arc<Shared>,
+    place: ThreadInfo,
+    places: Arc<[ThreadInfo]>,
+    queues: Arc<Queues>,
+    inbox: Inbox,
+    sockets: Vec<(Socket, Receiver)>,
+) {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     builder.enable_io().enable_time();
     // `maxcompcpuusage` is the only limit that asks how busy a thread is.
@@ -136,8 +146,21 @@ fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Rece
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
         crate::checks::start(&shared, place);
+        let handed = spawn_local(listener::serve_queue(
+            shared.clone(),
+            place,
+            queues.clone(),
+            inbox,
+        ));
         for (socket, receiver) in sockets {
-            spawn_local(listener::run(shared.clone(), place, socket, receiver));
+            spawn_local(listener::run(
+                shared.clone(),
+                place,
+                places.clone(),
+                queues.clone(),
+                socket,
+                receiver,
+            ));
         }
         let mut state = shared.state.subscribe();
         while *state.borrow_and_update() != State::Stopping {
@@ -145,6 +168,8 @@ fn run_thread(shared: Arc<Shared>, place: ThreadInfo, sockets: Vec<(Socket, Rece
                 return;
             }
         }
+        // Takes what is still on its way, then closes the queue.
+        let _ = handed.await;
         // The last connections end the process.
         loop {
             let released = shared.released.notified();
