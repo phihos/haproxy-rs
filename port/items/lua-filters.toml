@@ -1,5 +1,5 @@
 title = "Lua: filters"
-status = "ready"
+status = "active"
 priority = 3
 depends_on = ["lua-services", "compression"]
 touches = ["crates/hap-lua/src/api/filter.rs", "crates/hap-proxy/src/filters/lua.rs"]
