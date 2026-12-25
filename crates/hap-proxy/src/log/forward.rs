@@ -156,10 +156,9 @@ pub(crate) fn start(shared: &Arc<Shared>, index: usize, threads: usize) -> Vec<J
                 let Some(reader) = forwarder.reader.lock().take() else {
                     return;
                 };
-                tokio::select! {
-                    () = serve(&shared, &forwarder.peer, reader) => {}
-                    () = crate::runtime::hard_stopped() => {}
-                }
+                // A hard stop does not end it: what waits for its server
+                // resists until the process gives up.
+                serve(&shared, &forwarder.peer, reader).await;
             })
         })
         .collect()

@@ -295,6 +295,21 @@ pub(crate) async fn connection(
         return;
     }
     let _stream = Stream::new(&shared);
+    // The hard stop ends every stream; what has none yet resists it.
+    tokio::select! {
+        () = messages(&shared, section, transport, limit, source) => {}
+        () = crate::runtime::hard_stopped() => {}
+    }
+}
+
+/// Reads the messages of a connection.
+async fn messages(
+    shared: &Shared,
+    section: &Section,
+    mut transport: Transport,
+    limit: Option<Duration>,
+    source: Option<IpAddr>,
+) {
     let room = shared.global.tune.bufsize as usize;
     let lines = section.proxy.options.on.contains(Flags::ASSUME_RFC6587_NTF);
     let mut buffer = Vec::new();
@@ -318,7 +333,7 @@ pub(crate) async fn connection(
             match frame(&buffer[used..], room, lines) {
                 Frame::Message { from, to, length } => {
                     let bytes = &mut buffer[used + from..used + to];
-                    message(&shared, section, source, bytes);
+                    message(shared, section, source, bytes);
                     used += length;
                 }
                 Frame::Partial => break,

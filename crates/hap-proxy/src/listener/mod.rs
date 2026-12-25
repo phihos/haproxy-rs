@@ -584,18 +584,8 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             });
             let source = peer.inet().map(|a| a.ip());
             spawn_local(async move {
-                let serving = crate::log::receive::connection(
-                    shared.clone(),
-                    section,
-                    bind,
-                    transport,
-                    source,
-                );
-                tokio::select! {
-                    () = serving => {}
-                    () = hard_stopped() => {}
-                }
-                shared.totals.lock().current_streams -= 1;
+                crate::log::receive::connection(shared.clone(), section, bind, transport, source)
+                    .await;
                 drop(slot);
             });
         }
