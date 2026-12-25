@@ -5,7 +5,7 @@ depends_on = ["sample-registry", "tcp-proxying", "h1-connections"]
 touches = ["crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/stream/context.rs"]
 subsystems = []
 upstream = ["src/tcp_sample.c", "src/connection.c, src/stconn.c, src/stream.c, src/http_htx.c, src/listener.c: the fetches"]
-vtc = ["reg-tests/quic/stream_max_total.vtc", "reg-tests/log/last_rule.vtc", "reg-tests/log/txn_state.vtc", "reg-tests/sample_fetches/conn_addresses.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc", "reg-tests/sample_fetches/http_request.vtc", "reg-tests/sample_fetches/tcpinfo_counters.vtc", "reg-tests/sample_fetches/tcpinfo_rtt.vtc", "reg-tests/converter/time.vtc"]
+vtc = ["reg-tests/quic/stream_max_total.vtc", "reg-tests/log/last_rule.vtc", "reg-tests/sample_fetches/conn_addresses.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc", "reg-tests/sample_fetches/http_request.vtc", "reg-tests/sample_fetches/tcpinfo_counters.vtc", "reg-tests/sample_fetches/tcpinfo_rtt.vtc", "reg-tests/converter/time.vtc"]
 details = """
 accept_date, request_date, fc_* and bc_* (addresses, is_local, rtt and the other TCP_INFO values, err, pp_authority, pp_tlv, rcvd_proxy, http_major, nb_streams, settings, glitches), bs.* and fs.*, cur_*_timeout,
 cur_max_retries, last_rule_*, last_entity, waiting_entity, term_events, txn.*, dst_conn, internal.htx* and internal.strm.is_htx. The names are registered by sample-registry; remove their lines from served.rs.
@@ -14,6 +14,6 @@ Proof: record-reference-samples and exchange.py with every fetch in requests, re
 The method fetch: C remembers txn->meth, so in response rules `method` is GET where ours is empty, and after set-method it is the original. capture.req.uri is there in C only with %r in the log.
 The tests of `vtc` wait for this and may need more: read them first and name at once what belongs to another item.
 sample_fetches/h2_stream_state.vtc needs fs.* and bs.* of HTTP/2 streams on both sides and txn.sess_term_state (actions-rest).
-log/txn_state.vtc lacks only last_entity, waiting_entity, txn.id32 and term_events, all of them here: take it into `vtc`.
+term_events and log/txn_state.vtc: item term-events.
 fs.id over QUIC is what quic/stream_max_total.vtc lacks.
 """

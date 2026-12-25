@@ -1,0 +1,13 @@
+title = "A client connection stays in CLOSE_WAIT when requests go to an HTTP/2 server"
+status = "ready"
+priority = 1
+depends_on = ["samples-connection"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/mux_h1.c, src/mux_h2.c, src/stconn.c, src/stream.c"]
+vtc = []
+details = """
+A fault of ours, on main before samples-connection, not in the reference: under load, with several pipelined requests to a server with `proto h2` and a client which then closes, a client connection is now and then left in CLOSE_WAIT for good
+(`ss -tn state close-wait`), so they add up. Reproduce it first, with a script that prints how many are left after the timeouts have passed; then find where the end of the client, or the wake-up for it, is lost, and name the reason in the report.
+Then look for the same pattern with HTTP/1 and QUIC servers, HTTP/2 clients and mode tcp, with clients that close, half-close and reset at every phase, and leave the script in compare-http-exchanges.
+"""
