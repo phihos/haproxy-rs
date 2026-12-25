@@ -41,6 +41,7 @@ reg-tests/checks/redis-check.vtc
 reg-tests/checks/smtp-check.vtc
 reg-tests/checks/spop-check.vtc
 reg-tests/checks/ssl-hello-check.vtc
+reg-tests/checks/tcp-check-client-hello.vtc
 reg-tests/checks/tcp-check-ssl.vtc
 reg-tests/checks/tcp-check_min-recv.vtc
 reg-tests/checks/tcp-check_multiple_ports.vtc
@@ -188,6 +189,7 @@ reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/proxy/checkcache.vtc
 reg-tests/proxy/proxy_id.vtc
+reg-tests/proxy/rate_limit_sessions_tgroups.vtc
 reg-tests/proxy/retry_on.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/body_unaltered_msg.vtc
@@ -216,15 +218,18 @@ reg-tests/ssl/ssl_client_samples.vtc
 reg-tests/ssl/ssl_crt-list_ciphers.vtc
 reg-tests/ssl/ssl_crt-list_ciphersuites.vtc
 reg-tests/ssl/ssl_crt-list_curves.vtc
+reg-tests/ssl/ssl_curve_name.vtc
 reg-tests/ssl/ssl_curves_selection.vtc
 reg-tests/ssl/ssl_default_server.vtc
 reg-tests/ssl/ssl_frontend_samples.vtc
 reg-tests/ssl/ssl_server_samples.vtc
 reg-tests/ssl/ssl_simple_crt-list.vtc
+reg-tests/ssl/ssl_sni_auto.vtc
 reg-tests/ssl/tls12_resume_stateful.vtc
 reg-tests/ssl/tls12_resume_stateless.vtc
 reg-tests/ssl/tls13_resume_stateful.vtc
 reg-tests/ssl/tls13_resume_stateless.vtc
+reg-tests/ssl/tls13_ssl_crt-list_filters.vtc
 reg-tests/ssl/verifyhost_san.vtc
 reg-tests/ssl/wrong_ctx_storage.vtc
 reg-tests/startup/check_condition.vtc
@@ -232,6 +237,7 @@ reg-tests/startup/default_rules.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
 reg-tests/stream/set-retries.vtc
+reg-tests/stream/test_content_switching.vtc
 reg-tests/stream/unique-id-from-proxy.vtc
 reg-tests/stream/unique-id.vtc
 reg-tests/tcp-rules/default_rules.vtc
