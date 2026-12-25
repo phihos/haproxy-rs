@@ -101,3 +101,16 @@ One `Command::new(&["show", "thing"], "<usage as in C, padded as in C>", handler
 module of `crates/hap-proxy/src/cli/`; a new module is one line in `command::TABLES`. Copy the usage string from
 C's `cli_kw_list`: `help` sorts and prints it as it is. A handler returns `Reply`; `client.require(level)?`
 is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
+
+## Commands which add and remove things
+
+- What the reference answers and logs for one command can depend on what ran before it on the same thread. One
+  command on a freshly started process shows what the command itself says.
+- `help` in `cli_compare.py` is cut to the commands our `expert-mode on;help` lists: a line which differs only there
+  usually means that we list a command twice.
+- Load it: keep-alive clients on several threads while other connections add, rename, disable, delete and purge
+  servers and add, publish and delete backends, one server staying, so that no request may fail. Print every first
+  line the CLI answered with its count: a warning the reference does not give, or a command which never succeeded,
+  shows there and nowhere else.
+- When one of our admin sockets stops answering, `gdb -p <pid> -batch -ex 'thread apply all bt'` names the line;
+  the debug build keeps them.

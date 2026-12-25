@@ -38,7 +38,8 @@ fn load(lines: &str) -> (Parser, Vec<String>) {
 fn servers(lines: &str) -> Vec<Server> {
     let (mut parser, messages) = load(lines);
     assert_eq!(messages, [""; 0]);
-    parser.proxies.list.remove(0).servers
+    let servers = parser.proxies.list.remove(0).servers;
+    servers.iter().cloned().collect()
 }
 
 fn messages(lines: &str) -> Vec<String> {

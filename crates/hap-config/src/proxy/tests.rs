@@ -64,7 +64,8 @@ fn sections_and_inheritance() {
     assert_eq!(backend.balance, Balance::RoundRobin);
     assert_eq!(backend.max_conn, 0);
     assert_eq!(backend.timeouts.queue, 1000);
-    let [s, t] = backend.servers.as_slice() else {
+    let servers: Vec<_> = backend.servers.iter().collect();
+    let [s, t] = servers.as_slice() else {
         panic!("two servers");
     };
     assert_eq!((s.settings.weight, s.id, s.address.port), (7, 2, 81));
@@ -174,4 +175,56 @@ fn host_names_are_looked_up_afterwards() {
             .contains("[t.cfg:2] : 'server b/s' : could not resolve address 'nowhere.invalid'.")
     );
     assert!(parser.proxies.list[0].servers[1].resolved.is_some());
+}
+
+#[test]
+fn a_backend_added_at_run_time() {
+    use crate::dynamic::{Backend, Failure, Runtime};
+    let (parser, _, _) = load(
+        "defaults web\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n\
+         defaults nomode\n timeout client 1s\n\
+         frontend f from web\n",
+    );
+    let facts = Facts::of_this_build(Switches::default());
+    let system = Box::new(FakeSystem::default());
+    let env = Environment::default();
+    let mut runtime = Runtime::new(parser.proxies, parser.global, env, facts, system);
+    let mut make = |name: &[u8], from: &[u8], guid| {
+        let wanted = Backend {
+            name,
+            from,
+            mode: None,
+            guid,
+            taken: None,
+        };
+        match runtime.backend(&wanted) {
+            (Ok(proxy), said) => Ok((proxy.name, said.len())),
+            (Err(Failure::Answer(text) | Failure::Creation(text)), _) => {
+                Err(String::from_utf8_lossy(&text).into_owned())
+            }
+        }
+    };
+    // Nothing is said of how the `defaults` section has been used before.
+    assert_eq!(make(b"b", b"web", Some(&b"g"[..])), Ok((b"b".to_vec(), 0)));
+    let refusals = [
+        (
+            make(b"c", b"none", None),
+            "Cannot find default proxy 'none'.\n",
+        ),
+        (
+            make(b"c", b"nomode", None),
+            "Mode is required as 'nomode' default proxy does not explicitly defines it.\n",
+        ),
+        (
+            make(b"web", b"web", None),
+            "name is already used by other proxy 'defaults web'",
+        ),
+        (
+            make(b"c", b"web", Some(&b"g"[..])),
+            "GUID insertion : duplicate entry with backend b",
+        ),
+    ];
+    for (made, why) in refusals {
+        assert_eq!(made, Err(why.to_string()));
+    }
 }

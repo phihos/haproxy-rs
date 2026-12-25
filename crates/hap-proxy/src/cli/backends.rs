@@ -54,7 +54,7 @@ fn defaults(client: &mut Client, _args: &Args<'_>) -> Answer {
             names.push(b'\n');
         }
     }
-    Ok(Reply::Output(names.into()))
+    Ok(Reply::Output(names))
 }
 
 const ADD_USAGE: &str =

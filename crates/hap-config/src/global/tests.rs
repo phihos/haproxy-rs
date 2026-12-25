@@ -1,10 +1,9 @@
 //! Messages and values as the reference gives them.
 
-use std::cell::RefCell;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use hap_core::addr::{Address, IpFamily, SocketInfo};
 
@@ -18,7 +17,7 @@ use crate::parse::Parser;
 /// socket on descriptor 3, and only the directory `/etc/ha`.
 #[derive(Default)]
 pub(crate) struct FakeSystem {
-    changes: Rc<RefCell<Vec<PathBuf>>>,
+    changes: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl System for FakeSystem {
@@ -64,7 +63,7 @@ impl System for FakeSystem {
         if path != Path::new("/start") && !path.starts_with("/etc/ha") {
             return Err(io::Error::from_raw_os_error(2));
         }
-        self.changes.borrow_mut().push(path.into());
+        self.changes.lock().unwrap().push(path.into());
         Ok(())
     }
 
@@ -115,7 +114,7 @@ fn run(lines: &str) -> Run {
             _ => m.to_string(),
         })
         .collect();
-    let changes = changes.borrow().clone();
+    let changes = changes.lock().unwrap().clone();
     Run {
         status,
         messages,
