@@ -81,13 +81,17 @@ reg-tests/connection/proxy_protocol_send_unique_id.vtc
 reg-tests/connection/proxy_protocol_send_unique_id_alpn.vtc
 reg-tests/connection/proxy_protocol_tlv_validation.vtc
 reg-tests/converter/add_item.vtc
+reg-tests/converter/aes_cbc.vtc
+reg-tests/converter/aes_gcm.vtc
 reg-tests/converter/arith.vtc
 reg-tests/converter/be2dec.vtc
 reg-tests/converter/be2hex.vtc
 reg-tests/converter/be_sort.vtc
 reg-tests/converter/bytes.vtc
+reg-tests/converter/digest.vtc
 reg-tests/converter/field.vtc
 reg-tests/converter/has_ctl.vtc
+reg-tests/converter/hmac.vtc
 reg-tests/converter/iif.vtc
 reg-tests/converter/json.vtc
 reg-tests/converter/json_query.vtc
@@ -96,6 +100,8 @@ reg-tests/converter/map_variants.vtc
 reg-tests/converter/param.vtc
 reg-tests/converter/reverse.vtc
 reg-tests/converter/reverse_dom.vtc
+reg-tests/converter/secure_memcmp.vtc
+reg-tests/converter/sha2.vtc
 reg-tests/converter/strings.vtc
 reg-tests/converter/tr.vtc
 reg-tests/converter/url_dec.vtc
@@ -212,6 +218,10 @@ reg-tests/http-rules/set_timeout.vtc
 reg-tests/http-rules/set_vars_from_map.vtc
 reg-tests/http-rules/strict_rw_mode.vtc
 reg-tests/http-rules/tarpit_deny_drop.vtc
+reg-tests/jwt/jws_verify.vtc
+reg-tests/jwt/jwt_decrypt.vtc
+reg-tests/jwt/jwt_decrypt_direct_cek.vtc
+reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc
 reg-tests/log/load_balancing.vtc
 reg-tests/log/log_filtering.vtc
 reg-tests/log/log_uri.vtc
