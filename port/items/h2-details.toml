@@ -1,0 +1,20 @@
+title = "HTTP/2 to clients: the differences left"
+status = "ready"
+priority = 11
+depends_on = ["h2-frontend"]
+touches = ["crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c", "src/mux_h1.c: close-spread-time"]
+vtc = []
+details = """
+Scripts are in .claude/skills/compare-http-exchanges/scripts, run by h2frames.py unless they say otherwise. None is forced by Rust.
+- close-spread-time is parsed and ignored for HTTP/1: apply it as C does. This one first.
+- idle-ping on bind lines and rq-load of tune.h2.fe.max-concurrent-streams refuse the start.
+- Large bodies are cut into DATA frames differently, with more small ones: cases_h2.py big, cases_h2_more.py max-frame, cases_h2_services.py large.
+- %B when the client never opens its window (65589 in C, 79835 in ours): cases_h2.py big, cases_h2_services.py large-window-closed.
+- silent-drop: ours closes the socket after timeout client, C keeps it until its own timers.
+- tune.h2.fe.enabled off with proto h2: C sometimes resets where ours sends EOF: cases_h2_tune.py disabled, repeated.
+- close-spread-time 1ms on an idle connection: C ends it right after the GOAWAY, ours waits client-fin: cases_h2_stop.py.
+- CPU of a refused stream with logging was 1.7 to 2.2 times C's: h2flood.py <binary> empty-headers over-limit reset-after. Measure again on an idle machine.
+- Memory when answers pile up behind a closed window: 120 MB against 83 MB with 40 connections of 100 streams.
+"""
