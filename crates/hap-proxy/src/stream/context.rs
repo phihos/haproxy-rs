@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::Mode;
+use hap_config::proxy::persistence::CookieFlags;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
@@ -363,6 +364,17 @@ impl LogContext for Stream<'_> {
             .server
             .map(|(name, _)| name);
         self.service_name.as_deref().or(server)
+    }
+
+    fn cookie_state(&self) -> Option<[u8; 2]> {
+        let flags = self.shared.proxies[self.backend].persistence.cookie.flags;
+        let handled = flags.intersects(
+            CookieFlags::REWRITE
+                | CookieFlags::INDIRECT
+                | CookieFlags::INSERT
+                | CookieFlags::PREFIX,
+        );
+        (handled && self.pipe.is_none()).then(|| self.persist.log_letters())
     }
 
     fn client_cookie(&self) -> Option<&[u8]> {

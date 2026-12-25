@@ -9,6 +9,7 @@ use hap_config::proxy::{Caps, Mode};
 
 use super::Stream;
 use crate::http_rules::{Phase, Verdict};
+use crate::persistence::ClientCookie;
 use crate::runtime::counters::{self, epoch_seconds};
 
 /// The class of a status, 0 for one outside 100 to 599.
@@ -97,6 +98,7 @@ impl Stream<'_> {
                         self.back(|c| c.denied_requests += 1);
                     }
                 } else {
+                    self.response_refused = true;
                     self.front(|c| c.denied_responses += 1);
                     self.both(|c| c.denied_responses += 1);
                 }
@@ -108,7 +110,11 @@ impl Stream<'_> {
                     self.front(|c| c.intercepted += 1);
                 }
             }
-            // A redirection is intercepted; other answers of rules are not.
+            // `return` intercepts, as a redirection does; other answers of
+            // rules do not.
+            Verdict::Return(_) if request && self.backend == self.session.frontend => {
+                self.front(|c| c.intercepted += 1);
+            }
             Verdict::Respond(message)
                 if request
                     && message
@@ -119,6 +125,7 @@ impl Stream<'_> {
             }
             Verdict::Invalid if request => self.front(|c| c.failed_requests += 1),
             Verdict::RewriteFailed => {
+                self.response_refused |= !request;
                 self.front(|c| {
                     c.failed_rewrites += 1;
                     c.internal_errors += 1;
@@ -205,6 +212,9 @@ impl Stream<'_> {
     pub(crate) fn count_rechoice(&mut self, previous: usize, chosen: Option<usize>) {
         let moved = chosen != Some(previous);
         self.record.redispatched |= moved;
+        if moved && self.persist.client == ClientCookie::Valid {
+            self.persist.client = ClientCookie::Down;
+        }
         let count = |c: &mut counters::Backend| {
             if moved {
                 c.redispatches += 1;
@@ -291,8 +301,10 @@ impl Stream<'_> {
         } else if self.backend == self.session.frontend
             && shared.proxies[self.backend].caps.contains(Caps::BE)
         {
-            // A stream belongs to a `listen` section's backend from the start.
-            self.back(|c| c.bytes += bytes);
+            // A stream belongs to a `listen` section's backend from the start,
+            // and to the server its cookie has named, although the request
+            // was denied.
+            self.both(|c| c.bytes += bytes);
         }
         self.count_failure();
         self.count_times();
@@ -335,7 +347,7 @@ impl Stream<'_> {
             {
                 self.both(|c| c.failed_connections += 1);
             }
-            b'S' | b's' | b'P' if state == b'H' && self.status >= 500 => {
+            b'S' | b's' | b'P' if state == b'H' && self.status >= 500 && !self.response_refused => {
                 self.both(|c| c.failed_responses += 1);
             }
             b'I' => {

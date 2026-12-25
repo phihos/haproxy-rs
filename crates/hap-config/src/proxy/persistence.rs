@@ -3,14 +3,18 @@
 //! C: cfgparse-listen.c: proxy_parse_cookie(), proxy_parse_persist(),
 //! proxy_parse_be_opts(), proxy.c: proxy_parse_force_be_switch()
 
+use std::net::IpAddr;
+
 use bitflags::bitflags;
+use hap_core::addr::Address;
+use hap_core::hash::xxh64;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_sample::acl::Condition;
 use hap_sample::place::val;
 
 use super::keywords::{Failure, Line, Outcome, Table, alert};
 use super::switching::{condition, conflict_message, warn_conflicts};
-use super::{Caps, Mode, Proxy};
+use super::{Caps, Mode, Proxy, Server};
 use crate::diag::Diagnostics;
 
 pub(super) const KEYWORDS: Table = &[
@@ -139,7 +143,6 @@ fn dynamic_cookie_key(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.persistence.dynamic_cookie_key = Some(key.to_vec());
-    line.context.not_served(keyword);
     Ok(())
 }
 
@@ -167,7 +170,6 @@ fn persist(line: &mut Line) -> Outcome {
         ]));
     };
     line.proxy.persistence.rdp_cookie = name.to_vec();
-    line.context.not_served(line.statement.arg(0));
     Ok(())
 }
 
@@ -220,7 +222,6 @@ fn force_persist(line: &mut Line) -> Outcome {
         .persistence
         .rules
         .push(PersistRule { action, condition });
-    line.context.not_served(line.statement.arg(0));
     Ok(())
 }
 
@@ -243,7 +244,6 @@ fn force_be_switch(line: &mut Line) -> Outcome {
         action: PersistAction::BackendSwitch,
         condition,
     });
-    line.context.not_served(line.statement.arg(0));
     Ok(())
 }
 
@@ -406,8 +406,87 @@ fn cookie(line: &mut Line) -> Outcome {
             b"cookie 'preserve' requires at least 'insert' or 'indirect'.",
         ]));
     }
-    line.context.not_served(b"cookie");
     Ok(())
+}
+
+/// The cookie of a server under `cookie ... dynamic`: the hash of the secret,
+/// its address and its port.
+/// C: server.c: srv_set_dyncookie()
+pub fn dynamic_cookie(secret: &[u8], address: IpAddr, port: u32) -> [u8; 16] {
+    let mut input = secret.to_vec();
+    match address {
+        IpAddr::V4(ip) => input.extend(ip.octets()),
+        IpAddr::V6(ip) => input.extend(ip.octets()),
+    }
+    input.extend(port.to_be_bytes());
+    let text = format!("{:016x}", xxh64(&input, 0));
+    let mut out = [0; 16];
+    out.copy_from_slice(text.as_bytes());
+    out
+}
+
+/// The address a server has, `None` for one which is not an IP address.
+pub fn ip_of(server: &Server) -> Option<IpAddr> {
+    server.resolved.or(match server.address.address {
+        Address::V4(ip) => Some(ip.into()),
+        Address::V6(ip) => Some(ip.into()),
+        _ => None,
+    })
+}
+
+/// Makes the cookies `proxy` has before it starts, and says which of them two
+/// servers share. C: proxy.c: proxy_finalize, srv_check_for_dup_dyncookie()
+pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
+    let persistence = &proxy.persistence;
+    if !persistence.cookie.flags.contains(CookieFlags::DYNAMIC) {
+        return;
+    }
+    let Some(secret) = &persistence.dynamic_cookie_key else {
+        return;
+    };
+    let mut cookies: Vec<Option<Vec<u8>>> = proxy
+        .servers
+        .iter()
+        .map(|server| server.settings.cookie.clone())
+        .collect();
+    let text = String::from_utf8_lossy;
+    for (at, server) in proxy.servers.iter().enumerate() {
+        let Some(address) = ip_of(server) else {
+            continue;
+        };
+        if server.settings.cookie.is_some() {
+            continue;
+        }
+        let port = server.address.port as u32;
+        let cookie = dynamic_cookie(secret, address, port).to_vec();
+        cookies[at] = Some(cookie.clone());
+        if server.settings.disabled || address.is_unspecified() {
+            continue;
+        }
+        for (other, peer) in proxy.servers.iter().enumerate() {
+            if other == at || peer.settings.disabled {
+                continue;
+            }
+            let Some(their) = ip_of(peer) else {
+                continue;
+            };
+            if their.is_unspecified() {
+                break;
+            }
+            if (their, peer.address.port as u32) == (address, port) {
+                continue;
+            }
+            if cookies[other].as_deref() == Some(&cookie[..]) {
+                let (kind, name) = (proxy.type_name(), text(&proxy.name));
+                diag.warning(format!(
+                    "We generated two equal cookies for two different servers in {kind} '{name}' \
+                     ('{name}/{}' and '{name}/{}').\nPlease change the secret key for {kind} '{name}'.",
+                    text(&server.name),
+                    text(&peer.name),
+                ));
+            }
+        }
+    }
 }
 
 /// C: proxy.c: proxy_cfg_ensure_no_http()

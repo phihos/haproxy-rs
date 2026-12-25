@@ -273,7 +273,7 @@ impl Stream<'_> {
         let Some(server) = self.server else {
             return false;
         };
-        if !backend.options.on.contains(Flags::REDISPATCH) {
+        if !backend.options.on.contains(Flags::REDISPATCH) || self.persist.force {
             return false;
         }
         let after = i64::from(backend.options.redispatch_after);
@@ -283,9 +283,13 @@ impl Stream<'_> {
             0 => 0,
             _ => i64::from(self.max_retries()) + 1 + after,
         };
-        state.servers[server].settings().operational != Operational::Running
+        // One which only stops taking new load is not down (`cur_state <
+        // SRV_ST_RUNNING`).
+        state.servers[server].settings().operational == Operational::Stopped
             || retries.checked_rem(every) == Some(0)
-            || state.balancer.active_servers() > 1 && !balance::hashes(&backend.balance)
+            || !self.persist.direct
+                && state.balancer.active_servers() > 1
+                && !balance::hashes(&backend.balance)
     }
 
     /// Counts the next attempt, on the same server unless it is to be chosen
@@ -295,6 +299,7 @@ impl Stream<'_> {
         let choose = self.redispatches();
         if choose {
             self.slot = None;
+            self.persist.direct = false;
         } else {
             self.both(|c| c.retries += 1);
         }
@@ -390,9 +395,15 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     stream.slot = None;
     let group = stream.session.thread.group;
     let mut queues = state.queues.lock();
-    let previous = stream.server;
+    // A server which the request names is not chosen.
+    let named = std::mem::take(&mut stream.persist.assigned);
+    let previous = stream.server.filter(|_| !named);
     // One it has had is avoided if there is another.
-    let chosen = preferred.or_else(|| balancer.pick_avoiding(group, stream, previous));
+    let chosen = stream
+        .server
+        .filter(|_| named)
+        .or(preferred)
+        .or_else(|| balancer.pick_avoiding(group, stream, previous));
     if let Some(previous) = previous {
         stream.count_rechoice(previous, chosen);
     }
@@ -414,7 +425,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         if balancer.usable() == 0 {
             return Assign::Refused(Refusal::NoServer);
         }
-        let (key, granted) = queues.join(load, None, priority, now);
+        let (key, granted) = queues.join(load, None, priority, now, stream.persist.force);
         let waiting = ticket(None, key, granted);
         stream.count_queued(None, load.backend_queued());
         // Nobody is at work whose end would wake it (`ready_srv`).
@@ -425,7 +436,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         }
         return Assign::Wait(waiting);
     };
-    stream.count_chosen(preferred.is_none() && previous != Some(server));
+    stream.count_chosen(!named && preferred.is_none() && previous != Some(server));
     // A server which only redirects takes no slot.
     if redirects(stream, proxy, server) {
         return Assign::Ready(server);
@@ -439,9 +450,18 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     }
     let max_queue = load.max_queue(server);
     if max_queue > 0 && load.queued(server) >= max_queue {
+        // One sent by its cookie may be sent elsewhere.
+        if stream.persist.direct
+            && !stream.persist.force
+            && proxy.options.on.contains(Flags::REDISPATCH)
+        {
+            stream.persist.direct = false;
+            drop(queues);
+            return assign(stream, None);
+        }
         return Assign::Refused(Refusal::QueueFull);
     }
-    let (key, granted) = queues.join(load, Some(server), priority, now);
+    let (key, granted) = queues.join(load, Some(server), priority, now, stream.persist.force);
     let waiting = ticket(Some(server), key, granted);
     balancer.load_changed(server);
     stream.count_queued(Some(server), load.queued(server));
@@ -473,7 +493,10 @@ impl Stream<'_> {
                 Step::Connect(server)
             }
             End::Again(Some(server)) => Step::Connect(server),
-            End::Again(None) => Step::Choose,
+            End::Again(None) => {
+                self.persist.direct = false;
+                Step::Choose
+            }
             End::TimedOut => {
                 self.record.queue = self.elapsed();
                 Step::Refused(Refusal::TimedOut)
@@ -487,7 +510,14 @@ impl Stream<'_> {
 
     /// What a stream which gets no server counts, and its termination state.
     pub(crate) fn refused(&mut self, why: Refusal) {
-        self.end(why.termination());
+        // After a connection which failed, its error stays the stream's
+        // whatever the queue says (`conn_err_type`).
+        let queued = matches!(why, Refusal::QueueFull | Refusal::TimedOut);
+        self.end(match self.record.failure {
+            Some(Failure::Timeout) if queued => b"sC",
+            Some(_) if queued => b"SC",
+            _ => why.termination(),
+        });
         match why {
             Refusal::NoServer => self.count_no_server(),
             Refusal::QueueFull | Refusal::TimedOut => self.both(|c| c.failed_connections += 1),

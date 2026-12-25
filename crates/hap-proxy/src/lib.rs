@@ -39,6 +39,7 @@ mod http_rules;
 mod listener;
 mod log;
 mod lua;
+mod persistence;
 mod runtime;
 mod server;
 mod service;

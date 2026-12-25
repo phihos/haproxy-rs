@@ -187,6 +187,7 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::CLITCPKA)
     .union(Flags::SRVTCPKA)
     // served by the choice of a server
+    .union(Flags::PERSIST)
     .union(Flags::PREFER_LAST_SERVER)
     .union(Flags::ALLBACKUPS)
     // served by the streams

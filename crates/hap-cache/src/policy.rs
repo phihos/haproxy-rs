@@ -96,6 +96,16 @@ impl Txn {
         self.cacheable && self.cookie_cacheable
     }
 
+    /// `nocache`: what carries a cookie for one client is to be private.
+    /// True if anything of the response could have been stored.
+    pub fn keep_private(&mut self) -> bool {
+        let shared = self.cacheable;
+        if shared {
+            self.forbid();
+        }
+        shared
+    }
+
     fn forbid(&mut self) {
         self.cacheable = false;
         self.cookie_cacheable = false;

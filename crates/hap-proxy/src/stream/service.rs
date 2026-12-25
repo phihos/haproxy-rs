@@ -204,10 +204,9 @@ impl Outgoing<'_> {
                 if !self.rules.done {
                     return Ok(false);
                 }
-                let frontend = &shared.proxies[stream.session.frontend];
-                stream
-                    .captured
-                    .cookie(frontend, Direction::Response, &stream.response);
+                if !stream.abandoned[1] {
+                    phases::response_cookies(stream).map_err(End::Rule)?;
+                }
             }
             if !stream.abandoned[1] && !phases::after_response(stream) {
                 return Err(End::Rule(phases::Intercept::Error(500, *b"PH")));

@@ -114,7 +114,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("verify", 1, ssl::verify).served(),
     keyword("verifyhost", 1, ssl::verify_host).served(),
     keyword("backup", 0, backup).served(),
-    keyword("cookie", 1, cookie),
+    keyword("cookie", 1, cookie).served(),
     keyword("disabled", 0, disabled).served(),
     keyword("enabled", 0, enabled).served(),
     keyword("error-limit", 1, error_limit).served(),

@@ -8,11 +8,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use hap_cache::Txn;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::options::{AddressHeader, Flags, Network, RestrictNames};
 use hap_core::ip::format_ip;
-use hap_http::message::{Message, NameMatch};
+use hap_http::message::NameMatch;
 use hap_net::KeepAlive;
 
 use super::Stream;
@@ -111,31 +110,10 @@ pub(super) fn restrict_names(stream: &mut Stream<'_>, proxy: &Proxy) -> Result<(
     Ok(())
 }
 
-/// Whether `option checkcache` blocks the response: a cookie which a shared
-/// cache could store. `txn` is what the transaction has said about caching so
-/// far, which the rules of the cache add to.
-/// C: http_ana.c: http_process_res_common()
-fn cacheable_cookie(mut txn: Txn, response: &Message) -> bool {
-    let Some(status) = response.status_line().map(|line| line.status) else {
-        return false;
-    };
-    if response.find_header(b"set-cookie", None, true).is_none() {
-        return false;
-    }
-    txn.check_response(response, status);
-    txn.storable()
-}
-
-/// `option checkcache`: whether the response has to be replaced by a `502`,
-/// which is then said.
-pub(super) fn blocks_response(stream: &Stream<'_>) -> bool {
+/// Says that `option checkcache` has replaced the response by a `502`.
+pub(crate) fn report_blocked(stream: &Stream<'_>) {
     let shared = &stream.shared;
     let backend = &shared.proxies[stream.backend];
-    if !backend.options.on.contains(Flags::CHECKCACHE)
-        || !cacheable_cookie(stream.cache.clone(), &stream.response)
-    {
-        return false;
-    }
     let server = stream
         .server
         .map_or(&b"<dispatch>"[..], |at| &backend.servers[at].name);
@@ -146,7 +124,6 @@ pub(super) fn blocks_response(stream: &Stream<'_>) -> bool {
     );
     eprintln!("[ALERT]    ({}) : {message}", std::process::id());
     crate::log::proxy_event(shared, backend, 1, &message);
-    true
 }
 
 /// The header `http-send-name-header` of the backend adds for the server the
@@ -231,7 +208,8 @@ pub(crate) fn listener_name<'a>(shared: &'a Shared, session: &Session) -> &'a [u
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use hap_http::message::{Block, LineFlags, StatusLine};
+    use hap_cache::Txn;
+    use hap_http::message::{Block, LineFlags, Message, StatusLine};
 
     use hap_http::method::Method;
 
@@ -291,7 +269,9 @@ mod tests {
             let mut all = vec![("set-cookie", "a=1")];
             all.extend_from_slice(headers);
             let method = if get { Method::Get } else { Method::Post };
-            cacheable_cookie(Txn::new(method, true), &response(&all))
+            let mut txn = Txn::new(method, true);
+            txn.check_response(&response(&all), 200);
+            txn.storable()
         };
         let fresh = ("cache-control", "max-age=60");
         assert!(stored(&[fresh], true));
@@ -309,8 +289,5 @@ mod tests {
             assert!(!stored(&[directive, ("etag", "x")], true), "{forbidding}");
         }
         assert!(!stored(&[fresh, ("pragma", "no-cache")], true));
-        let without = response(&[fresh]);
-        let get = Txn::new(Method::Get, true);
-        assert!(!cacheable_cookie(get, &without));
     }
 }

@@ -89,6 +89,24 @@ server states. It found that C serves no queue when a server leaves drain or get
 - Counters which are easy to get wrong: a server which closes before its response is whole counts `eresp` twice; a
   layer 7 retry on the same server counts `wretr` twice.
 
+## Cookies and persistence
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/cookies.py 60 1       # HTTP
+python3 -B .claude/skills/compare-http-exchanges/scripts/cookies.py 60 1 tcp   # persist rdp-cookie, use-server
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_persistence.py
+```
+
+`cookies.py` compares what each client gets (which holds what the server got), the log lines and `show stat`;
+`ONLY=n` runs one configuration again. Traps which cost time:
+
+- Without a `balance` line the algorithm is `random`: the two proxies never agree. Name one.
+- A scripted comparison on a fixed port can reach another agent's proxy (`SO_REUSEPORT` lets both bind). Use free ports.
+- A held stream still open when the proxy is stopped is logged in either order: end them one by one first.
+- A server with `redir` and `maxconn` cannot be compared, because ours differs there.
+- C's `!(flags & (TX_CK_DOWN|TX_CK_EXPIRED|TX_CK_OLD))` tests all the bits of the field: true only for no state.
+
 ## Server connections
 
 ```sh

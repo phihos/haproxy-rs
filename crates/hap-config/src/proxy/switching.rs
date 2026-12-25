@@ -153,7 +153,6 @@ pub(super) fn use_server(line: &mut Line) -> Outcome {
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    line.context.not_served(b"use-server");
     Ok(())
 }
 

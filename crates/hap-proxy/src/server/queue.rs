@@ -205,6 +205,8 @@ struct Entry {
     grant: oneshot::Sender<Grant>,
     /// `queue->idx` when it came.
     since: u64,
+    /// `force-persist`: it stays in the queue of its server.
+    force: bool,
 }
 
 #[derive(Debug, Default)]
@@ -266,6 +268,7 @@ impl Queues {
         server: Option<usize>,
         (class, offset): (i32, i32),
         now: i64,
+        force: bool,
     ) -> (Key, oneshot::Receiver<Grant>) {
         self.next += 1;
         let key = Key {
@@ -276,7 +279,12 @@ impl Queues {
         let (grant, granted) = oneshot::channel();
         let queue = self.queue(server);
         let since = queue.passed;
-        queue.waiting.insert(key, Entry { grant, since });
+        let entry = Entry {
+            grant,
+            since,
+            force,
+        };
+        queue.waiting.insert(key, entry);
         Queues::count(load, server, true);
         (key, granted)
     }
@@ -323,7 +331,13 @@ impl Queues {
     /// (`pendconn_redistribute`).
     pub fn flush(&mut self, load: &Load, server: Option<usize>, keep: Option<usize>) -> u32 {
         let queue = self.queue(server);
-        let waiting = std::mem::take(&mut queue.waiting);
+        let mut waiting = std::mem::take(&mut queue.waiting);
+        // Those of `force-persist` stay with their server.
+        if server.is_some() {
+            let (stay, go): (BTreeMap<_, _>, BTreeMap<_, _>) =
+                waiting.into_iter().partition(|(_, entry)| entry.force);
+            (queue.waiting, waiting) = (stay, go);
+        }
         let passed = queue.passed;
         let count = waiting.len() as u32;
         for entry in waiting.into_values() {
@@ -363,7 +377,7 @@ mod tests {
         let mut queues = Queues::new(1);
         let mut waiting: Vec<_> = [(0, 0, 100), (0, 0, 110), (0, -50, 120), (-1, 0, 130)]
             .into_iter()
-            .map(|(class, offset, now)| queues.join(&load, None, (class, offset), now).1)
+            .map(|(class, offset, now)| queues.join(&load, None, (class, offset), now, false).1)
             .collect();
         for expected in [3, 2, 0, 1] {
             assert!(queues.serve_next(&load, 0, true));
@@ -377,13 +391,13 @@ mod tests {
     fn the_server_queue_goes_first_among_equals_only() {
         let load = load(1);
         let mut queues = Queues::new(1);
-        let mut any = queues.join(&load, None, (0, 0), 5).1;
-        let mut own = queues.join(&load, Some(0), (0, 0), 5).1;
-        let mut urgent = queues.join(&load, None, (-1, 0), 9).1;
+        let mut any = queues.join(&load, None, (0, 0), 5, false).1;
+        let mut own = queues.join(&load, Some(0), (0, 0), 5, false).1;
+        let mut urgent = queues.join(&load, None, (-1, 0), 9, false).1;
         assert!(queues.serve_next(&load, 0, false));
         assert_eq!(server_of(&mut own), Some(0));
         assert!(!queues.serve_next(&load, 0, false));
-        let mut own = queues.join(&load, Some(0), (0, 0), 9).1;
+        let mut own = queues.join(&load, Some(0), (0, 0), 9, false).1;
         for waiting in [&mut urgent, &mut any, &mut own] {
             assert!(queues.serve_next(&load, 0, true));
             assert_eq!(server_of(waiting), Some(0));
@@ -394,8 +408,8 @@ mod tests {
     fn who_leaves_learns_how_many_went_before() {
         let load = load(1);
         let mut queues = Queues::new(1);
-        let (_, _first) = queues.join(&load, None, (0, 0), 1);
-        let (key, _second) = queues.join(&load, None, (0, 0), 2);
+        let (_, _first) = queues.join(&load, None, (0, 0), 1, false);
+        let (key, _second) = queues.join(&load, None, (0, 0), 2, false);
         assert!(queues.serve_next(&load, 0, true));
         assert_eq!(queues.leave(&load, None, key), Some(2));
         assert_eq!(queues.leave(&load, None, key), None);
@@ -406,8 +420,8 @@ mod tests {
     fn a_flush_wakes_all() {
         let load = load(2);
         let mut queues = Queues::new(2);
-        let (_, mut one) = queues.join(&load, Some(1), (0, 0), 1);
-        let (_, mut two) = queues.join(&load, Some(1), (0, 0), 1);
+        let (_, mut one) = queues.join(&load, Some(1), (0, 0), 1, false);
+        let (_, mut two) = queues.join(&load, Some(1), (0, 0), 1, false);
         assert_eq!(queues.flush(&load, Some(1), None), 2);
         for waiting in [&mut one, &mut two] {
             assert!(matches!(

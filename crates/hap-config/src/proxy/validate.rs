@@ -648,6 +648,7 @@ impl Checks<'_> {
         if outcome.stopped {
             return errors;
         }
+        persistence::check_dynamic_cookies(self.diag, &list[at]);
         let proxy = &list[at];
         let kind = proxy.type_name();
         self.status |= logging::report_unused(self.diag, proxy);

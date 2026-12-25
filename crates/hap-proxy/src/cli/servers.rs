@@ -413,6 +413,10 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
     client.shared.states[at.proxy]
         .balancer
         .set_address(at.server, Some(ip), new_port);
+    let proxy = &client.shared.proxies[at.proxy];
+    client.shared.states[at.proxy]
+        .cookies
+        .moved(proxy, at.server, ip, new_port.into());
     format!("{} by 'stats socket command'", changes.join(", ")).into_bytes()
 }
 

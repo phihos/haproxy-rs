@@ -328,7 +328,6 @@ fn be_unpublished(line: &mut Line) -> Outcome {
         return refuse(b"' only available in backend or listen section.");
     }
     line.proxy.unpublished = true;
-    line.context.not_served(keyword);
     Ok(())
 }
 

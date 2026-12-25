@@ -28,6 +28,7 @@ use crate::h1::write_all;
 use crate::http_rules::Phase;
 use crate::log::{self, Record};
 use crate::lua::Wake;
+use crate::persistence::stream as persistence;
 use crate::runtime::Shared;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::{self, millis};
@@ -498,6 +499,7 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if !filtering::set_backend(stream).await {
         return Next::End;
     }
+    persistence::rules(stream);
     if stream.backend != stream.session.frontend && !stream.abandoned[0] {
         let lists = content_lists(backend, Some(frontend));
         match inspect_request(stream, lists, backend).await {
@@ -515,6 +517,11 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if let Some(service) = stream.service.take() {
         super::service::run(stream, service).await;
         return Next::End;
+    }
+    // Before the server is chosen, what the request says of it.
+    if !stream.abandoned[0] {
+        persistence::use_server(stream);
+        persistence::rdp_cookie(stream);
     }
     // The `req` variables are gone once the server is looked for.
     stream.enter_response_scope();

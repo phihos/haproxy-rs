@@ -43,6 +43,7 @@ pub(crate) use captures::Captured;
 use crate::errors::Sources;
 use crate::filters;
 use crate::log::{self, Record};
+use crate::persistence;
 use crate::runtime::Shared;
 use crate::runtime::counters;
 use crate::server::ServerConn;
@@ -152,6 +153,11 @@ pub struct Stream<'a> {
     pub(crate) kill: Arc<crate::server::shutdown::Kill>,
     /// The slot it has of its server.
     slot: Option<queue::Slot>,
+    /// The proxy has denied or could not rewrite the response, which is no
+    /// error of the server whatever the status says.
+    pub(crate) response_refused: bool,
+    /// What keeps the requests of a user on one server.
+    pub(crate) persist: persistence::Transaction,
     /// What has been passed on, to the server and to the client.
     pub(crate) sent: counters::Bytes,
     /// Whether the server counts a connection of the stream.
@@ -256,6 +262,8 @@ impl<'a> Stream<'a> {
             no_l7_retry: false,
             kill: Arc::default(),
             slot: None,
+            response_refused: false,
+            persist: persistence::Transaction::default(),
             sent: counters::Bytes::default(),
             connected: false,
             server_private: false,

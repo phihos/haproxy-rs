@@ -3,7 +3,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use hap_config::env::Environment;
@@ -27,6 +27,7 @@ use crate::balance::Balancer;
 use crate::filters::Rates;
 use crate::filters::cache::Caches;
 use crate::log::Logs;
+use crate::persistence;
 use crate::server::queue::Queues;
 use crate::server::state::ServerState;
 use crate::{Owner, ProcessInfo};
@@ -67,6 +68,10 @@ pub struct ProxyState {
     /// `set maxconn frontend`; 0 is the global limit.
     pub max_conn: AtomicU32,
     status: AtomicU8,
+    /// The servers' cookies.
+    pub(crate) cookies: persistence::Cookies,
+    /// `be-unpublished`, `unpublish backend`: switching rules pass it by.
+    pub unpublished: AtomicBool,
 }
 
 /// Whether a frontend's listeners accept.
@@ -101,6 +106,8 @@ impl ProxyState {
             full_conn: proxy.connections.full_conn,
             max_conn: AtomicU32::new(proxy.max_conn),
             status: AtomicU8::new(0),
+            cookies: persistence::Cookies::new(proxy),
+            unpublished: AtomicBool::new(proxy.unpublished),
         }
     }
 

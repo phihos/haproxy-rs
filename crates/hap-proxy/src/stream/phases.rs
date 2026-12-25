@@ -5,6 +5,7 @@
 //! http_eval_after_res_rules; stream.c: process_switching_rules
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
@@ -29,6 +30,7 @@ use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Target as _, Verdict, Wait};
 use crate::log;
 use crate::lua::{Refusal, Wake};
+use crate::persistence::stream::{self as persistence, Spoiled};
 use crate::runtime::Shared;
 use crate::server::millis;
 use crate::services::stats;
@@ -133,10 +135,16 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return answer(stream, client, Intercept::Error(500, *b"IR")).await;
     }
     stream.assign_backend();
+    // A disabled one, which only `force-be-switch` chooses, has no rules and
+    // no server.
+    if backend.disabled {
+        return answer(stream, client, Intercept::Error(503, *b"SC")).await;
+    }
     // filters start (BE): filters
     if let Err(intercept) = filtering::set_backend(stream, client).await {
         return answer(stream, client, intercept).await;
     }
+    persistence::rules(stream);
     if stream.backend != stream.session.frontend {
         // A backend which asks for it where the frontend did not gets the body
         // before its rules (`stream_set_backend`).
@@ -161,7 +169,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if stream.abandoned[0] {
         return transfer::run(stream, client).await;
     }
-    client_cookie(stream);
+    // tarpit, `use-server`, cookies, RDP cookie, stickiness: their items
+    persistence::use_server(stream);
+    persistence::request_cookies(stream);
     stream.record.request = stream.elapsed();
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
@@ -183,8 +193,6 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, intercept).await;
         }
     }
-    // tarpit, `use-server`, inner processing (cookies), RDP cookie,
-    // stickiness: their items
     if options::add_addresses(stream).is_err() {
         stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
@@ -210,7 +218,9 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     }
     // Not an error: the response comes from the proxy.
     stream.end(b"LR");
-    client_cookie(stream);
+    // No server is chosen for it.
+    stream.persist.assigned = true;
+    persistence::request_cookies(stream);
     stream.count_service();
     stream.record.request = stream.elapsed();
     stream.record.queue = stream.record.request;
@@ -345,6 +355,23 @@ async fn content_rules<'a, C: Client>(
     }
 }
 
+/// The cookies of a response whose rules have run, and what that may replace
+/// it with.
+pub(super) fn response_cookies<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
+    persistence::response_cookies(stream).map_err(|spoiled| match spoiled {
+        Spoiled::Rewrite => {
+            stream.count_verdict(&Verdict::RewriteFailed, Phase::Response);
+            Intercept::Error(500, *b"PH")
+        }
+        Spoiled::Cacheable => {
+            stream.response_refused = true;
+            stream.front(|c| c.denied_responses += 1);
+            stream.both(|c| c.denied_responses += 1);
+            Intercept::Error(502, *b"PH")
+        }
+    })
+}
+
 /// The checks on a complete request head (`http_wait_for_request`).
 fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     let bad = Intercept::Error(400, *b"PR");
@@ -355,6 +382,7 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         return Err(bad);
     };
     let (method, flags) = (line.method, line.flags);
+    stream.persist.post = method == Method::Post;
     let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         return Err(bad);
@@ -485,7 +513,7 @@ async fn request_rules<'a, C: Client>(
                 stream.count_verdict(&verdict, Phase::Request);
                 match intercept(verdict, Phase::Request) {
                     Some(end @ (Intercept::Tarpit(_) | Intercept::Reply(_, [b'P', _]))) => {
-                        client_cookie(stream);
+                        persistence::request_cookies(stream);
                         return Err(end);
                     }
                     Some(end) => return Err(end),
@@ -549,7 +577,7 @@ async fn http_process<'a, C: Client>(
     }
     if options::restrict_names(stream, proxy).is_err() {
         stream.count_verdict(&Verdict::Forbid, Phase::Request);
-        client_cookie(stream);
+        persistence::request_cookies(stream);
         stream.record.request = stream.elapsed();
         return Err(Intercept::Error(403, *b"PR"));
     }
@@ -650,15 +678,6 @@ pub(super) async fn lua_wait<'a, C: Client>(
         Err(RequestError::TimedOut) => Ok(Woken::Late),
         Err(RequestError::Invalid(status)) => Err(Intercept::Error(status, *b"PR")),
     }
-}
-
-/// `capture cookie` takes it of requests that go on, are denied or are held
-/// by a tarpit, not of those the proxy answers otherwise.
-fn client_cookie(stream: &mut Stream<'_>) {
-    let frontend = &stream.shared.proxies[stream.session.frontend];
-    stream
-        .captured
-        .cookie(frontend, Direction::Request, &stream.request);
 }
 
 /// Whether `wait-for-body` has seen enough of `message`.
@@ -961,7 +980,13 @@ pub(crate) fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
         return;
     }
     let shared = stream.shared.clone();
-    let eligible = |at: usize| !shared.proxies[at].disabled;
+    // A disabled or unpublished backend only takes what `force-be-switch`
+    // sends it, which is looked at once.
+    let mut forced = None;
+    let mut eligible = |stream: &mut Stream<'_>, at: usize| {
+        !shared.proxies[at].disabled && !shared.states[at].unpublished.load(Ordering::Relaxed)
+            || *forced.get_or_insert_with(|| persistence::forces_backend(stream, frontend))
+    };
     let mut chosen = None;
     for rule in &frontend.switching_rules {
         if let Some(condition) = &rule.condition
@@ -981,15 +1006,15 @@ pub(crate) fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
             }
             Target::Name(_) => None,
         };
-        // A disabled backend does not stop the search.
-        if chosen.is_some_and(|at| !eligible(at)) {
+        // A backend which is not eligible does not stop the search.
+        if chosen.is_some_and(|at| !eligible(stream, at)) {
             chosen = None;
             continue;
         }
         break;
     }
     let default = match frontend.default_backend {
-        Some(Target::Proxy(at)) if eligible(at) => Some(at),
+        Some(Target::Proxy(at)) if eligible(stream, at) => Some(at),
         _ => None,
     };
     if let Some(at) = chosen.or(default) {

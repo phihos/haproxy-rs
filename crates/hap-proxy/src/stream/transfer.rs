@@ -1704,16 +1704,10 @@ async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
             }
             if rules.done {
-                stream.captured.cookie(
-                    &shared.proxies[stream.session.frontend],
-                    Direction::Response,
-                    &stream.response,
-                );
-                if !stream.abandoned[1] && options::blocks_response(stream) {
-                    stream.front(|c| c.denied_responses += 1);
-                    stream.both(|c| c.denied_responses += 1);
-                    let blocked = Intercept::Error(502, *b"PH");
-                    return Err(ResponseError::Rule(blocked));
+                if !stream.abandoned[1]
+                    && let Err(spoiled) = phases::response_cookies(stream)
+                {
+                    return Err(ResponseError::Rule(spoiled));
                 }
                 if !stream.abandoned[1] && !phases::after_response(stream) {
                     let failed = Intercept::Error(500, *b"PH");

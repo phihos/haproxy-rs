@@ -593,8 +593,8 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         if let Some(text) = address_text(&settings.address, settings.port) {
             line.set(px::ADDR, Field::str(SETTING, text));
         }
-        if let Some(cookie) = &config.settings.cookie {
-            line.set(px::COOKIE, Field::str(NAME, cookie.clone()));
+        if let Some(cookie) = shared.states[at].cookies.of(server) {
+            line.set(px::COOKIE, Field::str(NAME, cookie.to_vec()));
         }
     }
     if config.settings.pool_max_conn != -1 {
@@ -649,7 +649,7 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
     // C keeps an `int`, and the sums of `sticky` can go below none.
     let serving = totals.weight as i32 > 0 || proxy.servers.is_empty();
     let mut status = if serving { "UP" } else { "DOWN" }.to_string();
-    if proxy.unpublished {
+    if state.unpublished.load(Ordering::Relaxed) {
         status.push_str(" (UNPUB)");
     }
     if selection.hide_maintenance || selection.hide_down {
