@@ -1,0 +1,20 @@
+title = "Streams answered early: counters, timers and how connections end"
+status = "ready"
+priority = 5
+depends_on = ["log-before-drain"]
+touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/analyse.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_wait_for_request_body(), http_process_tarpit(), http_reply_and_close(), http_wait_for_response()", "src/mux_h1.c: h1_shutw_conn(), h1_release()", "src/http_ana.c: http_req_get_intercept_rule()"]
+vtc = []
+details = """
+What cases_timeline_random.py of the compare-http-exchanges skill (SEED=11 N=250 STAT=1) still shows after log-before-drain, 54 of 250 cases:
+- `http-request reject` in a listen section counts `dreq` of the backend row too; ours only that of the frontend.
+- A response refused by `http-response deny` while the upload is not over: C resets the server connection, ours closes it.
+- `option nolinger`: a client which has shut its side after an early server response gets a reset from C, a plain end from ours.
+- `option http-buffer-request` and wait-for-body: a client which leaves counts `cli_abrt` of the backend and no `ereq`; a broken chunk counts `ereq` (ours the other way round) and `bin` without the broken bytes.
+- `option http-buffer-request` before a tarpit or reject: %TR and %Tw are the times waited, ours logs -1 for %TR.
+- `stats`: a POST whose client leaves before the body is here is logged `400 LR--` with nothing sent, ours answers 303. A broken chunk behind the page counts `ereq` of the frontend, ours `cli_abrt` of the backend.
+From the report of log-before-drain: a client's timeout during queue or connect with a half-sent body answers `400 cQ--` or `400 cC--` in C when it expires (only a time of zero is done; needs an idle form of Request::gone in h1/front.rs); a server which
+answers 413 and closes during a large upload logs mostly SD-- in C, SL-- or ---- here; of two queued stalled heads C counts req_tot 2, ours 1.
+Proof: the random cases with several seeds, on the build before as well, and the same for HTTP/2 clients.
+"""

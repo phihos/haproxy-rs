@@ -204,7 +204,7 @@ def main():
             o = None if show else run(OURS, c)
         return c, r, o
     diff = 0
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 2))) as pool:
         for c, r, o in pool.map(both, cases):
             if show:
                 print("==", c["name"]); print("\n".join(norm(r))); continue

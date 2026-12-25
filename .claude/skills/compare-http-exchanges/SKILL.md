@@ -263,6 +263,9 @@ S=.claude/skills/compare-http-exchanges/scripts
 STAT=1 python3 -B $S/timeline.py $S/cases_timeline.py [name-part]    # OURS= a build without the fix, SHOW=1
 ```
 
+`SEED=1 N=250 WORKERS=12 STAT=1 python3 -B $S/timeline.py $S/cases_timeline_random.py` does random ones in five minutes; run it on the build
+before the change too, which tells what is new. A length off by one in the statistics page is the process number.
+
 `timeline.py` prints, on a time line, what the client gets, when each log line comes and what it says, what the server
 reads and `show stat`; use it wherever the moment matters. What C does (`h1_detach`, `http_end_request`):
 
