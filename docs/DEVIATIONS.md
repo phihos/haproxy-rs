@@ -72,6 +72,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - `allow-0rtt` never sends early data to servers, over QUIC too (`tls-details`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
 - JWT with keys on curves other than P-256, P-384, P-521 and secp256k1 (`jwt-curves`): such a key of a `jwt on` certificate or a literal name refuses the start; one added over the CLI verifies nothing, one in a variable decrypts nothing.
 - RSA keys above 8192 bits, or with an exponent above 2^33, decrypt no JWT (limits of the `rsa` crate).
-- PCRE2 recursion and backtracking verbs in regular expressions (`regex-backtracking`).
+- Regular expressions: PCRE2 recursion, backtracking verbs, `\X`, script runs, non-atomic lookarounds and a few rarer constructs are accepted by `-c` but refuse the start (`regex-backtracking`). A repeated group that can match nothing may give other captures. The limit on backtracking counts differently from PCRE2's match limit. `\p` follows a newer Unicode version.
 - Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.

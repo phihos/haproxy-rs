@@ -1,6 +1,6 @@
 title = "Regular expressions with recursion and backtracking verbs"
 status = "ready"
-priority = 15
+priority = 7
 depends_on = ["regex-translate"]
 touches = ["crates/hap-sample/src/regex/"]
 subsystems = []
@@ -10,6 +10,13 @@ details = """
 What regex-translate accepts with -c and refuses at a start: (?R), (?1), (?&name), (*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*FAIL), (*ACCEPT), (*MARK), and whatever else its report names. A backtracking matcher of our own over
 the parsed form, used only for patterns that need it; the others stay with regex::bytes, which is linear.
 Subjects come from the network: depth on the heap, never the stack, PCRE2's match, depth and heap limits with their result (no match), and a long match must not stop other streams.
+From the report of regex-translate, accepted by -c and refused at a start: \\X, \\C in UTF mode, script runs, non-atomic lookarounds, the verbs (*ACCEPT) out of tail position included, recursion, a reference or condition to a group which
+is still open, a backreference inside a called group or to a duplicated name, (*NOTEMPTY...), (*LIMIT_...), bidi class properties, a circumflex in alternatives repeated {0}, a leading .* with CR or LF named under (*CRLF) or (*ANY), too large patterns.
+Differences to remove: groups repeated which can match nothing, `(b?)*`, `(a+|)*+`, `(?<n1>.|)++`, `([/_]+|\\K)*`, give other captures; the match limit (10,000,000 in C, 1,000,000 steps of another kind in fancy-regex); \\p of Unicode 14.
+`http-request add-acl`, `set-map` and Lua core.add_acl with a pattern that cannot run drop the entry without a word, where C adds it: gone once everything runs, log it until then.
+Speed: `(?=a)(a+)+b` over 14,000 bytes `a` holds a thread for 180 ms in ours, 0.6 ms in C (the reference knows that a `b` is missing, a check worth having before every backtracking search); captures over 10 kB 120 us against 6 us;
+10,000 `-m reg` rules 0.56 s and 146 MB against 0.09 s and 43 MB. With a matcher of our own fancy-regex should go.
+scripts/regex/diff.py of compare-with-c-internals is the comparison; blow-ups through calls (`((?1)(?1))` thirty times) must stay bounded.
 Then drop the entry from docs/DEVIATIONS.md.
 Proof: libpcre2 through ctypes, random patterns with these features and random subjects, captures compared; patterns that explode, with times on both sides.
 """
