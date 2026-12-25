@@ -165,8 +165,8 @@ const SMALL: Link = Link {
 };
 
 /// Runs `requests` exchanges; returns how many ran to the end and how many
-/// were reset. `None` if a frame lost too often closed the connection, which
-/// only a receiver which had refused frames may cause.
+/// were reset. `None` for a run which is not checked to its end, as the
+/// receiver had refused frames.
 fn run(seed: u64, requests: usize, link: Link, resets: u64) -> Option<(usize, usize)> {
     let mut random = Random(seed * 2 + 1);
     let windows = [600, 2000, 20_000];
@@ -381,13 +381,13 @@ fn long_run() {
     };
     let (seconds, base) = (number("LINK_SECONDS", 10), number("LINK_SEED", 1000));
     let start = std::time::Instant::now();
-    let (mut runs, mut closed) = (0, 0);
+    let (mut runs, mut unchecked) = (0, 0);
     while start.elapsed().as_secs() < seconds {
         let seed = base + runs;
         let link = if seed % 2 == 0 { SMALL } else { BAD };
         let end = run(seed, 50, link, (seed % 5).saturating_sub(2) * 10);
-        closed += u64::from(end.is_none());
+        unchecked += u64::from(end.is_none());
         runs += 1;
     }
-    println!("{runs} runs, {closed} closed");
+    println!("{runs} runs, {unchecked} unchecked");
 }

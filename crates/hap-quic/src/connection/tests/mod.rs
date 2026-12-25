@@ -51,7 +51,8 @@ fn bad_network(seed: u64, lose: u8, twice: u8, jitter: u32) -> pair::Network {
     })
 }
 
-/// `Err(None)` if it did not end and the streams had refused frames.
+/// `Err(None)` for a run which is not checked to its end, as the streams had
+/// refused frames.
 fn transfer(seed: u64, lose: u8, twice: u8, jitter: u32) -> Result<(), Option<String>> {
     let mut pair = Pair::new(Setup {
         network: bad_network(seed, lose, twice, jitter),
@@ -84,15 +85,16 @@ fn transfer(seed: u64, lose: u8, twice: u8, jitter: u32) -> Result<(), Option<St
 
 #[test]
 fn loss_reordering_and_duplicates() {
-    let unended: Vec<Option<String>> = (0..60)
+    let failures: Vec<Option<String>> = (0..60)
         .filter_map(|seed| match seed % 3 {
             0 => transfer(seed, 40, 30, 80).err(),
             1 => transfer(seed, 0, 80, 200).err(),
             _ => transfer(seed, 75, 0, 20).err(),
         })
         .collect();
-    assert!(unended.len() <= 6, "{}", unended.len());
-    let failed: Vec<String> = unended.into_iter().flatten().collect();
+    let unchecked = failures.iter().filter(|f| f.is_none()).count();
+    assert!(unchecked <= 6, "{unchecked}");
+    let failed: Vec<String> = failures.into_iter().flatten().collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
