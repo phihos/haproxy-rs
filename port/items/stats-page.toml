@@ -1,6 +1,6 @@
 title = "Statistics page and its authentication"
 status = "ready"
-priority = 5
+priority = 3
 depends_on = ["cli-core"]
 touches = ["crates/hap-proxy/src/stats/", "crates/hap-config/src/proxy/stats.rs"]
 subsystems = []
