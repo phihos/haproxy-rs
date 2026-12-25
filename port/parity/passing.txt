@@ -151,6 +151,7 @@ reg-tests/http-rules/del_header.vtc
 reg-tests/http-rules/except-forwardfor-originalto.vtc
 reg-tests/http-rules/h1or2_to_h1c.vtc
 reg-tests/http-rules/headers_bin.vtc
+reg-tests/http-rules/http_after_response.vtc
 reg-tests/http-rules/http_return.vtc
 reg-tests/http-rules/ifnone-forwardfor.vtc
 reg-tests/http-rules/map_acl_long_lines.vtc
@@ -231,3 +232,4 @@ reg-tests/tcp-rules/payload.vtc
 reg-tests/tcp-rules/rdp_cookie.vtc
 reg-tests/tcp-rules/set_src_dst.vtc
 reg-tests/webstats/missing-stats-fields.vtc
+reg-tests/webstats/webstats-scope-and-post-change.vtc
