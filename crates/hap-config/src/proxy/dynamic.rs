@@ -123,6 +123,8 @@ impl Runtime {
         self.proxies.list = vec![proxy];
         let mut global = self.global.clone();
         global.stats.sockets.clear();
+        // What the start found unused is not said again for a new backend.
+        global.experimental_used = true;
         // A `spoe` instance it inherits reads its file here.
         let (mut lua, mut state) = (None, ParseState::default());
         state.env = self.env.clone();
