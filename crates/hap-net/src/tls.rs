@@ -320,7 +320,8 @@ pub enum HandshakeError {
 /// after the headers of the record and the message. rustls would complain
 /// about the suites first.
 fn old_version(first: &[u8]) -> bool {
-    matches!(first, [22, 3, _, _, _, 1, ..])
+    // The version is only there in a record of 6 bytes and more.
+    matches!(first, [22, 3, _, high, low, 1, ..] if *high > 0 || *low >= 6)
         && first
             .get(9..11)
             .is_some_and(|version| *version < [3, 3][..])

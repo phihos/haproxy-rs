@@ -25,8 +25,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
   signatures with SHA-1 and SHA-224, RSA-PSS keys, P-224, P-521, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
-- TLS samples (`samples-tls`): `ssl_fc_session_key` is refused at a start, as rustls gives the master secret of TLS 1.2 only, and `ssl_fc_unique_id`, as it does not give
-  the Finished messages. A client's certificate with an RSA key of 1024 bits fails the handshake although `crt-ignore-err` ignores its size.
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
