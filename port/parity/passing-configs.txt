@@ -48,6 +48,8 @@ port/configs/acme-reuse.cfg
 port/configs/acme-unit.cfg
 port/configs/acme-unknown.cfg
 port/configs/acme-vars.cfg
+port/configs/address-hexadecimal.cfg
+port/configs/address-not-a-host-name.cfg
 port/configs/auth-crypt-methods.cfg
 port/configs/auth-stats-accounts.cfg
 port/configs/auth-userlist-resolve.cfg
@@ -327,6 +329,8 @@ port/configs/quic-server-peers.cfg
 port/configs/quiet.cfg
 port/configs/quote-errors.cfg
 port/configs/quote-unmatched.cfg
+port/configs/regex-errors-converter.cfg
+port/configs/regex-errors.cfg
 port/configs/resolvers-checks.cfg
 port/configs/resolvers-header.cfg
 port/configs/resolvers-lines.cfg
