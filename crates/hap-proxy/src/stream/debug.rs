@@ -25,7 +25,7 @@ fn wanted(stream: &Stream<'_>) -> bool {
             .contains(Caps::INT)
 }
 
-/// A line is one `write`, so that those of the threads do not mix. Without a
+/// Lines are written whole, so that those of the threads do not mix. Without a
 /// standard output there is nobody to tell.
 fn write(line: &[u8]) {
     let mut out = std::io::stdout().lock();
@@ -98,10 +98,12 @@ fn prefix(stream: &Stream<'_>, what: &str) -> Vec<u8> {
 fn head(stream: &Stream<'_>, message: &Message, start: &str, fields: &str) {
     // C cuts what does not fit into a buffer.
     let room = stream.shared.global.tune.bufsize as usize;
-    let fit = |mut line: Vec<u8>| {
+    // The head goes out in one `write`: each one wakes whoever reads them.
+    let mut lines = Vec::new();
+    let mut fit = |mut line: Vec<u8>| {
         line.truncate(room.saturating_sub(1));
         line.push(b'\n');
-        write(&line);
+        lines.append(&mut line);
     };
     for block in message.blocks() {
         let words = match block {
@@ -124,6 +126,7 @@ fn head(stream: &Stream<'_>, message: &Message, start: &str, fields: &str) {
         out.extend_from_slice(&words.map(|w| w.as_slice()).join(&b' '));
         fit(out);
     }
+    write(&lines);
 }
 
 /// The request is about to be looked at.

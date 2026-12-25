@@ -268,6 +268,9 @@ thirty lines around `subprocess.run` of both binaries finds what hand-written ca
   connections see and when the process ends. Connections without a stream (nothing sent yet, partial head, idle
   keep-alive) resist a hard stop for one second more. Print from client threads under a lock, and compare standard
   output and error each on its own: their interleaving is not fixed.
+- A VTC that sends a request and at once a CLI command races the proxy (`server/cli_purge_server.vtc` fails a few
+  times in a hundred with the reference too). Alternate the binaries run by run to compare rates, since load decides;
+  `strace -D -f -tt -o FILE` in a wrapper script (without `-D` vtest hangs) shows which came first.
 - `-V` or `-d` with `-m N` prints the computed `maxconn` on stderr; `ulimit -n` with even and odd values shows by one how
   many descriptors the reference counted.
 - A start which succeeds keeps the reference running: give it `timeout`. Its failures (chroot, uid, gid, bind) are
