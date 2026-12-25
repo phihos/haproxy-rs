@@ -23,4 +23,6 @@ After persistence: with both active servers full and a backup enabled by `set we
 dst_conn of a QUIC client: C still counts the previous connection while it is closing (2, ours 1). fc_unacked of an HTTP/2 client is 1 in C at the request rules, 0 in ours: compare when the SETTINGS go out.
 From log-runtime: in a `do-log` at `tcp-request content`, capture.req.ver gives HTTP/1.1 where C gives `-` (fetch/txn.rs). Not measured: what positioned writes to a backing file cost under the ring's lock; many log-forward senders at once.
 The CPU per request at two threads is behind C (327,000 against 485,000 requests a second without logging, one thread 127,000 against 105,000): look for what the threads share.
+From process-signals: cpu_calls counts the polls of a stream's task, C the wake-ups of process_stream (4 and 4 against 3 and 2 for the first requests of a connection). With -d, a response in pieces can print clicls and srvcls the other way round, srvrep can come after srvcls, and the descriptors
+of reused and HTTP/2 server connections are 0. Not compared: pausing and resuming QUIC listeners, fd@ and sockpair@ listeners over a pause, a take-over under load. What the counting costs per request: measure with a release build.
 """

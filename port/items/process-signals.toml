@@ -5,7 +5,7 @@ depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-net/src/listen.rs"]
 subsystems = []
 upstream = ["src/haproxy.c: sig_soft_stop(), sig_pause(), sig_listen(), sig_dump_state(), deinit", "src/proxy.c: soft_stop(), do_soft_stop_now(), hard_stop(), pause_proxy()", "src/listener.c: suspend_listener(), resume_listener(), the choice of the thread in listener_accept()", "src/stream.c, src/http_ana.c: http_debug_*() of -d"]
-vtc = []
+vtc = ["reg-tests/sample_fetches/internal_state.vtc"]
 details = """
 What runtime-http1 left out:
 - SIGTTOU must pause the sockets themselves, so that clients are refused and another process can take the port (`noreuseport`, -sf); SIGTTIN resumes them, with C's messages and failures.

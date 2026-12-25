@@ -12,4 +12,6 @@ Counted with flaky.py of compare-with-reference, binaries in turn under load:
   closed at once, and now and then does not. Find the order of events which loses the end, and prove it with the test (none in 500 runs) and with a script of your own which varies the pauses between the frames.
 - cli_purge_backend.vtc: about 23 of 1,030 for ours, 3 of 417 for the reference, "resp.status failed" at c1. Take 1,000 runs each with one profile; if the difference holds, find it, else say so.
 Then the same question for the other tests which `port parity` ever called flaky (failing.json of the git history): which fail more often on ours than on the reference?
+Also a fault of ours, on main: `shutdown sessions server be/a` does not end a running stream. C ends it with `500 ... KC--`; ours runs on until the server closes and logs `200 ... SD--`, or `502 ... SH--` without a response. Compare every command and action which ends streams
+(shutdown session, shutdown sessions server, on-marked-down and on-marked-up shutdown-*, purge) in every phase of an HTTP and a TCP stream.
 """
