@@ -1,0 +1,16 @@
+title = "A stream answered early is logged and ended before the rest of its body is read"
+status = "ready"
+priority = 3
+depends_on = ["h2-backend-faults", "actions-rest"]
+touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/service.rs"]
+subsystems = []
+upstream = ["src/stream.c: process_stream(), the end of a stream", "src/mux_h1.c: h1_detach(), h1_drain, H1C_F_*", "src/http_ana.c: http_end_request(), http_reply_and_close()"]
+vtc = []
+details = """
+When the proxy answers itself (502, deny, return, a service) or a server answers before the upload has ended, C ends the stream and logs at once; the connection drains or closes afterwards. Ours logs only after the body has been read or has timed out, since answer() in
+stream/transfer.rs calls drain_request before the stream ends; the drain after a server's response and the one in service.rs do the same. An operator sees refused uploads seconds late, and counters, queue slots, server slots, table holds and
+Ta are held as long.
+What belongs to the stream ends with it: log line, times, counters, the server's slot, filters, cache. The connection then drains with C's limits (bytes and time), and the next request of the connection waits for it.
+Also: an extended CONNECT tunnel through an HTTP/1 server that `timeout client` ends logs cD-- in C and sends an empty DATA with END_STREAM and RST_STREAM; ours logs ---- and sends neither.
+Proof: a client that uploads slowly, stops, closes or sends the next request at once, for each kind of early answer, on HTTP/1 and HTTP/2: when the log line comes, what it says (Ta, bytes, termination state), and what the client sees, on both proxies.
+"""
