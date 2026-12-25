@@ -42,7 +42,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
         "spoe.engine-id",
     ]),
     ("Digests, ciphers and JSON web tokens (samples-crypto)", &[
-        "aes_cbc_dec", "aes_cbc_enc", "aes_gcm_dec", "aes_gcm_enc",
         "jwt_decrypt_cert", "jwt_decrypt_jwk", "jwt_decrypt_secret", "jwt_header_query",
         "jwt_payload_query", "jwt_verify", "jwt_verify_cert", "jwt_verify_secret",
     ]),

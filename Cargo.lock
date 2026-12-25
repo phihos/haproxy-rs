@@ -514,8 +514,10 @@ dependencies = [
 name = "hap-sample"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "blake2",
  "fancy-regex",
+ "ghash",
  "hap-core",
  "hap-http",
  "hap-stick",

@@ -14,6 +14,7 @@ use hap_tls::x509;
 
 use super::c_str;
 
+mod aes;
 mod digest;
 
 use super::json::string_at;
@@ -303,6 +304,38 @@ const STR_STR_2: Spec = spec(2, &[A::Str, A::Str]);
 #[rustfmt::skip]
 pub(super) const TABLE: &[Conv] = &[
     new_conv("x509_v_err_str", NONE, None, T::Sint, T::Str, x509_v_err_str),
+    new_conv(
+        "aes_cbc_dec",
+        SINT_STR_STR_STR_3,
+        Some(check_cbc),
+        T::Bin,
+        T::Bin,
+        aes::cbc_dec,
+    ),
+    new_conv(
+        "aes_cbc_enc",
+        SINT_STR_STR_STR_3,
+        Some(check_cbc),
+        T::Bin,
+        T::Bin,
+        aes::cbc_enc,
+    ),
+    new_conv(
+        "aes_gcm_dec",
+        SINT_STR_STR_STR_STR_4,
+        Some(check_gcm_dec),
+        T::Bin,
+        T::Bin,
+        aes::gcm_dec,
+    ),
+    new_conv(
+        "aes_gcm_enc",
+        SINT_STR_STR_STR_STR_4,
+        Some(check_gcm_enc),
+        T::Bin,
+        T::Bin,
+        aes::gcm_enc,
+    ),
     new_conv("curve2name", STR_1, Some(check_curve_name), T::Any, T::Str, curve2name),
     new_conv("digest", STR_1, Some(check_digest), T::Bin, T::Bin, digest::digest),
     new_conv("hmac", STR_STR_2, Some(check_hmac), T::Bin, T::Bin, digest::hmac),
@@ -413,34 +446,6 @@ pub(super) const LATER: &[Conv] = &[
         check_err_str,
     ),
     // src/ssl_sample.c
-    conv(
-        "aes_cbc_dec",
-        SINT_STR_STR_STR_3,
-        Some(check_cbc),
-        T::Bin,
-        T::Bin,
-    ),
-    conv(
-        "aes_cbc_enc",
-        SINT_STR_STR_STR_3,
-        Some(check_cbc),
-        T::Bin,
-        T::Bin,
-    ),
-    conv(
-        "aes_gcm_dec",
-        SINT_STR_STR_STR_STR_4,
-        Some(check_gcm_dec),
-        T::Bin,
-        T::Bin,
-    ),
-    conv(
-        "aes_gcm_enc",
-        SINT_STR_STR_STR_STR_4,
-        Some(check_gcm_enc),
-        T::Bin,
-        T::Bin,
-    ),
 ];
 
 /// The results of `do-ocsp-request`, `ssl_ocsp_check_err_to_str()`.
