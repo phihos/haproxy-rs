@@ -1,5 +1,5 @@
 title = "Behave as C where ours was made to differ on purpose"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["cli-servers", "config-state-acme"]
 touches = ["crates/hap-proxy/src/server/", "crates/hap-stick/src/"]
