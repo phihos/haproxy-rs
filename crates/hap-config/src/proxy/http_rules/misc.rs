@@ -334,6 +334,7 @@ fn number_or_expression(a: &mut Args) -> Result<IntValue, Vec<u8>> {
 /// `set-fc-mark`, `set-bc-mark` and `set-mark`
 pub(super) fn set_mark(a: &mut Args) -> Parsed {
     let value = number_or_expression(a)?;
+    a.context.global.net_admin_needed = true;
     Ok(Action::SetMark {
         server: a.action() == b"set-bc-mark",
         value,

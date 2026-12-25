@@ -326,6 +326,8 @@ pub struct Global {
     pub deprecated_allowed: bool,
     /// Something experimental was used.
     pub experimental_used: bool,
+    /// Some keyword needs `CAP_NET_ADMIN` (`LSTCHK_NETADM`).
+    pub net_admin_needed: bool,
     /// The certificates and CA files of the configuration, which belong to
     /// the settings they were loaded under.
     pub tls: crate::certificates::Certificates,
@@ -448,6 +450,7 @@ impl Default for Global {
             experimental_allowed: false,
             deprecated_allowed: false,
             experimental_used: false,
+            net_admin_needed: false,
             stick_counters: 3,
             no_ipv6_reuseport: false,
             thread_groups: Vec::new(),

@@ -227,11 +227,33 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
+    // Capabilities a process which starts without being root and stays who it
+    // is may use (`prepare_caps_from_permitted_set`).
+    let capable = !Uid::current().is_root()
+        && uid.is_none_or(|u| u == 0)
+        && privileges::may_administer_network();
     old.finish();
     // A parent may have left these ignored.
     process::die_on_interrupt();
     if privileges::set_identity(uid, gid, invoked, diag).is_none() {
         return 1;
+    }
+    if global.net_admin_needed && !capable && !Uid::current().is_root() {
+        if uid.is_some_and(|u| u > 0) {
+            diag.alert(main(
+                "Some configuration options require full privileges, so global.uid cannot be \
+                 changed.",
+            ));
+            diag.alert(main(
+                "Alternately, if your system supports Linux capabilities, you may also consider \
+                 using 'setcap cap_net_raw', 'setcap cap_net_admin' or 'setcap cap_sys_admin' in \
+                 the 'global' section.",
+            ));
+            return 1;
+        }
+        diag.warning(main(
+            "Some options which require full privileges might not work well.",
+        ));
     }
     if uid.is_none() && Uid::effective().is_root() {
         diag.warning(main(

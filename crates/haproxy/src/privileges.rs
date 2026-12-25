@@ -196,6 +196,17 @@ pub fn set_identity(
     Some(())
 }
 
+/// Whether the process has `CAP_NET_ADMIN` or `CAP_NET_RAW`.
+pub fn may_administer_network() -> bool {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let effective = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok());
+    // CAP_NET_ADMIN is bit 12 and CAP_NET_RAW bit 13.
+    effective.is_some_and(|set| set & (3 << 12) != 0)
+}
+
 /// Asks for core dumps (`set-dumpable`). `None` when a limit that `strict`
 /// insists on cannot be raised.
 pub fn make_dumpable(strict: bool, program: &[u8], diag: &mut Diagnostics) -> Option<()> {
