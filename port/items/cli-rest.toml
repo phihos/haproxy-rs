@@ -17,4 +17,5 @@ Proof: compare-cli with cases for each command, under traffic too.
 show and set http-hardening (http-messaging/http_hardening_profiles.vtc needs them).
 Left by the HTTP/1 item: `http-response set-status 101` on an ordinary response (ours sends the head and logs ID--), limits.py "one idle bind of five, maxconn 1" (C answers, ours resets), and after a soft stop the client connection
 stays open for a while in C once its response is out, ours closes it at once.
+reg-tests/cli/show_commands.vtc runs and fails at the first answer that lacks "HAProxy version": every command it asks for is here or named in the report.
 """

@@ -195,3 +195,8 @@ thirty lines around `subprocess.run` of both binaries finds what hand-written ca
 
 Words that only exist for a while are not suggested: `spoe-agent`, `spoe-group` and `spoe-message` are registered while
 an SPOE file is read (`flt_spoe.c`). Check where a `cfg_register_section()` call sits before adding a name to a list.
+
+## What a start still refuses
+
+`scripts/starts.py <reference binary> <our binary>` starts ours with one small configuration for each of some 150 settings that are valid in the reference and prints
+those it refuses. Use it when planning: each line needs a work item. `option forwardfor` and cookies had none until this was asked.

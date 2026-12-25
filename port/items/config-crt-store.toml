@@ -1,0 +1,12 @@
+title = "Configuration: crt-store"
+status = "ready"
+priority = 7
+depends_on = ["tls-certificates", "tls-ciphers"]
+touches = ["crates/hap-config/src/sections/crt_store.rs"]
+subsystems = []
+upstream = ["src/ssl_ckch.c: crt-store, load, ckch_conf_parse()"]
+vtc = []
+details = """
+The section crt-store with crt-base, key-base, every option of `load`, names and aliases used by bind lines, crt-lists, servers, jwt_* converters and the runtime API (@store/name), and what C says about conflicts. 5 tests use it.
+Before the start: choose `vtc` and `strict` groups.
+"""
