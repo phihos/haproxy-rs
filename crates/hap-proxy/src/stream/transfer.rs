@@ -826,10 +826,39 @@ async fn forward<C: Client>(
             Outcome::Close
         }
         (Some(Err(error)), _) => {
-            // A refused response leaves the server with a closed connection,
-            // after other failures it is reset.
-            let reset = !matches!(error, ResponseError::Rule(_));
-            close_server(back.reader, back.writer, reset).await;
+            // A response of the proxy's own in place of one which is here as
+            // a whole leaves the connection to serve again.
+            let replaced = matches!(
+                error,
+                ResponseError::Rule(
+                    Intercept::Reply(..) | Intercept::Made(..) | Intercept::Error(..)
+                )
+            );
+            if replaced
+                && back.parser.is_done()
+                && back.reader.buffer.is_empty()
+                && back.exchange.want == Want::KeepAlive
+                && progress.request_done.get()
+                && sent_method != Method::Connect
+                && !shared.closing(stream.backend)
+            {
+                let most = shared.proxies[stream.session.frontend]
+                    .connections
+                    .session_server_connections;
+                reuse::release(
+                    &shared,
+                    &mut stream.session.private,
+                    stream.session.thread,
+                    most,
+                    back.reader.into_inner().unsplit(back.writer),
+                    lease,
+                );
+            } else {
+                // A refused response leaves the server with a closed
+                // connection, after other failures it is reset.
+                let reset = !matches!(error, ResponseError::Rule(_));
+                close_server(back.reader, back.writer, reset).await;
+            }
             response_failed(stream, client, &progress, error).await
         }
         (None, Some(Err(UploadError::Client(error)))) => {
