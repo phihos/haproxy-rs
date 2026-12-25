@@ -36,7 +36,9 @@ def pki():
 class Server:
     """kind: 'ok', 'other' (another name), 'ask' (wants a client certificate), 'need' (refuses without),
     'stall' (never answers the ClientHello), 'close' (closes), 'plain' (speaks HTTP), 'ticket' (sends
-    more tickets while idle), '12' (TLS 1.2 only), '13' (1.3 only)."""
+    more tickets while idle), '12' (TLS 1.2 only), '13' (1.3 only), '503' (answers that), 'drop'
+    (closes on a request), 'stale' (answers one request of a connection, closes on the next), 'slow'
+    (waits a second before the handshake). ':key' after it picks another certificate."""
 
     def __init__(self, kind='ok', alpn=None):
         self.kind, self.alpn, self.count, self.lock = kind, alpn, 0, threading.Lock()
@@ -72,19 +74,22 @@ class Server:
 
     def serve(self, conn, number):
         conn.settimeout(20)
+        kind = self.kind.partition(':')[0]
         try:
-            if self.kind == 'stall':
+            if kind == 'stall':
                 time.sleep(10)
                 return
-            if self.kind == 'close':
+            if kind == 'close':
                 conn.recv(100)
                 return
-            if self.kind == 'plain':
+            if kind == 'plain':
                 conn.recv(100)
                 conn.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n')
                 return
+            if kind == 'slow':
+                time.sleep(1)
             proxy = b''
-            if self.kind == 'proxy':
+            if kind == 'proxy':
                 proxy = conn.recv(16, socket.MSG_WAITALL)
                 proxy += conn.recv(int.from_bytes(proxy[14:16], 'big'), socket.MSG_WAITALL)
             with self.context.wrap_socket(conn, server_side=True) as s:
@@ -100,6 +105,11 @@ class Server:
                         data += part
                     head, data = data.split(b'\r\n\r\n', 1)
                     requests += 1
+                    if kind == 'drop' or kind == 'stale' and requests > 1:
+                        return
+                    if kind == '503':
+                        s.sendall(b'HTTP/1.1 503 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
+                        return
                     close = b'/close' in head.split(b'\r\n')[0]
                     body = ('c%dr%d %s' % (number, requests, seen)).encode()
                     s.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: %d\r\n%s\r\n%s' % (len(body), b'connection: close\r\n' if close else b'', body))

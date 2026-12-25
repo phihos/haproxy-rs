@@ -31,10 +31,14 @@ of signature algorithms in a CertificateRequest.
 s=.claude/skills/compare-tls-handshakes/scripts
 python3 -I $s/servers.py ../upstream/ref/haproxy target/debug/haproxy [name-part]   # answers, stats, logs
 python3 -I $s/serversload.py target/debug/haproxy 1 30   # 4 threads: does a request cross to another name?
+python3 -I $s/serversretry.py ../upstream/ref/haproxy target/debug/haproxy          # retries, redispatch, replays, queues
 python3 -I $s/certificates.py ../upstream/ref/haproxy $PWD/target/debug/haproxy --server [--only-random --random 1 250]
 python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client/testdata/certificates
 ```
 
+- The default `balance` of the reference is `random`: give a backend `roundrobin` before comparing which server is asked.
+- Two differences `serversretry.py` shows are there without TLS too: `cli_abrt` after a client leaves while connecting,
+  and `connect`/`reuse` after a request is replayed for a reused connection.
 - `--server` presents each case's chain by a Python server and adds the names: `sni`, `sni-auto`, `verifyhost`, wildcards,
   addresses, CN and SAN. Expected: no `!!`; under "server name differs" only addresses, which rustls does not send as SNI.
 - The reference keeps a session per server *and thread*, and hands client connections to its threads in turn: compare
