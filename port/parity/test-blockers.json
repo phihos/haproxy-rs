@@ -300,14 +300,6 @@
  },
  {
   "alone": 1,
-  "cause": "refused: config : parsing # : 'tcp-request content set-var(txn.gt)' : error detected in frontend 'fe2' while parsing 'if' condition : 'gt' is not a dotted numb",
-  "examples": [
-   "reg-tests/sample_fetches/ssl_hello_type.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "refused: config : parsing # : Lua runtime error: #: attempt to call a nil value (field 'queue')",
   "examples": [
    "reg-tests/mailers/healthcheckmail.vtc"

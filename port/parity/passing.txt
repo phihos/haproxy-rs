@@ -244,6 +244,7 @@ reg-tests/sample_fetches/ssl_client_hello.vtc
 reg-tests/sample_fetches/ssl_client_hello_alpn.vtc
 reg-tests/sample_fetches/ssl_client_hello_ext.vtc
 reg-tests/sample_fetches/ssl_client_hello_frag.vtc
+reg-tests/sample_fetches/ssl_hello_type.vtc
 reg-tests/sample_fetches/str_embedded_nul.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc

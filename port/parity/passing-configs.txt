@@ -9,6 +9,7 @@ examples/socks4.cfg
 examples/traces.cfg
 examples/transparent_proxy.cfg
 examples/wurfl-example.cfg
+port/configs/acl-version-operators.cfg
 port/configs/acme-account-key.cfg
 port/configs/acme-account-long.cfg
 port/configs/acme-account-nokey.cfg
@@ -254,6 +255,7 @@ port/configs/ocsp-update-compat-on.cfg
 port/configs/ocsp-update-compat.cfg
 port/configs/option-address-headers.cfg
 port/configs/option-external-check-frontend.cfg
+port/configs/peer-transport-send-proxy.cfg
 port/configs/peers-bind-lines.cfg
 port/configs/peers-checks.cfg
 port/configs/peers-header.cfg
@@ -305,6 +307,13 @@ port/configs/proxy-rules-bad.cfg
 port/configs/proxy-rules.cfg
 port/configs/proxy-server-bind-bad.cfg
 port/configs/proxy-source-bad.cfg
+port/configs/quic-server-check-mux.cfg
+port/configs/quic-server-check-proxy.cfg
+port/configs/quic-server-check-ssl.cfg
+port/configs/quic-server-experimental.cfg
+port/configs/quic-server-lines.cfg
+port/configs/quic-server-muxes.cfg
+port/configs/quic-server-peers.cfg
 port/configs/quiet.cfg
 port/configs/quote-errors.cfg
 port/configs/quote-unmatched.cfg
@@ -432,6 +441,7 @@ tests/conf/test-http-send-name-hdr.cfg
 tests/conf/test-http-set-status-lua.cfg
 tests/conf/test-http-set-status.cfg
 tests/conf/test-inspect-smtp.cfg
+tests/conf/test-inspect-ssl.cfg
 tests/conf/test-map-ports.cfg
 tests/conf/test-param-hash.cfg
 tests/conf/test-pollers.cfg
