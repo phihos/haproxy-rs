@@ -6,6 +6,7 @@
 Runs them and prints, for each item, the causes our binary names. A cause the item and its dependencies do not bring means that
 the test is assigned wrongly: such a test blocks the item's gate at the very end. Only what shows today is listed; more may be behind it.
 """
+import re
 import sys
 import tomllib
 from collections import defaultdict
@@ -28,5 +29,11 @@ for name, item in wanted.items():
         for cause in (result.causes or [result.status]) if result else ["not run"]:
             by_cause[cause].append(Path(test).stem)
     print(f"\n{name} (after {', '.join(d for d in item['depends_on'] if items[d]['status'] != 'done') or 'nothing'})")
+    # Commands are only sent once the process runs, so no cause names them today.
+    for test in item["vtc"]:
+        text = (UPSTREAM / test).read_text(errors="replace")
+        sent = set(re.findall(r'(?:^\s*(?:-)?send|echo|-cli\w*)\s+"([a-z][a-z-]+ [a-z][a-z-]+(?: [a-z][a-z-]+)?)', text, re.M))
+        if sent:
+            print(f"  sends in {Path(test).stem}: {', '.join(sorted(sent))[:170]}")
     for cause, names in sorted(by_cause.items(), key=lambda c: -len(c[1])):
         print(f"  {cause[:110]}: {' '.join(names)[:150]}")

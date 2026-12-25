@@ -1,11 +1,11 @@
 title = "Runtime API: adding and removing servers and backends"
 status = "ready"
 priority = 9
-depends_on = ["cli-core", "server-queues", "balance-algorithms", "checks-runtime"]
+depends_on = ["cli-core", "server-queues", "balance-algorithms", "checks-runtime", "lua-filters"]
 touches = ["crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/server/"]
 subsystems = []
 upstream = ["src/server.c: add server, del server, purge", "src/proxy.c: publish, unpublish and purge backend, add backend", "src/cli.c: wait"]
-vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc", "reg-tests/server/cli_set_ssl.vtc"]
+vtc = ["reg-tests/server/cli_add_server.vtc", "reg-tests/server/cli_delete_dynamic_server.vtc", "reg-tests/server/cli_purge_server.vtc", "reg-tests/proxy/cli_purge_backend.vtc", "reg-tests/cli/unintr.vtc", "reg-tests/server/cli_set_ssl.vtc", "reg-tests/filters/dyn-backend.vtc"]
 details = """
 add, del, enable, disable and purge of servers, publish, unpublish, add and purge of backends, `wait` with its conditions, -u and kill unintr, show servers state and conn, set server name.
 Server and backend lists are fixed vectors indexed by number today (states, balancer members, idle pools, counters): decide first how they grow and shrink while other threads use them, without a lock on the way of each
