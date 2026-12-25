@@ -60,3 +60,7 @@ for each. Cookies, `use-server`, `monitor-uri` and logging to rings were missing
 
 `alone` in test-blockers.json counts single causes. An area whose tests name several of its own keywords looks like nothing there: the cache kept 25 tests
 waiting behind an item on DNS. Group the failing tests by everything each lacks, and give priority by area.
+
+`python3 -B .claude/skills/catch-up/assignments.py target/debug/haproxy [item...]` runs the tests in the `vtc` of the items not started yet and prints what each
+still lacks. Run it before an item is started and after `vtc` lists change: a cause that neither the item nor its dependencies bring is a wrong assignment,
+which otherwise shows only when the gate refuses the finished item. It happened seven times.

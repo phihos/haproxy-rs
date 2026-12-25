@@ -1,11 +1,11 @@
 title = "Bandwidth limits and the trace filter at run time"
 status = "ready"
 priority = 11
-depends_on = ["compression", "stick-table-store"]
+depends_on = ["compression", "stick-table-store", "h2-backend"]
 touches = ["crates/hap-proxy/src/filters/"]
 subsystems = []
 upstream = ["src/flt_bwlim.c", "src/flt_trace.c", "src/filters.c: the calls of the analyzers"]
-vtc = []
+vtc = ["reg-tests/http-messaging/websocket.vtc"]
 details = """
 config-bwlim parses them and a start refuses them (Context::not_served). bwlim-in and bwlim-out per stream and shared through a stick table, set-bandwidth-limit in the four rule sets, min-size, periods; the trace filter
 with quiet, random-forwarding and hexdump. compression builds the way filters see a stream: use it, for HTTP and TCP and in the order of Proxy::filters.
