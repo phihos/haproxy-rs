@@ -22,6 +22,12 @@ Without options `record.py` rewrites the committed records next to it. For a new
 - Fetches that depend on the request target get one request each (`TARGETS`); the proxy normalizes
   absolute targets first (default or empty port, missing path), so replay through the H1 parser.
 - Regexes work on bytes: include non-ASCII values and patterns.
+- Binary input for parsers (protocol messages, packets): send it as base64 in a header,
+  `set-var(txn.b) req.hdr(x),b64dec`, and return each `var(txn.b),conv` with and without `,hex` (the second shows
+  the type). The argument-checked expressions can be drawn anew per process; a minute gives 100,000 messages.
+- "Not there yet" (`MAY_CHANGE`) shows over TCP only: `acl x req.payload(0,0),conv -m found`,
+  `tcp-request content accept if x`, `tcp-request content reject`, a server that sends a byte, and the message
+  in chunks 0.1 s apart. Compare at which chunk the connection passes or closes, or that the inspect delay ran out.
 
 ## Whole log lines (`lines.tsv`, `--lines N`)
 
@@ -96,7 +102,7 @@ minimum, input and output types, use bits, and whether there is an argument chec
 python3 -I .claude/skills/record-reference-samples/scripts/keyword_tables.py <reference dir> > crates/hap-sample/tests/data/keywords.tsv
 ```
 
-A keyword that only needs declaring is `later_fetch`/`later_conv` with a line in `served.rs`; its argument check is
+A keyword that only needs declaring is `later_fetch` with a line in `served.rs`; its argument check is
 written at once, so that `-c` is exact. `strict.py <ref> target/debug/haproxy fetch:` (and `conv:`) takes seconds but
 tries no plausible arguments: for a check, compare thousands of random argument lists in all three places (request,
 response, `log-format`; log formats are compiled after reading, so late name resolution shows there). The index check
