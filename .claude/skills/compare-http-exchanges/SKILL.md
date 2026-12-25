@@ -190,6 +190,20 @@ gets a new client connection is chosen as C chooses, but which one accepts it is
 threads, addresses from `accept-proxy` and `set-src`, a TLV per request. Run it after any change to what names a
 connection (`idle::Key`). Note that a TLV format of `%[req.hdr(..)]` is empty in both proxies; go through a variable.
 
+## Connections which never end
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/closewait.py --seconds 40 --clients 24     # reference, then ours
+python3 -B .claude/skills/compare-http-exchanges/scripts/closewait.py --only deadh2 target/debug/haproxy
+```
+
+Clients of HTTP/1, HTTP/2 and `mode tcp` close, half-close, reset, cancel and stall at every phase of an exchange with
+servers of every protocol, ports which refuse and ports which never answer; afterwards no socket but the listeners may
+be left (`--reuse` for the other `http-reuse` modes). Run it after a change to who waits for what. Two things decide
+whether such a fault shows: four threads (a connection asked for by another thread needs an answer of its task) and
+several pipelined requests to a server which fails (the client leaves in the middle of the next one). A request which
+hangs has no log line: log every request with a path of its own and look for the number that is missing.
+
 ## TCP, the PROXY protocol, content rules
 
 `tcp.py CASES.py` scripts both ends of one connection (send, pause, half-close, reset, slow reads) and compares bytes, how
