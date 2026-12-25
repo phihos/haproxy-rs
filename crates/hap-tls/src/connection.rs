@@ -1,0 +1,99 @@
+//! What is known of one TLS connection, which the fetches, the logs and the
+//! PROXY protocol header are answered from.
+//! C: ssl_sample.c, which asks OpenSSL's `SSL` object.
+
+use std::sync::Arc;
+
+use crate::hello::Capture;
+use crate::server::Outcome;
+use crate::x509::Certificate;
+
+/// The secrets of TLS 1.3 as `tune.ssl.keylog` keeps them, in hexadecimal.
+#[derive(Clone, Debug, Default)]
+pub struct Secrets {
+    pub client_early_traffic: Option<String>,
+    pub client_handshake_traffic: Option<String>,
+    pub server_handshake_traffic: Option<String>,
+    pub client_traffic: Option<String>,
+    pub server_traffic: Option<String>,
+    pub exporter: Option<String>,
+    pub early_exporter: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConnectionData {
+    /// The handshake has completed; else it failed with what is here.
+    pub established: bool,
+    /// `TLSv1.3`
+    pub version: &'static str,
+    /// The number of the suite, if one was agreed.
+    pub suite: Option<u16>,
+    /// The group of the key exchange, also that of a resumed session.
+    pub group: Option<u16>,
+    pub alpn: Option<Vec<u8>>,
+    /// The server name as the client wrote it.
+    pub server_name: Option<Vec<u8>>,
+    /// The path of the certificate that was chosen (`ssl_fc_crtname`).
+    pub certificate_name: Option<Arc<[u8]>>,
+    pub resumed: bool,
+    /// OpenSSL's number for why the handshake failed, 0 for no error.
+    pub error: u32,
+    /// And `ERR_error_string()` of it.
+    pub error_text: Option<String>,
+    pub client_random: Option<[u8; 32]>,
+    pub server_random: Option<[u8; 32]>,
+    /// The ClientHello, with `tune.ssl.capture-buffer-size`.
+    pub capture: Option<Box<Capture>>,
+    /// Empty for none.
+    pub session_id: Vec<u8>,
+    /// The master secret of TLS 1.2.
+    pub master_secret: Option<Vec<u8>>,
+    pub secrets: Secrets,
+    /// The certificate served.
+    pub own: Option<Arc<Certificate>>,
+    /// The client's certificate: of this handshake, or of the session.
+    pub peer: Option<Arc<Certificate>>,
+    /// What the client sent with it in this handshake.
+    pub peer_chain: Vec<Vec<u8>>,
+    /// The end of the chain built by this handshake (`ssl_c_r_dn`).
+    pub root: Option<Arc<Certificate>>,
+    pub verification: Outcome,
+}
+
+impl ConnectionData {
+    /// `SSL_get_cipher_name()`
+    pub fn cipher_name(&self) -> &'static str {
+        self.suite
+            .and_then(crate::x509::cipher_name)
+            .unwrap_or("(NONE)")
+    }
+
+    /// The size of the key of the cipher, `SSL_get_cipher_bits()`.
+    pub fn cipher_bits(&self) -> Option<u32> {
+        Some(match self.suite? {
+            0x1301 | 0xc02b | 0xc02f => 128,
+            _ => 256,
+        })
+    }
+
+    /// `SSL_get0_group_name()`
+    pub fn group_name(&self) -> Option<&'static str> {
+        Some(match self.group? {
+            0x0017 => "secp256r1",
+            0x0018 => "secp384r1",
+            0x0019 => "secp521r1",
+            0x001d => "x25519",
+            0x11ec => "X25519MLKEM768",
+            _ => return None,
+        })
+    }
+}
+
+/// A session identifier of no meaning beyond telling connections apart.
+pub fn random_id() -> Vec<u8> {
+    let mut id = [0; 32];
+    match graviola::random::fill(&mut id) {
+        Ok(()) => id.to_vec(),
+        Err(_) => Vec::new(),
+    }
+}

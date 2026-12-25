@@ -129,9 +129,10 @@ impl Transport {
     /// and writes the data inside. See [`HandshakeError`].
     pub async fn accept_tls(
         &mut self,
+        transcript: &mut tls::Transcript,
         choose: impl FnOnce(&ClientHello<'_>) -> Result<Arc<ServerConfig>, u8>,
     ) -> Result<(), HandshakeError> {
-        let tls = tls::accept(&self.io, choose).await?;
+        let tls = tls::accept(&self.io, transcript, choose).await?;
         self.tls = Some(Box::new(tls));
         Ok(())
     }

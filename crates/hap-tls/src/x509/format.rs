@@ -3,7 +3,7 @@
 //! C: ssl_utils.c
 //! C (OpenSSL): a_strex.c: X509_NAME_print_ex(), a_print.c: ASN1_TIME_print()
 
-use std::fmt::Write;
+use std::borrow::Cow;
 
 use super::der::{self, Der};
 use super::tables::{CURVES, SIGNATURE_SCHEMES, VERIFY_ERRORS};
@@ -58,68 +58,133 @@ pub fn dn_entry<'a>(name: &'a Name, entry: &[u8], position: i64) -> Option<&'a [
     None
 }
 
-/// The DN as LDAP writes it (RFC 2253), the last attribute first.
-pub fn dn_rfc2253(name: &Name) -> Option<Vec<u8>> {
-    let mut out = String::new();
+/// How `X509_NAME_print_ex()` is told to write a name.
+struct Style {
+    /// The last attribute first.
+    reversed: bool,
+    /// Between relative names, and between the attributes of one.
+    separators: [&'static str; 2],
+    equals: &'static str,
+    /// `ASN1_STRFLGS_ESC_QUOTE`: a value with special characters is put in
+    /// quotes rather than each of them escaped.
+    quote: bool,
+    /// An attribute without a name has its value dumped.
+    dump_unknown: bool,
+}
+
+/// Writes `name`. False where OpenSSL gives up, with what it had written.
+fn print_name(out: &mut Vec<u8>, name: &Name, style: &Style) -> bool {
+    let count = name.attributes.len();
     let mut before = None;
-    for attribute in name.attributes.iter().rev() {
+    for i in 0..count {
+        let at = if style.reversed { count - 1 - i } else { i };
+        let attribute = &name.attributes[at];
         if let Some(set) = before {
-            out.push(if set == attribute.set { '+' } else { ',' });
+            out.extend_from_slice(style.separators[usize::from(set == attribute.set)].as_bytes());
         }
         before = Some(attribute.set);
+        let known = attribute.short_name();
         let label = attribute.name();
-        // A dotted name is one the library does not know.
-        let known = !label.starts_with(|c: char| c.is_ascii_digit());
-        out.push_str(&label);
-        out.push('=');
-        match characters(attribute).filter(|_| known) {
-            Some(Some(value)) => escape(&mut out, &value),
-            // Not characters at all: the encoding in hexadecimal.
-            _ if !known || characters(attribute).is_none() => dump(&mut out, attribute),
-            _ => return None,
+        // `char objtmp[80]`
+        out.extend_from_slice(&label.as_bytes()[..label.len().min(79)]);
+        out.extend_from_slice(style.equals.as_bytes());
+        match characters(attribute) {
+            Characters::Bytes(value) if known.is_some() || !style.dump_unknown => {
+                escape(out, &value, style.quote);
+            }
+            Characters::Broken if known.is_some() || !style.dump_unknown => return false,
+            _ => dump(out, attribute),
         }
     }
-    (!out.is_empty()).then(|| out.into_bytes())
+    true
 }
 
-/// The value as UTF-8. `None` when the type is not one of characters,
-/// `Some(None)` when the bytes do not fit it.
-fn characters(attribute: &Attribute) -> Option<Option<Vec<u8>>> {
+/// The DN as LDAP writes it (RFC 2253), `XN_FLAG_RFC2253`.
+pub fn dn_rfc2253(name: &Name) -> Option<Vec<u8>> {
+    let style = Style {
+        reversed: true,
+        separators: [",", "+"],
+        equals: "=",
+        quote: false,
+        dump_unknown: true,
+    };
+    let mut out = Vec::new();
+    (print_name(&mut out, name, &style) && !out.is_empty()).then_some(out)
+}
+
+/// The DN as `C = FR, O = ...`, `XN_FLAG_ONELINE`, as far as it can be
+/// written.
+pub(super) fn dn_spaced(out: &mut Vec<u8>, name: &Name) {
+    let style = Style {
+        reversed: false,
+        separators: [", ", " + "],
+        equals: " = ",
+        quote: true,
+        dump_unknown: false,
+    };
+    print_name(out, name, &style);
+}
+
+/// What OpenSSL makes of a value: the bytes it escapes one by one.
+enum Characters<'a> {
+    Bytes(Cow<'a, [u8]>),
+    /// The type is one of characters and the content does not fit it.
+    Broken,
+    /// Not a string: it is dumped.
+    Other,
+}
+
+fn characters(attribute: &Attribute) -> Characters<'_> {
     match attribute.tag {
-        der::UTF8_STRING => Some(
-            std::str::from_utf8(&attribute.value)
-                .ok()
-                .map(|s| s.as_bytes().to_vec()),
-        ),
-        // Numeric, printable, T61, IA5, the times and visible strings.
+        // UTF-8 is taken byte by byte without a look.
+        der::UTF8_STRING => Characters::Bytes(Cow::Borrowed(&attribute.value)),
+        // Numeric, printable, T61, IA5, the times and visible strings have a
+        // character in each byte.
         0x12..=0x14 | 0x16..=0x18 | 0x1a | der::UNIVERSAL_STRING | der::BMP_STRING => {
-            Some(attribute.utf8())
+            match attribute.utf8() {
+                Some(utf8) => Characters::Bytes(utf8.into()),
+                None => Characters::Broken,
+            }
         }
-        _ => None,
+        _ => Characters::Other,
     }
 }
 
-fn escape(out: &mut String, value: &[u8]) {
-    for (at, &b) in value.iter().enumerate() {
+/// `do_buf()` with `do_esc_char()`, in quotes if asked and needed.
+fn escape(out: &mut Vec<u8>, value: &[u8], quote: bool) {
+    let special = |at: usize, b: u8| {
         // Of a single character only its being the last counts.
         let first = at == 0 && value.len() > 1;
         let last = at + 1 == value.len();
-        match b {
-            b',' | b'+' | b'"' | b'\\' | b'<' | b'>' | b';' => {
-                out.push('\\');
-                out.push(b as char);
+        matches!(b, b',' | b'+' | b'<' | b'>' | b';')
+            || b == b'#' && first
+            || b == b' ' && (first || last)
+    };
+    let quoted = quote && value.iter().enumerate().any(|(at, &b)| special(at, b));
+    if quoted {
+        out.push(b'"');
+    }
+    for (at, &b) in value.iter().enumerate() {
+        if special(at, b) {
+            if !quoted {
+                out.push(b'\\');
             }
-            b'#' if first => out.push_str("\\#"),
-            b' ' if first || last => out.push_str("\\ "),
-            0x20..0x7f => out.push(b as char),
-            _ => {
-                let _ = write!(out, "\\{b:02X}");
-            }
+            out.push(b);
+        } else if b == b'"' || b == b'\\' {
+            out.extend_from_slice(&[b'\\', b]);
+        } else if (0x20..0x7f).contains(&b) {
+            out.push(b);
+        } else {
+            out.extend_from_slice(format!("\\{b:02X}").as_bytes());
         }
+    }
+    if quoted {
+        out.push(b'"');
     }
 }
 
-fn dump(out: &mut String, attribute: &Attribute) {
+/// `#` and the encoding of the value in hexadecimal (`do_dump()`).
+fn dump(out: &mut Vec<u8>, attribute: &Attribute) {
     let length = attribute.value.len();
     let mut encoded = vec![attribute.tag];
     if length < 0x80 {
@@ -131,9 +196,9 @@ fn dump(out: &mut String, attribute: &Attribute) {
         encoded.extend_from_slice(used);
     }
     encoded.extend_from_slice(&attribute.value);
-    out.push('#');
+    out.push(b'#');
     for b in encoded {
-        let _ = write!(out, "{b:02X}");
+        out.extend_from_slice(format!("{b:02X}").as_bytes());
     }
 }
 
@@ -377,4 +442,18 @@ pub fn without_grease(list: &[u8], limit: usize) -> Vec<u8> {
 /// The DN of a `Name` encoding, such as an issuer named in an extension.
 pub fn parse_name(encoded: &[u8]) -> Option<Name> {
     Name::parse(Der::new(encoded).expect(der::SEQUENCE).ok()?).ok()
+}
+
+/// The spellings of the group known by `number` or `name`: IANA, ANSI and
+/// NIST, those of its first entry (`sample_conv_curve2name()`).
+pub fn curve_spellings(number: Option<i64>, name: &[u8]) -> Option<[Option<&'static str>; 3]> {
+    let item = CURVES.iter().find(|c| match number {
+        Some(number) => i64::from(c.0) == number,
+        None => [c.2, c.3, c.4]
+            .iter()
+            .flatten()
+            .any(|n| n.as_bytes().eq_ignore_ascii_case(name)),
+    })?;
+    let first = CURVES.iter().find(|c| c.0 == item.0)?;
+    Some([first.3, first.2, first.4])
 }

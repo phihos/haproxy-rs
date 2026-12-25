@@ -16,6 +16,8 @@ use graviola::aead::XChaCha20Poly1305;
 use graviola::hashing::{Hash, HashContext, Sha256};
 use rustls::server::{ProducesTickets, StoresServerSessions};
 
+use super::Verification;
+
 /// The lifetime OpenSSL gives sessions without `tune.ssl.lifetime`.
 const DEFAULT_LIFETIME: u32 = 7200;
 
@@ -139,10 +141,40 @@ impl Sessions {
 /// verification error, ignored or not.
 pub type Allowed = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// What a session is kept with besides what rustls puts in it: the context it
+/// belongs to and the group of its key exchange.
+#[derive(Clone)]
+pub(super) struct Kept {
+    pub context: ContextId,
+    /// The group of this handshake, 0 for none known.
+    pub group: u16,
+    /// Told of the group of a session which is taken up.
+    pub found: Arc<Verification>,
+}
+
+impl Kept {
+    fn wrap(&self, value: &[u8]) -> Vec<u8> {
+        [&self.context[..], &self.group.to_be_bytes(), value].concat()
+    }
+
+    fn open(&self, value: &[u8]) -> Option<Vec<u8>> {
+        let (context, rest) = value.split_first_chunk::<8>()?;
+        let (group, rest) = rest.split_first_chunk::<2>()?;
+        if *context != self.context {
+            return None;
+        }
+        let group = u16::from_be_bytes(*group);
+        if group != 0 {
+            self.found.set_session_group(group);
+        }
+        Some(rest.to_vec())
+    }
+}
+
 /// The cache as one context of a connection sees it.
 pub(super) struct View {
     pub sessions: Arc<Sessions>,
-    pub context: ContextId,
+    pub kept: Kept,
     pub allowed: Allowed,
 }
 
@@ -152,27 +184,20 @@ impl std::fmt::Debug for View {
     }
 }
 
-impl View {
-    fn ours(&self, value: Vec<u8>) -> Option<Vec<u8>> {
-        let (context, rest) = value.split_first_chunk::<8>()?;
-        (*context == self.context).then(|| rest.to_vec())
-    }
-}
-
 impl StoresServerSessions for View {
     fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
         if !(self.allowed)() {
             return false;
         }
-        self.sessions.put(key, [&self.context[..], &value].concat())
+        self.sessions.put(key, self.kept.wrap(&value))
     }
 
     fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.ours(self.sessions.get(key, false)?)
+        self.kept.open(&self.sessions.get(key, false)?)
     }
 
     fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.ours(self.sessions.get(key, true)?)
+        self.kept.open(&self.sessions.get(key, true)?)
     }
 
     fn can_cache(&self) -> bool {
@@ -259,7 +284,7 @@ impl TicketKeys {
 /// The tickets of one context of a connection.
 pub(super) struct Tickets {
     pub keys: Arc<TicketKeys>,
-    pub context: ContextId,
+    pub kept: Kept,
     pub lifetime: u32,
     pub allowed: Allowed,
 }
@@ -284,15 +309,16 @@ impl ProducesTickets for Tickets {
             return None;
         }
         let expires = now() + u64::from(self.lifetime);
-        let sealed = [&expires.to_be_bytes()[..], &self.context, plain].concat();
+        let sealed = [&expires.to_be_bytes()[..], &self.kept.wrap(plain)].concat();
         self.keys.seal(sealed)
     }
 
     fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
         let plain = self.keys.open(ticket)?;
         let (expires, rest) = plain.split_first_chunk::<8>()?;
-        let (context, session) = rest.split_first_chunk::<8>()?;
-        (u64::from_be_bytes(*expires) > now() && *context == self.context).then(|| session.to_vec())
+        (u64::from_be_bytes(*expires) > now())
+            .then(|| self.kept.open(rest))
+            .flatten()
     }
 }
 
@@ -300,10 +326,18 @@ impl ProducesTickets for Tickets {
 mod tests {
     use super::*;
 
+    fn kept(context: u8) -> Kept {
+        Kept {
+            context: [context; 8],
+            group: 0x1d,
+            found: Arc::default(),
+        }
+    }
+
     fn view(sessions: &Arc<Sessions>, context: u8) -> View {
         View {
             sessions: sessions.clone(),
-            context: [context; 8],
+            kept: kept(context),
             allowed: Arc::new(|| true),
         }
     }
@@ -334,7 +368,7 @@ mod tests {
         assert_eq!(keys.keys[keys.current].name, [3; 16]);
         let tickets = |context: u8, keys: &Arc<TicketKeys>| Tickets {
             keys: keys.clone(),
-            context: [context; 8],
+            kept: kept(context),
             lifetime: 60,
             allowed: Arc::new(|| true),
         };

@@ -7,6 +7,7 @@ pub mod chain;
 mod constraints;
 mod crl;
 mod info;
+mod keys;
 mod name;
 pub(crate) mod names;
 mod resume;
@@ -27,9 +28,10 @@ use rustls::{
 use crate::algorithms::{self, support};
 use crate::store::{CaFile, CertificateData, SniNames};
 
+pub use keys::Keys;
 pub use resume::{ContextId, Sessions, TicketKeys};
 pub use select::Kind;
-pub use verify::{Outcome, Verification};
+pub use verify::{Found, Outcome, Verification};
 
 /// The suites of OpenSSL without `ciphersuites`.
 const DEFAULT_SUITES: &[u8] =
@@ -77,6 +79,8 @@ pub struct ContextSpec<'a> {
 /// A certificate with the options it is served with.
 pub struct InstanceSpec<'a> {
     pub data: &'a CertificateData,
+    /// The path it is known by.
+    pub name: &'a [u8],
     pub context: ContextSpec<'a>,
 }
 
@@ -176,6 +180,9 @@ struct Context {
 
 struct Instance {
     context: Context,
+    /// The certificate itself, which the fetches show.
+    certificate: Arc<crate::x509::Certificate>,
+    name: Arc<[u8]>,
     key: Arc<CertifiedKey>,
     kind: Kind,
     /// What its sessions belong to.
@@ -231,6 +238,13 @@ pub struct Chosen {
     pub instance: usize,
     /// What verifying the client's certificate found.
     pub verification: Arc<Verification>,
+    /// The secrets of the connection, as far as they are asked for.
+    pub keys: Arc<Keys>,
+    /// The certificate served and the path it is known by.
+    pub certificate: Arc<crate::x509::Certificate>,
+    pub name: Arc<[u8]>,
+    /// The group which is agreed, if there is one in common.
+    pub group: Option<u16>,
 }
 
 fn provider() -> rustls::crypto::CryptoProvider {
@@ -526,6 +540,8 @@ impl Server {
             .map(|instance| {
                 Ok(Instance {
                     context: context(&instance.context, spec.security_level)?,
+                    certificate: Arc::new(instance.data.certificate.clone()),
+                    name: instance.name.into(),
                     key: Arc::new(certified(
                         instance.data,
                         &instance.context,
@@ -625,6 +641,10 @@ impl Server {
                 .sort_by_key(|s| !CHACHA.contains(&u16::from(s.suite())));
         }
         provider.kx_groups = group(context, hello, speaks_tls13(context));
+        let agreed = match &provider.kx_groups[..] {
+            [one] => Some(u16::from(one.name())),
+            _ => None,
+        };
         let builder = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(&context.versions)
             .map_err(|_| Refusal::Name)?;
@@ -663,15 +683,22 @@ impl Server {
             let verification = verification.clone();
             Arc::new(move || !verification.failed())
         };
+        let keys = Arc::new(Keys::default());
+        config.key_log = keys.clone();
+        let kept = resume::Kept {
+            context: instance.id,
+            group: agreed.unwrap_or(0),
+            found: verification.clone(),
+        };
         config.session_storage = Arc::new(resume::View {
             sessions: self.sessions.clone(),
-            context: instance.id,
+            kept: kept.clone(),
             allowed: allowed.clone(),
         });
         if context.tickets {
             config.ticketer = Arc::new(resume::Tickets {
                 keys: self.ticket_keys.clone(),
-                context: instance.id,
+                kept,
                 lifetime: self.sessions.lifetime(),
                 allowed,
             });
@@ -680,6 +707,10 @@ impl Server {
             config: Arc::new(config),
             instance: at,
             verification,
+            keys,
+            certificate: instance.certificate.clone(),
+            name: instance.name.clone(),
+            group: agreed,
         })
     }
 }

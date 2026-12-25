@@ -17,8 +17,8 @@ use crate::Owner;
 use crate::runtime::Shared;
 use crate::session::Session;
 
+pub use handshake::Failure;
 pub(crate) use handshake::accept;
-pub use handshake::{Failure, TlsInfo};
 
 /// The TLS connections of the process (`global.sslconns`).
 #[derive(Debug, Default)]

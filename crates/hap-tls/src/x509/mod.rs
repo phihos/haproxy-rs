@@ -4,15 +4,21 @@
 
 pub mod der;
 mod format;
+mod objects;
+mod show;
 mod tables;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use der::{Der, DerError, Value, context};
 
 pub use format::*;
+pub use show::{
+    cipher_name, key_algorithm_name, policies, signature_algorithm_name, subject_alt_names,
+};
 
 /// `id-ce-*` of the extensions looked at.
 const SUBJECT_KEY_ID: &str = "2.5.29.14";
@@ -34,13 +40,17 @@ pub struct Attribute {
 }
 
 impl Attribute {
+    /// The short name, `OBJ_nid2sn()`, of an attribute OpenSSL knows.
+    pub fn short_name(&self) -> Option<&'static str> {
+        show::object(&self.oid).map(|(short, _)| short)
+    }
+
     /// The short name, or the dotted OID of an unknown attribute.
-    pub fn name(&self) -> String {
-        let oid = der::oid_text(&self.oid);
-        tables::ATTRIBUTES
-            .iter()
-            .find(|(known, _)| *known == oid)
-            .map_or(oid, |(_, name)| (*name).to_string())
+    pub fn name(&self) -> Cow<'static, str> {
+        match self.short_name() {
+            Some(name) => name.into(),
+            None => der::oid_text(&self.oid).into(),
+        }
     }
 
     /// What OpenSSL holds as the string: a BIT STRING without its first byte.

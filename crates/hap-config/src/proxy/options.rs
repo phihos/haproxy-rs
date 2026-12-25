@@ -464,7 +464,6 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
         b"httplog" | b"tcplog" => log_option(line, state),
         b"httpslog" => {
             set_log_format(line, Format::HttpsLog, "option httpslog");
-            served_not(line, "httpslog");
             state.outcome()
         }
         b"tcpka" => {

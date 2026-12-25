@@ -3,10 +3,12 @@
 //! C: ssl_sample.c, ssl_utils.c, ssl_ocsp.c, sample.c (jwt), jwe.c, jwt.c
 
 use crate::args::{Arg, ArgType as A, Args, NONE, Spec};
+use crate::context::Context;
 use crate::expr::ParseEnv;
-use crate::registry::{Conv, later_conv as conv, spec};
-use crate::sample::SmpType as T;
+use crate::registry::{Conv, later_conv as conv, new_conv, spec};
+use crate::sample::{Data, Sample, SmpType as T, flag};
 use hap_core::base64;
+use hap_tls::x509;
 
 use super::json::string_at;
 use super::string::variable_arg;
@@ -297,29 +299,136 @@ const STR_STR_0: Spec = spec(0, &[A::Str, A::Str]);
 const STR_STR_2: Spec = spec(2, &[A::Str, A::Str]);
 
 #[rustfmt::skip]
+pub(super) const TABLE: &[Conv] = &[
+    new_conv("x509_v_err_str", NONE, None, T::Sint, T::Str, x509_v_err_str),
+    new_conv("curve2name", STR_1, Some(check_curve_name), T::Any, T::Str, curve2name),
+];
+
+/// `X509_V_*` of the number, else the number.
+fn x509_v_err_str(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+    let Data::Sint(code) = smp.data else {
+        return false;
+    };
+    // An `int` in C.
+    match x509::verify_error_name(code as i32) {
+        Some(name) => {
+            smp.set_str(name);
+            smp.flags |= flag::CONST;
+        }
+        None => {
+            smp.set_str((code as u64).to_string().into_bytes());
+            smp.flags &= !flag::CONST;
+        }
+    }
+    true
+}
+
+fn curve2name(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+    let found = match &smp.data {
+        Data::Sint(number) => x509::curve_spellings(Some(*number), b""),
+        Data::Str(name) => x509::curve_spellings(None, name),
+        _ => return false,
+    };
+    let format = c_str(args.str_at(0).unwrap_or_default());
+    let at = [&b"iana"[..], b"ansi", b"nist"]
+        .iter()
+        .position(|f| format.eq_ignore_ascii_case(f));
+    match found.and_then(|names| at.and_then(|at| names[at])) {
+        Some(name) => {
+            smp.set_str(name);
+            smp.flags |= flag::CONST;
+            true
+        }
+        None => smp.data.convert(T::Str),
+    }
+}
+
 pub(super) const LATER: &[Conv] = &[
     // src/jwe.c
-    conv("jwt_decrypt_cert", STR_1, Some(check_certificate), T::Bin, T::Bin),
+    conv(
+        "jwt_decrypt_cert",
+        STR_1,
+        Some(check_certificate),
+        T::Bin,
+        T::Bin,
+    ),
     conv("jwt_decrypt_jwk", STR_1, Some(check_jwk), T::Bin, T::Bin),
-    conv("jwt_decrypt_secret", STR_1, Some(check_secret), T::Bin, T::Bin),
+    conv(
+        "jwt_decrypt_secret",
+        STR_1,
+        Some(check_secret),
+        T::Bin,
+        T::Bin,
+    ),
     // src/sample.c
-    conv("jwt_header_query", STR_STR_0, Some(check_jwt_query), T::Bin, T::Any),
-    conv("jwt_payload_query", STR_STR_0, Some(check_jwt_query), T::Bin, T::Any),
+    conv(
+        "jwt_header_query",
+        STR_STR_0,
+        Some(check_jwt_query),
+        T::Bin,
+        T::Any,
+    ),
+    conv(
+        "jwt_payload_query",
+        STR_STR_0,
+        Some(check_jwt_query),
+        T::Bin,
+        T::Any,
+    ),
     conv("jwt_verify", STR_STR_2, Some(check_verify), T::Bin, T::Sint),
-    conv("jwt_verify_cert", STR_STR_2, Some(check_verify_cert), T::Bin, T::Sint),
-    conv("jwt_verify_secret", STR_STR_2, Some(check_verify_secret), T::Bin, T::Sint),
+    conv(
+        "jwt_verify_cert",
+        STR_STR_2,
+        Some(check_verify_cert),
+        T::Bin,
+        T::Sint,
+    ),
+    conv(
+        "jwt_verify_secret",
+        STR_STR_2,
+        Some(check_verify_secret),
+        T::Bin,
+        T::Sint,
+    ),
     // src/ssl_ocsp.c
     conv("ocsp_check_err_str", NONE, None, T::Sint, T::Str),
     // src/ssl_sample.c
-    conv("aes_cbc_dec", SINT_STR_STR_STR_3, Some(check_cbc), T::Bin, T::Bin),
-    conv("aes_cbc_enc", SINT_STR_STR_STR_3, Some(check_cbc), T::Bin, T::Bin),
-    conv("aes_gcm_dec", SINT_STR_STR_STR_STR_4, Some(check_gcm_dec), T::Bin, T::Bin),
-    conv("aes_gcm_enc", SINT_STR_STR_STR_STR_4, Some(check_gcm_enc), T::Bin, T::Bin),
+    conv(
+        "aes_cbc_dec",
+        SINT_STR_STR_STR_3,
+        Some(check_cbc),
+        T::Bin,
+        T::Bin,
+    ),
+    conv(
+        "aes_cbc_enc",
+        SINT_STR_STR_STR_3,
+        Some(check_cbc),
+        T::Bin,
+        T::Bin,
+    ),
+    conv(
+        "aes_gcm_dec",
+        SINT_STR_STR_STR_STR_4,
+        Some(check_gcm_dec),
+        T::Bin,
+        T::Bin,
+    ),
+    conv(
+        "aes_gcm_enc",
+        SINT_STR_STR_STR_STR_4,
+        Some(check_gcm_enc),
+        T::Bin,
+        T::Bin,
+    ),
     conv("digest", STR_1, Some(check_digest), T::Bin, T::Bin),
     conv("hmac", STR_STR_2, Some(check_hmac), T::Bin, T::Bin),
-    conv("secure_memcmp", STR_1, Some(check_secure_memcmp), T::Bin, T::Bool),
+    conv(
+        "secure_memcmp",
+        STR_1,
+        Some(check_secure_memcmp),
+        T::Bin,
+        T::Bool,
+    ),
     conv("sha2", SINT_0, Some(check_sha2), T::Bin, T::Bin),
-    conv("x509_v_err_str", NONE, None, T::Sint, T::Str),
-    // src/ssl_utils.c
-    conv("curve2name", STR_1, Some(check_curve_name), T::Any, T::Str),
 ];

@@ -56,7 +56,7 @@ pub struct Session {
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
-    pub tls: Option<Box<crate::tls::TlsInfo>>,
+    pub tls: Option<Box<hap_tls::connection::ConnectionData>>,
 }
 
 /// How the wait for a request ended.

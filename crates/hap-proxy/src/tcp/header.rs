@@ -4,6 +4,7 @@
 
 use hap_config::proxy::server::{ProxyProtocol, Server};
 use hap_net::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
+use hap_tls::x509;
 
 use crate::log;
 use crate::stream::Stream;
@@ -45,6 +46,14 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
         .iter()
         .find(|tlv| tlv.kind == PP2_TYPE_AUTHORITY)
         .map(|tlv| tlv.value.as_slice());
+    let tls = stream.session.tls.as_deref();
+    let own = tls.and_then(|t| t.own.as_deref());
+    let common_name = tls
+        .and_then(|t| t.peer.as_deref())
+        .and_then(|c| c.subject.attributes.iter().find(|a| a.is_common_name()))
+        .and_then(|name| name.utf8());
+    let key_algorithm = own.and_then(x509::key_algorithm);
+    let signature = own.and_then(x509::signature_algorithm_name);
     let header = ProxyV2 {
         addresses,
         custom: &custom,
@@ -53,27 +62,25 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
         authority: authority.filter(|_| options.contains(ProxyProtocol::AUTHORITY)),
         unique_id: unique_id.as_deref(),
         ssl: options.contains(ProxyProtocol::SSL).then(|| SslTlv {
-            session: stream.session.tls.as_ref().map(|tls| {
+            session: tls.map(|tls| {
                 let wanted = |option| options.contains(option);
                 SslSession {
-                    cert_in_session: tls.client_certificate,
-                    cert_in_connection: tls.certificate_on_connection,
+                    cert_in_session: tls.peer.is_some(),
+                    cert_in_connection: tls.verification.presented,
                     verify: tls.verification.result,
                     version: Some(tls.version.as_bytes()),
-                    cn: tls
-                        .client_name
+                    cn: common_name
                         .as_deref()
                         .filter(|_| wanted(ProxyProtocol::SSL_CN)),
-                    key_alg: tls
-                        .key_algorithm
+                    key_alg: key_algorithm
                         .as_ref()
                         .map(String::as_bytes)
                         .filter(|_| wanted(ProxyProtocol::KEY_ALG)),
-                    sig_alg: tls
-                        .signature_algorithm
+                    sig_alg: signature
                         .map(str::as_bytes)
                         .filter(|_| wanted(ProxyProtocol::SIG_ALG)),
-                    cipher: wanted(ProxyProtocol::SSL_CIPHER).then_some(tls.cipher.as_bytes()),
+                    cipher: wanted(ProxyProtocol::SSL_CIPHER)
+                        .then_some(tls.cipher_name().as_bytes()),
                 }
             }),
         }),

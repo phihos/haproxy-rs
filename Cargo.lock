@@ -370,6 +370,7 @@ dependencies = [
  "fancy-regex",
  "hap-core",
  "hap-http",
+ "hap-tls",
  "regex",
  "sha1",
  "xxhash-rust",
@@ -391,6 +392,7 @@ dependencies = [
  "rustls-graviola",
  "rustls-pki-types",
  "thiserror",
+ "xxhash-rust",
  "zeroize",
 ]
 

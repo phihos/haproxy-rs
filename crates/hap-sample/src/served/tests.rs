@@ -25,6 +25,24 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     ("the variables", "var dump_all_vars set-var unset-var"),
     (
+        "what is known of the client's TLS and the error of its connection",
+        "ssl_c_der ssl_f_der ssl_c_i_dn ssl_f_i_dn ssl_c_key_alg ssl_f_key_alg ssl_c_notafter \
+         ssl_f_notafter ssl_c_notbefore ssl_f_notbefore ssl_c_s_dn ssl_f_s_dn ssl_c_serial \
+         ssl_f_serial ssl_c_sha1 ssl_f_sha1 ssl_c_sig_alg ssl_f_sig_alg ssl_c_version ssl_f_version \
+         ssl_c_ca_err ssl_c_ca_err_depth ssl_c_chain_der ssl_c_err ssl_c_policies ssl_c_r_dn \
+         ssl_c_san ssl_c_used ssl_c_verify ssl_fc ssl_fc_alg_keysize ssl_fc_alpn ssl_fc_cipher \
+         ssl_fc_cipherlist_bin ssl_fc_cipherlist_hex ssl_fc_cipherlist_str ssl_fc_cipherlist_xxh \
+         ssl_fc_client_early_traffic_secret ssl_fc_client_handshake_traffic_secret \
+         ssl_fc_client_random ssl_fc_client_traffic_secret_0 ssl_fc_crtname ssl_fc_curve \
+         ssl_fc_early_exporter_secret ssl_fc_early_rcvd ssl_fc_ecformats_bin ssl_fc_eclist_bin \
+         ssl_fc_err ssl_fc_err_str ssl_fc_exporter_secret ssl_fc_extlist_bin ssl_fc_has_crt \
+         ssl_fc_has_early ssl_fc_has_sni ssl_fc_is_resumed ssl_fc_npn ssl_fc_protocol \
+         ssl_fc_protocol_hello_id ssl_fc_server_handshake_traffic_secret ssl_fc_server_random \
+         ssl_fc_server_traffic_secret_0 ssl_fc_session_id ssl_fc_sigalgs_bin ssl_fc_sni \
+         ssl_fc_supported_versions_bin ssl_fc_use_keysize fc_err fc_err_name fc_err_str curve2name \
+         x509_v_err_str",
+    ),
+    (
         "the proxies and servers the runtime runs",
         "nbsrv be_conn be_conn_free be_sess_rate connslots queue avg_queue fe_conn fe_req_rate \
          fe_sess_rate be_connect_timeout be_max_retries be_queue_timeout be_server_timeout \

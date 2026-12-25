@@ -8,6 +8,7 @@ use crate::sample::{Sample, opt};
 use crate::vars::{VarLimits, VarScopes};
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
+use hap_tls::connection::ConnectionData;
 use std::net::SocketAddr;
 
 /// The half of a transaction a fetch reads.
@@ -300,6 +301,21 @@ pub trait Context {
         None
     }
 
+    /// Whether the client's connection is one with TLS (`conn_is_ssl()`).
+    fn client_is_tls(&self) -> bool {
+        self.tls().is_some()
+    }
+
+    /// What is known of its TLS, once there is something to know.
+    fn tls(&self) -> Option<&ConnectionData> {
+        None
+    }
+
+    /// The error of the client's connection (`conn->err_code`).
+    fn connection_error(&self) -> Option<ConnectionError> {
+        None
+    }
+
     /// `worker_id`, or with `master` `master_id`: the identifiers of the
     /// master-worker mode.
     fn process_uuid(&self, _master: bool) -> Option<&[u8]> {
@@ -318,6 +334,16 @@ pub trait Context {
     fn measure(&self, _what: Measure) -> Option<i64> {
         None
     }
+}
+
+/// Why a connection failed: what `fc_err` and its siblings give.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionError {
+    pub number: u8,
+    /// `conn_err_code_name()`
+    pub name: &'static str,
+    /// `conn_err_code_str()`
+    pub text: &'static str,
 }
 
 /// The states of a stream `when` can ask about.

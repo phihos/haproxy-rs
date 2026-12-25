@@ -171,19 +171,19 @@ impl Trust {
     }
 }
 
-/// `X509_cmp_time()` of the two dates: what is wrong at `now`.
-fn time_error(certificate: &Info, now: i64) -> Option<u32> {
+/// `X509_cmp_time()` of the two dates: what is wrong at `now`, both of
+/// which are reported.
+fn time_errors(certificate: &Info, now: i64) -> impl Iterator<Item = u32> {
     let certificate = &certificate.certificate;
-    match crl::moment(&certificate.not_before) {
-        None => return Some(ERROR_IN_CERT_NOT_BEFORE_FIELD),
-        Some(at) if at > now => return Some(CERT_NOT_YET_VALID),
-        Some(_) => {}
-    }
-    match crl::moment(&certificate.not_after) {
+    let before = match crl::moment(&certificate.not_before) {
+        None => Some(ERROR_IN_CERT_NOT_BEFORE_FIELD),
+        Some(at) => (at > now).then_some(CERT_NOT_YET_VALID),
+    };
+    let after = match crl::moment(&certificate.not_after) {
         None => Some(ERROR_IN_CERT_NOT_AFTER_FIELD),
-        Some(at) if at <= now => Some(CERT_HAS_EXPIRED),
-        Some(_) => None,
-    }
+        Some(at) => (at <= now).then_some(CERT_HAS_EXPIRED),
+    };
+    before.into_iter().chain(after)
 }
 
 /// The candidate that signed: a valid one, else the one that expires last
@@ -195,7 +195,7 @@ fn issuer_of<'a>(
 ) -> Option<&'a Info> {
     let mut fallback: Option<&Info> = None;
     for candidate in candidates.filter(|c| c.issued(subject)) {
-        if time_error(candidate, now).is_none() {
+        if time_errors(candidate, now).next().is_none() {
             return Some(candidate);
         }
         let end = |c: &Info| crl::moment(&c.certificate.not_after);
@@ -506,10 +506,10 @@ impl<'a> Run<'a, '_> {
                     return false;
                 }
             }
-            if let Some(code) = time_error(subject, self.now)
-                && !self.fail(depth, code)
-            {
-                return false;
+            for code in time_errors(subject, self.now) {
+                if !self.fail(depth, code) {
+                    return false;
+                }
             }
             if depth == 0 {
                 return true;
@@ -574,6 +574,19 @@ pub fn verify(
     now: i64,
     report: &mut dyn FnMut(usize, u32) -> bool,
 ) -> bool {
+    verify_chain(trust, leaf, sent, now, report).0
+}
+
+/// [`verify`], with the end of the chain which was built whatever came of it:
+/// the first certificate which issued itself, else the last
+/// (`ssl_sock_get_verified_chain_root()`).
+pub fn verify_chain<'a>(
+    trust: &'a Trust,
+    leaf: &'a Info,
+    sent: &'a [Info],
+    now: i64,
+    report: &mut dyn FnMut(usize, u32) -> bool,
+) -> (bool, &'a Info) {
     let mut run = Run {
         trust,
         now,
@@ -583,14 +596,16 @@ pub fn verify(
         untrusted: 1,
     };
     let small = trust.level > 0 && key_too_small(leaf, trust.level);
-    run.fail_if(small, 0, EE_KEY_TOO_SMALL)
+    let good = run.fail_if(small, 0, EE_KEY_TOO_SMALL)
         && run.build(sent)
         && run.check_extensions()
         && run.check_auth_level()
         && run.check_revocation()
         && run.check_signatures()
         && run.check_name_constraints()
-        && run.check_resources()
+        && run.check_resources();
+    let root = run.chain.iter().find(|c| c.self_signed());
+    (good, root.or(run.chain.last()).copied().unwrap_or(leaf))
 }
 
 /// A certificate which OpenSSL would have decoded.

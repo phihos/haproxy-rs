@@ -36,6 +36,7 @@ pub(crate) const TABLES: &[&[Fetch]] = &[
     proxies::TABLE,
     stream::LATER,
     table::LATER,
+    tls::TABLE,
     tls::LATER,
     services::LATER,
 ];

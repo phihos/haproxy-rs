@@ -7,12 +7,14 @@ use hap_config::proxy::Mode;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
+use hap_net::ErrorCode;
 use hap_sample::Sample;
 use hap_sample::args::Arg;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
-use hap_sample::{ProxyValue, ServerValue};
+use hap_sample::{ConnectionError, ProxyValue, ServerValue};
+use hap_tls::connection::ConnectionData;
 
 use super::Stream;
 use crate::balance::info;
@@ -34,6 +36,18 @@ impl hap_sample::Context for Stream<'_> {
 
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
+    }
+
+    fn client_is_tls(&self) -> bool {
+        crate::tls::on_line(&self.shared, self.session)
+    }
+
+    fn tls(&self) -> Option<&ConnectionData> {
+        self.session.tls.as_deref()
+    }
+
+    fn connection_error(&self) -> Option<ConnectionError> {
+        Some(crate::log::connection_error(ErrorCode::None))
     }
 
     fn local_time(&self, seconds: i64) -> LocalTime {
@@ -233,7 +247,10 @@ impl LogContext for Stream<'_> {
     }
 
     fn ssl_cipher(&self) -> Option<&[u8]> {
-        self.session.tls.as_ref().map(|t| t.cipher.as_bytes())
+        self.session
+            .tls
+            .as_ref()
+            .map(|t| t.cipher_name().as_bytes())
     }
 
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {

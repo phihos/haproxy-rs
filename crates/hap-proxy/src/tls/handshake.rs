@@ -2,33 +2,17 @@
 //! and codes of C.
 //! C: ssl_sock.c: ssl_sock_handshake(), ssl_sock_handle_hs_error()
 
-use hap_net::{ErrorCode, HandshakeError, Transport};
-use hap_tls::server::{Outcome, Refusal};
-use hap_tls::x509::{self, Certificate};
+use std::sync::Arc;
+
+use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
+use hap_tls::connection::ConnectionData;
+use hap_tls::hello;
+use hap_tls::server::{Chosen, Outcome, Refusal};
+use hap_tls::x509::Certificate;
 use rustls::{AlertDescription, Error, HandshakeKind, PeerIncompatible, ProtocolVersion};
 
 use crate::runtime::Shared;
 use crate::session::Session;
-
-/// What is known of a connection's TLS, for the logs and the PROXY header.
-#[derive(Debug, Default)]
-pub struct TlsInfo {
-    /// `TLSv1.3`
-    pub version: &'static str,
-    /// OpenSSL's name.
-    pub cipher: &'static str,
-    /// Of the server's certificate, `RSA2048`.
-    pub key_algorithm: Option<String>,
-    /// And the signature on it, `RSA-SHA256`.
-    pub signature_algorithm: Option<&'static str>,
-    /// The client has presented a certificate in this session.
-    pub client_certificate: bool,
-    /// And on this very connection.
-    pub certificate_on_connection: bool,
-    /// Its common name.
-    pub client_name: Option<Vec<u8>>,
-    pub verification: Outcome,
-}
 
 /// Why a handshake ended the connection.
 #[derive(Debug)]
@@ -42,44 +26,6 @@ impl From<ErrorCode> for Failure {
     fn from(code: ErrorCode) -> Self {
         Failure { code, detail: None }
     }
-}
-
-fn version_name(version: Option<ProtocolVersion>) -> &'static str {
-    match version {
-        Some(ProtocolVersion::TLSv1_3) => "TLSv1.3",
-        _ => "TLSv1.2",
-    }
-}
-
-fn cipher_name(suite: Option<u16>) -> &'static str {
-    match suite {
-        Some(0x1301) => "TLS_AES_128_GCM_SHA256",
-        Some(0x1302) => "TLS_AES_256_GCM_SHA384",
-        Some(0x1303) => "TLS_CHACHA20_POLY1305_SHA256",
-        Some(0xc02b) => "ECDHE-ECDSA-AES128-GCM-SHA256",
-        Some(0xc02c) => "ECDHE-ECDSA-AES256-GCM-SHA384",
-        Some(0xc02f) => "ECDHE-RSA-AES128-GCM-SHA256",
-        Some(0xc030) => "ECDHE-RSA-AES256-GCM-SHA384",
-        Some(0xcca8) => "ECDHE-RSA-CHACHA20-POLY1305",
-        Some(0xcca9) => "ECDHE-ECDSA-CHACHA20-POLY1305",
-        _ => "(NONE)",
-    }
-}
-
-/// `OBJ_nid2sn()` of a signature algorithm.
-fn signature_name(oid: &str) -> Option<&'static str> {
-    Some(match oid {
-        "1.2.840.113549.1.1.5" => "RSA-SHA1",
-        "1.2.840.113549.1.1.10" => "RSASSA-PSS",
-        "1.2.840.113549.1.1.11" => "RSA-SHA256",
-        "1.2.840.113549.1.1.12" => "RSA-SHA384",
-        "1.2.840.113549.1.1.13" => "RSA-SHA512",
-        "1.2.840.10045.4.3.2" => "ecdsa-with-SHA256",
-        "1.2.840.10045.4.3.3" => "ecdsa-with-SHA384",
-        "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
-        "1.3.101.112" => "ED25519",
-        _ => return None,
-    })
 }
 
 /// The reason of an alert the peer sent, as `ERR_error_string()` has it.
@@ -232,31 +178,106 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
     }
 }
 
-fn info(transport: &Transport, certificate: &Certificate, outcome: Outcome) -> TlsInfo {
-    let Some(connection) = transport.tls() else {
-        return TlsInfo::default();
-    };
-    let peer = connection
-        .peer_certificates()
-        .and_then(<[_]>::first)
-        .and_then(|der| Certificate::parse(der).ok());
-    TlsInfo {
-        version: version_name(connection.protocol_version()),
-        cipher: cipher_name(
-            connection
-                .negotiated_cipher_suite()
-                .map(|s| u16::from(s.suite())),
-        ),
-        key_algorithm: x509::key_algorithm(certificate),
-        signature_algorithm: signature_name(&certificate.signature),
-        client_certificate: peer.is_some(),
-        certificate_on_connection: outcome.presented,
-        client_name: peer.and_then(|c| {
-            let name = c.subject.attributes.iter().find(|a| a.is_common_name())?;
-            name.utf8()
-        }),
-        verification: outcome,
+/// The error OpenSSL would have queued, which `ssl_fc_err` shows.
+fn queued(outcome: Option<Outcome>, failure: &Failure) -> Option<String> {
+    if outcome.is_some_and(|o| o.refused_ca.is_some()) {
+        return Some(openssl(0x0A00_0086, "certificate verify failed"));
     }
+    failure.detail.clone()
+}
+
+/// The version of a handshake which failed: that of the line and the client.
+/// Before a ClientHello it is the line's highest.
+fn offered_version(received: Option<&[u8]>, line_tls13: bool) -> &'static str {
+    let tls13 = received.is_none_or(|hello| {
+        hello::capture(hello, 64 * 1024)
+            .is_some_and(|c| c.supported_versions.chunks_exact(2).any(|v| v == [3, 4]))
+    });
+    if tls13 && line_tls13 {
+        "TLSv1.3"
+    } else {
+        "TLSv1.2"
+    }
+}
+
+/// What the fetches and the logs are told of the connection: of `chosen`,
+/// with `transport` once the handshake has completed.
+fn data(
+    shared: &Shared,
+    transcript: &Transcript,
+    chosen: Option<&Chosen>,
+    transport: Option<&Transport>,
+    line_tls13: bool,
+) -> ConnectionData {
+    let received = hello::client_hello(&transcript.received);
+    let received = received.as_deref();
+    let sent = hello::server_hello(&transcript.sent);
+    let found = chosen.map(|c| c.verification.found()).unwrap_or_default();
+    let connection = transport.and_then(Transport::tls);
+    let ssl = &shared.global.ssl;
+    let mut data = ConnectionData {
+        established: connection.is_some(),
+        server_name: received.and_then(hello::server_name),
+        client_random: received.and_then(hello::client_random),
+        server_random: sent.as_ref().map(|s| s.random),
+        capture: received
+            .filter(|_| ssl.capture_buffer_size > 0)
+            .and_then(|h| hello::capture(h, ssl.capture_buffer_size as usize))
+            .map(Box::new),
+        own: chosen.map(|c| c.certificate.clone()),
+        certificate_name: chosen.map(|c| c.name.clone()),
+        master_secret: chosen.and_then(|c| c.keys.master()),
+        secrets: chosen
+            .filter(|_| ssl.keylog)
+            .map(|c| c.keys.secrets())
+            .unwrap_or_default(),
+        root: found.root,
+        peer: found.leaf,
+        verification: found.outcome,
+        ..ConnectionData::default()
+    };
+    let Some(connection) = connection else {
+        data.version = offered_version(received, line_tls13);
+        if data.version == "TLSv1.3" {
+            data.suite = sent.and_then(|s| s.suite);
+        }
+        return data;
+    };
+    let tls13 = connection.protocol_version() == Some(ProtocolVersion::TLSv1_3);
+    data.version = if tls13 { "TLSv1.3" } else { "TLSv1.2" };
+    data.suite = connection
+        .negotiated_cipher_suite()
+        .map(|s| u16::from(s.suite()));
+    data.group = connection
+        .negotiated_key_exchange_group()
+        .map(|g| u16::from(g.name()))
+        .or(found.session_group);
+    data.alpn = connection.alpn_protocol().map(<[u8]>::to_vec);
+    data.resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
+    // OpenSSL gives a session of TLS 1.3 an identifier of its own, which
+    // goes nowhere.
+    data.session_id = if tls13 {
+        hap_tls::connection::random_id()
+    } else {
+        // A session which gets a ticket has none, where rustls sends one.
+        let resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
+        sent.filter(|s| resumed || !s.ticket)
+            .map(|s| s.session_id)
+            .unwrap_or_default()
+    };
+    // The session keeps the client's certificate, not its chain, and nothing
+    // was built from them on this connection.
+    let sent = connection.peer_certificates().unwrap_or_default();
+    if data.resumed {
+        data.peer = sent
+            .first()
+            .and_then(|der| Certificate::parse(der).ok())
+            .map(Arc::new);
+        data.root = None;
+    } else {
+        data.peer_chain = sent.iter().skip(1).map(|der| der.to_vec()).collect();
+    }
+    data
 }
 
 /// The handshake of a connection of the `bind` line `bind` of the frontend of
@@ -281,8 +302,9 @@ pub async fn accept(
     let line_tls13 = shared.proxies[session.frontend].binds[bind]
         .tls_versions(None)
         .1;
+    let mut transcript = Transcript::default();
     let result = transport
-        .accept_tls(|hello| {
+        .accept_tls(&mut transcript, |hello| {
             offer.tls13 = line_tls13
                 && hello
                     .cipher_suites()
@@ -308,7 +330,17 @@ pub async fn accept(
         for counters in [front, listener] {
             counters.lock().ssl_failed_handshakes += 1;
         }
-        return Err(failure(error, offer, transport));
+        let outcome = offer.outcome;
+        let failure = failure(error, offer, transport);
+        let mut data = data(shared, &transcript, chosen.as_ref(), None, line_tls13);
+        data.error_text = queued(outcome, &failure);
+        data.error = data
+            .error_text
+            .as_deref()
+            .and_then(|text| u32::from_str_radix(text.get(6..14)?, 16).ok())
+            .unwrap_or(0);
+        session.tls = Some(Box::new(data));
+        return Err(failure);
     }
     let resumed = transport
         .tls()
@@ -326,16 +358,13 @@ pub async fn accept(
         let mut totals = shared.totals.lock();
         totals.ssl_key_rate.count(now);
     }
-    if let Some(chosen) = chosen {
-        let certificate = shared.proxies[session.frontend].binds[bind]
-            .tls
-            .instances
-            .get(chosen.instance)
-            .and_then(|i| i.entry.certificate.as_ref());
-        if let Some(data) = certificate {
-            let outcome = chosen.verification.outcome();
-            session.tls = Some(Box::new(info(transport, &data.certificate, outcome)));
-        }
-    }
+    let data = data(
+        shared,
+        &transcript,
+        chosen.as_ref(),
+        Some(transport),
+        line_tls13,
+    );
+    session.tls = Some(Box::new(data));
     Ok(())
 }

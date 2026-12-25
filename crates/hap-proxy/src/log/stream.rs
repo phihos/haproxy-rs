@@ -13,7 +13,8 @@ use hap_http::message::{Block, Message, RequestLine};
 use hap_net::ErrorCode;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
-use hap_sample::{Addresses, Context, LocalTime, Names};
+use hap_sample::{Addresses, ConnectionError, Context, LocalTime, Names};
+use hap_tls::connection::ConnectionData;
 
 use super::{Counted, ERR, INFO, Needs};
 use crate::runtime::Shared;
@@ -251,6 +252,28 @@ pub(crate) fn session_error(
     termination: [u8; 2],
     received: bool,
 ) {
+    let code = ErrorCode::None;
+    failed_session(shared, session, status, termination, received, code);
+}
+
+/// What `fc_err` and its siblings give for `code`.
+pub(crate) fn connection_error(code: ErrorCode) -> ConnectionError {
+    ConnectionError {
+        number: code.number(),
+        name: code.name(),
+        text: code.text(),
+    }
+}
+
+/// [`session_error`] of a connection with the error `code`.
+fn failed_session(
+    shared: &Shared,
+    session: &mut Session,
+    status: u16,
+    termination: [u8; 2],
+    received: bool,
+    code: ErrorCode,
+) {
     let at = session.frontend;
     let proxy = &shared.proxies[at];
     if !received && proxy.options.on.contains(Flags::DONTLOGNULL) {
@@ -274,6 +297,7 @@ pub(crate) fn session_error(
         status,
         termination,
         close,
+        code,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -333,7 +357,7 @@ pub(crate) fn handshake_error(
         return;
     }
     if compiled(&proxy.logging.error).is_some() {
-        session_error(shared, session, 0, *b"PR", true);
+        failed_session(shared, session, 0, *b"PR", true, code);
         return;
     }
     let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
@@ -379,9 +403,22 @@ struct Failed<'a> {
     status: u16,
     termination: [u8; 2],
     close: i64,
+    code: ErrorCode,
 }
 
 impl Context for Failed<'_> {
+    fn client_is_tls(&self) -> bool {
+        crate::tls::on_line(self.shared, self.session)
+    }
+
+    fn tls(&self) -> Option<&ConnectionData> {
+        self.session.tls.as_deref()
+    }
+
+    fn connection_error(&self) -> Option<ConnectionError> {
+        Some(connection_error(self.code))
+    }
+
     fn bufsize(&self) -> usize {
         self.shared.global.tune.bufsize as usize
     }
@@ -463,7 +500,10 @@ impl LogContext for Failed<'_> {
     }
 
     fn ssl_cipher(&self) -> Option<&[u8]> {
-        self.session.tls.as_ref().map(|t| t.cipher.as_bytes())
+        self.session
+            .tls
+            .as_ref()
+            .map(|t| t.cipher_name().as_bytes())
     }
 
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {

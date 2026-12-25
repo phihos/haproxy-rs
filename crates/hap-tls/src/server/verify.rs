@@ -33,22 +33,42 @@ pub struct Outcome {
     pub presented: bool,
 }
 
-/// The [`Outcome`] of one connection.
+/// What the handshake of one connection found: the [`Outcome`] and the
+/// certificates it was reached with.
 #[derive(Debug, Default)]
-pub struct Verification(Mutex<Outcome>);
+pub struct Verification(Mutex<Found>);
+
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub outcome: Outcome,
+    /// The certificate the client sent, refused or not.
+    pub leaf: Option<Arc<Certificate>>,
+    /// The end of the chain built from it.
+    pub root: Option<Arc<Certificate>>,
+    /// The group of the session which was taken up, which TLS 1.2 keeps.
+    pub session_group: Option<u16>,
+}
 
 impl Verification {
-    fn lock(&self) -> MutexGuard<'_, Outcome> {
+    fn lock(&self) -> MutexGuard<'_, Found> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn outcome(&self) -> Outcome {
-        *self.lock()
+        self.lock().outcome
+    }
+
+    pub fn found(&self) -> Found {
+        self.lock().clone()
     }
 
     /// Some error was found, ignored or not.
     pub fn failed(&self) -> bool {
-        self.lock().result != 0
+        self.lock().outcome.result != 0
+    }
+
+    pub(super) fn set_session_group(&self, group: u16) {
+        self.lock().session_group = Some(group);
     }
 }
 
@@ -173,11 +193,13 @@ impl ClientCertVerifier for Verifier {
             .take(chain::MAX_SENT)
             .map(|der| chain::info(der).ok_or_else(unreadable))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut outcome = self.verification.lock();
+        let mut found = self.verification.lock();
+        found.leaf = Some(Arc::new(leaf.certificate.clone()));
+        let outcome = &mut found.outcome;
         outcome.presented = true;
         let mut refused = 0;
         let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
-        let good = chain::verify(&self.trust, &leaf, &sent, now, &mut |depth, code| {
+        let report = &mut |depth: usize, code: u32| {
             outcome.result = code;
             let ignored = if depth > 0 {
                 if outcome.ca_error == 0 {
@@ -197,7 +219,9 @@ impl ClientCertVerifier for Verifier {
                 refused = code;
             }
             go_on
-        });
+        };
+        let (good, root) = chain::verify_chain(&self.trust, &leaf, &sent, now, report);
+        found.root = Some(Arc::new(root.certificate.clone()));
         if good {
             Ok(ClientCertVerified::assertion())
         } else {

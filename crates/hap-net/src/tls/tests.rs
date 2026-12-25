@@ -120,7 +120,7 @@ fn data_arrives_whole_for_a_slow_reader_and_ends_with_close_notify() {
             assert_eq!(got, expected);
         });
         transport
-            .accept_tls(|_| Ok(server()))
+            .accept_tls(&mut Default::default(), |_| Ok(server()))
             .await
             .expect("handshake");
         let mut ping = [0; 4];
@@ -139,14 +139,18 @@ fn a_refused_hello_and_garbage_fail_the_handshake() {
         let client = client(theirs, |stream| {
             stream.write_all(b"x").expect_err("refused")
         });
-        let refused = transport.accept_tls(|_| Err(112)).await;
+        let refused = transport
+            .accept_tls(&mut Default::default(), |_| Err(112))
+            .await;
         assert!(matches!(refused, Err(crate::HandshakeError::Refused)));
         let error = client.join().expect("client");
         assert!(error.to_string().contains("UnrecognisedName"), "{error}");
 
         let (mut transport, mut theirs) = pair();
         theirs.write_all(b"GET / HTTP/1.1\r\n\r\n").expect("write");
-        let failed = transport.accept_tls(|_| Ok(server())).await;
+        let failed = transport
+            .accept_tls(&mut Default::default(), |_| Ok(server()))
+            .await;
         assert!(matches!(
             failed,
             Err(crate::HandshakeError::Tls { first, .. }) if first.starts_with(b"GET ")

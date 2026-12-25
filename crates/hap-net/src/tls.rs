@@ -23,6 +23,51 @@ use tokio::io::unix::AsyncFd;
 const PIECE: usize = 32 * 1024;
 /// How much of a client's first bytes is kept to tell what it spoke.
 const FIRST: usize = 11;
+/// How much of each side's handshake is kept.
+const TRANSCRIPT: usize = 64 * 1024;
+
+/// The bytes of a handshake as they were on the wire, the plaintext messages
+/// of which say what rustls does not tell.
+#[derive(Debug, Default)]
+pub struct Transcript {
+    pub received: Vec<u8>,
+    pub sent: Vec<u8>,
+}
+
+fn keep(into: &mut Vec<u8>, bytes: &[u8]) {
+    let room = TRANSCRIPT.saturating_sub(into.len()).min(bytes.len());
+    into.extend_from_slice(&bytes[..room]);
+}
+
+/// A socket of which what goes through is kept.
+struct Recorded<'a> {
+    wire: Wire<'a>,
+    into: Option<&'a mut Vec<u8>>,
+}
+
+impl Read for Recorded<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.wire.read(buf)?;
+        if let Some(into) = &mut self.into {
+            keep(into, &buf[..read]);
+        }
+        Ok(read)
+    }
+}
+
+impl Write for Recorded<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.wire.write(buf)?;
+        if let Some(into) = &mut self.into {
+            keep(into, &buf[..written]);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// The socket as rustls reads and writes it, without waiting.
 struct Wire<'a> {
@@ -91,13 +136,27 @@ impl Tls {
         io: &AsyncFd<Socket>,
         more: bool,
     ) -> Poll<io::Result<()>> {
+        self.poll_flush_keeping(cx, io, more, None)
+    }
+
+    /// [`Tls::poll_flush`], with what goes out copied to `sent`.
+    fn poll_flush_keeping(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+        more: bool,
+        mut sent: Option<&mut Vec<u8>>,
+    ) -> Poll<io::Result<()>> {
         while self.conn.wants_write() {
             let mut guard = ready!(io.poll_write_ready(cx))?;
             let conn = &mut self.conn;
             let written = guard.try_io(|io| {
-                conn.write_tls(&mut Wire {
-                    socket: io.get_ref(),
-                    more,
+                conn.write_tls(&mut Recorded {
+                    wire: Wire {
+                        socket: io.get_ref(),
+                        more,
+                    },
+                    into: sent.as_deref_mut(),
                 })
             });
             match written {
@@ -257,21 +316,6 @@ pub enum HandshakeError {
     OldVersion,
 }
 
-/// Reads keeping the first bytes.
-struct Sniffing<'a, 'b> {
-    wire: Wire<'a>,
-    first: &'b mut Vec<u8>,
-}
-
-impl Read for Sniffing<'_, '_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.wire.read(buf)?;
-        let room = FIRST.saturating_sub(self.first.len()).min(read);
-        self.first.extend_from_slice(&buf[..room]);
-        Ok(read)
-    }
-}
-
 /// Whether a ClientHello is of TLS 1.1 or earlier, by its `legacy_version`
 /// after the headers of the record and the message. rustls would complain
 /// about the suites first.
@@ -292,10 +336,10 @@ fn plain_alert(socket: &Socket, description: u8) {
 /// Cancelling it leaves the connection unusable.
 pub(crate) async fn accept(
     io: &AsyncFd<Socket>,
+    transcript: &mut Transcript,
     choose: impl FnOnce(&ClientHello<'_>) -> Result<Arc<ServerConfig>, u8>,
 ) -> Result<Tls, HandshakeError> {
     let socket = io.get_ref();
-    let mut first = Vec::new();
     let mut acceptor = Acceptor::default();
     let accepted = loop {
         let read = loop {
@@ -303,14 +347,14 @@ pub(crate) async fn accept(
                 error,
                 hello: false,
             })?;
-            let first = &mut first;
+            let received = &mut transcript.received;
             let read = guard.try_io(|io| {
-                acceptor.read_tls(&mut Sniffing {
+                acceptor.read_tls(&mut Recorded {
                     wire: Wire {
                         socket: io.get_ref(),
                         more: false,
                     },
-                    first,
+                    into: Some(received),
                 })
             });
             match read {
@@ -325,12 +369,16 @@ pub(crate) async fn accept(
                 Err(_would_block) => {}
             }
         };
+        let first = transcript
+            .received
+            .get(..FIRST)
+            .unwrap_or(&transcript.received);
         match acceptor.accept() {
             Ok(Some(accepted)) => break accepted,
             Ok(None) if read == 0 => return Err(HandshakeError::Closed { hello: false }),
             Ok(None) => {}
             Err((error, mut alert)) => {
-                if old_version(&first) {
+                if old_version(first) {
                     plain_alert(socket, 70);
                     return Err(HandshakeError::OldVersion);
                 }
@@ -338,10 +386,16 @@ pub(crate) async fn accept(
                     socket,
                     more: false,
                 });
+                let first = first.to_vec();
                 return Err(HandshakeError::Tls { error, first });
             }
         }
     };
+    let first = transcript
+        .received
+        .get(..FIRST)
+        .unwrap_or(&transcript.received)
+        .to_vec();
     if old_version(&first) {
         plain_alert(socket, 70);
         return Err(HandshakeError::OldVersion);
@@ -371,7 +425,7 @@ pub(crate) async fn accept(
         _guard: None,
     };
     tls.conn.set_buffer_limit(Some(2 * PIECE));
-    finish(io, &mut tls, first).await?;
+    finish(io, &mut tls, first, transcript).await?;
     Ok(tls)
 }
 
@@ -394,15 +448,21 @@ pub(crate) async fn connect(
         _guard: None,
     };
     tls.conn.set_buffer_limit(Some(2 * PIECE));
-    finish(io, &mut tls, Vec::new()).await?;
+    finish(io, &mut tls, Vec::new(), &mut Transcript::default()).await?;
     Ok(tls)
 }
 
 /// Exchanges the rest of the handshake, the tickets included.
-async fn finish(io: &AsyncFd<Socket>, tls: &mut Tls, first: Vec<u8>) -> Result<(), HandshakeError> {
+async fn finish(
+    io: &AsyncFd<Socket>,
+    tls: &mut Tls,
+    first: Vec<u8>,
+    transcript: &mut Transcript,
+) -> Result<(), HandshakeError> {
     let io_error = |error| HandshakeError::Io { error, hello: true };
     loop {
-        std::future::poll_fn(|cx| tls.poll_flush(cx, io, false))
+        let sent = &mut transcript.sent;
+        std::future::poll_fn(|cx| tls.poll_flush_keeping(cx, io, false, Some(&mut *sent)))
             .await
             .map_err(io_error)?;
         if !tls.conn.is_handshaking() {
@@ -410,10 +470,14 @@ async fn finish(io: &AsyncFd<Socket>, tls: &mut Tls, first: Vec<u8>) -> Result<(
         }
         let mut guard = io.readable().await.map_err(io_error)?;
         let conn = &mut tls.conn;
+        let received = &mut transcript.received;
         let read = guard.try_io(|io| {
-            conn.read_tls(&mut Wire {
-                socket: io.get_ref(),
-                more: false,
+            conn.read_tls(&mut Recorded {
+                wire: Wire {
+                    socket: io.get_ref(),
+                    more: false,
+                },
+                into: Some(received),
             })
         });
         match read {

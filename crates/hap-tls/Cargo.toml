@@ -20,4 +20,5 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 rustls-graviola = "0.4"
 chacha20 = { version = "0.10.2", features = ["zeroize"] }
 zeroize = "1"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
 thiserror = "2"

@@ -30,6 +30,7 @@ pub(crate) const TABLES: &[&[Conv]] = &[
     map::TABLE,
     var::TABLE,
     crate::fetch::PROXY_CONVERTERS,
+    crypto::TABLE,
     crypto::LATER,
     packet::LATER,
     protocols::LATER,

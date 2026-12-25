@@ -2,6 +2,8 @@
 
 pub mod algorithms;
 pub mod client;
+pub mod connection;
+pub mod hello;
 pub mod pem;
 pub mod quic;
 pub mod server;

@@ -25,6 +25,8 @@ pub struct GeneralName {
 
 /// The canonical form of the `Name` at the start of `bytes`.
 pub fn directory(bytes: &[u8]) -> Result<Vec<u8>, DerError> {
+    // Of the types a certificate's own names may have.
+    crate::x509::parse_name(bytes).ok_or(DerError::OtherType)?;
     let mut sets = Der::new(bytes).enter(der::SEQUENCE)?;
     let mut out = Vec::new();
     while !sets.is_empty() {
@@ -53,8 +55,10 @@ pub fn parse(value: Value) -> Result<GeneralName, DerError> {
     }
     let kind = value.tag & 0x1f;
     let constructed = value.tag & 0x20 != 0;
-    // `otherName`, `x400Address`, `directoryName` and `ediPartyName`.
-    if constructed != matches!(kind, 0 | 3 | 4 | 5) {
+    // `otherName`, `x400Address`, `directoryName` and `ediPartyName`; the
+    // strings may come in pieces.
+    let piecewise = matches!(kind, EMAIL | DNS | URI | ADDRESS);
+    if constructed != matches!(kind, 0 | 3 | 4 | 5) && !piecewise {
         return Err(DerError::WrongTag);
     }
     let mut type_id = Vec::new();
@@ -64,9 +68,14 @@ pub fn parse(value: Value) -> Result<GeneralName, DerError> {
             type_id = fields.expect(der::OID)?.content.to_vec();
             let explicit = fields.expect(der::context(0))?;
             fields.end()?;
+            let inner = Der::new(explicit.content).field()?;
+            if inner.tag & 0x20 == 0 {
+                der::primitive(inner)?;
+            }
             explicit.content.to_vec()
         }
         DIRECTORY => directory(value.content)?,
+        _ if piecewise => der::string(value, 5)?,
         _ => value.content.to_vec(),
     };
     Ok(GeneralName {

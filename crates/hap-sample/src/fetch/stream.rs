@@ -310,9 +310,27 @@ pub(super) const LATER: &[Fetch] = &[
     later_fetch("bc_http_major", NONE, None, T::Sint, U::L4SRV),
     later_fetch("bc_nb_streams", NONE, None, T::Sint, U::L5SRV),
     later_fetch("bc_settings_streams_limit", NONE, None, T::Sint, U::L5SRV),
-    later_fetch("fc_err", NONE, None, T::Sint, U::L4CLI),
-    later_fetch("fc_err_name", NONE, None, T::Str, U::L4CLI),
-    later_fetch("fc_err_str", NONE, None, T::Str, U::L4CLI),
+    fetch("fc_err", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| {
+        ctx.connection_error().is_some_and(|error| {
+            smp.set_sint(error.number.into());
+            smp.flags = 0;
+            true
+        })
+    }),
+    fetch("fc_err_name", NONE, None, T::Str, U::L4CLI, |_, smp, ctx| {
+        ctx.connection_error().is_some_and(|error| {
+            smp.set_str(error.name);
+            smp.flags = 0;
+            true
+        })
+    }),
+    fetch("fc_err_str", NONE, None, T::Str, U::L4CLI, |_, smp, ctx| {
+        ctx.connection_error().is_some_and(|error| {
+            smp.set_str(error.text);
+            smp.flags = 0;
+            true
+        })
+    }),
     later_fetch("fc_glitches", NONE, None, T::Sint, U::L4CLI),
     later_fetch("fc_http_major", NONE, None, T::Sint, U::L4CLI),
     later_fetch("fc_nb_streams", NONE, None, T::Sint, U::L4CLI),

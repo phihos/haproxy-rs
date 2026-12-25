@@ -67,6 +67,22 @@ impl DerError {
     }
 }
 
+/// The content of a string in the place of `value`, which BER lets come in
+/// pieces; OpenSSL does not mind of what kind those are (`asn1_collect()`).
+pub fn string(value: Value, depth: u8) -> Result<Vec<u8>, DerError> {
+    if value.tag & CONSTRUCTED == 0 {
+        return Ok(value.content.to_vec());
+    }
+    let mut pieces = Der::new(value.content);
+    let mut out = Vec::new();
+    while !pieces.is_empty() {
+        let piece = pieces.any()?;
+        let depth = depth.checked_sub(1).ok_or(DerError::WrongTag)?;
+        out.extend(string(piece, depth)?);
+    }
+    Ok(out)
+}
+
 /// The bit of an identifier that says the content is made of values.
 const CONSTRUCTED: u8 = 0x20;
 pub const BOOLEAN: u8 = 0x01;
@@ -297,12 +313,12 @@ pub fn bits(content: &[u8]) -> u32 {
 /// The dotted form of an OBJECT IDENTIFIER, empty when it is malformed.
 pub fn oid_text(content: &[u8]) -> String {
     let mut out = String::new();
-    let mut value: u64 = 0;
+    let mut value: u128 = 0;
     for (i, &b) in content.iter().enumerate() {
-        if value > u64::MAX >> 8 {
+        if value > u128::MAX >> 8 {
             return String::new();
         }
-        value = value << 7 | u64::from(b & 0x7f);
+        value = value << 7 | u128::from(b & 0x7f);
         if b & 0x80 != 0 {
             if i + 1 == content.len() {
                 return String::new();

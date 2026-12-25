@@ -72,3 +72,36 @@ fn numbers() {
     );
     assert_eq!(without_grease(b"\x00\x1d\x00\x17", 3), b"\x00\x1d\x00");
 }
+
+/// What the reference showed of client certificates with odd names, by
+/// `ssl_c_s_dn`, `ssl_c_s_dn(,0,rfc2253)`, `ssl_c_san`, `ssl_c_policies`,
+/// `ssl_c_sig_alg` and `ssl_c_key_alg`, each in hexadecimal and `-` for none.
+#[test]
+fn shown_as_c_shows_it() {
+    let hex = |bytes: Option<Vec<u8>>| {
+        bytes.map_or("-".to_string(), |b| {
+            b.iter().map(|b| format!("{b:02X}")).collect()
+        })
+    };
+    let records = include_str!("testdata/shown.txt");
+    assert!(records.lines().count() > 10);
+    for record in records.lines() {
+        let mut fields = record.split(' ');
+        let der = fields.next().expect("certificate");
+        let der: Vec<u8> = (0..der.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&der[i..i + 2], 16).expect("hex"))
+            .collect();
+        let certificate = Certificate::parse(&der).expect("parses");
+        let shown = [
+            hex(dn_oneline(&certificate.subject, 16384)),
+            hex(dn_rfc2253(&certificate.subject)),
+            hex(subject_alt_names(&certificate, 16383)),
+            hex(policies(&certificate, b"", 16384)),
+            hex(signature_algorithm_name(&certificate).map(|n| n.into())),
+            hex(key_algorithm_name(&certificate).map(|n| n.into())),
+        ];
+        let wanted: Vec<&str> = fields.collect();
+        assert_eq!(shown.as_slice(), wanted.as_slice(), "{record}");
+    }
+}

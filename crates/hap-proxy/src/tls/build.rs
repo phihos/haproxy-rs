@@ -141,6 +141,7 @@ fn line(
         let versions = bind.tls_versions(*entry);
         instances.push(InstanceSpec {
             data,
+            name: &instance.entry.path,
             context: context(store, tls, *entry, versions, alpn),
         });
     }
