@@ -1,5 +1,5 @@
 title = "A client connection stays in CLOSE_WAIT when requests go to an HTTP/2 server"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["samples-connection"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/"]
