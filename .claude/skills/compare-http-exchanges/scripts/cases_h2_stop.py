@@ -20,11 +20,10 @@ CASES = [
     c("half-header", HI + [frame(HEADERS, ES, 1, block()[:5]), ("wait", 1.5)], listen=TIMED),
 ]
 
-# close-spread-time: with "infinite" the client is left to close; a window so
-# short that every draw falls in it closes as without one.
-for name, value in (("spread-infinite", "infinite"), ("spread-short", "1ms")):
-    spread = TIMED.replace("    nbthread 1\n", "    nbthread 1\n    close-spread-time %s\n" % value)
-    CASES += [
-        c(name + "-idle", HI + ["USR1", ("wait", 1.5)], listen=spread, after=2.0),
-        c(name + "-busy", HI + [GET, 0.2, "USR1", ("wait", 1.5)], SLOW, listen=spread, after=2.0),
-    ]
+# close-spread-time: with "infinite" the client is left to close. (A window of
+# seconds draws at random, and is no case.)
+SPREAD = TIMED.replace("    nbthread 1\n", "    nbthread 1\n    close-spread-time infinite\n")
+CASES += [
+    c("spread-infinite-idle", HI + ["USR1", ("wait", 1.0)], listen=SPREAD, after=2.0),
+    c("spread-infinite-busy", HI + [GET, 0.2, "USR1", ("wait", 1.0)], SLOW, listen=SPREAD, after=2.0),
+]

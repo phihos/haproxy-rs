@@ -67,15 +67,16 @@ impl Timers {
         let after = |limit: Option<Duration>| limit.map(|l| now + l);
         self.deadline = if conn.attached != 0 {
             None
-        } else if conn.pending() != 0 || !conn.senders.is_empty() {
-            after(self.client)
         } else if conn.goaway_sent || conn.goaway_failed {
-            // Not reset if it is running already.
+            // Not reset if it is running already: C looks once the GOAWAY is
+            // out, and more of the client's frames renew nothing.
             let fin = after(self.fin);
             fin.into_iter()
                 .chain(self.deadline)
                 .min()
                 .or(after(self.client))
+        } else if conn.pending() != 0 || !conn.senders.is_empty() {
+            after(self.client)
         } else {
             let idle = if conn.max_id > 0 && !buffered && self.keep_alive.is_some() {
                 self.keep_alive
