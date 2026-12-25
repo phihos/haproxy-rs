@@ -286,10 +286,12 @@ impl Table {
                 if expire != place.0 || held {
                     // used since it was queued, or in use: queue it again
                     let again = self.queue(&mut bucket, &entry, expire);
-                    // One that was touched may still be the oldest.
-                    if !held && next.is_none_or(|n| tick::is_before(again.0, n.0)) {
-                        next = Some(again);
-                    }
+                    // It may still be the oldest, and is then the next one
+                    // again. C: stktable_trash_oldest, after `requeue`
+                    next = next
+                        .or_else(|| bucket.place_from((0, 0)))
+                        .filter(|n| !tick::is_before(again.0, n.0))
+                        .or(Some(again));
                 } else {
                     bucket.keys.remove(&entry.key[..]);
                     self.used.fetch_sub(1, Ordering::Relaxed);

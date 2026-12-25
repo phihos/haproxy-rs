@@ -185,9 +185,9 @@ def cases(seed, count, names):
         size = r.choice([1, 2, 3, 4, 5, 8, 12, 30])
         expire = r.choice([0, 0, 10, 100, 1000, 1000, 100000])
         nopurge = int(r.random() < 0.1)
-        # Entries are only held in a table with room for every key: ours differs in a full one.
+        # With entries held, a small table is full of them.
         holds = r.random() < 0.4
-        size = KEYS + 1 if holds else size
+        size = r.choice([size, size, KEYS + 1]) if holds else size
         yield f"N {now} {size} {expire} {nopurge}"
         used = names[:r.choice([3, 6, min(size + 2, KEYS), KEYS])]
         for _ in range(r.randrange(10, 80)):
