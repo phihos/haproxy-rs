@@ -76,6 +76,6 @@ Identical configurations are a measure of their own beside the tests: one place 
 The reading of a section is split from the large item that runs it.
 
 Checks take turns: `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <item>` waits for a lock and runs with priority; merges and exact time measurements go through it as well. Implementers once waited an hour and a half for a
-load average that never came. At most three work at a time on four cores. Two cases depend on the clock (`port/configs/auth-crypt-methods.cfg` above ten milliseconds, `lua-keywords.cfg` when the second changes): if they are all that differs, repeat.
+load average that never came. At most three work at a time on four cores. One case depends on the clock: `port/configs/auth-crypt-methods.cfg` warns only above ten milliseconds. If that is all that differs, repeat.
 
 `merge_queue.sh` beside this file merges in turn with the checks and repeats a merge only when the two clock cases are all that was refused. Run it in the background and commit nothing to `main` until it ends.
