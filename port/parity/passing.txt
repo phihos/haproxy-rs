@@ -105,6 +105,7 @@ reg-tests/filters/lua-per-thread.vtc
 reg-tests/filters/lua-resume.vtc
 reg-tests/filters/lua-retry.vtc
 reg-tests/http-capture/multiple_headers.vtc
+reg-tests/http-cookies/cookie_insert_indirect.vtc
 reg-tests/http-cookies/h2_cookie_concat.vtc
 reg-tests/http-errorfiles/errorfiles.vtc
 reg-tests/http-errorfiles/errorloc.vtc

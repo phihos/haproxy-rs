@@ -1,5 +1,5 @@
 title = "Persistence: cookies, use-server, forced and ignored"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["server-queues"]
 touches = ["crates/hap-proxy/src/persistence/"]
