@@ -12,7 +12,7 @@ use hap_lua::api::{
 use hap_sample::Direction;
 
 use super::host::{FilterView, StreamHost, change_pattern, proc_var, warning};
-use super::{Engine, eprint_bytes, send_line, task};
+use super::{Engine, send_line, task};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 
@@ -58,8 +58,8 @@ impl Host for StartHost<'_> {
 
 /// `ha_alert()`, which adds nothing to the message.
 fn alert(message: &[u8]) {
-    let head = format!("[ALERT]    ({}) : ", std::process::id());
-    eprint_bytes(&[head.as_bytes(), message].concat());
+    let message = message.strip_suffix(b"\n").unwrap_or(message);
+    crate::usermsgs::say("ALERT", b"", message, false);
 }
 
 /// The lines of the proxies which declare a script's filter: the proxy, the place among its filters, the name

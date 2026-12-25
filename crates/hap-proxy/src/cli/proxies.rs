@@ -75,11 +75,9 @@ pub(crate) fn announce(
     message: &str,
     logged: Option<&str>,
 ) {
-    let pid = std::process::id();
-    if alert {
-        eprintln!("[ALERT]    ({pid}) : {message}");
-    } else {
-        eprintln!("[WARNING]  ({pid}) : {message}");
+    let label = if alert { "ALERT" } else { "WARNING" };
+    crate::usermsgs::say(label, b"", message.as_bytes(), shared.quiet);
+    if !alert {
         shared.warnings.fetch_add(1, Ordering::Relaxed);
     }
     log::proxy_event(shared, proxy, level, logged.unwrap_or(message));

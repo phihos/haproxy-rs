@@ -122,7 +122,7 @@ pub(crate) fn report_blocked(stream: &Stream<'_>) {
         String::from_utf8_lossy(&backend.name),
         String::from_utf8_lossy(server),
     );
-    eprintln!("[ALERT]    ({}) : {message}", std::process::id());
+    crate::usermsgs::say("ALERT", b"", message.as_bytes(), shared.quiet);
     crate::log::proxy_event(shared, backend, 1, &message);
 }
 

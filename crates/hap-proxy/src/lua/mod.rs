@@ -370,8 +370,7 @@ pub(crate) fn send_error(shared: &Shared, proxy: Option<usize>, parts: &[&[u8]])
     let message = parts.concat();
     send(shared, proxy, ERR, &message);
     if speaks(shared) {
-        let head = format!("[ALERT]    ({}) : ", std::process::id());
-        eprint_bytes(&[head.as_bytes(), &message, b"\n"].concat());
+        crate::usermsgs::say("ALERT", b"", &message, false);
     }
 }
 

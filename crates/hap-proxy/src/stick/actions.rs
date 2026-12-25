@@ -202,9 +202,7 @@ impl Stream<'_> {
                 shared.local_time,
             );
         }
-        if !shared.quiet {
-            eprintln!("[ALERT]    ({}) : {message}", std::process::id());
-        }
+        crate::usermsgs::say("ALERT", b"", message.as_bytes(), shared.quiet);
         None
     }
 }

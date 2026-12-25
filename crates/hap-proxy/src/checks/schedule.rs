@@ -70,9 +70,7 @@ pub fn record(
     let weight = run.settings().weight;
     line.extend_from_slice(format!(", status: {}", after.counts(weight)).as_bytes());
     let message = format!("{}.", String::from_utf8_lossy(&line));
-    if !shared.quiet {
-        eprintln!("[WARNING]  ({}) : {message}", std::process::id());
-    }
+    crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
     shared
         .warnings
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

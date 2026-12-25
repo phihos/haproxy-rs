@@ -105,7 +105,11 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 ## Commands which add and remove things
 
 - What the reference answers and logs for one command can depend on what ran before it on the same thread. One
-  command on a freshly started process shows what the command itself says.
+  command on a freshly started process shows what the command itself says. To compare sequences, and what each
+  writes to standard error, run both with `nbthread 1`: which thread said what is then no longer chance.
+- Random sequences of commands (add, delete, rename, purge, set, wait) against both processes, stopping each pair at
+  its first different answer and then dropping commands from the history while it still differs, find what tables of
+  cases do not: the order of keywords on a server line, and what one command leaves to the next.
 - `help` in `cli_compare.py` is cut to the commands our `expert-mode on;help` lists: a line which differs only there
   usually means that we list a command twice.
 - Load it: keep-alive clients on several threads while other connections add, rename, disable, delete and purge

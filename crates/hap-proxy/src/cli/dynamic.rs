@@ -12,6 +12,7 @@ use super::proxies::find;
 use crate::checks;
 use crate::server::dynamic::{self, Refusal, notice};
 use crate::server::state::Change;
+use crate::usermsgs;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -64,13 +65,11 @@ fn split(text: &[u8]) -> Result<(&[u8], &[u8]), Reply> {
     }
 }
 
-/// Writes what was said of a command to the standard error, as C does, and
-/// returns it as the answer has it.
+/// Says what was found wrong or done with a server which is being added.
 struct Messages<'a> {
     shared: &'a crate::runtime::Shared,
     /// `'server backend/name' : `, until a message has carried it.
     context: Vec<u8>,
-    answer: Vec<u8>,
 }
 
 impl Messages<'_> {
@@ -83,17 +82,7 @@ impl Messages<'_> {
         } else {
             std::mem::take(&mut self.context)
         };
-        if !self.shared.quiet {
-            eprintln!(
-                "{:<11}({}) : CLI : {}{}",
-                format!("[{label}]"),
-                std::process::id(),
-                String::from_utf8_lossy(&context),
-                String::from_utf8_lossy(own)
-            );
-        }
-        self.answer.extend_from_slice(own);
-        self.answer.push(b'\n');
+        usermsgs::say(label, &context, own, self.shared.quiet);
     }
 
     fn all(&mut self, said: &[Said]) {
@@ -104,6 +93,7 @@ impl Messages<'_> {
 }
 
 fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
+    usermsgs::clear(true);
     client.require(AccessLevel::Admin)?;
     if args.get(2) == b"help" {
         return Ok(Reply::Output(HELP.into()));
@@ -151,11 +141,10 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
     let mut messages = Messages {
         shared: &shared,
         context: [b"'server ", &proxy.name[..], b"/", name, b"' : "].concat(),
-        answer: Vec::new(),
     };
     messages.all(&said);
     let Some(mut server) = server else {
-        return Err(error(messages.answer));
+        return Err(error(usermsgs::take()));
     };
     if server.id == 0 {
         server.id = dynamic::free_id(proxy);
@@ -171,11 +160,11 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
     );
     if let Err(why) = made {
         messages.say("ALERT", why.as_bytes());
-        return Err(error(messages.answer));
+        return Err(error(usermsgs::take()));
     }
     if let Err(why) = checks::refusal_of(proxy, &server) {
         messages.say("ALERT", why.as_bytes());
-        return Err(error(messages.answer));
+        return Err(error(usermsgs::take()));
     }
     let tls = &shared.tls.certificates;
     tls.state().add_server(&shared.global, at, number, &server);
@@ -193,7 +182,7 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         messages.say("WARNING", b"Ignoring cookie as HTTP mode is disabled.");
     }
     messages.say("NOTICE", b"New server registered.");
-    Ok(info(messages.answer))
+    Ok(info(usermsgs::take()))
 }
 
 /// The server `track` names, which the parser has found.
@@ -250,10 +239,9 @@ fn del_server(client: &mut Client, args: &Args<'_>) -> Answer {
     Ok(info("Server deleted.\n"))
 }
 
-/// Puts the server into maintenance, as a removal in the background does, and
-/// says what C then puts in front of the messages that follow. The caller
-/// holds [`Shared::changes`](crate::runtime::Shared).
-fn set_maint(client: &Client, server: (usize, usize)) -> &'static str {
+/// Puts the server into maintenance, as a removal in the background does. The
+/// caller holds [`Shared::changes`](crate::runtime::Shared).
+fn set_maint(client: &Client, server: (usize, usize)) {
     let run = &client.shared.states[server.0].servers[server.1];
     if !run.settings().maint {
         checks::command_held(
@@ -261,9 +249,7 @@ fn set_maint(client: &Client, server: (usize, usize)) -> &'static str {
             server,
             &[Change::Maint(true), Change::Drain(false)],
         );
-        return "CLI : ";
     }
-    ""
 }
 
 /// Flags the server, which the purge task then removes.
@@ -281,21 +267,18 @@ fn purge_server(client: &mut Client, args: &Args<'_>) -> Answer {
     // From finding it to removing it: another client may ask the same.
     let _one_at_a_time = shared.changes.lock();
     let server = named(client, args.get(2))?;
-    let by = match dynamic::removable(&shared, server, true) {
-        Err(refusal @ Refusal::Never(_)) => return Err(removal_refused(refusal)),
-        _ => set_maint(client, server),
-    };
+    if let Err(refusal @ Refusal::Never(_)) = dynamic::removable(&shared, server, true) {
+        return Err(removal_refused(refusal));
+    }
+    set_maint(client, server);
     let name = name_of(client, server);
     if dynamic::removable(&shared, server, false).is_ok() {
         dynamic::remove(&shared, server);
-        notice(&shared, &format!("{by}Server {name} deleted."));
+        notice(&shared, &format!("Server {name} deleted."));
         Ok(info("Server deleted.\n"))
     } else {
         flag(client, server);
-        notice(
-            &shared,
-            &format!("{by}Server '{name}' flagged for deletion."),
-        );
+        notice(&shared, &format!("Server '{name}' flagged for deletion."));
         Ok(info("Server scheduled for purge.\n"))
     }
 }
@@ -320,18 +303,15 @@ fn purge_all_servers(client: &mut Client, args: &Args<'_>) -> Answer {
             skipped += 1;
             continue;
         }
-        let by = set_maint(client, server);
+        set_maint(client, server);
         let name = name_of(client, server);
         if dynamic::removable(&shared, server, false).is_ok() {
             dynamic::remove(&shared, server);
-            notice(&shared, &format!("{by}Server '{name}' deleted."));
+            notice(&shared, &format!("Server '{name}' deleted."));
             removed += 1;
         } else {
             flag(client, server);
-            notice(
-                &shared,
-                &format!("{by}Server '{name}' flagged for deletion."),
-            );
+            notice(&shared, &format!("Server '{name}' flagged for deletion."));
             scheduled += 1;
         }
     }

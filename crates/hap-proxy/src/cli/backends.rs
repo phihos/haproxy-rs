@@ -12,6 +12,7 @@ use super::command::{Answer, Args, Client, Command, Reply, error, info};
 use super::proxies::find;
 use crate::server::backend;
 use crate::server::dynamic::{self, Refusal, notice};
+use crate::usermsgs;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -61,6 +62,7 @@ const ADD_USAGE: &str =
     "Usage: add backend <name> from <defproxy> [mode <px_mode>] [guid <val>].\n";
 
 fn add(client: &mut Client, args: &Args<'_>) -> Answer {
+    usermsgs::clear(true);
     client.require(AccessLevel::Admin)?;
     let name = args.get(2);
     if name.is_empty() {
@@ -111,15 +113,8 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
             [b"Error during backend creation : ", &why[..], b".\n"].concat(),
         )),
         Ok(made) => {
-            let mut answer = Vec::new();
             for (label, message) in &made.said {
-                if !shared.quiet {
-                    let message = String::from_utf8_lossy(message);
-                    let label = format!("[{label}]");
-                    eprintln!("{label:<11}({}) : CLI : {message}", std::process::id());
-                }
-                answer.extend_from_slice(message);
-                answer.push(b'\n');
+                usermsgs::say(label, b"", message, shared.quiet);
             }
             let text = match made.no_dynamic_servers {
                 Some(why) => {
@@ -127,14 +122,14 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
                 }
                 None => "New backend registered".to_string(),
             };
-            notice(&shared, &format!("CLI : {text}."));
-            answer.extend_from_slice(format!("{text}.\n").as_bytes());
-            Ok(info(answer))
+            notice(&shared, &format!("{text}."));
+            Ok(info(usermsgs::take()))
         }
     }
 }
 
 fn set_published(client: &mut Client, args: &Args<'_>, published: bool) -> Answer {
+    usermsgs::clear(true);
     client.require(AccessLevel::Admin)?;
     let shared = client.shared.clone();
     let _one_at_a_time = shared.changes.lock();
@@ -151,8 +146,8 @@ fn set_published(client: &mut Client, args: &Args<'_>, published: bool) -> Answe
     } else {
         "Backend unpublished."
     };
-    notice(&shared, &format!("CLI : {said}"));
-    Ok(info(format!("{said}\n")))
+    notice(&shared, said);
+    Ok(info(usermsgs::take()))
 }
 
 fn publish(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -177,10 +172,12 @@ fn delete(client: &mut Client, args: &Args<'_>) -> Answer {
     let at = dynamic::backend_removable(&shared, args.get(2), false).map_err(refused)?;
     dynamic::remove_backend(&shared, at);
     notice(&shared, "Backend deleted.");
-    Ok(info("Backend deleted.\n"))
+    // Whatever this thread has said since something cleared it.
+    Ok(info(usermsgs::take()))
 }
 
 fn purge(client: &mut Client, args: &Args<'_>) -> Answer {
+    usermsgs::clear(true);
     client.require(AccessLevel::Admin)?;
     if !args.get(3).is_empty() {
         return Err(error("Usage: purge backend <name>.\n"));
@@ -192,7 +189,7 @@ fn purge(client: &mut Client, args: &Args<'_>) -> Answer {
     match dynamic::backend_removable(&shared, name, true) {
         Ok(at) => {
             let name = String::from_utf8_lossy(&shared.proxies[at].name);
-            notice(&shared, &format!("CLI : Backend '{name}' deleted."));
+            notice(&shared, &format!("Backend '{name}' deleted."));
             dynamic::remove_backend(&shared, at);
             Ok(info("Backend deleted.\n"))
         }
@@ -200,10 +197,7 @@ fn purge(client: &mut Client, args: &Args<'_>) -> Answer {
             let at = find(&shared, name, Caps::BE).ok_or_else(|| error("No such backend.\n"))?;
             shared.states[at].to_purge.store(true, Ordering::Relaxed);
             shared.purge.notify_one();
-            notice(
-                &shared,
-                &format!("CLI : Backend '{shown}' flagged for deletion."),
-            );
+            notice(&shared, &format!("Backend '{shown}' flagged for deletion."));
             Ok(info("Backend scheduled for purge.\n"))
         }
         Err(refusal) => Err(refused(refusal)),

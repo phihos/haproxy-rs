@@ -108,8 +108,7 @@ fn data(value: Scalar) -> Option<Data> {
 
 /// `ha_warning()`
 pub(super) fn warning(message: &[u8]) {
-    let head = format!("[WARNING]  ({}) : ", std::process::id());
-    super::eprint_bytes(&[head.as_bytes(), message, b"\n"].concat());
+    crate::usermsgs::say("WARNING", b"", message, false);
 }
 
 /// `core.get_var`

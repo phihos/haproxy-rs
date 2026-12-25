@@ -248,12 +248,12 @@ impl Logs {
         if error.kind() == std::io::ErrorKind::WouldBlock {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         } else if !self.complained.swap(true, Ordering::Relaxed) {
-            eprintln!(
-                "[ALERT]    ({}) : sendmsg()/writev() failed in logger #{number}: {} (errno={})",
-                std::process::id(),
+            let message = format!(
+                "sendmsg()/writev() failed in logger #{number}: {} (errno={})",
                 hap_net::error_text(error),
                 error.raw_os_error().unwrap_or_default()
             );
+            crate::usermsgs::say("ALERT", b"", message.as_bytes(), false);
         }
     }
 }

@@ -53,16 +53,9 @@ struct Commit {
     over: bool,
 }
 
-/// A warning of a command that makes contexts, which C prefixes with where it
-/// comes from.
-pub(super) fn warn_making(shared: &Shared, text: &[u8]) {
-    warn(shared, &[b"CLI : ", text].concat());
-}
-
 /// A warning of a command, said as `ha_warning()` says it.
 pub(super) fn warn(shared: &Shared, text: &[u8]) {
-    let pid = std::process::id();
-    eprintln!("[WARNING]  ({pid}) : {}", String::from_utf8_lossy(text));
+    crate::usermsgs::say("WARNING", b"", text, false);
     shared.warnings.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -207,7 +200,7 @@ impl Commit {
         let late = |w: &[u8]| w.windows(16).any(|w| w == b"negative filters");
         said.sort_by_key(|w| late(w));
         for warning in &said {
-            warn_making(&shared, warning);
+            warn(&shared, warning);
         }
         said.iter().flat_map(|w| [w, &b"\n"[..]].concat()).collect()
     }
@@ -299,5 +292,10 @@ pub(super) fn run(lock: Lock, what: What) -> Reply {
         servers: Vec::new(),
         over: false,
     };
-    Reply::Dump(Dump::new(move |out| commit.step(out)))
+    Reply::Dump(Dump::new(move |out| {
+        crate::usermsgs::clear(true);
+        let more = commit.step(out);
+        crate::usermsgs::clear(false);
+        more
+    }))
 }

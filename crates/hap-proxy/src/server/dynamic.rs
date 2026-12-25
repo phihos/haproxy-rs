@@ -286,9 +286,7 @@ pub fn remove_backend(shared: &Shared, at: usize) {
 
 /// What `ha_notice` prints for a change.
 pub fn notice(shared: &Shared, text: &str) {
-    if !shared.quiet {
-        eprintln!("[NOTICE]   ({}) : {text}", std::process::id());
-    }
+    crate::usermsgs::say("NOTICE", b"", text.as_bytes(), shared.quiet);
 }
 
 fn name_of(shared: &Shared, (backend, at): (usize, usize)) -> String {

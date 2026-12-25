@@ -51,6 +51,7 @@ mod tcp;
 #[cfg(test)]
 mod tests;
 pub mod tls;
+mod usermsgs;
 
 use hap_core::slots::Slots;
 use std::sync::Arc;
