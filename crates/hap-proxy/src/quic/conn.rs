@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use hap_config::bind::QuicSocket;
 use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
 use hap_core::freq::tick;
@@ -32,7 +33,8 @@ use tokio::time::{Instant, sleep_until};
 use super::host::Host;
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
-use super::{BURST, Datagram, Frontend, Listening, tx_memory};
+use super::{BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, tx_memory};
+use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
@@ -46,7 +48,9 @@ pub(super) struct New {
     pub(super) socket: Socket,
     pub(super) proxy: usize,
     pub(super) bind: usize,
-    pub(super) datagrams: Rc<Datagrams>,
+    /// The listener's reader, whose socket serves a connection without its
+    /// own, and where datagrams go which are for other connections.
+    pub(super) reader: Rc<Listener>,
     pub(super) listening: Arc<Listening>,
     pub(super) frontend: Arc<Frontend>,
     pub(super) initial: Initial,
@@ -249,6 +253,18 @@ fn connection(new: &New) -> Connection<Mux, Host> {
     quic
 }
 
+/// Whether a connection of a stopping frontend says goodbye now: at once,
+/// more likely the further the window of `close-spread-time` is gone, or never
+/// where the client is to close (`qcc_io_process()`).
+fn says_goodbye(shared: &Shared, spread_end: &mut Option<Instant>) -> bool {
+    let spread = Duration::from_millis(shared.global.close_spread_ms.into());
+    if spread.is_zero() {
+        return shared.global.active_close;
+    }
+    let end = *spread_end.get_or_insert(Instant::now() + spread);
+    end.saturating_duration_since(Instant::now()) <= within(spread)
+}
+
 /// What accepting came to.
 enum Taken {
     /// A limit is reached; the wait a limit on a rate asks for, if one does.
@@ -347,6 +363,10 @@ struct Task {
     link: Link,
     /// The process's count, until the connection is accepted.
     process: Option<Reserved>,
+    /// The socket of its own, and the peer it is connected to.
+    own: Option<(Rc<Datagrams>, SocketAddr)>,
+    /// The end of the window of `close-spread-time`.
+    spread_end: Option<Instant>,
     /// The counts of an accepted connection.
     slot: Option<Admitted>,
     tls: Option<Permit>,
@@ -422,9 +442,6 @@ impl Task {
                 for head in std::mem::take(&mut app.heads) {
                     turn.requests.push((head, app.session.for_stream()));
                 }
-                // A stopping frontend says goodbye, and a connection on the
-                // listener's socket goes at once.
-                let stopping = shared.closing(self.new.proxy);
                 let expired = app
                     .deadline(
                         &self.timeouts,
@@ -432,10 +449,22 @@ impl Task {
                         self.active,
                     )
                     .is_some_and(|at| at <= Instant::now());
-                if stopping || expired {
+                if expired {
                     app.shut_down(conn.quic.streams());
                     conn.closing.get_or_insert(Code::H3_NO_ERROR);
-                } else if app.shutting
+                } else if shared.closing(self.new.proxy) {
+                    if self.own.is_none() && shared.stopping() {
+                        // The listener's socket is closed with the process's
+                        // listeners: there is nothing to say it on.
+                        conn.silent = true;
+                    } else if self.own.is_none() {
+                        app.shut_down(conn.quic.streams());
+                        conn.closing.get_or_insert(Code::H3_NO_ERROR);
+                    } else if says_goodbye(&shared, &mut self.spread_end) {
+                        app.shut_down(conn.quic.streams());
+                    }
+                }
+                if app.shutting
                     && app.attached == 0
                     && !conn.quic.streams().wants_to_send()
                 {
@@ -489,7 +518,12 @@ impl Task {
             let sending = conn.quic.streams().wants_to_send();
             app.deadline(&self.timeouts, sending, self.active)
         });
-        turn.deadline = [transport, mux, conn.pace, self.retry]
+        // A connection which waits for a soft stop's window looks again in it.
+        let spread = self
+            .spread_end
+            .filter(|_| conn.app.as_ref().is_some_and(|app| !app.shutting))
+            .map(|end| now_instant + within(end.saturating_duration_since(now_instant)));
+        turn.deadline = [transport, mux, spread, conn.pace, self.retry]
             .into_iter()
             .flatten()
             .min();
@@ -504,6 +538,24 @@ impl Task {
         self.handshake.leave();
         self.unaccepted.leave();
         self.half_open.leave();
+    }
+
+    /// Gives the connection a socket of its own where it may have one, for
+    /// the peer it talks to now.
+    fn connect_socket(&mut self, peer: SocketAddr) {
+        if self.own.as_ref().is_some_and(|(_, to)| *to == peer) {
+            return;
+        }
+        let global = &self.new.shared.global;
+        let line = &self.new.shared.proxies[self.new.proxy].binds[self.new.bind];
+        let wanted = global.quic.sock_per_conn && line.quic.socket == QuicSocket::Connection;
+        // Without one the listener's serves.
+        self.own = self
+            .new
+            .destination
+            .filter(|_| wanted)
+            .and_then(|local| Datagrams::connected(local, peer).ok())
+            .map(|socket| (Rc::new(socket), peer));
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
@@ -533,6 +585,26 @@ impl Task {
                     conn.quic
                         .close(ConnectionError::transport(CONNECTION_REFUSED));
                 }
+            }
+        }
+    }
+
+    /// Reads what has arrived on the connection's own socket. It goes the way
+    /// of the listener's: some may have arrived before the socket was
+    /// connected, for others.
+    fn read_own(&self) {
+        let Some((socket, _)) = &self.own else {
+            return;
+        };
+        let mut buffer = [0; DATAGRAM_LIMIT];
+        for _ in 0..BURST {
+            match socket.try_receive(&mut buffer) {
+                Ok(Some(got)) => {
+                    let to = got.to.or(self.new.destination.map(|a| a.ip()));
+                    let bytes = &buffer[..got.length];
+                    self.new.reader.datagram(bytes, got.from, to);
+                }
+                Ok(None) | Err(_) => break,
             }
         }
     }
@@ -591,6 +663,8 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
     let mut task = Task {
         link,
         process: Some(process),
+        own: None,
+        spread_end: None,
         slot: None,
         tls: Some(tls),
         handshake,
@@ -618,7 +692,6 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
         new,
     };
     let source: Option<IpAddr> = task.new.destination.map(|a| a.ip());
-    let datagrams = task.new.datagrams.clone();
     let mut state = shared.state.subscribe();
     let mut watching = true;
     loop {
@@ -639,9 +712,18 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
             ));
         }
         let peer = task.link.borrow().quic.peer_address();
-        for datagram in &turn.datagrams {
-            // What cannot leave is lost, which the transport finds out.
-            let _ = datagrams.send(datagram, peer, source).await;
+        task.connect_socket(peer);
+        let own = task.own.as_ref().map(|(socket, _)| socket.clone());
+        // The listener's socket is gone once it stops, and with it the way out.
+        let (socket, source) = match own.clone() {
+            Some(socket) => (Some(socket), None),
+            None => (task.new.reader.datagrams.borrow().clone(), source),
+        };
+        if let Some(socket) = &socket {
+            for datagram in &turn.datagrams {
+                // What cannot leave is lost, which the transport finds out.
+                let _ = socket.send(datagram, peer, source).await;
+            }
         }
         if task.link.borrow().quic.phase() == Phase::Dead {
             break;
@@ -653,6 +735,17 @@ pub(super) async fn run(new: New, process: Reserved, tls: Permit, mut inbox: mps
                 if let Some(datagram) = datagram {
                     task.receive(datagram, &mut inbox);
                     // Requests get their turn between bursts.
+                    yield_now().await;
+                }
+            }
+            readable = async {
+                match &own {
+                    Some(socket) => socket.readable().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if readable.is_ok() {
+                    task.read_own();
                     yield_now().await;
                 }
             }

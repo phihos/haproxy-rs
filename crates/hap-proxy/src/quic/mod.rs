@@ -27,7 +27,7 @@ mod host;
 mod stream;
 mod streams;
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
@@ -168,7 +168,10 @@ struct Listener {
     socket: Socket,
     proxy: usize,
     bind: usize,
-    datagrams: Rc<Datagrams>,
+    /// The listener's socket, until it stops.
+    datagrams: RefCell<Option<Rc<Datagrams>>>,
+    /// The port it is bound to.
+    port: u16,
     listening: Arc<Listening>,
     frontend: Arc<Frontend>,
     /// The address the socket is bound to.
@@ -193,7 +196,8 @@ pub(crate) async fn listen(
             std::process::exit(1);
         }
     };
-    let listener = Listener {
+    let listener = Rc::new(Listener {
+        port: datagrams.port(),
         listening: shared.quic.listening(socket.place()),
         frontend: shared.quic.frontend(proxy),
         address: receiver.endpoint().address.ip(),
@@ -202,16 +206,19 @@ pub(crate) async fn listen(
         socket,
         proxy,
         bind,
-        datagrams,
-    };
+        datagrams: RefCell::new(Some(datagrams.clone())),
+    });
     let mut state = listener.shared.state.subscribe();
     let mut buffer = [0; DATAGRAM_LIMIT];
     loop {
         if *state.borrow_and_update() == State::Stopping {
+            // The port is left to who binds it next; connections which have
+            // a socket of their own go on.
+            listener.datagrams.replace(None);
             return;
         }
         tokio::select! {
-            readable = listener.datagrams.readable() => {
+            readable = datagrams.readable() => {
                 if readable.is_err() {
                     // The runtime is going away.
                     return;
@@ -220,7 +227,7 @@ pub(crate) async fn listen(
             _ = state.changed() => continue,
         }
         for _ in 0..BURST {
-            match listener.datagrams.try_receive(&mut buffer) {
+            match datagrams.try_receive(&mut buffer) {
                 Ok(Some(got)) => {
                     let bytes = &buffer[..got.length];
                     listener.datagram(bytes, got.from, got.to.or(listener.address));
@@ -236,7 +243,7 @@ pub(crate) async fn listen(
 impl Listener {
     /// Sends the datagram where it belongs (`quic_lstnr_dgram_dispatch()`,
     /// `quic_rx_pkt_retrieve_conn()`).
-    fn datagram(&self, bytes: &[u8], from: SocketAddr, to: Option<IpAddr>) {
+    fn datagram(self: &Rc<Self>, bytes: &[u8], from: SocketAddr, to: Option<IpAddr>) {
         let quic = &self.shared.quic;
         // `port_is_restricted()`
         if (1..1024).contains(&from.port()) && !self.shared.global.privileged_ports_quic {
@@ -293,7 +300,9 @@ impl Listener {
             Decision::Drop => {}
             Decision::Send(answer) => {
                 // Lost if there is no room.
-                let _ = self.datagrams.try_send(&answer, from, to);
+                if let Some(datagrams) = self.datagrams.borrow().as_ref() {
+                    let _ = datagrams.try_send(&answer, from, to);
+                }
             }
             Decision::Connect(initial) => self.connect(initial, bytes, from, to),
         }
@@ -320,13 +329,17 @@ impl Listener {
     /// Makes a connection for the first datagram of a client
     /// (`qc_new_conn()`).
     fn connect(
-        &self,
+        self: &Rc<Self>,
         initial: accept::Initial,
         bytes: &[u8],
         from: SocketAddr,
         to: Option<IpAddr>,
     ) {
         let quic = &self.shared.quic;
+        // Nothing new comes to a listener which stops.
+        if self.datagrams.borrow().is_none() {
+            return;
+        }
         // Both limits drop the datagram: the client sends it again.
         let tls = match self.shared.tls.connections.take() {
             Some(permit) => permit,
@@ -349,7 +362,7 @@ impl Listener {
             self.deliver(&inbox, bytes, from);
             table.insert(cid, inbox.clone());
         }
-        let destination = to.map(|ip| SocketAddr::new(ip, self.datagrams.port()));
+        let destination = to.map(|ip| SocketAddr::new(ip, self.port));
         spawn_local(conn::run(
             conn::New {
                 shared: self.shared.clone(),
@@ -357,7 +370,7 @@ impl Listener {
                 socket: self.socket.clone(),
                 proxy: self.proxy,
                 bind: self.bind,
-                datagrams: self.datagrams.clone(),
+                reader: self.clone(),
                 listening: self.listening.clone(),
                 frontend: self.frontend.clone(),
                 initial,

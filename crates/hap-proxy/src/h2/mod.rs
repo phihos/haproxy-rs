@@ -115,7 +115,7 @@ impl Timers {
 }
 
 /// A time below `limit`, any of them.
-fn within(limit: Duration) -> Duration {
+pub(crate) fn within(limit: Duration) -> Duration {
     let millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
     Duration::from_millis(u64::from(crate::runtime::random()) % millis.max(1))
 }

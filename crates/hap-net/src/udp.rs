@@ -8,6 +8,7 @@ use std::os::fd::AsRawFd;
 use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg,
 };
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::Interest;
 use tokio::net::UdpSocket;
 
@@ -82,6 +83,26 @@ impl Receiver {
 }
 
 impl Datagrams {
+    /// A socket for one peer of a socket which is bound to `local`
+    /// (`qc_alloc_fd()`): what the peer sends is then read from it.
+    pub fn connected(local: SocketAddr, peer: SocketAddr) -> io::Result<Datagrams> {
+        let socket = Socket::new(Domain::for_address(local), Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        let (level, name) = if local.is_ipv4() {
+            (libc::IPPROTO_IP, libc::IP_PKTINFO)
+        } else {
+            (libc::IPPROTO_IPV6, libc::IPV6_RECVPKTINFO)
+        };
+        sys::set_int(socket.as_raw_fd(), level, name, 1)?;
+        socket.bind(&local.into())?;
+        socket.connect(&peer.into())?;
+        socket.set_nonblocking(true)?;
+        Ok(Datagrams {
+            socket: UdpSocket::from_std(socket.into())?,
+            port: local.port(),
+        })
+    }
+
     pub fn port(&self) -> u16 {
         self.port
     }
