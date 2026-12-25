@@ -7,40 +7,17 @@ use crate::context::Context;
 use crate::expr::{JwtKey, ParseEnv};
 use crate::registry::{Conv, later_conv as conv, new_conv, spec};
 use crate::sample::{Data, Sample, SmpType as T, flag};
+use crate::vars;
 use hap_core::base64;
 use hap_core::msg;
 use hap_tls::x509;
 
 use super::c_str;
+
+mod digest;
+
 use super::json::string_at;
 use super::string::variable_arg;
-
-/// What `EVP_get_digestbyname()` of the reference's OpenSSL knows, in any
-/// case.
-#[rustfmt::skip]
-const DIGESTS: &[&str] = &[
-    "1.0.10118.3.0.55", "1.2.156.10197.1.401", "1.2.840.113549.2.4", "1.2.840.113549.2.5",
-    "1.3.14.3.2.26", "1.3.36.3.2.1", "1.3.6.1.4.1.1722.12.2.1.16", "1.3.6.1.4.1.1722.12.2.2.8",
-    "2.16.840.1.101.3.4.2.1", "2.16.840.1.101.3.4.2.10", "2.16.840.1.101.3.4.2.11",
-    "2.16.840.1.101.3.4.2.12", "2.16.840.1.101.3.4.2.2", "2.16.840.1.101.3.4.2.3",
-    "2.16.840.1.101.3.4.2.4", "2.16.840.1.101.3.4.2.5", "2.16.840.1.101.3.4.2.6",
-    "2.16.840.1.101.3.4.2.7", "2.16.840.1.101.3.4.2.8", "2.16.840.1.101.3.4.2.9", "2.5.8.3.101",
-    "blake2b-512", "blake2b512", "blake2s-256", "blake2s256",
-    "id-rsassa-pkcs1-v1_5-with-sha3-224", "id-rsassa-pkcs1-v1_5-with-sha3-256",
-    "id-rsassa-pkcs1-v1_5-with-sha3-384", "id-rsassa-pkcs1-v1_5-with-sha3-512", "md4",
-    "md4withrsaencryption", "md5", "md5-sha1", "md5withrsaencryption", "mdc2", "mdc2withrsa",
-    "ripemd", "ripemd-160", "ripemd160", "ripemd160withrsa", "rmd160", "rsa-md4", "rsa-md5",
-    "rsa-mdc2", "rsa-ripemd160", "rsa-sha1", "rsa-sha1-2", "rsa-sha224", "rsa-sha256",
-    "rsa-sha3-224", "rsa-sha3-256", "rsa-sha3-384", "rsa-sha3-512", "rsa-sha384", "rsa-sha512",
-    "rsa-sha512/224", "rsa-sha512/256", "rsa-sm3", "sha-1", "sha-224", "sha-256", "sha-384",
-    "sha-512", "sha-512/224", "sha-512/256", "sha1", "sha1withrsaencryption", "sha2-224",
-    "sha2-256", "sha2-384", "sha2-512", "sha2-512/224", "sha2-512/256", "sha224",
-    "sha224withrsaencryption", "sha256", "sha256withrsaencryption", "sha3-224", "sha3-256",
-    "sha3-384", "sha3-512", "sha384", "sha384withrsaencryption", "sha512", "sha512-224",
-    "sha512-224withrsaencryption", "sha512-256", "sha512-256withrsaencryption",
-    "sha512withrsaencryption", "shake-128", "shake-256", "shake128", "shake256", "sm3",
-    "sm3withrsaencryption", "ssl3-md5", "ssl3-sha1", "whirlpool",
-];
 
 /// The error of `vars_check_arg`, which C often leaves unset.
 fn variable(args: &mut [Arg], at: usize, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
@@ -113,14 +90,25 @@ fn check_gcm_dec(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>>
 }
 
 fn check_digest(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let name = c_str(args.str_at(0).unwrap_or_default());
-    if DIGESTS
-        .iter()
-        .any(|d| d.as_bytes().eq_ignore_ascii_case(name))
-    {
-        Ok(())
-    } else {
-        Err("algorithm must be a valid OpenSSL message digest name.".into())
+    match digest::Algorithm::named(c_str(args.str_at(0).unwrap_or_default())) {
+        Some(_) => Ok(()),
+        None => Err("algorithm must be a valid OpenSSL message digest name.".into()),
+    }
+}
+
+/// An argument which is bytes decoded while parsing, or a variable holding
+/// them in base64 (`sample_conv_var2smp_str` and `base64dec`).
+fn secret(args: &[Arg], at: usize, opt: u32, ctx: &mut dyn Context) -> Option<Vec<u8>> {
+    match args.get(at)? {
+        Arg::Str(bytes) => Some(bytes.clone()),
+        Arg::Var(desc) => {
+            let mut held = Sample::new(opt);
+            if !vars::fetch(ctx, desc, &mut held, None) || !held.data.convert(T::Str) {
+                return None;
+            }
+            base64::decode(held.data.bytes()).ok()
+        }
+        _ => None,
     }
 }
 
@@ -316,6 +304,17 @@ const STR_STR_2: Spec = spec(2, &[A::Str, A::Str]);
 pub(super) const TABLE: &[Conv] = &[
     new_conv("x509_v_err_str", NONE, None, T::Sint, T::Str, x509_v_err_str),
     new_conv("curve2name", STR_1, Some(check_curve_name), T::Any, T::Str, curve2name),
+    new_conv("digest", STR_1, Some(check_digest), T::Bin, T::Bin, digest::digest),
+    new_conv("hmac", STR_STR_2, Some(check_hmac), T::Bin, T::Bin, digest::hmac),
+    new_conv(
+        "secure_memcmp",
+        STR_1,
+        Some(check_secure_memcmp),
+        T::Bin,
+        T::Bool,
+        digest::secure_memcmp,
+    ),
+    new_conv("sha2", SINT_0, Some(check_sha2), T::Bin, T::Bin, digest::sha2),
 ];
 
 /// `X509_V_*` of the number, else the number.
@@ -442,16 +441,6 @@ pub(super) const LATER: &[Conv] = &[
         T::Bin,
         T::Bin,
     ),
-    conv("digest", STR_1, Some(check_digest), T::Bin, T::Bin),
-    conv("hmac", STR_STR_2, Some(check_hmac), T::Bin, T::Bin),
-    conv(
-        "secure_memcmp",
-        STR_1,
-        Some(check_secure_memcmp),
-        T::Bin,
-        T::Bool,
-    ),
-    conv("sha2", SINT_0, Some(check_sha2), T::Bin, T::Bin),
 ];
 
 /// The results of `do-ocsp-request`, `ssl_ocsp_check_err_to_str()`.

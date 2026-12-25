@@ -25,6 +25,10 @@ const ANSWERED: &[(&str, &str)] = &[
         "env date date_us hostname pid thread tgroup rand stopping uptime uuid",
     ),
     ("the variables", "var dump_all_vars set-var unset-var"),
+    (
+        "the variables and the arguments",
+        "digest hmac secure_memcmp sha2",
+    ),
     ("the connections of the process", "act_conn"),
     (
         "what is known of the client's TLS and the error of its connection",
