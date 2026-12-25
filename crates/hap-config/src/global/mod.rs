@@ -30,6 +30,7 @@ mod tune;
 mod values;
 mod variables;
 mod vars;
+pub(crate) use variables::declare as declare_proc_var;
 
 #[cfg(test)]
 mod tests;

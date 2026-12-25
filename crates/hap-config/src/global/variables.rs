@@ -113,6 +113,15 @@ fn store(context: &mut Context, var: &VarDesc, conditions: u32, value: &VarValue
     }
 }
 
+/// Makes a `proc` variable exist, if the size limits leave room for it.
+pub(crate) fn declare(context: &mut Context, var: &VarDesc) -> bool {
+    let mut fits = true;
+    parsing(context).with_vars(&mut |scopes, limits| {
+        fits = scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
+    });
+    fits
+}
+
 pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordResult {
     let keyword = statement.arg(0);
     let formatted = keyword == b"set-var-fmt";
@@ -137,14 +146,8 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
     } = state::variable_name(context, &action).map_err(|error| alert(&[&error]))?;
     // A `proc` name exists from here on, whatever becomes of the value. Where
     // it does not fit `tune.vars.proc-max-size` C has no message.
-    if var.scope == Scope::Proc {
-        let mut fits = true;
-        parsing(context).with_vars(&mut |scopes, limits| {
-            fits = scopes.set(&var, None, cond::CREATEONLY | cond::PERMANENT, limits);
-        });
-        if !fits {
-            return Err(alert(&[b"(null)"]));
-        }
+    if var.scope == Scope::Proc && !declare(context, &var) {
+        return Err(alert(&[b"(null)"]));
     }
     let mut proxy = Proxy::of_global();
     let value = if formatted {

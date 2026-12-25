@@ -20,7 +20,7 @@ pub(crate) use sections::SECTIONS;
 use super::FilterConfig;
 use crate::cond::Facts;
 use crate::diag::{Diagnostics, ErrorCode};
-use crate::global::{Global, System};
+use crate::global::{Global, System, declare_proc_var};
 use crate::parse::ParseState;
 use crate::parse::{self, Context};
 use crate::proxy::logging::Logger;
@@ -384,7 +384,14 @@ fn tie(
     let prefix = agent.var_prefix.as_deref().unwrap_or_default();
     for name in &reading.var_names {
         let full = [b"proc.", prefix, b".", name].concat();
-        match VarDesc::parse(&full) {
+        let parsed = VarDesc::parse(&full).and_then(|var| {
+            if declare_proc_var(context, &var) {
+                Ok(var)
+            } else {
+                Err(None)
+            }
+        });
+        match parsed {
             Ok(var) => context.proxies.sample.proc_vars.push(var),
             Err(why) => {
                 let mut why = why.unwrap_or_else(|| "(null)".to_string()).into_bytes();
