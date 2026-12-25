@@ -108,6 +108,7 @@ impl Client for Front {
             parser: &mut self.parser,
             limit: self.limit,
             ignore_close: self.ignore_close,
+            tunnel_attempt: self.exchange.asks_tunnel(),
         };
         let response = H1Response {
             io: &mut self.writer,
@@ -119,6 +120,21 @@ impl Client for Front {
             no_delay: &mut self.no_delay,
         };
         (request, response)
+    }
+
+    async fn notice_early(&mut self) {
+        if !self.exchange.asks_tunnel() || !self.parser.is_done() {
+            return;
+        }
+        // Without waiting for it.
+        tokio::select! {
+            biased;
+            _ = self.reader.fill() => {}
+            () = std::future::ready(()) => {}
+        }
+        if !self.reader.buffer.is_empty() {
+            self.exchange.early_data();
+        }
     }
 
     fn keeps_alive(&self) -> bool {
@@ -148,6 +164,18 @@ pub struct H1Request<'a> {
     parser: &'a mut Parser,
     limit: usize,
     ignore_close: bool,
+    /// The request asks for a tunnel, so that what follows it belongs there.
+    tunnel_attempt: bool,
+}
+
+impl H1Request<'_> {
+    /// Whether the client's close of its side leaves the request standing:
+    /// under `no option abortonclose`, and with its share of a tunnel sent,
+    /// which goes first (`h1s_is_tunnel_attempt`).
+    fn stays_after_close(&self) -> bool {
+        self.parser.is_done()
+            && (self.ignore_close || self.tunnel_attempt && !self.reader.buffer.is_empty())
+    }
 }
 
 impl Request for H1Request<'_> {
@@ -203,12 +231,33 @@ impl Request for H1Request<'_> {
             }
             match self.reader.fill().await {
                 Ok(_) => {}
-                Err(ReadError::Closed) if self.ignore_close && self.parser.is_done() => {
+                Err(ReadError::Closed) if self.stays_after_close() => {
                     std::future::pending::<()>().await;
                 }
                 Err(_) => break,
             }
         }
+    }
+
+    fn early(&self) -> usize {
+        if self.tunnel_attempt && self.parser.is_done() {
+            self.reader.buffer.len()
+        } else {
+            0
+        }
+    }
+
+    async fn sends_more(&mut self, seen: usize) -> bool {
+        while self.early() == seen {
+            match self.reader.fill().await {
+                Ok(_) => {}
+                Err(ReadError::Closed) if self.stays_after_close() => {
+                    std::future::pending::<()>().await;
+                }
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     fn tunnel(&mut self) {

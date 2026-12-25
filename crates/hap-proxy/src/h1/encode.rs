@@ -95,11 +95,14 @@ impl Exchange {
         self.stop_keeping(stopping);
     }
 
+    /// Whether the request is a `CONNECT` or an upgrade.
+    pub fn asks_tunnel(&self) -> bool {
+        self.method == Method::Connect || has(self.request_flags, MsgFlags::CONN_UPG)
+    }
+
     /// The client sent more than a request which asks for a tunnel.
     pub fn early_data(&mut self) {
-        if (self.method == Method::Connect || has(self.request_flags, MsgFlags::CONN_UPG))
-            && self.want == Want::KeepAlive
-        {
+        if self.asks_tunnel() && self.want == Want::KeepAlive {
             self.want = Want::Close;
         }
     }

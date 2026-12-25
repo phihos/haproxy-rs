@@ -200,6 +200,7 @@ pub(super) async fn answer<C: Client>(
     if stream.client_left || message.status_line().is_none() {
         return Outcome::Close;
     }
+    client.notice_early().await;
     let shared = stream.shared.clone();
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let drains = client.drains();

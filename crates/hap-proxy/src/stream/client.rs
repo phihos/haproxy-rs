@@ -132,6 +132,11 @@ pub trait Client {
 
     fn split(&mut self) -> (Self::Request<'_>, Self::Response<'_>);
 
+    /// Takes note of what has arrived behind a request which asks for a
+    /// tunnel, so that an answer of the proxy's own closes the connection:
+    /// those bytes are the tunnel's and not a next request.
+    async fn notice_early(&mut self) {}
+
     /// Whether another request may follow on the connection.
     fn keeps_alive(&self) -> bool;
 
