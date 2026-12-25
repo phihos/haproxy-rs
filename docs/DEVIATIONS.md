@@ -39,6 +39,8 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
 - Ours differs in which server connections it uses again after rules have set or deleted `content-length` or `transfer-encoding`.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
+- Limits of ours in Lua: a `core.queue` holds 65536 items, then `push` returns false; one `receive` of a socket gathers at most 64 MiB and returns what it has; 65536 event subscriptions, further ones are left out with a warning.
+  `Socket:send` with a start position in front of the string begins at its first byte.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.
 
 ## Open work
