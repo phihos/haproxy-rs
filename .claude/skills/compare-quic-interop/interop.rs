@@ -304,14 +304,14 @@ fn interop_server() {
             if !net.lose() {
                 let datagram = &buf[..n];
                 match &mut c {
-                    Some((c, peer)) if *peer == from && c.phase() == Phase::Open => c.receive(datagram, from, clock(start)),
+                    Some((c, peer)) if *peer == from => c.receive(datagram, from, clock(start)),
                     _ => {
                         let listener = Listener { force_retry: env("RETRY", 0) == 1, retry_threshold: 100, max_queued: 100, reset_rate: 100 };
                         let decision = accept(datagram, from, &listener, Load::default(), &secret, |_| Verdict::Accept, &mut resets, clock(start).ms, 1_000_000, &mut |o| random(&mut seed, o));
                         eprintln!("datagram {n} from {from}: {}", match &decision { Decision::Send(d) => format!("send {} {:02x}", d.len(), d[0]), d => format!("{d:?}") });
                         match decision {
                             Decision::Send(d) => { net.socket.send_to(&d, from).expect("send"); }
-                            Decision::Connect(i) if c.as_ref().is_none_or(|(c, _)| c.phase() != Phase::Open) => {
+                            Decision::Connect(i) => {
                                 // The reference takes a new connection for another request.
                                 if let Some((old, _)) = &mut c {
                                     show(old, &events);

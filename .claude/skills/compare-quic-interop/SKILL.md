@@ -59,4 +59,4 @@ frontend drops what follows the request line, so an upload there only tests flow
 download with `curl -X GET --data-binary @file http://127.0.0.1:18080/x`. A reference backend keeps its old connection, so
 a restarted server of ours first sees datagrams of it and answers with stateless resets: restart the reference too.
 
-The driver reads all datagrams which are there before it sends: reading one a turn, the kernel drops some.
+The client driver reads all datagrams which are there before it sends: reading one a turn, the kernel drops some.

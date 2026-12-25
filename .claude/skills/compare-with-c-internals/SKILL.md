@@ -81,6 +81,18 @@ Loss detection, congestion control and the timer of a `quic_conn` run without a 
   operations alone never reach ProbeRTT or HyStart++.
 - A recorded file of full state dumps grows fast: leave out the lines which did not change.
 
+## A whole multiplexer (`crates/hap-quic/src/streams/testdata/record.py`)
+
+The QUIC mux runs without a connection: the harness makes a `connection` with `conn_new()`, gives it a fake transport
+and `xprt`, takes the mux from `get_mux_proto()` and calls its `init`, then feeds frames to the functions of the packet
+layer and collects what `qc_send_mux()` is given.
+
+- `global.tune.reserved_bufs = 0` and `init_buffer()`, or no buffer can be allocated; `trash_counters = calloc(...)`,
+  or the first counted event segfaults.
+- Wrap `qc_send_mux` and the tasklet wakeups; run the tasklet yourself when it was woken. The fake transport takes
+  control frames whatever its budget, and counts a frame with `qc_frm_len()` of what was emitted.
+- Generate mostly valid stream identifiers and limits which fit each other, or `BUG_ON` ends most cases early.
+
 ## Static state and the clock (`crates/hap-stick/tests/record.py`)
 
 - `#include "stick_table.c"` in the harness and leave its object out (`link-harness.sh h.c out src/stick_table.o`):
