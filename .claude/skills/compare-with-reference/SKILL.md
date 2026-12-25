@@ -270,7 +270,12 @@ thirty lines around `subprocess.run` of both binaries finds what hand-written ca
   output and error each on its own: their interleaving is not fixed.
 - A VTC that sends a request and at once a CLI command races the proxy (`server/cli_purge_server.vtc` fails a few
   times in a hundred with the reference too). Alternate the binaries run by run to compare rates, since load decides;
-  `strace -D -f -tt -o FILE` in a wrapper script (without `-D` vtest hangs) shows which came first.
+  `strace -D -f -tt -T -o FILE` in a wrapper script (without `-D` vtest hangs) shows which came first and which call
+  took long. Such a rate can change with nothing but the number of descriptors the process holds: Linux stalls a call
+  of a threaded process for 10 ms or more when its descriptor table grows (at 64, 128, ...). A wrapper which opens a
+  high descriptor before the proxy (`exec 200</dev/null`) takes that away and tells the two apart.
+- To find the commit which changed a rate, build each into the same scratch directory:
+  `git archive SHA | tar -xm -C DIR` and `CARGO_TARGET_DIR=OTHER cargo build` (without `-m` cargo sees old files).
 - `-V` or `-d` with `-m N` prints the computed `maxconn` on stderr; `ulimit -n` with even and odd values shows by one how
   many descriptors the reference counted.
 - A start which succeeds keeps the reference running: give it `timeout`. Its failures (chroot, uid, gid, bind) are

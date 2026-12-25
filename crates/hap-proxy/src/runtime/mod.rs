@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hap_net::Receiver;
+use nix::fcntl::{FcntlArg, fcntl};
 use tokio::sync::Notify;
 use tokio::task::{LocalSet, spawn_local};
 
@@ -102,6 +103,21 @@ impl Running {
             thread::sleep(Duration::from_millis(10));
         }
         self.handles.into_iter().all(|handle| handle.join().is_ok())
+    }
+}
+
+/// Gives the process a table of descriptors with room for the first
+/// connections. Once there are threads, Linux takes some ten milliseconds to
+/// make it larger, and the call which needs the room waits: an `accept` or a
+/// `socket` at 64 descriptors, then at 128.
+pub(crate) fn grow_descriptor_table() {
+    let out = std::io::stdout();
+    // The limit on descriptors may be lower than the first.
+    for at in [1023, 255, 127] {
+        if let Ok(copy) = fcntl(&out, FcntlArg::F_DUPFD_CLOEXEC(at)) {
+            let _ = nix::unistd::close(copy);
+            return;
+        }
     }
 }
 

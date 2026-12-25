@@ -487,6 +487,8 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
             return 1;
         }
     };
+    // While there is one thread.
+    runtime::grow_descriptor_table();
     let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
     let running = match runtime::start(&shared, &threads, sockets, on_thread_start) {
         Ok(running) => running,
