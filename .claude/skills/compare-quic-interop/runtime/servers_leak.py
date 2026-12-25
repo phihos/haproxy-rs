@@ -95,6 +95,6 @@ def run(name, binary):
             print(t, dict(list(sorted(st2.items(),key=lambda x:-x[1]))[:6]))
         print(kind,name,'rss',marks,'fds',fds,st,f'{time.time()-t0:.1f}s', flush=True)
     finally:
-        c.kill(); s.kill(); o.kill(); c.wait(); s.wait(); o.wait()
+        c.kill(); s.terminate(); o.kill(); c.wait(); s.wait(); o.wait()
 for name in who.split():
     run(name, R+'/haproxy' if name=='ref' else O)
