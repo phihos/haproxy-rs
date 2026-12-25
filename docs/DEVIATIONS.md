@@ -31,11 +31,10 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
-- A server with `redir` loses a slot of its `maxconn` with every redirect, after which it queues all requests.
-- With rules that set or delete `content-length` and `transfer-encoding`, a pooled server connection now and then gets part of a body as a next request, and the process dies after some hundred requests (3 of 3 runs of resize.py of
-  compare-http-exchanges, seeds 1, 4711 and 21). Ours never uses such a connection again.
+- Ours differs in how a server with `redir` counts its `maxconn`.
+- Ours differs in which server connections it uses again after rules have set or deleted `content-length` or `transfer-encoding`.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
-- `req:data()` in Lua with nothing left returns what lies in memory; a TCP filter's `chn:set()` on a full, wrapped buffer leaves part of it garbled.
+- Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.
 - A `$sha1$` password hash with a salt of some hundred characters: ours takes it at `-c` as C does, and no password matches it.
 - Stick tables: ours differs in a full table with entries in use.
 
