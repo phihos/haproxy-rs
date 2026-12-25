@@ -732,16 +732,17 @@ pub(super) fn compile(
             id: &name,
         };
         let text = line.format.text().to_vec();
+        let mut format = LogFormat::default();
         let compiled = surroundings.run(state, diag, proxy, context, |env| {
-            let mut format = logformat::compile(&text, env, forced, places)?;
+            logformat::compile_into(&mut format, &text, env, forced, places)?;
             if what == "log-format-sd" {
                 format.nodes.push(Node::Separator);
             }
             format.check(described, env);
-            Ok::<_, Vec<u8>>((format, std::mem::take(&mut env.warnings)))
+            Ok::<_, Vec<u8>>(std::mem::take(&mut env.warnings))
         });
         match compiled {
-            Ok((format, warnings)) => {
+            Ok(warnings) => {
                 print(diag, warnings);
                 line.compiled = Some(Box::new(format));
             }
@@ -757,8 +758,9 @@ pub(super) fn compile(
                     error
                 ));
                 errors += 1;
-                // C keeps nothing of a format that failed.
-                continue;
+                // C keeps what it had compiled, which is all that the warning
+                // about an unused format looks at.
+                line.compiled = Some(Box::new(format));
             }
         }
         let logging = &mut proxy.logging;

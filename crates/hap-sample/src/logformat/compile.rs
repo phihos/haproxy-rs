@@ -166,13 +166,23 @@ pub fn compile(
     forced: u32,
     places: u32,
 ) -> Result<LogFormat, Vec<u8>> {
+    let mut out = LogFormat::default();
+    compile_into(&mut out, fmt, env, forced, places)?;
+    Ok(out)
+}
+
+/// [`compile`] into `out`, which keeps what came before an error, as C's does.
+pub fn compile_into(
+    out: &mut LogFormat,
+    fmt: &[u8],
+    env: &mut ParseEnv,
+    forced: u32,
+    places: u32,
+) -> Result<(), Vec<u8>> {
     let fmt = fmt.split(|&c| c == 0).next().unwrap_or_default();
-    let mut out = LogFormat {
-        source: fmt.to_vec(),
-        file: env.file.clone(),
-        line: env.line,
-        ..LogFormat::default()
-    };
+    out.source = fmt.to_vec();
+    out.file = env.file.clone();
+    out.line = env.line;
     let mut defaults = forced;
     let at = |i: usize| fmt.get(i).copied().unwrap_or(0);
     let shown = fmt;
@@ -367,7 +377,7 @@ pub fn compile(
         };
         return Err(msg!("truncated line after '{}'", rest));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Parses the expression after `%[` (`add_sample_to_logformat_list`) and

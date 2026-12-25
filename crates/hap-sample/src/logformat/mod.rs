@@ -14,7 +14,9 @@ mod stream;
 mod write;
 
 pub use alias::{ALIASES, Alias, Field, lw};
-pub use compile::{Format, LogFormat, LogProxy, Node, Requirements, Typecast, compile};
+pub use compile::{
+    Format, LogFormat, LogProxy, Node, Requirements, Typecast, compile, compile_into,
+};
 pub use stream::{Counts, Endpoint, LogAddress, LogContext, Timing};
 
 /// Options of a node (`LOG_OPT_*`).

@@ -3,7 +3,7 @@
 use hap_core::msg;
 
 use super::settings::ServerSettings;
-use crate::diag::Diagnostics;
+use crate::diag::{CONTEXT_MAX, Diagnostics};
 use crate::parse::{Context, Statement};
 use crate::proxy::Proxy;
 
@@ -18,6 +18,7 @@ impl Prefix {
 
     pub fn take(&mut self, message: &[u8]) -> Vec<u8> {
         let mut all = self.0.take().unwrap_or_default();
+        all.truncate(CONTEXT_MAX);
         all.extend_from_slice(message);
         all
     }

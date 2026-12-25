@@ -6,6 +6,10 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::rc::Rc;
 
+/// What C's buffer for the file, line and server in front of a message holds
+/// after the `config : ` which it puts there first.
+pub(crate) const CONTEXT_MAX: usize = 4095 - "config : ".len();
+
 bitflags::bitflags! {
     /// What parsing a part of the configuration resulted in.
     #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +143,8 @@ impl Diagnostics {
 
     /// Puts `context` in front of the next message, whatever it is about. C
     /// leaves such a context behind when it gives up on a server's checks.
-    pub fn set_context(&mut self, context: Vec<u8>) {
+    pub fn set_context(&mut self, mut context: Vec<u8>) {
+        context.truncate(CONTEXT_MAX);
         self.context = Some(context);
     }
 
