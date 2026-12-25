@@ -152,6 +152,8 @@ port/configs/decompression-lines.cfg
 port/configs/directive-alert.cfg
 port/configs/directives-diag.cfg
 port/configs/directives.cfg
+port/configs/do-resolve-checks.cfg
+port/configs/do-resolve-lines.cfg
 port/configs/empty-arg-hint.cfg
 port/configs/empty-arg.cfg
 port/configs/empty.cfg
@@ -244,6 +246,12 @@ port/configs/missing-lf.cfg
 port/configs/no-prefix.cfg
 port/configs/option-address-headers.cfg
 port/configs/option-external-check-frontend.cfg
+port/configs/peers-bind-lines.cfg
+port/configs/peers-checks.cfg
+port/configs/peers-header.cfg
+port/configs/peers-lines.cfg
+port/configs/peers-lookups.cfg
+port/configs/peers-missing.cfg
 port/configs/persistence-cookie-overflow.cfg
 port/configs/persistence-cookies.cfg
 port/configs/proxy-balance-bad.cfg
@@ -292,6 +300,10 @@ port/configs/proxy-source-bad.cfg
 port/configs/quiet.cfg
 port/configs/quote-errors.cfg
 port/configs/quote-unmatched.cfg
+port/configs/resolvers-checks.cfg
+port/configs/resolvers-header.cfg
+port/configs/resolvers-lines.cfg
+port/configs/resolvers-stream.cfg
 port/configs/rule-action-errors.cfg
 port/configs/sample-fetch-args-bad.cfg
 port/configs/sample-keyword-checks.cfg
@@ -414,6 +426,7 @@ tests/conf/test-sample-fetch-conv.cfg
 tests/conf/test-sql.cfg
 tests/conf/test-srv-verify.cfg
 tests/conf/test-stats.cfg
+tests/conf/test-str2sa.cfg
 tests/conf/test-time.cfg
 tests/conf/test-timeout.cfg
 tests/conf/test-url-hash.cfg

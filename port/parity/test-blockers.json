@@ -13,8 +13,8 @@
   "alone": 28,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/checks/tcp-check_min-recv.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/runtime_settings.vtc",
    "reg-tests/cli/show_commands.vtc"
   ],
   "tests": 28
@@ -58,6 +58,16 @@
    "reg-tests/connection/reverse_server_name.vtc"
   ],
   "tests": 3
+ },
+ {
+  "alone": 2,
+  "cause": "not served: 'peers'",
+  "examples": [
+   "reg-tests/peers/basic_sync.vtc",
+   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
+   "reg-tests/peers/tls_basic_sync.vtc"
+  ],
+  "tests": 6
  },
  {
   "alone": 2,
@@ -281,6 +291,14 @@
  },
  {
   "alone": 1,
+  "cause": "refused: backend 'be' has no server available!",
+  "examples": [
+   "reg-tests/cli/runtime_settings.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
   "cause": "refused: config : parsing # : 'tcp-request content set-var(txn.gt)' : error detected in frontend 'fe2' while parsing 'if' condition : 'gt' is not a dotted numb",
   "examples": [
    "reg-tests/sample_fetches/ssl_hello_type.vtc"
@@ -317,16 +335,6 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'peers'",
-  "examples": [
-   "reg-tests/peers/basic_sync.vtc",
-   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/peers/tls_basic_sync.vtc"
-  ],
-  "tests": 6
- },
- {
-  "alone": 0,
   "cause": "not served: 'filter decomp-res'",
   "examples": [
    "reg-tests/decompression/basic.vtc",
@@ -337,37 +345,7 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : # : 'server' not allowed in 'defaults' section.",
-  "examples": [
-   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/stickiness/lb-services.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing # : 'bind' not allowed in 'defaults' section.",
-  "examples": [
-   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/stickiness/lb-services.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
-  "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc",
-   "reg-tests/spoe/groupframe.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'table'",
+  "cause": "not served: 'table'",
   "examples": [
    "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
    "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc",
@@ -387,11 +365,11 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : # : 'server' expects <name> and <addr>[:<port>] as arguments.",
+  "cause": "not served: 'resolvers'",
   "examples": [
-   "reg-tests/peers/basic_sync.vtc",
-   "reg-tests/peers/tls_basic_sync.vtc",
-   "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc"
+   "reg-tests/resolvers/response_flag.vtc",
+   "reg-tests/resolvers/tcp_fallback.vtc",
+   "reg-tests/server/cli_set_fqdn.vtc"
   ],
   "tests": 3
  },
@@ -407,26 +385,6 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'nameserver'",
-  "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc",
-   "reg-tests/server/cli_set_fqdn.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'resolvers'",
-  "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc",
-   "reg-tests/server/cli_set_fqdn.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'spoe'",
   "examples": [
    "reg-tests/spoe/groupframe.vtc",
@@ -434,6 +392,15 @@
    "reg-tests/spoe/switching_rules.vtc"
   ],
   "tests": 3
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'http-request do-resolve'",
+  "examples": [
+   "reg-tests/resolvers/response_flag.vtc",
+   "reg-tests/resolvers/tcp_fallback.vtc"
+  ],
+  "tests": 2
  },
  {
   "alone": 0,
@@ -455,19 +422,19 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing # : 'timeout' supports 'client', 'server', 'connect', 'check', 'queue', 'handshake', 'http-keep-alive', 'http-request', 'tunnel', 'ta",
+  "cause": "not served: 'server resolvers'",
   "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc"
+   "reg-tests/resolvers/tcp_fallback.vtc",
+   "reg-tests/server/cli_set_fqdn.vtc"
   ],
   "tests": 2
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'resolve_retries'",
+  "cause": "refused: config : parsing #: 'http-request' expects 'send-spoe-group', 'wait-for-handshake', 'do-ocsp-request', 'set-retries', 'set-log-level', 'set-nice', 'us",
   "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc"
+   "reg-tests/spoe/groupframe.vtc",
+   "reg-tests/ssl/ocsp_client_check.vtc"
   ],
   "tests": 2
  },
@@ -1196,22 +1163,6 @@
   "cause": "refused: config : parsing # : 'tcp-request content' expects 'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', 'track-sc0' ... 'track-sc2',",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'accepted_payload_size'",
-  "examples": [
-   "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'hold'",
-  "examples": [
-   "reg-tests/resolvers/tcp_fallback.vtc"
   ],
   "tests": 1
  },
