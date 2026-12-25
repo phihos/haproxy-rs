@@ -10,14 +10,14 @@
   "tests": 36
  },
  {
-  "alone": 26,
+  "alone": 27,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/connection/http_reuse_aggressive.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/cli/unintr.vtc"
   ],
-  "tests": 26
+  "tests": 27
  },
  {
   "alone": 7,
@@ -79,17 +79,7 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'stick-table'",
-  "examples": [
-   "reg-tests/cli/runtime_settings.vtc",
-   "reg-tests/connection/h2_glitches.vtc",
-   "reg-tests/http-messaging/http_fail_cnt_body.vtc"
-  ],
-  "tests": 10
- },
- {
-  "alone": 1,
-  "cause": "unknown keyword: 'decompression'",
+  "cause": "not served: 'decompression'",
   "examples": [
    "reg-tests/decompression/basic.vtc",
    "reg-tests/decompression/headers.vtc",
@@ -99,13 +89,13 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'txn.sess_term_state'",
+  "cause": "not served: 'log-forward'",
   "examples": [
-   "reg-tests/http-rules/tarpit_deny_drop.vtc",
-   "reg-tests/log/txn_state.vtc",
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
+   "reg-tests/log/log_backend.vtc",
+   "reg-tests/log/log_forward.vtc",
+   "reg-tests/log/log_forward_tcp_close.vtc"
   ],
-  "tests": 3
+  "tests": 5
  },
  {
   "alone": 1,
@@ -113,6 +103,15 @@
   "examples": [
    "reg-tests/converter/time.vtc",
    "reg-tests/sample_fetches/http_request.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'fcgi-app'",
+  "examples": [
+   "reg-tests/http-messaging/fcgi_end_of_request.vtc",
+   "reg-tests/http-rules/restrict_req_hdr_names.vtc"
   ],
   "tests": 2
  },
@@ -217,14 +216,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'http-response wait-for-body'",
-  "examples": [
-   "reg-tests/compression/large_buffers.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'option external-check'",
   "examples": [
    "reg-tests/checks/extcheck.vtc"
@@ -281,9 +272,9 @@
  },
  {
   "alone": 1,
-  "cause": "refused: backend 'test' has no server available!",
+  "cause": "refused: backend 'be' has no server available!",
   "examples": [
-   "reg-tests/ssl/dynamic_server_ssl.vtc"
+   "reg-tests/cli/runtime_settings.vtc"
   ],
   "tests": 1
  },
@@ -313,7 +304,7 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'format'",
+  "cause": "not served: 'log ring@'",
   "examples": [
    "reg-tests/log/log_cbor.vtc",
    "reg-tests/log/log_escaping.vtc",
@@ -323,33 +314,13 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'ring'",
+  "cause": "not served: 'ring'",
   "examples": [
    "reg-tests/log/log_cbor.vtc",
    "reg-tests/log/log_escaping.vtc",
    "reg-tests/log/log_forward.vtc"
   ],
   "tests": 7
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'size'",
-  "examples": [
-   "reg-tests/log/log_cbor.vtc",
-   "reg-tests/log/log_escaping.vtc",
-   "reg-tests/log/log_forward.vtc"
-  ],
-  "tests": 7
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request track-sc'",
-  "examples": [
-   "reg-tests/http-messaging/http_fail_cnt_body.vtc",
-   "reg-tests/http-rules/converters_ipmask_concat_strcmp_field_word.vtc",
-   "reg-tests/http-rules/http-err-fail.vtc"
-  ],
-  "tests": 6
  },
  {
   "alone": 0,
@@ -363,6 +334,16 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'filter decomp-res'",
+  "examples": [
+   "reg-tests/decompression/basic.vtc",
+   "reg-tests/decompression/headers.vtc",
+   "reg-tests/decompression/http.vtc"
+  ],
+  "tests": 5
+ },
+ {
+  "alone": 0,
   "cause": "unknown keyword: 'crt-store'",
   "examples": [
    "reg-tests/jwt/jws_verify.vtc",
@@ -373,31 +354,11 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'decomp-res'",
-  "examples": [
-   "reg-tests/decompression/basic.vtc",
-   "reg-tests/decompression/headers.vtc",
-   "reg-tests/decompression/http.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'load'",
   "examples": [
    "reg-tests/jwt/jws_verify.vtc",
    "reg-tests/jwt/jwt_decrypt.vtc",
    "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'log-forward'",
-  "examples": [
-   "reg-tests/log/log_backend.vtc",
-   "reg-tests/log/log_forward.vtc",
-   "reg-tests/log/log_forward_tcp_close.vtc"
   ],
   "tests": 5
  },
@@ -443,21 +404,11 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'in_table'",
+  "cause": "not served: 'filter decomp-req'",
   "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc",
-   "reg-tests/stick-table/unknown_key.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_trackers'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc",
-   "reg-tests/stick-table/unknown_key.vtc"
+   "reg-tests/decompression/basic.vtc",
+   "reg-tests/decompression/http.vtc",
+   "reg-tests/decompression/tcp.vtc"
   ],
   "tests": 3
  },
@@ -478,26 +429,6 @@
    "reg-tests/spoe/groupframe.vtc",
    "reg-tests/spoe/largeframe.vtc",
    "reg-tests/spoe/switching_rules.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'decomp-req'",
-  "examples": [
-   "reg-tests/decompression/basic.vtc",
-   "reg-tests/decompression/http.vtc",
-   "reg-tests/decompression/tcp.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'maxlen'",
-  "examples": [
-   "reg-tests/log/log_forward.vtc",
-   "reg-tests/log/ring_unix_log_forward.vtc",
-   "reg-tests/ssl/log_forward_ssl.vtc"
   ],
   "tests": 3
  },
@@ -533,271 +464,10 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'fc_glitches'",
-  "examples": [
-   "reg-tests/connection/h2_glitches.vtc",
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_glitch_cnt'",
-  "examples": [
-   "reg-tests/connection/h2_glitches.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_glitch_rate'",
-  "examples": [
-   "reg-tests/connection/h2_glitches.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_err_cnt'",
-  "examples": [
-   "reg-tests/http-rules/http-err-fail.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_fail_cnt'",
-  "examples": [
-   "reg-tests/http-rules/http-err-fail.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc",
-   "reg-tests/stick-table/src_conn_rate.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_updt_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc",
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_bytes_in_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_err_cnt'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_fail_cnt'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_server_id'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc",
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
   "cause": "refused: config : parsing # : 'timeout' supports 'client', 'server', 'connect', 'check', 'queue', 'handshake', 'http-keep-alive', 'http-request', 'tunnel', 'ta",
   "examples": [
    "reg-tests/resolvers/response_flag.vtc",
    "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'dgram-bind'",
-  "examples": [
-   "reg-tests/log/log_forward.vtc",
-   "reg-tests/ssl/log_forward_ssl.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'docroot'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc",
-   "reg-tests/http-rules/restrict_req_hdr_names.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'fcgi-app'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc",
-   "reg-tests/http-rules/restrict_req_hdr_names.vtc"
   ],
   "tests": 2
  },
@@ -855,14 +525,6 @@
   "cause": "not served: 'bc_dst_port'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bc_glitches'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
   ],
   "tests": 1
  },
@@ -999,62 +661,6 @@
   "cause": "not served: 'cpu_usage_thr'",
   "examples": [
    "reg-tests/sample_fetches/internal_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_client_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_connect_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_queue_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_server_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_tarpit_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'cur_tunnel_timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'debug'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
   ],
   "tests": 1
  },
@@ -1260,102 +866,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'http-request do-log'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-add-gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-inc-gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-inc-gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-inc-gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-set-gpt'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request sc-set-gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request set-log-level'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request set-nice'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request set-timeout'",
-  "examples": [
-   "reg-tests/http-rules/set_timeout.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request set-vars-from-map'",
-  "examples": [
-   "reg-tests/http-rules/set_vars_from_map.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request wait-for-handshake'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'internal.strm.is_htx'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
@@ -1399,6 +909,38 @@
   "cause": "not served: 'lat_ns_tot'",
   "examples": [
    "reg-tests/sample_fetches/internal_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'log backend@'",
+  "examples": [
+   "reg-tests/log/log_backend.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'log profile'",
+  "examples": [
+   "reg-tests/log/log_profiles.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'log-steps'",
+  "examples": [
+   "reg-tests/log/log_profiles.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'mode log'",
+  "examples": [
+   "reg-tests/log/log_backend.vtc"
   ],
   "tests": 1
  },
@@ -1484,1153 +1026,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'sc0_bytes_in_rate'",
+  "cause": "not served: 'server proto fcgi'",
   "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_get_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_get_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_get_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_key'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_tracked'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc0_trackers'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_bytes_in_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_clr_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_get_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_get_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_get_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_glitch_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_glitch_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_err_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_fail_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_key'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_tracked'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc1_trackers'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_bytes_in_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_get_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_get_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_get_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_glitch_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_glitch_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_err_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_fail_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_key'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_tracked'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc2_trackers'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_bytes_in_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_clr_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_conn_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_get_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_get_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_get_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_get_gpt'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_get_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_glitch_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_glitch_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_gpc_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_err_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_fail_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_inc_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_key'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_tracked'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'sc_trackers'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_bytes_in_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_bytes_out_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_clr_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_conn_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_conn_cur'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_get_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_get_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_get_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_get_gpt'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_get_gpt0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_glitch_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_glitch_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_gpc0_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_gpc_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_err_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_err_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_fail_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_fail_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_req_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_http_req_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_inc_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
+   "reg-tests/http-messaging/fcgi_end_of_request.vtc"
   ],
   "tests": 1
  },
@@ -2639,38 +1037,6 @@
   "cause": "not served: 'src_is_local'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_kbytes_in'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_kbytes_out'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_sess_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'src_sess_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
   ],
   "tests": 1
  },
@@ -2708,169 +1074,9 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'table_avl'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_clr_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_clr_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_clr_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_expire'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_glitch_cnt'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_glitch_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc1_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpc_rate'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_gpt'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_idle'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_inc_gpc'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_inc_gpc0'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table_inc_gpc1'",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-request connection track-sc'",
-  "examples": [
-   "reg-tests/stick-table/sc_counters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'tcp-request content switch-mode'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-request session set-vars-from-map'",
-  "examples": [
-   "reg-tests/http-rules/set_vars_from_map.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-request session track-sc'",
-  "examples": [
-   "reg-tests/connection/h2_glitches.vtc"
   ],
   "tests": 1
  },
@@ -2916,49 +1122,17 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'use-fcgi-app'",
+  "examples": [
+   "reg-tests/http-messaging/fcgi_end_of_request.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'waiting_entity'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'when(error)'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'when(forwarded)'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'when(normal)'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'when(processed)'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'when(toapplet)'",
-  "examples": [
-   "reg-tests/converter/when_debug.vtc"
   ],
   "tests": 1
  },
@@ -2996,33 +1170,9 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing # : unknown proxy mode 'log'.",
-  "examples": [
-   "reg-tests/log/log_backend.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: parsing # : 'table_gpc' is ",
-  "examples": [
-   "reg-tests/stick-table/sc_gpc_gpt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'accepted_payload_size'",
   "examples": [
    "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'bind'",
-  "examples": [
-   "reg-tests/log/log_forward_tcp_close.vtc"
   ],
   "tests": 1
  },
@@ -3052,33 +1202,9 @@
  },
  {
   "alone": 0,
-  "cause": "unknown keyword: 'log-profile'",
-  "examples": [
-   "reg-tests/log/log_profiles.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'ocsp-update.mode'",
   "examples": [
    "reg-tests/ssl/ocsp_compat_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'on'",
-  "examples": [
-   "reg-tests/log/log_profiles.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'use-fcgi-app'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc"
   ],
   "tests": 1
  }
