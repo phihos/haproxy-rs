@@ -1,5 +1,5 @@
 title = "Configuration: ring, log-forward, log-profile and loggers sections"
-status = "ready"
+status = "active"
 priority = 1
 depends_on = ["config-options-errors", "logging-core"]
 touches = ["crates/hap-config/src/sections/ring.rs", "crates/hap-config/src/sections/log_forward.rs", "crates/hap-config/src/sections/log_profile.rs", "crates/hap-config/src/global/ring.rs"]
