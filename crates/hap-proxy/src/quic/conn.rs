@@ -760,10 +760,9 @@ pub(super) async fn run(
             None => (task.new.reader.datagrams.borrow().clone(), source),
         };
         if let Some(socket) = &socket {
-            for datagram in &turn.datagrams {
-                // What cannot leave is lost, which the transport finds out.
-                let _ = socket.send(datagram, peer, source).await;
-            }
+            // What cannot leave is lost, which the transport finds out.
+            let gso = shared.global.quic.fe.udp_gso;
+            socket.send_all(&turn.datagrams, peer, source, gso).await;
         }
         if task.link.borrow().quic.phase() == Phase::Dead {
             break;

@@ -152,18 +152,54 @@ impl Datagrams {
     /// socket is bound to none. Waits for room in the socket's buffer.
     pub async fn send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
         self.socket
-            .async_io(Interest::WRITABLE, || self.send_now(data, to, from))
+            .async_io(Interest::WRITABLE, || self.send_now(&[data], to, from))
             .await
+    }
+
+    /// Sends datagrams one after another. With `gso` a run of the same size,
+    /// its last one maybe shorter, goes in one call which the kernel cuts
+    /// apart (`UDP_SEGMENT`). What cannot leave is lost.
+    pub async fn send_all(
+        &self,
+        datagrams: &[Vec<u8>],
+        to: SocketAddr,
+        from: Option<IpAddr>,
+        gso: bool,
+    ) {
+        let mut rest = datagrams;
+        while !rest.is_empty() {
+            let (run, after) = rest.split_at(if gso { segments(rest) } else { 1 });
+            rest = after;
+            let sent = self
+                .socket
+                .async_io(Interest::WRITABLE, || self.send_now(run, to, from))
+                .await;
+            // Some devices and paths take no segments.
+            if sent.is_err() && run.len() > 1 {
+                for datagram in run {
+                    let _ = self.send(datagram, to, from).await;
+                }
+            }
+        }
     }
 
     /// The same, giving up instead of waiting.
     pub fn try_send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
         self.socket
-            .try_io(Interest::WRITABLE, || self.send_now(data, to, from))
+            .try_io(Interest::WRITABLE, || self.send_now(&[data], to, from))
     }
 
-    fn send_now(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
-        let iov = [IoSlice::new(data)];
+    /// One call: several `datagrams` are segments of the size of the first.
+    fn send_now<D: AsRef<[u8]>>(
+        &self,
+        datagrams: &[D],
+        to: SocketAddr,
+        from: Option<IpAddr>,
+    ) -> io::Result<()> {
+        let iov: Vec<IoSlice<'_>> = datagrams.iter().map(|d| IoSlice::new(d.as_ref())).collect();
+        let size = iov.first().map_or(0, |d| d.len());
+        let segment = u16::try_from(size).unwrap_or(0);
+        let cut = (datagrams.len() > 1).then_some(ControlMessage::UdpGsoSegments(&segment));
         let to = SockaddrStorage::from(to);
         let fd = self.socket.as_raw_fd();
         let flags = MsgFlags::MSG_DONTWAIT;
@@ -176,7 +212,8 @@ impl Datagrams {
                     },
                     ipi_addr: libc::in_addr { s_addr: 0 },
                 };
-                let control = [ControlMessage::Ipv4PacketInfo(&info)];
+                let mut control = vec![ControlMessage::Ipv4PacketInfo(&info)];
+                control.extend(cut);
                 sendmsg(fd, &iov, &control, flags, Some(&to))?;
             }
             Some(IpAddr::V6(from)) => {
@@ -186,15 +223,39 @@ impl Datagrams {
                     },
                     ipi6_ifindex: 0,
                 };
-                let control = [ControlMessage::Ipv6PacketInfo(&info)];
+                let mut control = vec![ControlMessage::Ipv6PacketInfo(&info)];
+                control.extend(cut);
                 sendmsg(fd, &iov, &control, flags, Some(&to))?;
             }
             None => {
-                sendmsg(fd, &iov, &[], flags, Some(&to))?;
+                let control: Vec<ControlMessage<'_>> = cut.into_iter().collect();
+                sendmsg(fd, &iov, &control, flags, Some(&to))?;
             }
         }
         Ok(())
     }
+}
+
+/// The most segments of one call, and the most bytes of them.
+const SEGMENTS: usize = 64;
+const SEGMENTED: usize = 65_000;
+
+/// How many of `datagrams` one segmented call takes.
+fn segments(datagrams: &[Vec<u8>]) -> usize {
+    let size = datagrams.first().map_or(0, Vec::len);
+    let mut total = 0;
+    let mut count = 0;
+    for datagram in datagrams.iter().take(SEGMENTS) {
+        total += datagram.len();
+        if datagram.len() > size || total > SEGMENTED {
+            break;
+        }
+        count += 1;
+        if datagram.len() < size {
+            break;
+        }
+    }
+    count.max(1)
 }
 
 #[cfg(test)]
@@ -235,5 +296,18 @@ mod tests {
         let (length, from) = peer.recv_from(&mut answer).expect("answer");
         assert_eq!(&answer[..length], b"pong");
         assert_eq!(from.to_string(), format!("127.0.0.2:{}", ours.port()));
+    }
+
+    #[test]
+    fn a_segmented_call_takes_a_run_of_one_size() {
+        let runs = |sizes: &[usize]| {
+            let datagrams: Vec<Vec<u8>> = sizes.iter().map(|&n| vec![0; n]).collect();
+            segments(&datagrams)
+        };
+        assert_eq!(runs(&[1200, 1200, 1200]), 3);
+        assert_eq!(runs(&[1200, 90, 1200]), 2);
+        assert_eq!(runs(&[90, 1200]), 1);
+        assert_eq!(runs(&[1252; 80]), 51);
+        assert_eq!(runs(&[]), 1);
     }
 }
