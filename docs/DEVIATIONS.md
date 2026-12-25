@@ -27,6 +27,9 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
 - `-c` never returns for `ssl-dh-param-file` with a directory.
+- `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
+- After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
+- A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
 - A server with `redir` loses a slot of its `maxconn` with every redirect, after which it queues all requests.
 - With rules that set or delete `content-length` and `transfer-encoding`, a pooled server connection now and then gets part of a body as a next request, and the process dies after some hundred requests (3 of 3 runs of resize.py of
   compare-http-exchanges, seeds 1, 4711 and 21). Ours never uses such a connection again.
