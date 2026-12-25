@@ -15,4 +15,5 @@ The converter ocsp_check_err_str, registered by sample-registry.
 reg-tests/ssl/ocsp_compat_check.vtc needs only -c with ocsp-update on crt-list lines and bind lines that contradict each other: take it into `vtc`.
 The globals ocsp-update.* belong here.
 Last of three items whose cases mix do-ocsp-request, do-resolve and send-spoe-group: its `strict` groups need all three.
+Seen by config-crt-store, also with a plain `crt`: the warning "<file>.ocsp is present and activates OCSP but it is impossible to compute the OCSP certificate ID" is missing.
 """

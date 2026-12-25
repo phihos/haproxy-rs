@@ -10,4 +10,5 @@ details = """
 The section acme, the scheduler, challenges http-01 and dns-01, the acme commands of the runtime API, the dpapi event ring. An own ACME server on this machine serves as the peer; nothing goes to public ones. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 The section is read by config-state-acme: take its types.
 From config-state-acme: account keys are generated only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits (hap-tls/src/store/generate.rs). For the other curves and sizes which C takes, the notice appears and no file is written: find a crate or write it.
+The same key types are missing for `generate-dummy` (config-crt-store).
 """
