@@ -25,6 +25,7 @@ reg-tests/cache/smaxage_override.vtc
 reg-tests/cache/vary.vtc
 reg-tests/cache/vary_accept_encoding.vtc
 reg-tests/cache/vary_signature_change.vtc
+reg-tests/cache/zero_copy_eom.vtc
 reg-tests/checks/1be_40srv_odd_health_checks.vtc
 reg-tests/checks/40be_2srv_odd_health_checks.vtc
 reg-tests/checks/4be_1srv_health_checks.vtc
@@ -33,6 +34,7 @@ reg-tests/checks/healthcheck-section.vtc
 reg-tests/checks/http-check-expect.vtc
 reg-tests/checks/http-check-send-authority.vtc
 reg-tests/checks/http-check-send.vtc
+reg-tests/checks/http-check.vtc
 reg-tests/checks/ldap-check.vtc
 reg-tests/checks/mysql-check.vtc
 reg-tests/checks/observe_error_limit.vtc
@@ -135,9 +137,11 @@ reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc
 reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
 reg-tests/http-messaging/h2_to_h1.vtc
+reg-tests/http-messaging/h2_trailers.vtc
 reg-tests/http-messaging/h2_upgrade_early_data.vtc
 reg-tests/http-messaging/http-ntlm.vtc
 reg-tests/http-messaging/http_abortonclose.vtc
+reg-tests/http-messaging/http_bodyless_response.vtc
 reg-tests/http-messaging/http_hardening_h1.vtc
 reg-tests/http-messaging/http_hardening_report.vtc
 reg-tests/http-messaging/http_no_delay.vtc
@@ -213,6 +217,7 @@ reg-tests/spoe/wrong_init.vtc
 reg-tests/ssl/add_ssl_crt-list.vtc
 reg-tests/ssl/curve2name.vtc
 reg-tests/ssl/del_ssl_crt-list.vtc
+reg-tests/ssl/h2_fe_enabled.vtc
 reg-tests/ssl/issuers_chain_path.vtc
 reg-tests/ssl/new_del_ssl_cafile.vtc
 reg-tests/ssl/new_del_ssl_crlfile.vtc
@@ -223,6 +228,7 @@ reg-tests/ssl/set_ssl_cert_noext.vtc
 reg-tests/ssl/set_ssl_crlfile.vtc
 reg-tests/ssl/set_ssl_server_cert.vtc
 reg-tests/ssl/show_ssl_sni_filter.vtc
+reg-tests/ssl/ssl_alpn.vtc
 reg-tests/ssl/ssl_ciphersuites.vtc
 reg-tests/ssl/ssl_client_auth.vtc
 reg-tests/ssl/ssl_client_policies.vtc
