@@ -70,3 +70,5 @@ that differs from C only because Rust-only dependencies leave no alternative.
   trigger and what you saw into your report. Faults that need a broken configuration may be described.
 - All agents share 15 GB. A script that may take much memory (hash functions with random settings, large generated inputs, thousands of connections) sets a limit for itself:
   `resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))`. One process with 12 GB got other people's work killed.
+- You are root here, and so is the reference: some settings write at `-c` already. `backing-file` of a ring renames the file it names and makes a new one, which once
+  replaced /dev/null for everybody. Paths in test configurations that may be written are fresh files in a temporary directory, and mutations leave such lines alone.
