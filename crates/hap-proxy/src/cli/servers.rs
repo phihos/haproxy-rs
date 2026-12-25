@@ -456,7 +456,7 @@ fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Optio
     if let Some(port) = new_port {
         check.port = port;
     }
-    warning("health check address updated".to_string())
+    Reply::Silent
 }
 
 const SET_SERVER: &str = "usage: set server <backend>/<server> addr | agent | agent-addr | \

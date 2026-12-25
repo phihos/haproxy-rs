@@ -415,6 +415,13 @@ impl<'a, R: Recorder> Run<'a, R> {
 
     /// Runs a `connect` step: the connection, the PROXY header and TLS.
     async fn connect(&mut self, at: usize, connect: &'a Connect) -> Flow {
+        // Between two connections of an HTTP check the first is closed in
+        // good order.
+        if self.http()
+            && let Some(connection) = &mut self.connection
+        {
+            connection.set_linger_risk(false);
+        }
         self.close();
         let shared = self.shared;
         let proxy = self.backend();
@@ -557,10 +564,6 @@ impl<'a, R: Recorder> Run<'a, R> {
                 Ok(Err(error)) => {
                     with.failed();
                     let fault = match &error {
-                        HandshakeError::Io { error, .. } => Fault {
-                            code: Some("SSL handshake failure"),
-                            errno: error.raw_os_error(),
-                        },
                         HandshakeError::Tls { error, .. }
                             if hap_tls::client::name_mismatch(error) == Some(true) =>
                         {

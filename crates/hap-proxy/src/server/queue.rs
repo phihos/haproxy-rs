@@ -116,6 +116,10 @@ impl Load {
         }
     }
 
+    pub fn is_warming(&self, server: usize) -> bool {
+        self.servers[server].warm_since.load(Ordering::Relaxed) != 0
+    }
+
     pub fn set_warming(&self, server: usize, warming: Option<Warming>) {
         let limits = &self.servers[server];
         let (since, length) = warming.map_or((0, 0), |w| (w.since, w.length));

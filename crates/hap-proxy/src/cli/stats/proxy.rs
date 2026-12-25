@@ -18,7 +18,7 @@ use crate::Owner;
 use crate::checks::health::CheckState;
 use crate::runtime::counters::{Backend, Frontend, epoch_seconds};
 use crate::runtime::{ProxyState, Shared, Status};
-use crate::server::state::{self, Operational, Settings, warming_weight};
+use crate::server::state::{self, Operational, Settings};
 
 const KEY: Tags = *b"KGP";
 const KEY_OF_SERVICE: Tags = *b"KGS";
@@ -507,12 +507,11 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         let name = [&followed.name[..], b"/", &followed.servers[s].name].concat();
         line.set(px::TRACKED, Field::str(NAME, name));
     }
-    if let Some(warming) = settings.warming.filter(|_| !settings.drain) {
-        let balancer = &shared.states[at].balancer;
-        let dynamic = balancer.takes_any_weight();
-        let part = warming_weight(settings.weight, warming, false).filter(|_| dynamic);
-        let percent = match (part, settings.weight) {
-            (Some(part), weight @ 1..) => (100 * u64::from(part)).div_ceil(16 * u64::from(weight)),
+    if settings.warming.is_some() && !settings.drain {
+        let part = shared.states[at].balancer.warming_part(server);
+        // `server_throttle_rate`
+        let percent = match (part, u64::from(settings.weight)) {
+            (Some(part), weight @ 1..) => (100 * u64::from(part) + 15) / (16 * weight),
             _ => 100,
         };
         line.set(px::THROTTLE, Field::u32(AVERAGE, percent));

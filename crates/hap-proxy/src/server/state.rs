@@ -496,7 +496,6 @@ pub fn apply(
         run.idle.clear();
     }
     reweigh(
-        proxy,
         state,
         at,
         &after,
@@ -672,7 +671,7 @@ pub fn apply(
 }
 
 /// Gives the balancer the weight the server now has.
-fn reweigh(proxy: &Proxy, state: &ProxyState, at: usize, settings: &Settings, from_down: bool) {
+fn reweigh(state: &ProxyState, at: usize, settings: &Settings, from_down: bool) {
     if !settings.usable() {
         state.balancer.update(at, None);
         state.balancer.load().set_warming(at, None);
@@ -688,7 +687,6 @@ fn reweigh(proxy: &Proxy, state: &ProxyState, at: usize, settings: &Settings, fr
         Some(part) => state.balancer.update_part(at, part),
         None => state.balancer.update(at, Some(settings.weight)),
     }
-    let _ = proxy;
 }
 
 /// What the backend says when it loses its last server or gets one again.
@@ -725,24 +723,58 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: Totals, events: &mut Ve
 }
 
 /// Gives a server in its slowstart the weight of this moment, and ends the
-/// slowstart once its time is over. False when there is none left.
+/// slowstart once its time is over. False when there is none left; with it
+/// comes what C says at the end, as the server coming up once more. `via`
+/// names the server it tracks, or is empty.
 /// C: server_warmup
-pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize) -> bool {
+pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, Option<Event>) {
+    let server = &proxy.servers[at];
     let run = &state.servers[at];
     let settings = run.settings();
     let Some(warming) = settings.warming else {
-        return false;
+        return (false, None);
     };
     if settings.maint {
-        return false;
+        return (false, None);
     }
     let over = epoch_seconds() >= warming.since + u64::from(warming.length);
     if over {
         run.change(|s| s.warming = None);
         run.counters.lock().last_change = epoch_seconds();
     }
-    reweigh(proxy, state, at, &run.settings(), false);
-    let mut queues = state.queues.lock();
-    queue::dequeue(state, &mut queues, at);
-    !over
+    reweigh(state, at, &run.settings(), false);
+    let requeued = queue::dequeue(state, &mut state.queues.lock(), at);
+    let said = over.then(|| {
+        let now = totals(proxy, state);
+        let backup = if now.backup != 0 && now.active == 0 {
+            " Running on backup."
+        } else {
+            ""
+        };
+        let which = if server.settings.backup {
+            "Backup "
+        } else {
+            ""
+        };
+        let via = if via.is_empty() {
+            String::new()
+        } else {
+            format!(" via {via}")
+        };
+        Event {
+            alert: false,
+            level: NOTICE,
+            message: format!(
+                "{which}Server {}/{} is UP{via}. {} active and {} backup servers online.{backup} \
+                 {requeued} sessions requeued, {} total in queue.",
+                String::from_utf8_lossy(&proxy.name),
+                String::from_utf8_lossy(&server.name),
+                now.active,
+                now.backup,
+                state.balancer.load().queued(at)
+            ),
+            logged: None,
+        }
+    });
+    (!over, said)
 }

@@ -90,9 +90,17 @@ pub fn prepare(proxies: &[Proxy], states: &mut [ProxyState]) {
             }
         }
     }
+    let served = |state: &ProxyState| state.servers.iter().any(|s| s.settings().usable());
+    let before: Vec<bool> = states.iter().map(served).collect();
     for (at, proxy) in proxies.iter().enumerate() {
         for number in 0..proxy.servers.len() {
             inherit(states, (at, number));
+        }
+    }
+    // A backend which loses its last server so counts it, without a word.
+    for (state, before) in states.iter().zip(before) {
+        if before && !served(state) {
+            state.back.lock().down_transitions += 1;
         }
     }
     // What is down from the start is none the balancer may choose.

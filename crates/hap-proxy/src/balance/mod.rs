@@ -774,11 +774,22 @@ impl Balancer {
     /// The weight `server` has for `srv_weight` and `show stat`, whose own is
     /// `weight`.
     pub fn weight(&self, server: usize, weight: u16) -> u16 {
+        if let Some(part) = self.warming_part(server) {
+            return part.div_ceil(SCALE) as u16;
+        }
         match self.algorithm {
             // All servers start with 1 under `sticky`.
             Algorithm::Sticky => self.members.read().all[server].current as u16,
             _ => weight,
         }
+    }
+
+    /// The effective weight of a server in its slowstart, in sixteenths
+    /// (`cur_eweight`).
+    pub fn warming_part(&self, server: usize) -> Option<u32> {
+        let dynamic = self.takes_any_weight() && !matches!(self.algorithm, Algorithm::Sticky);
+        (dynamic && self.load.is_warming(server))
+            .then(|| self.members.read().all[server].current * self.divisor * SCALE / self.scale)
     }
 
     /// A command has given `server` this weight, which it has from now on even

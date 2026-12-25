@@ -297,7 +297,20 @@ pub fn warm_up(shared: Arc<Shared>, (at, number): (usize, usize)) {
             let _one_at_a_time = shared.changes.lock();
             let now = shared.states[at].servers[number].settings().warming;
             // A later slowstart has a task of its own.
-            if now != since || !state::warm(&shared.proxies[at], &shared.states[at], number) {
+            if now != since {
+                return;
+            }
+            let proxy = &shared.proxies[at];
+            let via = proxy.servers[number]
+                .tracked
+                .map(|followed| super::path(&shared, followed))
+                .unwrap_or_default();
+            let (more, said) = state::warm(proxy, &shared.states[at], number, &via);
+            if let Some(event) = said {
+                let (alert, level) = (event.alert, event.level);
+                crate::cli::announce(&shared, proxy, alert, level, &event.message, None);
+            }
+            if !more {
                 return;
             }
         }
