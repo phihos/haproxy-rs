@@ -1585,9 +1585,6 @@ async fn send_request(
     (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
-    // A server which has closed is found out when the write after the one which
-    // failed is tried (`H1C_F_ERR_PENDING`); a reset is known at once.
-    let mut server_reset = false;
     match &mut server {
         Sink::H1 {
             server,
@@ -1595,7 +1592,7 @@ async fn send_request(
             writer,
             ..
         } => {
-            server_reset = forward_to(server, head, server_timeout, &mut server_reads).await?;
+            forward_to(server, head, server_timeout, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
             *head = Vec::new();
@@ -1663,22 +1660,18 @@ async fn send_request(
                         ..
                     } => {
                         out.clear();
-                        let failed_before = !server_reads;
                         let written =
                             writer.write(exchange, body, more, shared.closing(backend), &mut out);
                         if writer.cut || written.is_err() {
                             progress.request_cut.set(true);
                         }
                         // What could be written before a fault still goes out.
-                        server_reset |=
-                            forward_to(server, &out, server_timeout, &mut server_reads).await?;
+                        forward_to(server, &out, server_timeout, &mut server_reads).await?;
                         if !server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);
                         }
                         // With the response through, nothing else would end the stream.
-                        if (failed_before && !out.is_empty() || server_reset)
-                            && progress.response_done.get()
-                        {
+                        if !server_reads && progress.response_done.get() {
                             return Err(UploadError::ServerGone);
                         }
                         if writer.is_done() {
@@ -1827,25 +1820,24 @@ fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
 }
 
 /// Writes to the server within `timeout server`. One that stops reading may
-/// still answer, so after an error nothing more is written. True if the error is
-/// a reset.
+/// still answer, so after an error nothing more is written.
 async fn forward_to(
     server: &mut WriteHalf<Transport>,
     data: &[u8],
     timeout: Option<Duration>,
     reads: &mut bool,
-) -> Result<bool, UploadError> {
+) -> Result<(), UploadError> {
     if !*reads || data.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     match write_all(server, data, timeout).await {
-        Ok(()) => Ok(false),
+        Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
             Err(UploadError::ServerStalled)
         }
-        Err(error) => {
+        Err(_) => {
             *reads = false;
-            Ok(error.kind() == std::io::ErrorKind::ConnectionReset)
+            Ok(())
         }
     }
 }
