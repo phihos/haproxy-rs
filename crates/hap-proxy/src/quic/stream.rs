@@ -1,0 +1,572 @@
+//! A request stream as the stream engine sees it: one more client
+//! ([`crate::stream::client`]).
+//! C: mux_quic.c: qcm_strm_rcv_buf, qcm_strm_snd_buf, qcm_strm_shut,
+//! qcm_strm_detach; h3.c: h3_snd_buf, h3_resp_headers_send,
+//! h3_resp_data_send, h3_resp_trailers_send, h3_lclose
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_http::h1::Hardening;
+use hap_http::h3::{self, Code, LocalAction, LocalClose};
+use hap_http::message::{Block, LineFlags, Message};
+use hap_http::method::Method;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+use super::conn::Link;
+use super::streams::Head;
+use crate::runtime::Shared;
+use crate::session::Session;
+use crate::stream::client::{Client, Request, RequestError, Response, SendError};
+use crate::stream::{Outcome, Stream};
+
+/// What the response of a stream takes from the proxies and the settings.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Sending {
+    /// `tune.http.maxhdr`
+    pub(super) max_headers: usize,
+    /// `option http-drop-response-trailers` of the frontend.
+    pub(super) drop_trailers: bool,
+    /// The room of one buffer of the stream (`tune.bufsize`).
+    pub(super) room: usize,
+}
+
+/// How far the response is.
+#[derive(Debug, Default, Clone, Copy)]
+struct Sent {
+    /// Something of it has been given to the mux.
+    any: bool,
+    /// Its final head has.
+    head: bool,
+    done: bool,
+    tunnel: bool,
+    /// Its length is told by its end (`HTX_SL_F_XFER_LEN` unset).
+    unknown_length: bool,
+    status: u16,
+}
+
+struct H3Client {
+    link: Link,
+    id: u64,
+    sending: Sending,
+    /// The whole request has been given out.
+    complete: bool,
+    tunnel: bool,
+    method: Method,
+    length: Option<u64>,
+    received: u64,
+    hardening: (Hardening, Hardening),
+    /// Request data which did not fit into the message it was taken for.
+    left: Vec<u8>,
+    response: Sent,
+    /// A rule rejected the request: the connection goes with the stream.
+    kill: bool,
+}
+
+impl Client for H3Client {
+    type Request<'a> = H3Request<'a>;
+    type Response<'a> = H3Response<'a>;
+
+    fn split(&mut self) -> (H3Request<'_>, H3Response<'_>) {
+        let request = H3Request {
+            link: self.link.clone(),
+            id: self.id,
+            complete: &mut self.complete,
+            tunnel: &mut self.tunnel,
+            length: self.length,
+            received: &mut self.received,
+            hardening: self.hardening,
+            left: &mut self.left,
+            reserve: 0,
+        };
+        let response = H3Response {
+            link: self.link.clone(),
+            id: self.id,
+            sending: self.sending,
+            method: self.method,
+            sent: &mut self.response,
+        };
+        (request, response)
+    }
+
+    fn keeps_alive(&self) -> bool {
+        true
+    }
+
+    fn close_after(&mut self) {}
+
+    fn kill(&mut self) {
+        self.kill = true;
+    }
+
+    fn drains(&self) -> bool {
+        false
+    }
+}
+
+/// Waits for `notify`, at most `inactivity`. False when that ran out.
+async fn wait(notify: &Notify, inactivity: Option<Duration>) -> bool {
+    match inactivity {
+        Some(limit) => timeout(limit, notify.notified()).await.is_ok(),
+        None => {
+            notify.notified().await;
+            true
+        }
+    }
+}
+
+struct H3Request<'a> {
+    link: Link,
+    id: u64,
+    complete: &'a mut bool,
+    tunnel: &'a mut bool,
+    length: Option<u64>,
+    received: &'a mut u64,
+    hardening: (Hardening, Hardening),
+    left: &'a mut Vec<u8>,
+    /// Room which data leaves free in a message.
+    reserve: usize,
+}
+
+/// What one look at the decoded request gave.
+enum Taken {
+    Something,
+    Nothing(std::rc::Rc<Notify>),
+    Failed(RequestError),
+}
+
+impl H3Request<'_> {
+    /// Moves what has been decoded into `message`.
+    fn take(&mut self, message: &mut Message) -> Taken {
+        let mut link = self.link.borrow_mut();
+        let conn = &mut *link;
+        let Some(app) = conn.app.as_mut() else {
+            return Taken::Failed(RequestError::Closed);
+        };
+        let Some(stream) = app.streams.get_mut(&self.id) else {
+            return Taken::Failed(RequestError::Reset);
+        };
+        let mut moved = 0;
+        loop {
+            if !self.left.is_empty() {
+                let room = message.free_data().saturating_sub(self.reserve);
+                let offered = &self.left[..self.left.len().min(room)];
+                let taken = message.push_data(offered, *self.tunnel);
+                self.left.drain(..taken);
+                moved += taken;
+                if !self.left.is_empty() {
+                    break;
+                }
+            }
+            let Some(block) = stream.message.pop_front() else {
+                break;
+            };
+            match block {
+                Block::Data(data) | Block::Tunnel(data) => *self.left = data,
+                // A tunnel has no trailers.
+                _ if *self.tunnel => moved += 1,
+                // They were decoded into a message as large.
+                block => {
+                    if message.push(block).is_err() {
+                        return Taken::Failed(RequestError::Invalid(500));
+                    }
+                    moved += 1;
+                }
+            }
+        }
+        *self.received += moved as u64;
+        let rest = !self.left.is_empty() || !stream.message.is_empty();
+        let ended = stream.message.eom() || stream.ended && !*self.tunnel;
+        let reset = stream.reset || stream.failed;
+        let readable = stream.readable.clone();
+        if moved != 0 {
+            // The decoding may have waited for the room.
+            let mux = conn.quic.streams();
+            if let Err(code) = app.receive(mux, self.id) {
+                conn.closing = Some(code);
+            }
+            conn.wake.notify_one();
+        }
+        if !rest && ended && !*self.complete && !*self.tunnel {
+            message.set_eom();
+            *self.complete = true;
+            return Taken::Something;
+        }
+        if moved != 0 || rest {
+            Taken::Something
+        } else if reset {
+            Taken::Failed(RequestError::Reset)
+        } else if conn.gone || *self.tunnel && ended {
+            Taken::Failed(RequestError::Closed)
+        } else {
+            Taken::Nothing(readable)
+        }
+    }
+}
+
+impl Request for H3Request<'_> {
+    async fn receive(
+        &mut self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), RequestError> {
+        if *self.complete && !*self.tunnel {
+            return Ok(());
+        }
+        loop {
+            match self.take(message) {
+                Taken::Something => return Ok(()),
+                Taken::Failed(error) => return Err(error),
+                Taken::Nothing(notify) => {
+                    if !wait(&notify, inactivity).await {
+                        return Err(RequestError::TimedOut);
+                    }
+                }
+            }
+        }
+    }
+
+    fn keep_free(&mut self, bytes: usize) {
+        self.reserve = bytes;
+    }
+
+    fn complete(&self) -> bool {
+        *self.complete
+    }
+
+    fn announced(&self) -> u64 {
+        0
+    }
+
+    fn body_size(&self) -> u64 {
+        self.length.unwrap_or(*self.received)
+    }
+
+    async fn gone(&mut self, sent: Option<&Cell<bool>>) {
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                let stream = conn.app.as_ref().and_then(|a| a.streams.get(&self.id));
+                match stream {
+                    Some(stream) if !stream.reset && !conn.gone => {
+                        if let Some(sent) = sent {
+                            sent.set(!stream.message.is_empty());
+                        }
+                        stream.readable.clone()
+                    }
+                    _ => return,
+                }
+            };
+            notify.notified().await;
+        }
+    }
+
+    fn tunnel(&mut self) {
+        *self.tunnel = true;
+    }
+
+    fn hardening(&self) -> (Hardening, Hardening) {
+        self.hardening
+    }
+}
+
+/// Gives `data` of the stream `id` to the mux, and its end if `fin`, waiting
+/// for room.
+async fn write(
+    link: &Link,
+    id: u64,
+    data: &[u8],
+    fin: bool,
+    inactivity: Option<Duration>,
+) -> Result<(), SendError> {
+    let mut at = 0;
+    loop {
+        let notify = {
+            let mut link = link.borrow_mut();
+            let conn = &mut *link;
+            let stream = conn.app.as_ref().and_then(|a| a.streams.get(&id));
+            let Some(stream) = stream.filter(|s| !s.stopped && !conn.gone) else {
+                return Err(SendError::Gone);
+            };
+            let writable = stream.writable.clone();
+            let taken = conn.quic.streams().write(id, &data[at..], fin);
+            at += taken;
+            conn.wake.notify_one();
+            if at == data.len() && (taken != 0 || data.is_empty()) {
+                return Ok(());
+            }
+            writable
+        };
+        if !wait(&notify, inactivity).await {
+            return Err(SendError::TimedOut);
+        }
+    }
+}
+
+struct H3Response<'a> {
+    link: Link,
+    id: u64,
+    sending: Sending,
+    method: Method,
+    sent: &'a mut Sent,
+}
+
+impl H3Response<'_> {
+    /// The message cannot be put into HTTP/3, which closes the connection.
+    fn unwritable(&self) -> SendError {
+        let mut conn = self.link.borrow_mut();
+        conn.closing = Some(Code::H3_INTERNAL_ERROR);
+        conn.wake.notify_one();
+        SendError::Unwritable
+    }
+
+    async fn head(
+        &mut self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let Some(Block::Response(line)) = message.blocks().next() else {
+            return Err(self.unwritable());
+        };
+        let status = line.status;
+        let interim = (100..200).contains(&status);
+        let unknown_length = !line.flags.has(LineFlags::XFER_LEN);
+        let ended = message.eom();
+        let last = message
+            .blocks()
+            .position(|b| *b == Block::EndOfHeaders)
+            .is_some_and(|at| at + 1 == message.blocks().count());
+        let Ok(frame) = h3::response_head(
+            message,
+            self.sending.max_headers,
+            self.sending.room,
+            false,
+        ) else {
+            return Err(self.unwritable());
+        };
+        while let Some(block) = message.pop_front() {
+            if block == Block::EndOfHeaders {
+                break;
+            }
+        }
+        let tunnel = self.method == Method::Connect && (200..300).contains(&status);
+        let end = ended && last && !interim && !tunnel;
+        write(&self.link, self.id, &frame, end, inactivity).await?;
+        self.sent.any = true;
+        if !interim {
+            self.sent.head = true;
+            self.sent.status = status;
+            self.sent.unknown_length = unknown_length;
+            self.sent.tunnel = tunnel;
+            self.sent.done = end;
+        }
+        Ok(())
+    }
+
+    /// Whether what is sent after the head is thrown away.
+    fn bodyless(&self) -> bool {
+        self.method == Method::Head || matches!(self.sent.status, 204 | 304)
+    }
+}
+
+impl Response for H3Response<'_> {
+    async fn send(
+        &mut self,
+        message: &mut Message,
+        _announced: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let ended = message.eom();
+        enum Next {
+            Head,
+            Data,
+            Trailers,
+            Other,
+        }
+        loop {
+            let next = match message.blocks().next() {
+                None => break,
+                Some(Block::Response(_)) => Next::Head,
+                Some(Block::Data(_) | Block::Tunnel(_)) => Next::Data,
+                Some(Block::Trailer(_) | Block::EndOfTrailers) => Next::Trailers,
+                Some(_) => Next::Other,
+            };
+            match next {
+                Next::Head => {
+                    self.head(message, inactivity).await?;
+                    // What follows the head keeps the end of the message.
+                    if ended && !message.is_empty() {
+                        message.set_eom();
+                    }
+                }
+                Next::Data => {
+                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                        break;
+                    };
+                    let end = ended && message.is_empty() && !self.sent.tunnel;
+                    let mut frame = Vec::new();
+                    if !self.bodyless() && !data.is_empty() {
+                        frame.reserve(data.len() + 16);
+                        h3::data_header(&mut frame, data.len() as u64, false);
+                        frame.extend_from_slice(&data);
+                    }
+                    if !frame.is_empty() || end {
+                        write(&self.link, self.id, &frame, end, inactivity).await?;
+                        self.sent.any = true;
+                    }
+                    self.sent.done |= end;
+                }
+                Next::Trailers => {
+                    let Ok(frame) = h3::trailers(
+                        message,
+                        self.sending.drop_trailers,
+                        self.sending.max_headers,
+                        self.sending.room,
+                    ) else {
+                        return Err(self.unwritable());
+                    };
+                    while message.pop_front().is_some() {}
+                    let frame = frame.unwrap_or_default();
+                    write(&self.link, self.id, &frame, true, inactivity).await?;
+                    self.sent.done = true;
+                }
+                Next::Other => {
+                    message.pop_front();
+                }
+            }
+        }
+        // The end came with nothing to carry it.
+        if ended && self.sent.head && !self.sent.done && !self.sent.tunnel {
+            write(&self.link, self.id, &[], true, inactivity).await?;
+            self.sent.done = true;
+        }
+        Ok(())
+    }
+
+    fn complete(&self) -> bool {
+        self.sent.done || self.sent.tunnel
+    }
+
+    fn is_tunnel(&self) -> bool {
+        self.sent.tunnel
+    }
+
+    fn multiplexed(&self) -> bool {
+        true
+    }
+
+    fn takes_interim(&self) -> bool {
+        true
+    }
+
+    fn no_delay(&mut self) {}
+
+    fn early_data(&mut self) {}
+
+    async fn finish(&mut self) {
+        if write(&self.link, self.id, &[], true, Some(Duration::ZERO))
+            .await
+            .is_ok()
+        {
+            self.sent.done = true;
+        }
+    }
+}
+
+/// Serves the request `head` and then lets its stream go.
+pub(super) async fn serve(
+    link: Link,
+    head: Head,
+    shared: Arc<Shared>,
+    mut session: Session,
+    sending: Sending,
+) {
+    let Head {
+        id,
+        message,
+        hardening,
+        length,
+    } = head;
+    let gone = {
+        let conn = link.borrow();
+        let stream = conn.app.as_ref().and_then(|a| a.streams.get(&id));
+        stream.is_none_or(|s| s.reset)
+    };
+    let method = message
+        .request_line()
+        .map_or(Method::Other, |line| line.method);
+    let complete = message.eom();
+    let received = message.blocks().fold(0, |n, block| match block {
+        Block::Data(data) => n + data.len() as u64,
+        _ => n,
+    });
+    let mut client = H3Client {
+        link: link.clone(),
+        id,
+        sending,
+        complete,
+        tunnel: false,
+        method,
+        length,
+        received,
+        hardening,
+        left: Vec::new(),
+        response: Sent::default(),
+        kill: false,
+    };
+    let mut stream = Stream::new(shared, &mut session, message, false);
+    // The client has given up before the request was looked at: the rules run
+    // but nothing is sent.
+    if gone {
+        stream.abandoned_by_client(complete);
+    }
+    let outcome = stream.run(&mut client).await;
+    detach(&link, &client, outcome);
+}
+
+/// The stream of the application is over (`h3_lclose()`,
+/// `qcm_strm_detach()`): the client is told how, if it does not know.
+fn detach(link: &Link, client: &H3Client, outcome: Outcome) {
+    let mut link = link.borrow_mut();
+    let conn = &mut *link;
+    conn.wake.notify_one();
+    if let Outcome::Drop(_) = outcome {
+        conn.silent = true;
+    }
+    let Some(app) = conn.app.as_mut() else {
+        return;
+    };
+    let id = client.id;
+    let mux = conn.quic.streams();
+    let sent = client.response;
+    let ended = app.streams.get(&id).is_none_or(|s| s.ended);
+    if !sent.done && !conn.silent {
+        let why = if client.kill {
+            LocalClose::KillConnection
+        } else if sent.head && sent.unknown_length {
+            LocalClose::Normal { sent: sent.any }
+        } else {
+            LocalClose::Abort
+        };
+        match h3::local_close(why) {
+            LocalAction::Finish => {
+                mux.write(id, &[], true);
+            }
+            LocalAction::Reset(code) => mux.reset(id, code.0),
+            LocalAction::ResetAndClose(code) => {
+                mux.reset(id, code.0);
+                conn.closing = Some(code);
+            }
+            LocalAction::StopReading(code) => mux.stop_sending(id, code.0),
+        }
+    }
+    // What is left of the request is not wanted.
+    if !ended && !conn.silent
+        && let LocalAction::StopReading(code) = h3::local_close(LocalClose::Read)
+    {
+        mux.stop_sending(id, code.0);
+    }
+    app.detach(mux, id);
+}

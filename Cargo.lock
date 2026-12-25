@@ -476,6 +476,7 @@ dependencies = [
  "hap-http",
  "hap-lua",
  "hap-net",
+ "hap-quic",
  "hap-sample",
  "hap-stick",
  "hap-tls",

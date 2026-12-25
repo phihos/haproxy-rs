@@ -190,6 +190,7 @@ pub struct Frontend {
     pub h1_sessions: u64,
     /// And HTTP/2.
     pub h2_sessions: u64,
+    pub h3_sessions: u64,
     /// What HTTP/2 connections count, in the order of their columns.
     pub h2: [u64; H2_COUNTERS],
     /// Requests other than HTTP, then by HTTP version.

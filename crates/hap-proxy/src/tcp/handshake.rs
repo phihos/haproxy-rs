@@ -144,6 +144,41 @@ enum Level {
     Session,
 }
 
+/// The rules of a connection which arrives with its handshake done, one of
+/// QUIC (`session_accept_fd`, `conn_complete_session`). `Err` if it was
+/// refused, with the time for which `silent-drop` wants the other side left
+/// alone.
+pub(crate) fn admit(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+) -> Result<(), Option<u8>> {
+    let frontend = &shared.proxies[session.frontend];
+    let mut expect = Expect {
+        proxy: false,
+        netscaler_cip: false,
+    };
+    let mut drop = None;
+    let connection = lists(frontend, |p| &p.tcp.connection);
+    let ran = connection.iter().any(|rules| !rules.is_empty());
+    if !apply(shared, session, connection, &mut expect, &mut drop) {
+        count_refusal(shared, session, Level::Connection, drop.is_some());
+        return Err(drop);
+    }
+    if ran {
+        session.connection = hap_sample::Addresses {
+            source: session.source,
+            destination: session.destination,
+        };
+    }
+    let rules = lists(frontend, |p| &p.tcp.session);
+    if !apply(shared, session, rules, &mut expect, &mut drop) {
+        count_refusal(shared, session, Level::Session, drop.is_some());
+        return Err(drop);
+    }
+    count_accepted(shared, true);
+    Ok(())
+}
+
 /// Takes a new connection of the frontend of `session` to the point where it
 /// is served. `None` if it was refused or gave up, and is gone.
 pub async fn accept(

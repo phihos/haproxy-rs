@@ -683,7 +683,6 @@ impl BindLine {
             .iter()
             .any(|l| l.address.address == Address::Rhttp);
         let settings = [
-            (self.quic_transport, "bind quic4@"),
             (reverse, "bind rhttp@"),
             (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
             (self.tls_asks(|t| t.early_data), "bind allow-0rtt"),

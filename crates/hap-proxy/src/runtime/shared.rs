@@ -174,6 +174,8 @@ pub struct Totals {
 }
 
 pub struct Shared {
+    /// What the QUIC listeners share.
+    pub(crate) quic: crate::quic::Quic,
     /// Held while the state of a server changes: of that one and, in the same
     /// hold, of those which track it.
     pub changes: Mutex<()>,

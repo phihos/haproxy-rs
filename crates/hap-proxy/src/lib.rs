@@ -40,6 +40,7 @@ mod listener;
 mod log;
 mod lua;
 mod persistence;
+mod quic;
 mod runtime;
 mod server;
 mod service;
@@ -268,6 +269,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     let bufsize = global.tune.bufsize;
     let tables = stick::Tables::new(&proxies, global.stick_counters, bufsize);
     Shared {
+        quic: quic::Quic::new(&global),
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         default_filters: std::mem::take(&mut setup.default_filters),

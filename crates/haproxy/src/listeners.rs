@@ -53,6 +53,10 @@ pub fn count(global: &Global) -> usize {
 fn listeners<'a>(global: &'a Global, proxies: &'a [Proxy], max_conn: u32) -> Vec<Listener<'a>> {
     let mut all = Vec::new();
     let mut add = |line: &'a BindLine, owner, frontend, backlog| {
+        // `tune.quic.listen off` leaves them unbound.
+        if line.quic_transport && !global.quic.listen {
+            return;
+        }
         for listen in &line.listen {
             let parsed = &listen.address;
             let Some(protocol) = parsed.protocol else {

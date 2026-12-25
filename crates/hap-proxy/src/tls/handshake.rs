@@ -226,18 +226,17 @@ fn offered_version(received: Option<&[u8]>, line_tls13: bool) -> &'static str {
 
 /// What the fetches and the logs are told of the connection: of `chosen`,
 /// with `transport` once the handshake has completed.
-fn data(
+pub(crate) fn data(
     shared: &Shared,
     transcript: &Transcript,
     chosen: Option<&Chosen>,
-    transport: Option<&Transport>,
+    connection: Option<&rustls::CommonState>,
     line_tls13: bool,
 ) -> ConnectionData {
     let received = hello::client_hello(&transcript.received);
     let received = received.as_deref();
     let sent = hello::server_hello(&transcript.sent);
     let found = chosen.map(|c| c.verification.found()).unwrap_or_default();
-    let connection = transport.and_then(Transport::tls);
     let ssl = &shared.global.ssl;
     let mut data = ConnectionData {
         established: connection.is_some(),
@@ -390,7 +389,7 @@ pub async fn accept(
         shared,
         &transcript,
         chosen.as_ref(),
-        Some(transport),
+        transport.tls().map(|c| &**c),
         line_tls13,
     );
     session.tls = Some(Rc::new(data));

@@ -156,6 +156,56 @@ enum Taken {
     Failed(AcceptError),
 }
 
+/// A connection's place in the process's count (`actconn`), taken before
+/// there is a session: a QUIC connection has it from its first datagram.
+pub(crate) struct Reserved(Count);
+
+pub(crate) fn reserve(shared: &Shared) -> Option<Reserved> {
+    let limit = shared.max_connections.load(Ordering::Relaxed);
+    Count::take(&shared.connections, limit).map(Reserved)
+}
+
+/// What [`admit`] gives a connection for the time it lasts.
+pub(crate) type Admitted = (Slot, Option<Arriving>);
+
+/// Counts a connection which does not come from accepting on `socket`, one of
+/// QUIC, as [`run`] counts those which do. While a limit allows none, it is
+/// given back what it brought, with how long a limit on a rate asks it to
+/// wait.
+pub(crate) fn admit(
+    shared: &Arc<Shared>,
+    socket: &Socket,
+    process: Reserved,
+) -> Result<Admitted, (Reserved, Option<Duration>)> {
+    let _one_at_a_time = shared.accepting.lock();
+    let Owner::Frontend { proxy, bind } = socket.owner else {
+        return Err((process, None));
+    };
+    if let Some(wait) = rate_wait(shared, proxy, bind) {
+        return Err((process, Some(wait)));
+    }
+    let Some(listener) = Count::take(&socket.connections, socket.max_connections) else {
+        return Err((process, None));
+    };
+    let limit = shared.frontend_limit(proxy);
+    let Some(frontend) = Count::take(&shared.states[proxy].connections, limit) else {
+        return Err((process, None));
+    };
+    shared.jobs.fetch_add(1, Ordering::AcqRel);
+    count(shared, socket);
+    shared.states[proxy].accepted.fetch_add(1, Ordering::Relaxed);
+    let slot = Slot {
+        shared: shared.clone(),
+        counts: Some(Counts {
+            _listener: listener,
+            _frontend: frontend,
+            _process: Some(process.0),
+        }),
+        held: None,
+    };
+    Ok((slot, Some(Arriving::new(shared, proxy))))
+}
+
 /// Counts the pending connection and accepts it, if the limits allow. The lock
 /// keeps other threads from seeing counts taken for a connection that another
 /// one gets.
@@ -211,6 +261,11 @@ pub struct Socket {
 }
 
 impl Socket {
+    /// Its place in [`Shared::listeners`].
+    pub(crate) fn place(&self) -> usize {
+        self.at
+    }
+
     pub fn new(
         owner: Owner,
         at: usize,
@@ -327,6 +382,9 @@ pub async fn run(
     socket: Socket,
     receiver: Receiver,
 ) {
+    if receiver.endpoint().datagram {
+        return crate::quic::listen(shared, thread, socket, receiver).await;
+    }
     let mut registered = Some(register(&receiver));
     let destination = registered
         .as_ref()

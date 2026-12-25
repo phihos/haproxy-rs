@@ -1,0 +1,332 @@
+//! The HTTP/3 side of the streams of one connection: what arrives on them is
+//! decoded into messages, and each request gets a task which runs the stream
+//! engine.
+//! C: mux_quic.c: qcc_decode_qcs, qcs_attach_sc, qcc_refresh_timeout,
+//! qcc_app_shutdown; h3.c: h3_attach, h3_finalize
+
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_http::h1::Hardening;
+use hap_http::h3::{self, Code, Outcome, StreamKind};
+use hap_http::message::Message;
+use hap_quic::streams::{Event, Mux};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use super::Frontend;
+use crate::session::Session;
+
+/// One stream on which the peer sends, or we answer.
+pub(super) struct H3Stream {
+    pub(super) rx: h3::Stream,
+    /// What has been decoded and not taken yet.
+    pub(super) message: Message,
+    /// The head of the request has been decoded.
+    pub(super) head: bool,
+    /// A task serves the request.
+    pub(super) served: bool,
+    /// The end of the stream has been decoded.
+    pub(super) ended: bool,
+    /// Reading was given up.
+    pub(super) failed: bool,
+    /// The peer's RESET_STREAM.
+    pub(super) reset: bool,
+    /// The peer's STOP_SENDING.
+    pub(super) stopped: bool,
+    /// Told when there is more of the request, or none will come.
+    pub(super) readable: Rc<Notify>,
+    /// Told when the response can go on, or never will.
+    pub(super) writable: Rc<Notify>,
+}
+
+impl H3Stream {
+    fn new(rx: h3::Stream, capacity: usize) -> H3Stream {
+        H3Stream {
+            rx,
+            message: Message::new(capacity),
+            head: false,
+            served: false,
+            ended: false,
+            failed: false,
+            reset: false,
+            stopped: false,
+            readable: Rc::default(),
+            writable: Rc::default(),
+        }
+    }
+}
+
+/// A request whose head has just been decoded.
+pub(super) struct Head {
+    pub(super) id: u64,
+    pub(super) message: Message,
+    pub(super) hardening: (Hardening, Hardening),
+    pub(super) length: Option<u64>,
+}
+
+/// The HTTP/3 state of a connection which has been accepted.
+pub(super) struct App {
+    pub(super) h3: h3::Connection,
+    pub(super) streams: HashMap<u64, H3Stream>,
+    /// That of the connection; each request has its own copy.
+    pub(super) session: Session,
+    pub(super) frontend: Arc<Frontend>,
+    /// Room for one message.
+    pub(super) capacity: usize,
+    /// Requests to be given a task.
+    pub(super) heads: Vec<Head>,
+    /// Streams which have a task (`nb_sc`).
+    pub(super) attached: usize,
+    /// Request streams which wait for their head, since when.
+    pub(super) opening: BTreeMap<u64, Instant>,
+    /// Whether any request stream has been opened.
+    pub(super) requested: bool,
+    /// When the last request left (`idle_start`).
+    pub(super) idle_start: Instant,
+    /// A GOAWAY is out: the connection closes once the requests are done.
+    pub(super) shutting: bool,
+    /// Our control stream.
+    control: Option<u64>,
+}
+
+impl App {
+    /// Takes up HTTP/3 (`h3_finalize()`): our control stream with SETTINGS.
+    /// `peer_uni` is how many unidirectional streams the client lets us open.
+    pub(super) fn start(
+        mux: &mut Mux,
+        h3: h3::Connection,
+        session: Session,
+        frontend: Arc<Frontend>,
+        capacity: usize,
+        peer_uni: u64,
+    ) -> Result<App, Code> {
+        let mut app = App {
+            h3,
+            streams: HashMap::new(),
+            session,
+            frontend,
+            capacity,
+            heads: Vec::new(),
+            attached: 0,
+            opening: BTreeMap::new(),
+            requested: false,
+            idle_start: Instant::now(),
+            shutting: false,
+            control: None,
+        };
+        let settings = app.h3.start(peer_uni)?;
+        let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
+        mux.set_unrestricted(id);
+        mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
+        mux.write(id, &settings, false);
+        app.control = Some(id);
+        Ok(app)
+    }
+
+    /// Acts on what the mux has to tell. An error closes the connection.
+    pub(super) fn process(&mut self, mux: &mut Mux) -> Result<(), Code> {
+        while let Some(event) = mux.poll_event() {
+            match event {
+                Event::Opened(id) => self.open(mux, id)?,
+                Event::Readable(id) => self.receive(mux, id)?,
+                Event::Writable(id) => {
+                    if let Some(stream) = self.streams.get(&id) {
+                        stream.writable.notify_one();
+                    }
+                }
+                Event::Reset { id, .. } => {
+                    self.opening.remove(&id);
+                    if let Some(stream) = self.streams.get_mut(&id) {
+                        stream.reset = true;
+                        stream.readable.notify_one();
+                    }
+                }
+                Event::StopSending { id, .. } => {
+                    if let Some(stream) = self.streams.get_mut(&id) {
+                        stream.stopped = true;
+                        stream.writable.notify_one();
+                    }
+                }
+            }
+        }
+        mux.process();
+        Ok(())
+    }
+
+    fn open(&mut self, mux: &mut Mux, id: u64) -> Result<(), Code> {
+        let (rx, refused) = self.h3.open(id);
+        let request = rx.kind() == StreamKind::Request;
+        let capacity = if request { self.capacity } else { 0 };
+        self.streams.insert(id, H3Stream::new(rx, capacity));
+        if request {
+            self.requested = true;
+            self.opening.insert(id, Instant::now());
+        }
+        if let Some(code) = refused {
+            self.abort(mux, id, code);
+        }
+        self.receive(mux, id)
+    }
+
+    /// Gives up the stream in both directions.
+    fn abort(&mut self, mux: &mut Mux, id: u64, code: Code) {
+        mux.stop_sending(id, code.0);
+        mux.reset(id, code.0);
+        self.opening.remove(&id);
+        if let Some(stream) = self.streams.get_mut(&id) {
+            stream.failed = true;
+            stream.readable.notify_one();
+            stream.writable.notify_one();
+        }
+    }
+
+    /// Decodes what has arrived on `id`, as far as there is room for it
+    /// (`qcc_decode_qcs()`).
+    pub(super) fn receive(&mut self, mux: &mut Mux, id: u64) -> Result<(), Code> {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            // The request is over: what still comes is dropped.
+            while let Some(length) = mux.read(id).map(|(data, _)| data.len()) {
+                if length == 0 {
+                    break;
+                }
+                mux.consume(id, length);
+            }
+            return Ok(());
+        };
+        let mut given_up = None;
+        while !stream.ended {
+            let Some((data, fin)) = mux.read(id) else {
+                break;
+            };
+            if data.is_empty() && !fin {
+                break;
+            }
+            let length = data.len();
+            let received = self.h3.receive(
+                &mut stream.rx,
+                data,
+                fin,
+                &mut stream.message,
+                &self.frontend.h3,
+            );
+            mux.consume(id, received.consumed);
+            match received.outcome {
+                Outcome::Head => stream.head = true,
+                Outcome::More => {
+                    if fin && received.consumed == length {
+                        stream.ended = true;
+                    } else if received.consumed == 0 && !(length > 0 && mux.need_more(id)) {
+                        break;
+                    }
+                }
+                Outcome::Full => break,
+                Outcome::Reset(code) => {
+                    given_up = Some(code);
+                    break;
+                }
+                Outcome::StopReading(code) => {
+                    mux.stop_sending(id, code.0);
+                    stream.failed = true;
+                    break;
+                }
+                Outcome::Close(code) => return Err(code),
+            }
+        }
+        stream.readable.notify_one();
+        if let Some(code) = given_up {
+            self.abort(mux, id, code);
+            return Ok(());
+        }
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return Ok(());
+        };
+        if stream.head && !stream.served && !stream.failed {
+            stream.served = true;
+            let message = std::mem::replace(&mut stream.message, Message::new(self.capacity));
+            self.heads.push(Head {
+                id,
+                message,
+                hardening: stream.rx.hardening(),
+                length: stream.rx.declared_length(),
+            });
+            self.opening.remove(&id);
+            self.attached += 1;
+            if mux.attach(id) {
+                self.shut_down(mux);
+            }
+        }
+        Ok(())
+    }
+
+    /// Says goodbye (`qcc_app_shutdown()`, `h3_shutdown()`).
+    pub(super) fn shut_down(&mut self, mux: &mut Mux) {
+        if std::mem::replace(&mut self.shutting, true) {
+            return;
+        }
+        if let Some(goaway) = self.h3.goaway()
+            && let Some(control) = self.control
+        {
+            mux.write(control, &goaway, false);
+        }
+    }
+
+    /// The task of `id` has left.
+    pub(super) fn detach(&mut self, mux: &mut Mux, id: u64) {
+        mux.detach(id);
+        mux.process();
+        self.streams.remove(&id);
+        self.attached = self.attached.saturating_sub(1);
+        self.idle_start = Instant::now();
+    }
+
+    /// The connection is gone: the tasks are told.
+    pub(super) fn abandon(&mut self) {
+        for stream in self.streams.values_mut() {
+            stream.reset = true;
+            stream.stopped = true;
+            stream.readable.notify_one();
+            stream.writable.notify_one();
+        }
+    }
+
+    /// When the connection is closed for having had nothing to do
+    /// (`qcc_refresh_timeout()`). `active` is when something last happened.
+    pub(super) fn deadline(
+        &self,
+        timeouts: &Timeouts,
+        sending: bool,
+        active: Instant,
+    ) -> Option<Instant> {
+        let fallback = timeouts.client.map(|t| active + t);
+        if self.attached != 0 {
+            return None;
+        }
+        if sending {
+            return fallback;
+        }
+        if self.shutting {
+            return timeouts.fin.map(|t| active + t);
+        }
+        let started = self.opening.values().min().copied();
+        let own = if started.is_some() || !self.requested {
+            let since = started.unwrap_or(self.idle_start);
+            timeouts.request.map(|t| since + t)
+        } else {
+            let limit = timeouts.keep_alive.or(timeouts.request);
+            limit.map(|t| self.idle_start + t)
+        };
+        own.or(fallback)
+    }
+}
+
+/// The frontend's timeouts which a connection runs on.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Timeouts {
+    pub(super) client: Option<Duration>,
+    pub(super) fin: Option<Duration>,
+    pub(super) request: Option<Duration>,
+    pub(super) keep_alive: Option<Duration>,
+}

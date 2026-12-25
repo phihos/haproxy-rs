@@ -92,6 +92,12 @@ impl ConnectionData {
     }
 }
 
+/// Fills `out` with random bytes fit for secrets. False if the system gives
+/// none.
+pub fn random_bytes(out: &mut [u8]) -> bool {
+    graviola::random::fill(out).is_ok()
+}
+
 /// A session identifier of no meaning beyond telling connections apart.
 pub fn random_id() -> Vec<u8> {
     let mut id = [0; 32];

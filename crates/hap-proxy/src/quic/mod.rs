@@ -1,0 +1,381 @@
+//! HTTP/3 over QUIC on `bind` lines: sockets and connections, joined to
+//! [`hap_quic::connection`], [`hap_quic::streams::Mux`] and
+//! [`hap_http::h3`].
+//! C: quic_sock.c, proto_quic.c, and what xprt_quic.c, quic_rx.c, mux_quic.c
+//! and h3.c ask of the system.
+//!
+//! # Who owns what
+//!
+//! - **The socket of a listener**: each thread which accepts on the `bind`
+//!   line has a descriptor of it in its runtime and reads from it
+//!   ([`listen`]).
+//! - **A connection**: a task on the thread which read its first datagram. It
+//!   alone drives the transport. The connection, its streams and its HTTP/3
+//!   state are shared only with the tasks of its requests, which run on the
+//!   same thread ([`conn::Link`]).
+//! - **A datagram**: whatever thread reads it looks its destination
+//!   connection ID up in the table of the process and puts it into the inbox
+//!   of the connection's task. The inbox is bounded; a full one drops, as a
+//!   full ring does in C.
+//! - **What wakes a connection**: a datagram in its inbox; its timer (loss
+//!   detection, acknowledgements, idle and handshake, the timeouts of the
+//!   mux, pacing); the application, through [`conn::Conn::wake`], when a
+//!   request's task has written, read or left; the state of the process.
+
+mod conn;
+mod host;
+mod stream;
+mod streams;
+
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use hap_config::global::Global;
+use hap_core::freq::FreqCtr;
+use hap_net::{Datagrams, Receiver};
+use hap_quic::connection::accept::{self, Decision, Load, Verdict};
+use hap_quic::recovery::TxMemory;
+use hap_quic::{Cid, ClusterSecret};
+use parking_lot::Mutex;
+use tokio::sync::mpsc;
+use tokio::task::{spawn_local, yield_now};
+
+use crate::Owner;
+use crate::listener::{self, Socket};
+use crate::runtime::{Shared, State, ThreadInfo};
+
+/// The longest datagram which is read; what does not fit is cut off
+/// (`QUIC_MAX_UDP_PAYLOAD_SIZE`).
+const DATAGRAM_LIMIT: usize = 2048;
+/// The datagrams which may wait for one connection. C shares a ring of
+/// `tune.bufsize` times a constant among all of a thread's connections.
+const INBOX: usize = 256;
+/// The datagrams read before the rest of the thread gets its turn
+/// (`tune.maxpollevents`).
+const BURST: usize = 200;
+
+/// A datagram on its way to its connection.
+#[derive(Debug)]
+struct Datagram {
+    bytes: Vec<u8>,
+    from: SocketAddr,
+}
+
+/// The connection IDs of the process and the inboxes of their connections.
+type Table = Mutex<HashMap<Cid, mpsc::Sender<Datagram>>>;
+
+/// What one listening socket counts, over all threads.
+#[derive(Debug, Default)]
+struct Listening {
+    /// Connections whose handshake is not complete (`quic_curr_handshake`).
+    handshakes: AtomicU32,
+    /// Connections which have not been accepted yet (`quic_curr_accept`).
+    unaccepted: AtomicU32,
+    /// `tune.quic.fe.sec.stateless-reset-rate`
+    resets: Mutex<FreqCtr>,
+}
+
+/// What a frontend's QUIC connections count.
+#[derive(Debug, Default)]
+struct Frontend {
+    /// Connections whose peer's address is not proven (`half_open_conn`).
+    half_open: AtomicU32,
+    /// Datagrams dropped for want of room (`quic_rxbuf_full`).
+    rxbuf_full: AtomicU64,
+    h3: hap_http::h3::Counters,
+}
+
+/// What all threads share of QUIC.
+#[derive(Debug)]
+pub(crate) struct Quic {
+    table: Table,
+    /// `cluster-secret`, or one of this process.
+    secret: ClusterSecret,
+    /// What the first connection ID of a client is derived with.
+    boot_seed: [u8; 20],
+    listening: Mutex<HashMap<usize, Arc<Listening>>>,
+    frontends: Mutex<HashMap<usize, Arc<Frontend>>>,
+    /// Streams beyond the first, per thread group
+    /// (`committed_extra_streams`).
+    committed: Mutex<HashMap<usize, Arc<AtomicU32>>>,
+    /// Bytes of the congestion windows of all connections.
+    tx_memory: Arc<AtomicU64>,
+}
+
+impl Quic {
+    pub(crate) fn new(global: &Global) -> Quic {
+        let mut secret = [0; 16];
+        let mut boot_seed = [0; 20];
+        // Without randomness there are no secrets to be had; the handshakes
+        // would fail on their own.
+        if !hap_tls::connection::random_bytes(&mut secret)
+            || !hap_tls::connection::random_bytes(&mut boot_seed)
+        {
+            eprintln!("Cannot get random bytes");
+            std::process::exit(1);
+        }
+        let secret = match &global.cluster_secret {
+            Some(text) => ClusterSecret::from_configured(text),
+            None => ClusterSecret::from_random(secret),
+        };
+        Quic {
+            table: Table::default(),
+            secret,
+            boot_seed,
+            listening: Mutex::default(),
+            frontends: Mutex::default(),
+            committed: Mutex::default(),
+            tx_memory: Arc::default(),
+        }
+    }
+
+    fn listening(&self, socket: usize) -> Arc<Listening> {
+        self.listening.lock().entry(socket).or_default().clone()
+    }
+
+    fn frontend(&self, proxy: usize) -> Arc<Frontend> {
+        self.frontends.lock().entry(proxy).or_default().clone()
+    }
+
+    fn committed(&self, group: usize) -> Arc<AtomicU32> {
+        self.committed.lock().entry(group).or_default().clone()
+    }
+}
+
+/// The memory counter of the calling thread's congestion windows.
+fn tx_memory(shared: &Shared) -> Rc<TxMemory> {
+    thread_local! {
+        static MEMORY: OnceCell<Rc<TxMemory>> = const { OnceCell::new() };
+    }
+    MEMORY.with(|memory| {
+        memory
+            .get_or_init(|| {
+                let total = shared.quic.tx_memory.clone();
+                Rc::new(TxMemory::new(total, shared.global.quic.mem_tx_max))
+            })
+            .clone()
+    })
+}
+
+/// What the reader of a listener works with.
+struct Listener {
+    shared: Arc<Shared>,
+    thread: ThreadInfo,
+    socket: Socket,
+    proxy: usize,
+    bind: usize,
+    datagrams: Rc<Datagrams>,
+    listening: Arc<Listening>,
+    frontend: Arc<Frontend>,
+    /// The address the socket is bound to.
+    address: Option<IpAddr>,
+}
+
+/// Reads the datagrams of `receiver` until the soft stop.
+pub(crate) async fn listen(
+    shared: Arc<Shared>,
+    thread: ThreadInfo,
+    socket: Socket,
+    receiver: Receiver,
+) {
+    let Owner::Frontend { proxy, bind } = socket.owner else {
+        return;
+    };
+    let datagrams = match receiver.datagrams() {
+        Ok(datagrams) => Rc::new(datagrams),
+        Err(error) => {
+            // Without it the process would look alive and serve nothing.
+            eprintln!("Cannot register a listener: {error}");
+            std::process::exit(1);
+        }
+    };
+    let listener = Listener {
+        listening: shared.quic.listening(socket.place()),
+        frontend: shared.quic.frontend(proxy),
+        address: receiver.endpoint().address.ip(),
+        shared,
+        thread,
+        socket,
+        proxy,
+        bind,
+        datagrams,
+    };
+    let mut state = listener.shared.state.subscribe();
+    let mut buffer = [0; DATAGRAM_LIMIT];
+    loop {
+        if *state.borrow_and_update() == State::Stopping {
+            return;
+        }
+        tokio::select! {
+            readable = listener.datagrams.readable() => {
+                if readable.is_err() {
+                    // The runtime is going away.
+                    return;
+                }
+            }
+            _ = state.changed() => continue,
+        }
+        for _ in 0..BURST {
+            match listener.datagrams.try_receive(&mut buffer) {
+                Ok(Some(got)) => {
+                    let bytes = &buffer[..got.length];
+                    listener.datagram(bytes, got.from, got.to.or(listener.address));
+                }
+                // An error of an earlier send, which C does not look at.
+                Ok(None) | Err(_) => break,
+            }
+        }
+        yield_now().await;
+    }
+}
+
+impl Listener {
+    /// Sends the datagram where it belongs (`quic_lstnr_dgram_dispatch()`,
+    /// `quic_rx_pkt_retrieve_conn()`).
+    fn datagram(&self, bytes: &[u8], from: SocketAddr, to: Option<IpAddr>) {
+        let quic = &self.shared.quic;
+        // `port_is_restricted()`
+        if (1..1024).contains(&from.port()) && !self.shared.global.privileged_ports_quic {
+            return;
+        }
+        let Some(dcid) = hap_quic::packet::datagram_dcid(bytes) else {
+            return;
+        };
+        {
+            let table = quic.table.lock();
+            let known = table.get(&dcid).or_else(|| {
+                // Initial and 0-RTT packets name the ID the client chose,
+                // until it has ours.
+                let long = bytes.first().is_some_and(|b| b & 0x80 != 0);
+                let derived = long.then(|| Cid::derive(&dcid, from, &quic.boot_seed))??;
+                table.get(&derived)
+            });
+            if let Some(inbox) = known {
+                self.deliver(inbox, bytes, from);
+                return;
+            }
+        }
+        let global = &self.shared.global.quic;
+        let line = &self.shared.proxies[self.proxy].binds[self.bind];
+        let threads = self.shared.threads.max(1);
+        let listener = accept::Listener {
+            force_retry: line.quic.force_retry,
+            retry_threshold: global.retry_threshold,
+            max_queued: self.backlog() / 2,
+            reset_rate: global.stateless_reset_rate.div_ceil(threads),
+        };
+        let load = Load {
+            handshakes: self.listening.handshakes.load(Ordering::Relaxed),
+            unaccepted: self.listening.unaccepted.load(Ordering::Relaxed),
+            half_open: self.frontend.half_open.load(Ordering::Relaxed),
+        };
+        let now = self.shared.clock.now() as u32;
+        let wall = wall_seconds();
+        let decision = accept::accept(
+            bytes,
+            from,
+            &listener,
+            load,
+            &quic.secret,
+            |_| Verdict::Accept,
+            &mut self.listening.resets.lock(),
+            now,
+            wall,
+            &mut |out| {
+                hap_tls::connection::random_bytes(out);
+            },
+        );
+        match decision {
+            Decision::Drop => {}
+            Decision::Send(answer) => {
+                // Lost if there is no room.
+                let _ = self.datagrams.try_send(&answer, from, to);
+            }
+            Decision::Connect(initial) => self.connect(initial, bytes, from, to),
+        }
+    }
+
+    /// The backlog of the `bind` line.
+    fn backlog(&self) -> u32 {
+        let proxy = &self.shared.proxies[self.proxy];
+        let line = &proxy.binds[self.bind];
+        let own = self.shared.frontend_limit(self.proxy);
+        hap_net::listener_backlog(line.backlog, proxy.backlog, line.max_conn, own)
+    }
+
+    fn deliver(&self, inbox: &mpsc::Sender<Datagram>, bytes: &[u8], from: SocketAddr) {
+        let datagram = Datagram {
+            bytes: bytes.to_vec(),
+            from,
+        };
+        if inbox.try_send(datagram).is_err() {
+            self.frontend.rxbuf_full.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Makes a connection for the first datagram of a client
+    /// (`qc_new_conn()`).
+    fn connect(
+        &self,
+        initial: accept::Initial,
+        bytes: &[u8],
+        from: SocketAddr,
+        to: Option<IpAddr>,
+    ) {
+        let quic = &self.shared.quic;
+        // Both limits drop the datagram: the client sends it again.
+        let tls = match self.shared.tls.connections.take() {
+            Some(permit) => permit,
+            None => return,
+        };
+        let Some(process) = listener::reserve(&self.shared) else {
+            return;
+        };
+        let Some(cid) = Cid::derive(&initial.dcid, from, &quic.boot_seed) else {
+            return;
+        };
+        let (inbox, received) = mpsc::channel(INBOX);
+        {
+            let mut table = quic.table.lock();
+            // Another thread may have been first.
+            if let Some(known) = table.get(&cid) {
+                self.deliver(known, bytes, from);
+                return;
+            }
+            self.deliver(&inbox, bytes, from);
+            table.insert(cid, inbox.clone());
+        }
+        let destination = to.map(|ip| SocketAddr::new(ip, self.datagrams.port()));
+        spawn_local(conn::run(
+            conn::New {
+                shared: self.shared.clone(),
+                thread: self.thread,
+                socket: self.socket.clone(),
+                proxy: self.proxy,
+                bind: self.bind,
+                datagrams: self.datagrams.clone(),
+                listening: self.listening.clone(),
+                frontend: self.frontend.clone(),
+                initial,
+                cid,
+                peer: from,
+                destination,
+                inbox,
+                _tls: tls,
+            },
+            process,
+            received,
+        ));
+    }
+}
+
+/// The wall clock in seconds, for tokens.
+fn wall_seconds() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as u32)
+}

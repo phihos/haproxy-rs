@@ -242,6 +242,8 @@ pub enum Refusal {
     Name,
     /// The certificate's key has no signature the client takes.
     Signature,
+    /// The line does not speak TLS 1.3, which QUIC needs.
+    Version,
 }
 
 impl Refusal {
@@ -250,6 +252,7 @@ impl Refusal {
         match self {
             Self::Name => 112,
             Self::Signature => 40,
+            Self::Version => 70,
         }
     }
 }
@@ -683,6 +686,28 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
+        self.choose_for(hello, server_name, false)
+            .map(|(chosen, _)| chosen)
+    }
+
+    /// The same for a QUIC connection: TLS 1.3 only, with the suites which
+    /// give QUIC keys. True if the line does not have
+    /// `TLS_AES_128_GCM_SHA256`, which rustls needs among them all the same:
+    /// a handshake which agrees on it is to be refused.
+    pub fn choose_quic(
+        &self,
+        hello: &ClientHello,
+        server_name: Option<&[u8]>,
+    ) -> Result<(Chosen, bool), Refusal> {
+        self.choose_for(hello, server_name, true)
+    }
+
+    fn choose_for(
+        &self,
+        hello: &ClientHello,
+        server_name: Option<&[u8]>,
+        quic: bool,
+    ) -> Result<(Chosen, bool), Refusal> {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
         let at = select::choose(
@@ -719,13 +744,27 @@ impl Server {
                 .cipher_suites
                 .sort_by_key(|s| !CHACHA.contains(&u16::from(s.suite())));
         }
+        let mut without_aes128 = false;
+        if quic {
+            if !speaks_tls13(context) {
+                return Err(Refusal::Version);
+            }
+            let aes128 = rustls::CipherSuite::TLS13_AES_128_GCM_SHA256;
+            let mut suites = crate::quic::suites(&provider.cipher_suites);
+            without_aes128 = !suites.iter().any(|s| s.suite() == aes128);
+            if without_aes128 {
+                let all = crate::quic::suites(&self::provider().cipher_suites);
+                suites.extend(all.into_iter().filter(|s| s.suite() == aes128));
+            }
+            provider.cipher_suites = suites;
+        }
         provider.kx_groups = group(context, hello, speaks_tls13(context));
         let agreed = match &provider.kx_groups[..] {
             [one] => Some(u16::from(one.name())),
             _ => None,
         };
         let builder = ServerConfig::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&context.versions)
+            .with_protocol_versions(if quic { &TLS13_ONLY } else { &context.versions })
             .map_err(|_| Refusal::Name)?;
         let verification = Arc::new(Verification::default());
         let builder = match &context.trust {
@@ -748,7 +787,8 @@ impl Server {
         };
         let mut config = builder.with_cert_resolver(Arc::new(Fixed(key.clone())));
         config.ignore_client_order = !context.prefer_client_ciphers;
-        config.max_fragment_size = self.max_fragment;
+        // QUIC has no records.
+        config.max_fragment_size = self.max_fragment.filter(|_| !quic);
         // The server's order; without a common one there is none, where
         // rustls would refuse the handshake.
         config.alpn_protocols = hello
@@ -787,7 +827,7 @@ impl Server {
                 allowed,
             });
         }
-        Ok(Chosen {
+        let chosen = Chosen {
             config: Arc::new(config),
             instance: at,
             verification,
@@ -795,7 +835,8 @@ impl Server {
             certificate: instance.certificate.clone(),
             name: instance.name.clone(),
             group: agreed,
-        })
+        };
+        Ok((chosen, without_aes128))
     }
 }
 
@@ -830,6 +871,8 @@ fn group(
         None => context.groups.concat(),
     }
 }
+
+static TLS13_ONLY: [&rustls::SupportedProtocolVersion; 1] = [&rustls::version::TLS13];
 
 /// Whether TLS 1.3 will be spoken, as far as the server's side tells.
 fn speaks_tls13(context: &Context) -> bool {

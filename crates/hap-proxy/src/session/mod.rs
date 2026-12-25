@@ -116,7 +116,7 @@ enum Request {
     Gone,
 }
 
-fn now() -> (i64, u32) {
+pub(crate) fn now() -> (i64, u32) {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_micros()))
@@ -263,7 +263,7 @@ pub(crate) fn harden(shared: &Shared, options: &mut Options, session: &Session) 
 }
 
 /// Counts a new session (`session_new`).
-fn count(shared: &Shared, session: &Session) {
+pub(crate) fn count(shared: &Shared, session: &Session) {
     let now = shared.clock.now();
     for counters in [
         &shared.states[session.frontend].front,
@@ -275,8 +275,9 @@ fn count(shared: &Shared, session: &Session) {
     }
 }
 
-/// A connection gets the mux of HTTP/1 or of HTTP/2 (`h1_init`, `h2_init`).
-fn count_mux(shared: &Shared, session: &Session, version: u8) {
+/// A connection gets the mux of its version of HTTP (`h1_init`, `h2_init`,
+/// `qmux_init`).
+pub(crate) fn count_mux(shared: &Shared, session: &Session, version: u8) {
     for counters in [
         &shared.states[session.frontend].front,
         &shared.listeners[session.socket].counters,
@@ -284,7 +285,8 @@ fn count_mux(shared: &Shared, session: &Session, version: u8) {
         let mut counters = counters.lock();
         match version {
             1 => counters.h1_sessions += 1,
-            _ => counters.h2_sessions += 1,
+            2 => counters.h2_sessions += 1,
+            _ => counters.h3_sessions += 1,
         }
     }
 }
