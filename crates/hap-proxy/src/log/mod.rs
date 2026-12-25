@@ -11,6 +11,7 @@ mod sink;
 mod stream;
 mod target;
 
+use hap_core::slots::Slots;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use hap_config::global::Global;
@@ -116,7 +117,7 @@ fn program_name() -> Vec<u8> {
 }
 
 impl Logs {
-    pub fn new(global: &Global, proxies: &[Proxy]) -> Logs {
+    pub fn new(global: &Global, proxies: &Slots<Proxy>) -> Logs {
         let longest = global
             .loggers
             .iter()

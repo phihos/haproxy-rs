@@ -52,6 +52,7 @@ mod tcp;
 mod tests;
 pub mod tls;
 
+use hap_core::slots::Slots;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
@@ -177,7 +178,7 @@ fn case_map(global: &Global) -> CaseMap {
 
 /// Gives each backend without `fullconn` a tenth of what the frontends which
 /// may use it allow (`proxy_adjust_all_maxconn`).
-fn set_full_conn(proxies: &[Proxy], states: &mut [ProxyState], global: u32) {
+fn set_full_conn(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>, global: u32) {
     let mut allowed = vec![0u64; proxies.len()];
     for (at, proxy) in proxies.iter().enumerate() {
         if proxy.disabled || !proxy.caps.contains(Caps::FE) {
@@ -231,12 +232,12 @@ fn declared(names: &[VarDesc], mut vars: Vars, limits: &VarLimits) -> Vars {
 }
 
 fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
-    let proxies = std::mem::take(&mut setup.proxies);
+    let proxies = Slots::from(std::mem::take(&mut setup.proxies));
     let stats_admin = proxies
         .iter()
         .any(|p| p.stats.as_ref().is_some_and(|s| !s.admin.is_empty()));
     let groups = threads.iter().map(|t| t.group + 1).max().unwrap_or(1);
-    let mut states: Vec<ProxyState> = proxies
+    let mut states: Slots<ProxyState> = proxies
         .iter()
         .map(|proxy| ProxyState::new(proxy, groups))
         .collect();

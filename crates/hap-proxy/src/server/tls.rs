@@ -5,6 +5,7 @@
 //! C: ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_init(),
 //! ssl_sock_handshake(); backend.c: connect_server()
 
+use hap_core::slots::Slots;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -258,7 +259,7 @@ impl Clients {
     pub(crate) fn remake(
         &self,
         global: &Global,
-        proxies: &[Proxy],
+        proxies: &Slots<Proxy>,
         backend: usize,
         number: usize,
         files: &dyn Material,

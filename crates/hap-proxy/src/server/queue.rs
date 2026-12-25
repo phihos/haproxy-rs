@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use hap_core::slots::Slots;
 use hap_config::proxy::Server;
 use tokio::sync::oneshot;
 
@@ -34,7 +35,7 @@ struct Limits {
 /// decides by it and changes it holds the lock of [`Queues`].
 #[derive(Debug)]
 pub struct Load {
-    servers: Vec<Limits>,
+    servers: Slots<Limits>,
     served: AtomicU32,
     /// Streams waiting in the backend's own queue, and in all of them.
     backend_queued: AtomicU32,
@@ -46,7 +47,7 @@ pub struct Load {
 }
 
 impl Load {
-    pub fn new(servers: &[Server], full_conn: u32) -> Load {
+    pub fn new(servers: &Slots<Server>, full_conn: u32) -> Load {
         let limits = |server: &Server| {
             let settings = &server.settings;
             Limits {

@@ -3,6 +3,7 @@
 //! check.c: init_srv_check(), ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx()
 
 use hap_core::addr::{Address, SockType};
+use hap_core::slots::Slots;
 use hap_tls::algorithms;
 use hap_tls::store::Store;
 
@@ -601,7 +602,7 @@ pub(in crate::proxy) fn post_check(
 
 fn post_check_servers(
     proxy: &Proxy,
-    servers: &mut [Server],
+    servers: &mut Slots<Server>,
     rulesets: &Rulesets,
     diag: &mut Diagnostics,
 ) -> Option<usize> {

@@ -4,6 +4,7 @@
 //! replaces.
 //! C: the trees of ssl_ckch.c and ssl_crtlist.c, and `ckch_lock`
 
+use hap_core::slots::Slots;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
@@ -159,7 +160,7 @@ impl State {
     }
 
     /// The instances that verify against `path`, by bind and number.
-    pub fn instances_of_ca(&self, proxies: &[Proxy], path: &[u8]) -> Vec<(usize, usize)> {
+    pub fn instances_of_ca(&self, proxies: &Slots<Proxy>, path: &[u8]) -> Vec<(usize, usize)> {
         let mut found = self.instances_where(|bind, instance| {
             let line = &proxies[bind.proxy].binds[bind.bind].tls;
             bind_files(line, instance.settings.as_deref()).contains(&path)
@@ -209,7 +210,7 @@ impl State {
     }
 
     /// Whether `del ssl ca-file` and `crl-file` have to leave it.
-    pub fn ca_used(&self, proxies: &[Proxy], path: &[u8]) -> bool {
+    pub fn ca_used(&self, proxies: &Slots<Proxy>, path: &[u8]) -> bool {
         !self.instances_of_ca(proxies, path).is_empty() || !self.servers_of_ca(path).is_empty()
     }
 

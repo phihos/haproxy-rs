@@ -29,6 +29,7 @@ pub(crate) mod tests;
 
 use hap_sample::expr::{ArgContext, Expr};
 use std::sync::Arc;
+use hap_core::slots::Slots;
 
 use bitflags::bitflags;
 use hap_http::error_file::ErrorMessages;
@@ -236,7 +237,7 @@ pub struct Proxy {
     pub timeouts: Timeouts,
 
     pub binds: Vec<BindLine>,
-    pub servers: Vec<Server>,
+    pub servers: Slots<Server>,
     /// `default-server`
     pub server_defaults: ServerSettings,
     /// `default-server name`
@@ -327,7 +328,7 @@ impl Proxy {
             balance: Balance::default(),
             timeouts: Timeouts::default(),
             binds: Vec::new(),
-            servers: Vec::new(),
+            servers: Slots::new(),
             server_defaults: ServerSettings::default(),
             named_defaults: Vec::new(),
             default_backend: None,

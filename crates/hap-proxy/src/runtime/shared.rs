@@ -10,6 +10,7 @@ use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::sections::http_errors::HttpErrors;
+use hap_core::slots::Slots;
 use hap_http::error_file::Limits;
 use hap_http::h1::Options;
 use hap_http::h1::serialize::CaseMap;
@@ -58,7 +59,7 @@ pub struct ProxyState {
     pub front: Mutex<counters::Frontend>,
     pub back: Mutex<counters::Backend>,
     /// One per server, in order.
-    pub servers: Vec<ServerState>,
+    pub servers: Slots<ServerState>,
     /// Seconds the backend has had no server, without the current time.
     pub down_time: Mutex<u64>,
     /// The streams which wait for a server.
@@ -176,8 +177,8 @@ pub struct Shared {
     pub quiet: bool,
     pub accounts: crate::auth::Accounts,
     pub logs: Logs,
-    pub proxies: Vec<Proxy>,
-    pub states: Vec<ProxyState>,
+    pub proxies: Slots<Proxy>,
+    pub states: Slots<ProxyState>,
     pub state: watch::Sender<State>,
     /// Told when a connection ends.
     pub released: Notify,

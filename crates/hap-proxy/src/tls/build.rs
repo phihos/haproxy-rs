@@ -1,6 +1,7 @@
 //! From the configuration to what `hap_tls::server` makes of a line. A line
 //! which cannot be served as C would refuses the start.
 
+use hap_core::slots::Slots;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -116,7 +117,7 @@ pub(crate) struct ServedLine<'a> {
 pub(crate) fn served_line<'a>(
     tls: &Tls,
     global: &'a Global,
-    proxies: &'a [Proxy],
+    proxies: &'a Slots<Proxy>,
     proxy: usize,
     number: usize,
 ) -> Option<ServedLine<'a>> {

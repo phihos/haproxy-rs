@@ -17,6 +17,7 @@ pub mod freq;
 pub mod hash;
 pub mod ip;
 pub mod number;
+pub mod slots;
 pub mod slz;
 pub mod text;
 pub mod time;

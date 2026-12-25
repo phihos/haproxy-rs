@@ -16,6 +16,7 @@ mod run;
 mod schedule;
 pub mod status;
 
+use hap_core::slots::Slots;
 use std::sync::Arc;
 
 use hap_config::proxy::Proxy;
@@ -78,7 +79,7 @@ pub fn refusal(proxies: &[Proxy]) -> Result<(), String> {
 
 /// Links the trackers to what they follow and passes on the state the
 /// configuration gives the followed servers (`srv_propagate_admin_state`).
-pub fn prepare(proxies: &[Proxy], states: &mut [ProxyState]) {
+pub fn prepare(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
     for (at, proxy) in proxies.iter().enumerate() {
         for (number, server) in proxy.servers.iter().enumerate() {
             if let Some((followed, of)) = server.tracked
@@ -113,7 +114,7 @@ pub fn prepare(proxies: &[Proxy], states: &mut [ProxyState]) {
     }
 }
 
-fn inherit(states: &[ProxyState], (at, number): (usize, usize)) {
+fn inherit(states: &Slots<ProxyState>, (at, number): (usize, usize)) {
     let settings = states[at].servers[number].settings();
     for &(proxy, server) in &states[at].servers[number].trackers {
         let run = &states[proxy].servers[server];

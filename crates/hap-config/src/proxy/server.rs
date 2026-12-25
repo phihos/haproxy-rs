@@ -18,6 +18,7 @@ use crate::proxy::persistence::Reuse;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
 use hap_core::fingerprint::best_match;
+use hap_core::slots::Slots;
 use hap_core::number::atol;
 use hap_core::text::{invalid_name_char, invalid_prefix_char};
 use hap_sample::expr::{ArgContext, Expr, ParseEnv};
@@ -760,7 +761,7 @@ fn expressions(
 
 /// Gives the servers with TLS of a proxy in `mode http` without `sni` the
 /// name the client's `Host` header asks for (`srv_configure_auto_sni`).
-pub(super) fn auto_sni(servers: &mut [Server], env: &mut ParseEnv) {
+pub(super) fn auto_sni(servers: &mut Slots<Server>, env: &mut ParseEnv) {
     for server in servers {
         let ssl = &server.settings.ssl;
         if ssl.enabled != 1 || server.sni.is_some() || ssl.no_auto_sni {

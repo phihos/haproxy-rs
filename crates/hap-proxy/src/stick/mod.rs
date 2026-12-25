@@ -39,7 +39,7 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
-    pub fn new(proxies: &[Proxy], counters: u32, bufsize: u32) -> Tables {
+    pub fn new(proxies: &hap_core::slots::Slots<Proxy>, counters: u32, bufsize: u32) -> Tables {
         let mut named = HashMap::new();
         let by_proxy: Vec<_> = proxies
             .iter()
