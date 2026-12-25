@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use hap_core::slots::Slots;
 use hap_config::proxy::Server;
+use hap_core::slots::Slots;
 use tokio::sync::oneshot;
 
 use super::state::Warming;
@@ -46,17 +46,18 @@ pub struct Load {
     pub streams: Arc<AtomicU32>,
 }
 
+fn limits(server: &Server) -> Limits {
+    let settings = &server.settings;
+    Limits {
+        max_conn: AtomicU32::new(settings.max_conn),
+        min_conn: AtomicU32::new(settings.min_conn),
+        max_queue: u32::try_from(settings.max_queue).unwrap_or(0),
+        ..Limits::default()
+    }
+}
+
 impl Load {
     pub fn new(servers: &Slots<Server>, full_conn: u32) -> Load {
-        let limits = |server: &Server| {
-            let settings = &server.settings;
-            Limits {
-                max_conn: AtomicU32::new(settings.max_conn),
-                min_conn: AtomicU32::new(settings.min_conn),
-                max_queue: u32::try_from(settings.max_queue).unwrap_or(0),
-                ..Limits::default()
-            }
-        };
         Load {
             servers: servers.iter().map(limits).collect(),
             served: AtomicU32::new(0),
@@ -65,6 +66,11 @@ impl Load {
             full_conn: AtomicU32::new(full_conn),
             streams: Arc::default(),
         }
+    }
+
+    /// The limits of a server added at run time.
+    pub fn add(&self, server: &Server) {
+        self.servers.add(limits(server));
     }
 
     pub fn served(&self, server: usize) -> u32 {
@@ -232,6 +238,11 @@ pub struct Queues {
 }
 
 impl Queues {
+    /// The queue of a server added at run time.
+    pub fn add_server(&mut self) {
+        self.servers.push(Queue::default());
+    }
+
     pub fn new(servers: usize) -> Queues {
         Queues {
             backend: Queue::default(),

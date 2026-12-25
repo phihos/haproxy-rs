@@ -79,6 +79,18 @@ impl Fwrr {
         tree
     }
 
+    /// A server added at run time, which does not serve yet.
+    pub fn push(&mut self) {
+        self.servers.push(Server {
+            weight: 0,
+            next_position: 0,
+            last_position: 0,
+            remainder: 0,
+            place: Place::None,
+            key: (0, 0),
+        });
+    }
+
     fn insert_key(&mut self, key: u32) -> (u32, u64) {
         self.sequence += 1;
         (key, self.sequence)

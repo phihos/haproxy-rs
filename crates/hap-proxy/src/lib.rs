@@ -119,6 +119,8 @@ pub struct Setup {
     pub tls: tls::Tls,
     pub global: Global,
     pub proxies: Vec<Proxy>,
+    /// What `add server` reads with.
+    pub runtime: Option<Box<hap_config::dynamic::Runtime>>,
     /// The environment as the configuration left it.
     pub env: Environment,
     pub hostname: Vec<u8>,
@@ -277,6 +279,10 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         uri_length: global.tune.requri_len.map_or(1024, |n| n.get() as usize) - 1,
         proxies,
         states,
+        runtime: Mutex::new(setup.runtime.take()),
+        cli_jobs: Mutex::default(),
+        purge: Notify::new(),
+        removed_servers: AtomicU32::new(0),
         state: watch::Sender::new(State::Running),
         released: Notify::new(),
         connections: Arc::new(AtomicU32::new(0)),

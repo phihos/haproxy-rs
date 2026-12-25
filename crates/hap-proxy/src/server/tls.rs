@@ -33,12 +33,16 @@ use crate::stream::Stream;
 /// The clients of the `server` lines with `ssl`, by backend and server.
 #[derive(Debug, Default)]
 pub struct Clients {
-    traffic: HashMap<(usize, usize), RwLock<Arc<Client>>>,
+    traffic: Made<(usize, usize)>,
     /// Those of WebSockets which offer another protocol.
-    websockets: HashMap<(usize, usize), RwLock<Arc<Client>>>,
+    websockets: Made<(usize, usize)>,
     /// Those of health checks, which offer protocols of their own.
-    checks: HashMap<(usize, usize, Vec<u8>), RwLock<Arc<Client>>>,
+    checks: Made<(usize, usize, Vec<u8>)>,
 }
+
+/// Clients by whom they are for: a commit makes them anew and a server added
+/// at run time has its own put in.
+type Made<K> = RwLock<HashMap<K, Arc<Client>>>;
 
 /// The files a client is made of: those of the configuration, or what the
 /// command line has put in their place.
@@ -204,54 +208,67 @@ fn used(server: &Server) -> bool {
 impl Clients {
     /// The error is what the start says.
     pub fn new(global: &Global, proxies: &[Proxy]) -> Result<Clients, String> {
-        let mut clients = Clients::default();
+        let clients = Clients::default();
         for (at, proxy) in proxies.iter().enumerate() {
             if proxy.disabled {
                 continue;
             }
             for (number, server) in proxy.servers.iter().enumerate() {
-                let refused = |why: String| {
-                    format!(
-                        "Proxy '{}': cannot serve server '{}' at [{}:{}]: {why}.",
-                        String::from_utf8_lossy(&proxy.name),
-                        String::from_utf8_lossy(&server.name),
-                        String::from_utf8_lossy(&server.file),
-                        server.line
-                    )
-                };
-                if used(server) {
-                    let offered = server.settings.ssl.alpn.as_deref();
-                    let made = client(global, server, offered, &global.tls.store);
-                    let made = RwLock::new(Arc::new(made.map_err(refused)?));
-                    clients.traffic.insert((at, number), made);
-                    let ws = server.settings.websocket;
-                    if proxy.mode == Mode::Http
-                        && let Some(offered) = websocket_alpn(ws, offered)
-                    {
-                        let made = client(global, server, Some(offered), &global.tls.store);
-                        let made = RwLock::new(Arc::new(made.map_err(refused)?));
-                        clients.websockets.insert((at, number), made);
-                    }
-                }
-                for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
-                    let key = (at, number, offered.to_vec());
-                    if let Entry::Vacant(entry) = clients.checks.entry(key) {
-                        let offered = (!offered.is_empty()).then_some(offered);
-                        let made = client(global, server, offered, &global.tls.store);
-                        entry.insert(RwLock::new(Arc::new(made.map_err(refused)?)));
-                    }
-                }
+                clients.add(global, proxy, (at, number), server, &global.tls.store)?;
             }
         }
         Ok(clients)
+    }
+
+    /// Makes the clients of the server `at` of `proxy`. One which does not use
+    /// TLS but took `ssl` from a `default-server` gets one too, for
+    /// `set server ... ssl on`.
+    pub(crate) fn add(
+        &self,
+        global: &Global,
+        proxy: &Proxy,
+        at: (usize, usize),
+        server: &Server,
+        files: &dyn Material,
+    ) -> Result<(), String> {
+        let refused = |why: String| {
+            format!(
+                "Proxy '{}': cannot serve server '{}' at [{}:{}]: {why}.",
+                String::from_utf8_lossy(&proxy.name),
+                String::from_utf8_lossy(&server.name),
+                String::from_utf8_lossy(&server.file),
+                server.line
+            )
+        };
+        if used(server) || server.settings.ssl.inherited {
+            let offered = server.settings.ssl.alpn.as_deref();
+            let made = client(global, server, offered, files).map_err(refused)?;
+            self.traffic.write().insert(at, Arc::new(made));
+            let ws = server.settings.websocket;
+            if proxy.mode == Mode::Http
+                && let Some(offered) = websocket_alpn(ws, offered)
+            {
+                let made = client(global, server, Some(offered), files).map_err(refused)?;
+                self.websockets.write().insert(at, Arc::new(made));
+            }
+        }
+        for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
+            let key = (at.0, at.1, offered.to_vec());
+            if let Entry::Vacant(entry) = self.checks.write().entry(key) {
+                let offered = (!offered.is_empty()).then_some(offered);
+                let made = client(global, server, offered, files).map_err(refused)?;
+                entry.insert(Arc::new(made));
+            }
+        }
+        Ok(())
     }
 }
 
 impl Clients {
     /// What a check of the server offering `alpn` connects with.
     pub fn of_check(&self, backend: usize, server: usize, alpn: &[u8]) -> Option<Arc<Client>> {
-        let client = self.checks.get(&(backend, server, alpn.to_vec()))?;
-        Some(client.read().clone())
+        let checks = self.checks.read();
+        checks.get(&(backend, server, alpn.to_vec())).cloned()
     }
 
     /// What connections to the server are made with from now on, nothing
@@ -267,6 +284,7 @@ impl Clients {
         let server = &proxies[backend].servers[number];
         let traffic = self
             .traffic
+            .read()
             .contains_key(&(backend, number))
             .then(|| {
                 let offered = server.settings.ssl.alpn.as_deref();
@@ -275,6 +293,7 @@ impl Clients {
             .transpose()?;
         let websocket = self
             .websockets
+            .read()
             .contains_key(&(backend, number))
             .then(|| {
                 let offered = server.settings.ssl.alpn.as_deref();
@@ -282,13 +301,19 @@ impl Clients {
                 client(global, server, offered, files)
             })
             .transpose()?;
-        let checks = self
+        let offered: Vec<_> = self
             .checks
+            .read()
             .keys()
             .filter(|(b, s, _)| (*b, *s) == (backend, number))
-            .map(|(_, _, alpn)| {
+            .map(|(_, _, alpn)| alpn.clone())
+            .collect();
+        let checks = offered
+            .into_iter()
+            .map(|alpn| {
                 let offered = (!alpn.is_empty()).then_some(alpn.as_slice());
-                Ok((alpn.clone(), client(global, server, offered, files)?))
+                let made = client(global, server, offered, files)?;
+                Ok((alpn, made))
             })
             .collect::<Result<_, String>>()?;
         Ok(Remade {
@@ -301,17 +326,17 @@ impl Clients {
     /// Puts what [`Clients::remake`] has made in place. Sessions made with
     /// the clients before are not offered again.
     pub(crate) fn replace(&self, backend: usize, server: usize, remade: Remade) {
-        if let (Some(client), Some(made)) = (self.traffic.get(&(backend, server)), remade.traffic) {
-            *client.write() = Arc::new(made);
+        let at = (backend, server);
+        if let (Some(client), Some(made)) = (self.traffic.write().get_mut(&at), remade.traffic) {
+            *client = Arc::new(made);
         }
-        if let (Some(client), Some(made)) =
-            (self.websockets.get(&(backend, server)), remade.websocket)
+        if let (Some(client), Some(made)) = (self.websockets.write().get_mut(&at), remade.websocket)
         {
-            *client.write() = Arc::new(made);
+            *client = Arc::new(made);
         }
         for (alpn, made) in remade.checks {
-            if let Some(client) = self.checks.get(&(backend, server, alpn)) {
-                *client.write() = Arc::new(made);
+            if let Some(client) = self.checks.write().get_mut(&(backend, server, alpn)) {
+                *client = Arc::new(made);
             }
         }
     }
@@ -347,13 +372,15 @@ pub fn attempt(
     let backend = stream.backend;
     let clients = &shared.tls.servers;
     let at = (backend, server);
+    // `set server ... ssl off`
+    if shared.states[backend].servers[server].use_ssl() != 1 {
+        return None;
+    }
     let client = stream
         .websocket
-        .then(|| clients.websockets.get(&at))
+        .then(|| clients.websockets.read().get(&at).cloned())
         .flatten()
-        .or_else(|| clients.traffic.get(&at))?
-        .read()
-        .clone();
+        .or_else(|| clients.traffic.read().get(&at).cloned())?;
     let name = shared.proxies[backend].servers[server]
         .sni
         .as_ref()

@@ -27,6 +27,12 @@ pub trait Objects {
     fn has_userlist(&self, _name: &[u8]) -> bool {
         false
     }
+
+    /// An argument names the server, which cannot be removed then.
+    fn refers_server(&self, _backend: &[u8], _server: &[u8]) {}
+
+    /// An argument names the proxy, which cannot be removed then.
+    fn refers_proxy(&self, _name: &[u8]) {}
 }
 
 /// A configuration that declares nothing.
@@ -177,6 +183,9 @@ fn unresolved(
                 }
                 None => (proxy.name.as_bytes(), name),
             };
+            if objects.has_server(backend, server) {
+                objects.refers_server(backend, server);
+            }
             (!objects.has_server(backend, server)).then(|| {
                 format!(
                     "unable to find server '{}' in proxy '{}', referenced in {at}.",
@@ -206,6 +215,9 @@ fn unresolved(
                     )
                 })
             } else {
+                if found(name) {
+                    objects.refers_proxy(name);
+                }
                 (!found(name))
                     .then(|| format!("unable to find {side} '{shown}' referenced in {at}."))
             }

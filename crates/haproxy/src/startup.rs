@@ -37,6 +37,8 @@ pub struct Start<'a> {
     pub options: &'a Options,
     pub global: Global,
     pub proxies: Proxies,
+    /// What the conditions of lines read later answer from.
+    pub facts: hap_config::cond::Facts,
     /// The `http-errors` sections.
     pub http_errors: HttpErrors,
     /// The `userlist` sections.
@@ -65,6 +67,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         options,
         global,
         mut proxies,
+        facts,
         http_errors,
         userlists,
         caches,
@@ -323,17 +326,28 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         patterns.extend(hap_sample::pattern::http_client_acls());
     }
     hap_sample::pattern::number_files(&patterns);
+    let default_filters = proxies.default_filters();
+    let list = std::mem::take(&mut proxies.list);
+    let proc_vars = std::mem::take(&mut proxies.sample.proc_vars);
+    let runtime = hap_config::dynamic::Runtime::new(
+        proxies,
+        global.clone(),
+        env.clone(),
+        facts,
+        Box::new(process::Host),
+    );
     let setup = Setup {
         process: info,
         tls,
         global,
-        proc_vars: std::mem::take(&mut proxies.sample.proc_vars),
+        proc_vars,
         patterns,
         http_errors,
         userlists,
         caches,
-        default_filters: proxies.default_filters(),
-        proxies: proxies.list,
+        default_filters,
+        proxies: list,
+        runtime: Some(Box::new(runtime)),
         env,
         hostname,
         threads: places,

@@ -7,7 +7,7 @@ use hap_core::slots::Slots;
 use hap_tls::algorithms;
 use hap_tls::store::Store;
 
-use super::settings::{MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify};
+use super::settings::{Mux, MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify};
 use super::target::{Prefix, lossy};
 use super::{Server, ServerSettings};
 use crate::certificates::{self, CA_DIR, Certificates, Files};
@@ -191,16 +191,11 @@ pub(in crate::proxy) fn check_modes(
 pub(in crate::proxy) fn check_muxes(proxy: &Proxy, diag: &mut Diagnostics) -> usize {
     let mut errors = 0;
     let about = format!("{} '{}' : ", proxy.type_name(), lossy(&proxy.name));
-    let kind = match proxy.mode {
-        Mode::Http => MuxMode::Http,
-        Mode::Spop => MuxMode::Spop,
-        _ => MuxMode::Tcp,
-    };
     for server in &proxy.servers {
         let Some(mux) = server.settings.mux else {
             continue;
         };
-        if mux.mode != kind || mux.framed {
+        if !mux_fits(proxy.mode, mux) {
             let tail = format!("' at [{}:{}].", lossy(&server.file), server.line);
             diag.alert(format!(
                 "{about}MUX protocol '{}' is not usable for server '{}{tail}",
@@ -211,6 +206,16 @@ pub(in crate::proxy) fn check_muxes(proxy: &Proxy, diag: &mut Diagnostics) -> us
         }
     }
     errors
+}
+
+/// Whether `proto` of a server suits a proxy of this mode.
+pub(super) fn mux_fits(mode: Mode, mux: &Mux) -> bool {
+    let kind = match mode {
+        Mode::Http => MuxMode::Http,
+        Mode::Spop => MuxMode::Spop,
+        _ => MuxMode::Tcp,
+    };
+    mux.mode == kind && !mux.framed
 }
 
 /// What messages call a server and its proxy.

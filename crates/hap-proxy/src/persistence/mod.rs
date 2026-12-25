@@ -15,8 +15,8 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hap_config::proxy::Proxy;
 use hap_config::proxy::persistence::{CookieFlags, dynamic_cookie, ip_of};
+use hap_config::proxy::{Proxy, Server};
 use parking_lot::{Mutex, RwLock};
 
 /// What became of the client's cookie (`TX_CK_*`).
@@ -107,7 +107,12 @@ impl Cookies {
         };
         for (at, server) in proxy.servers.iter().enumerate() {
             if let Some(address) = ip_of(server) {
-                cookies.generate(proxy, at, address, server.address.port as u32);
+                cookies.generate(
+                    at,
+                    proxy.servers[at].settings.cookie.is_some(),
+                    address,
+                    server.address.port as u32,
+                );
             }
         }
         cookies
@@ -121,14 +126,35 @@ impl Cookies {
             None => self.dynamic.store(true, Ordering::Relaxed),
         }
         for &(at, address, port) in servers {
-            self.generate(proxy, at, address, port);
+            self.generate(
+                at,
+                proxy.servers[at].settings.cookie.is_some(),
+                address,
+                port,
+            );
         }
     }
 
     /// The server has another address or port, which a dynamic cookie
     /// follows.
     pub fn moved(&self, proxy: &Proxy, server: usize, address: IpAddr, port: u32) {
-        self.generate(proxy, server, address, port);
+        self.generate(
+            server,
+            proxy.servers[server].settings.cookie.is_some(),
+            address,
+            port,
+        );
+    }
+
+    /// The cookie of a server added at run time, at `at`.
+    pub fn add(&self, proxy: &Proxy, server: &Server, at: usize) {
+        let cookie = server.settings.cookie.as_deref().map(Arc::from);
+        self.values.write().push(cookie);
+        if let Some(address) = ip_of(server) {
+            let configured = server.settings.cookie.is_some();
+            self.generate(at, configured, address, server.address.port as u32);
+        }
+        debug_assert_eq!(proxy.servers.len(), at);
     }
 
     /// `disable dynamic-cookie backend`: only the configured cookies stay.
@@ -149,8 +175,8 @@ impl Cookies {
 
     /// Makes the dynamic cookie of a server which has none of its own.
     /// C: server.c: srv_set_dyncookie()
-    fn generate(&self, proxy: &Proxy, at: usize, address: IpAddr, port: u32) {
-        if proxy.servers[at].settings.cookie.is_some() || !self.dynamic.load(Ordering::Relaxed) {
+    fn generate(&self, at: usize, configured: bool, address: IpAddr, port: u32) {
+        if configured || !self.dynamic.load(Ordering::Relaxed) {
             return;
         }
         let secret = self.secret.lock();

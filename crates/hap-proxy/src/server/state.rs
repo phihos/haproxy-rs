@@ -3,7 +3,7 @@
 //! backend and the messages.
 //! C: server.c: srv_update_status, srv_set_admin_flag
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, Ordering};
 
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::InitState;
@@ -97,13 +97,20 @@ pub struct ServerState {
     pub current: AtomicU32,
     /// The connections that wait for another request.
     pub idle: idle::Pool,
+    /// `use_ssl`: 1 with TLS, 0 or -1 without, which
+    /// `set server ... ssl` changes.
+    use_ssl: AtomicI8,
+    /// `SRV_F_TO_PURGE`: to be removed once nothing uses it.
+    pub to_purge: AtomicBool,
+    /// `SRV_F_DYNAMIC`: added at run time.
+    dynamic: AtomicBool,
     /// The streams which `on-marked-down` or `on-marked-up` may end.
     pub holders: shutdown::Holders,
     /// What the health check knows.
     pub health: Health,
     /// The servers which track this one, as proxy and server, in the order C
     /// goes through them.
-    pub trackers: Vec<(usize, usize)>,
+    pub trackers: Mutex<Vec<(usize, usize)>>,
 }
 
 impl ServerState {
@@ -145,10 +152,13 @@ impl ServerState {
                 ..counters::Backend::default()
             }),
             current: AtomicU32::new(0),
+            use_ssl: AtomicI8::new(server.settings.ssl.enabled),
+            to_purge: AtomicBool::new(false),
+            dynamic: AtomicBool::new(false),
             idle: idle::Pool::default(),
             holders: shutdown::Holders::default(),
             health: Health::new(server),
-            trackers: Vec::new(),
+            trackers: Mutex::default(),
         }
     }
 
@@ -160,6 +170,25 @@ impl ServerState {
             || max == 0
             || self.idle.connections() < max
             || self.idle.evict()
+    }
+
+    pub fn mark_dynamic(&self) {
+        self.dynamic.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_dynamic(&self) -> bool {
+        self.dynamic.load(Ordering::Relaxed)
+    }
+
+    pub fn use_ssl(&self) -> i8 {
+        self.use_ssl.load(Ordering::Relaxed)
+    }
+
+    /// `srv_set_ssl`
+    pub fn set_use_ssl(&self, on: bool) {
+        self.use_ssl.store(i8::from(on), Ordering::Relaxed);
+        // `srv_cleanup_connections`
+        self.idle.clear();
     }
 
     pub fn settings(&self) -> Settings {

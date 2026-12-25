@@ -65,6 +65,15 @@ impl Fwlc {
         fwlc
     }
 
+    /// A server added at run time, which does not serve yet.
+    pub fn push(&mut self, backup: bool) {
+        self.members.push(Member {
+            backup,
+            weight: 0,
+            place: None,
+        });
+    }
+
     fn dequeue(&mut self, server: usize) {
         let member = &mut self.members[server];
         if let Some(place) = member.place.take() {

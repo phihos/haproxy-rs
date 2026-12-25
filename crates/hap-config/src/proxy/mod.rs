@@ -282,6 +282,8 @@ pub struct Proxy {
     pub decompression: Option<filters::decompression::Decompression>,
     /// `be-unpublished`
     pub unpublished: bool,
+    /// An argument names it (`PR_FL_NON_PURGEABLE`).
+    pub name_referred: bool,
     /// The last line of the section that was read, where C places arguments
     /// it resolves late.
     last_line: u32,
@@ -307,6 +309,27 @@ impl Proxy {
     /// parsed against (`vars_parse_global_set_var`).
     pub(crate) fn of_global() -> Proxy {
         Proxy::new(b"CFG", Caps::empty(), 0)
+    }
+
+    /// What a line of `add server` may look at of its backend: its settings,
+    /// and its servers if `with_servers`.
+    pub(crate) fn shell(&self, with_servers: bool) -> Proxy {
+        let mut shell = Proxy::new(&self.name, self.caps, self.max_conn);
+        shell.file.clone_from(&self.file);
+        shell.line = self.line;
+        shell.uuid = self.uuid;
+        shell.mode = self.mode;
+        shell.explicit_mode = self.explicit_mode;
+        shell.server_defaults.clone_from(&self.server_defaults);
+        shell.named_defaults.clone_from(&self.named_defaults);
+        shell.options.clone_from(&self.options);
+        shell.checks.clone_from(&self.checks);
+        shell.connections.clone_from(&self.connections);
+        shell.persistence.clone_from(&self.persistence);
+        if with_servers {
+            shell.servers = self.servers.clone();
+        }
+        shell
     }
 
     /// What a section is before any keyword (`init_new_proxy()`).
@@ -361,6 +384,7 @@ impl Proxy {
             compression: None,
             decompression: None,
             unpublished: false,
+            name_referred: false,
             last_line: 0,
             rules_from: None,
             bad_regexes: Vec::new(),

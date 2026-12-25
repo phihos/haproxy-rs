@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 
+use hap_config::proxy::Server;
 use hap_config::proxy::connections::HashAffinity;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Balance, Proxy};
@@ -191,6 +192,16 @@ impl Members {
     }
 }
 
+/// What the ring knows a server by.
+fn identity(server: &Server) -> Identity {
+    Identity {
+        id: server.id,
+        hash_key: server.settings.hash_key,
+        address: server.resolved.or_else(|| server.address.address.ip()),
+        port: server.address.port as u16,
+    }
+}
+
 /// The state of load balancing in one backend.
 #[derive(Debug)]
 pub struct Balancer {
@@ -318,15 +329,8 @@ impl Balancer {
         members.lookup = match &mut algorithm {
             _ if ring => Lookup::Ring(Chash::new(proxy.servers.iter().zip(&members.all).map(
                 |(server, member)| {
-                    let address = server.resolved.or_else(|| server.address.address.ip());
-                    let identity = Identity {
-                        id: server.id,
-                        hash_key: server.settings.hash_key,
-                        address,
-                        port: server.address.port as u16,
-                    };
                     let configured = u32::from(server.settings.weight) * SCALE;
-                    (identity, member.backup, configured, member.weight)
+                    (identity(server), member.backup, configured, member.weight)
                 },
             ))),
             Algorithm::RoundRobin(trees) => {
@@ -379,6 +383,40 @@ impl Balancer {
             all_backups,
             divisor,
             scale,
+        }
+    }
+
+    /// A server added at run time becomes the next one. It is in
+    /// maintenance and may not be chosen before [`Balancer::update`] says so.
+    /// Only for the algorithms which take any weight.
+    pub fn add(&self, server: &Server) {
+        self.load.add(server);
+        let mut members = self.members.write();
+        let members = &mut *members;
+        let backup = server.settings.backup;
+        members.all.push(Member {
+            weight: 0,
+            backup,
+            id: server.id,
+            before: 0,
+            current: u32::from(matches!(self.algorithm, Algorithm::Sticky)),
+        });
+        match &mut members.lookup {
+            Lookup::Ring(ring) => {
+                let configured = u32::from(server.settings.weight) * SCALE;
+                ring.push(identity(server), backup, configured);
+            }
+            Lookup::LeastConn(tree) => tree.get_mut().push(backup),
+            Lookup::Trees => {
+                if let Algorithm::RoundRobin(groups) = &self.algorithm {
+                    for group in groups {
+                        for tree in group.lock().iter_mut() {
+                            tree.push();
+                        }
+                    }
+                }
+            }
+            Lookup::First(_) | Lookup::Map(_) | Lookup::Sticky(_) => {}
         }
     }
 

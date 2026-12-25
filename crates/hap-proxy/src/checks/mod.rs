@@ -87,7 +87,7 @@ pub fn prepare(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
                 && let Some(run) = state.servers.get_mut(of)
             {
                 // Each is put in front of those before it.
-                run.trackers.insert(0, (at, number));
+                run.trackers.get_mut().insert(0, (at, number));
             }
         }
     }
@@ -116,7 +116,7 @@ pub fn prepare(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
 
 fn inherit(states: &Slots<ProxyState>, (at, number): (usize, usize)) {
     let settings = states[at].servers[number].settings();
-    for &(proxy, server) in &states[at].servers[number].trackers {
+    for (proxy, server) in states[at].servers[number].trackers.lock().clone() {
         let run = &states[proxy].servers[server];
         let before = run.settings();
         run.change(|s| {
@@ -182,7 +182,7 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
         Change::Drain(on) => Change::InheritedDrain(on),
         other => other,
     };
-    for &tracker in &state.servers[number].trackers {
+    for tracker in state.servers[number].trackers.lock().clone() {
         // The trackers say why they are held, not why they changed.
         let why = match inherited {
             Change::InheritedMaint(_) | Change::InheritedDrain(_) => reason,

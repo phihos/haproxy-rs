@@ -2,6 +2,7 @@
 //! C: server.c: parse_server(), srv_init_addr()
 
 mod check;
+mod dynamic;
 mod network;
 mod options;
 mod settings;
@@ -71,6 +72,8 @@ pub struct Server {
     pub pool_conn_name: Option<Expr>,
     /// The proxy and server that `track` names.
     pub tracked: Option<(usize, usize)>,
+    /// An argument names it (`SRV_F_NAME_REFD`).
+    pub name_referred: bool,
     /// The ruleset of the `healthcheck` section it names.
     pub(crate) healthcheck: Option<RulesetId>,
     /// The health check, if the server has one.
@@ -93,6 +96,8 @@ enum Kind {
     Server,
     Default,
     Template,
+    /// `add server`: a server added at run time.
+    Dynamic,
 }
 
 /// `server <name> <address>[:<port>] [option ...]`
@@ -173,7 +178,10 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     let statement = line.statement;
     let keyword = statement.arg(0);
     let file = String::from_utf8_lossy(line.context.file).into_owned();
-    let at = format!("[{file}:{}] : ", line.context.line);
+    let at = match kind {
+        Kind::Dynamic => String::new(),
+        _ => format!("[{file}:{}] : ", line.context.line),
+    };
     let mut prefix = Prefix::new(at.clone().into_bytes());
 
     if kind != Kind::Default && line.proxy.caps.contains(Caps::DEF) {
@@ -198,7 +206,11 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
 
     let mut parsed = Parsed {
         name: None,
-        settings: line.proxy.server_defaults.inherit(),
+        // Servers added at run time do not take after the `default-server`.
+        settings: match kind {
+            Kind::Dynamic => ServerSettings::default(),
+            _ => line.proxy.server_defaults.inherit(),
+        },
         address: None,
         map_ports: false,
         id: 0,
@@ -683,6 +695,10 @@ fn apply_options(
             next += 1 + keyword.values;
             continue;
         }
+        if kind == Kind::Dynamic && dynamic::refuses(word) {
+            let message = [b"'", word, b"' option is not accepted for dynamic server"];
+            return Err(reject(line, prefix, &message.concat()));
+        }
         if !keyword.served {
             let kind: &[u8] = if is_default {
                 b"default-server "
@@ -706,6 +722,7 @@ fn apply_options(
         };
         let result = (keyword.apply)(&mut target);
         let used = target.used.max(keyword.values);
+        let succeeded = result.is_ok();
         match result {
             Ok(()) => {}
             Err(Problem::Warning(mut message)) => {
@@ -724,6 +741,10 @@ fn apply_options(
                 let message = [b"error encountered while processing '", &token[..], b"'."].concat();
                 return Err(reject(line, prefix, &message));
             }
+        }
+        // `add server` stops at whatever is not a success.
+        if kind == Kind::Dynamic && !succeeded {
+            return Err(Failure::Reported);
         }
         next += 1 + used;
     }
@@ -883,6 +904,10 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
         return Ok(());
     };
     let weight = parsed.settings.weight;
+    // `add server` leaves it in maintenance.
+    if kind == Kind::Dynamic {
+        parsed.settings.disabled = true;
+    }
     for (number, name) in names.enumerate() {
         if let Some(other) = defined_at(line.proxy, &name) {
             let message = already_defined(&name, other);
@@ -902,6 +927,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             sni: sni.clone(),
             pool_conn_name: pool_conn_name.clone(),
             tracked: None,
+            name_referred: false,
             healthcheck: None,
             check: None,
             agent: None,
@@ -1026,6 +1052,10 @@ impl Server {
             Some(prefix) => ("server-template", prefix),
             None => ("server", &self.name),
         };
+        // One added at run time has no line.
+        if self.file.is_empty() {
+            return [b"'server ", proxy, b"/", name, b"' : "].concat();
+        }
         let place = format!(":{}] : '{keyword} ", self.line);
         [
             b"[",

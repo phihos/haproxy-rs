@@ -55,6 +55,14 @@ pub struct Statement {
 }
 
 impl Statement {
+    /// A line of words which came from nowhere, as a command's.
+    pub(crate) fn from_words(words: Vec<Vec<u8>>) -> Statement {
+        Statement {
+            words,
+            modifier: Modifier::Plain,
+        }
+    }
+
     /// Word `i`, empty past the last one.
     pub fn arg(&self, i: usize) -> &[u8] {
         self.words.get(i).map_or(&[], Vec::as_slice)

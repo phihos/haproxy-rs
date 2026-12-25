@@ -1,0 +1,295 @@
+//! Servers and backends added and removed while other threads use them. How
+//! the lists can grow and shrink so is said in [`hap_core::slots`]; what
+//! follows from it here:
+//!
+//! * One change at a time, under [`Shared::changes`].
+//! * A server is added to every list kept by server number before the list of
+//!   the backend's lines has it, which is what everything looks servers up in.
+//!   It starts in maintenance, so that the balancer does not choose it.
+//! * Only a server in maintenance which nothing uses is removed. It stays
+//!   where it is, marked, with what it has counted; its connections are
+//!   closed and its check ends.
+//!
+//! C: server.c: cli_parse_add_server, srv_check_for_deletion, srv_unregister;
+//! proxy.c: be_check_for_deletion, be_unregister, proxy_process_purge
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use hap_config::proxy::{Caps, Mode, Proxy, Server, ServerTarget, Target};
+use tokio::time::sleep;
+
+use super::state::ServerState;
+use crate::runtime::Shared;
+
+/// Why a removal does not happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not without somebody doing something.
+    Never(&'static str),
+    /// Not yet: something still uses it.
+    Busy(&'static str),
+}
+
+impl Refusal {
+    pub fn text(self) -> &'static str {
+        match self {
+            Refusal::Never(text) | Refusal::Busy(text) => text,
+        }
+    }
+}
+
+const REFERRED_SERVER: &str = "This server cannot be removed at runtime due to other configuration \
+                               elements pointing to it.";
+
+/// The backend called `name`.
+pub fn backend(shared: &Shared, name: &[u8]) -> Option<usize> {
+    let found = shared
+        .proxies
+        .live()
+        .find(|(_, p)| p.caps.contains(Caps::BE) && p.name == name);
+    found.map(|(at, _)| at)
+}
+
+/// The server of `backend` called `name`.
+pub fn server(shared: &Shared, backend: usize, name: &[u8]) -> Option<usize> {
+    let mut servers = shared.proxies[backend].servers.live();
+    servers.find(|(_, s)| s.name == name).map(|(at, _)| at)
+}
+
+/// The lowest number no server of the backend has (`server_get_next_id`).
+pub fn free_id(proxy: &Proxy) -> u32 {
+    let mut used: Vec<u32> = proxy.servers.live().map(|(_, s)| s.id).collect();
+    used.sort_unstable();
+    let mut next = 1;
+    for id in used {
+        if id == next {
+            next += 1;
+        }
+    }
+    next
+}
+
+/// Adds `server`, numbered already, to `backend`. The caller holds
+/// [`Shared::changes`] and has made its TLS clients, at the position this
+/// returns.
+pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
+    let proxy = &shared.proxies[backend];
+    let state = &shared.states[backend];
+    let run = ServerState::new(&server);
+    run.health.lock().enabled = false;
+    run.mark_dynamic();
+    let at = state.servers.add(run);
+    state.balancer.add(&server);
+    state.queues.lock().add_server();
+    state.cookies.add(proxy, &server, at);
+    let listed = proxy.servers.add(server);
+    debug_assert_eq!(listed, at);
+    at
+}
+
+/// Whether something still uses the server (`srv_in_use`).
+fn in_use(shared: &Shared, (backend, at): (usize, usize)) -> bool {
+    let state = &shared.states[backend];
+    let run = &state.servers[at];
+    let load = state.balancer.load();
+    run.current.load(Ordering::Relaxed) != 0
+        || load.served(at) != 0
+        || load.queued(at) != 0
+        || run.idle.connections() != 0
+}
+
+/// Whether other parts of the configuration name the server.
+fn referred(shared: &Shared, (backend, at): (usize, usize)) -> bool {
+    let proxy = &shared.proxies[backend];
+    let trackers = &shared.states[backend].servers[at].trackers;
+    let used = proxy
+        .server_rules
+        .iter()
+        .any(|rule| matches!(rule.target, ServerTarget::Server(n) if n == at));
+    // C keeps a server which was tracked once, whoever tracks it now.
+    used || proxy.servers[at].name_referred || !trackers.lock().is_empty()
+}
+
+/// `srv_check_for_deletion`. With `purging`, maintenance is not asked for,
+/// which the caller sees to.
+pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Result<(), Refusal> {
+    let (backend, at) = server;
+    let run = &shared.states[backend].servers[at];
+    if referred(shared, server) {
+        return Err(Refusal::Never(REFERRED_SERVER));
+    }
+    let maint = run.settings().maint;
+    if !maint && !purging {
+        return Err(Refusal::Never(
+            "Only servers in maintenance mode can be deleted.",
+        ));
+    }
+    // `srv_cleanup_connections`: maintenance keeps none for later.
+    if maint {
+        run.idle.clear();
+    }
+    if !maint || in_use(shared, server) {
+        return Err(Refusal::Busy(
+            "Server still has connections attached to it, cannot remove it.",
+        ));
+    }
+    Ok(())
+}
+
+/// Takes the server out of its backend. The caller holds [`Shared::changes`]
+/// and has found it [`removable`].
+pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
+    let run = &shared.states[backend].servers[at];
+    run.to_purge.store(false, Ordering::Relaxed);
+    shared.proxies[backend].servers.remove(at);
+    shared.states[backend].servers.remove(at);
+    run.idle.clear();
+    // Ends its check.
+    run.health.lock().enabled = false;
+    run.health.wake.notify_one();
+    shared.removed_servers.fetch_add(1, Ordering::Relaxed);
+}
+
+/// `be_check_for_deletion`. With `purging`, its servers may be there still,
+/// each flagged.
+pub fn backend_removable(shared: &Shared, name: &[u8], purging: bool) -> Result<usize, Refusal> {
+    let never = |text| Err(Refusal::Never(text));
+    let Some(at) = backend(shared, name) else {
+        return never("No such backend.");
+    };
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
+    if proxy.caps.contains(Caps::FE) {
+        return never("Cannot delete a listen section.");
+    }
+    if proxy.table.is_some() {
+        return never("Cannot remove a backend with stick-table.");
+    }
+    if proxy.name_referred || backend_referred(shared, at) {
+        return never(
+            "This proxy cannot be removed at runtime due to other configuration elements \
+             pointing to it.",
+        );
+    }
+    if !matches!(proxy.mode, Mode::Tcp | Mode::Http) {
+        return never("Only TCP or HTTP proxies can be removed at runtime.");
+    }
+    if !state.unpublished.load(Ordering::Relaxed) {
+        return never("Backend must be unpublished prior to its deletion.");
+    }
+    let mut servers = proxy.servers.live().peekable();
+    if servers.peek().is_some() {
+        if !purging {
+            return never("Only a backend without server can be deleted.");
+        }
+        if servers.any(|(n, _)| !state.servers[n].to_purge.load(Ordering::Relaxed)) {
+            return never("At least one server not flagged for purge.");
+        }
+        // They go first.
+        return Err(Refusal::Busy("Backend still has attached streams on it."));
+    }
+    if state.current.load(Ordering::Relaxed) != 0 {
+        return Err(Refusal::Busy("Backend still has attached streams on it."));
+    }
+    Ok(at)
+}
+
+/// Whether rules or `track` of other proxies name the backend.
+fn backend_referred(shared: &Shared, at: usize) -> bool {
+    let names = |target: &Target| matches!(target, Target::Proxy(n) if *n == at);
+    shared.proxies.live().any(|(_, proxy)| {
+        proxy.default_backend.as_ref().is_some_and(names)
+            || proxy.switching_rules.iter().any(|r| names(&r.target))
+    })
+}
+
+/// Takes the backend out of the list. The caller holds [`Shared::changes`].
+pub fn remove_backend(shared: &Shared, at: usize) {
+    shared.states[at].to_purge.store(false, Ordering::Relaxed);
+    shared.proxies.remove(at);
+    shared.states.remove(at);
+}
+
+/// What `ha_notice` prints for a change.
+pub fn notice(shared: &Shared, text: &str) {
+    if !shared.quiet {
+        eprintln!("[NOTICE]   ({}) : {text}", std::process::id());
+    }
+}
+
+fn name_of(shared: &Shared, (backend, at): (usize, usize)) -> String {
+    let proxy = &shared.proxies[backend];
+    format!(
+        "{}/{}",
+        String::from_utf8_lossy(&proxy.name),
+        String::from_utf8_lossy(&proxy.servers[at].name)
+    )
+}
+
+/// `srv_cancel_purge`: an administrative state was asked for.
+pub fn cancel_purge(shared: &Shared, server: (usize, usize)) {
+    let run = &shared.states[server.0].servers[server.1];
+    if run.to_purge.swap(false, Ordering::Relaxed) {
+        let name = name_of(shared, server);
+        notice(shared, &format!("Server '{name}' purge cancelled."));
+    }
+}
+
+/// `proxy_cancel_purge`
+pub fn cancel_backend_purge(shared: &Shared, at: usize) {
+    if shared.states[at].to_purge.swap(false, Ordering::Relaxed) {
+        let name = String::from_utf8_lossy(&shared.proxies[at].name);
+        notice(shared, &format!("Backend '{name}' purge cancelled."));
+    }
+}
+
+/// Removes what is flagged and no longer used, and says whether something
+/// still waits.
+fn purge_pass(shared: &Shared) -> bool {
+    let _one_at_a_time = shared.changes.lock();
+    let mut waiting = false;
+    for (at, proxy) in shared.proxies.live() {
+        let state = &shared.states[at];
+        for (number, _) in proxy.servers.live() {
+            if !state.servers[number].to_purge.load(Ordering::Relaxed) {
+                continue;
+            }
+            let server = (at, number);
+            if removable(shared, server, false).is_ok() {
+                let name = name_of(shared, server);
+                notice(shared, &format!("Server '{name}' purged."));
+                remove(shared, server);
+            } else {
+                waiting = true;
+            }
+        }
+        if state.to_purge.load(Ordering::Relaxed) {
+            if !proxy.servers.any_live() && state.current.load(Ordering::Relaxed) == 0 {
+                let name = String::from_utf8_lossy(&proxy.name);
+                notice(shared, &format!("Backend '{name}' purged."));
+                remove_backend(shared, at);
+            } else {
+                waiting = true;
+            }
+        }
+    }
+    waiting
+}
+
+/// The task which removes later what could not be removed at once. One thread
+/// runs it; [`Shared::purge`] wakes it.
+pub async fn purge_task(shared: Arc<Shared>) {
+    loop {
+        shared.purge.notified().await;
+        let mut wait = Duration::from_millis(50);
+        loop {
+            sleep(wait).await;
+            if !purge_pass(&shared) {
+                break;
+            }
+            wait = Duration::from_secs(1);
+        }
+    }
+}

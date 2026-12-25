@@ -314,6 +314,7 @@ fn finish(
         options,
         global: std::mem::take(&mut parser.global),
         proxies: std::mem::take(&mut parser.proxies),
+        facts: parser.facts.clone(),
         http_errors: std::mem::take(&mut parser.sections.http_errors),
         userlists: std::mem::take(&mut parser.sections.userlists),
         caches: std::mem::take(&mut parser.sections.caches.list),

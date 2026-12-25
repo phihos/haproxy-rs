@@ -69,6 +69,8 @@ pub struct ProxyState {
     /// `set maxconn frontend`; 0 is the global limit.
     pub max_conn: AtomicU32,
     status: AtomicU8,
+    /// `PR_FL_TO_PURGE`: to be removed once nothing uses it.
+    pub to_purge: AtomicBool,
     /// The servers' cookies.
     pub(crate) cookies: persistence::Cookies,
     /// `be-unpublished`, `unpublish backend`: switching rules pass it by.
@@ -109,6 +111,7 @@ impl ProxyState {
             status: AtomicU8::new(0),
             cookies: persistence::Cookies::new(proxy),
             unpublished: AtomicBool::new(proxy.unpublished),
+            to_purge: AtomicBool::new(false),
         }
     }
 
@@ -179,6 +182,15 @@ pub struct Shared {
     pub logs: Logs,
     pub proxies: Slots<Proxy>,
     pub states: Slots<ProxyState>,
+    /// What `add server` reads its line with; `None` in tests.
+    pub runtime: Mutex<Option<Box<hap_config::dynamic::Runtime>>>,
+    /// The uninterruptible commands under way, each told when it is killed.
+    pub cli_jobs: Mutex<Vec<Arc<Notify>>>,
+    /// Told when something waits to be purged.
+    pub purge: Notify,
+    /// Counts the times a server has been removed (`srv_id_reuse_cnt`), which
+    /// a server added later is told apart by.
+    pub removed_servers: AtomicU32,
     pub state: watch::Sender<State>,
     /// Told when a connection ends.
     pub released: Notify,

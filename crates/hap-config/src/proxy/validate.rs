@@ -2,6 +2,7 @@
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
 use std::collections::HashSet;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use hap_sample::Objects;
@@ -43,6 +44,9 @@ struct Declared {
     servers: HashSet<(Vec<u8>, Vec<u8>)>,
     userlists: HashSet<Vec<u8>>,
     tables: HashSet<Vec<u8>>,
+    /// What arguments name, as they are resolved.
+    referred_proxies: RefCell<HashSet<Vec<u8>>>,
+    referred_servers: RefCell<HashSet<(Vec<u8>, Vec<u8>)>>,
 }
 
 impl Declared {
@@ -88,6 +92,15 @@ impl Objects for Declared {
     fn has_userlist(&self, name: &[u8]) -> bool {
         self.userlists.contains(name)
     }
+
+    fn refers_server(&self, backend: &[u8], server: &[u8]) {
+        let named = (backend.to_vec(), server.to_vec());
+        self.referred_servers.borrow_mut().insert(named);
+    }
+
+    fn refers_proxy(&self, name: &[u8]) {
+        self.referred_proxies.borrow_mut().insert(name.to_vec());
+    }
 }
 
 /// What the arguments of one proxy may name: with `stats auth` also the
@@ -116,6 +129,14 @@ impl Objects for Own<'_> {
 
     fn has_userlist(&self, name: &[u8]) -> bool {
         self.accounts && name == STATS_USERLIST || self.declared.has_userlist(name)
+    }
+
+    fn refers_server(&self, backend: &[u8], server: &[u8]) {
+        self.declared.refers_server(backend, server);
+    }
+
+    fn refers_proxy(&self, name: &[u8]) {
+        self.declared.refers_proxy(name);
     }
 }
 
@@ -372,6 +393,7 @@ fn check_all(
         health::resolve(proxies, &surroundings, diag);
     }
     attach_pages(proxies);
+    mark_referred(&mut proxies.list, declared);
     status | acme
 }
 
@@ -549,6 +571,22 @@ fn write_target(
         return Err(mixed("key sizes", shown(target), shown(table)));
     }
     Ok(())
+}
+
+/// Flags what arguments were found to name.
+fn mark_referred(proxies: &mut [Proxy], declared: Declared) {
+    let named = declared.referred_proxies.into_inner();
+    let servers = declared.referred_servers.into_inner();
+    for proxy in proxies {
+        proxy.name_referred = named.contains(&proxy.name);
+        if servers.is_empty() {
+            continue;
+        }
+        let backend = proxy.name.clone();
+        for server in proxy.servers.iter_mut() {
+            server.name_referred = servers.contains(&(backend.clone(), server.name.clone()));
+        }
+    }
 }
 
 /// Proxies without `id` get the lowest free numbers from 2 on.

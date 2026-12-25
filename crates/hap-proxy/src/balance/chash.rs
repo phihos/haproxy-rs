@@ -119,6 +119,17 @@ impl Chash {
         chash
     }
 
+    /// A server added at run time, which has no place on the ring yet.
+    pub fn push(&mut self, identity: Identity, backup: bool, configured: u32) {
+        self.members.push(Member {
+            server_key: identity.key(),
+            identity,
+            ring: if backup { BACKUP } else { ACTIVE },
+            places: Vec::new(),
+            total: configured,
+        });
+    }
+
     /// Takes the places from `keep` on off the ring.
     fn remove(&mut self, server: usize, keep: usize) {
         let member = &mut self.members[server];

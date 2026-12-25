@@ -208,6 +208,7 @@ impl Proxying {
             global: std::mem::take(&mut parser.global),
             default_filters: Vec::new(),
             proxies: std::mem::take(&mut parser.proxies.list),
+            runtime: None,
             env,
             hostname: b"host".to_vec(),
             threads: Vec::new(),
