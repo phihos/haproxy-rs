@@ -120,6 +120,22 @@ fn version(text: &[u8]) -> Option<(u32, u32)> {
 
 /// The handshake of a peer which has connected to us: which of the peers it
 /// is and the minor version it speaks, or the status it is refused with.
+/// Ends the connection so that what was said arrives: a socket closed with
+/// unread input is reset.
+async fn close(transport: &mut Transport) {
+    let _ = timeout(IDLE_TIMEOUT, transport.shutdown()).await;
+    let mut unread = [0; 4096];
+    // What is there by now, and no more than a few buffers of it.
+    for _ in 0..64 {
+        if !matches!(
+            timeout(Duration::ZERO, transport.read(&mut unread)).await,
+            Ok(Ok(1..))
+        ) {
+            break;
+        }
+    }
+}
+
 async fn hello(
     section: &Section,
     transport: &mut Transport,
@@ -162,12 +178,14 @@ pub(crate) async fn accepted(
 ) {
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     let Ok(found) = hello(&section, &mut transport, &mut input).await else {
+        close(&mut transport).await;
         return;
     };
     let (at, minor) = match found {
         Ok(found) => found,
         Err(status) => {
             say(&mut transport, &status_line(status)).await;
+            close(&mut transport).await;
             return;
         }
     };
@@ -219,6 +237,7 @@ pub(crate) async fn accepted(
     };
     if !taken {
         say(&mut transport, &status_line(wire::TRY_AGAIN)).await;
+        close(&mut transport).await;
         return;
     }
     if !say(&mut transport, &status_line(wire::SUCCESS)).await {
@@ -445,6 +464,9 @@ enum Turn {
     /// There is more to do.
     Again,
     End(End),
+    /// Nothing is read or written until the section's task has seen to the
+    /// peer.
+    Held,
 }
 
 /// Takes the messages received and writes what there is to write.
@@ -468,7 +490,7 @@ fn turn(
         session.turns = session.turns.wrapping_add(1);
     }
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
-        return Turn::Wait;
+        return Turn::Held;
     }
     if peer.learn_state == LearnState::Assigned && config.local {
         peer.learn_state = LearnState::Processing;
@@ -597,7 +619,9 @@ async fn messages(
             }
             // What has arrived has been taken, and no more will come.
             Turn::Wait if closed => break End::Close,
-            Turn::Wait => {}
+            // The section's task has yet to take note of the session, also
+            // of one which has sent all it will.
+            Turn::Wait | Turn::Held => {}
         }
         if out.bytes.is_empty() {
             written = Instant::now();
@@ -654,5 +678,6 @@ async fn messages(
         };
         let _ = timeout(IDLE_TIMEOUT, last).await;
     }
-    let _ = (AsyncWriteExt::flush(&mut writer).await, &reader);
+    let _ = AsyncWriteExt::flush(&mut writer).await;
+    close(&mut reader.unsplit(writer)).await;
 }

@@ -88,6 +88,15 @@ impl Bucket {
     }
 }
 
+/// What [`Table::when_sooner`] was given.
+struct Sooner(Box<dyn Fn() + Send + std::marker::Sync>);
+
+impl std::fmt::Debug for Sooner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sooner")
+    }
+}
+
 /// A stick table.
 #[derive(Debug)]
 pub struct Table {
@@ -102,6 +111,10 @@ pub struct Table {
     random: AtomicU32,
     /// The order of the updates, of a table which peers are told of.
     pub(crate) sync: std::sync::OnceLock<Sync>,
+    /// The tick [`Table::expire`] has asked to be called at again, and what
+    /// tells its caller of an entry made to go before that.
+    planned: AtomicU32,
+    sooner: std::sync::OnceLock<Sooner>,
 }
 
 impl Table {
@@ -118,7 +131,15 @@ impl Table {
             random: AtomicU32::new(RandomState::new().hash_one(seed) as u32 | 1),
             settings,
             sync: std::sync::OnceLock::new(),
+            planned: AtomicU32::new(0),
+            sooner: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Has `wake` called whenever an entry is made which goes before the tick
+    /// [`Table::expire`] last asked to be called at.
+    pub fn when_sooner(&self, wake: impl Fn() + Send + std::marker::Sync + 'static) {
+        let _ = self.sooner.set(Sooner(Box::new(wake)));
     }
 
     pub fn settings(&self) -> &Settings {
@@ -242,7 +263,15 @@ impl Table {
         });
         self.queue(&mut bucket, &entry, expire);
         bucket.keys.insert(ByKey(entry.clone()));
-        EntryRef::hold(self, &entry)
+        let made = EntryRef::hold(self, &entry);
+        drop(bucket);
+        // Only a peer makes an entry which goes before those there are.
+        if let Some(sooner) = self.sooner.get()
+            && tick::is_before(expire, self.planned.load(Ordering::Acquire))
+        {
+            (sooner.0)();
+        }
+        made
     }
 
     /// Puts `entry` in the queue of its bucket, behind those of the same tick.
@@ -366,6 +395,8 @@ impl Table {
             return None;
         }
         let mut next = tick::add(now, lifetime);
+        // What is made while the buckets are gone through is told of too.
+        self.planned.store(next, Ordering::Release);
         for bucket in &self.buckets {
             if let Some(at) = self.expire_bucket(bucket.write(), now)
                 && tick::is_before(at, next)
@@ -373,6 +404,7 @@ impl Table {
                 next = at;
             }
         }
+        self.planned.store(next, Ordering::Release);
         Some(next)
     }
 

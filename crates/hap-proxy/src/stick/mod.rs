@@ -16,6 +16,7 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::stick::StickTable;
 use hap_core::freq::tick;
 use hap_stick::Table;
+use tokio::sync::Notify;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
 
@@ -113,13 +114,19 @@ impl Tables {
 }
 
 async fn expire(table: Arc<Table>, clock: Clock) {
+    let sooner = Arc::new(Notify::new());
+    let notify = sooner.clone();
+    table.when_sooner(move || notify.notify_one());
     loop {
         let at = now(clock);
         let Some(next) = table.expire(at) else {
             return;
         };
         if tick::is_before(at, next) {
-            sleep(Duration::from_millis(next.wrapping_sub(at).into())).await;
+            tokio::select! {
+                () = sleep(Duration::from_millis(next.wrapping_sub(at).into())) => {}
+                () = sooner.notified() => {}
+            }
         } else {
             yield_now().await;
         }

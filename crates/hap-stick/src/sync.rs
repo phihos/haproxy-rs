@@ -192,6 +192,23 @@ mod tests {
         table.entry(&key, 1).expect("room")
     }
 
+    #[test]
+    fn an_entry_which_goes_early_is_told_of() {
+        let woken = Arc::new(AtomicU32::new(0));
+        let table = table(&woken);
+        let sooner = Arc::new(AtomicU32::new(0));
+        let told = sooner.clone();
+        table.when_sooner(move || {
+            told.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(table.expire(1), Some(1001));
+        for (key, expire) in [(b"a", 1001), (b"b", 2)] {
+            let made = table.entry_from_peer::<()>(1, expire, || Ok(&key[..]));
+            assert!(matches!(made, Ok(Some(_))));
+        }
+        assert_eq!(sooner.load(Ordering::Relaxed), 1);
+    }
+
     fn order(table: &Arc<Table>) -> Vec<(u32, Vec<u8>)> {
         let mut at = 0;
         let mut all = Vec::new();

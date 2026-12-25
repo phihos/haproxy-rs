@@ -521,10 +521,7 @@ impl Section {
     /// Ends the session of a peer from outside
     /// (`peer_session_forceshutdown`).
     pub(super) fn shut_down(&self, peer: &mut Peer) {
-        // One which has yet to say hello is left alone.
-        if let Some(session) = &peer.session
-            && (session.accepted || peer.status != wire::CONNECTING)
-        {
+        if let Some(session) = &peer.session {
             session.notify.notify_one();
             self.deinit(peer);
         }
