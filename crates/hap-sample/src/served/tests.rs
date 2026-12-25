@@ -376,11 +376,11 @@ fn acls_log_formats_and_other_conditions() {
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[lat_ns_avg] %[fc_rtt]";
+    let format = b"%[lat_ns_avg] %[fc_saved_syn]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["worker_id", "cpu_calls", "lat_ns_avg", "fc_rtt"]
+        ["worker_id", "cpu_calls", "lat_ns_avg", "fc_saved_syn"]
     );
 
     env.unanswered.clear();
