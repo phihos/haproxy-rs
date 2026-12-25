@@ -34,6 +34,7 @@ use super::host::Host;
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
 use super::{BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, tx_memory};
+use crate::filters::load;
 use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
 use crate::runtime::{Shared, ThreadInfo};
@@ -498,6 +499,15 @@ impl Task {
                 app.session
                     .counters
                     .count(Counted::Glitches(more), shared.clock);
+                // `_qcc_report_glitch()`
+                let global = &shared.global;
+                let most = global.quic.fe.glitches_threshold;
+                if most != 0
+                    && glitches >= most
+                    && load::idle_percent() <= global.tune.glitch_kill_max_idle
+                {
+                    conn.closing.get_or_insert(Code::H3_EXCESSIVE_LOAD);
+                }
             }
         }
         if conn.silent {
