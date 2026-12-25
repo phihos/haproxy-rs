@@ -1,5 +1,5 @@
 title = "New connections go to the least loaded thread, as in C"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/listener/", "crates/hap-net/src/listen.rs"]
