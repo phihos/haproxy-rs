@@ -920,7 +920,13 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             line: line.context.line,
             map_ports: parsed.map_ports,
             address: address.clone(),
-            settings: parsed.settings.clone(),
+            // The other servers of a template are copies of the first, as
+            // one which took from a `default-server` is (`srv_settings_cpy`).
+            settings: {
+                let mut settings = parsed.settings.clone();
+                settings.starts_at_rise |= number > 0;
+                settings
+            },
             resolved: None,
             unresolved: false,
             sni: sni.clone(),

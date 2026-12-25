@@ -223,7 +223,8 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let admin = [
             (settings.forced_maint, 0x01),
             (settings.inherited_maint, 0x02),
-            (settings.forced_maint && server.settings.disabled, 0x04),
+            // `SRV_ADMF_CMAINT`, which no command takes away.
+            (server.settings.disabled && !server.file.is_empty(), 0x04),
             (settings.forced_drain, 0x08),
             (settings.inherited_drain, 0x10),
         ]

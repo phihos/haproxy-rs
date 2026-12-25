@@ -484,8 +484,11 @@ pub fn apply(
                     && !(change == Change::Maint(false) && before.inherited_maint
                         || change != Change::Maint(false) && before.forced_maint) =>
             {
-                check.paused = false;
-                check.health = check.rise;
+                // Checks which do not run are left as they are.
+                if check.enabled {
+                    check.paused = false;
+                    check.health = check.rise;
+                }
                 match server.settings.init_state {
                     InitState::None => {}
                     InitState::FullyUp => check.health = check.rise + check.fall - 1,
