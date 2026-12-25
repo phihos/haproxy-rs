@@ -79,3 +79,5 @@ Checks take turns: `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catc
 load average that never came. At most three work at a time on four cores. One case depends on the clock: `port/configs/auth-crypt-methods.cfg` warns only above ten milliseconds. If that is all that differs, repeat.
 
 `merge_queue.sh` beside this file merges in turn with the checks and repeats a merge only when the two clock cases are all that was refused. Run it in the background and commit nothing to `main` until it ends.
+
+Priorities go upwards: 1 is the most urgent. When one test, or one group of strictness cases, waits for a small part of a large item, cut that part out and start it first.

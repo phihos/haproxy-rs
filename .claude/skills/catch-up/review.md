@@ -31,6 +31,10 @@ left, merge exactly the commit you reviewed.
 Code that decides about trust (certificates, access rules, sessions taken up again) is read line by line, with the question what it accepts that C refuses. Then
 make those inputs yourself and try them on both proxies: random mutations of good input do not reach them.
 
+Ask of every collection that a peer can add to who removes the entry when the request never comes about: reset, refused, timed out. HTTP/3 kept such streams for as long as the
+connection lived, although all gates and the author's tests passed. For changes of the runtime run the same random cases on the build of `main`: it separates what the branch
+brought (send it back) from what was there (an item).
+
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
 "0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.
 

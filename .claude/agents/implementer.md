@@ -47,6 +47,11 @@ effect, is named only in your report, marked private: not in code, tests, commit
   The same goes for values: what the runtime cannot answer yet refuses the start and is named, it does not give nothing or 0.
 - Runtime code is reviewed under load: run your own work with many connections on several threads, at each limit, with peers
   that stall, half-close and split at every byte (compare-http-exchanges has the scripts), and say what you did not try.
+- For every map, list or buffer that a peer or a script can add to, name the place that removes the entry, for each way it can end (reset, refusal, timeout, close). Then
+  let one connection do each of them for 15 seconds and compare the growth of VmRSS with the reference (`runtime/leak.py` of compare-quic-interop shows how).
+- Changing what runs already: keep a build from before your change, and run your random comparison on it with the same seed. Only what is new is yours to fix;
+  the rest goes into the report, by cause.
+- No C file enters the tree, not even in an intermediate commit. End the processes you start.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
   the item's VTCs, and everything that passed before. Logs: `target/vtc-logs/`. The same gates run by themselves when you hand in, and refuse with the
