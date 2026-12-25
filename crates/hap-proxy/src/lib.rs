@@ -405,6 +405,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> (Arc<Shared>, Vec<(Sock
 /// Serves until the process is told to stop and its connections have ended.
 /// `warn` shows a warning as start-up does. Returns the exit code.
 pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
+    filters::bwlim::start_clock();
     runtime::block_signals();
     let on_thread_start = setup.on_thread_start.clone();
     let threads = std::mem::take(&mut setup.threads);

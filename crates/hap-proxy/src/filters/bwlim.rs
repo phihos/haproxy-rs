@@ -10,11 +10,16 @@ use super::body::Body;
 use super::{Cx, Facts, Failed, Filter, Step, Window};
 use crate::http_rules::Target;
 
-/// The milliseconds the rates count in, from the first use on. Far enough from 0 for a counter which has
-/// counted nothing to start its period with its first event.
+/// The milliseconds the limits count in. The counters see the low 32 bits of it, which are C's `now_ms`: it
+/// starts 20 s before they wrap, and periods near that range behave accordingly.
 fn clock() -> &'static (Instant, u64) {
     static EPOCH: OnceLock<(Instant, u64)> = OnceLock::new();
-    EPOCH.get_or_init(|| (Instant::now(), 1 << 40))
+    EPOCH.get_or_init(|| (Instant::now(), (1 << 40) - 20_000))
+}
+
+/// The clock starts with the process.
+pub(crate) fn start_clock() {
+    clock();
 }
 
 fn now_ms() -> u64 {
@@ -27,25 +32,25 @@ fn instant(ms: u64) -> Instant {
     *start + Duration::from_millis(ms.saturating_sub(*base))
 }
 
-/// C's `freq_ctr` over a period of any length.
+/// C's `freq_ctr` over a period of any length, in its 32 bit ticks.
 #[derive(Debug, Default)]
 struct Counter {
     /// When the current period began.
-    tick: u64,
+    tick: u32,
     current: u32,
     previous: u32,
 }
 
 impl Counter {
     /// `update_freq_ctr_period`
-    fn add(&mut self, now: u64, period: u64, count: u32) {
-        if now.saturating_sub(self.tick) < period {
+    fn add(&mut self, now: u32, period: u32, count: u32) {
+        if now.wrapping_sub(self.tick) < period {
             self.current = self.current.wrapping_add(count);
             return;
         }
         self.previous = std::mem::replace(&mut self.current, count);
-        let mut tick = self.tick + period;
-        if now.saturating_sub(tick) >= period {
+        let mut tick = self.tick.wrapping_add(period);
+        if now.wrapping_sub(tick) >= period {
             // At least two periods were missed.
             self.previous = 0;
             tick = now;
@@ -54,39 +59,42 @@ impl Counter {
     }
 
     /// The events of the last period times its length, with `pending` still to come (`freq_ctr_total`).
-    fn total(&self, now: u64, period: u64, pending: u64) -> u64 {
-        let mut remain = (self.tick + period) as i64 - now as i64;
-        let (mut past, mut current) = (u64::from(self.previous), u64::from(self.current));
+    fn total(&self, now: u32, period: u32, pending: u32) -> u64 {
+        let mut remain = self.tick.wrapping_add(period).wrapping_sub(now) as i32;
+        let (mut past, mut current) = (self.previous, self.current);
         if remain < 0 {
-            remain += period as i64;
+            remain = remain.wrapping_add(period as i32);
             past = if remain >= 0 { current } else { 0 };
             current = 0;
         }
-        past * remain.max(0) as u64 + (current + pending) * period
+        u64::from(past)
+            .wrapping_mul(i64::from(remain) as u64)
+            .wrapping_add((u64::from(current) + u64::from(pending)) * u64::from(period))
     }
 
     /// How far the current period is ahead of an even use of `limit` (`freq_ctr_overshoot_period`).
-    fn overshoot(&self, now: u64, period: u64, limit: u32) -> u32 {
+    fn overshoot(&self, now: u32, period: u32, limit: u32) -> u32 {
         if self.current == 0 && self.tick == 0 {
             return 0;
         }
-        let Some(elapsed) = now.checked_sub(self.tick).filter(|&e| e <= period) else {
+        let elapsed = now.wrapping_sub(self.tick) as i32;
+        if elapsed < 0 || elapsed as u32 > period {
             return 0;
-        };
-        let even = (elapsed * u64::from(limit) / period) as u32;
+        }
+        let even = (u64::from(elapsed as u32) * u64::from(limit) / u64::from(period)) as u32;
         self.current.saturating_sub(even)
     }
 
     /// What `limit` still allows (`freq_ctr_remain_period`).
-    fn remain(&self, now: u64, period: u64, limit: u32) -> u32 {
-        let used = (self.total(now, period, 0) / period) as u32;
+    fn remain(&self, now: u32, period: u32, limit: u32) -> u32 {
+        let used = (self.total(now, period, 0) / u64::from(period)) as u32;
         limit.saturating_sub(used)
     }
 
     /// The milliseconds until `pending` more fit (`next_event_delay_period`).
-    fn delay(&self, now: u64, period: u64, limit: u32, pending: u32) -> u64 {
-        let total = self.total(now, period, pending.into());
-        let allowed = u64::from(limit) * period;
+    fn delay(&self, now: u32, period: u32, limit: u32, pending: u32) -> u64 {
+        let total = self.total(now, period, pending);
+        let allowed = u64::from(limit) * u64::from(period);
         if total < allowed {
             return 0;
         }
@@ -112,16 +120,19 @@ impl Limit {
         if len == 0 {
             return 0;
         }
-        let (limit, period) = (rate.0, u64::from(rate.1));
+        let (limit, period) = rate;
+        // What the counter sees of the time.
+        let tick = now as u32;
         let len32 = u32::try_from(len).unwrap_or(u32::MAX);
-        let overshoot = self.counter.overshoot(now, period, limit);
+        let overshoot = self.counter.overshoot(tick, period, limit);
         if overshoot > 0 {
             // Not to start with all of a period's bytes and then stop for long.
-            let wait = u64::from(min_size.wrapping_add(overshoot)) * period / u64::from(limit);
+            let wait =
+                u64::from(min_size.wrapping_add(overshoot)) * u64::from(period) / u64::from(limit);
             self.until = Some(now + u64::from(wait as u32).max(1));
             return 0;
         }
-        let tokens = self.counter.remain(now, period, limit);
+        let tokens = self.counter.remain(tick, period, limit);
         let mut passed = len32;
         if tokens < len32 {
             passed = tokens;
@@ -133,10 +144,10 @@ impl Limit {
                 }
             }
         }
-        self.counter.add(now, period, passed);
+        self.counter.add(tick, period, passed);
         if passed < len32 {
             let pending = (len32 - passed).min(min_size);
-            let wait = self.counter.delay(now, period, limit, pending);
+            let wait = self.counter.delay(tick, period, limit, pending);
             self.until = Some(now + wait.max(1));
         }
         passed as usize
@@ -265,6 +276,7 @@ pub(super) fn attach(config: &Config, proxy: &[u8]) -> Option<Box<dyn Filter>> {
 mod tests {
     use super::*;
 
+    /// Long after the process started.
     const START: u64 = 1 << 40;
 
     #[test]
@@ -276,6 +288,14 @@ mod tests {
         assert!(until > START && until <= START + 1001);
         assert_eq!(limit.apply(START + 1, 4000, (1000, 1000), 0), 0);
         assert!(limit.apply(START + 2000, 4000, (1000, 1000), 0) > 0);
+    }
+
+    #[test]
+    fn a_period_near_the_range_of_the_ticks_is_as_in_c() {
+        // Just after the start nothing is ahead of time, and the whole limit passes at once.
+        let mut limit = Limit::default();
+        let now = (1 << 40) - 19_000;
+        assert_eq!(limit.apply(now, 100_000, (50_000, u32::MAX), 0), 50_000);
     }
 
     #[test]
