@@ -1,5 +1,5 @@
 title = "Messages: raw bytes in variable names, proc limits, what is said after failed checks"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["config-spoe"]
 touches = ["crates/hap-sample/src/vars", "crates/hap-config/src/global/variables.rs", "crates/hap-config/src/proxy/validate.rs", "crates/haproxy/src/main.rs"]
