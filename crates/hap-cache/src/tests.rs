@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hap_http::message::{LineFlags, StatusLine};
+use hap_http::message::{LineFlags, Message, StatusLine};
 
 use super::*;
 
@@ -169,4 +169,22 @@ fn variants_are_counted() {
     };
     assert!(get(1) && get(2) && !get(3));
     assert!(put(3, NOW + 10), "the expired make room");
+}
+
+#[test]
+fn an_expiry_beyond_an_int_leaves_the_cache_lifetime() {
+    let mut response = Message::new(16384);
+    response
+        .add_header(b"expires", b"Fri, 01 Jan 2100 00:00:00 GMT", false)
+        .unwrap();
+    response.add_header(b"age", b"5000", false).unwrap();
+    // 2100 is more than `i32::MAX` seconds after this.
+    let mut life = lifetime(&response, 60, 1_700_000_000);
+    assert_eq!((life.effective, life.announced), (60, 60));
+    assert!(life.age_relative);
+    assert_eq!(stored_age(&response, &mut life), None);
+    // Nearer, the date gives the lifetime and the age is within it.
+    let mut life = lifetime(&response, 60, 4_000_000_000);
+    assert!(!life.age_relative);
+    assert_eq!(stored_age(&response, &mut life), Some(5000));
 }

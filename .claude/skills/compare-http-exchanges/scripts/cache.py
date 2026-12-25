@@ -175,11 +175,11 @@ def response_spec(rng, profile, now):
     for _ in range(rng.choice([0, 1, 1, 1, 2])):
         h.append(["Cache-Control", rng.choice(CACHE_CONTROL)])
     if rng.random() < 0.15:
-        h.append(["Expires", rng.choice([date(60), date(-60), "0", "garbage", "Thu, 01 Jan 1970 00:00:00 GMT", "Sunday, 06-Nov-94 08:49:37 GMT"])])
+        h.append(["Expires", rng.choice([date(60), date(-60), "Fri, 01 Jan 2100 00:00:00 GMT", "Fri, 31 Dec 9999 23:59:59 GMT", "0", "garbage", "Thu, 01 Jan 1970 00:00:00 GMT", "Sunday, 06-Nov-94 08:49:37 GMT"])])
     h += [["ETag", v] for v in pick(rng, 0.35, ['"a"', '"b"', 'W/"a"', "a", '"a', '""', 'w/"a"'])]
     h += [["Last-Modified", v] for v in pick(rng, 0.25, [date(-3600), date(-10), "Sun Nov  6 08:49:37 1994", "junk", "Sat, 01 Jan 2000 00:00:00 GMT"])]
     h += [["Date", v] for v in pick(rng, 0.1, [date(0), "Sat, 01 Jan 2000 00:00:00 GMT", "x"])]
-    h += [["Age", v] for v in pick(rng, 0.08, ["0", "5", "19", "20", "21", "100", "-1", "x", "1.5", "4294967296", "5, 7", "99999999999999999999"])]
+    h += [["Age", v] for v in pick(rng, 0.08, ["0", "5", "5000", "19", "20", "21", "100", "-1", "x", "1.5", "4294967296", "5, 7", "99999999999999999999"])]
     h += [["Pragma", v] for v in pick(rng, 0.04, ["no-cache", "No-Cache", "x", "no-cache, x"])]
     h += [["Set-Cookie", v] for v in pick(rng, 0.08, ["a=b", "a=b; Secure"])]
     if rng.random() < {"vary": 0.6, "two": 0.4, "comp": 0.3}.get(profile, 0.04):

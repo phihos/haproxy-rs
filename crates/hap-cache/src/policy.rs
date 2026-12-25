@@ -270,9 +270,12 @@ pub fn lifetime(response: &Message, max_age: u32, now: i64) -> Lifetime {
         && private.is_none()
         && let Some(value) = first(response, b"expires", true)
     {
-        // A date in the past, or no date at all, is already expired.
+        // A date in the past, or no date at all, is already expired. C keeps
+        // the seconds in an `int`: beyond 68 years they may come out negative,
+        // which then counts as no `Expires` at all.
         let at = date::seconds(value);
-        expires = Some(at.map_or(0, |at| (at - now).max(0) as i32));
+        let left = at.map_or(0, |at| (at - now).max(0) as i32);
+        expires = (left >= 0).then_some(left);
     }
     let age_relative = shared.is_some() || private.is_some() || expires.is_none();
     let most = i64::from(max_age);
