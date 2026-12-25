@@ -18,12 +18,21 @@ pub enum CaKind {
 }
 
 /// What a `ca-file` or `crl-file` holds. Both can hold both.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CaFile {
     pub kind: CaKind,
     pub certificates: Vec<Certificate>,
     /// Revocation lists, DER.
     pub revocation_lists: Vec<Vec<u8>>,
+    /// Both of them in the order they came, as OpenSSL numbers them.
+    pub objects: Vec<CaObject>,
+}
+
+/// One object of a [`CaFile`]: its place among its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaObject {
+    Certificate(usize),
+    RevocationList(usize),
 }
 
 struct NoPhrases;
@@ -37,6 +46,27 @@ impl PassPhrases for NoPhrases {
 impl CaFile {
     fn is_empty(&self) -> bool {
         self.certificates.is_empty() && self.revocation_lists.is_empty()
+    }
+
+    /// One without anything, as `new ssl ca-file` makes it.
+    pub fn new(kind: CaKind) -> CaFile {
+        CaFile {
+            kind,
+            certificates: Vec::new(),
+            revocation_lists: Vec::new(),
+            objects: Vec::new(),
+        }
+    }
+
+    /// Adds what a payload of the command line holds,
+    /// `ssl_store_load_ca_from_buf()`: it must be PEM with something in it,
+    /// which need not be a certificate or a list.
+    pub fn add_payload(&mut self, payload: &[u8]) -> bool {
+        match self.load(payload) {
+            Ok(()) => true,
+            Err("no certificate or crl found") => has_key(payload),
+            Err(_) => false,
+        }
     }
 
     /// Adds the objects of one file, all of them or none; the error is
@@ -111,19 +141,58 @@ impl CaFile {
         if certificates.is_empty() && lists.is_empty() {
             return Err("no certificate or crl found");
         }
-        // The same object twice counts once.
-        for certificate in certificates {
-            if !self.certificates.contains(&certificate) {
-                self.certificates.push(certificate);
-            }
-        }
-        for list in lists {
-            if !self.revocation_lists.contains(&list) {
-                self.revocation_lists.push(list);
+        // The same object twice counts once. OpenSSL keeps the order of the
+        // file, certificates and lists mixed.
+        let mut reader = Reader::new(content);
+        let (mut certificates, mut lists) = (certificates.into_iter(), lists.into_iter());
+        while let Ok(block) = reader.next_block() {
+            match block.name.as_slice() {
+                b"CERTIFICATE" | b"X509 CERTIFICATE" | b"TRUSTED CERTIFICATE" => {
+                    let Some(certificate) = certificates.next() else {
+                        continue;
+                    };
+                    if !self.certificates.contains(&certificate) {
+                        self.objects
+                            .push(CaObject::Certificate(self.certificates.len()));
+                        self.certificates.push(certificate);
+                    }
+                }
+                b"X509 CRL" => {
+                    let Some(list) = lists.next() else {
+                        continue;
+                    };
+                    if !self.revocation_lists.contains(&list) {
+                        self.objects
+                            .push(CaObject::RevocationList(self.revocation_lists.len()));
+                        self.revocation_lists.push(list);
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())
     }
+}
+
+/// Whether there is a key block, which `PEM_X509_INFO_read_bio()` counts.
+fn has_key(content: &[u8]) -> bool {
+    let mut reader = Reader::new(content);
+    while let Ok(block) = reader.next_block() {
+        if block.name.ends_with(b"PRIVATE KEY") {
+            return true;
+        }
+    }
+    false
+}
+
+/// `@system-ca` as it is loaded for the client of HTTP that C has built in,
+/// which lists it among the CA files.
+pub fn system_ca_file(env: &dyn Environment) -> Option<CaFile> {
+    let mut store = Store::default();
+    let mut reports = Vec::new();
+    let loaded = store.load_ca_file(env, b"@system-ca", CaKind::Certificates, &mut reports);
+    let file = loaded.then(|| store.ca_files.remove(&b"@system-ca"[..]))??;
+    Arc::into_inner(file)
 }
 
 /// The body of a PEM block for `data`.
@@ -193,11 +262,7 @@ impl Store {
                 }
             }
         };
-        let mut loaded = CaFile {
-            kind,
-            certificates: Vec::new(),
-            revocation_lists: Vec::new(),
-        };
+        let mut loaded = CaFile::new(kind);
         match directory {
             None => {
                 let added = match self.read(env, path) {

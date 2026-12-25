@@ -111,6 +111,7 @@ fn server() -> Arc<ServerConfig> {
 
 fn ca() -> CaFile {
     CaFile {
+        objects: Vec::new(),
         kind: CaKind::Certificates,
         certificates: certificates(CA),
         revocation_lists: Vec::new(),

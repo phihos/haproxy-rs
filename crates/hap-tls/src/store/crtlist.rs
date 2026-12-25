@@ -65,9 +65,36 @@ pub struct Entry<S> {
 /// What makes a TLS context of a certificate as soon as it is loaded.
 pub type Instantiate<'a, S> = dyn FnMut(Entry<S>, &mut Vec<Report>) -> Result<(), Failed> + 'a;
 
-/// The entries of a `crt-list`, and what was said along the way: a warning,
-/// unless an entry without certificate turns it into the start of an error.
-pub type List<S> = (Vec<Entry<S>>, Vec<u8>);
+/// The entries of a `crt-list`, what was said along the way (a warning,
+/// unless an entry without certificate turns it into the start of an error)
+/// and how many lines the file has, which further entries count on from.
+pub type List<S> = (Vec<Entry<S>>, Vec<u8>, u32);
+
+/// A line of `add ssl crt-list`, `crtlist_parse_line()` with `from_cli`.
+pub struct CliLine<S> {
+    pub certificate: Vec<u8>,
+    pub settings: Option<S>,
+    pub options: CertificateOptions,
+    pub filters: Vec<Vec<u8>>,
+}
+
+/// Takes a line of the command line apart; `None` for an empty one. The error
+/// has the whole message.
+pub fn parse_cli_line<B: BindOptions>(
+    store: &mut Store,
+    reports: &mut Vec<Report>,
+    line: &[u8],
+    bind: &mut B,
+) -> Result<Option<CliLine<B::Settings>>, Vec<u8>> {
+    let mut said = Vec::new();
+    let parsed = parse_line(store, reports, line, b"CLI", 1, bind, &mut said)?;
+    Ok(parsed.map(|line| CliLine {
+        certificate: line.certificate.to_vec(),
+        settings: line.settings,
+        options: line.options,
+        filters: line.filters,
+    }))
+}
 
 impl<S> Entry<S> {
     /// What making a TLS context of the entry says.
@@ -466,7 +493,7 @@ impl Store {
                 "Missing LF on last line, file might have been truncated at position ",
             ));
         }
-        Ok((found, said))
+        Ok((found, said, number))
     }
 
     /// `crtlist_load_crt()`: the certificate or bundle of one line.

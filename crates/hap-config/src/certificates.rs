@@ -24,10 +24,20 @@ pub struct Certificates {
     pub store: Store,
     /// The `crt-list` files and certificate directories, which C reads once
     /// however many lines name them.
-    pub(crate) lists: BTreeMap<Vec<u8>, Arc<Vec<Entry<BindTls>>>>,
+    pub lists: BTreeMap<Vec<u8>, CrtList>,
     /// The variables as the last file left them, for the pass phrase command
     /// of certificates that are loaded by the checks.
     pub(crate) env: Environment,
+}
+
+/// A `crt-list` or a certificate directory.
+#[derive(Clone, Debug)]
+pub struct CrtList {
+    pub entries: Arc<Vec<Entry<BindTls>>>,
+    /// The lines of the file, which entries added later count on from; 0 for
+    /// a directory.
+    pub lines: u32,
+    pub directory: bool,
 }
 
 #[derive(Clone, Copy)]

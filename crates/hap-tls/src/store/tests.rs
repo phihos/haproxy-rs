@@ -472,7 +472,7 @@ type List = Vec<Entry<Vec<Vec<u8>>>>;
 fn crt_list(list: &[u8]) -> Result<List, String> {
     Store::default()
         .crt_list(&list_files(list), b"list", None, &mut Bind, &mut Vec::new())
-        .map(|(entries, _)| entries)
+        .map(|(entries, _, _)| entries)
         .map_err(|e| String::from_utf8_lossy(&e).into_owned())
 }
 

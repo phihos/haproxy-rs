@@ -53,6 +53,8 @@ pub struct BindTls {
     pub sni: SniNames<usize>,
     /// Keywords of `crt-list` lines that nothing acts on yet.
     pub unserved: Vec<&'static str>,
+    /// The `crt-list` files and directories the line loads, in order.
+    pub lists: Vec<Vec<u8>>,
     /// `verify` was given, which matters for a `crt-list` line.
     pub verify_given: bool,
     pub ticket_keys: Option<Vec<u8>>,

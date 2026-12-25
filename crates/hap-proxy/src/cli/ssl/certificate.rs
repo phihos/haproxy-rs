@@ -1,0 +1,313 @@
+//! `new`, `set`, `commit`, `abort`, `del` and `show ssl cert`, and the
+//! certificates of JWT.
+//! C: ssl_ckch.c: cli_parse_set_cert() and its neighbours
+
+use std::sync::Arc;
+
+use hap_config::bind::AccessLevel;
+use hap_tls::store::{Parts, PayloadKind, Report, Stored};
+
+use super::commit::{self, What};
+use super::show;
+use super::state::{Certificate, Files, State};
+use super::{file, level_or_memory, lock, notice, refused};
+use crate::cli::command::{Answer, Args, Client, Reply};
+
+const NOT_FOUND: &str =
+    "Can't display the certificate: Not found or the certificate is a bundle!\n";
+
+pub(super) fn new(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let path = file(args, 3, "'new ssl cert' expects a filename\n")?;
+    let lock = lock(client, "create a certificate")?;
+    let mut state = lock.state();
+    if state.certificates.contains_key(path) {
+        return Err(refused(&[b"Certificate '", path, b"' already exists!\n"]));
+    }
+    let empty = Certificate::new(Parts::default(), Stored::default());
+    state.certificates.insert(path.to_vec(), empty);
+    Ok(notice(&[b"New empty certificate store '", path, b"'!\n"]))
+}
+
+/// The suffixes that say which part of a certificate a payload replaces.
+const SUFFIXES: [(&[u8], PayloadKind); 4] = [
+    (b".key", PayloadKind::Key),
+    (b".ocsp", PayloadKind::Ocsp),
+    (b".sctl", PayloadKind::Sctl),
+    (b".issuer", PayloadKind::Issuer),
+];
+
+fn kind_of(name: &[u8]) -> (&[u8], PayloadKind) {
+    SUFFIXES
+        .iter()
+        .find_map(|&(suffix, kind)| Some((name.strip_suffix(suffix)?, kind)))
+        .unwrap_or((name, PayloadKind::Pem))
+}
+
+/// The certificate the payload is for, by the name in the command: that of
+/// the transaction, or one there is.
+fn target(state: &State, name: &[u8], kind: PayloadKind) -> Result<Vec<u8>, Vec<u8>> {
+    // With `ssl-load-extra-del-ext` the parts of `a.crt` are named without
+    // its suffix.
+    let with_crt = (kind != PayloadKind::Pem && state.noext).then(|| [name, b".crt"].concat());
+    if let Some((path, _)) = &state.certificate_change {
+        if path == name || with_crt.as_ref() == Some(path) {
+            return Ok(path.clone());
+        }
+        return Err([
+            b"The ongoing transaction is about '",
+            &path[..],
+            b"' but you are trying to set '",
+            name,
+            b"'\n",
+        ]
+        .concat());
+    }
+    if state.certificates.contains_key(name) {
+        return Ok(name.to_vec());
+    }
+    with_crt
+        .filter(|path| state.certificates.contains_key(path))
+        .ok_or_else(|| {
+            b"Can't replace a certificate which is not referenced by the configuration!\n".to_vec()
+        })
+}
+
+pub(super) fn set(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let name = args.get(3);
+    let Some(payload) = args.payload.filter(|_| !name.is_empty()) else {
+        return Err(refused(&[
+            b"'set ssl cert' expects a filename and a certificate as a payload\n",
+        ]));
+    };
+    let failed = |why: &[u8]| refused(&[why, b"Can't update ", name, b"!\n"]);
+    let lock = lock(client, "update the certificate").map_err(|_| {
+        failed(b"Can't update the certificate!\nOperations on certificates are currently locked!\n")
+    })?;
+    let mut state = lock.state();
+    let (stem, kind) = kind_of(name);
+    let path = target(&state, stem, kind).map_err(|why| failed(&why))?;
+    let updated = state.certificate_change.is_some();
+    let mut parts = match &state.certificate_change {
+        Some((_, parts)) => parts.clone(),
+        None => state
+            .certificates
+            .get(&path)
+            .map(|c| c.parts.clone())
+            .unwrap_or_default(),
+    };
+    let mut reports: Vec<Report> = Vec::new();
+    let loaded = state
+        .store
+        .load_payload(&Files, &path, kind, payload, &mut parts, &mut reports);
+    for report in reports {
+        let text = report.message.strip_suffix(b"\n");
+        commit::warn(&client.shared, text.unwrap_or(&report.message));
+    }
+    if let Err(mut why) = loaded {
+        why.extend_from_slice(b"Can't load the payload\n");
+        return Err(failed(&why));
+    }
+    let done: &[u8] = if updated {
+        b"Transaction updated for certificate "
+    } else {
+        b"Transaction created for certificate "
+    };
+    let answer = notice(&[done, &path, b"!\n"]);
+    state.certificate_change = Some((path, parts));
+    Ok(answer)
+}
+
+pub(super) fn commit(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let name = file(args, 3, "'commit ssl cert' expects a filename\n")?;
+    let failed = |why: &[u8]| refused(&[why, b"Can't commit ", name, b"!\n"]);
+    let lock = lock(client, "commit the certificate").map_err(|_| {
+        failed(b"Can't commit the certificate!\nOperations on certificates are currently locked!\n")
+    })?;
+    let change = lock.state().certificate_change.clone();
+    let Some((path, parts)) = change else {
+        return Err(failed(b"No ongoing transaction! !\n"));
+    };
+    if path != name {
+        return Err(failed(
+            &[
+                b"The ongoing transaction is about '",
+                &path[..],
+                b"' but you are trying to set '",
+                name,
+                b"'\n",
+            ]
+            .concat(),
+        ));
+    }
+    if parts.inconsistent() {
+        return Err(failed(
+            &[
+                b"inconsistencies between private key and certificate loaded '",
+                &path[..],
+                b"'.\n",
+            ]
+            .concat(),
+        ));
+    }
+    let data = parts.complete().map(Arc::new);
+    let parts = Box::new(parts);
+    Ok(commit::run(lock, What::Certificate { path, parts, data }))
+}
+
+pub(super) fn abort(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let name = file(args, 3, "'abort ssl cert' expects a filename\n")?;
+    let lock = lock(client, "abort")?;
+    let mut state = lock.state();
+    let Some((path, _)) = &state.certificate_change else {
+        return Err(refused(&[b"No ongoing transaction!\n"]));
+    };
+    if path != name {
+        return Err(refused(&[
+            b"The ongoing transaction is about '",
+            path,
+            b"' but you are trying to abort a transaction for '",
+            name,
+            b"'\n",
+        ]));
+    }
+    state.certificate_change = None;
+    Ok(notice(&[
+        b"Transaction aborted for certificate '",
+        name,
+        b"'!\n",
+    ]))
+}
+
+pub(super) fn delete(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let name = file(args, 3, "'del ssl cert' expects a certificate name\n")?;
+    let lock = lock(client, "delete the certificate")?;
+    let mut state = lock.state();
+    let cannot = |why: &[u8]| refused(&[b"Can't remove the certificate: ", why]);
+    let quoted = |before: &str, after: &str| [before.as_bytes(), name, after.as_bytes()].concat();
+    if state
+        .certificate_change
+        .as_ref()
+        .is_some_and(|(path, _)| path == name)
+    {
+        return Err(cannot(&quoted(
+            "ongoing transaction for the certificate '",
+            "'",
+        )));
+    }
+    let Some(certificate) = state.certificates.get(name) else {
+        return Err(cannot(&quoted("certificate '", "' doesn't exist!\n")));
+    };
+    if certificate.jwt {
+        return Err(cannot(&quoted(
+            "certificate '",
+            "' in use for JWT validation, can't be deleted!\n",
+        )));
+    }
+    if state.certificate_used(name) {
+        return Err(cannot(&quoted(
+            "certificate '",
+            "' in use, can't be deleted!\n",
+        )));
+    }
+    state.certificates.remove(name);
+    Ok(notice(&[b"Certificate '", name, b"' deleted!\n"]))
+}
+
+/// A name may be written with a `\` in front, to keep a `*` for itself.
+fn literal(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"\\").unwrap_or(name)
+}
+
+pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
+    level_or_memory(client, AccessLevel::Operator)?;
+    let lock = lock(client, "show")?;
+    let state = lock.state();
+    let mut word = args.get(3);
+    if word.is_empty() {
+        let mut out = Vec::new();
+        if let Some((path, _)) = &state.certificate_change {
+            out.extend_from_slice(&[b"# transaction\n*", &path[..], b"\n"].concat());
+        }
+        out.extend_from_slice(b"# filename\n");
+        for path in state.certificates.keys() {
+            out.extend_from_slice(path);
+            out.push(b'\n');
+        }
+        return Ok(Reply::Output(out));
+    }
+    let response = word.strip_suffix(b".ocsp");
+    if let Some(stem) = response {
+        word = stem;
+    }
+    let not_found = || refused(&[NOT_FOUND.as_bytes()]);
+    let (path, parts, uncommitted) = match word.strip_prefix(b"*") {
+        Some(name) => {
+            let (path, parts) = state.certificate_change.as_ref().ok_or_else(not_found)?;
+            if literal(name) != path {
+                return Err(not_found());
+            }
+            (path.as_slice(), parts, true)
+        }
+        None => {
+            let name = literal(word);
+            let found = state.certificates.get_key_value(name);
+            let (path, certificate) = found.ok_or_else(not_found)?;
+            (path.as_slice(), &certificate.parts, false)
+        }
+    };
+    if response.is_some() {
+        if parts.ocsp_response.is_some() {
+            return Err(refused(&[b"OCSP responses are not decoded yet.\n"]));
+        }
+        return Ok(Reply::Output(Vec::new()));
+    }
+    Ok(Reply::Output(show::certificate(
+        &state,
+        path,
+        parts,
+        uncommitted,
+    )))
+}
+
+fn set_jwt(client: &mut Client, args: &Args<'_>, value: bool) -> Answer {
+    level_or_memory(client, AccessLevel::Admin)?;
+    let name = args.get(3);
+    if name.is_empty() {
+        return Err(refused(&[
+            b"'",
+            args.get(0),
+            b" ssl cert' expects a filename\n",
+        ]));
+    }
+    let lock = lock(client, "show")?;
+    let mut state = lock.state();
+    let certificate = state.certificates.get_mut(name);
+    let certificate = certificate.ok_or_else(|| refused(&[NOT_FOUND.as_bytes()]))?;
+    certificate.jwt = value;
+    Ok(Reply::Silent)
+}
+
+pub(super) fn add_jwt(client: &mut Client, args: &Args<'_>) -> Answer {
+    set_jwt(client, args, true)
+}
+
+pub(super) fn del_jwt(client: &mut Client, args: &Args<'_>) -> Answer {
+    set_jwt(client, args, false)
+}
+
+pub(super) fn show_jwt(client: &mut Client, _: &Args<'_>) -> Answer {
+    level_or_memory(client, AccessLevel::Operator)?;
+    let lock = lock(client, "show")?;
+    let state = lock.state();
+    let mut out = b"# filename\n".to_vec();
+    for (path, _) in state.certificates.iter().filter(|(_, c)| c.jwt) {
+        out.extend_from_slice(path);
+        out.push(b'\n');
+    }
+    Ok(Reply::Output(out))
+}

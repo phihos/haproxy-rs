@@ -20,10 +20,11 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::sync::Arc;
 
-pub use cafile::{CaFile, CaKind};
-pub use certificate::{CertificateData, ExtraFiles};
-pub use crtlist::{BindOptions, Entry, Failed, Keyword, Named};
+pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
+pub use certificate::{CertificateData, ExtraFiles, Parts, PayloadKind};
+pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
 pub use names::{SniEntry, SniNames, certificate_names};
+pub use options::Stored;
 pub use options::{CertificateOptions, Refused};
 pub use security::check as check_certificate;
 
@@ -132,6 +133,20 @@ impl Store {
 
     pub fn ca_file(&self, path: &[u8]) -> Option<&Arc<CaFile>> {
         self.ca_files.get(path)
+    }
+
+    pub fn ca_files(&self) -> impl Iterator<Item = (&[u8], &Arc<CaFile>)> {
+        self.ca_files.iter().map(|(k, v)| (k.as_slice(), v))
+    }
+
+    /// Every certificate with what it was described with, by name.
+    pub fn certificates(
+        &self,
+    ) -> impl Iterator<Item = (&[u8], Option<&Arc<CertificateData>>, CertificateOptions)> {
+        self.certificates.iter().map(|(name, data)| {
+            let described = self.stored.get(name).cloned().unwrap_or_default();
+            (name.as_slice(), data.as_ref(), described)
+        })
     }
 
     /// Reads a whole file.

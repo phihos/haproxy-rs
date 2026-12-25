@@ -4,6 +4,7 @@
 
 pub mod der;
 mod format;
+mod list;
 mod objects;
 mod show;
 mod tables;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use der::{Der, DerError, Value, context};
 
 pub use format::*;
+pub use list::{crl_identity, crl_text};
 pub use show::{
     cipher_name, key_algorithm_name, policies, signature_algorithm_name, subject_alt_names,
 };

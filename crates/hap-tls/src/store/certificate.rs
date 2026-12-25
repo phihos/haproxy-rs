@@ -48,6 +48,8 @@ pub struct CertificateData {
     pub(super) key_elsewhere: bool,
     /// The intermediate certificates, as they are to be sent.
     pub chain: Vec<Certificate>,
+    /// The file of `issuers-chain-path` the chain is from.
+    pub chain_file: Option<Vec<u8>>,
     /// The `DH PARAMETERS` of the file, DER.
     pub dh_parameters: Option<Vec<u8>>,
     pub sctl: Option<Vec<u8>>,
@@ -70,6 +72,7 @@ struct PemContent {
     key: Option<PrivateKey>,
     certificate: Option<Certificate>,
     chain: Vec<Certificate>,
+    chain_file: Option<Vec<u8>>,
     dh_parameters: Option<Vec<u8>>,
 }
 
@@ -214,9 +217,20 @@ impl Store {
         let Ok(content) = self.read(env, path) else {
             return Err(text(&[b"cannot open the file '", path, b"'.\n"]));
         };
+        self.parse_pem(env, path, &content, said, reports)
+    }
+
+    fn parse_pem(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        content: &[u8],
+        said: &mut Vec<u8>,
+        reports: &mut Vec<Report>,
+    ) -> Result<PemContent, Vec<u8>> {
         // Errors with the key are not reported: it may be in another file.
-        let key = self.read_key(env, path, &content, reports).ok();
-        let dh_parameters = dh_parameters(&content);
+        let key = self.read_key(env, path, content, reports).ok();
+        let dh_parameters = dh_parameters(content);
 
         let failed = |what: &str, why: &str, end: &[u8]| {
             text(&[
@@ -229,7 +243,7 @@ impl Store {
                 end,
             ])
         };
-        let mut reader = Reader::new(&content);
+        let mut reader = Reader::new(content);
         let certificate = match next_certificate(&mut reader, true) {
             Ok(Some(certificate)) => certificate,
             Ok(None) => return Err(failed("certificate", "no start line", b".\n")),
@@ -248,15 +262,18 @@ impl Store {
                 Err(why) => return Err(failed("certificate chain", why, b"\n")),
             }
         }
+        let mut chain_file = None;
         if chain.is_empty()
             && let Some(issuer) = self.issuer_chain(&certificate)
         {
-            chain = issuer.to_vec();
+            chain = issuer.chain.clone();
+            chain_file = Some(issuer.path.clone());
         }
         Ok(PemContent {
             key,
             certificate: Some(certificate),
             chain,
+            chain_file,
             dh_parameters,
         })
     }
@@ -376,6 +393,7 @@ impl Store {
             key,
             key_elsewhere,
             chain: pem.chain,
+            chain_file: pem.chain_file,
             dh_parameters: pem.dh_parameters,
             sctl: None,
             ocsp_response: None,
@@ -480,6 +498,7 @@ impl Store {
             key,
             key_elsewhere: false,
             chain: pem.chain,
+            chain_file: pem.chain_file,
             dh_parameters: pem.dh_parameters,
             sctl: list,
             ocsp_response,
@@ -561,15 +580,150 @@ impl Store {
     }
 
     /// `ssl_get0_issuer_chain()`
-    fn issuer_chain(&self, certificate: &Certificate) -> Option<&[Certificate]> {
+    fn issuer_chain(&self, certificate: &Certificate) -> Option<&IssuerChain> {
         let wanted = certificate.authority_key_id.as_ref()?.key_id.as_ref()?;
-        self.issuers
-            .iter()
-            .find(|i| {
-                i.chain.first().is_some_and(|c| {
-                    c.subject_key_id.as_ref() == Some(wanted) && c.issued(certificate)
-                })
-            })
-            .map(|i| &i.chain[..])
+        self.issuers.iter().find(|i| {
+            i.chain
+                .first()
+                .is_some_and(|c| c.subject_key_id.as_ref() == Some(wanted) && c.issued(certificate))
+        })
+    }
+}
+
+/// The file of a certificate a payload of the command line replaces, by the
+/// suffix of the name it is given under (`cert_exts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayloadKind {
+    Pem,
+    Key,
+    Ocsp,
+    Sctl,
+    Issuer,
+}
+
+/// A certificate as the command line changes it, of which anything may be
+/// missing until it is committed: `ckch_data`.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    pub certificate: Option<Certificate>,
+    pub key: Option<PrivateKey>,
+    pub chain: Vec<Certificate>,
+    pub chain_file: Option<Vec<u8>>,
+    pub dh_parameters: Option<Vec<u8>>,
+    pub sctl: Option<Vec<u8>>,
+    pub ocsp_response: Option<Vec<u8>>,
+    pub ocsp_issuer: Option<Certificate>,
+}
+
+impl From<&CertificateData> for Parts {
+    fn from(data: &CertificateData) -> Self {
+        Parts {
+            certificate: Some(data.certificate.clone()),
+            key: Some(data.key.clone()),
+            chain: data.chain.clone(),
+            chain_file: data.chain_file.clone(),
+            dh_parameters: data.dh_parameters.clone(),
+            sctl: data.sctl.clone(),
+            ocsp_response: data.ocsp_response.clone(),
+            ocsp_issuer: data.ocsp_issuer.clone(),
+        }
+    }
+}
+
+impl Parts {
+    /// Whether there is a key and it is not the one of the certificate
+    /// (`ckch_store_update_init()`).
+    pub fn inconsistent(&self) -> bool {
+        self.key.as_ref().is_some_and(|key| {
+            !self
+                .certificate
+                .as_ref()
+                .is_some_and(|c| key.matches(&c.public_key))
+        })
+    }
+
+    /// What a TLS context is made of, when nothing is missing.
+    pub fn complete(&self) -> Option<CertificateData> {
+        Some(CertificateData {
+            certificate: self.certificate.clone()?,
+            key: self.key.clone()?,
+            key_elsewhere: false,
+            chain: self.chain.clone(),
+            chain_file: self.chain_file.clone(),
+            dh_parameters: self.dh_parameters.clone(),
+            sctl: self.sctl.clone(),
+            ocsp_response: self.ocsp_response.clone(),
+            ocsp_issuer: self.ocsp_issuer.clone(),
+        })
+    }
+}
+
+impl Store {
+    /// Takes a payload of `set ssl cert` into `parts`. `path` is the name of
+    /// the certificate, without the suffix of `kind`. The error is what C
+    /// says before "Can't load the payload".
+    pub fn load_payload(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        kind: PayloadKind,
+        payload: &[u8],
+        parts: &mut Parts,
+        reports: &mut Vec<Report>,
+    ) -> Result<(), Vec<u8>> {
+        match kind {
+            PayloadKind::Pem => {
+                let mut said = Vec::new();
+                let pem = self.parse_pem(env, path, payload, &mut said, reports)?;
+                let Some(certificate) = pem.certificate else {
+                    return Err(said);
+                };
+                // Everything else is of the certificate before.
+                *parts = Parts {
+                    certificate: Some(certificate),
+                    key: pem.key,
+                    chain: pem.chain,
+                    chain_file: pem.chain_file,
+                    dh_parameters: pem.dh_parameters,
+                    sctl: None,
+                    ocsp_response: None,
+                    ocsp_issuer: None,
+                };
+            }
+            PayloadKind::Key => {
+                let key = self.read_key(env, path, payload, reports).map_err(|e| {
+                    text(&[
+                        b"unable to load private key from file '",
+                        path,
+                        b"' (",
+                        e.openssl().as_bytes(),
+                        b").\n",
+                    ])
+                })?;
+                parts.key = Some(key);
+            }
+            PayloadKind::Ocsp => {
+                let joined: Vec<u8> = payload
+                    .iter()
+                    .copied()
+                    .filter(|&c| c != b'\r' && c != b'\n')
+                    .collect();
+                let response = hap_core::base64::decode(&joined)
+                    .map_err(|_| b"Error reading OCSP response in base64 format".to_vec())?;
+                parts.ocsp_response = Some(response);
+            }
+            PayloadKind::Sctl => {
+                if !valid_sctl(payload) {
+                    return Err(Vec::new());
+                }
+                parts.sctl = Some(payload.to_vec());
+            }
+            PayloadKind::Issuer => {
+                let issuer = first_certificate(payload)
+                    .map_err(|_| text(&[b"'", path, b"' cannot be read or parsed'.\n"]))?;
+                parts.ocsp_issuer = Some(issuer);
+            }
+        }
+        Ok(())
     }
 }

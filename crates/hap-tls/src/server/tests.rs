@@ -250,6 +250,7 @@ fn a_line_is_built_and_refuses_what_rustls_cannot_do() {
         LineSpec {
             instances: vec![InstanceSpec {
                 name: b"test.pem",
+                filters: &[],
                 data: &data,
                 context,
             }],

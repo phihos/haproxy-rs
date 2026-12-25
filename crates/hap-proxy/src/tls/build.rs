@@ -1,14 +1,16 @@
 //! From the configuration to what `hap_tls::server` makes of a line. A line
 //! which cannot be served as C would refuses the start.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hap_config::bind::{BindLine, BindTls, ClientVerify};
 use hap_config::global::Global;
 use hap_config::proxy::{Mode, Proxy};
-use hap_tls::server::{ContextSpec, InstanceSpec, LineSpec, Server, Sessions, TicketKeys, Verify};
-use hap_tls::store::Store;
+use hap_tls::server::{
+    BuildError, ContextSpec, Instance, InstanceSpec, LineSpec, Server, Sessions, TicketKeys, Verify,
+};
+use hap_tls::store::{CaFile, CertificateData};
 
 use super::Tls;
 use crate::server::tls::Clients;
@@ -50,8 +52,8 @@ fn alpn(global: &Global, mode: Mode, line: &BindTls, entry: Option<&BindTls>) ->
 
 /// One context of a line: the line's options, with those of a certificate
 /// which has its own.
-fn context<'a>(
-    store: &'a Store,
+fn context<'a, 'c: 'a>(
+    ca_file: &dyn Fn(&[u8]) -> Option<&'c CaFile>,
     line: &'a BindTls,
     entry: Option<&'a BindTls>,
     versions: (bool, bool),
@@ -62,9 +64,7 @@ fn context<'a>(
             .and_then(|e| of(e).as_deref())
             .or_else(|| of(line).as_deref())
     };
-    let file = |of: fn(&BindTls) -> &Option<Vec<u8>>| {
-        text(of).and_then(|path| store.ca_file(path).map(Arc::as_ref))
-    };
+    let file = |of: fn(&BindTls) -> &Option<Vec<u8>>| text(of).and_then(ca_file);
     let verify = match entry.filter(|e| e.verify_given) {
         Some(entry) => entry.verify,
         None => line.verify,
@@ -103,16 +103,67 @@ fn ticket_keys(content: &[u8]) -> Option<TicketKeys> {
     TicketKeys::from_file(&lines)
 }
 
+/// A `bind` line as contexts of its certificates are made while the process
+/// runs.
+pub(crate) struct ServedLine<'a> {
+    pub server: Arc<Server>,
+    global: &'a Global,
+    mode: Mode,
+    bind: &'a BindLine,
+}
+
+/// The line `number` of `proxy`, if it serves TLS.
+pub(crate) fn served_line<'a>(
+    tls: &Tls,
+    global: &'a Global,
+    proxies: &'a [Proxy],
+    proxy: usize,
+    number: usize,
+) -> Option<ServedLine<'a>> {
+    let server = tls.line(proxy, number)?;
+    let proxy = &proxies[proxy];
+    Some(ServedLine {
+        server,
+        global,
+        mode: proxy.mode,
+        bind: &proxy.binds[number],
+    })
+}
+
+impl ServedLine<'_> {
+    /// What the line serves for one certificate with the options and names
+    /// of its `crt-list` entry.
+    pub fn instance<'c>(
+        &self,
+        data: &CertificateData,
+        name: &[u8],
+        entry: Option<&BindTls>,
+        filters: &[Vec<u8>],
+        ca_file: &dyn Fn(&[u8]) -> Option<&'c CaFile>,
+    ) -> Result<Arc<Instance>, BuildError> {
+        let tls = &self.bind.tls;
+        let alpn = alpn(self.global, self.mode, tls, entry);
+        let versions = self.bind.tls_versions(entry);
+        self.server.prepare(&InstanceSpec {
+            data,
+            name,
+            filters,
+            context: context(ca_file, tls, entry, versions, &alpn),
+        })
+    }
+}
+
 fn line(
     global: &Global,
     proxy: &Proxy,
     bind: &BindLine,
     sessions: &Arc<Sessions>,
     keys: &Arc<TicketKeys>,
-    ticket_files: &HashMap<Vec<u8>, Vec<u8>>,
+    ticket_files: &[(Vec<u8>, Arc<TicketKeys>)],
 ) -> Result<Server, String> {
     let tls = &bind.tls;
     let store = &global.tls.store;
+    let ca_file = |path: &[u8]| store.ca_file(path).map(Arc::as_ref);
     let entries: Vec<Option<&BindTls>> = tls
         .instances
         .iter()
@@ -132,14 +183,15 @@ fn line(
         instances.push(InstanceSpec {
             data,
             name: &instance.entry.path,
-            context: context(store, tls, *entry, versions, alpn),
+            filters: &instance.entry.filters,
+            context: context(&ca_file, tls, *entry, versions, alpn),
         });
     }
     let keys = match &tls.ticket_keys {
         Some(path) => ticket_files
-            .get(path)
-            .and_then(|content| ticket_keys(content))
-            .map(Arc::new)
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, keys)| keys.clone())
             .ok_or_else(|| "the keys of 'tls-ticket-keys'".to_string())?,
         None => keys.clone(),
     };
@@ -152,7 +204,7 @@ fn line(
     let spec = LineSpec {
         instances,
         names: &tls.sni,
-        line: context(store, tls, None, bind.tls_versions(None), &line_alpn),
+        line: context(&ca_file, tls, None, bind.tls_versions(None), &line_alpn),
         strict_sni: tls.strict_sni,
         ignore_ca: tls.ca_ignore_errors,
         ignore_crt: tls.crt_ignore_errors,
@@ -180,10 +232,15 @@ impl Tls {
             sessions: sessions.clone(),
             ..Tls::default()
         };
-        let ticket_files: HashMap<Vec<u8>, Vec<u8>> = ticket_files
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        // C numbers the files from the last one a line names first.
+        let named = proxies.iter().flat_map(|p| &p.binds);
+        for path in named.filter_map(|b| b.tls.ticket_keys.as_ref()) {
+            let known = tls.ticket_files.iter().any(|(name, _)| name == path);
+            let made = ticket_files.get(path).and_then(|c| ticket_keys(c));
+            if let (false, Some(made)) = (known, made) {
+                tls.ticket_files.insert(0, (path.clone(), Arc::new(made)));
+            }
+        }
         let mut keys = None;
         for (at, proxy) in proxies.iter().enumerate() {
             if proxy.disabled {
@@ -206,21 +263,23 @@ impl Tls {
                         made
                     }
                 };
-                let server =
-                    line(global, proxy, bind, &sessions, &keys, &ticket_files).map_err(|why| {
-                        format!(
-                            "Proxy '{}': cannot serve bind '{}' at [{}:{}]: {why}.",
-                            String::from_utf8_lossy(&proxy.name),
-                            String::from_utf8_lossy(&bind.argument),
-                            String::from_utf8_lossy(&bind.file),
-                            bind.line
-                        )
-                    })?;
+                let files = &tls.ticket_files;
+                let server = line(global, proxy, bind, &sessions, &keys, files).map_err(|why| {
+                    format!(
+                        "Proxy '{}': cannot serve bind '{}' at [{}:{}]: {why}.",
+                        String::from_utf8_lossy(&proxy.name),
+                        String::from_utf8_lossy(&bind.argument),
+                        String::from_utf8_lossy(&bind.file),
+                        bind.line
+                    )
+                })?;
+                let server = parking_lot::RwLock::new(Arc::new(server));
                 tls.lines.insert((at, number), server);
             }
         }
         crate::checks::refusal(proxies)?;
         tls.servers = Clients::new(global, proxies)?;
+        tls.certificates = crate::cli::ssl::Certificates::new(global, proxies);
         Ok(tls)
     }
 }

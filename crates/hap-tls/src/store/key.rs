@@ -60,6 +60,7 @@ enum Format {
 }
 
 /// A private key.
+#[derive(Clone)]
 pub struct PrivateKey {
     der: Vec<u8>,
     format: Format,

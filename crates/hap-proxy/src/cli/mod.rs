@@ -15,6 +15,7 @@ mod patterns;
 mod persistence;
 pub(crate) mod proxies;
 mod servers;
+pub(crate) mod ssl;
 pub(crate) mod stats;
 
 pub(crate) use proxies::announce;

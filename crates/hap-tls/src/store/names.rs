@@ -70,6 +70,31 @@ impl<T: Clone + PartialEq> SniNames<T> {
         self.wildcard.get(suffix).map_or(&[], Vec::as_slice)
     }
 
+    /// Takes every name of `target` out again, as when its context is freed.
+    pub fn remove(&mut self, target: &T) {
+        for tree in [&mut self.exact, &mut self.wildcard] {
+            tree.retain(|_, entries| {
+                entries.retain(|e| e.target != *target);
+                !entries.is_empty()
+            });
+        }
+    }
+
+    /// Every entry, those of whole names before those of wildcards, each tree
+    /// by name and each name in the order its entries were made: what
+    /// `show ssl sni` walks. The flag tells a wildcard.
+    pub fn entries(&self) -> impl Iterator<Item = (bool, &[u8], &SniEntry<T>)> {
+        let exact = self
+            .exact
+            .iter()
+            .flat_map(|(name, list)| list.iter().map(move |e| (false, &name[..], e)));
+        exact.chain(
+            self.wildcard
+                .iter()
+                .flat_map(|(name, list)| list.iter().map(move |e| (true, &name[..], e))),
+        )
+    }
+
     /// The targets under their first name, those of whole names before those
     /// of wildcards, each in the order of the names: what C walks to prepare
     /// the contexts.

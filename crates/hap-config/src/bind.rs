@@ -18,13 +18,13 @@ use hap_tls::store::Report;
 
 use crate::certificates::{self as loaded, Certificates};
 use crate::env::Environment;
-use crate::global::SslGlobal;
+use crate::global::{Global, SslGlobal};
 use crate::global::{ParserEnv, Shards, System};
 use crate::parse::Context;
 use crate::proxy::server::Mux;
 use crate::sections::hardening::Profiles;
 
-pub use certificates::Instance;
+pub use certificates::{CliBrackets, Instance};
 pub(crate) use checks::{EntryVersions, Frontend, finalize, finish_line, prepare};
 pub use ssl::{BindQuic, BindTls, ClientVerify, QuicSocket};
 pub use threads::{ThreadGroup, ThreadSet};
@@ -226,6 +226,29 @@ impl<'a> Options<'a> {
 
     fn say(&mut self, reports: Vec<Report>) {
         self.notes.extend(reports);
+    }
+
+    /// For a line the command line reads while the process runs.
+    fn detached(
+        global: &'a Global,
+        system: &'a dyn System,
+        env: &'a Environment,
+        hardening: &'a Profiles,
+    ) -> Options<'a> {
+        Options {
+            ca_dir: loaded::CA_DIR,
+            certificates: Certificates::default(),
+            env,
+            ssl: &global.ssl,
+            system,
+            others: &[],
+            hardening,
+            experimental_allowed: global.experimental_allowed,
+            experimental_used: false,
+            h2_frontend: global.tune.h2_frontend,
+            quic_interop: global.quic.interop,
+            notes: Vec::new(),
+        }
     }
 
     pub(crate) fn effects(self) -> Effects {

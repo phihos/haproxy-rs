@@ -5,13 +5,19 @@
 //! ssl_sock.c: ssl_sock_load_cert(), ssl_sock_load_cert_list_file(),
 //! ssl_sock_load_ckchs()
 
+use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use hap_tls::store::{BindOptions, CaKind, Entry, Keyword, Named, Report, Store};
 
 use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
-use crate::certificates::Files;
+use crate::certificates::{CrtList, Files};
+use crate::env::Environment;
+use crate::global::{Global, System};
+use crate::sections::hardening::Profiles;
 use crate::tls;
+use hap_core::addr::{IpFamily, SocketInfo};
 
 type Outcome = Result<(), Error>;
 
@@ -24,6 +30,10 @@ pub struct Instance {
     pub entry: Arc<Entry<BindTls>>,
     /// Given with `default-crt`.
     pub explicit_default: bool,
+    /// It is also there for names nothing else has.
+    pub default: bool,
+    /// The list it comes from, and its place in it.
+    pub list: Option<(Vec<u8>, usize)>,
 }
 
 /// How a certificate comes to be the one for names nothing else has.
@@ -53,6 +63,7 @@ impl Default {
 fn instantiate(
     bind: &mut BindLine,
     entry: Entry<BindTls>,
+    list: Option<(Vec<u8>, usize)>,
     default: Default,
     level: u8,
     reports: &mut Vec<Report>,
@@ -88,6 +99,8 @@ fn instantiate(
     bind.tls.instances.push(Instance {
         entry: Arc::new(entry),
         explicit_default: default == Default::Explicit,
+        default: default != Default::No,
+        list,
     });
     Ok(())
 }
@@ -102,9 +115,11 @@ fn instantiate_list(
     level: u8,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
-    for entry in entries {
+    bind.tls.lists.push(name.to_vec());
+    for (at, entry) in entries.iter().enumerate() {
         let default = Default::of(bind, false);
-        instantiate(bind, entry.clone(), default, level, reports).map_err(|why| {
+        let list = Some((name.to_vec(), at));
+        instantiate(bind, entry.clone(), list, default, level, reports).map_err(|why| {
             let line = entry.line.to_string();
             [
                 b"error processing line ",
@@ -140,10 +155,15 @@ fn directory(
     let files = options.files();
     let certificates = &mut options.certificates;
     let entries = match certificates.lists.get(name) {
-        Some(entries) => entries.clone(),
+        Some(list) => list.entries.clone(),
         None => {
             let entries = Arc::new(certificates.store.directory(&files, name, reports)?);
-            certificates.lists.insert(name.to_vec(), entries.clone());
+            let list = CrtList {
+                entries: entries.clone(),
+                lines: 0,
+                directory: true,
+            };
+            certificates.lists.insert(name.to_vec(), list);
             entries
         }
     };
@@ -171,7 +191,7 @@ pub(super) fn crt(
     let level = store.options.security_level;
     let mut reports = Vec::new();
     let named = store.bind_certificates(&files, value, &mut reports, &mut |entry, reports| {
-        instantiate(bind, entry, default, level, reports)
+        instantiate(bind, entry, None, default, level, reports)
     });
     let loaded = match named {
         Ok(Named::Certificates) => Ok(()),
@@ -261,7 +281,7 @@ pub(super) fn crt_list(
     let mut reports = Vec::new();
     let mut said = Vec::new();
     let entries = match options.certificates.lists.get(name) {
-        Some(entries) => Ok(entries.clone()),
+        Some(list) => Ok(list.entries.clone()),
         None => {
             // What was said before this option stays before it.
             reports.append(&mut options.notes);
@@ -274,11 +294,15 @@ pub(super) fn crt_list(
             let base = brackets.options.ssl.crt_base.clone();
             let read = store.crt_list(&files, name, base.as_deref(), &mut brackets, &mut reports);
             options.certificates.store = store;
-            read.map(|(entries, warned)| {
+            read.map(|(entries, warned, lines)| {
                 said = warned;
                 let entries = Arc::new(entries);
-                let lists = &mut options.certificates.lists;
-                lists.insert(name.to_vec(), entries.clone());
+                let list = CrtList {
+                    entries: entries.clone(),
+                    lines,
+                    directory: false,
+                };
+                options.certificates.lists.insert(name.to_vec(), list);
                 entries
             })
         }
@@ -372,5 +396,114 @@ impl BindTls {
             .map_or(self.verify, |e| e.verify);
         let ca = |tls: &BindTls| tls.ca_file.is_some() || tls.ca_verify_file.is_some();
         verify != ClientVerify::None && !ca(self) && !entry.is_some_and(ca)
+    }
+}
+
+/// The brackets of a line of `add ssl crt-list`, which the command line reads
+/// while the process runs: nothing is read from disk for them, so a CA or CRL
+/// file must be in the store.
+pub struct CliBrackets<'a> {
+    pub global: &'a Global,
+    /// The CA and CRL files there are now.
+    pub known: &'a dyn Fn(&[u8]) -> bool,
+}
+
+/// What [`CliBrackets`] parsers ask of the system: nothing.
+struct NoSystem;
+
+impl System for NoSystem {
+    fn user_id(&self, _: &[u8]) -> Result<u32, i32> {
+        Err(0)
+    }
+    fn group_id(&self, _: &[u8]) -> Result<u32, i32> {
+        Err(0)
+    }
+    fn host_name(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn resolve(&self, _: &[u8], _: Option<IpFamily>, _: bool) -> Option<IpAddr> {
+        None
+    }
+    fn socket(&self, _: i32) -> Result<SocketInfo, String> {
+        Err(String::new())
+    }
+    fn read_file(&self, _: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn current_dir(&self) -> std::io::Result<PathBuf> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn set_current_dir(&self, _: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn set_niceness(&self, _: i32) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn niceness(&self) -> std::io::Result<i32> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl BindOptions for CliBrackets<'_> {
+    type Settings = BindTls;
+
+    fn keyword(
+        &mut self,
+        _: &mut Store,
+        _: &mut Vec<Report>,
+        args: &[&[u8]],
+        at: usize,
+        settings: &mut BindTls,
+    ) -> Option<Keyword> {
+        let word = args[at];
+        let (skip, parse) = bracket_keyword(word)?;
+        let value = args.get(at + 1).copied().unwrap_or_default();
+        let outcome = if matches!(word, b"ca-file" | b"ca-verify-file" | b"crl-file") {
+            let slot = match word {
+                b"ca-file" => &mut settings.ca_file,
+                b"ca-verify-file" => &mut settings.ca_verify_file,
+                _ => &mut settings.crl_file,
+            };
+            let path = tls::based(self.global.ssl.ca_base.as_ref(), value);
+            if value.is_empty() {
+                let what: &[u8] = if word == b"crl-file" {
+                    b"' : missing CRLfile path"
+                } else {
+                    b"' : missing CAfile path"
+                };
+                Err(Error::Fatal([b"'", word, what].concat()))
+            } else if (self.known)(&path) {
+                *slot = Some(path);
+                Ok(())
+            } else {
+                Err(Error::Fatal(
+                    [b"'", word, b"' : unable to load ", &path].concat(),
+                ))
+            }
+        } else {
+            let env = Environment::default();
+            let hardening = Profiles::default();
+            let mut options = Options::detached(self.global, &NoSystem, &env, &hardening);
+            let mut line = BindLine {
+                file: b"CLI".to_vec(),
+                line: 1,
+                tls: std::mem::take(settings),
+                ..BindLine::default()
+            };
+            let outcome = parse(&mut options, &mut line, word, value);
+            *settings = line.tls;
+            outcome
+        };
+        let (message, fatal) = match outcome {
+            Ok(()) => (None, false),
+            Err(Error::Fatal(message) | Error::Alert(message)) => (Some(message), true),
+            Err(Error::Warning(message)) => (Some(message), false),
+            Err(Error::Unexplained) => (None, true),
+        };
+        Some(Keyword {
+            skip,
+            message,
+            fatal,
+        })
     }
 }

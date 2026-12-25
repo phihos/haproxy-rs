@@ -82,6 +82,8 @@ pub struct InstanceSpec<'a> {
     pub data: &'a CertificateData,
     /// The path it is known by.
     pub name: &'a [u8],
+    /// The names of its `crt-list` line.
+    pub filters: &'a [Vec<u8>],
     pub context: ContextSpec<'a>,
 }
 
@@ -179,7 +181,8 @@ struct Context {
     tickets: bool,
 }
 
-struct Instance {
+/// One certificate of a line, ready to serve.
+pub struct Instance {
     context: Context,
     /// The certificate itself, which the fetches show.
     certificate: Arc<crate::x509::Certificate>,
@@ -190,17 +193,33 @@ struct Instance {
     id: ContextId,
 }
 
-/// The TLS of one `bind` line.
+impl std::fmt::Debug for Instance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Instance").finish_non_exhaustive()
+    }
+}
+
+/// What all certificates of a line are made with.
+#[derive(Clone, Copy)]
+struct Common {
+    ignore_ca: u128,
+    ignore_crt: u128,
+    security_level: u8,
+    skip_self_issued_ca: bool,
+}
+
+/// The TLS of one `bind` line. What is replaced while it serves leaves its
+/// place empty; the numbers of the others stay.
+#[derive(Clone)]
 pub struct Server {
-    instances: Vec<Instance>,
+    instances: Vec<Option<Arc<Instance>>>,
     names: SniNames<usize>,
     strict_sni: bool,
     /// The suites of the line, by number, as the choice of a certificate
     /// looks at them.
     line_suites: Vec<u16>,
     line_tls13: bool,
-    ignore_ca: u128,
-    ignore_crt: u128,
+    common: Common,
     max_fragment: Option<usize>,
     sessions: Arc<Sessions>,
     ticket_keys: Arc<TicketKeys>,
@@ -501,8 +520,10 @@ pub(crate) fn certified(
 }
 
 /// What the sessions of an instance belong to: the certificate, the names,
-/// how clients are verified, against what and which errors are ignored.
-fn context_id(spec: &LineSpec, instance: &InstanceSpec) -> ContextId {
+/// how clients are verified, against what and which errors are ignored. Of a
+/// revocation list only the issuer and the number count
+/// (`ssl_set_session_id_context()`).
+fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     use graviola::hashing::{Hash, HashContext, Sha256};
     let mut hash = Sha256::new();
     let mut add = |part: &[u8]| {
@@ -510,51 +531,71 @@ fn context_id(spec: &LineSpec, instance: &InstanceSpec) -> ContextId {
         hash.update(part);
     };
     add(&instance.data.certificate.der);
+    for filter in instance.filters {
+        add(filter);
+    }
     add(&[instance.context.verify as u8]);
-    for file in [
+    // Without verification there is no store.
+    let files = [
         instance.context.ca_file,
         instance.context.ca_verify_file,
         instance.context.crl_file,
-    ]
-    .into_iter()
-    .flatten()
-    {
+    ];
+    let files = files
+        .into_iter()
+        .flatten()
+        .filter(|_| instance.context.verify != Verify::None);
+    for file in files {
         for certificate in &file.certificates {
             add(&certificate.der);
         }
         for list in &file.revocation_lists {
-            add(list);
+            match crate::x509::crl_identity(list) {
+                Some((issuer, number)) => {
+                    add(&issuer);
+                    add(number.as_deref().unwrap_or_default());
+                }
+                None => add(list),
+            }
         }
     }
-    add(&spec.ignore_ca.to_be_bytes());
-    add(&spec.ignore_crt.to_be_bytes());
+    add(&common.ignore_ca.to_be_bytes());
+    add(&common.ignore_crt.to_be_bytes());
     let mut id = ContextId::default();
     id.copy_from_slice(&hash.finish().as_ref()[..8]);
     id
 }
 
+fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, BuildError> {
+    Ok(Arc::new(Instance {
+        context: context(
+            &spec.context,
+            security_level(spec.context.ciphers, common.security_level),
+        )?,
+        certificate: Arc::new(spec.data.certificate.clone()),
+        name: spec.name.into(),
+        key: Arc::new(certified(
+            spec.data,
+            &spec.context,
+            common.skip_self_issued_ca,
+        )?),
+        kind: Kind::of(spec.data.certificate.public_key.algorithm),
+        id: context_id(common, spec),
+    }))
+}
+
 impl Server {
     pub fn new(spec: LineSpec) -> Result<Server, BuildError> {
+        let common = Common {
+            ignore_ca: spec.ignore_ca,
+            ignore_crt: spec.ignore_crt,
+            security_level: spec.security_level,
+            skip_self_issued_ca: spec.skip_self_issued_ca,
+        };
         let instances = spec
             .instances
             .iter()
-            .map(|instance| {
-                Ok(Instance {
-                    context: context(
-                        &instance.context,
-                        security_level(instance.context.ciphers, spec.security_level),
-                    )?,
-                    certificate: Arc::new(instance.data.certificate.clone()),
-                    name: instance.name.into(),
-                    key: Arc::new(certified(
-                        instance.data,
-                        &instance.context,
-                        spec.skip_self_issued_ca,
-                    )?),
-                    kind: Kind::of(instance.data.certificate.public_key.algorithm),
-                    id: context_id(&spec, instance),
-                })
-            })
+            .map(|spec| instance(&common, spec).map(Some))
             .collect::<Result<Vec<_>, BuildError>>()?;
         let (tls13, tls12) = suite_numbers(&spec.line);
         let line_suites = if spec.line.tls13 {
@@ -568,14 +609,36 @@ impl Server {
             strict_sni: spec.strict_sni,
             line_suites,
             line_tls13: spec.line.tls13,
-            ignore_ca: spec.ignore_ca,
-            ignore_crt: spec.ignore_crt,
+            common,
             // The limit of rustls counts the header of the record.
             max_fragment: (spec.max_record > 0)
                 .then(|| (spec.max_record as usize).clamp(27, 16384) + 5),
             sessions: spec.sessions,
             ticket_keys: spec.ticket_keys,
         })
+    }
+
+    /// Makes what serves one certificate on this line.
+    pub fn prepare(&self, spec: &InstanceSpec) -> Result<Arc<Instance>, BuildError> {
+        instance(&self.common, spec)
+    }
+
+    /// The line with certificates put into or taken out of places, and the
+    /// names that lead to them.
+    pub fn replaced(
+        &self,
+        names: SniNames<usize>,
+        changes: impl IntoIterator<Item = (usize, Option<Arc<Instance>>)>,
+    ) -> Server {
+        let mut new = self.clone();
+        new.names = names;
+        for (at, instance) in changes {
+            if new.instances.len() <= at {
+                new.instances.resize(at + 1, None);
+            }
+            new.instances[at] = instance;
+        }
+        new
     }
 
     /// The signatures the client can use, `has_ecdsa_sig` and `has_rsa_sig`.
@@ -609,7 +672,8 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
-        let kind = |at: usize| self.instances.get(at).map_or(Kind::Other, |i| i.kind);
+        let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
+        let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
         let at = select::choose(
             &self.names,
             &kind,
@@ -618,7 +682,7 @@ impl Server {
             self.strict_sni,
         )
         .ok_or(Refusal::Name)?;
-        let instance = self.instances.get(at).ok_or(Refusal::Name)?;
+        let instance = found(at).ok_or(Refusal::Name)?;
         if instance
             .key
             .key
@@ -658,8 +722,8 @@ impl Server {
             Some(trust) => builder.with_client_cert_verifier(Arc::new(verify::Verifier {
                 trust: trust.clone(),
                 mandatory: context.verify == Verify::Required,
-                ignore_ca: self.ignore_ca,
-                ignore_crt: self.ignore_crt,
+                ignore_ca: self.common.ignore_ca,
+                ignore_crt: self.common.ignore_crt,
                 names: context.names.clone(),
                 schemes: context.client_signatures.clone(),
                 supported: provider_algorithms(),

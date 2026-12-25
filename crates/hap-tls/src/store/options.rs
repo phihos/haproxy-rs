@@ -112,7 +112,7 @@ impl CertificateOptions {
     }
 
     /// The keywords that are understood but that nothing acts on yet.
-    pub(super) fn unserved(&self) -> Vec<&'static str> {
+    pub fn unserved(&self) -> Vec<&'static str> {
         [
             (self.ocsp_update == Some(true), "ocsp-update"),
             (self.acme.is_some(), "acme"),
@@ -176,7 +176,7 @@ impl CertificateOptions {
     }
 
     /// `ckch_conf_cmp()`: `self` is how the certificate was first described.
-    pub(super) fn differs_from(&self, new: &CertificateOptions) -> Option<Vec<u8>> {
+    pub fn differs_from(&self, new: &CertificateOptions) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         if self.from_store {
             if !new.used {
@@ -199,7 +199,7 @@ impl CertificateOptions {
 }
 
 /// How a certificate in the store was described.
-pub(super) type Stored = CertificateOptions;
+pub type Stored = CertificateOptions;
 
 /// What `crt` itself checks of the keywords that make up a certificate.
 fn check_generation(options: &CertificateOptions) -> Result<(), Vec<u8>> {

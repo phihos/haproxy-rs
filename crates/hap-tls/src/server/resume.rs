@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use graviola::aead::XChaCha20Poly1305;
@@ -210,13 +210,38 @@ struct TicketKey {
     /// What a ticket starts with, to find its key.
     name: [u8; 16],
     key: [u8; 32],
+    /// The line of the file it is made from, for `show tls-keys`.
+    line: Vec<u8>,
 }
 
-/// The keys tickets are made with.
-pub struct TicketKeys {
+impl TicketKey {
+    fn of(line: &[u8]) -> Option<TicketKey> {
+        let name = *line.first_chunk::<16>()?;
+        let mut hash = Sha256::new();
+        hash.update(b"ticket key");
+        hash.update(line);
+        let mut key = [0; 32];
+        key.copy_from_slice(hash.finish().as_ref());
+        Some(TicketKey {
+            name,
+            key,
+            line: line.to_vec(),
+        })
+    }
+}
+
+/// The places of the keys (`TLS_TICKETS_NO`).
+const PLACES: usize = 3;
+
+struct Ring {
     keys: Vec<TicketKey>,
     /// The one new tickets are made with.
     current: usize,
+}
+
+/// The keys tickets are made with, which `set ssl tls-key` moves on.
+pub struct TicketKeys {
+    ring: RwLock<Ring>,
 }
 
 impl std::fmt::Debug for TicketKeys {
@@ -226,40 +251,70 @@ impl std::fmt::Debug for TicketKeys {
 }
 
 impl TicketKeys {
+    fn of(keys: Vec<TicketKey>, current: usize) -> TicketKeys {
+        TicketKeys {
+            ring: RwLock::new(Ring { keys, current }),
+        }
+    }
+
+    fn ring(&self) -> RwLockReadGuard<'_, Ring> {
+        self.ring.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Keys of this process. `None` without random numbers.
     pub fn random() -> Option<TicketKeys> {
         let mut name = [0; 16];
         let mut key = [0; 32];
         graviola::random::fill(&mut name).ok()?;
         graviola::random::fill(&mut key).ok()?;
-        Some(TicketKeys {
-            keys: vec![TicketKey { name, key }],
-            current: 0,
-        })
+        let line = Vec::new();
+        Some(TicketKeys::of(vec![TicketKey { name, key, line }], 0))
     }
 
     /// The keys of a `tls-ticket-keys` file, each 48 or 80 bytes: a name of
-    /// 16 and the secrets. As in C the last three count and the last but one
-    /// makes new tickets.
+    /// 16 and the secrets. As in C the last three count, each in the place
+    /// its line comes to, and the last but one makes new tickets.
     pub fn from_file(lines: &[Vec<u8>]) -> Option<TicketKeys> {
-        let keys: Vec<TicketKey> = lines[lines.len().saturating_sub(3)..]
-            .iter()
-            .map(|line| {
-                let name = *line.first_chunk::<16>()?;
-                let mut hash = Sha256::new();
-                hash.update(b"ticket key");
-                hash.update(line);
-                let mut key = [0; 32];
-                key.copy_from_slice(hash.finish().as_ref());
-                Some(TicketKey { name, key })
-            })
-            .collect::<Option<_>>()?;
-        let current = keys.len().saturating_sub(2);
-        (!keys.is_empty()).then_some(TicketKeys { keys, current })
+        let mut places: [Option<TicketKey>; PLACES] = [None, None, None];
+        for (at, line) in lines.iter().enumerate() {
+            places[at % PLACES] = Some(TicketKey::of(line)?);
+        }
+        let keys: Vec<TicketKey> = places.into_iter().flatten().collect();
+        let current = lines.len().saturating_sub(2) % PLACES;
+        (!keys.is_empty()).then(|| TicketKeys::of(keys, current))
+    }
+
+    /// The lines from the oldest to the newest, `show tls-keys`.
+    pub fn lines(&self) -> Vec<Vec<u8>> {
+        let ring = self.ring();
+        let count = ring.keys.len().max(1);
+        (0..ring.keys.len())
+            .filter_map(|i| ring.keys.get((ring.current + 2 + i) % count))
+            .map(|k| k.line.clone())
+            .collect()
+    }
+
+    /// `ssl_sock_update_tlskey_ref()`: the oldest key gives way, and the one
+    /// after the current one makes new tickets. False for a key of another
+    /// size than the file's.
+    pub fn rotate(&self, line: &[u8]) -> bool {
+        let mut ring = self.ring.write().unwrap_or_else(PoisonError::into_inner);
+        let count = ring.keys.len();
+        if count != PLACES || ring.keys.iter().any(|k| k.line.len() != line.len()) {
+            return false;
+        }
+        let Some(key) = TicketKey::of(line) else {
+            return false;
+        };
+        let at = (ring.current + 2) % count;
+        ring.keys[at] = key;
+        ring.current = (ring.current + 1) % count;
+        true
     }
 
     fn seal(&self, plain: Vec<u8>) -> Option<Vec<u8>> {
-        let chosen = self.keys.get(self.current)?;
+        let ring = self.ring();
+        let chosen = ring.keys.get(ring.current)?;
         let mut nonce = [0; 24];
         graviola::random::fill(&mut nonce).ok()?;
         let mut data = plain;
@@ -272,7 +327,8 @@ impl TicketKeys {
         let (name, rest) = ticket.split_first_chunk::<16>()?;
         let (nonce, rest) = rest.split_first_chunk::<24>()?;
         let (data, tag) = rest.split_last_chunk::<16>()?;
-        let found = self.keys.iter().find(|k| k.name == *name)?;
+        let ring = self.ring();
+        let found = ring.keys.iter().find(|k| k.name == *name)?;
         let mut data = data.to_vec();
         XChaCha20Poly1305::new(found.key)
             .decrypt(nonce, name, &mut data, tag)
@@ -365,7 +421,8 @@ mod tests {
     fn tickets_open_in_their_context_with_their_key() {
         let lines: Vec<Vec<u8>> = (1..=4_u8).map(|i| vec![i; 48]).collect();
         let keys = Arc::new(TicketKeys::from_file(&lines).expect("keys"));
-        assert_eq!(keys.keys[keys.current].name, [3; 16]);
+        assert_eq!(keys.ring().keys[keys.ring().current].name, [3; 16]);
+        assert_eq!(keys.lines(), lines[1..]);
         let tickets = |context: u8, keys: &Arc<TicketKeys>| Tickets {
             keys: keys.clone(),
             kept: kept(context),
@@ -380,6 +437,10 @@ mod tests {
         assert_eq!(tickets(2, &keys).decrypt(&ticket), None);
         let other = Arc::new(TicketKeys::random().expect("keys"));
         assert_eq!(tickets(1, &other).decrypt(&ticket), None);
+        assert!(!keys.rotate(&[9; 80]));
+        assert!(keys.rotate(&[9; 48]));
+        assert_eq!(keys.lines(), [vec![3; 48], vec![4; 48], vec![9; 48]]);
+        assert_eq!(keys.ring().keys[keys.ring().current].name, [4; 16]);
         for length in 0..ticket.len() {
             assert_eq!(tickets(1, &keys).decrypt(&ticket[..length]), None);
         }

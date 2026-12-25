@@ -19,6 +19,8 @@ use hap_sample::{SmpType, opt};
 use hap_tls::client::{Client, Connect as Prepared, Handshake, Reason, ServerSpec};
 use hap_tls::connection::ConnectionData;
 use hap_tls::server::Keys;
+use hap_tls::store::{CaFile, CertificateData, Store};
+use parking_lot::RwLock;
 use rustls::HandshakeKind;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
@@ -30,9 +32,33 @@ use crate::stream::Stream;
 /// The clients of the `server` lines with `ssl`, by backend and server.
 #[derive(Debug, Default)]
 pub struct Clients {
-    traffic: HashMap<(usize, usize), Arc<Client>>,
+    traffic: HashMap<(usize, usize), RwLock<Arc<Client>>>,
     /// Those of health checks, which offer protocols of their own.
-    checks: HashMap<(usize, usize, Vec<u8>), Arc<Client>>,
+    checks: HashMap<(usize, usize, Vec<u8>), RwLock<Arc<Client>>>,
+}
+
+/// The files a client is made of: those of the configuration, or what the
+/// command line has put in their place.
+pub(crate) trait Material {
+    fn ca_file(&self, path: &[u8]) -> Option<&CaFile>;
+    fn certificate(&self, path: &[u8]) -> Option<&CertificateData>;
+}
+
+impl Material for Store {
+    fn ca_file(&self, path: &[u8]) -> Option<&CaFile> {
+        Store::ca_file(self, path).map(Arc::as_ref)
+    }
+
+    fn certificate(&self, path: &[u8]) -> Option<&CertificateData> {
+        Store::certificate(self, path).map(Arc::as_ref)
+    }
+}
+
+/// The clients of one server, made anew: of its traffic and of its checks by
+/// what they offer.
+pub(crate) struct Remade {
+    traffic: Option<Client>,
+    checks: Vec<(Vec<u8>, Client)>,
 }
 
 /// The names of a protocol list in its wire form.
@@ -67,6 +93,7 @@ fn client(
     proxy: &Proxy,
     server: &Server,
     offered: Option<&[u8]>,
+    files: &dyn Material,
 ) -> Result<Client, String> {
     let ssl: &SslSettings = &server.settings.ssl;
     // It selects among OpenSSL's providers, which are not there.
@@ -83,7 +110,7 @@ fn client(
     // What a line names has to be there: verification must not go on without
     // it.
     let file = |path: &Option<Vec<u8>>| match path.as_deref() {
-        Some(path) => store
+        Some(path) => files
             .ca_file(path)
             .map(Some)
             .ok_or("a CA or CRL file which could not be loaded"),
@@ -91,7 +118,7 @@ fn client(
     };
     let certificate = match &ssl.client_crt {
         Some(path) => Some(
-            store
+            files
                 .certificate(path)
                 .ok_or("a certificate which could not be loaded")?,
         ),
@@ -120,9 +147,9 @@ fn client(
         alpn: &alpn,
         verify,
         verify_host: ssl.verify_host.as_deref(),
-        ca_file: file(&ssl.ca_file)?.map(Arc::as_ref),
-        crl_file: file(&ssl.crl_file)?.map(Arc::as_ref),
-        certificate: certificate.map(Arc::as_ref),
+        ca_file: file(&ssl.ca_file)?,
+        crl_file: file(&ssl.crl_file)?,
+        certificate,
         security_level: store.options.security_level,
         skip_self_issued_ca: global.ssl.skip_self_issued_ca,
         max_record,
@@ -186,15 +213,16 @@ impl Clients {
                 };
                 if used(server) {
                     let offered = server.settings.ssl.alpn.as_deref();
-                    let made = client(global, proxy, server, offered).map_err(refused)?;
-                    clients.traffic.insert((at, number), Arc::new(made));
+                    let made = client(global, proxy, server, offered, &global.tls.store);
+                    let made = RwLock::new(Arc::new(made.map_err(refused)?));
+                    clients.traffic.insert((at, number), made);
                 }
                 for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
                     let key = (at, number, offered.to_vec());
                     if let Entry::Vacant(entry) = clients.checks.entry(key) {
                         let offered = (!offered.is_empty()).then_some(offered);
-                        let made = client(global, proxy, server, offered).map_err(refused)?;
-                        entry.insert(Arc::new(made));
+                        let made = client(global, proxy, server, offered, &global.tls.store);
+                        entry.insert(RwLock::new(Arc::new(made.map_err(refused)?)));
                     }
                 }
             }
@@ -206,7 +234,53 @@ impl Clients {
 impl Clients {
     /// What a check of the server offering `alpn` connects with.
     pub fn of_check(&self, backend: usize, server: usize, alpn: &[u8]) -> Option<Arc<Client>> {
-        self.checks.get(&(backend, server, alpn.to_vec())).cloned()
+        let client = self.checks.get(&(backend, server, alpn.to_vec()))?;
+        Some(client.read().clone())
+    }
+
+    /// What connections to the server are made with from now on, nothing
+    /// being replaced yet. The error says why it cannot be made.
+    pub(crate) fn remake(
+        &self,
+        global: &Global,
+        proxies: &[Proxy],
+        backend: usize,
+        number: usize,
+        files: &dyn Material,
+    ) -> Result<Remade, String> {
+        let proxy = &proxies[backend];
+        let server = &proxy.servers[number];
+        let traffic = self
+            .traffic
+            .contains_key(&(backend, number))
+            .then(|| {
+                let offered = server.settings.ssl.alpn.as_deref();
+                client(global, proxy, server, offered, files)
+            })
+            .transpose()?;
+        let checks = self
+            .checks
+            .keys()
+            .filter(|(b, s, _)| (*b, *s) == (backend, number))
+            .map(|(_, _, alpn)| {
+                let offered = (!alpn.is_empty()).then_some(alpn.as_slice());
+                Ok((alpn.clone(), client(global, proxy, server, offered, files)?))
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Remade { traffic, checks })
+    }
+
+    /// Puts what [`Clients::remake`] has made in place. Sessions made with
+    /// the clients before are not offered again.
+    pub(crate) fn replace(&self, backend: usize, server: usize, remade: Remade) {
+        if let (Some(client), Some(made)) = (self.traffic.get(&(backend, server)), remade.traffic) {
+            *client.write() = Arc::new(made);
+        }
+        for (alpn, made) in remade.checks {
+            if let Some(client) = self.checks.get(&(backend, server, alpn)) {
+                *client.write() = Arc::new(made);
+            }
+        }
     }
 }
 
@@ -238,7 +312,8 @@ pub fn attempt(
     header: &[u8],
 ) -> Option<Attempt> {
     let backend = stream.backend;
-    let client = shared.tls.servers.traffic.get(&(backend, server))?.clone();
+    let client = shared.tls.servers.traffic.get(&(backend, server))?;
+    let client = client.read().clone();
     let name = shared.proxies[backend].servers[server]
         .sni
         .as_ref()

@@ -362,6 +362,12 @@ pub fn date_text(time: &Time) -> Option<String> {
     ))
 }
 
+/// The SHA-1 of the certificate, its fingerprint.
+pub fn fingerprint(certificate: &Certificate) -> [u8; 20] {
+    use sha1::{Digest, Sha1};
+    Sha1::digest(&certificate.der).into()
+}
+
 /// `RSA2048`, `EC256` and the like, `cert_get_pkey_algo()`.
 pub fn key_algorithm(certificate: &Certificate) -> Option<String> {
     let key = &certificate.public_key;
