@@ -275,7 +275,8 @@ fn read(
     let proxy_name = proxy.name.clone();
     let dummy = Proxy::internal(b"", Caps::empty(), 0);
     context.state.spoe.proxy = Some(Box::new(std::mem::replace(proxy, dummy)));
-    let section = (!proxy_name.is_empty()).then_some(proxy_name);
+    // Once the configuration has been read there is no current section.
+    let section = (context.line != 0 && !proxy_name.is_empty()).then_some(proxy_name);
     let status = parse::read_nested(context, file, &loaded.content, section);
     let mut reading = std::mem::take(&mut context.state.spoe);
     if let Some(read) = reading.proxy.take() {

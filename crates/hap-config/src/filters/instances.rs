@@ -240,7 +240,7 @@ fn configure_one(
         FilterClass::Spoe => {
             let words: Vec<&[u8]> = [b"spoe".as_slice()].into_iter().chain(args).collect();
             return spoe(proxy, &words, state, diag)
-                .map_err(|error| error.unwrap_or_else(|| b"(null)".to_vec()));
+                .map_err(|error| error.unwrap_or_else(|| b"unknown error".to_vec()));
         }
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
