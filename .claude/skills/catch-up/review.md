@@ -31,6 +31,9 @@ left, merge exactly the commit you reviewed.
 Code that decides about trust (certificates, access rules, sessions taken up again) is read line by line, with the question what it accepts that C refuses. Then
 make those inputs yourself and try them on both proxies: random mutations of good input do not reach them.
 
+Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
+"0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.
+
 Reproduce a failing reference test with `vtc.py`, which sets the time limits of the gates. A hand-written `vtest -t 20` hid that a connection was
 closed only after five seconds. In comparisons of your own, print how long each step took on both sides.
 

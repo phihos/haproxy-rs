@@ -64,3 +64,7 @@ waiting behind an item on DNS. Group the failing tests by everything each lacks,
 `python3 -B .claude/skills/catch-up/assignments.py target/debug/haproxy [item...]` runs the tests in the `vtc` of the items not started yet and prints what each
 still lacks. Run it before an item is started and after `vtc` lists change: a cause that neither the item nor its dependencies bring is a wrong assignment,
 which otherwise shows only when the gate refuses the finished item. It happened seven times.
+
+After every `port parity`, run `assignments.py --plan`: it lists failing tests that no open item names and items ranked behind those that need them. The first time it
+found 99 such tests, and stick tables ranked last although ten tests waited for them. A test reported as LOST or flaky goes through `repeat_test.py` first: it
+counts failures of both proxies under the same load. If the reference fails as often, nothing is lost and the test stays where it is.

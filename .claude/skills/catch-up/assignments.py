@@ -2,10 +2,12 @@
 """What do the tests in the `vtc` of items not started yet still lack on main?
 
     python3 -B .claude/skills/catch-up/assignments.py <our binary> [item...]
+    python3 -B .claude/skills/catch-up/assignments.py --plan      failing tests no open item names, and items ranked behind what needs them
 
 Runs them and prints, for each item, the causes our binary names. A cause the item and its dependencies do not bring means that
 the test is assigned wrongly: such a test blocks the item's gate at the very end. Only what shows today is listed; more may be behind it.
 """
+import json
 import re
 import sys
 import tomllib
@@ -15,6 +17,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / ".claude/skills/catch-up/scripts"))
 import vtc  # noqa: E402
+
+
+def plan() -> None:
+    """Needs no binary: reads the last parity run and the items."""
+    texts = {f.stem: f.read_text() for f in (ROOT / "port/items").glob("*.toml")}
+    items = {n: tomllib.loads(t) for n, t in texts.items()}
+    still = {n: d for n, d in items.items() if d["status"] != "done"}
+    failing = [t for t in json.loads((ROOT / "port/parity/failing.json").read_text()) if t.endswith(".vtc")]
+    for test in failing:
+        name = re.compile(rf"(?<![\w-]){re.escape(Path(test).stem)}(?![\w-])")
+        whole = f"reg-tests/{test.split('/')[1]} waits"
+        if not any(name.search(texts[n]) or f"All of {whole}" in texts[n] for n in still):
+            print(f"in no open item: {test}")
+    for name, item in sorted(still.items()):
+        for needed in item["depends_on"]:
+            if needed in still and still[needed]["priority"] > item["priority"]:
+                print(f"{needed} ({still[needed]['priority']}) ranks behind {name} ({item['priority']}), which needs it")
+
+
+if sys.argv[1:] == ["--plan"]:
+    plan()
+    sys.exit()
 
 UPSTREAM = (ROOT / "../upstream/ref").resolve()
 binary, only = Path(sys.argv[1]).resolve(), sys.argv[2:]

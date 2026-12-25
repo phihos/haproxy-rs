@@ -1,6 +1,6 @@
 title = "OCSP: update settings and the action do-ocsp-request"
 status = "ready"
-priority = 16
+priority = 12
 depends_on = ["config-tcp-rules", "tls-certificates"]
 touches = ["crates/hap-tls/src/ocsp/", "crates/hap-config/src/global/ocsp.rs"]
 subsystems = []
