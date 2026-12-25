@@ -51,6 +51,7 @@ use crate::log::{self, Record};
 use crate::persistence;
 use crate::runtime::Shared;
 use crate::runtime::counters;
+use crate::server::shutdown::Kill;
 use crate::server::{ServerConn, millis};
 use crate::session::Session;
 use crate::stick;
@@ -58,6 +59,7 @@ use crate::tcp::pipe::Pipe;
 use crate::tcp::prefetch::Head;
 use client::{Client, Request};
 pub(crate) use filtering::end as end_filters;
+use hap_sample::Measure;
 pub(crate) use phases::switching;
 pub(crate) use transfer::connect_options;
 
@@ -433,6 +435,16 @@ impl<'a> Stream<'a> {
         self.message_vars = message_vars;
     }
 
+    /// The figures of the stream's task. Without profiling of tasks C does
+    /// not time them.
+    pub(crate) fn measure_task(&self, what: Measure) -> Option<i64> {
+        match what {
+            Measure::CpuCalls => Some(self.kill.calls().into()),
+            Measure::CpuTime | Measure::Latency => Some(0),
+            _ => self.shared.measure(what),
+        }
+    }
+
     /// Runs the stream to its end.
     pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
         // An upgraded stream has been counted and announced already.
@@ -442,10 +454,13 @@ impl<'a> Stream<'a> {
             log::accepted(&self);
         }
         let kill = self.kill.clone();
-        let ran = tokio::select! {
-            outcome = phases::run(&mut self, client) => Ok(outcome),
-            cause = kill.told() => Err(cause),
-        };
+        let ran = counted(&kill, async {
+            tokio::select! {
+                outcome = phases::run(&mut self, client) => Ok(outcome),
+                cause = kill.told() => Err(cause),
+            }
+        })
+        .await;
         let outcome = ran.unwrap_or_else(|cause| {
             self.shut_down(cause);
             Outcome::Close
@@ -483,4 +498,14 @@ impl<'a> Stream<'a> {
             outcome
         }
     }
+}
+
+/// Runs `task`, counting how often it is run.
+pub(crate) async fn counted<F: Future>(kill: &Kill, task: F) -> F::Output {
+    let mut task = std::pin::pin!(task);
+    std::future::poll_fn(|context| {
+        kill.ran();
+        task.as_mut().poll(context)
+    })
+    .await
 }

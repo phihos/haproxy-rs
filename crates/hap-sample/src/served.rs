@@ -11,9 +11,6 @@
 /// are written `%name`.
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
-    ("Context::process_uuid for the worker", &["worker_id"]),
-    ("Context::measure: CpuCalls, CpuTime, Latency", &["cpu_calls", "cpu_ns_avg", "cpu_ns_tot", "lat_ns_avg", "lat_ns_tot"]),
-    ("Context::measure: CpuUsageThread, CpuUsageGroup, CpuUsageProcess", &["cpu_usage_grp", "cpu_usage_proc", "cpu_usage_thr"]),
     ("TLS: the sample data of the connections (samples-tls)", &[
         "ssl_bc_session_key", "ssl_bc_unique_id", "ssl_fc_session_key", "ssl_fc_unique_id",
     ]),

@@ -249,7 +249,7 @@ impl Drop for Proxying {
         let ended = self
             .running
             .take()
-            .is_some_and(|r| r.wait(Some(Duration::from_secs(5))));
+            .is_some_and(|r| r.wait(Duration::from_secs(5)));
         if !thread::panicking() {
             assert!(ended, "the threads did not stop");
         }

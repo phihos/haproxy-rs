@@ -630,10 +630,13 @@ pub(crate) async fn run(
     log::accepted(&stream);
     let mut held = None;
     let kill = stream.kill.clone();
-    let ran = tokio::select! {
-        next = serve(&mut stream, &shared, &mut held) => Ok(next),
-        cause = kill.told() => Err(cause),
-    };
+    let ran = crate::stream::counted(&kill, async {
+        tokio::select! {
+            next = serve(&mut stream, &shared, &mut held) => Ok(next),
+            cause = kill.told() => Err(cause),
+        }
+    })
+    .await;
     let next = ran.unwrap_or_else(|cause| {
         stream.shut_down(cause);
         Next::End

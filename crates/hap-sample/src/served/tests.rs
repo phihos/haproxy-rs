@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::acl::AclSet;
 use crate::args::ArgType;
-use crate::context::{Context, Direction, Measure};
+use crate::context::{Context, Direction};
 use crate::expr::{Expr, ParseEnv};
 use crate::logformat::{self, ALIASES};
 use crate::place::val;
@@ -30,6 +30,11 @@ const ANSWERED: &[(&str, &str)] = &[
         "aes_cbc_dec aes_cbc_enc aes_gcm_dec aes_gcm_enc digest hmac jwt_decrypt_cert jwt_decrypt_jwk jwt_decrypt_secret jwt_header_query jwt_payload_query jwt_verify jwt_verify_cert jwt_verify_secret secure_memcmp sha2",
     ),
     ("the connections of the process", "act_conn"),
+    (
+        "the identifier of the worker, and the figures of the stream's task and of the threads",
+        "worker_id cpu_calls cpu_ns_avg cpu_ns_tot lat_ns_avg lat_ns_tot cpu_usage_grp \
+         cpu_usage_proc cpu_usage_thr",
+    ),
     (
         "the parsers of protocols, packets and the Forwarded header: the value alone, and \
          tune.bufsize",
@@ -249,24 +254,6 @@ impl Context for Nothing {
     fn message(&self, direction: Direction) -> Option<&Message> {
         (direction == Direction::Request).then_some(&self.request)
     }
-
-    fn process_uuid(&self, master: bool) -> Option<&[u8]> {
-        // the master's identifier is missing in C too
-        if master { None } else { self.ask() }
-    }
-
-    fn measure(&self, what: Measure) -> Option<i64> {
-        match what {
-            Measure::H2Enabled
-            | Measure::QuicEnabled
-            | Measure::Connections
-            | Measure::RequestBytesIn
-            | Measure::RequestBytesOut
-            | Measure::ResponseBytesIn
-            | Measure::ResponseBytesOut => None,
-            _ => self.ask(),
-        }
-    }
 }
 
 #[test]
@@ -372,15 +359,20 @@ fn each_use_is_noted() {
 #[test]
 fn acls_log_formats_and_other_conditions() {
     let mut env = env();
-    let words: [&[u8]; 3] = [b"admins", b"worker_id", b"1"];
+    let words: [&[u8]; 3] = [b"admins", b"spoe.engine-id", b"1"];
     AclSet::parse(&words, &mut env).expect("ACL");
-    let words: [&[u8]; 3] = [b"x", b"cpu_calls", b"1"];
+    let words: [&[u8]; 3] = [b"x", b"fs.debug_str", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[lat_ns_avg] %[fc_saved_syn]";
+    let format = b"%[term_events] %[fc_saved_syn]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["worker_id", "cpu_calls", "lat_ns_avg", "fc_saved_syn"]
+        [
+            "spoe.engine-id",
+            "fs.debug_str",
+            "term_events",
+            "fc_saved_syn"
+        ]
     );
 
     env.unanswered.clear();

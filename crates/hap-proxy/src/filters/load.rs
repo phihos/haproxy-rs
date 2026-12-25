@@ -23,6 +23,30 @@ struct Sample {
     asleep: Option<Instant>,
 }
 
+thread_local! {
+    static GROUP: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Tells which thread group the calling thread is of.
+pub(crate) fn set_group(group: usize) {
+    GROUP.set(group);
+}
+
+pub(crate) fn group() -> usize {
+    GROUP.get()
+}
+
+/// `100 - idle_pct` over threads of which `idle` tells that figure, rounded
+/// (`cpu_usage_grp`, `cpu_usage_proc`).
+pub(crate) fn busy_percent(idle: impl Iterator<Item = u8>) -> u32 {
+    let (mut total, mut count) = (0, 0);
+    for idle in idle {
+        total += u32::from(100 - idle.min(100));
+        count += 1;
+    }
+    (total + count / 2).checked_div(count).unwrap_or(0)
+}
+
 /// The percentage of its time this thread slept, as of the last measure.
 pub(crate) fn idle_percent() -> u8 {
     IDLE.get()
@@ -67,5 +91,8 @@ mod tests {
         assert_eq!(percent(ms(0), ms(500)), 0);
         assert_eq!(percent(ms(333), ms(1000)), 33);
         assert_eq!(percent(ms(335), ms(1000)), 34);
+        assert_eq!(busy_percent([100, 50, 0].into_iter()), 50);
+        assert_eq!(busy_percent([99, 100].into_iter()), 1);
+        assert_eq!(busy_percent(std::iter::empty()), 0);
     }
 }

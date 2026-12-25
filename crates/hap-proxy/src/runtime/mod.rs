@@ -90,6 +90,21 @@ pub(crate) struct Running {
     ended: PipeReader,
 }
 
+#[cfg(test)]
+impl Running {
+    /// Waits for every thread to end. False if `limit` passes first.
+    pub(crate) fn wait(self, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while !self.handles.iter().all(thread::JoinHandle::is_finished) {
+            if Instant::now() > until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.handles.into_iter().all(|handle| handle.join().is_ok())
+    }
+}
+
 /// Takes the signals until the process is to end: the threads have ended
 /// after a soft stop, or a hard stop has not ended all.
 pub(crate) fn supervise(shared: &Arc<Shared>, running: Running, signals: &Signals) {
@@ -202,12 +217,18 @@ fn run_thread(
 ) {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     builder.enable_io().enable_time();
-    // `maxcompcpuusage` is the only limit that asks how busy a thread is.
-    if shared.global.comp_min_idle > 0 {
-        builder
-            .on_thread_park(filters::load::sleeping)
-            .on_thread_unpark(filters::load::woken);
-    }
+    // How busy it is, for `maxcompcpuusage` and whoever asks.
+    filters::load::set_group(place.group);
+    let published = shared.clone();
+    builder
+        .on_thread_park(filters::load::sleeping)
+        .on_thread_unpark(move || {
+            filters::load::woken();
+            if let Some((_, idle)) = published.idle.get(place.index) {
+                let now = filters::load::idle_percent();
+                idle.store(now, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
     let runtime = match builder.build() {
         Ok(runtime) => runtime,
         Err(error) => {

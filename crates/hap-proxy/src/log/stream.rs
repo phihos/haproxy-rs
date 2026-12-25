@@ -573,11 +573,11 @@ impl Context for Failed<'_> {
     }
 
     fn measure(&self, what: Measure) -> Option<i64> {
-        let connections = || i64::from(self.shared.connections.load(Ordering::Relaxed));
-        match what {
-            Measure::H2Enabled => Some(self.shared.global.tune.h2_frontend.into()),
-            _ => (what == Measure::Connections).then(connections),
-        }
+        self.shared.measure(what)
+    }
+
+    fn process_uuid(&self, master: bool) -> Option<&[u8]> {
+        (!master).then_some(&self.shared.worker_id[..])
     }
 
     fn names(&self) -> Names<'_> {

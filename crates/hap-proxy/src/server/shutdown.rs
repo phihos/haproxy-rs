@@ -2,7 +2,7 @@
 //! shutdown-sessions` and `on-marked-up shutdown-backup-sessions`.
 //! C: server.c: srv_shutdown_streams
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
 use parking_lot::Mutex;
@@ -13,9 +13,19 @@ use tokio::sync::Notify;
 pub struct Kill {
     cause: AtomicU8,
     told: Notify,
+    calls: AtomicU32,
 }
 
 impl Kill {
+    /// One more run of the stream's task (`cpu_calls`).
+    pub fn ran(&self) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn calls(&self) -> u32 {
+        self.calls.load(Ordering::Relaxed)
+    }
+
     /// Completes with the cause of the termination state: `D` or `U`, and `K`
     /// for the hard stop, which ends every stream.
     pub async fn told(&self) -> u8 {

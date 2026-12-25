@@ -58,7 +58,7 @@ mod usermsgs;
 
 use hap_core::slots::Slots;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 use std::time::Instant;
 
 use hap_config::bind::ThreadGroup;
@@ -286,6 +286,17 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         default_filters: std::mem::take(&mut setup.default_filters),
         quiet: setup.quiet,
         traces: setup.traces,
+        idle: threads
+            .iter()
+            .map(|t| (t.group, AtomicU8::new(100)))
+            .collect(),
+        worker_id: match &setup.global.worker_id {
+            Some(id) => id.clone(),
+            None => {
+                let generated = setup.env.get(b"HAPROXY_WORKER_ID");
+                generated.unwrap_or_default().to_vec()
+            }
+        },
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
         logs: log::Logs::new(
             &global,

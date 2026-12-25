@@ -242,14 +242,11 @@ impl Context for CheckContext<'_> {
     }
 
     fn measure(&self, what: Measure) -> Option<i64> {
-        let connections = self
-            .shared
-            .connections
-            .load(std::sync::atomic::Ordering::Relaxed);
-        match what {
-            Measure::H2Enabled => Some(self.shared.global.tune.h2_frontend.into()),
-            _ => (what == Measure::Connections).then(|| connections.into()),
-        }
+        self.shared.measure(what)
+    }
+
+    fn process_uuid(&self, master: bool) -> Option<&[u8]> {
+        (!master).then_some(&self.shared.worker_id[..])
     }
 
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {

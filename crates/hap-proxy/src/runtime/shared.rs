@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
+use crate::filters::load;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
@@ -18,6 +19,7 @@ use hap_http::h1::serialize::CaseMap;
 use hap_http::message::BUFFER_HEADER_SIZE;
 use hap_net::{BindOptions, Endpoint, Receiver};
 use hap_sample::LocalTime;
+use hap_sample::Measure;
 use hap_sample::pattern::File;
 use hap_sample::vars::{VarLimits, Vars};
 use parking_lot::Mutex;
@@ -210,6 +212,10 @@ pub struct Shared {
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// Nothing but logs goes to standard error (`-q`, or in the background).
     pub quiet: bool,
+    /// The group of each thread and the percentage of its time it slept.
+    pub idle: Box<[(usize, AtomicU8)]>,
+    /// `worker_id`
+    pub worker_id: Vec<u8>,
     /// `-d` has each stream written about.
     pub traces: bool,
     pub accounts: crate::auth::Accounts,
@@ -310,6 +316,25 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// The figures of the process, which any expression may ask for.
+    pub fn measure(&self, what: Measure) -> Option<i64> {
+        let value = match what {
+            Measure::Connections => self.connections.load(Ordering::Relaxed),
+            Measure::H2Enabled => self.global.tune.h2_frontend.into(),
+            Measure::CpuUsageThread => 100 - u32::from(load::idle_percent().min(100)),
+            Measure::CpuUsageGroup => {
+                let own = load::group();
+                let idle = self.idle.iter().filter(|(group, _)| *group == own);
+                load::busy_percent(idle.map(|(_, idle)| idle.load(Ordering::Relaxed)))
+            }
+            Measure::CpuUsageProcess => {
+                load::busy_percent(self.idle.iter().map(|(_, i)| i.load(Ordering::Relaxed)))
+            }
+            _ => return None,
+        };
+        Some(value.into())
+    }
+
     /// `stopping`, which is set during `grace` already.
     pub fn stopping(&self) -> bool {
         *self.state.borrow() != State::Running

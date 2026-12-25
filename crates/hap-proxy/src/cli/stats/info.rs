@@ -205,7 +205,13 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     set(inf::TASKS, Field::u32(GAUGE, 0));
     set(inf::RUN_QUEUE, Field::u32(GAUGE, 0));
-    set(inf::IDLE_PCT, Field::u32(AVERAGE, 100));
+    let idle: u32 = shared
+        .idle
+        .iter()
+        .map(|(_, idle)| u32::from(idle.load(Ordering::Relaxed)))
+        .sum();
+    let idle = idle / u32::try_from(shared.idle.len()).unwrap_or(1).max(1);
+    set(inf::IDLE_PCT, Field::u32(AVERAGE, idle));
     let node = global
         .node
         .clone()
