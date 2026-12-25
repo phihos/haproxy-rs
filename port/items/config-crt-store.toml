@@ -5,10 +5,11 @@ depends_on = ["tls-certificates", "tls-ciphers", "config-state-acme"]
 touches = ["crates/hap-config/src/sections/crt_store.rs"]
 subsystems = []
 upstream = ["src/ssl_ckch.c: crt-store, load, ckch_conf_parse()"]
-vtc = []
+vtc = ["reg-tests/ssl/crt_store.vtc"]
 strict = ["kw:crt-store.", "mut:crt-store.", "mut:global.jwt.", "mut:global.key-base.", "mut:global.default-path.", "mut:global.expose-deprecated-directives", "mut:backend.backend.jwk", "mut:frontend.frontend.algenc_fe", "mut:frontend.frontend.bin_hmac_fe", "mut:listen.bind.ssl.crt", "mut:listen.listen.main-fe", "vtc:jwt", "vtc-diag:jwt"]
 details = """
-The section crt-store with crt-base, key-base, every option of `load`, names and aliases used by bind lines, crt-lists, servers, jwt_* converters and the runtime API (@store/name), and what C says about conflicts. 5 tests use it.
-Most of its strictness cases also need the jwt globals of config-state-acme, so it comes after that item. Before the start: choose `vtc`.
+The section crt-store with crt-base, key-base, every option of `load`, names and aliases used by bind lines, crt-lists, servers, jwt_* converters and the runtime API (@store/name), and what C says about conflicts. ssl/crt_store.vtc needs only this; the tests of jwt also need the converters of samples-crypto.
+Most of its strictness cases also need the jwt globals of config-state-acme, so it comes after that item.
 From cli-ssl: certificates of crt-store sections have to be known to the ssl commands of the CLI, and `add ssl crt-list` takes their options.
+From config-state-acme: the keyword `acme` of a load line reports its section with context.sections.acme.used(name, file, line); crt-list and ssl-f-use lines do so through Store::acme_uses, and CertificateOptions in hap-tls/src/store/options.rs reads the options which load shares with them.
 """
