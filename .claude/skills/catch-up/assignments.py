@@ -32,6 +32,8 @@ for name, item in wanted.items():
     # Commands are only sent once the process runs, so no cause names them today.
     for test in item["vtc"]:
         text = (UPSTREAM / test).read_text(errors="replace")
+        for name in re.findall(r"^include \$\{testdir\}/(\S+)", text, re.M):
+            text += (UPSTREAM / test).with_name(name).read_text(errors="replace")
         verbs = "abort|add|clear|commit|del|disable|dump|enable|get|kill|new|prepare|publish|purge|set|show|shutdown|unpublish|update"
         sent = set(re.findall(rf"\b((?:{verbs}) (?:ssl )?[a-z][a-z-]+)", "\n".join(re.findall(r"^.*(?:socat|send|echo|printf|-cli).*$", text, re.M))))
         if sent:
