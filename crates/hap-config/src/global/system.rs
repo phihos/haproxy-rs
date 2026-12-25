@@ -6,11 +6,19 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hap_core::addr::{AddrEnv, IpFamily, SocketInfo};
+use hap_core::addr::{AddrEnv, Address, IpFamily, SocketInfo};
 use hap_lua::api::Platform;
 use hap_sample::LocalTime;
 
 use crate::env::Environment;
+
+/// What trying to reach a datagram address ends in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Datagram {
+    Ready,
+    NoSocket,
+    NoConnect,
+}
 
 pub trait System {
     /// `getpwnam()`. The error is `errno`, 0 when there is no such user.
@@ -38,6 +46,11 @@ pub trait System {
     fn socket(&self, fd: i32) -> Result<SocketInfo, String>;
     /// Reads a whole file the configuration names.
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>>;
+    /// Whether datagrams can be sent to `address`, as tried for the
+    /// nameservers of `resolvers` sections.
+    fn datagram_socket(&self, _address: &Address, _port: i32) -> Datagram {
+        Datagram::Ready
+    }
     /// The size `stat()` gives for a path, 0 when there is none. Only messages
     /// about what cannot be read, a directory, ask for it.
     fn file_size(&self, _path: &Path) -> u64 {

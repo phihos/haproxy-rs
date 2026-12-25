@@ -3,7 +3,7 @@
 
 use hap_core::number::strtol;
 use hap_core::units::{TimeError, parse_size_u32};
-use hap_sample::place::val;
+use hap_sample::place::{source_names, val};
 
 use super::actions::{Args, Parsed};
 use super::{Action, AddressPart, Delay, IntValue, Normalizer, RuleSet, TimeoutKind};
@@ -401,4 +401,64 @@ pub(super) fn cache_use(a: &mut Args) -> Parsed {
 
 pub(super) fn cache_store(a: &mut Args) -> Parsed {
     Ok(Action::CacheStore(cache_name(a)?))
+}
+
+/// `do-resolve(<variable>,<resolvers>[,<family>]) <expression>`
+/// C: resolvers.c: resolv_parse_do_resolve()
+pub(super) fn do_resolve(a: &mut Args) -> Parsed {
+    const EXPECTS: &[u8] = b". Expects 'do-resolve(<varname>,<resolvers>[,<options>]) <expr>'. \
+        Available options are 'ipv4' and 'ipv6'";
+    let cannot = |word: &[u8], why: &[u8]| {
+        let colon: &[u8] = if why.is_empty() { b"" } else { b": " };
+        [b"Can't parse '", word, b"'", colon, why, EXPECTS].concat()
+    };
+    let Some((variable, resolvers, prefer_ipv4)) = resolve_arguments(a.action()) else {
+        return Err(cannot(a.action(), b""));
+    };
+    let word = a.peek(0);
+    let name = a.expression().map_err(|why| cannot(word, &why))?;
+    // The same places for the rules of `tcp-request content`.
+    if name.fetch.places() & RuleSet::Request.places(a.proxy.caps) == 0 {
+        let last = a.word(a.at.saturating_sub(1));
+        let tail = format!(
+            "' extracts information from '{}', none of which is available here",
+            source_names(name.fetch.use_bits)
+        );
+        return Err([b"fetch method '", last, tail.as_bytes()].concat());
+    }
+    Ok(Action::DoResolve {
+        variable,
+        resolvers,
+        prefer_ipv4,
+        name,
+    })
+}
+
+/// The variable, the section and whether IPv4 is preferred, from
+/// `do-resolve(...)`. Whatever follows the closing parenthesis is ignored.
+fn resolve_arguments(action: &[u8]) -> Option<(Vec<u8>, Vec<u8>, bool)> {
+    let open = action.iter().position(|&c| c == b'(')?;
+    let rest = &action[open + 1..];
+    let comma = rest.iter().position(|&c| c == b',')?;
+    let (variable, mut rest) = (&rest[..comma], &rest[comma + 1..]);
+    // The next comma, or else the next closing parenthesis.
+    let end = |text: &[u8]| {
+        let comma = text.iter().position(|&c| c == b',');
+        comma.or_else(|| text.iter().position(|&c| c == b')'))
+    };
+    let mut at = end(rest)?;
+    let resolvers = &rest[..at];
+    let mut prefer_ipv4 = false;
+    while rest.get(at) != Some(&b')') {
+        rest = &rest[at + 1..];
+        at = end(rest)?;
+        // C compares the length of the option only, so prefixes will do.
+        let option = &rest[..at];
+        prefer_ipv4 = match option {
+            _ if b"ipv4".starts_with(option) => true,
+            _ if b"ipv6".starts_with(option) => false,
+            _ => return None,
+        };
+    }
+    Some((variable.to_vec(), resolvers.to_vec(), prefer_ipv4))
 }

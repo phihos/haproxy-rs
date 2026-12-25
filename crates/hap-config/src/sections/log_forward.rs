@@ -337,7 +337,7 @@ fn bind(context: &mut Context, proxy: &mut Proxy, statement: &Statement) -> Erro
         b"' in section 'log-forward'",
     ]
     .concat();
-    let mut failed = apply_options(context, statement, &about, &mut bind, &proxy.binds);
+    let mut failed = apply_options(context, statement, 2, &about, &mut bind, &proxy.binds);
     failed = failed || !finish_line(&mut bind, context, &about);
     proxy.binds.push(bind);
     if failed {

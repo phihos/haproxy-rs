@@ -12,6 +12,8 @@ pub mod log_profile;
 pub mod loggers;
 pub mod mailers;
 pub mod namespaces;
+pub mod peers;
+pub mod resolvers;
 pub mod ring;
 pub mod traces;
 pub mod userlist;
@@ -22,6 +24,8 @@ use crate::parse::{Context, Statement};
 /// What these sections configure.
 #[derive(Debug, Default)]
 pub struct Sections {
+    pub peers: peers::PeersSections,
+    pub resolvers: resolvers::ResolversSections,
     pub acme: acme::Acme,
     pub caches: cache::Caches,
     pub crt_store: crt_store::CrtStore,

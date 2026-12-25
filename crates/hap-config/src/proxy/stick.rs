@@ -201,7 +201,19 @@ pub(crate) fn parse_stick_table(
 ) -> Result<StickTable, ()> {
     let keyword = statement.arg(0).to_vec();
     let mut lines = Lines { context, keyword };
-    table_options(&mut lines, statement, start, name).map_err(|Refused| ())
+    table_options(&mut lines, statement, start, name, false).map_err(|Refused| ())
+}
+
+/// The same for a `table` line of a `peers` section, whose table has no
+/// `peers` option.
+pub(crate) fn parse_peers_table(
+    context: &mut Context,
+    statement: &Statement,
+    name: &[u8],
+) -> Result<StickTable, ()> {
+    let keyword = statement.arg(0).to_vec();
+    let mut lines = Lines { context, keyword };
+    table_options(&mut lines, statement, 2, name, true).map_err(|Refused| ())
 }
 
 fn table_options(
@@ -209,6 +221,7 @@ fn table_options(
     statement: &Statement,
     start: usize,
     name: &[u8],
+    in_peers: bool,
 ) -> Result<StickTable, Refused> {
     let mut table = StickTable {
         name: name.to_vec(),
@@ -241,7 +254,7 @@ fn table_options(
                 table.size = lines.size(value, option)?;
                 at += 1;
             }
-            b"peers" => {
+            b"peers" if !in_peers => {
                 lines.needs(value, option)?;
                 table.peers = Some(value.to_vec());
                 at += 1;
@@ -626,8 +639,10 @@ fn stick(line: &mut Line) -> Outcome {
 
 /// The table `name`, or that of `proxy` without one, among the frontends and
 /// backends `list` (`stktable_find_by_name()`).
+/// `shared` holds the tables of the `peers` sections.
 pub(crate) fn find_table<'a>(
     list: &'a [Proxy],
+    shared: &'a [StickTable],
     proxy: &'a Proxy,
     name: Option<&[u8]>,
 ) -> Option<&'a StickTable> {
@@ -635,6 +650,7 @@ pub(crate) fn find_table<'a>(
         Some(name) => list
             .iter()
             .filter_map(|p| p.table.as_ref())
+            .chain(shared)
             .find(|t| t.name == name),
         None => proxy.table.as_ref(),
     }

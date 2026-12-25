@@ -57,6 +57,7 @@ pub(crate) fn keyword(name: &str) -> Option<ActionKeyword> {
         "deny" => reply::deny,
         "disable-l7-retry" => |_| Ok(Action::DisableL7Retry),
         "do-log" => misc::do_log,
+        "do-resolve" => misc::do_resolve,
         "normalize-uri" => misc::normalize_uri,
         "pause" => misc::pause,
         "redirect" => redirect::action,

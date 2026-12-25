@@ -6,9 +6,11 @@ use std::ffi::{CStr, OsStr};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs, UdpSocket};
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -16,8 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
-use hap_config::global::System;
-use hap_core::addr::{IpFamily, SocketInfo};
+use hap_config::global::{Datagram, System};
+use hap_core::addr::{Address, IpFamily, SocketInfo};
 use hap_lua::api::Platform;
 use hap_sample::LocalTime;
 use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
@@ -117,6 +119,31 @@ impl System for Host {
 
     fn socket(&self, fd: i32) -> Result<SocketInfo, String> {
         hap_net::socket_info(fd)
+    }
+
+    fn datagram_socket(&self, address: &Address, port: i32) -> Datagram {
+        // Only the family and the address matter: nothing is sent.
+        let port = u16::try_from(port).unwrap_or_default();
+        let connected = match address {
+            Address::V4(ip) => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+                .map(|socket| socket.connect((*ip, port))),
+            Address::V6(ip) => UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))
+                .map(|socket| socket.connect((*ip, port))),
+            Address::Unix(path) => {
+                UnixDatagram::unbound().map(|socket| socket.connect(OsStr::from_bytes(path)))
+            }
+            Address::Abns(name) | Address::Abnsz(name) => UnixDatagram::unbound().map(|socket| {
+                let address = std::os::unix::net::SocketAddr::from_abstract_name(name)?;
+                socket.connect_addr(&address)
+            }),
+            Address::Unresolved(_) => return Datagram::Ready,
+            _ => return Datagram::NoSocket,
+        };
+        match connected {
+            Ok(Ok(())) => Datagram::Ready,
+            Ok(Err(_)) => Datagram::NoConnect,
+            Err(_) => Datagram::NoSocket,
+        }
     }
 
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {

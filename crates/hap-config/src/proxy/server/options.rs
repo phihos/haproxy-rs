@@ -9,6 +9,7 @@ use super::settings::{
 };
 use super::target::{Problem, Target, fatal, lossy};
 use super::{check, network, ssl};
+use crate::proxy::Mode;
 
 pub(super) type Apply = fn(&mut Target) -> Result<(), Problem>;
 
@@ -273,6 +274,12 @@ fn log_bufsize(t: &mut Target) -> Result<(), Problem> {
 }
 
 fn from(t: &mut Target) -> Result<(), Problem> {
+    if t.proxy.mode == Mode::Peers {
+        return fatal(format!(
+            "'{}' not supported in a peers section",
+            t.keyword()
+        ));
+    }
     fatal(format!(
         "'{}' is a positional keyword. It must be specified before any other server setting",
         t.keyword()

@@ -31,6 +31,7 @@ use crate::sections::Sections;
 use crate::sections::cache::Caches;
 use crate::sections::fcgi_app::{self, FcgiApps};
 use crate::sections::mailers::Mailers;
+use crate::sections::peers::{self, PeersSections};
 use crate::sections::userlist::Userlists;
 
 /// The names arguments may refer to.
@@ -136,6 +137,9 @@ struct Checks<'a> {
     diag: &'a mut Diagnostics,
     state: &'a mut SampleState,
     named: checks::Sections<'a>,
+    peers: &'a PeersSections,
+    /// The tables of `peers` sections which `stick` rules store servers in.
+    stored_to: &'a mut Vec<Vec<u8>>,
     fcgi_apps: &'a FcgiApps,
     caches: &'a Caches,
     /// What the checks found which does not end them.
@@ -217,6 +221,8 @@ fn check_all(
     // A `log-forward` section is a frontend by its name.
     let names = forwards.iter().map(|f| f.name.clone());
     declared.frontends.extend(names);
+    let shared = sections.peers.tables.iter().map(|t| t.name.clone());
+    declared.tables.extend(shared);
     let mut defaults_failed = false;
     // C has freed a defaults section nothing refers to if it has no name, or
     // none that still leads to it.
@@ -255,6 +261,7 @@ fn check_all(
     // gives up at its first server.
     let mut fatal = status.contains(ErrorCode::FATAL);
     let mut experimental = false;
+    let mut stored_to = Vec::new();
     let mut certificates = std::mem::take(&mut global.tls);
     certificates.store.options.buffer_size = global.tune.bufsize as usize;
     for at in 0..=proxies.list.len() {
@@ -292,7 +299,11 @@ fn check_all(
                 http_errors: &sections.http_errors,
                 log_profiles: &sections.log_profiles,
                 loggers: &sections.loggers,
+                resolvers: &sections.resolvers,
+                tables: &sections.peers.tables,
             },
+            peers: &sections.peers,
+            stored_to: &mut stored_to,
             caches: &sections.caches,
             fcgi_apps: &sections.fcgi_apps,
             status: ErrorCode::empty(),
@@ -312,6 +323,12 @@ fn check_all(
         fatal |= status.contains(ErrorCode::FATAL);
     }
     global.tls = certificates;
+    for table in &mut sections.peers.tables {
+        if stored_to.contains(&table.name) {
+            table.also_store(DataType::ServerId);
+            table.also_store(DataType::ServerKey);
+        }
+    }
     global.experimental_used |= experimental;
     if !fatal && server::check_http_clients(global, diag) {
         return status | ErrorCode::ALERT_FATAL;
@@ -321,8 +338,17 @@ fn check_all(
         diag.set_context(server::HTTP_CLIENT.to_vec());
     }
     status |= prepare_binds(&proxies.list, system, &mut global.tls, diag);
-    status |= init_tables(&proxies.list, diag);
-    let client = global.httpclient.check_resolvers(diag);
+    let mut certificates = std::mem::take(&mut global.tls);
+    status |= sections.peers.check(peers::Surroundings {
+        global,
+        system,
+        certificates: &mut certificates,
+        diag,
+    });
+    global.tls = certificates;
+    status |= init_tables(&proxies.list, &sections.peers.tables, diag);
+    let found = |id: &[u8]| sections.resolvers.find(id).is_some();
+    let client = global.httpclient.check_resolvers(found, diag);
     if client.contains(ErrorCode::FATAL) {
         return status | client;
     }
@@ -331,7 +357,8 @@ fn check_all(
         status |= ErrorCode::ALERT_FATAL;
     }
     sections.mailers.remove_unused(diag);
-    status |= server::check_resolvers(&proxies.list, diag);
+    status |= sections.resolvers.warn_empty(diag);
+    status |= sections.resolvers.finalize(&proxies.list, system, diag);
     // C's postparser runs after everything, so that it stops no check.
     let acme = sections.acme.check(&proxies.sample.patterns, diag);
     status |= global.check_rest(diag);
@@ -369,11 +396,33 @@ pub(crate) fn post_check(proxies: &Proxies, global: &Global, diag: &mut Diagnost
 }
 
 /// `stktable_init()`: the tables written to must exist and fit.
-fn init_tables(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
+fn init_tables(list: &[Proxy], shared: &[StickTable], diag: &mut Diagnostics) -> ErrorCode {
     let mut status = ErrorCode::empty();
     // The tables whose `write-to` led nowhere, and those not yet looked at
     // still name theirs.
     let mut broken: HashSet<&[u8]> = HashSet::new();
+    // Those of the `peers` sections come first, the last declared first.
+    for table in shared.iter().rev() {
+        let Some(wanted) = &table.write_to else {
+            continue;
+        };
+        let Err(why) = write_target(list, shared, table, wanted, &broken) else {
+            continue;
+        };
+        broken.insert(&table.name);
+        let place = format!(":{}]: failed to initialize '", table.line);
+        let message = [
+            b"Parsing [",
+            &table.file[..],
+            place.as_bytes(),
+            &table.name,
+            b"' stick-table: ",
+            &why,
+            b".",
+        ];
+        diag.alert(message.concat());
+        status |= ErrorCode::ALERT_FATAL;
+    }
     for proxy in list.iter().filter(|p| !p.disabled) {
         let Some(table) = &proxy.table else {
             continue;
@@ -381,7 +430,7 @@ fn init_tables(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
         let Some(wanted) = &table.write_to else {
             continue;
         };
-        let Err(why) = write_target(list, table, wanted, &broken) else {
+        let Err(why) = write_target(list, shared, table, wanted, &broken) else {
             continue;
         };
         broken.insert(&table.name);
@@ -452,6 +501,7 @@ fn prepare_binds(
 
 fn write_target(
     list: &[Proxy],
+    shared: &[StickTable],
     table: &StickTable,
     wanted: &[u8],
     broken: &HashSet<&[u8]>,
@@ -459,6 +509,7 @@ fn write_target(
     let target = list
         .iter()
         .filter_map(|p| p.table.as_ref())
+        .chain(shared)
         .find(|t| t.name == wanted);
     let Some(target) = target else {
         return Err([b"write-to: table '", wanted, b"' doesn't exist"].concat());
@@ -673,17 +724,7 @@ impl Checks<'_> {
                 proxy.mode.name()
             ));
         }
-        // No `peers` section is read yet.
-        if let Some(peers) = proxy.table.as_mut().and_then(|t| t.peers.take()) {
-            let head = [
-                b"Proxy '",
-                &proxy.name[..],
-                b"': unable to find sync peers '",
-            ]
-            .concat();
-            self.diag.alert([&head[..], &peers, b"'."].concat());
-            errors += 1;
-        }
+        errors += sync_peers(proxy, self.peers, &self.global.local_peer, self.diag);
         errors += health::mailers_of(proxy, self.mailers, self.diag);
         if let Some(page) = proxy.stats_index
             && self.stats_pages[page].convert().is_err()
@@ -800,7 +841,8 @@ impl Checks<'_> {
                 state: self.state,
             };
             let fcgi = fcgi_app::compile(&mut list[at], compiler, self.diag);
-            check_filters(list, &list[at], self.caches, fcgi, self.diag)
+            let shared = &self.peers.tables;
+            check_filters(list, shared, &list[at], self.caches, fcgi, self.diag)
         } else {
             0
         };
@@ -952,13 +994,14 @@ impl Checks<'_> {
                 None => &proxy.store_response_rules[i - requests],
             };
             let name = rule.table.as_deref().unwrap_or(&proxy.name);
-            let problem: Option<&[u8]> = match find_table(list, proxy, rule.table.as_deref()) {
-                None => Some(b"unable to find stick-table '"),
-                Some(table) if !stick::accepts(table.key_type, &rule.key) => {
-                    Some(b"type of fetch not usable with type of stick-table '")
-                }
-                Some(_) => None,
-            };
+            let problem: Option<&[u8]> =
+                match find_table(list, &self.peers.tables, proxy, rule.table.as_deref()) {
+                    None => Some(b"unable to find stick-table '"),
+                    Some(table) if !stick::accepts(table.key_type, &rule.key) => {
+                        Some(b"type of fetch not usable with type of stick-table '")
+                    }
+                    Some(_) => None,
+                };
             if let Some(problem) = problem {
                 let message = [b"Proxy '", &proxy.name[..], b"': ", problem, name, b"'."];
                 self.diag.alert(message.concat());
@@ -970,6 +1013,8 @@ impl Checks<'_> {
                 if let Some(table) = tables.into_iter().find(|t| t.name == name) {
                     table.also_store(DataType::ServerId);
                     table.also_store(DataType::ServerKey);
+                } else {
+                    self.stored_to.push(name);
                 }
             }
             let proxy = &list[at];
@@ -1050,10 +1095,46 @@ impl Checks<'_> {
     }
 }
 
+/// The `peers` section the table of a proxy is shared through, which the
+/// table forgets if it cannot be.
+fn sync_peers(
+    proxy: &mut Proxy,
+    sections: &PeersSections,
+    local_peer: &[u8],
+    diag: &mut Diagnostics,
+) -> usize {
+    let Some(table) = proxy.table.as_mut() else {
+        return 0;
+    };
+    let Some(name) = &table.peers else {
+        return 0;
+    };
+    let why = match sections.find(name) {
+        None => [b"unable to find sync peers '", &name[..], b"'"].concat(),
+        Some(section) if section.disabled => {
+            table.peers = None;
+            return 0;
+        }
+        Some(section) if section.frontend.is_none() => [
+            b"unable to find local peer '",
+            local_peer,
+            b"' in peers section '",
+            name,
+            b"'",
+        ]
+        .concat(),
+        Some(_) => return 0,
+    };
+    table.peers = None;
+    checks::report(diag, proxy, &why);
+    1
+}
+
 /// `flt_check()` and `flt_check_instances()`: alerts about every filter that
 /// cannot work and returns how many.
 fn check_filters(
     list: &[Proxy],
+    shared: &[StickTable],
     proxy: &Proxy,
     caches: &Caches,
     fcgi: Vec<Option<Vec<u8>>>,
@@ -1085,7 +1166,7 @@ fn check_filters(
             errors += 1;
         }
         if let FilterConfig::Bwlim(bwlim) = &filter.config
-            && let Err(message) = bwlim::check_filter(list, proxy, bwlim)
+            && let Err(message) = bwlim::check_filter(list, shared, proxy, bwlim)
         {
             diag.alert(message);
             errors += 1;
@@ -1128,6 +1209,8 @@ fn named_sections(sections: &Sections) -> checks::Sections<'_> {
         http_errors: &sections.http_errors,
         log_profiles: &sections.log_profiles,
         loggers: &sections.loggers,
+        resolvers: &sections.resolvers,
+        tables: &sections.peers.tables,
     }
 }
 
@@ -1332,7 +1415,8 @@ fn check_each(
             };
             let fcgi = fcgi_app::compile(&mut proxies.list[at], compiler, diag);
             let (proxy, caches) = (&proxies.list[at], &sections.caches);
-            if check_filters(&proxies.list, proxy, caches, fcgi, diag) > 0 {
+            let shared = &sections.peers.tables;
+            if check_filters(&proxies.list, shared, proxy, caches, fcgi, diag) > 0 {
                 diag.alert("Fatal errors found in configuration.");
                 return ErrorCode::ALERT_FATAL;
             }

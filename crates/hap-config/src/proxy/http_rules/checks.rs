@@ -13,10 +13,11 @@ use hap_sample::logformat::LogProxy;
 use crate::diag::Diagnostics;
 use crate::filters::bwlim;
 use crate::global::Global;
-use crate::proxy::stick::{accepts, find_table};
+use crate::proxy::stick::{StickTable, accepts, find_table};
 use crate::proxy::{Caps, Mode, Proxy};
 use crate::sections::log_profile::LogProfiles;
 use crate::sections::loggers::LoggerSections;
+use crate::sections::resolvers::ResolversSections;
 
 /// The message about a rule that cannot work in `proxy`, which can do `caps`.
 /// The sections whose names rules give.
@@ -25,6 +26,9 @@ pub(crate) struct Sections<'a> {
     pub http_errors: &'a [ErrorsSection<Arc<Reply>>],
     pub log_profiles: &'a LogProfiles,
     pub loggers: &'a LoggerSections,
+    pub resolvers: &'a ResolversSections,
+    /// The tables of the `peers` sections.
+    pub tables: &'a [StickTable],
 }
 
 /// `named` holds the sections rules refer to and `list` all frontends and
@@ -53,7 +57,15 @@ pub(crate) fn check(
             counter,
             key,
             table,
-        } => track(list, proxy, *counter, key, table.as_deref())?,
+        } => track(list, named.tables, proxy, *counter, key, table.as_deref())?,
+        Action::DoResolve { resolvers, .. } if named.resolvers.find(resolvers).is_none() => {
+            return Err([
+                b"Can't find resolvers section '",
+                &resolvers[..],
+                b"' for do-resolve action",
+            ]
+            .concat());
+        }
         Action::SwitchToHttp { proto: Some(proto) } => {
             // The frontend side must have it for HTTP over a byte stream.
             if !matches!(proto.as_slice(), b"h1" | b"h2" | b"qmux") {
@@ -153,13 +165,14 @@ pub(crate) fn check(
 /// `check_trk_action()`
 fn track(
     list: &[Proxy],
+    shared: &[StickTable],
     proxy: &Proxy,
     counter: u32,
     key: &Expr,
     table: Option<&[u8]>,
 ) -> Result<(), Vec<u8>> {
     let name = table.unwrap_or(&proxy.name);
-    let Some(target) = find_table(list, proxy, table) else {
+    let Some(target) = find_table(list, shared, proxy, table) else {
         let tail = format!("' referenced by track-sc{counter}");
         return Err([b"unable to find table '", name, tail.as_bytes()].concat());
     };

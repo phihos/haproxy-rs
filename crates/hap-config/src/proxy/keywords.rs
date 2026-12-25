@@ -2,6 +2,7 @@
 
 use hap_core::fingerprint::best_match;
 
+use super::server::PeerServer;
 use super::{
     Proxy, Timeouts, balance, bind, checks, connections, errors, http_rules, logging, misc,
     options, persistence, server, settings, ssl_f_use, stats, stick, switching, tcp_rules,
@@ -333,6 +334,45 @@ pub(crate) fn server_line(
         inherited: Some(Timeouts::default()),
     });
     conclude(context, outcome)
+}
+
+/// What a line of a `peers` section has at hand to make a server with.
+fn peers_line<'a, 'c>(
+    context: &'a mut Context<'c>,
+    proxy: &'a mut Proxy,
+    statement: &'a Statement,
+) -> Line<'a, 'c> {
+    proxy.last_line = context.line;
+    Line {
+        context,
+        proxy,
+        statement,
+        section: "peers",
+        inherited: Some(Timeouts::default()),
+    }
+}
+
+/// The `default-server` line of a `peers` section.
+pub(crate) fn peers_default_server(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    statement: &Statement,
+) -> ErrorCode {
+    let outcome = server::default_server(&mut peers_line(context, proxy, statement));
+    conclude(context, outcome)
+}
+
+/// A `peer` or `server` line of a `peers` section, with an address to read
+/// unless it is the local peer's `server` line.
+pub(crate) fn peers_server(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    statement: &Statement,
+    parse_address: bool,
+) -> (ErrorCode, PeerServer) {
+    let mut line = peers_line(context, proxy, statement);
+    let (outcome, made) = server::peer_server(&mut line, parse_address);
+    (conclude(context, outcome), made)
 }
 
 /// Says what is left to say about a line.

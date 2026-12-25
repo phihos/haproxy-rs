@@ -69,6 +69,7 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
     let mut failed = apply_options(
         line.context,
         statement,
+        2,
         &about,
         &mut bind,
         &line.proxy.binds,
@@ -86,16 +87,17 @@ pub(super) fn bind(line: &mut Line) -> Outcome {
     }
 }
 
-/// The options of a `bind` line, from its third word on (`bind_parse_args_list()`).
-/// True if the line cannot be used. `others` are the lines before it.
+/// The options of a `bind` line, from the word `first` on, which is the third
+/// of such a line (`bind_parse_args_list()`). True if the line cannot be used. `others` are the lines before it.
 pub(crate) fn apply_options(
     context: &mut Context,
     statement: &Statement,
+    first: usize,
     about: &[u8],
     bind: &mut BindLine,
     others: &[BindLine],
 ) -> bool {
-    let mut at = 2;
+    let mut at = first;
     let mut failed = false;
     while !statement.arg(at).is_empty() && !failed {
         let word = statement.arg(at);

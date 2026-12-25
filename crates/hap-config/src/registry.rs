@@ -17,6 +17,8 @@ pub fn sections() -> &'static [Section] {
         global::SECTION,
         sections::userlist::SECTION,
         sections::mailers::SECTION,
+        sections::resolvers::SECTION,
+        sections::peers::SECTION,
         sections::namespaces::SECTION,
         sections::traces::SECTION,
         sections::hardening::SECTION,

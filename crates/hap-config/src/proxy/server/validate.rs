@@ -6,12 +6,12 @@ use hap_core::addr::{Address, SockType};
 use hap_tls::algorithms;
 use hap_tls::store::Store;
 
-use super::Server;
 use super::settings::{MuxMode, ProxyProtocol, SslSettings, TlsVersions, UseSource, Verify};
 use super::target::{Prefix, lossy};
-use crate::certificates::{self, Files};
-use crate::diag::{Diagnostics, ErrorCode};
-use crate::global::{Global, ServerVerify};
+use super::{Server, ServerSettings};
+use crate::certificates::{self, CA_DIR, Certificates, Files};
+use crate::diag::Diagnostics;
+use crate::global::{Global, ServerVerify, System};
 use crate::proxy::checks::{Rulesets, finalize, init_server_check};
 use crate::proxy::connections::RetryOn;
 use crate::proxy::{Caps, Mode, Proxy};
@@ -97,7 +97,8 @@ pub(in crate::proxy) fn check_servers(
             || uses_tls
             || (ssl.inherited && ssl.enabled != 1)
         {
-            errors += check_tls(proxy, server, global, files, store, &mut prefix, diag);
+            let name = &server.name;
+            errors += check_tls(proxy, name, ssl, global, files, store, &mut prefix, diag);
         }
 
         proxy.servers[index].healthcheck = healthcheck;
@@ -265,17 +266,39 @@ fn check_versions(
     1
 }
 
+/// The same for the server of a peer, whose messages name no server.
+pub(crate) fn prepare_peer_tls(
+    frontend: &Proxy,
+    name: &[u8],
+    settings: &ServerSettings,
+    global: &Global,
+    system: &dyn System,
+    certificates: &mut Certificates,
+    diag: &mut Diagnostics,
+) -> usize {
+    let env = certificates.env.clone();
+    let files = Files {
+        system,
+        ca_dir: CA_DIR,
+        env: &env,
+    };
+    let mut prefix = Prefix::new(Vec::new());
+    let (ssl, store) = (&settings.ssl, &mut certificates.store);
+    check_tls(frontend, name, ssl, global, files, store, &mut prefix, diag)
+}
+
 /// What preparing the TLS context complains about.
+#[expect(clippy::too_many_arguments, reason = "one borrow of each thing")]
 fn check_tls(
     proxy: &Proxy,
-    server: &Server,
+    server: &[u8],
+    ssl: &SslSettings,
     global: &Global,
     files: Files,
     store: &mut Store,
     prefix: &mut Prefix,
     diag: &mut Diagnostics,
 ) -> usize {
-    let ssl = &server.settings.ssl;
     let mut errors = 0;
     if let Some(certificate) = &ssl.client_crt {
         let mut reports = Vec::new();
@@ -291,7 +314,7 @@ fn check_tls(
     let names = Names {
         kind: proxy.type_name(),
         proxy: &proxy.name,
-        server: &server.name,
+        server,
     };
     errors += check_versions(names, ssl.versions, prefix, diag);
     let required = global.ssl_server_verify == ServerVerify::Required;
@@ -601,33 +624,4 @@ fn post_check_servers(
     }
     sockets += servers.iter().filter(|s| s.settings.agent.enabled).count();
     Some(sockets)
-}
-
-/// The `resolvers` sections that servers name, which come last
-/// (`resolvers.c`). The one called `default` always exists.
-pub(in crate::proxy) fn check_resolvers(list: &[Proxy], diag: &mut Diagnostics) -> ErrorCode {
-    let mut status = ErrorCode::empty();
-    for proxy in list.iter().filter(|p| !p.caps.contains(Caps::INT)) {
-        for server in &proxy.servers {
-            let Some(name) = &server.settings.resolvers else {
-                continue;
-            };
-            if name != b"default" {
-                let message = [
-                    proxy.type_name().as_bytes(),
-                    b" '",
-                    &proxy.name,
-                    b"', server '",
-                    &server.name,
-                    b"': unable to find required resolvers '",
-                    name,
-                    b"'",
-                ]
-                .concat();
-                diag.alert(message);
-                status |= ErrorCode::ALERT_FATAL;
-            }
-        }
-    }
-    status
 }

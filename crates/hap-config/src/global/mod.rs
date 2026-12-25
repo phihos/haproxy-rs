@@ -60,7 +60,7 @@ pub use ssl::{SslGlobal, TlsDefaults};
 pub use state_files::StateFiles;
 pub(crate) use suggestions::SECTIONS as ALL_SECTIONS;
 pub(crate) use system::ParserEnv;
-pub use system::System;
+pub use system::{Datagram, System};
 pub use threads::{
     Assignments, GroupRange, MAX_GROUPS, MAX_THREADS, MAX_THREADS_PER_GROUP, Threads,
 };

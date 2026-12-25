@@ -201,6 +201,14 @@ pub enum Action {
         proto: Option<Vec<u8>>,
     },
     UseService(Service),
+    /// Resolves what `name` evaluates to through the `resolvers` section and
+    /// stores the address in the variable, which is named as written.
+    DoResolve {
+        variable: Vec<u8>,
+        resolvers: Vec<u8>,
+        prefer_ipv4: bool,
+        name: Box<Expr>,
+    },
     SetPriorityClass(Box<Expr>),
     SetPriorityOffset(Box<Expr>),
     WaitForHandshake,

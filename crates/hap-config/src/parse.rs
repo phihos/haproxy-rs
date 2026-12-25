@@ -220,6 +220,11 @@ impl Parser {
             self.global.hardening_untrusted,
         ) = self.sections.hardening.presets();
         self.sections.traces.report_unserved(&mut self.unserved);
+        // C: a pre-check, which every configuration goes through.
+        let gai = self.global.getaddrinfo;
+        self.sections
+            .resolvers
+            .create_default(self.system.as_ref(), gai);
         let status = proxy::check_validity(
             &mut self.proxies,
             &mut self.global,
@@ -227,6 +232,10 @@ impl Parser {
             self.system.as_ref(),
             diag,
         );
+        // A `peers` section nothing is done with is not missed by a start.
+        for section in &self.sections.peers.list {
+            self.unserved.add(b"peers", &section.file, section.line);
+        }
         // Some expressions are only compiled by the checks.
         let expressions = std::mem::take(&mut self.proxies.sample.unserved);
         self.unserved.append(expressions);

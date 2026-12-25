@@ -41,9 +41,10 @@ pub use balance::Balance;
 pub use http_rules::HttpRule;
 pub use http_rules::Reply as HttpReply;
 pub(crate) use keywords::SECTIONS as SECTION_NAMES;
-pub(crate) use keywords::server_line;
+pub(crate) use keywords::{peers_default_server, peers_server, server_line};
 pub use sample::SampleState;
 pub use server::{HashKey, Server, ServerSettings};
+pub(crate) use server::{PeerServer, prepare_peer_tls};
 pub use stats::StatsPage;
 pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
@@ -135,6 +136,8 @@ pub enum Mode {
     Http,
     Log,
     Spop,
+    /// The frontend of a `peers` section.
+    Peers,
 }
 
 impl Mode {
@@ -144,6 +147,7 @@ impl Mode {
             Mode::Http => "http",
             Mode::Log => "syslog",
             Mode::Spop => "spop",
+            Mode::Peers => "peers",
         }
     }
 }

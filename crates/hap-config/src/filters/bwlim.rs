@@ -9,7 +9,7 @@ use hap_sample::place::{source_names, val};
 use crate::diag::Diagnostics;
 use crate::proxy::http_rules::actions::{Args, Parsed};
 use crate::proxy::http_rules::{Action, RuleSet};
-use crate::proxy::stick::{DataType, accepts, find_table};
+use crate::proxy::stick::{DataType, StickTable, accepts, find_table};
 use crate::proxy::{Caps, Proxy};
 
 /// What a filter limits.
@@ -214,6 +214,7 @@ fn invalid(keyword: &[u8], option: &[u8], value: &[u8], at: usize) -> Vec<u8> {
 /// (`bwlim_check()`). The message says what is wrong.
 pub(crate) fn check_filter(
     list: &[Proxy],
+    shared: &[StickTable],
     proxy: &Proxy,
     filter: &BwlimFilter,
 ) -> Result<(), Vec<u8>> {
@@ -222,7 +223,7 @@ pub(crate) fn check_filter(
     };
     let shown = table.as_deref().unwrap_or(&proxy.name);
     let head = [b"Proxy ", &proxy.name[..], b" : "].concat();
-    let found = find_table(list, proxy, table.as_deref());
+    let found = find_table(list, shared, proxy, table.as_deref());
     let say = |before: &[u8], after: &[u8]| [&head, before, shown, after].concat();
     let Some(found) = found else {
         let after = [b"' referenced by bwlim filter '", &filter.name[..], b"'"].concat();

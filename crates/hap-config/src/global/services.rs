@@ -46,10 +46,15 @@ impl Default for HttpClientTune {
 impl HttpClientTune {
     /// The check of the client's `do-resolve` rule, which C makes with those
     /// of the proxies: of its several clients, the one for OCSP on the command
-    /// line comes first. Only the `default` section can exist yet.
-    pub(crate) fn check_resolvers(&self, diag: &mut Diagnostics) -> ErrorCode {
+    /// line comes first. `found` says which sections exist; without an `id`
+    /// a missing `default` is passed over.
+    pub(crate) fn check_resolvers(
+        &self,
+        found: impl Fn(&[u8]) -> bool,
+        diag: &mut Diagnostics,
+    ) -> ErrorCode {
         match &self.resolvers_id {
-            Some(id) if !self.resolvers_disabled && id != b"default" => {
+            Some(id) if !self.resolvers_disabled && !found(id) => {
                 let message = [
                     &b"Proxy '<CLT-OCSP-CHK>': Can't find resolvers section '"[..],
                     id,

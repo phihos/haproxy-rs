@@ -33,9 +33,9 @@ pub(super) use network::{header_source, source_address};
 use options::{EXTRA, OPTIONS};
 pub use settings::*;
 use target::{Prefix, Problem, Target, lossy};
+pub(crate) use validate::prepare_peer_tls;
 pub(super) use validate::{
-    HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_resolvers, check_servers,
-    post_check,
+    HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_servers, post_check,
 };
 
 /// The keywords of this module.
@@ -96,17 +96,17 @@ enum Kind {
 
 /// `server <name> <address>[:<port>] [option ...]`
 pub(super) fn server(line: &mut Line) -> Outcome {
-    parse(line, Kind::Server)
+    parse(line, Kind::Server, &mut PeerLine::default())
 }
 
 /// `default-server [name <name>] [option ...]`
 pub(super) fn default_server(line: &mut Line) -> Outcome {
-    parse(line, Kind::Default)
+    parse(line, Kind::Default, &mut PeerLine::default())
 }
 
 /// `server-template <prefix> <count | low-high> <address>[:<port>] [option ...]`
 pub(super) fn server_template(line: &mut Line) -> Outcome {
-    parse(line, Kind::Template)
+    parse(line, Kind::Template, &mut PeerLine::default())
 }
 
 /// Says what is wrong with the line and ends it.
@@ -127,7 +127,48 @@ struct Parsed {
     range: (i64, i64),
 }
 
-fn parse(line: &mut Line, kind: Kind) -> Outcome {
+/// How a line of a `peers` section is read (`SRV_PARSE_IN_PEER_SECTION`).
+#[derive(Default)]
+struct PeerLine {
+    /// The local peer's `server` line has no address (`SRV_PARSE_PARSE_ADDR`).
+    no_address: bool,
+    /// The reference has made a server of the line, whatever came after.
+    added: bool,
+    /// What the server had got by the time the line failed.
+    settings: Option<Box<ServerSettings>>,
+}
+
+/// What a `peer` or `server` line of a `peers` section made.
+pub(crate) struct PeerServer {
+    /// The reference has a server for the line, even a broken one.
+    pub added: bool,
+    /// The server, or what it had got when the line failed.
+    pub settings: Option<Box<ServerSettings>>,
+}
+
+/// A `peer` or `server` line of a `peers` section. A server that could be
+/// made is the last of `line.proxy`.
+pub(crate) fn peer_server(line: &mut Line, parse_address: bool) -> (Outcome, PeerServer) {
+    let mut peer = PeerLine {
+        no_address: !parse_address,
+        ..PeerLine::default()
+    };
+    let before = line.proxy.servers.len();
+    let outcome = parse(line, Kind::Server, &mut peer);
+    let made = line.proxy.servers.get(before);
+    let settings = made
+        .map(|s| Box::new(s.settings.clone()))
+        .or(peer.settings.take());
+    (
+        outcome,
+        PeerServer {
+            added: peer.added,
+            settings,
+        },
+    )
+}
+
+fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     let statement = line.statement;
     let keyword = statement.arg(0);
     let file = String::from_utf8_lossy(line.context.file).into_owned();
@@ -168,8 +209,12 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
     if kind != Kind::Default {
         // The settings are the proxy's `default-server`'s.
         parsed.settings.ssl.inherited |= parsed.settings.ssl.enabled == 1;
-        next = address_part(line, kind, &mut prefix, &at, &mut parsed)?;
+        next = address_part(line, kind, &mut prefix, &at, &mut parsed, peer)?;
     } else if statement.arg(1) == b"name" {
+        if line.proxy.mode == Mode::Peers {
+            let message = b"named default-server are not supported in a peers section.";
+            return Err(reject(line, &mut prefix, message));
+        }
         let name = statement.arg(2);
         if name.is_empty() {
             let message = b"default-server name: missing value.";
@@ -209,7 +254,10 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
     }
     next = from(line, kind, &mut prefix, named, next, &mut parsed)?;
 
-    let outcome = apply_options(line, kind, &mut prefix, next, &mut parsed);
+    let outcome = apply_options(line, kind, &mut prefix, next, &mut parsed, peer.no_address);
+    if outcome.is_err() && peer.added {
+        peer.settings = Some(Box::new(parsed.settings.clone()));
+    }
     match kind {
         Kind::Default => {
             // Defaults keep what was applied, whatever came after it.
@@ -226,7 +274,12 @@ fn parse(line: &mut Line, kind: Kind) -> Outcome {
         }
         _ => {
             outcome?;
-            add_servers(line, kind, &mut prefix, parsed)
+            let settings = peer.added.then(|| Box::new(parsed.settings.clone()));
+            let added = add_servers(line, kind, &mut prefix, parsed);
+            if added.is_err() {
+                peer.settings = settings;
+            }
+            added
         }
     }
 }
@@ -257,12 +310,14 @@ fn address_part(
     prefix: &mut Prefix,
     at: &str,
     parsed: &mut Parsed,
+    peer: &mut PeerLine,
 ) -> Result<usize, Failure> {
     let statement = line.statement;
     let keyword = statement.arg(0);
+    let in_peers = line.proxy.mode == Mode::Peers;
     let template = kind == Kind::Template;
     let name = statement.arg(1);
-    if statement.arg(if template { 3 } else { 2 }).is_empty() {
+    if !peer.no_address && statement.arg(if template { 3 } else { 2 }).is_empty() {
         let expects: &[u8] = if template {
             b"' expects <prefix> <nb | range> <addr>[:<port>] as arguments."
         } else {
@@ -276,7 +331,7 @@ fn address_part(
     } else {
         invalid_name_char(name)
     };
-    if let Some(bad) = bad {
+    if let Some(bad) = bad.filter(|_| !peer.no_address) {
         let what: &[u8] = if template { b" prefix '" } else { b" name '" };
         let message = [
             b"character '",
@@ -293,7 +348,12 @@ fn address_part(
     let label = [
         at.as_bytes(),
         b"'",
-        keyword,
+        // The object is named, whatever the keyword of the line.
+        if template {
+            b"server-template"
+        } else {
+            b"server"
+        },
         b" ",
         &line.proxy.name,
         b"/",
@@ -312,12 +372,18 @@ fn address_part(
         address_at = 3;
     }
     *prefix = Prefix::new(label);
+    peer.added = in_peers;
     if !template {
         parsed.name = Some(name.to_vec());
         if let Some(other) = defined_at(line.proxy, name) {
             let message = already_defined(name, other);
             return Err(reject(line, prefix, &message));
         }
+    }
+
+    if peer.no_address {
+        parsed.address = Some(no_address());
+        return Ok(address_at);
     }
 
     let address = statement.arg(address_at);
@@ -329,10 +395,15 @@ fn address_part(
     };
     let result = {
         let context = &*line.context;
+        let port = if in_peers {
+            AddrOpts::PORT_MAND
+        } else {
+            AddrOpts::PORT_OFS
+        };
         let request = AddrRequest {
             opts: resolve
                 | AddrOpts::PORT_OK
-                | AddrOpts::PORT_OFS
+                | port
                 | AddrOpts::STREAM
                 | AddrOpts::DGRAM
                 | AddrOpts::XPRT,
@@ -404,6 +475,24 @@ fn address_part(
     Ok(address_at + 1)
 }
 
+/// The address of a local peer whose `server` line names none.
+fn no_address() -> ParsedAddr {
+    ParsedAddr {
+        address: Address::Unresolved(None),
+        port: 0,
+        port_low: 0,
+        port_high: 0,
+        fd: None,
+        fqdn: None,
+        sock_type: SockType::Stream,
+        transport: SockType::Stream,
+        explicit_type: false,
+        alt: false,
+        protocol: None,
+        used_experimental: false,
+    }
+}
+
 /// `resolv_str_to_dn_label()`: labels of up to 63 characters, none empty.
 fn is_domain_name(host: &[u8]) -> bool {
     let host = host.strip_suffix(b".").unwrap_or(host);
@@ -440,7 +529,13 @@ fn from(
     // Whether the source is the unnamed `default-server` of this proxy.
     let mut own_defaults = false;
     // `None` for `from none`.
-    let (settings, map_ports) = if value.is_empty() {
+    let (settings, map_ports) = if line.proxy.mode == Mode::Peers {
+        return Err(reject(
+            line,
+            prefix,
+            b"'from' not supported in a peers section.",
+        ));
+    } else if value.is_empty() {
         return Err(reject(line, prefix, b"from: missing value."));
     } else if value == b"none" {
         (None, false)
@@ -543,6 +638,7 @@ fn apply_options(
     prefix: &mut Prefix,
     mut next: usize,
     parsed: &mut Parsed,
+    no_address: bool,
 ) -> Outcome {
     let statement = line.statement;
     let is_default = kind == Kind::Default;
@@ -563,7 +659,8 @@ fn apply_options(
                 Some(best) => message.extend([b"; did you mean '", best, b"' maybe ?"].concat()),
                 None => message.push(b'.'),
             }
-            if is_default {
+            // Said wherever no address is read (`SRV_PARSE_PARSE_ADDR`).
+            if is_default || no_address {
                 message.extend_from_slice(b" Hint: no address was expected for this server.");
             }
             return Err(reject(line, prefix, &message));
@@ -705,7 +802,11 @@ fn check_protocols(line: &mut Line, prefix: &mut Prefix, settings: &ServerSettin
 }
 
 fn weight_diagnostic(line: &mut Line, prefix: &mut Prefix, weight: u16) {
-    if weight == 0 && line.context.diag.diag && !line.proxy.caps.contains(Caps::DEF) {
+    // Only proxies that balance, which a `defaults` section or an internal
+    // one does not (`PR_CAP_LB`).
+    let balances =
+        !line.proxy.caps.intersects(Caps::DEF | Caps::INT) && line.proxy.mode != Mode::Peers;
+    if weight == 0 && line.context.diag.diag && balances {
         let message = prefix.take(
             b"configured with weight of 0 will never be selected by load balancing algorithms",
         );
@@ -803,7 +904,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     weight_diagnostic(line, prefix, weight);
     // The mode of an internal proxy is known here already, which C looks at
     // at once (`_srv_check_proxy_mode`).
-    if line.proxy.caps.contains(Caps::INT)
+    if (line.proxy.caps.contains(Caps::INT) || line.proxy.mode == Mode::Peers)
         && let Some(mut server) = line.proxy.servers.pop()
     {
         let refused = validate::check_mode(line.proxy, &mut server, line.context.diag);
