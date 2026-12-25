@@ -303,6 +303,7 @@ reg-tests/sample_fetches/hdr_imbalanced_quotes.vtc
 reg-tests/sample_fetches/http_auth_bearer.vtc
 reg-tests/sample_fetches/http_request.vtc
 reg-tests/sample_fetches/http_response.vtc
+reg-tests/sample_fetches/internal_state.vtc
 reg-tests/sample_fetches/proxy_state.vtc
 reg-tests/sample_fetches/so_name.vtc
 reg-tests/sample_fetches/srv_name.vtc
