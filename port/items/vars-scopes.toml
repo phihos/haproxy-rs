@@ -1,0 +1,13 @@
+title = "Variables of the other direction, as C has them"
+status = "ready"
+priority = 6
+depends_on = ["samples-crypto"]
+touches = ["crates/hap-sample/src/vars.rs", "crates/hap-proxy/src/stream/context.rs"]
+subsystems = ["samples"]
+upstream = ["src/vars.c: get_vars(), vars_prune(), var_set()", "src/stream.c, src/http_ana.c: where s->vars_reqres changes its scope"]
+vtc = []
+details = """
+Found by samples-crypto: `set-var(res.x)` in a request rule succeeds in ours and fails in C, which has one list for the current direction only. Then look at every scope at every place that can set or read a variable: request, response, after-response, log format,
+checks, filters (SPOE), Lua, the CLI; the time each list is emptied; the size accounting of tune.vars.* there; keep-alive requests after each other; what `unset-var` and conditions (ifexists, ...) give for a list that is not there.
+Proof: a table of scope and place, thousands of random rule sequences on both binaries.
+"""

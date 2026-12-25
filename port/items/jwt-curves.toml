@@ -1,0 +1,17 @@
+title = "JWT: the other curves OpenSSL has, speed of RSA, certificates named in more places"
+status = "ready"
+priority = 8
+depends_on = ["samples-crypto"]
+touches = ["crates/hap-tls/src/jose/", "crates/hap-tls/src/jose.rs", "crates/hap-config/src/proxy/sample.rs"]
+subsystems = ["ssl"]
+upstream = ["src/jwt.c, src/jwe.c", "OpenSSL as the reference links it: the curves of EC_get_builtin_curves()"]
+vtc = []
+details = """
+Left by samples-crypto.
+1. P-192, P-224, brainpool and what else the reference's OpenSSL loads: pure Rust crates where they exist (RustCrypto has p192, p224, bp256, bp384), or say which stay a deviation. A literal EC JWK whose point is off such a curve must be refused at -c as in
+   C, and a refused start must name the place in the configuration, not "configuration:0".
+2. A certificate named literally in an expression compiled outside with_env() is not loaded for JWT: balance hash, option forwarded, TCP log steps, log backends, dynamic servers. C loads it at each.
+3. Speed against C, release builds: verifying RSA-2048 2.3 times slower, RSA-4096 2.7, ES256 2.3, RSA decryption 3 to 5. See whether graviola's public interface verifies RSA and P-256 by now, with the same verdicts.
+4. RSA decryption: check for the version of the rsa crate in use what is known about its timing (RUSTSEC-2023-0071) and measure a wrong padding against a right one with RSA1_5; both have to take the same path as in C.
+5. RSA keys the crate refuses: above 8192 bits, exponents above 2^33.
+"""
