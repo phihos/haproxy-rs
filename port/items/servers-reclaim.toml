@@ -1,0 +1,13 @@
+title = "Give back the memory of servers and backends removed at run time"
+status = "ready"
+priority = 8
+depends_on = ["cli-servers"]
+touches = ["crates/hap-core/src/slots.rs", "crates/hap-proxy/src/server/dynamic.rs"]
+subsystems = []
+upstream = ["src/server.c: srv_drop(), srv_release_dynsrv()", "src/proxy.c: proxy_drop()"]
+vtc = []
+details = """
+C frees a removed server or backend once nothing uses it. Ours marks it and keeps it until the process ends: 5 to 12 kB for each server, 8 kB for each backend as measured by cli-servers, and every walk over the list passes the removed entries. Where servers come and go all day (service discovery) the process grows and slows down without end.
+Either free what an entry owns and reuse its number once no thread can still hold it, or something as good; a request must not pay for it with a lock. The module comment of crates/hap-core/src/slots.rs says what relies on numbers staying.
+Proof: 200,000 servers and 20,000 backends added and removed, with checks, TLS and traffic, against the memory and the speed of the first thousand; the load script of compare-cli with churn; nothing reaches a server that took over a number.
+"""
