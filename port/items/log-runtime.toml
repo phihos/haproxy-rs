@@ -1,5 +1,5 @@
 title = "Rings with servers, logs to rings and stream servers, log-forward"
-status = "ready"
+status = "active"
 priority = 3
 depends_on = ["config-log-sections", "logging-core", "server-connections"]
 touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/"]
