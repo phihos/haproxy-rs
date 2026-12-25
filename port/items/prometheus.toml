@@ -8,4 +8,5 @@ upstream = ["addons/promex/service-prometheus.c"]
 vtc = []
 details = """
 http-request use-service prometheus-exporter with scopes, filters and every metric of C in its order and text. Large configurations: 1000 backends without holding a thread. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+crates/hap-proxy/src/service.rs is the interface for answers of the proxy itself (trait Service, Io, Step; stream/service.rs drives it through response rules, filters, logs and keep-alive).
 """

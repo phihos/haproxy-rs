@@ -10,4 +10,5 @@ details = """
 The global `filter` in scripts, core.register_filter, `filter lua.<name>` and the class `lua` of filter-config, in both load modes, for HTTP and TCP, with data that a filter holds back, waits for, changes or sends itself.
 crates/hap-proxy/src/filters has the trait and the chain (compression uses it): its data() replaces a piece at once; a filter that waits or forwards less than it was given needs more, bandwidth limits too. Extend it for both.
 filters/lua-mixed and filters/global-order need the cache as well.
+HTTPMessage for scripts belongs here. filters/global-order and lua-mixed need the cache.
 """

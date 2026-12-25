@@ -18,4 +18,5 @@ cur_queue_timeout, set-timeout queue. After the queues: %ac and %fc are higher t
 sometimes 1 in http-response rules where C has 0.
 A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C (server with a full accept queue). A request replayed after a reused connection failed counts under `connect` in ours, under
 `reuse` in C.
+tcp-response content rules run for TCP services in C, not in ours. On hard-stop-after C logs a killed service stream (500, KC), ours nothing. show stat has no h1_* counters for streams of services.
 """

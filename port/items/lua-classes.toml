@@ -10,4 +10,6 @@ strict = ["mut:mailers."]
 details = """
 The classes lua-load leaves out. `mut:mailers.` is one test, reg-tests/mailers/healthcheckmail.vtc, whose configuration loads mailers.lua and needs checks, email-alert and events.
 Before the start: read what lua-load reported as missing, and split this if it is larger than 3000 lines.
+Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the date functions, Regex, Queue, Patref, set_loglevel, set_mark, set_tos, set_nice, bodies for scripts, core.Info of register_init to the loggers,
+tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, use_native_mailers_config, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
 """

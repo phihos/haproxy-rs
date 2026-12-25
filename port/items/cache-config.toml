@@ -16,4 +16,5 @@ aborted by its client is never served. Memory stays within total-max-size, many 
 Hits are answers of the proxy itself: lua-services builds how such an answer runs through response rules, filters and logs (applets). Use it if it is on main, else keep that part small.
 zero_copy_eom needs HTTP/2 to servers and early_hints_ratio its counters: look at both at the end.
 Proof: the tests, and random sequences of requests and responses through both proxies.
+crates/hap-proxy/src/service.rs is the interface for answers of the proxy itself (trait Service, Io, Step; stream/service.rs drives it through response rules, filters, logs and keep-alive).
 """

@@ -1,6 +1,6 @@
 title = "Statistics page and its authentication"
 status = "ready"
-priority = 14
+priority = 5
 depends_on = ["cli-core"]
 touches = ["crates/hap-proxy/src/stats/", "crates/hap-config/src/proxy/stats.rs"]
 subsystems = []
@@ -13,4 +13,5 @@ HTML, CSV and JSON pages from them, as C writes them; admin forms with their 303
 Before the start: adapt `touches` to the modules runtime-http1 created, and choose the tests from reg-tests/webstats and reg-tests/stats
 whose other needs are met. The CLI's `show stat` shares the column table and belongs to the CLI item.
 Proof: the pages of both proxies after the same traffic, compared byte by byte after replacing pid, uptime and dates.
+crates/hap-proxy/src/service.rs is the interface for answers of the proxy itself (trait Service, Io, Step; stream/service.rs drives it through response rules, filters, logs and keep-alive).
 """
