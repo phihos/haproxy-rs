@@ -110,3 +110,7 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
   then. Gathering data writes too fills the socket buffer and leaves no room for `close_notify`.
 - A value logged about a connection outlives it: C logs with the connection still attached, also after the request has
   put it back in the pool or the handshake failed. A test must read the log line, not only the response headers.
+- A fetch which stops being refused at the start has to be answered by every `Context` that may evaluate it, or it gives
+  nothing where C gives a value: the stream, the checks (`checks/context.rs`) and the failed session of the logs. In a
+  check rule the server connection fetches read the check's own connection; to see that in the reference, the rules need
+  `http-check connect ssl` (an explicit `connect` without `ssl` speaks plain text to an `ssl` server).
