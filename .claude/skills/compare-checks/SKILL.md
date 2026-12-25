@@ -39,3 +39,10 @@ behaviour before writing it. About 100 cases take three minutes.
 
 Reload in master-worker mode, TLS checks with certificates (the `tcp-check-ssl`, `tls_health_checks` VTCs do), queued
 requests (run `compare-http-exchanges/scripts/queues.py` after any change to server states).
+
+## Before handing in (any item)
+
+- `port/items/*.toml` and `docs/DEVIATIONS.md` are protected: put the wanted change into the report. The merge replays every
+  commit, so a later restore is not enough: squash until no commit of the branch touches them.
+- A `REGRESSION` on `port/configs/lua-keywords.cfg` whose outputs differ only in the clock of Lua's `[info]` line is chance
+  (the two runs fell into different seconds): run the gates again.
