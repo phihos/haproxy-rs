@@ -22,6 +22,16 @@ pub struct ExtraFiles {
     pub key: bool,
 }
 
+fn no_key(path: &[u8], error: KeyError) -> Vec<u8> {
+    text(&[
+        b"unable to load private key from file '",
+        path,
+        b"' (",
+        error.openssl().as_bytes(),
+        b").\n",
+    ])
+}
+
 impl ExtraFiles {
     pub const NONE: Self = Self {
         bundle: false,
@@ -306,6 +316,22 @@ impl Store {
         (key, phrases.wanted)
     }
 
+    /// Whether `path` holds a private key, which is all that is kept of an
+    /// ACME account key so far. The error is the text of C.
+    pub fn check_private_key(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        reports: &mut Vec<Report>,
+    ) -> Result<(), Vec<u8>> {
+        // A directory opens and holds no key.
+        if env.is_dir(path).unwrap_or(false) {
+            let none = self.read_key(env, path, b"", reports).0;
+            return none.map(drop).map_err(|e| no_key(path, e));
+        }
+        self.load_key(env, path, reports).map(drop)
+    }
+
     /// `ssl_sock_load_key_into_ckch()`
     fn load_key(
         &mut self,
@@ -316,15 +342,7 @@ impl Store {
         // C says nothing of a file that it cannot open.
         let content = self.read(env, path).map_err(|_| Vec::new())?;
         let (key, encrypted) = self.read_key(env, path, &content, reports);
-        key.map(|key| (key, encrypted)).map_err(|e| {
-            text(&[
-                b"unable to load private key from file '",
-                path,
-                b"' (",
-                e.openssl().as_bytes(),
-                b").\n",
-            ])
-        })
+        key.map(|key| (key, encrypted)).map_err(|e| no_key(path, e))
     }
 
     /// `ssl_sock_load_files_into_ckch()`
@@ -483,8 +501,8 @@ impl Store {
         let mut ocsp_response = None;
         if let Some(file) = ocsp {
             let found = self.read_limited(env, file);
-            ocsp_response =
-                Some(found.map_err(|why| unreadable([&said[..], why.as_bytes()].concat(), file))?);
+            // C's OCSP reader writes over what had been said.
+            ocsp_response = Some(found.map_err(|why| unreadable(why.as_bytes().to_vec(), file))?);
         }
         let mut ocsp_issuer = None;
         if let Some(file) = issuer {

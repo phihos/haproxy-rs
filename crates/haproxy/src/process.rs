@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -166,6 +167,16 @@ impl System for Host {
         // A child that a signal ends has exit status 0 for C.
         let status = child.wait()?.code().unwrap_or(0);
         Ok((status as u8, output))
+    }
+
+    fn create_private_file(&self, path: &Path, content: &[u8]) -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(content)
     }
 
     fn current_dir(&self) -> io::Result<PathBuf> {

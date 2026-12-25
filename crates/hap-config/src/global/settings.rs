@@ -433,6 +433,10 @@ pub struct Global {
     pub httpclient: HttpClientTune,
     /// `acme.scheduler auto`
     pub acme_scheduler: bool,
+    pub jwt: super::JwtSettings,
+    pub state_files: super::StateFiles,
+    /// `setcap`, as the bits of `linux/capability.h`.
+    pub capabilities: u32,
     pub dns_families: DnsFamilies,
     pub profiling: Profiling,
     pub no_effect: NoEffect,
@@ -527,6 +531,9 @@ impl Default for Global {
             lua: LuaTune::default(),
             httpclient: HttpClientTune::default(),
             acme_scheduler: true,
+            jwt: Default::default(),
+            state_files: Default::default(),
+            capabilities: 0,
             dns_families: DnsFamilies::default(),
             profiling: Profiling::default(),
             no_effect: NoEffect::default(),

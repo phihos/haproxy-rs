@@ -496,6 +496,36 @@ impl Store {
         Ok((found, said, number))
     }
 
+    /// The certificate of an `ssl-f-use` line, whose path is complete:
+    /// `crtlist_load_crt()`. What is said of one that could not be loaded is
+    /// added to `said`, which leads any later error.
+    #[expect(clippy::too_many_arguments)]
+    pub fn crt_list_line<S>(
+        &mut self,
+        env: &dyn Environment,
+        file: &[u8],
+        number: u32,
+        certificate: &[u8],
+        settings: Option<S>,
+        options: CertificateOptions,
+        said: &mut Vec<u8>,
+        reports: &mut Vec<Report>,
+    ) -> Result<Vec<Entry<S>>, Failed> {
+        let line = Line {
+            certificate,
+            settings,
+            options,
+            filters: Vec::new(),
+        };
+        let mut found = Vec::new();
+        self.list_line(env, file, number, line, None, said, &mut found, reports)?;
+        // The first entry of the line has no number.
+        if let Some(first) = found.first_mut() {
+            first.line = 0;
+        }
+        Ok(found)
+    }
+
     /// `crtlist_load_crt()`: the certificate or bundle of one line.
     #[expect(clippy::too_many_arguments)]
     fn list_line<S>(
@@ -550,6 +580,10 @@ impl Store {
         let missing = match env.is_dir(&path) {
             Ok(_) => {
                 let data = self.load_with_options(env, &path, &line.options, said, reports)?;
+                if let Some(acme) = &line.options.acme {
+                    let used = (acme.clone(), file.to_vec(), number);
+                    self.acme_uses.push(used);
+                }
                 found.push(entry(number, &path, data));
                 return Ok(());
             }

@@ -107,7 +107,7 @@ fn instantiate(
 
 /// The instances of a `crt-list` or a directory, one after the other. `said`
 /// is what reading the list left, which leads any error.
-fn instantiate_list(
+pub(super) fn instantiate_list(
     bind: &mut BindLine,
     name: &[u8],
     entries: &[Entry<BindTls>],
@@ -212,7 +212,7 @@ struct Brackets<'a, 'o> {
 
 type Parser = fn(&mut Options, &mut BindLine, &[u8], &[u8]) -> Outcome;
 
-fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
+pub(super) fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
     Some(match word {
         b"allow-0rtt" | b"no-alpn" | b"no-ca-names" => (0, ssl::switch),
         b"alpn" => (1, ssl::alpn),
@@ -356,7 +356,7 @@ pub(super) fn store(
 }
 
 impl<'a> Options<'a> {
-    fn files(&self) -> Files<'a> {
+    pub(super) fn files(&self) -> Files<'a> {
         Files {
             system: self.system,
             ca_dir: self.ca_dir,

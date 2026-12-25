@@ -252,6 +252,8 @@ impl Store {
                     said.extend(more);
                     data.map(Arc::new)
                 }
+                // C's OCSP reader writes over what had been said.
+                Err(why) if why.starts_with(b"Error ") => return Err(why),
                 Err(why) => return Err([&said[..], &why].concat()),
             }
         };

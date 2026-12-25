@@ -233,6 +233,25 @@ impl Parser {
         status
     }
 
+    /// What C does with the state files once everything has been checked,
+    /// `-c` included. False ends the start.
+    pub fn check_state_files(&self, diag: &mut Diagnostics) -> bool {
+        use crate::global::state_load;
+
+        let system = self.system.as_ref();
+        let files = &self.global.state_files;
+        if let Some(name) = &files.shm_stats_file
+            && state_load::shm_stats_file(system, name, diag).contains(ErrorCode::FATAL)
+        {
+            return false;
+        }
+        state_load::server_state(system, &self.global, &self.proxies.list, diag);
+        if let Some(name) = &files.stats_file {
+            state_load::stats_file(system, name, self.proxies.guids(), diag);
+        }
+        true
+    }
+
     /// The checks C leaves for a start, which `-c` does not reach
     /// (`post_check_list`). False ends the start.
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {

@@ -17,6 +17,7 @@ pub(crate) mod sample;
 mod section;
 pub mod server;
 mod settings;
+mod ssl_f_use;
 pub mod stats;
 pub mod stick;
 mod switching;
@@ -48,11 +49,13 @@ pub use stick::{StickRule, StickTable};
 pub use tcp_rules::TcpRules;
 pub(crate) use validate::{check as check_validity, post_check};
 
+use crate::bind::{FUse, finish_f_use};
+use crate::diag::ErrorCode;
 use crate::filters;
 use crate::parse::{Context, Section};
 
-pub const LISTEN: Section = section("listen");
-pub const FRONTEND: Section = section("frontend");
+pub const LISTEN: Section = frontend_section("listen");
+pub const FRONTEND: Section = frontend_section("frontend");
 pub const BACKEND: Section = section("backend");
 pub const DEFAULTS: Section = section("defaults");
 
@@ -62,6 +65,26 @@ const fn section(name: &'static str) -> Section {
         parse: section::parse,
         post: Some(close),
     }
+}
+
+const fn frontend_section(name: &'static str) -> Section {
+    Section {
+        post: Some(close_frontend),
+        ..section(name)
+    }
+}
+
+/// Makes a `crt-list` of the `ssl-f-use` lines, then closes the section.
+/// C: post_section_frontend_crt_init()
+fn close_frontend(context: &mut Context) -> ErrorCode {
+    let mut status = ErrorCode::empty();
+    if !context.proxies.f_use.is_empty()
+        && let Some(mut current) = context.proxies.current.take()
+    {
+        status = finish_f_use(context, &mut current.proxy);
+        context.proxies.current = Some(current);
+    }
+    status | close(context)
 }
 
 /// Puts the section being read away once it is over.
@@ -461,6 +484,8 @@ pub struct Proxies {
     /// The defaults sections later proxies start from.
     last_defaults: Option<usize>,
     current: Option<Current>,
+    /// The `ssl-f-use` lines waiting for the end of a frontend.
+    pub(crate) f_use: Vec<FUse>,
     pub sample: SampleState,
     /// The error messages `errorfile` arguments loaded.
     pub messages: ErrorMessages,
@@ -535,6 +560,11 @@ impl Proxies {
     pub(crate) fn find_defaults(&self, name: &[u8]) -> Option<&Proxy> {
         let found = self.defaults.iter().rev().find(|d| d.proxy.name == name);
         found.map(|d| d.proxy.as_ref())
+    }
+
+    /// The `guid`s taken and by what.
+    pub(crate) fn guids(&self) -> &[(Vec<u8>, Vec<u8>)] {
+        &self.guids
     }
 
     /// Whether anything would be listening.

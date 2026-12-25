@@ -372,3 +372,29 @@ fn unknown_sinks_end_a_start_only() {
     );
     assert!(!text.contains("'b'"), "{text}");
 }
+
+#[test]
+fn ssl_f_use_lines() {
+    says(
+        "frontend fe\nbind :80 ssl",
+        &[
+            (
+                "ssl-f-use",
+                "Trying to load a certificate but no 'crt' keyword specified.",
+            ),
+            (
+                "ssl-f-use crt a crt b",
+                "'crt' already specified, aborting.",
+            ),
+            ("ssl-f-use crt a bogus", "unknown crt keyword 'bogus'"),
+            (
+                "ssl-f-use crt nofile",
+                "unable to stat SSL certificate from file 'nofile' : No such file or directory.",
+            ),
+            (
+                "ssl-f-use crt a jwt x",
+                "cannot parse 'jwt' value 'x', 'on' or 'off' is expected.",
+            ),
+        ],
+    );
+}

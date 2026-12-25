@@ -801,3 +801,30 @@ fn check_rules_name_variables_too() {
     );
     assert!(proxies.sample.proc_vars.iter().any(|v| v.name == b"seen"));
 }
+
+#[test]
+fn state_files_setcap_and_jwt() {
+    let global = ok(
+        "server-state-base /var\nsetcap cap_net_raw,cap_net_admin,\njwt.allow_none_alg\n\
+         jwt.decrypt_alg_list dir",
+    );
+    assert_eq!(global.state_files.server_state_base, Some(b"/var".to_vec()));
+    assert_eq!(global.capabilities, 1 << 13 | 1 << 12);
+    assert!(global.jwt.allow_none_alg);
+    assert_eq!(global.jwt.algorithms.iter().filter(|&&on| on).count(), 1);
+    let supported = "Supported ones are: cap_net_raw, cap_net_admin, cap_net_bind_service and \
+                     cap_sys_admin.";
+    let unsupported =
+        |name: &str| format!("'setcap' : unsupported capability '{name}'.  {supported}");
+    refused(&[
+        ("setcap x,cap_net_raw", &unsupported("x")),
+        // An empty name counts unless it is the last one.
+        ("setcap ,x", &unsupported("")),
+        ("setcap cap_net_raw,,x", &unsupported("cap_net_raw")),
+        ("jwt.decrypt_enc_list x", "Unknown algorithm/encoding x"),
+        (
+            "stats-file",
+            "'stats-file' expects one argument: a file path.",
+        ),
+    ]);
+}

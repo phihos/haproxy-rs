@@ -306,7 +306,7 @@ pub(super) const KEYWORDS: &[&str] = &[
     "tune.sndbuf.frontend",
 ];
 
-pub(super) const SECTIONS: &[&str] = &[
+pub(crate) const SECTIONS: &[&str] = &[
     "fcgi-app",
     "crt-store",
     "frontend",

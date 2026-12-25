@@ -332,6 +332,8 @@ fn check_all(
     }
     sections.mailers.remove_unused(diag);
     status |= server::check_resolvers(&proxies.list, diag);
+    // C's postparser runs after everything, so that it stops no check.
+    let acme = sections.acme.check(&proxies.sample.patterns, diag);
     status |= global.check_rest(diag);
     if !status.contains(ErrorCode::FATAL) {
         status |= check_each(proxies, global, system, sections, diag);
@@ -343,7 +345,7 @@ fn check_all(
         health::resolve(proxies, &surroundings, diag);
     }
     attach_pages(proxies);
-    status
+    status | acme
 }
 
 /// Gives each proxy the statistics page it has.
@@ -731,7 +733,7 @@ impl Checks<'_> {
         }
         proxy.number_servers();
         self.status |= misc::truncate_cookie(self.global, self.diag, proxy);
-        self.status |= misc::finish_server_state(self.diag, proxy);
+        self.status |= misc::finish_server_state(self.global, self.diag, proxy);
         let outcome = server::check_servers(
             list,
             at,

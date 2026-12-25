@@ -267,6 +267,9 @@ fn finish(
         return 1;
     }
     threads.check_binding(&layout, diag);
+    if !parser.check_state_files(diag) {
+        return 1;
+    }
     if !parser.resolve_servers(diag) {
         return 1;
     }

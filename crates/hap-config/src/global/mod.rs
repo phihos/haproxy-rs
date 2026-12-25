@@ -2,11 +2,13 @@
 
 mod bind;
 mod buffers;
+mod capabilities;
 mod cpu;
 mod env_vars;
 mod h2;
 mod http;
 mod internals;
+mod jwt;
 mod limits;
 mod lua;
 mod network;
@@ -17,6 +19,8 @@ mod ring;
 mod services;
 mod settings;
 mod ssl;
+mod state_files;
+pub(crate) mod state_load;
 mod stats;
 mod stopping;
 mod suggestions;
@@ -40,6 +44,7 @@ pub use bind::Stats;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
 pub use h2::{H2LogErrors, H2Side, H2Tune, RqLoad};
 pub use http::StatusCodes;
+pub use jwt::{ALGORITHMS as JWT_ALGORITHMS, ENCODINGS as JWT_ENCODINGS, JwtSettings};
 pub use lua::{
     LUA_LIBRARIES, Loader, LuaBoolConversion, LuaStderr, LuaTune, StderrLine, change_pattern,
     cut_line, stderr_line,
@@ -52,6 +57,8 @@ pub use settings::{
     Shards, Startup, Takeover, Tune, UnixBind, UnreliableRules,
 };
 pub use ssl::{SslGlobal, TlsDefaults};
+pub use state_files::StateFiles;
+pub(crate) use suggestions::SECTIONS as ALL_SECTIONS;
 pub(crate) use system::ParserEnv;
 pub use system::System;
 pub use threads::{
@@ -405,6 +412,18 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword(
         "acceptable-http-response-violations",
         http::acceptable_violations,
+    ),
+    keyword("jwt.allow_none_alg", jwt::allow_none_alg),
+    keyword("jwt.decrypt_alg_list", jwt::decrypt_list),
+    keyword("jwt.decrypt_enc_list", jwt::decrypt_list),
+    unserved("setcap", capabilities::set_capabilities),
+    keyword("server-state-base", state_files::state_file),
+    keyword("server-state-file", state_files::state_file),
+    keyword("stats-file", state_files::state_file),
+    keyword("shm-stats-file", state_files::shm_stats_file),
+    keyword(
+        "shm-stats-file-max-objects",
+        state_files::shm_stats_file_max_objects,
     ),
     keyword("tune.buffers.limit", buffers::count),
     keyword("tune.buffers.reserve", buffers::count),

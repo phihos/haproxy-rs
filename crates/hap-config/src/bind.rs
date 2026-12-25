@@ -4,6 +4,7 @@
 
 mod certificates;
 mod checks;
+mod f_use;
 mod options;
 mod ssl;
 #[cfg(test)]
@@ -26,6 +27,7 @@ use crate::sections::hardening::Profiles;
 
 pub use certificates::{CliBrackets, Instance};
 pub(crate) use checks::{EntryVersions, Frontend, finalize, finish_line, prepare};
+pub(crate) use f_use::{FUse, finish_f_use, parse_f_use};
 pub use ssl::{BindQuic, BindTls, ClientVerify, QuicSocket};
 pub use threads::{ThreadGroup, ThreadSet};
 
@@ -271,6 +273,9 @@ impl Effects {
     pub(crate) fn apply(self, context: &mut Context) {
         context.global.experimental_used |= self.experimental;
         context.global.tls = self.certificates;
+        for (name, file, line) in std::mem::take(&mut context.global.tls.store.acme_uses) {
+            context.sections.acme.used(&name, &file, line);
+        }
         for note in self.notes {
             let message = loaded::message(&note.message);
             if note.alert {

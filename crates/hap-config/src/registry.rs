@@ -23,6 +23,7 @@ pub fn sections() -> &'static [Section] {
         sections::http_errors::SECTION,
         sections::healthcheck::SECTION,
         sections::cache::SECTION,
+        sections::acme::SECTION,
         sections::fcgi_app::SECTION,
         sections::log_forward::SECTION,
         sections::log_profile::SECTION,

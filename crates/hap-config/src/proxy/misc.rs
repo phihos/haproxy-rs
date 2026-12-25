@@ -348,7 +348,7 @@ fn load_server_state(line: &mut Line) -> Outcome {
             ]));
         }
     };
-    // Without a global `server-state-file`, which we do not know yet, there is
+    // A global `server-state-file` refuses the start itself; without one there is
     // nothing to load for `global`.
     if line.proxy.server_state.source == StateSource::Local {
         line.context.not_served(keyword);
@@ -369,10 +369,14 @@ fn server_state_file_name(line: &mut Line) -> Outcome {
 
 /// Warns about a state file that is asked for but not set, and names the local
 /// one. C: proxy.c: proxy_finalize(), cfgparse.c: check_config_validity()
-pub(super) fn finish_server_state(diag: &mut Diagnostics, proxy: &mut Proxy) -> ErrorCode {
+pub(super) fn finish_server_state(
+    global: &Global,
+    diag: &mut Diagnostics,
+    proxy: &mut Proxy,
+) -> ErrorCode {
     match proxy.server_state.source {
+        StateSource::Global if global.state_files.server_state_file.is_some() => {}
         StateSource::None => {}
-        // There is no global `server-state-file` yet.
         StateSource::Global => {
             diag.warning(format!(
                 "backend '{}' configured to load server state file from global section \

@@ -75,6 +75,11 @@ pub trait System {
     ) -> io::Result<(u8, Vec<u8>)> {
         Err(ErrorKind::Unsupported.into())
     }
+    /// Makes a file only its owner may read, and writes `content` to it. Where
+    /// this is not supplied nothing is written.
+    fn create_private_file(&self, _path: &Path, _content: &[u8]) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
     fn current_dir(&self) -> io::Result<PathBuf>;
     fn set_current_dir(&self, path: &Path) -> io::Result<()>;
     fn set_niceness(&self, niceness: i32) -> io::Result<()>;

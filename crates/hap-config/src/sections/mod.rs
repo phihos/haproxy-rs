@@ -1,5 +1,6 @@
 //! The sections other than `global` and the proxies, one module each.
 
+pub mod acme;
 pub mod cache;
 pub mod fcgi_app;
 pub mod hardening;
@@ -20,6 +21,7 @@ use crate::parse::{Context, Statement};
 /// What these sections configure.
 #[derive(Debug, Default)]
 pub struct Sections {
+    pub acme: acme::Acme,
     pub caches: cache::Caches,
     pub fcgi_apps: fcgi_app::FcgiApps,
     pub hardening: hardening::Profiles,

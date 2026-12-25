@@ -9,6 +9,7 @@ mod cafile;
 mod certificate;
 mod crtlist;
 mod decrypt;
+mod generate;
 pub mod key;
 mod names;
 mod options;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
 pub use certificate::{CertificateData, ExtraFiles, Parts, PayloadKind};
 pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
+pub use generate::{KeyKind, private_key as generate_private_key};
 pub use names::{SniEntry, SniNames, certificate_names};
 pub use options::Stored;
 pub use options::{CertificateOptions, Refused};
@@ -112,6 +114,9 @@ pub struct Store {
     issuers: Vec<certificate::IssuerChain>,
     /// The outputs of the pass phrase command, tried on further keys.
     phrases: Vec<Vec<u8>>,
+    /// The `acme` sections that lines loading a certificate named, with the
+    /// place of the line, for the caller to take.
+    pub acme_uses: Vec<(Vec<u8>, Vec<u8>, u32)>,
 }
 
 /// A PEM block of `data`.
