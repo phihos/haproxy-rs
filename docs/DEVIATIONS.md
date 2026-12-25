@@ -31,6 +31,8 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - `-c` crashes on a `peers` section with a `bind` line after one without an address, and where the local peer has such a `bind` line and no `server` line that can be used; ours goes on with the checks.
 - `-c` never returns for `ssl-dh-param-file`, `ssl-f-use crt` or `load crt` in a `crt-store` with a directory.
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
+- `-c` can crash while it gives up on a `filter spoe` whose file has a `spoe-agent` section; ours reports what was wrong and goes on.
+- After an SPOE file has been read, `-c` prints freed memory in place of that file's name where an argument of a `spoe-message` is refused by the checks that follow; ours prints the name.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
 - Ours differs in which server connections it uses again after rules have set or deleted `content-length` or `transfer-encoding`.
