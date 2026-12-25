@@ -32,6 +32,8 @@ pub(super) struct Host {
     /// The ClientHello as records of TLS over TCP carry it, which is what the
     /// fetches read.
     pub(super) hello: Vec<u8>,
+    /// The ServerHello in records, likewise.
+    pub(super) answer: Vec<u8>,
 }
 
 /// `message`, a handshake message, in records.
@@ -73,6 +75,10 @@ impl Needs for Host {
 
     fn retire_cid(&mut self, cid: Cid) {
         self.shared.quic.table.lock().remove(&cid);
+    }
+
+    fn server_hello(&mut self, message: &[u8]) {
+        self.answer.extend(records(message));
     }
 
     fn accept_tls(

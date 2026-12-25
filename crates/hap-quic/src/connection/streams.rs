@@ -41,6 +41,19 @@ pub trait Streams {
     /// Whether [`fill`](Self::fill) has new data to send now.
     fn wants_to_send(&self) -> bool;
 
+    /// Whether [`fill_ends`](Self::fill_ends) has something to send.
+    fn wants_to_send_ends(&self) -> bool;
+
+    /// What [`fill`](Self::fill) puts first and pacing does not hold back:
+    /// flow control, RESET_STREAM and STOP_SENDING. `true` if the packet takes
+    /// no stream data behind it.
+    fn fill_ends(
+        &mut self,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Self::Record>,
+    ) -> bool;
+
     /// Appends whole frames of new data, at most `room` bytes, to `out` and a
     /// record for each to `records`.
     fn fill(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>);

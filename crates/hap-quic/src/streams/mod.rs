@@ -306,6 +306,8 @@ pub struct Mux {
     credit_waiters: Queue,
     room_waiters: Queue,
     purge: Queue,
+    /// Streams forgotten so far.
+    freed: u64,
     events: Queue,
     /// MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS frames to send, by number.
     control: VecDeque<(u64, send::Control)>,
@@ -365,6 +367,7 @@ impl Mux {
             credit_waiters: Queue::default(),
             room_waiters: Queue::default(),
             purge: Queue::default(),
+            freed: 0,
             events: Queue::default(),
             control: VecDeque::new(),
             control_count: 0,
@@ -481,6 +484,7 @@ impl Mux {
         self.purge.remove(&mut stream.purge_at);
         self.events.remove(&mut stream.events_at);
         self.release_tx(id, stream.credit.real);
+        self.freed += 1;
     }
 }
 
@@ -524,6 +528,16 @@ impl Streams for Mux {
 
     fn wants_to_send(&self) -> bool {
         self.error.is_none() && self.has_new()
+    }
+
+    fn wants_to_send_ends(&self) -> bool {
+        self.error.is_none() && self.has_ends()
+    }
+
+    fn fill_ends(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Record>) -> bool {
+        self.error.is_some()
+            || self.send_control(room, out, records)
+            || self.send_ends(room, out, records)
     }
 
     fn fill(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Record>) {

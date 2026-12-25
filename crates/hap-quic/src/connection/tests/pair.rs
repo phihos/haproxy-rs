@@ -25,7 +25,7 @@ const KEY: &str = include_str!("../../../../hap-tls/src/client/testdata/server.k
 
 /// One stream of bytes each way, on stream 0, through the real streams.
 pub(super) struct TestStreams {
-    mux: Mux,
+    pub(super) mux: Mux,
     side: Side,
     out: Vec<u8>,
     sent: usize,
@@ -133,6 +133,19 @@ impl Streams for TestStreams {
 
     fn wants_to_send(&self) -> bool {
         self.mux.wants_to_send()
+    }
+
+    fn wants_to_send_ends(&self) -> bool {
+        self.mux.wants_to_send_ends()
+    }
+
+    fn fill_ends(
+        &mut self,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Self::Record>,
+    ) -> bool {
+        self.mux.fill_ends(room, out, records)
     }
 
     fn fill(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {

@@ -89,25 +89,38 @@ impl Conn {
     /// Gathers what is to be sent now, as the pacer allows.
     pub(super) fn flush(&mut self, time: Time) {
         let paced = self.quic.recovery().pacing();
-        let limit = if paced {
-            self.quic.recovery().pace(time, 0) as usize
-        } else {
-            usize::MAX
-        };
-        let datagrams = self.quic.transmit(time, limit);
         self.pace = None;
-        if paced {
-            let sent = datagrams.len().min(limit);
-            self.quic.recovery().paced(sent as u32);
-            if datagrams.len() >= limit
-                && self.quic.streams().wants_to_send()
-                && self.quic.recovery().room() > 0
-            {
-                let delay = self.quic.recovery().pacing_delay_ms();
-                self.pace = Some(Instant::now() + Duration::from_millis(delay.into()));
+        loop {
+            let limit = if paced {
+                self.quic.recovery().pace(time, 0) as usize
+            } else {
+                usize::MAX
+            };
+            let datagrams = self.quic.transmit(time, limit);
+            if paced {
+                let sent = self.quic.stream_datagrams();
+                self.quic.recovery().paced(sent as u32);
+                if sent >= limit
+                    && self.quic.streams().wants_to_send()
+                    && self.quic.recovery().room() > 0
+                {
+                    let delay = self.quic.recovery().pacing_delay_ms();
+                    self.pace = Some(Instant::now() + Duration::from_millis(delay.into()));
+                }
+            }
+            self.out.extend(datagrams);
+            // What left may have ended streams, which the peer is then
+            // allowed more of (`qcc_io_cb()`: send, then purge).
+            let mux = self.quic.streams();
+            let freed = mux.freed();
+            mux.process();
+            if mux.freed() == freed {
+                break;
+            }
+            if let Some(app) = self.app.as_mut() {
+                app.forget_freed(self.quic.streams());
             }
         }
-        self.out.extend(datagrams);
     }
 }
 
@@ -239,6 +252,7 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         bind: new.bind,
         chosen: None,
         hello: Vec::new(),
+        answer: Vec::new(),
     };
     let accept = Accept {
         version: new.initial.version,
@@ -295,7 +309,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     let chosen = host.chosen.take();
     let transcript = Transcript {
         received: std::mem::take(&mut host.hello),
-        sent: Vec::new(),
+        sent: std::mem::take(&mut host.answer),
     };
     let data = crate::tls::data(shared, &transcript, chosen.as_ref(), link.quic.tls(), true);
     let mut session = Session {
@@ -369,7 +383,9 @@ struct Task {
     /// HTTP/3 is done with the connection.
     over: bool,
     /// The socket of its own, and the peer it is connected to.
-    own: Option<(Rc<Datagrams>, SocketAddr)>,
+    own: Option<Rc<Datagrams>>,
+    /// The peer's address it was last tried to make one for.
+    connected_for: Option<SocketAddr>,
     /// The end of the window of `close-spread-time`.
     spread_end: Option<Instant>,
     /// The counts of an accepted connection.
@@ -578,9 +594,11 @@ impl Task {
     /// Gives the connection a socket of its own where it may have one, for
     /// the peer it talks to now.
     fn connect_socket(&mut self, peer: SocketAddr) {
-        if self.own.as_ref().is_some_and(|(_, to)| *to == peer) {
+        // One try for each address of the peer.
+        if self.connected_for == Some(peer) {
             return;
         }
+        self.connected_for = Some(peer);
         let global = &self.new.shared.global;
         let line = &self.new.shared.proxies[self.new.proxy].binds[self.new.bind];
         let wanted = global.quic.sock_per_conn && line.quic.socket == QuicSocket::Connection;
@@ -590,7 +608,7 @@ impl Task {
             .destination
             .filter(|_| wanted)
             .and_then(|local| Datagrams::connected(local, peer).ok())
-            .map(|socket| (Rc::new(socket), peer));
+            .map(Rc::new);
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
@@ -629,7 +647,7 @@ impl Task {
     /// `false` if the peer's host says that nothing listens there any more,
     /// which ends the connection without a word (`qc_kill_conn()`).
     fn read_own(&self) -> bool {
-        let Some((socket, _)) = &self.own else {
+        let Some(socket) = &self.own else {
             return true;
         };
         let mut buffer = [0; DATAGRAM_LIMIT];
@@ -708,6 +726,7 @@ pub(super) async fn run(
         process: Some(process),
         over: false,
         own: None,
+        connected_for: None,
         spread_end: None,
         slot: None,
         tls: Some(tls),
@@ -758,7 +777,7 @@ pub(super) async fn run(
         }
         let peer = task.link.borrow().quic.peer_address();
         task.connect_socket(peer);
-        let own = task.own.as_ref().map(|(socket, _)| socket.clone());
+        let own = task.own.clone();
         // The listener's socket is gone once it stops, and with it the way out.
         let (socket, source) = match own.clone() {
             Some(socket) => (Some(socket), None),

@@ -466,3 +466,20 @@ fn a_spent_pacer_stops_new_data_only() {
     let server = pair.server.as_mut().expect("accepted");
     assert!(server.streams().received_len() > 0);
 }
+
+#[test]
+fn a_reset_does_not_wait_for_the_pacer() {
+    let mut pair = Pair::new(Setup::default());
+    pair.client.streams().write(&[1; 100]);
+    pair.run(2_000);
+    let now = crate::recovery::Time {
+        ms: pair.now,
+        ns: u64::from(pair.now) * 1_000_000,
+    };
+    let server = pair.server.as_mut().expect("accepted");
+    // What the server owes leaves first.
+    server.transmit(now, usize::MAX);
+    server.streams().mux.reset(0, 7);
+    assert!(!server.transmit(now, 0).is_empty());
+    assert_eq!(server.stream_datagrams(), 0);
+}

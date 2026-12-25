@@ -81,6 +81,10 @@ pub trait Host {
         version: Version,
         params: Vec<u8>,
     ) -> Result<ServerTls, u8>;
+
+    /// What a server's TLS side sends in Initial packets: the ServerHello,
+    /// or what asks for another ClientHello.
+    fn server_hello(&mut self, _message: &[u8]) {}
 }
 
 /// What [`Host::accept_tls`] gives.
@@ -219,6 +223,8 @@ pub struct Connection<S: Streams, H: Host> {
     pending_bytes: usize,
     error: ConnectionError,
     immediate_close: bool,
+    /// See [`Connection::stream_datagrams`].
+    stream_datagrams: usize,
     /// The datagrams which arrived since the last CONNECTION_CLOSE and how
     /// many it takes to send another one.
     since_close: u32,
@@ -418,6 +424,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             pending_bytes: 0,
             error: ConnectionError::transport(crate::error::NO_ERROR),
             immediate_close: false,
+            stream_datagrams: 0,
             since_close: 0,
             close_every: 1,
             close_datagram: Vec::new(),

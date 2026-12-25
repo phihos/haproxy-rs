@@ -90,6 +90,8 @@ pub(super) struct App {
     pub(super) shutting: bool,
     /// Our control stream.
     control: Option<u64>,
+    /// [`Mux::freed`] when the streams were last looked at.
+    freed: u64,
 }
 
 impl App {
@@ -116,6 +118,7 @@ impl App {
             idle_start: Instant::now(),
             shutting: false,
             control: None,
+            freed: 0,
         };
         let settings = app.h3.start(peer_uni)?;
         let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
@@ -143,7 +146,6 @@ impl App {
                 Event::Reset { id, .. } => {
                     // What came before the reset is decoded first.
                     self.receive(mux, id)?;
-                    self.opening.remove(&id);
                     if let Some(stream) = self.streams.get_mut(&id) {
                         stream.reset = true;
                         stream.readable.notify_one();
@@ -161,7 +163,19 @@ impl App {
             }
         }
         mux.process();
+        self.forget_freed(mux);
         Ok(any)
+    }
+
+    /// Drops what is kept for streams the mux has forgotten and no task has
+    /// (`qcs_free()`): not every stream becomes a request.
+    pub(super) fn forget_freed(&mut self, mux: &Mux) {
+        if mux.freed() == self.freed {
+            return;
+        }
+        self.freed = mux.freed();
+        self.streams.retain(|&id, s| s.served || mux.has(id));
+        self.opening.retain(|&id, _| mux.has(id));
     }
 
     fn open(&mut self, mux: &mut Mux, id: u64) -> Result<(), Code> {
@@ -183,7 +197,6 @@ impl App {
     fn abort(&mut self, mux: &mut Mux, id: u64, code: Code) {
         mux.stop_sending(id, code.0);
         mux.reset(id, code.0);
-        self.opening.remove(&id);
         if let Some(stream) = self.streams.get_mut(&id) {
             stream.failed = true;
             stream.readable.notify_one();
@@ -337,4 +350,126 @@ pub(super) struct Timeouts {
     pub(super) fin: Option<Duration>,
     pub(super) request: Option<Duration>,
     pub(super) keep_alive: Option<Duration>,
+}
+
+#[cfg(test)]
+mod tests {
+    use hap_quic::Side;
+    use hap_quic::connection::Streams;
+    use hap_quic::frame::{self, Frame};
+    use hap_quic::streams::Settings;
+    use hap_quic::transport_params::{LocalSettings, TransportParameters};
+
+    use super::*;
+    use crate::runtime::ThreadInfo;
+
+    /// The HTTP/3 and stream sides of a server's connection.
+    fn server() -> (Mux, App) {
+        let local = TransportParameters::local(
+            &LocalSettings {
+                bufsize: 16384,
+                max_idle_timeout: 30_000,
+                max_concurrent_streams: 100,
+                max_total_streams: 0,
+                stream_rxbuf: 0,
+                data_ratio: 90,
+            },
+            Side::Server,
+        );
+        let mut mux = Mux::new(
+            Side::Server,
+            &local,
+            Settings {
+                bufsize: 16384,
+                small: 1024,
+                max_frame_loss: 10,
+                max_total_streams: 0,
+                elasticity: None,
+            },
+        );
+        mux.peer_parameters(&local);
+        mux.set_window(1 << 20);
+        let addresses = hap_sample::Addresses {
+            source: None,
+            destination: None,
+        };
+        let session = Session {
+            frontend: 0,
+            hardening: None,
+            thread: ThreadInfo { index: 0, group: 0 },
+            source: None,
+            destination: None,
+            connection: addresses,
+            accepted: (0, 0),
+            accepted_at: Instant::now(),
+            handshake: 0,
+            idle: None,
+            client_socket: None,
+            listener: 1,
+            socket: 0,
+            vars: Rc::default(),
+            counters: Rc::default(),
+            glitches: Arc::default(),
+            private: Default::default(),
+            prefer_last: Rc::default(),
+            tlvs: Vec::new(),
+            tls: None,
+        };
+        let h3 = h3::Connection::new(
+            false,
+            h3::Settings {
+                options: Default::default(),
+                max_rewrite: 1024,
+                relaxed: false,
+            },
+        );
+        let app = App::start(&mut mux, h3, session, Arc::default(), 16384, 3).expect("HTTP/3");
+        (mux, app)
+    }
+
+    /// Sends what the mux has and acknowledges it at once.
+    fn flush(mux: &mut Mux) {
+        loop {
+            let (mut bytes, mut records) = (Vec::new(), Vec::new());
+            mux.fill(1200, &mut bytes, &mut records);
+            if records.is_empty() {
+                break;
+            }
+            for record in records {
+                mux.acked(record);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn streams_which_never_become_requests_are_forgotten() {
+        let (mut mux, mut app) = server();
+        // Half a HEADERS frame, nothing, and a head with two `:method`.
+        let kinds: [&[u8]; 3] = [&[1, 40, 0, 0], &[], &[1, 4, 0, 0, 0xd1, 0xd1]];
+        for n in 0..90 {
+            let (id, data) = (n * 4, kinds[n as usize % 3]);
+            if !data.is_empty() {
+                mux.receive(&Frame::Stream(frame::Stream {
+                    id,
+                    offset: 0,
+                    data,
+                    fin: false,
+                    with_length: true,
+                }))
+                .expect("taken");
+                app.process(&mut mux).expect("open");
+            }
+            mux.receive(&Frame::ResetStream {
+                id,
+                code: 0x10c,
+                final_size: data.len() as u64,
+            })
+            .expect("taken");
+            app.process(&mut mux).expect("open");
+            flush(&mut mux);
+            app.process(&mut mux).expect("open");
+        }
+        assert_eq!(app.streams.len(), 0);
+        assert_eq!(app.opening.len(), 0);
+    }
 }

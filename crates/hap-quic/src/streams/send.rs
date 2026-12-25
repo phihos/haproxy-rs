@@ -163,6 +163,16 @@ impl Mux {
         }
     }
 
+    /// Whether there is something which pacing does not hold back.
+    pub(super) fn has_ends(&self) -> bool {
+        !self.control.is_empty()
+            || self.sending.items.values().any(|id| {
+                self.streams
+                    .get(id)
+                    .is_some_and(|s| s.flags.to_reset || s.flags.to_stop_sending)
+            })
+    }
+
     pub(super) fn has_new(&self) -> bool {
         if !self.control.is_empty() || !self.pending.is_empty() {
             return true;

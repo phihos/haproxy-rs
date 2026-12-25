@@ -235,6 +235,17 @@ impl Mux {
         }
     }
 
+    /// How many streams have been forgotten. When it grows, the application
+    /// drops what it keeps for those which [`Self::has`] no more.
+    pub fn freed(&self) -> u64 {
+        self.freed
+    }
+
+    /// Whether the stream `id` still exists.
+    pub fn has(&self, id: u64) -> bool {
+        self.streams.contains_key(&id)
+    }
+
     /// `qcs_destroy()`
     fn destroy(&mut self, id: u64) {
         if self.error.is_none() {

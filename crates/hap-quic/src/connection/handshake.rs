@@ -182,6 +182,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             };
             let wrote = !out.is_empty();
             // C: ha_quic_add_handshake_data(): once closing, nothing is kept.
+            if wrote && self.side == Side::Server && self.tls_space == Space::Initial {
+                self.host.server_hello(&out);
+            }
             if wrote && !self.immediate_close {
                 self.crypto_out(self.tls_space, &out);
             }

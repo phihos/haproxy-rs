@@ -72,6 +72,8 @@ scratch directory). The client of the HTTP scripts is the reference with a `quic
 - `probe.py`: a raw QUIC client (`reg-tests/quic/qclient`) which prints frames and their times: timeouts, GOAWAY and
   CONNECTION_CLOSE with their codes, rules, limits, Retry, ALPN. Needs `python3-cryptography`.
 - `reg_clients.py both`: the Python clients of `reg-tests/quic`.
+- `leak.py KIND SECONDS`: streams which never become requests, by the ten thousand: memory and rate of both. Run it
+  for every change of what is kept per stream.
 
 Two answers differ from run to run in the reference itself: a backend which closes short of its `content-length` or
 breaks a chunk at once gives a 502 or a cut response, as the pieces arrive. A difference of this kind which only shows

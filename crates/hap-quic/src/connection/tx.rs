@@ -27,8 +27,10 @@ pub(super) struct Level<R> {
     /// Copies of frames sent before: what does not fit in one packet is left
     /// out.
     probe: bool,
-    /// The pacer has no room for new stream data.
+    /// Nothing of the streams goes with it.
     held: bool,
+    /// The pacer has no room for new stream data.
+    paced: bool,
 }
 
 impl<R> Level<R> {
@@ -38,6 +40,7 @@ impl<R> Level<R> {
             frames,
             probe: true,
             held: false,
+            paced: false,
         }
     }
 }
@@ -97,6 +100,12 @@ fn packet_type(space: Space) -> PacketType {
 }
 
 impl<S: Streams, H: Host> Connection<S, H> {
+    /// The datagrams of the last [`Self::transmit`] which count for the
+    /// pacer: those with stream data.
+    pub fn stream_datagrams(&self) -> usize {
+        self.stream_datagrams
+    }
+
     /// What is to be sent now. `limit` is the pacer's budget: the most
     /// datagrams with new stream data, probes apart. Nothing else waits for
     /// it.
@@ -130,7 +139,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.retransmit_probes(now, &mut out);
         }
         let levels = self.levels();
-        self.send_up_to(levels, now, &mut out, limit);
+        self.send_up_to(levels, now, &mut out, Some(limit));
         out
     }
 
@@ -193,6 +202,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 frames,
                 probe: false,
                 held: false,
+                paced: false,
             });
         }
         levels
@@ -204,7 +214,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         now: Time,
         out: &mut Vec<Vec<u8>>,
     ) {
-        self.send_up_to(levels, now, out, 0);
+        self.send_up_to(levels, now, out, None);
     }
 
     fn send_up_to(
@@ -212,11 +222,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
         mut levels: Vec<Level<S::Record>>,
         now: Time,
         out: &mut Vec<Vec<u8>>,
-        limit: usize,
+        limit: Option<usize>,
     ) {
         let mut at = 0;
         // The datagrams with new stream data still allowed.
-        let mut budget = limit;
+        let mut budget = limit.unwrap_or(0);
         while at < levels.len() {
             let may = self.may_send();
             if may == Some(0) {
@@ -233,7 +243,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 let Some(level) = levels.get_mut(at) else {
                     break;
                 };
-                level.held = budget == 0;
+                level.held = limit.is_none();
+                level.paced = budget == 0;
                 match self.build(level, &mut datagram, end, &mut pad, last, now) {
                     Outcome::Packet { built, more, new } => {
                         new_data |= new;
@@ -265,6 +276,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             if stop {
                 break;
             }
+        }
+        if let Some(limit) = limit {
+            self.stream_datagrams = limit - budget;
         }
         // What was not sent waits.
         for level in levels {
@@ -304,7 +318,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             && !level.probe
             && (!level.held || probe)
             && self.recovery.room() >= MUX_MIN_ROOM
-            && self.streams.wants_to_send();
+            && if level.paced && !probe {
+                self.streams.wants_to_send_ends()
+            } else {
+                self.streams.wants_to_send()
+            };
         let waiting = !level.frames.is_empty() || lost || streams;
         // A datagram with an Initial packet which counts on this one to fill
         // it gets it, whatever the window says.
@@ -400,7 +418,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
             if probe && level.frames.is_empty() && !waiting && payload.push(&Frame::Ping) {
                 payload.frames.push(Sent::Ping);
             }
-            (taken, new) = self.build_frames(level, lost, streams, &mut payload);
+            let data = !level.paced || probe;
+            (taken, new) = self.build_frames(level, lost, streams, data, &mut payload);
         }
         let padding = *pad && (cc || last || !level.frames.is_empty() || level.probe);
         if payload.bytes.is_empty() && !padding {
@@ -471,7 +490,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 || (lost && self.streams.has_lost())
                 || (streams
                     && self.recovery.room() >= MUX_MIN_ROOM
-                    && self.streams.wants_to_send()));
+                    && if level.paced {
+                        self.streams.wants_to_send_ends()
+                    } else {
+                        self.streams.wants_to_send()
+                    }));
         Outcome::Packet {
             built: Built {
                 space,
@@ -492,6 +515,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         level: &mut Level<S::Record>,
         lost: bool,
         new_data: bool,
+        data: bool,
         payload: &mut Payload<S::Record>,
     ) -> (usize, bool) {
         let before = payload.frames.len();
@@ -530,9 +554,17 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if new_data {
             let mut records = Vec::new();
             let room = payload.left();
-            self.streams.fill(room, &mut payload.bytes, &mut records);
-            new = !records.is_empty();
-            payload.eliciting |= new;
+            let done = self
+                .streams
+                .fill_ends(room, &mut payload.bytes, &mut records);
+            let ends = records.len();
+            if !done && data {
+                let room = payload.left();
+                self.streams.fill(room, &mut payload.bytes, &mut records);
+            }
+            // Only stream data counts for the pacer.
+            new = records.len() > ends;
+            payload.eliciting |= !records.is_empty();
             payload.frames.extend(records.into_iter().map(Sent::Stream));
         }
         (payload.frames.len() - before, new)
