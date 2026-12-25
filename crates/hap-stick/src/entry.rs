@@ -63,6 +63,17 @@ impl EntryRef {
         tick::remain(now, self.expires())
     }
 
+    /// What names the entry to `ptr` on the command line (`%p` of its
+    /// `struct stksess`).
+    pub fn address(&self) -> usize {
+        Arc::as_ptr(&self.entry) as usize
+    }
+
+    /// Whether both entries are kept in one bucket of one table.
+    pub fn shares_bucket(&self, other: &EntryRef) -> bool {
+        Arc::ptr_eq(&self.table, &other.table) && self.entry.bucket == other.entry.bucket
+    }
+
     /// The holders, this one included.
     pub fn holders(&self) -> u32 {
         self.entry.refs.load(Ordering::Relaxed)

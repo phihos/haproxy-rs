@@ -355,6 +355,17 @@ impl Table {
         bucket.oldest(now).map(|place| place.0)
     }
 
+    /// The entry whose [`EntryRef::address`] is `address`, found by looking
+    /// at all of them (`stktable_lookup_ptr`).
+    pub fn entry_at(self: &Arc<Self>, address: usize) -> Option<EntryRef> {
+        self.buckets.iter().find_map(|bucket| {
+            let bucket = bucket.read();
+            let mut entries = bucket.keys.iter();
+            let found = entries.find(|e| Arc::as_ptr(&e.0) as usize == address)?;
+            Some(EntryRef::hold(self, &found.0))
+        })
+    }
+
     /// The entry after `after`, the first one without it: bucket by bucket,
     /// in the order of the keys in each, which is the order of `show table`.
     /// The table may change between the calls; hold the last entry to keep the
