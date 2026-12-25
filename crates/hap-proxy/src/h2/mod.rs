@@ -1,0 +1,407 @@
+//! HTTP/2 from clients: a task for the connection, which reads and writes the
+//! frames, and one per stream, which runs the stream engine as for HTTP/1.
+//! C: mux_h2.c, the frontend side
+
+mod conn;
+mod demux;
+mod stream;
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_config::global::H2LogErrors;
+use hap_config::proxy::options::Flags;
+use hap_http::h1::Options;
+use hap_net::Transport;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::{spawn_local, yield_now};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
+
+use crate::log;
+use crate::runtime::Shared;
+use crate::runtime::counters::h2;
+use crate::server::millis;
+use crate::session::Session;
+
+use conn::{Config, Conn, ErrorCode, Link, Phase};
+use demux::{Demux, Events, Parsing};
+use stream::Sending;
+
+pub use hap_http::h2::PREFACE;
+
+/// Whether what a client of an HTTP/1 connection sent first is the preface of
+/// HTTP/2, all of it or so far (`h1_match_h2_preface`).
+pub fn preface(buffer: &[u8]) -> Option<bool> {
+    let length = buffer.len().min(PREFACE.len());
+    (length != 0 && buffer[..length] == PREFACE[..length]).then_some(length == PREFACE.len())
+}
+
+/// What a connection waits for.
+enum Event {
+    Read(usize),
+    Wrote(usize),
+    Woken,
+    /// The state of the process changed; false once it cannot again.
+    Stopping(bool),
+    TimedOut,
+}
+
+/// The timers of a connection without streams (`h2c_update_timeout`).
+struct Timers {
+    client: Option<Duration>,
+    fin: Option<Duration>,
+    request: Option<Duration>,
+    keep_alive: Option<Duration>,
+    deadline: Option<Instant>,
+}
+
+impl Timers {
+    fn update(&mut self, conn: &Conn, buffered: bool) {
+        let now = Instant::now();
+        let after = |limit: Option<Duration>| limit.map(|l| now + l);
+        self.deadline = if conn.attached != 0 {
+            None
+        } else if conn.pending() != 0 || !conn.senders.is_empty() {
+            after(self.client)
+        } else if conn.goaway_sent || conn.goaway_failed {
+            // Not reset if it is running already.
+            let fin = after(self.fin);
+            fin.into_iter()
+                .chain(self.deadline)
+                .min()
+                .or(after(self.client))
+        } else {
+            let idle = if conn.max_id > 0 && !buffered && self.keep_alive.is_some() {
+                self.keep_alive
+            } else {
+                self.request
+            };
+            idle.map(|l| conn.idle_start + l).or(after(self.client))
+        };
+    }
+}
+
+/// Serves the connection `transport` of `session`, of which `received` has
+/// been read already.
+pub(crate) async fn run(
+    shared: Arc<Shared>,
+    mut session: Session,
+    mut transport: Transport,
+    received: Vec<u8>,
+) {
+    if !shared.global.tune.h2_frontend {
+        return;
+    }
+    let frontend = &shared.proxies[session.frontend];
+    let config = Config::new(&shared);
+    let mut options: Options = shared.client_parser;
+    crate::session::harden(&shared, &mut options, &session);
+    let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
+    options.accept = crate::h1::client_violations(frontend, &shared.global);
+    let parsing = Parsing {
+        options,
+        relaxed,
+        max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
+        capacity: shared.message_capacity(),
+    };
+    let sending = Sending {
+        max_headers: options.max_headers,
+        drop_trailers: frontend
+            .options
+            .on
+            .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+    };
+    let timeouts = frontend.timeouts;
+    let client = millis(timeouts.client);
+    let mut timers = Timers {
+        client,
+        fin: millis(timeouts.client_fin).or(client),
+        request: millis(timeouts.http_request),
+        keep_alive: millis(timeouts.http_keep_alive),
+        deadline: None,
+    };
+    // Unsent data is not waited for with more.
+    let _ = transport.more_flag();
+    let link: Link = Rc::new(RefCell::new(Conn::new(config)));
+    {
+        let mut conn = link.borrow_mut();
+        conn.count(h2::OPEN_CONNECTIONS);
+        conn.count(h2::CONNECTIONS);
+    }
+    let wake = link.borrow().wake.clone();
+    let (mut reader, mut writer) = tokio::io::split(transport);
+    let mut demux = Demux::new(received);
+    let mut state = shared.state.subscribe();
+    let mut watching = true;
+    // The client has closed its side, or the connection broke.
+    let mut closed = false;
+    let mut aborted = false;
+    let mut output: Vec<u8> = Vec::new();
+    let mut written = 0;
+    let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
+    loop {
+        let mut events = Events::default();
+        {
+            let mut conn = link.borrow_mut();
+            let conn = &mut *conn;
+            if demux.too_many && conn.attached <= config.streams {
+                demux.too_many = false;
+            }
+            demux.run(conn, &parsing, closed, &mut events);
+            // A frontend which stops says so once.
+            if shared.closing(session.frontend)
+                && !conn.goaway_sent
+                && !conn.goaway_failed
+                && conn.phase < Phase::Error
+            {
+                conn.last_sid.get_or_insert((1 << 31) - 1);
+                conn.goaway();
+            }
+            if conn.phase == Phase::Error {
+                conn.goaway();
+                conn.phase = Phase::Failed;
+            }
+        }
+        let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
+        let mut lines = 0;
+        if log_errors != H2LogErrors::None {
+            lines += events.logs;
+        }
+        if log_errors == H2LogErrors::Stream {
+            lines += events.stream_logs;
+        }
+        for _ in 0..lines {
+            let empty = demux.buffer.is_empty();
+            let ignored = shared.proxies[session.frontend]
+                .options
+                .on
+                .contains(Flags::HTTP_IGNORE_PROBES);
+            if preface_seen || !empty || !ignored {
+                log::session_error(&shared, &mut session, 0, *b"PR", preface_seen || !empty);
+            }
+        }
+        for head in events.new.drain(..) {
+            let stream_session = session.for_stream();
+            spawn_local(stream::serve(
+                link.clone(),
+                head,
+                shared.clone(),
+                stream_session,
+                sending,
+            ));
+        }
+        {
+            let mut conn = link.borrow_mut();
+            let conn = &mut *conn;
+            if !aborted && (closed || conn.phase == Phase::Failed || conn.goaway_failed) {
+                aborted = true;
+                conn.abort_streams(conn.phase == Phase::Failed);
+            }
+            if conn.silent_drop.is_some() {
+                break;
+            }
+            let over = closed
+                || conn.phase == Phase::Failed
+                || conn.goaway_failed
+                || conn.streams.is_empty() && conn.reached_last_stream();
+            if over && conn.attached == 0 && conn.pending() == 0 {
+                break;
+            }
+            if written == output.len() && !conn.out.is_empty() {
+                output = std::mem::take(&mut conn.out);
+                written = 0;
+                conn.writing = output.len();
+            }
+            if std::mem::take(&mut conn.closed_streams) && conn.attached == 0 && conn.pending() == 0
+            {
+                conn.idle_start = Instant::now();
+            }
+            timers.update(conn, demux.in_frame());
+        }
+        flush_counts(&shared, session.frontend, &link);
+        let reading = !closed && demux.buffer.len() < limit && link.borrow().phase < Phase::Error;
+        let writing = written < output.len();
+        demux
+            .buffer
+            .reserve(limit.saturating_sub(demux.buffer.len()));
+        let room = limit.saturating_sub(demux.buffer.len()) as u64;
+        let mut limited = (&mut reader).take(room);
+        let deadline = timers.deadline;
+        let event = tokio::select! {
+            biased;
+            wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+            () = wake.notified() => Event::Woken,
+            // Frames are left over: the rest of the thread gets a turn first.
+            () = yield_now(), if events.yielded => Event::Woken,
+            read = limited.read_buf(&mut demux.buffer), if reading => Event::Read(read.unwrap_or(0)),
+            changed = state.changed(), if watching => Event::Stopping(changed.is_ok()),
+            () = async {
+                match deadline {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => Event::TimedOut,
+        };
+        match event {
+            Event::Read(0) => closed = true,
+            Event::Read(_) | Event::Woken => {}
+            // The channel goes with the process.
+            Event::Stopping(open) => watching = open,
+            Event::Wrote(0) => {
+                closed = true;
+                let mut conn = link.borrow_mut();
+                conn.goaway_failed = true;
+                conn.out.clear();
+                conn.writing = 0;
+                output.clear();
+                written = 0;
+            }
+            Event::Wrote(n) => {
+                written += n;
+                let mut conn = link.borrow_mut();
+                conn.writing = output.len() - written;
+                if written == output.len() {
+                    output.clear();
+                    written = 0;
+                    // Only what the streams send counts as activity.
+                    if conn.out.is_empty()
+                        && conn.attached == 0
+                        && std::mem::take(&mut conn.stream_output)
+                    {
+                        conn.idle_start = Instant::now();
+                    }
+                }
+                conn.wake_sender();
+            }
+            Event::TimedOut => {
+                time_out(&link, &mut demux, &mut reader, &mut writer, &timers).await;
+                break;
+            }
+        }
+    }
+    {
+        let mut conn = link.borrow_mut();
+        conn.counts[h2::OPEN_CONNECTIONS] -= 1;
+    }
+    flush_counts(&shared, session.frontend, &link);
+    let ttl = link.borrow().silent_drop;
+    let mut transport = reader.unsplit(writer);
+    if let Some(ttl) = ttl {
+        // Nothing is said and nothing is reset: in C the connection stays,
+        // mute, until its time is up.
+        sleep(client.unwrap_or(Duration::from_secs(10))).await;
+        transport.silent_drop(ttl);
+        return;
+    }
+    let _ = transport.shutdown().await;
+    // What the client has sent already is taken, so that closing does not
+    // reset what it has not read yet.
+    let mut scratch = [0; 4096];
+    for _ in 0..16 {
+        match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
+            Ok(Ok(n)) if n > 0 => {}
+            _ => break,
+        }
+    }
+}
+
+/// Adds what the connection has counted to its frontend's statistics.
+fn flush_counts(shared: &Shared, frontend: usize, link: &Link) {
+    let counts = std::mem::take(&mut link.borrow_mut().counts);
+    if counts.iter().all(|&n| n == 0) {
+        return;
+    }
+    let mut counters = shared.states[frontend].front.lock();
+    for (total, n) in counters.h2.iter_mut().zip(counts) {
+        *total = total.saturating_add_signed(n);
+    }
+}
+
+/// The connection has had nothing to do for too long (`h2_timeout_task`): a
+/// GOAWAY, which is given some time, then another and the end.
+async fn time_out<R, W>(
+    link: &Link,
+    demux: &mut Demux,
+    reader: &mut R,
+    writer: &mut W,
+    timers: &Timers,
+) where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    // Output which is stuck ends the connection as it is.
+    if link.borrow().pending() != 0 {
+        return;
+    }
+    let first = {
+        let mut conn = link.borrow_mut();
+        (!conn.goaway_sent && !conn.goaway_failed).then(|| {
+            conn.fail(ErrorCode::NoError);
+            conn.goaway();
+            std::mem::take(&mut conn.out)
+        })
+    };
+    if let Some(goaway) = first {
+        // With bytes of the client at hand it is over at once.
+        if demux.in_frame() {
+            drop(last_words(writer, goaway).await);
+            return;
+        }
+        if !linger(demux, reader, writer, goaway, timers).await {
+            return;
+        }
+    }
+    let last = {
+        let mut conn = link.borrow_mut();
+        if !conn.preface_seen {
+            return;
+        }
+        conn.error = ErrorCode::NoError;
+        conn.last_sid = Some(conn.max_id);
+        conn.goaway();
+        std::mem::take(&mut conn.out)
+    };
+    drop(last_words(writer, last).await);
+}
+
+/// Writes what is left, without insisting.
+async fn last_words<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    data: Vec<u8>,
+) -> std::io::Result<()> {
+    timeout(Duration::from_millis(100), writer.write_all(&data))
+        .await
+        .unwrap_or(Ok(()))
+}
+
+/// Sends the GOAWAY of an idle connection and waits for the client to do
+/// something, as long as `timeout client-fin` allows.
+async fn linger<R, W>(
+    demux: &mut Demux,
+    reader: &mut R,
+    writer: &mut W,
+    goaway: Vec<u8>,
+    timers: &Timers,
+) -> bool
+where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    if last_words(writer, goaway).await.is_err() {
+        return false;
+    }
+    demux.buffer.clear();
+    let mut scratch = [0; 1024];
+    let read = reader.read(&mut scratch);
+    match timers.fin {
+        Some(limit) => timeout(limit, read).await.is_err(),
+        None => {
+            drop(read.await);
+            false
+        }
+    }
+}

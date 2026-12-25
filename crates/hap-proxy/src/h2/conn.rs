@@ -1,0 +1,616 @@
+//! The state of one HTTP/2 connection which the demultiplexer and the streams
+//! share, and the control frames. It lives on one thread and is borrowed for
+//! short moments only, never across an `await`.
+//! C: mux_h2.c: struct h2c, struct h2s
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+use hap_config::global::H2LogErrors;
+use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
+use hap_http::hpack::Decoder;
+use hap_http::message::Message;
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+pub use hap_http::h2::ErrorCode;
+
+use crate::runtime::Shared;
+use crate::runtime::counters::{H2_COUNTERS, h2};
+
+/// The connection window is raised to `2^31-1` with the first update.
+const WINDOW_INCREMENT: u32 = (1 << 31) - 1 - 65535;
+
+/// Buffers of output which may wait for the client, `H2C_MBUF_CNT`.
+const OUTPUT_BUFFERS: usize = 32;
+
+/// What `tune.h2.*` and the size of buffers make of a frontend connection.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    pub bufsize: usize,
+    /// What is announced as `SETTINGS_INITIAL_WINDOW_SIZE`.
+    pub initial_window: u32,
+    /// Streams the client may have open at once.
+    pub streams: u32,
+    pub frame_size: u32,
+    pub table_size: u32,
+    /// Receive buffers of the connection, `bl_size`.
+    pub rx_buffers: u32,
+    /// Bytes of request data a buffer takes.
+    pub buffer_payload: u32,
+    pub glitches: u32,
+    /// Whether reaching the threshold kills the connection: with
+    /// `tune.glitches.kill.cpu-usage` C does so only when it is that busy,
+    /// which is not measured here.
+    pub glitch_kill: bool,
+    pub max_total_streams: u32,
+    pub frames_at_once: u32,
+    pub rst_at_once: u32,
+    pub log: H2LogErrors,
+    pub websocket: bool,
+}
+
+impl Config {
+    pub fn new(shared: &Shared) -> Config {
+        let global = &shared.global;
+        let h2 = &global.h2;
+        let bufsize = global.tune.bufsize as usize;
+        // C: htx_free_data_space of an empty message, at least 16384
+        let payload = (bufsize.saturating_sub(48)).max(16384) as u32;
+        let or = |a: u32, b: u32| if a != 0 { a } else { b };
+        let initial_window = or(
+            h2.fe.initial_window_size,
+            or(h2.initial_window_size, payload),
+        );
+        let streams = or(h2.fe.max_concurrent_streams, h2.max_concurrent_streams);
+        let frame_size = match h2.max_frame_size {
+            0 => bufsize as u32,
+            n => n.min(bufsize as u32),
+        };
+        let per_buffer = bufsize.saturating_sub(9).max(1);
+        let rx_buffers = (h2.fe.rxbuf as usize).div_ceil(per_buffer) as u32;
+        Config {
+            bufsize,
+            initial_window,
+            streams,
+            frame_size,
+            table_size: h2.header_table_size,
+            rx_buffers: rx_buffers.max(streams),
+            buffer_payload: payload,
+            glitches: h2.fe.glitches_threshold,
+            glitch_kill: global.tune.glitch_kill_max_idle >= 100,
+            max_total_streams: h2.fe_max_total_streams,
+            frames_at_once: h2.fe.max_frames_at_once,
+            rst_at_once: h2.fe_max_rst_at_once,
+            log: h2.log_errors,
+            websocket: !global.h2_bogus_websocket_workaround,
+        }
+    }
+
+    /// Our SETTINGS frame (`h2c_send_settings`).
+    pub fn settings(&self) -> Vec<u8> {
+        let mut values = Vec::new();
+        if self.websocket {
+            values.push((setting::ENABLE_CONNECT_PROTOCOL, 1));
+        }
+        if self.table_size != 4096 {
+            values.push((setting::HEADER_TABLE_SIZE, self.table_size));
+        }
+        if self.initial_window != 65535 {
+            values.push((setting::INITIAL_WINDOW_SIZE, self.initial_window));
+        }
+        if self.streams != 0 {
+            values.push((setting::MAX_CONCURRENT_STREAMS, self.streams));
+        }
+        if self.frame_size != 16384 {
+            values.push((setting::MAX_FRAME_SIZE, self.frame_size));
+        }
+        settings_frame(&values)
+    }
+}
+
+/// Where the connection is (`enum h2_cs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Phase {
+    Preface,
+    /// The client's SETTINGS are awaited.
+    Settings,
+    Open,
+    /// An error: the GOAWAY is to be sent.
+    Error,
+    /// It has been sent, or will not be.
+    Failed,
+}
+
+/// The state of a stream (`enum h2_ss`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    Open,
+    /// We have sent END_STREAM.
+    HalfClosedLocal,
+    /// The client has.
+    HalfClosedRemote,
+    Error,
+    Closed,
+}
+
+/// The flags of a stream, those of `H2_SF_*` which a frontend needs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Flags {
+    pub end_received: bool,
+    pub end_sent: bool,
+    pub reset_received: bool,
+    pub reset_sent: bool,
+    /// The final response head is out.
+    pub headers_sent: bool,
+    /// More of the response is to come (`H2_SF_MORE_HTX_DATA`).
+    pub more_data: bool,
+    pub tunnel: bool,
+    /// A tunnel which was refused.
+    pub tunnel_aborted: bool,
+    /// The request was an extended CONNECT.
+    pub extended_connect: bool,
+    pub content_length: bool,
+    pub bodyless_response: bool,
+    /// Counted among the streams which receive data.
+    pub receiving: bool,
+}
+
+/// What of a request has arrived and not been taken by its stream.
+#[derive(Debug, Default)]
+pub struct Received {
+    pub data: VecDeque<Vec<u8>>,
+    pub length: usize,
+    /// Trailers, which are a message of their own.
+    pub trailers: Option<Message>,
+}
+
+#[derive(Debug)]
+pub struct H2s {
+    pub state: State,
+    pub flags: Flags,
+    pub error: ErrorCode,
+    /// Added to the client's initial window.
+    pub window: i64,
+    /// What is left of the announced content-length.
+    pub body_len: u64,
+    /// Data received, padding included, and the offset the last update
+    /// allows.
+    pub received_offset: u64,
+    pub advertised: u64,
+    pub rx: Received,
+    /// The stream task has started.
+    pub started: bool,
+    /// The client can no longer be heard from: it reset the stream, the
+    /// connection failed or closed.
+    pub gone: bool,
+    /// Its trailers could not be taken: the request is a bad one.
+    pub malformed: bool,
+    /// Wakes what waits for the client's data.
+    pub readable: Rc<Notify>,
+    /// Wakes what waits to send.
+    pub writable: Rc<Notify>,
+}
+
+/// What a stream id stands for (`h2c_st_by_id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lookup {
+    Idle,
+    /// A stream which is not there any more.
+    Gone,
+    Live,
+}
+
+#[derive(Debug)]
+pub struct Conn {
+    pub config: Config,
+    pub phase: Phase,
+    pub error: ErrorCode,
+    pub goaway_sent: bool,
+    /// Nothing more can be said.
+    pub goaway_failed: bool,
+    /// Of a GOAWAY sent or received.
+    pub last_sid: Option<u32>,
+    /// The highest stream id seen.
+    pub max_id: u32,
+    pub preface_seen: bool,
+    /// The client's initial window and largest frame.
+    pub peer_window: u32,
+    pub peer_frame_size: u32,
+    /// The send window of the connection.
+    pub window: i64,
+    pub streams: BTreeMap<u32, H2s>,
+    /// Streams not closed yet.
+    pub open: u32,
+    /// Streams whose task has not finished (`nb_sc`).
+    pub attached: u32,
+    pub receiving: u32,
+    pub total_streams: u32,
+    /// Data to acknowledge: of the connection, and of the stream `current`.
+    pub unacked: u32,
+    pub unacked_stream: u32,
+    /// The update pending for `current`.
+    pub stream_update: u32,
+    pub window_opened: bool,
+    /// The stream of the last frame (`dsi`).
+    pub current: u32,
+    pub current_type: u8,
+    pub glitches: u32,
+    /// Frames to be written.
+    pub out: Vec<u8>,
+    /// Bytes handed to the writer and not written yet.
+    pub writing: usize,
+    /// Request data held for the streams.
+    pub held: usize,
+    /// The client changed the table size: say once that ours is 0.
+    pub table_size_update: bool,
+    pub table_size_said: bool,
+    /// The client allows extended CONNECT.
+    pub peer_connect: bool,
+    /// Streams waiting for the window or the room of the connection, in turn.
+    pub senders: VecDeque<u32>,
+    pub decoder: Decoder,
+    /// Since when the connection has had nothing to do.
+    pub idle_start: Instant,
+    /// `silent-drop`, with the TTL.
+    pub silent_drop: Option<u8>,
+    /// Wakes the task of the connection.
+    pub wake: Rc<Notify>,
+    /// A stream has seen the end of its life.
+    pub closed_streams: bool,
+    /// Frames of streams wait among those to be written.
+    pub stream_output: bool,
+    /// What has been counted and not yet added to the frontend's.
+    pub counts: [i64; H2_COUNTERS],
+}
+
+impl Conn {
+    pub fn new(config: Config) -> Conn {
+        Conn {
+            phase: Phase::Preface,
+            error: ErrorCode::NoError,
+            goaway_sent: false,
+            goaway_failed: false,
+            last_sid: None,
+            max_id: 0,
+            preface_seen: false,
+            peer_window: 65535,
+            peer_frame_size: 16384,
+            window: 65535,
+            streams: BTreeMap::new(),
+            open: 0,
+            attached: 0,
+            receiving: 0,
+            total_streams: 0,
+            unacked: 0,
+            unacked_stream: 0,
+            stream_update: 0,
+            window_opened: false,
+            current: 0,
+            current_type: 0,
+            glitches: 0,
+            out: Vec::new(),
+            writing: 0,
+            held: 0,
+            table_size_update: false,
+            table_size_said: false,
+            peer_connect: false,
+            senders: VecDeque::new(),
+            decoder: Decoder::new(config.table_size as usize),
+            idle_start: Instant::now(),
+            silent_drop: None,
+            wake: Rc::new(Notify::new()),
+            closed_streams: false,
+            stream_output: false,
+            counts: [0; H2_COUNTERS],
+            config,
+        }
+    }
+
+    /// Counts for the frontend's statistics.
+    pub fn count(&mut self, what: usize) {
+        self.counts[what] += 1;
+    }
+
+    pub fn lookup(&self, sid: u32) -> Lookup {
+        if sid == 0 {
+            Lookup::Gone
+        } else if !self.preface_seen || sid > self.max_id {
+            Lookup::Idle
+        } else if self.streams.contains_key(&sid) {
+            Lookup::Live
+        } else {
+            Lookup::Gone
+        }
+    }
+
+    /// Bytes which wait for the client.
+    pub fn pending(&self) -> usize {
+        self.out.len() + self.writing
+    }
+
+    /// Nothing more of the client's frames is taken while its own answers
+    /// wait (`H2_CF_DEM_MROOM`).
+    pub fn output_full(&self) -> bool {
+        self.pending() >= OUTPUT_BUFFERS * self.config.bufsize
+    }
+
+    /// Whether a stream may add data: no more buffers than there are streams
+    /// are filled.
+    pub fn data_room(&self) -> usize {
+        let buffers = (self.open as usize + 1).min(OUTPUT_BUFFERS);
+        (buffers * self.config.bufsize).saturating_sub(self.pending())
+    }
+
+    pub fn frame(&mut self, ft: u8, flags: u8, sid: u32, payload: &[u8]) {
+        let header = FrameHeader {
+            len: payload.len() as u32,
+            ft,
+            flags,
+            sid,
+        };
+        self.out.extend_from_slice(&header.to_bytes());
+        self.out.extend_from_slice(payload);
+    }
+
+    pub fn window_update(&mut self, sid: u32, increment: u32) {
+        self.frame(frame_type::WINDOW_UPDATE, 0, sid, &increment.to_be_bytes());
+    }
+
+    pub fn settings_ack(&mut self) {
+        self.frame(frame_type::SETTINGS, flag::ACK, 0, &[]);
+    }
+
+    pub fn rst(&mut self, sid: u32, code: ErrorCode) {
+        self.frame(frame_type::RST_STREAM, 0, sid, &code.code().to_be_bytes());
+        self.count(h2::RST_SENT);
+    }
+
+    /// Says goodbye (`h2c_send_goaway_error`).
+    pub fn goaway(&mut self) {
+        if self.goaway_failed || self.phase < Phase::Settings {
+            return;
+        }
+        let last = *self.last_sid.get_or_insert(self.max_id);
+        let mut payload = [0; 8];
+        payload[..4].copy_from_slice(&last.to_be_bytes());
+        payload[4..].copy_from_slice(&self.error.code().to_be_bytes());
+        self.frame(frame_type::GOAWAY, 0, 0, &payload);
+        self.goaway_sent = true;
+        if !matches!(
+            self.error,
+            ErrorCode::NoError
+                | ErrorCode::EnhanceYourCalm
+                | ErrorCode::RefusedStream
+                | ErrorCode::Cancel
+        ) {
+            self.count(h2::GOAWAY_SENT);
+        }
+    }
+
+    /// A connection error (`h2c_error`).
+    pub fn fail(&mut self, error: ErrorCode) {
+        self.error = error;
+        if self.phase < Phase::Settings {
+            self.goaway_failed = true;
+        }
+        self.phase = Phase::Error;
+        self.wake.notify_one();
+    }
+
+    /// Counts something a client should not do. True when it is one too many
+    /// (`_h2c_report_glitch`).
+    pub fn glitch(&mut self, increment: u32) -> bool {
+        self.glitches = self.glitches.saturating_add(increment);
+        let threshold = self.config.glitches;
+        if threshold != 0 && u64::from(self.glitches) >= (u64::from(threshold) * 3).div_ceil(4) {
+            self.limit_streams();
+            if self.glitches >= threshold && self.config.glitch_kill {
+                self.fail(ErrorCode::EnhanceYourCalm);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Announces that the connection ends after about as many more streams as
+    /// may be open at once.
+    pub fn limit_streams(&mut self) {
+        let last = self.max_id.saturating_add(2 * self.config.streams);
+        if self.last_sid.is_none_or(|sid| sid == 0 || sid > last) {
+            self.last_sid = Some(last);
+            self.goaway();
+        }
+    }
+
+    /// Whether no further stream can come (`h2c_reached_last_stream`).
+    pub fn reached_last_stream(&self) -> bool {
+        self.max_id >= (1 << 31) - 1 || self.last_sid.is_some_and(|last| self.max_id >= last)
+    }
+
+    /// The stream is over for the protocol (`h2s_close`).
+    pub fn close(&mut self, sid: u32) {
+        let Some(stream) = self.streams.get_mut(&sid) else {
+            return;
+        };
+        if stream.state != State::Closed {
+            stream.state = State::Closed;
+            self.open = self.open.saturating_sub(1);
+            self.counts[h2::OPEN_STREAMS] -= 1;
+            stream.readable.notify_one();
+            stream.writable.notify_one();
+        }
+        self.done_receiving(sid);
+    }
+
+    pub fn count_receiving(&mut self, sid: u32) {
+        if let Some(stream) = self.streams.get_mut(&sid)
+            && !stream.flags.receiving
+        {
+            stream.flags.receiving = true;
+            self.receiving += 1;
+        }
+    }
+
+    pub fn done_receiving(&mut self, sid: u32) {
+        if let Some(stream) = self.streams.get_mut(&sid)
+            && stream.flags.receiving
+        {
+            stream.flags.receiving = false;
+            self.receiving = self.receiving.saturating_sub(1);
+        }
+    }
+
+    /// We have sent END_STREAM.
+    pub fn end_sent(&mut self, sid: u32) {
+        let Some(stream) = self.streams.get_mut(&sid) else {
+            return;
+        };
+        stream.flags.end_sent = true;
+        stream.flags.more_data = false;
+        match stream.state {
+            State::Open => stream.state = State::HalfClosedLocal,
+            _ => self.close(sid),
+        }
+    }
+
+    /// The client has sent END_STREAM.
+    pub fn end_received(&mut self, sid: u32) {
+        let Some(stream) = self.streams.get_mut(&sid) else {
+            return;
+        };
+        stream.flags.end_received = true;
+        stream.readable.notify_one();
+        let open = stream.state == State::Open;
+        if open {
+            stream.state = State::HalfClosedRemote;
+        }
+        self.done_receiving(sid);
+        if !open {
+            self.close(sid);
+        }
+    }
+
+    /// The offset up to which the current stream may send, and the update this
+    /// calls for (`h2c_update_strm_rx_win`).
+    pub fn update_stream_window(&mut self) -> bool {
+        let Conn {
+            streams,
+            config,
+            current,
+            unacked_stream,
+            stream_update,
+            attached,
+            receiving,
+            ..
+        } = self;
+        let Some(stream) = streams.get_mut(current) else {
+            *stream_update = stream_update.saturating_add(*unacked_stream);
+            *unacked_stream = 0;
+            return *stream_update != 0;
+        };
+        let mut window = 0;
+        if stream.state < State::Error {
+            window = u64::from(config.initial_window);
+            let payload = u64::from(config.buffer_payload);
+            let mut size = payload;
+            if stream.flags.receiving && (!stream.flags.content_length || stream.body_len > window)
+            {
+                let not_receiving = attached.saturating_sub(*receiving);
+                let allocatable = config.rx_buffers.saturating_sub(not_receiving);
+                let reserved = config.streams.saturating_sub(*attached).div_ceil(8);
+                let share = u64::from(allocatable.saturating_sub(reserved));
+                let among = u64::from((*receiving).max(1));
+                size = (payload * share).div_ceil(among);
+                if size != 0 {
+                    size = size.div_ceil(payload) * payload;
+                }
+            }
+            window = window.max(size);
+        }
+        stream.received_offset += u64::from(*unacked_stream);
+        *unacked_stream = 0;
+        let next = stream.received_offset + window;
+        *stream_update = next
+            .saturating_sub(stream.advertised)
+            .try_into()
+            .unwrap_or(u32::MAX);
+        *stream_update != 0
+    }
+
+    /// Sends the update of the current stream (`h2c_send_strm_wu`).
+    pub fn send_stream_window(&mut self) {
+        if self.stream_update == 0 {
+            return;
+        }
+        let update = self.stream_update.min((1 << 31) - 1);
+        self.window_update(self.current, update);
+        self.stream_update = 0;
+        if let Some(stream) = self.streams.get_mut(&self.current) {
+            stream.advertised += u64::from(update);
+        }
+    }
+
+    /// Sends the update of the connection (`h2c_send_conn_wu`).
+    pub fn send_connection_window(&mut self) {
+        if self.unacked == 0 {
+            return;
+        }
+        if !self.window_opened {
+            self.window_opened = true;
+            self.unacked = self.unacked.saturating_add(WINDOW_INCREMENT);
+        }
+        let update = self.unacked.min((1 << 31) - 1);
+        self.window_update(0, update);
+        self.unacked = 0;
+    }
+
+    /// Data which counts against the windows has arrived.
+    pub fn received_data(&mut self, length: u32) {
+        self.unacked = self.unacked.saturating_add(length);
+        self.unacked_stream = self.unacked_stream.saturating_add(length);
+    }
+
+    /// Lets the next of the waiting streams send, if the connection can take
+    /// something.
+    pub fn wake_sender(&mut self) {
+        if self.window <= 0 || self.data_room() == 0 {
+            return;
+        }
+        while let Some(sid) = self.senders.pop_front() {
+            if let Some(stream) = self.streams.get(&sid) {
+                stream.writable.notify_one();
+                break;
+            }
+        }
+    }
+
+    /// The client cannot be heard from any more; `failed` when the
+    /// connection is in error, not just closed (`h2s_wake_one_stream`).
+    pub fn abort_streams(&mut self, failed: bool) {
+        let sids: Vec<u32> = self.streams.keys().copied().collect();
+        for sid in sids {
+            let Some(stream) = self.streams.get_mut(&sid) else {
+                continue;
+            };
+            stream.gone = true;
+            if failed {
+                if stream.state < State::Error {
+                    stream.state = State::Error;
+                }
+            } else if stream.state == State::Open {
+                stream.state = State::HalfClosedRemote;
+            } else if stream.state == State::HalfClosedLocal {
+                self.close(sid);
+            }
+            if let Some(stream) = self.streams.get(&sid) {
+                stream.readable.notify_one();
+                stream.writable.notify_one();
+            }
+        }
+    }
+}
+
+/// What the demultiplexer and the streams of a connection share.
+pub type Link = Rc<RefCell<Conn>>;

@@ -61,8 +61,12 @@ impl Stream<'_> {
     /// A request head has been read (`proxy_inc_fe_req_ctr`).
     pub(super) fn count_request(&self) {
         let now = self.shared.clock.now();
+        let version = match self.request.request_line() {
+            Some(line) if line.version.starts_with(b"HTTP/2") => 2,
+            _ => 1,
+        };
         self.front(|counters| {
-            counters.requests[1] += 1;
+            counters.requests[version] += 1;
             counters.request_rate.count(now);
         });
     }

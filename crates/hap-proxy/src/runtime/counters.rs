@@ -183,6 +183,10 @@ pub struct Frontend {
     pub sessions: u64,
     /// Sessions speaking HTTP/1.
     pub h1_sessions: u64,
+    /// And HTTP/2.
+    pub h2_sessions: u64,
+    /// What HTTP/2 connections count, in the order of their columns.
+    pub h2: [u64; H2_COUNTERS],
     /// Requests other than HTTP, then by HTTP version.
     pub requests: [u64; 4],
     pub conn_rate: Rate,
@@ -220,6 +224,25 @@ impl Frontend {
         *self = Frontend::default();
     }
 }
+
+/// The columns of HTTP/2 (`struct h2_counters`).
+pub mod h2 {
+    pub const HEADERS_RECEIVED: usize = 0;
+    pub const DATA_RECEIVED: usize = 1;
+    pub const SETTINGS_RECEIVED: usize = 2;
+    pub const RST_RECEIVED: usize = 3;
+    pub const GOAWAY_RECEIVED: usize = 4;
+    pub const CONNECTION_ERRORS: usize = 5;
+    pub const STREAM_ERRORS: usize = 6;
+    pub const RST_SENT: usize = 7;
+    pub const GOAWAY_SENT: usize = 8;
+    pub const OPEN_CONNECTIONS: usize = 9;
+    pub const OPEN_STREAMS: usize = 10;
+    pub const CONNECTIONS: usize = 11;
+    pub const STREAMS: usize = 12;
+}
+
+pub const H2_COUNTERS: usize = 13;
 
 /// Of a backend or a server (`struct be_counters`).
 #[derive(Debug, Default, Clone, Copy)]

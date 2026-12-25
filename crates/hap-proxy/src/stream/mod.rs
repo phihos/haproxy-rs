@@ -109,6 +109,9 @@ pub struct Stream<'a> {
     pub(crate) client_left: bool,
     /// Whether the request's method lets a cache store the response.
     pub(crate) cacheable_method: bool,
+    /// The client gave up on a complete request before anything was looked at:
+    /// nothing was said, and no status is logged.
+    pub(crate) unanswered: bool,
     /// The request line for logs.
     pub uri: Option<Vec<u8>>,
     /// The status the client gets.
@@ -215,6 +218,7 @@ impl<'a> Stream<'a> {
             to_proxy: false,
             client_left: false,
             cacheable_method: false,
+            unanswered: false,
             uri,
             status: 0,
             termination: *b"--",
@@ -237,6 +241,13 @@ impl<'a> Stream<'a> {
             service_name: None,
             unlogged: false,
         }
+    }
+
+    /// The client gave up before its request was looked at, with all of it
+    /// sent or not.
+    pub(crate) fn abandoned_by_client(&mut self, complete: bool) {
+        self.client_left = true;
+        self.unanswered = complete;
     }
 
     /// Notes how the stream ends; the first cause stays.

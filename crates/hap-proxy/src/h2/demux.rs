@@ -1,0 +1,1002 @@
+//! The client's frames, one after the other.
+//! C: mux_h2.c: h2_process_demux, h2_frame_check_vs_state and the h2c_handle_*
+//! functions
+
+use hap_http::h1::{Hardening, Options};
+use hap_http::h2::{
+    Direction, FrameHeader, MsgFlags, PREFACE, check_frame, check_setting, flag, frame_type,
+    padding_length, setting, settings,
+};
+use hap_http::header_list::{Checks, trailers_to_message};
+use hap_http::message::{BLOCK_OVERHEAD, Message};
+
+use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, Phase, Received, State};
+use crate::runtime::counters::h2;
+
+const HEADER: usize = hap_http::h2::FRAME_HEADER_SIZE;
+
+/// What a request head becomes.
+pub struct Head {
+    pub sid: u32,
+    pub message: Message,
+    pub hardening: (Hardening, Hardening),
+}
+
+/// What reading the frames calls for beyond the connection's state.
+#[derive(Default)]
+pub struct Events {
+    pub new: Vec<Head>,
+    /// Lines of the session to log for errors of the connection
+    /// (`h2_sess_log_conn`) and of streams (`h2_sess_log_strm`).
+    pub logs: u32,
+    pub stream_logs: u32,
+    /// More frames are buffered; the rest of the thread gets a turn first.
+    pub yielded: bool,
+}
+
+/// The settings requests are converted with.
+pub struct Parsing {
+    pub options: Options,
+    /// `option accept-unsafe-violations-in-http-request`
+    pub relaxed: bool,
+    /// `tune.maxrewrite`
+    pub max_rewrite: usize,
+    pub capacity: usize,
+}
+
+/// The frame being worked on.
+#[derive(Debug, Clone, Copy)]
+struct Current {
+    ft: u8,
+    flags: u8,
+    sid: u32,
+    /// Payload not consumed yet, padding included.
+    left: usize,
+    pad: usize,
+    /// The frame has been looked at; only its bytes remain to be dropped.
+    skip: bool,
+}
+
+/// The bytes read from the client and what is left of them to do.
+#[derive(Default)]
+pub struct Demux {
+    pub buffer: Vec<u8>,
+    frame: Option<Current>,
+    /// A HEADERS frame waits until a stream of the application is gone
+    /// (`H2_CF_DEM_TOOMANY`).
+    pub too_many: bool,
+    /// The header block being joined, and whether its last frame is in.
+    block: Vec<u8>,
+    joining: bool,
+    ended: bool,
+}
+
+enum Step {
+    /// The frame is dealt with.
+    Done,
+    /// More bytes are needed, or room for them.
+    Wait,
+    /// Nothing more is to be read.
+    Stop,
+}
+
+/// What a header block came to.
+enum HeaderBlock {
+    Incomplete,
+    Complete { fragments: u32 },
+}
+
+impl Demux {
+    pub fn new(received: Vec<u8>) -> Demux {
+        Demux {
+            buffer: received,
+            ..Demux::default()
+        }
+    }
+
+    /// Whether a frame is half read.
+    pub fn in_frame(&self) -> bool {
+        self.frame.is_some() || !self.buffer.is_empty()
+    }
+
+    /// Takes in all complete frames of the buffer. `closed` is whether the
+    /// client has closed its side.
+    pub fn run(&mut self, conn: &mut Conn, parsing: &Parsing, closed: bool, events: &mut Events) {
+        if conn.phase >= Phase::Error {
+            return;
+        }
+        let mut at = 0;
+        if conn.phase == Phase::Preface {
+            let have = &self.buffer[..self.buffer.len().min(PREFACE.len())];
+            if have != &PREFACE[..have.len()] || closed && have.len() < PREFACE.len() {
+                conn.glitch(1);
+                conn.count(h2::CONNECTION_ERRORS);
+                conn.fail(ErrorCode::ProtocolError);
+                conn.phase = Phase::Failed;
+                events.logs += 1;
+                return;
+            }
+            if have.len() < PREFACE.len() {
+                return;
+            }
+            let settings = conn.config.settings();
+            conn.out.extend_from_slice(&settings);
+            // The first SETTINGS is counted ahead of its frame too.
+            conn.count(h2::SETTINGS_RECEIVED);
+            conn.preface_seen = true;
+            conn.phase = Phase::Settings;
+            at = PREFACE.len();
+        }
+        let old_window = conn.peer_window;
+        let mut frames = conn.config.frames_at_once;
+        let mut resets = conn.config.rst_at_once;
+        loop {
+            if conn.phase >= Phase::Error || conn.output_full() {
+                break;
+            }
+            let step = match self.frame {
+                Some(current) => self.payload(conn, parsing, &mut at, current, events),
+                None => self.header(conn, &mut at, events),
+            };
+            match step {
+                Step::Done => {}
+                Step::Wait | Step::Stop => break,
+            }
+            if self.frame.is_none() && at < self.buffer.len() {
+                if conn.current_type == frame_type::RST_STREAM && resets != 0 {
+                    resets -= 1;
+                    if resets == 0 {
+                        events.yielded = true;
+                        break;
+                    }
+                }
+                if frames != 0 {
+                    frames -= 1;
+                    if frames == 0 {
+                        events.yielded = true;
+                        break;
+                    }
+                }
+            }
+        }
+        self.buffer.drain(..at);
+        // The updates which are due go out ahead of a GOAWAY.
+        if conn.phase < Phase::Failed {
+            if conn.update_stream_window() {
+                conn.send_stream_window();
+            }
+            conn.send_connection_window();
+        }
+        if old_window != conn.peer_window {
+            for stream in conn.streams.values() {
+                stream.writable.notify_one();
+            }
+        }
+    }
+
+    fn header(&mut self, conn: &mut Conn, at: &mut usize, events: &mut Events) -> Step {
+        let rest = &self.buffer[*at..];
+        let Some(header) = FrameHeader::parse(rest) else {
+            return Step::Wait;
+        };
+        let log_alone = |conn: &Conn, events: &mut Events| {
+            if conn.streams.is_empty() {
+                events.logs += 1;
+            }
+        };
+        if conn.phase == Phase::Settings {
+            // Nothing is said before the settings are in.
+            let error = if header.sid != 0
+                || header.ft != frame_type::SETTINGS
+                || header.flags & flag::ACK != 0
+            {
+                Some(ErrorCode::ProtocolError)
+            } else if header.len as usize > conn.config.bufsize {
+                Some(ErrorCode::FrameSizeError)
+            } else {
+                None
+            };
+            if let Some(error) = error {
+                conn.glitch(1);
+                conn.fail(error);
+                conn.phase = Phase::Failed;
+                events.logs += 1;
+                return Step::Stop;
+            }
+        } else {
+            if header.len as usize > conn.config.bufsize {
+                conn.glitch(1);
+                conn.fail(ErrorCode::FrameSizeError);
+                log_alone(conn, events);
+                return Step::Stop;
+            }
+            if conn.update_stream_window() && conn.current != header.sid {
+                conn.send_stream_window();
+            }
+        }
+        let mut length = header.len;
+        let mut pad = 0;
+        let mut skipped = HEADER;
+        if frame_type::is_padded(header.ft) && header.flags & flag::PADDED != 0 {
+            if length < 1 {
+                conn.glitch(1);
+                conn.fail(ErrorCode::FrameSizeError);
+                events.logs += 1;
+                return Step::Stop;
+            }
+            let Some(&first) = rest.get(HEADER) else {
+                return Step::Wait;
+            };
+            let padding = match padding_length(header, first) {
+                Ok(n) => n,
+                Err(error) => {
+                    conn.glitch(1);
+                    conn.fail(error);
+                    events.logs += 1;
+                    return Step::Stop;
+                }
+            };
+            length -= 1;
+            pad = padding as usize;
+            skipped += 1;
+            if header.ft == frame_type::DATA {
+                conn.received_data(1);
+            }
+        }
+        *at += skipped;
+        conn.current = header.sid;
+        conn.current_type = header.ft;
+        self.frame = Some(Current {
+            ft: header.ft,
+            flags: header.flags,
+            sid: header.sid,
+            left: length as usize,
+            pad,
+            skip: false,
+        });
+        let checked = FrameHeader {
+            len: length,
+            ..header
+        };
+        if let Err(error) = check_frame(checked, Direction::Request, conn.config.bufsize as u32) {
+            conn.glitch(1);
+            conn.fail(error);
+            events.logs += 1;
+            return Step::Stop;
+        }
+        if header.ft == frame_type::HEADERS {
+            conn.idle_start = tokio::time::Instant::now();
+        }
+        Step::Done
+    }
+
+    /// The bytes of the current frame which are there.
+    fn drop_frame(&mut self, at: &mut usize, mut current: Current) -> Step {
+        let take = current.left.min(self.buffer.len() - *at);
+        *at += take;
+        current.left -= take;
+        if current.left == 0 {
+            self.frame = None;
+            Step::Done
+        } else {
+            current.skip = true;
+            self.frame = Some(current);
+            Step::Wait
+        }
+    }
+
+    fn payload(
+        &mut self,
+        conn: &mut Conn,
+        parsing: &Parsing,
+        at: &mut usize,
+        current: Current,
+        events: &mut Events,
+    ) -> Step {
+        if current.skip {
+            return self.drop_frame(at, current);
+        }
+        let sid = current.sid;
+        let lookup = conn.lookup(sid);
+        if let Err(stream_error) = self.check_state(conn, current, lookup, events) {
+            return match stream_error {
+                Some(code) => self.reset_stream(conn, at, current, code),
+                None => Step::Stop,
+            };
+        }
+        let available = self.buffer.len() - *at;
+        let whole = available >= current.left;
+        if whole {
+            let counted = match current.ft {
+                frame_type::SETTINGS => Some(h2::SETTINGS_RECEIVED),
+                frame_type::DATA => Some(h2::DATA_RECEIVED),
+                frame_type::RST_STREAM => Some(h2::RST_RECEIVED),
+                frame_type::GOAWAY => Some(h2::GOAWAY_RECEIVED),
+                _ => None,
+            };
+            if let Some(what) = counted {
+                conn.count(what);
+            }
+        }
+        match current.ft {
+            frame_type::SETTINGS => {
+                if current.flags & flag::ACK != 0 {
+                    if current.left != 0 {
+                        return self.fail(conn, ErrorCode::FrameSizeError, events);
+                    }
+                    return self.drop_frame(at, current);
+                }
+                if !whole {
+                    return Step::Wait;
+                }
+                let payload = self.buffer[*at..*at + current.left].to_vec();
+                for (id, value) in settings(&payload) {
+                    let refused = check_setting(id, value).err();
+                    match id {
+                        setting::INITIAL_WINDOW_SIZE => {
+                            if refused.is_some() {
+                                conn.glitch(1);
+                                return self.fail(conn, ErrorCode::FlowControlError, events);
+                            }
+                            if conn.phase != Phase::Settings
+                                && value < conn.peer_window
+                                && conn.glitch(1)
+                            {
+                                return self.fail(conn, ErrorCode::EnhanceYourCalm, events);
+                            }
+                            conn.peer_window = value;
+                        }
+                        _ if refused.is_some() => {
+                            conn.glitch(1);
+                            return self.fail(conn, ErrorCode::ProtocolError, events);
+                        }
+                        setting::MAX_FRAME_SIZE => conn.peer_frame_size = value,
+                        setting::HEADER_TABLE_SIZE => conn.table_size_update = true,
+                        setting::ENABLE_CONNECT_PROTOCOL if value == 1 => conn.peer_connect = true,
+                        _ => {}
+                    }
+                }
+                conn.phase = Phase::Open;
+                conn.settings_ack();
+                self.drop_frame(at, current)
+            }
+            frame_type::PING => {
+                if !whole {
+                    return Step::Wait;
+                }
+                if current.flags & flag::ACK == 0 {
+                    let mut payload = [0; 8];
+                    payload.copy_from_slice(&self.buffer[*at..*at + 8]);
+                    conn.frame(frame_type::PING, flag::ACK, 0, &payload);
+                }
+                self.drop_frame(at, current)
+            }
+            frame_type::WINDOW_UPDATE => {
+                if !whole {
+                    return Step::Wait;
+                }
+                let increment = self.word(*at) & 0x7fff_ffff;
+                if let Some(code) = window_update(conn, sid, increment) {
+                    return match code {
+                        Ok(code) => self.reset_stream(conn, at, current, code),
+                        Err(code) => {
+                            conn.fail(code);
+                            Step::Stop
+                        }
+                    };
+                }
+                self.drop_frame(at, current)
+            }
+            frame_type::CONTINUATION => {
+                conn.glitch(1);
+                self.fail(conn, ErrorCode::ProtocolError, events)
+            }
+            frame_type::HEADERS => self.headers(conn, parsing, at, current, events),
+            frame_type::DATA => self.data(conn, at, current),
+            frame_type::PRIORITY => {
+                if !whole {
+                    return Step::Wait;
+                }
+                if self.word(*at) & 0x7fff_ffff == sid {
+                    conn.glitch(1);
+                    conn.count(h2::CONNECTION_ERRORS);
+                    conn.fail(ErrorCode::ProtocolError);
+                    return Step::Stop;
+                }
+                self.drop_frame(at, current)
+            }
+            frame_type::RST_STREAM => {
+                if !whole {
+                    return Step::Wait;
+                }
+                let code = self.word(*at);
+                if !reset_received(conn, sid, code) {
+                    return Step::Stop;
+                }
+                self.drop_frame(at, current)
+            }
+            frame_type::GOAWAY => {
+                if !whole {
+                    return Step::Wait;
+                }
+                conn.error = ErrorCode::from_code(self.word(*at + 4)).unwrap_or(conn.error);
+                if conn.last_sid.is_none() {
+                    conn.last_sid = Some(conn.max_id);
+                }
+                self.drop_frame(at, current)
+            }
+            _ => self.drop_frame(at, current),
+        }
+    }
+
+    fn word(&self, at: usize) -> u32 {
+        let mut bytes = [0; 4];
+        bytes.copy_from_slice(&self.buffer[at..at + 4]);
+        u32::from_be_bytes(bytes)
+    }
+
+    /// A connection error which C logs for the session.
+    fn fail(&mut self, conn: &mut Conn, code: ErrorCode, events: &mut Events) -> Step {
+        conn.fail(code);
+        events.logs += 1;
+        Step::Stop
+    }
+
+    /// Answers a stream error with RST_STREAM and drops the rest of the frame
+    /// (`h2c_send_rst_stream`).
+    fn reset_stream(
+        &mut self,
+        conn: &mut Conn,
+        at: &mut usize,
+        current: Current,
+        code: ErrorCode,
+    ) -> Step {
+        reset(conn, current.sid, current.ft, code);
+        self.drop_frame(at, current)
+    }
+
+    /// Whether the frame may come in the state of its stream. The error is
+    /// that of the stream, `None` one of the connection.
+    fn check_state(
+        &self,
+        conn: &mut Conn,
+        current: Current,
+        lookup: Lookup,
+        events: &mut Events,
+    ) -> Result<(), Option<ErrorCode>> {
+        use frame_type::{CONTINUATION, DATA, HEADERS, PRIORITY, PUSH_PROMISE, RST_STREAM};
+        let Current { ft, sid, left, .. } = current;
+        let head = matches!(ft, HEADERS | PUSH_PROMISE | CONTINUATION);
+        let harmless = matches!(ft, RST_STREAM | PRIORITY | frame_type::WINDOW_UPDATE);
+        // A dummy stream stands for those which are gone: reset by the
+        // client (`h2_closed_stream`).
+        let (state, flags) = match lookup {
+            Lookup::Idle => {
+                if ft != HEADERS && ft != PRIORITY {
+                    conn.glitch(1);
+                    conn.count(h2::CONNECTION_ERRORS);
+                    conn.fail(ErrorCode::ProtocolError);
+                    events.logs += u32::from(conn.open == 0);
+                    return Err(None);
+                }
+                return Ok(());
+            }
+            Lookup::Gone => (
+                State::Closed,
+                Flags {
+                    reset_received: true,
+                    ..Flags::default()
+                },
+            ),
+            Lookup::Live => conn
+                .streams
+                .get(&sid)
+                .map_or((State::Closed, Flags::default()), |s| (s.state, s.flags)),
+        };
+        if state == State::HalfClosedRemote && !harmless {
+            conn.glitch(1);
+            if head {
+                conn.count(h2::CONNECTION_ERRORS);
+                conn.fail(ErrorCode::ProtocolError);
+                return Err(None);
+            }
+            stream_error(conn, sid, ErrorCode::StreamClosed);
+            return Err(Some(ErrorCode::StreamClosed));
+        }
+        if state == State::Closed && sid != 0 {
+            if head {
+                conn.glitch(1);
+                conn.fail(ErrorCode::StreamClosed);
+                return Err(None);
+            }
+            if flags.reset_received && !harmless {
+                if ft == DATA {
+                    conn.unacked = conn.unacked.saturating_add(left as u32);
+                }
+                conn.glitch(1);
+                stream_error(conn, sid, ErrorCode::StreamClosed);
+                return Err(Some(ErrorCode::StreamClosed));
+            }
+            if lookup == Lookup::Live && !flags.reset_sent && !harmless {
+                conn.glitch(1);
+                conn.fail(ErrorCode::StreamClosed);
+                return Err(None);
+            }
+        }
+        Ok(())
+    }
+
+    fn data(&mut self, conn: &mut Conn, at: &mut usize, current: Current) -> Step {
+        let sid = current.sid;
+        let length = current.left - current.pad.min(current.left);
+        // With the whole frame the stream can take it all.
+        if self.buffer.len() - *at < current.left {
+            return Step::Wait;
+        }
+        // Held data is bounded by the receive buffers of the connection.
+        let budget = conn.config.rx_buffers as usize * conn.config.buffer_payload as usize;
+        if conn.held != 0 && conn.held + length > budget {
+            return Step::Wait;
+        }
+        let end = current.flags & flag::END_STREAM != 0;
+        let failure = match conn.streams.get(&sid) {
+            Some(s) if !matches!(s.state, State::Open | State::HalfClosedLocal) => {
+                Some(ErrorCode::StreamClosed)
+            }
+            Some(s) if s.flags.content_length && length as u64 > s.body_len => {
+                conn.glitch(1);
+                Some(ErrorCode::ProtocolError)
+            }
+            Some(s) if s.flags.tunnel_aborted && s.flags.end_sent && (length != 0 || !end) => {
+                Some(ErrorCode::Cancel)
+            }
+            Some(_) => None,
+            None => Some(ErrorCode::StreamClosed),
+        };
+        if let Some(code) = failure {
+            // The connection's window has taken it all the same.
+            conn.unacked = conn.unacked.saturating_add(current.left as u32);
+            stream_error(conn, sid, code);
+            return self.reset_stream(conn, at, current, code);
+        }
+        conn.received_data(current.left as u32);
+        let data = self.buffer[*at..*at + length].to_vec();
+        if let Some(stream) = conn.streams.get_mut(&sid) {
+            stream.body_len = stream.body_len.saturating_sub(length as u64);
+            if length != 0 {
+                stream.rx.length += length;
+                conn.held += length;
+                stream.rx.data.push_back(data);
+            }
+            stream.readable.notify_one();
+        }
+        if end {
+            conn.end_received(sid);
+            let short = conn
+                .streams
+                .get(&sid)
+                .is_some_and(|s| s.flags.content_length && s.body_len != 0);
+            if short {
+                conn.glitch(1);
+                stream_error(conn, sid, ErrorCode::ProtocolError);
+                return self.reset_stream(conn, at, current, ErrorCode::ProtocolError);
+            }
+        }
+        self.drop_frame(at, current)
+    }
+
+    /// The payload of HEADERS and of the CONTINUATION frames which follow
+    /// (`h2c_dec_hdrs`). What has arrived of them is taken off the buffer and
+    /// joined, so that their headers take no room.
+    fn header_block(
+        &mut self,
+        conn: &mut Conn,
+        at: &mut usize,
+        current: Current,
+    ) -> Result<HeaderBlock, ErrorCode> {
+        if !self.joining {
+            if self.buffer.len() - *at < current.left {
+                return Ok(HeaderBlock::Incomplete);
+            }
+            let length = current.left - current.pad.min(current.left);
+            self.block.clear();
+            self.block
+                .extend_from_slice(&self.buffer[*at..*at + length]);
+            *at += current.left;
+            self.joining = true;
+            self.ended = current.flags & flag::END_HEADERS != 0;
+        }
+        // Counted anew each time more has arrived, as C does.
+        let mut fragments = 0;
+        while !self.ended {
+            let rest = &self.buffer[*at..];
+            let Some(next) = FrameHeader::parse(rest) else {
+                return Ok(HeaderBlock::Incomplete);
+            };
+            if next.ft != frame_type::CONTINUATION || next.sid != current.sid {
+                conn.glitch(1);
+                return Err(ErrorCode::ProtocolError);
+            }
+            if next.len as usize > conn.config.bufsize {
+                conn.glitch(1);
+                return Err(ErrorCode::FrameSizeError);
+            }
+            let Some(payload) = rest.get(HEADER..HEADER + next.len as usize) else {
+                return Ok(HeaderBlock::Incomplete);
+            };
+            self.ended = next.flags & flag::END_HEADERS != 0;
+            self.block.extend_from_slice(payload);
+            *at += HEADER + next.len as usize;
+            fragments += 1;
+        }
+        self.joining = false;
+        Ok(HeaderBlock::Complete { fragments })
+    }
+
+    fn headers(
+        &mut self,
+        conn: &mut Conn,
+        parsing: &Parsing,
+        at: &mut usize,
+        current: Current,
+        events: &mut Events,
+    ) -> Step {
+        let sid = current.sid;
+        conn.count(h2::HEADERS_RECEIVED);
+        let exists = sid <= conn.max_id;
+        if !exists {
+            if sid & 1 == 0 {
+                conn.glitch(1);
+                events.logs += 1;
+                conn.count(h2::CONNECTION_ERRORS);
+                conn.fail(ErrorCode::ProtocolError);
+                return Step::Stop;
+            }
+            if self.too_many {
+                return Step::Wait;
+            }
+            let most = conn.config.max_total_streams;
+            if most != 0 && conn.total_streams >= most.saturating_add(conn.config.streams) {
+                conn.glitch(1);
+                events.logs += 1;
+                conn.fail(ErrorCode::EnhanceYourCalm);
+                return Step::Stop;
+            }
+        }
+        // Trailers go into the stream's buffer once the data is out of it
+        // (`H2_CF_DEM_SFULL`).
+        if exists
+            && conn
+                .streams
+                .get(&sid)
+                .is_some_and(|s| s.state < State::Error && s.rx.length != 0)
+        {
+            return Step::Wait;
+        }
+        let fragments = match self.header_block(conn, at, current) {
+            Ok(HeaderBlock::Complete { fragments }) => fragments,
+            Ok(HeaderBlock::Incomplete) => {
+                // A block which fills the buffer can never be complete.
+                let joined = if self.joining { self.block.len() } else { 0 };
+                if joined + (self.buffer.len() - *at) >= conn.config.bufsize {
+                    self.seen(conn, sid);
+                    conn.fail(ErrorCode::InternalError);
+                    events.logs += 1;
+                    return Step::Stop;
+                }
+                return Step::Wait;
+            }
+            Err(error) => {
+                self.seen(conn, sid);
+                conn.fail(error);
+                events.logs += 1;
+                return Step::Stop;
+            }
+        };
+        let block = std::mem::take(&mut self.block);
+        let mut fields = &block[..];
+        if current.flags & flag::PRIORITY != 0 {
+            let error = if fields.len() < 5 {
+                Some(ErrorCode::FrameSizeError)
+            } else if u32::from_be_bytes([fields[0], fields[1], fields[2], fields[3]]) == sid {
+                Some(ErrorCode::ProtocolError)
+            } else {
+                None
+            };
+            if let Some(error) = error {
+                conn.glitch(1);
+                self.seen(conn, sid);
+                events.logs += 1;
+                conn.fail(error);
+                return Step::Stop;
+            }
+            fields = &fields[5..];
+        }
+        let list_size = 2 * parsing.options.max_headers;
+        let Ok(list) = conn.decoder.decode(fields, list_size, conn.config.bufsize) else {
+            conn.glitch(1);
+            self.seen(conn, sid);
+            events.logs += 1;
+            conn.fail(ErrorCode::CompressionError);
+            return Step::Stop;
+        };
+        self.frame = None;
+        let end = current.flags & flag::END_STREAM != 0;
+        let mut checks = Checks::new(&parsing.options);
+        if exists {
+            trailer_block(conn, sid, &list, end, &mut checks, parsing, events);
+        } else {
+            self.request(conn, parsing, sid, &list, end, &mut checks, events);
+        }
+        // Many fragments of little data each are suspicious.
+        if fragments > 4
+            && fragments as usize > block.len() / 1024
+            && conn.glitch(fragments.div_ceil(16))
+        {
+            return Step::Stop;
+        }
+        let most = conn.config.max_total_streams;
+        if most != 0 && conn.total_streams >= most {
+            conn.limit_streams();
+        }
+        Step::Done
+    }
+
+    /// Counts a new stream id (`h2c_frt_handle_headers`).
+    fn seen(&self, conn: &mut Conn, sid: u32) {
+        if sid > conn.max_id {
+            conn.max_id = sid;
+            conn.total_streams += 1;
+        }
+    }
+
+    /// A HEADERS frame which opens a stream (`h2c_frt_handle_headers`).
+    #[allow(clippy::too_many_arguments)]
+    fn request(
+        &mut self,
+        conn: &mut Conn,
+        parsing: &Parsing,
+        sid: u32,
+        list: &[hap_http::header_list::Header<'_>],
+        end: bool,
+        checks: &mut Checks<'_>,
+        events: &mut Events,
+    ) {
+        let mut flags = MsgFlags::default();
+        if !end {
+            flags.set(MsgFlags::BODY);
+        }
+        if conn.config.websocket {
+            flags.set(MsgFlags::EXT_CONN_OK);
+        }
+        let mut body_len = 0;
+        let mut message = Message::new(parsing.capacity);
+        let converted = hap_http::h2::request(
+            list,
+            &mut message,
+            &mut flags,
+            &mut body_len,
+            parsing.relaxed,
+            checks,
+        );
+        let tunnel = flags.has(MsgFlags::BODY_TUNNEL);
+        let declared = !end && flags.has(MsgFlags::BODY_CL);
+        let ok = converted.is_ok_and(|r| !r.parsing_error)
+            && message.free() >= parsing.max_rewrite + BLOCK_OVERHEAD
+            && !(end && flags.has(MsgFlags::BODY_CL) && body_len > 0);
+        // The glitch is counted ahead of the stream id, which from here on is
+        // that of a stream however it ends.
+        if !ok {
+            conn.glitch(1);
+        }
+        self.seen(conn, sid);
+        if !ok {
+            conn.count(h2::STREAM_ERRORS);
+            events.stream_logs += 1;
+            if conn.phase < Phase::Error {
+                reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+            }
+            return;
+        }
+        if conn.open >= conn.config.streams {
+            conn.glitch(1);
+            events.stream_logs += 1;
+            reset(conn, sid, frame_type::HEADERS, ErrorCode::RefusedStream);
+            return;
+        }
+        if end || tunnel {
+            message.set_eom();
+        }
+        let stream = H2s {
+            state: State::Open,
+            flags: Flags {
+                tunnel,
+                extended_connect: flags.has(MsgFlags::EXT_CONNECT),
+                content_length: declared,
+                bodyless_response: flags.has(MsgFlags::BODYLESS_RSP),
+                ..Flags::default()
+            },
+            error: ErrorCode::NoError,
+            window: 0,
+            body_len: if declared { body_len } else { u64::MAX },
+            received_offset: 0,
+            advertised: u64::from(conn.config.initial_window),
+            rx: Received::default(),
+            started: false,
+            gone: false,
+            malformed: false,
+            readable: Default::default(),
+            writable: Default::default(),
+        };
+        conn.streams.insert(sid, stream);
+        conn.open += 1;
+        conn.count(h2::OPEN_STREAMS);
+        conn.count(h2::STREAMS);
+        conn.attached += 1;
+        if end {
+            conn.end_received(sid);
+        } else {
+            conn.count_receiving(sid);
+        }
+        if conn.attached > conn.config.streams {
+            self.too_many = true;
+        }
+        events.new.push(Head {
+            sid,
+            message,
+            hardening: (checks.found, checks.fixed),
+        });
+    }
+}
+
+/// A later HEADERS frame of a stream: its trailers.
+fn trailer_block(
+    conn: &mut Conn,
+    sid: u32,
+    list: &[hap_http::header_list::Header<'_>],
+    end: bool,
+    checks: &mut Checks<'_>,
+    parsing: &Parsing,
+    events: &mut Events,
+) {
+    let Some(stream) = conn.streams.get(&sid).filter(|s| s.state < State::Error) else {
+        conn.glitch(1);
+        events.stream_logs += 1;
+        let code = match conn.streams.get(&sid) {
+            Some(s) if s.state == State::Error => s.error,
+            _ => ErrorCode::ProtocolError,
+        };
+        reset(conn, sid, frame_type::HEADERS, code);
+        return;
+    };
+    if stream.flags.tunnel || stream.flags.tunnel_aborted {
+        conn.glitch(1);
+        stream_error(conn, sid, ErrorCode::ProtocolError);
+        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        return;
+    }
+    if !end {
+        conn.glitch(1);
+        events.logs += 1;
+        conn.count(h2::CONNECTION_ERRORS);
+        conn.fail(ErrorCode::ProtocolError);
+        return;
+    }
+    let mut message = Message::new(parsing.capacity);
+    if trailers_to_message(list, &mut message, false, checks).is_err() {
+        conn.glitch(1);
+        events.stream_logs += 1;
+        if let Some(stream) = conn.streams.get_mut(&sid) {
+            stream.malformed = true;
+        }
+        stream_error(conn, sid, ErrorCode::ProtocolError);
+        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        return;
+    }
+    let short = stream.flags.content_length && stream.body_len != 0;
+    if short {
+        stream_error(conn, sid, ErrorCode::ProtocolError);
+        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        return;
+    }
+    if let Some(stream) = conn.streams.get_mut(&sid) {
+        stream.rx.trailers = Some(message);
+    }
+    conn.end_received(sid);
+}
+
+/// Marks the stream as broken; the first error stays (`h2s_error`).
+pub fn stream_error(conn: &mut Conn, sid: u32, code: ErrorCode) {
+    if let Some(stream) = conn.streams.get_mut(&sid)
+        && stream.state < State::Error
+    {
+        stream.error = code;
+        stream.state = State::Error;
+        stream.gone = true;
+        stream.readable.notify_one();
+        stream.writable.notify_one();
+    }
+}
+
+/// Sends RST_STREAM for the stream of the frame at hand, whose type is `ft`,
+/// never in answer to one.
+pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) {
+    let code = conn
+        .streams
+        .get(&sid)
+        .filter(|s| s.state == State::Error)
+        .map_or(code, |s| s.error);
+    if ft != frame_type::RST_STREAM {
+        conn.rst(sid, code);
+    }
+    if let Some(stream) = conn.streams.get_mut(&sid) {
+        stream.flags.reset_sent = true;
+        stream.gone = true;
+        conn.close(sid);
+    }
+}
+
+/// A WINDOW_UPDATE. An error of the stream is `Ok`, one of the connection
+/// `Err`.
+fn window_update(
+    conn: &mut Conn,
+    sid: u32,
+    increment: u32,
+) -> Option<Result<ErrorCode, ErrorCode>> {
+    let increment = i64::from(increment);
+    const MOST: i64 = (1 << 31) - 1;
+    if sid != 0 {
+        let peer = i64::from(conn.peer_window);
+        let stream = conn.streams.get_mut(&sid)?;
+        if stream.state >= State::Error {
+            return None;
+        }
+        let window = peer + stream.window;
+        let error = if increment == 0 {
+            Some(ErrorCode::ProtocolError)
+        } else if window >= 0 && window + increment > MOST {
+            Some(ErrorCode::FlowControlError)
+        } else {
+            None
+        };
+        if let Some(code) = error {
+            conn.glitch(1);
+            stream_error(conn, sid, code);
+            return Some(Ok(code));
+        }
+        stream.window += increment;
+        stream.writable.notify_one();
+    } else {
+        let error = if increment == 0 {
+            Some(ErrorCode::ProtocolError)
+        } else if conn.window >= 0 && conn.window + increment > MOST {
+            Some(ErrorCode::FlowControlError)
+        } else {
+            None
+        };
+        if let Some(code) = error {
+            conn.glitch(1);
+            return Some(Err(code));
+        }
+        conn.window += increment;
+        conn.wake_sender();
+    }
+    None
+}
+
+/// An RST_STREAM. False when it was one glitch too many.
+fn reset_received(conn: &mut Conn, sid: u32, code: u32) -> bool {
+    let Some(stream) = conn.streams.get_mut(&sid) else {
+        return true;
+    };
+    if stream.state == State::Closed {
+        return true;
+    }
+    stream.error = ErrorCode::from_code(code).unwrap_or(ErrorCode::NoError);
+    stream.flags.reset_received = true;
+    stream.gone = true;
+    let started = stream.started;
+    conn.close(sid);
+    // A request cancelled before it was looked at is what floods do.
+    started || !conn.glitch(1)
+}

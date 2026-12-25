@@ -13,7 +13,6 @@ use std::time::Duration;
 use hap_net::{
     AcceptAction, AcceptError, AcceptOptions, Accepted, ClientOptions, Listener, Pending, Receiver,
 };
-use hap_sample::vars::Vars;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep};
 
@@ -415,9 +414,9 @@ pub async fn run(shared: Arc<Shared>, thread: ThreadInfo, socket: Socket, receiv
                     idle: None,
                     listener: number,
                     socket: socket.at,
-                    vars: Vars::default(),
+                    vars: Default::default(),
                     private: Default::default(),
-                    prefer_last: false,
+                    prefer_last: Default::default(),
                     tlvs: Vec::new(),
                     tls: None,
                 };

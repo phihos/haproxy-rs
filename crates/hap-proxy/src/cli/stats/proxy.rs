@@ -113,6 +113,15 @@ impl Line {
         }
     }
 
+    /// What HTTP/2 has counted for a frontend.
+    fn http2(&mut self, c: &Frontend) {
+        // They are the first group.
+        for (at, (value, &(_, _, gauge))) in c.h2.iter().zip(columns::H2).enumerate() {
+            let tags = if gauge { GAUGE } else { COUNTER };
+            self.fields[PROXY.len() + at] = Some(Field::u64(tags, *value));
+        }
+    }
+
     /// The protocols' columns, which count nothing but the handshakes.
     fn protocols(&mut self, object: u8) {
         let mut at = PROXY.len();
@@ -181,6 +190,7 @@ fn front_counter(at: usize, c: &Frontend, now: u64, http: bool) -> Option<Field>
         px::WREW => count(c.failed_rewrites),
         px::EINT => count(c.internal_errors),
         px::H1SESS => count(c.h1_sessions),
+        px::H2SESS => count(c.h2_sessions),
         px::COMP_IN => count(c.compressed_in),
         px::COMP_OUT => count(c.compressed_out),
         px::COMP_BYP => count(c.bypassed),
@@ -299,7 +309,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
     line.set(px::RATE_MAX, Field::u32(MAXIMUM, c.session_rate.max));
     line.set(px::REQ_RATE_MAX, Field::u32(MAXIMUM, c.request_rate.max));
     line.set(px::CONN_RATE_MAX, Field::u32(MAXIMUM, c.conn_rate.max));
-    let other = c.sessions.saturating_sub(c.h1_sessions);
+    let other = c.sessions.saturating_sub(c.h1_sessions + c.h2_sessions);
     line.set(px::SESS_OTHER, Field::u64(COUNTER, other));
     line.protocols(FE);
     line.handshakes(
@@ -307,6 +317,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
         c.ssl_reused_sessions,
         c.ssl_failed_handshakes,
     );
+    line.http2(&c);
     line
 }
 

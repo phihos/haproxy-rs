@@ -315,6 +315,7 @@ async fn content_rules<'a, C: Client>(
     match content::inspect_request(stream, client, lists, proxy).await {
         Decision::Accept => Ok(()),
         Decision::Reject => {
+            client.kill();
             stream.count_content_refusal(false);
             // No status was decided, which counts as one of no class.
             stream.front(|c| c.responses[0] += 1);
@@ -481,6 +482,9 @@ async fn http_process<'a, C: Client>(
                 return Ok(());
             }
             verdict => {
+                if matches!(verdict, Verdict::Reject) {
+                    client.kill();
+                }
                 stream.count_verdict(&verdict, Phase::Request);
                 match intercept(verdict, Phase::Request) {
                     Some(end @ (Intercept::Tarpit(_) | Intercept::Reply(_, [b'P', _]))) => {

@@ -80,7 +80,7 @@ class Server:
     def __init__(self, script):
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
-        self.sock.listen(16)
+        self.sock.listen(256)
         self.port = self.sock.getsockname()[1]
         self.script = script
         self.seen = []

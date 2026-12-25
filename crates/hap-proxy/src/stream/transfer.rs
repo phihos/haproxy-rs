@@ -62,6 +62,11 @@ enum ResponseError<'a> {
     ClientGone,
     /// Its status is one of `retry-on`.
     Status,
+    /// The client took nothing for `timeout client`; `true` once the whole
+    /// response was in.
+    ClientTimeout(bool),
+    /// A multiplexed client gave the stream up with the whole response in.
+    ClientGoneLast,
     /// A rule replaces the response.
     Rule(Intercept<'a>),
 }
@@ -71,6 +76,7 @@ impl From<SendError> for ResponseError<'_> {
         match error {
             SendError::Unwritable => ResponseError::Unwritable,
             SendError::Gone => ResponseError::ClientGone,
+            SendError::TimedOut => ResponseError::ClientTimeout(false),
         }
     }
 }
@@ -184,14 +190,17 @@ pub(super) async fn answer<C: Client>(
     }
     let shared = stream.shared.clone();
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    let drains = client.drains();
     let complete = {
         let (mut request, mut response) = client.split();
         stream.sent.res_out += log::payload(&message);
         if response.send(&mut message, 0, timeout).await.is_err() {
             return Outcome::Close;
         }
-        stream.record.bytes_in += drain_request(&mut request, &shared, timeout).await;
-        request.complete()
+        if drains {
+            stream.record.bytes_in += drain_request(&mut request, &shared, timeout).await;
+        }
+        request.complete() || !drains
     };
     if complete && client.keeps_alive() {
         Outcome::KeepAlive
@@ -232,7 +241,8 @@ pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
 
 pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
     if stream.client_left {
-        stream.status = 400;
+        // A stream reset before anything was looked at has no status.
+        stream.status = if stream.unanswered { 0 } else { 400 };
         stream.end(b"CR");
         return Outcome::Close;
     }
@@ -432,13 +442,13 @@ async fn connect_failed<C: Client>(
 fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
     let backend = &stream.shared.proxies[stream.backend];
     let wanted =
-        stream.session.prefer_last || backend.options.on.contains(Flags::PREFER_LAST_SERVER);
+        stream.session.prefer_last.get() || backend.options.on.contains(Flags::PREFER_LAST_SERVER);
     if !wanted || balance::hashes(&backend.balance) {
         return None;
     }
     let state = &stream.shared.states[stream.backend];
     let (servers, load) = (&state.servers, state.balancer.load());
-    let insists = stream.session.prefer_last;
+    let insists = stream.session.prefer_last.get();
     // `max-keep-alive-queue`, less one.
     let patience = backend.connections.max_keep_alive_queue;
     stream.session.private.server_in(stream.backend, |server| {
@@ -801,7 +811,7 @@ async fn forward<C: Client>(
                     UploadError::ServerStalled | UploadError::Client(RequestError::TimedOut)
                 ))
             );
-            if unread {
+            if unread && client.drains() {
                 let (mut request, _) = client.split();
                 stream.record.bytes_in +=
                     drain_request(&mut request, &shared, client_timeout).await;
@@ -862,7 +872,10 @@ async fn forward<C: Client>(
             response_failed(stream, client, &progress, error).await
         }
         (None, Some(Err(UploadError::Client(error)))) => {
-            request_failed(stream, client, &progress, error).await
+            // A multiplexed stream knows that only the client's side is left
+            // once the whole response is in.
+            let last = back.parser.is_done() && !client.drains();
+            request_failed(stream, client, &progress, (error, last)).await
         }
         (None, Some(Err(UploadError::ServerStalled))) => {
             stream.end(if progress.head_sent.get() {
@@ -887,7 +900,11 @@ fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
         ResponseError::ServerTimeout => on.contains(RetryOn::TIMEOUT),
         ResponseError::Invalid | ResponseError::Truncated => on.contains(RetryOn::JUNK_RESPONSE),
         ResponseError::Status => true,
-        ResponseError::Unwritable | ResponseError::ClientGone | ResponseError::Rule(_) => false,
+        ResponseError::Unwritable
+        | ResponseError::ClientGone
+        | ResponseError::ClientTimeout(_)
+        | ResponseError::ClientGoneLast
+        | ResponseError::Rule(_) => false,
     }
 }
 
@@ -954,6 +971,14 @@ async fn response_failed<C: Client>(
         ResponseError::ClientGone => (b'C', None),
         // Not retried after all.
         ResponseError::Status => return Outcome::Close,
+        ResponseError::ClientGoneLast => {
+            stream.end(b"CL");
+            return Outcome::Close;
+        }
+        ResponseError::ClientTimeout(last) => {
+            stream.end(&[b'c', if last { b'L' } else { phase }]);
+            return Outcome::Close;
+        }
         ResponseError::Rule(intercept) => {
             // Nothing can be said once the response is under way.
             if started {
@@ -974,11 +999,15 @@ async fn request_failed<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     progress: &Progress,
-    error: RequestError,
+    (error, last): (RequestError, bool),
 ) -> Outcome {
     let started = progress.head_sent.get();
     // The server is connected: what is missing is its response or the rest.
-    let phase = if started { b'D' } else { b'H' };
+    let phase = match (started, last) {
+        (false, _) => b'H',
+        (true, false) => b'D',
+        (true, true) => b'L',
+    };
     let (cause, status) = match error {
         RequestError::Closed | RequestError::Reset => (b'C', 400),
         // C answers an upload that stalls as it does one that is cut off.
@@ -1252,7 +1281,7 @@ async fn receive_response<'r>(
             stream.status = status;
             if ties_connection(status, &stream.response) {
                 stream.server_private = true;
-                stream.session.prefer_last = true;
+                stream.session.prefer_last.set(true);
             }
             stream.record.server_status = Some(status);
             back.server_response(status, parser.flags(), shared.closing(stream.backend));
@@ -1397,7 +1426,17 @@ async fn receive_response<'r>(
                 client.early_data();
             }
             stream.sent.res_out += log::payload(message);
-            client.send(message, more, client_timeout).await?;
+            let multiplexed = client.multiplexed();
+            client
+                .send(message, more, client_timeout)
+                .await
+                .map_err(|error| match error {
+                    SendError::TimedOut => ResponseError::ClientTimeout(parser.is_done()),
+                    SendError::Gone if parser.is_done() && multiplexed => {
+                        ResponseError::ClientGoneLast
+                    }
+                    error => error.into(),
+                })?;
             progress.client_took.set(Some(Instant::now()));
             if client.complete() {
                 if let Some(filters) = &filters {

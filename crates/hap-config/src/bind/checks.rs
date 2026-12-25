@@ -700,7 +700,11 @@ impl BindLine {
                     }),
                 "bind crt with a key that rustls cannot sign with",
             ),
-            (self.mux.is_some_and(|m| m.name != "h1"), "bind proto"),
+            (
+                self.mux.is_some_and(|m| !matches!(m.name, "h1" | "h2")),
+                "bind proto",
+            ),
+            (self.idle_ping != 0, "bind idle-ping"),
             (!self.threads.is_empty(), "bind thread"),
             (
                 !matches!(self.shards, BindShards::ByGroup | BindShards::Count(1))

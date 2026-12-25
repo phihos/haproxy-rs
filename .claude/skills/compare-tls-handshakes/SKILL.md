@@ -47,7 +47,7 @@ verification error (C gives it a ticket it will not take, we give none, so only 
 `pki.sh DIR` makes the certificates (CA, intermediate, expired, revoked, CRLs, a crt-list); frontends and cases are
 two tables at the top of `handshakes.py`. A new setting is one line in each.
 
-Differences that are expected (rustls, not yet served): `h2` is not offered before HTTP/2 is served; P-521 and other groups
+Differences that are expected (rustls, not yet served): P-521 and other groups
 rustls-graviola lacks; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the list
 of signature algorithms in a CertificateRequest.
 

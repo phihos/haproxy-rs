@@ -26,6 +26,8 @@ pub enum SendError {
     Unwritable,
     /// The client takes no more.
     Gone,
+    /// It took nothing for the time allowed.
+    TimedOut,
 }
 
 /// The receiving half of one exchange.
@@ -78,6 +80,11 @@ pub trait Response {
 
     fn is_tunnel(&self) -> bool;
 
+    /// Whether the stream is one of several on its connection.
+    fn multiplexed(&self) -> bool {
+        false
+    }
+
     /// Whether `1xx` responses may be sent.
     fn takes_interim(&self) -> bool;
 
@@ -109,4 +116,14 @@ pub trait Client {
 
     /// No more requests on this connection.
     fn close_after(&mut self);
+
+    /// A rule rejected the request: where the connection carries more than
+    /// this stream, it is closed too.
+    fn kill(&mut self) {}
+
+    /// Whether what is left of a request is read after the proxy's own
+    /// response, to keep the connection. A multiplexed stream is reset.
+    fn drains(&self) -> bool {
+        true
+    }
 }

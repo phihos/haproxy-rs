@@ -30,31 +30,22 @@ fn protocols(wire: &[u8]) -> Vec<Vec<u8>> {
     names
 }
 
-/// What a line offers with ALPN, HTTP/2 not being served yet in `mode http`.
-/// `None` where nothing else would be left of the protocols it asks for.
-fn alpn(
-    global: &Global,
-    mode: Mode,
-    line: &BindTls,
-    entry: Option<&BindTls>,
-) -> Option<Vec<Vec<u8>>> {
+/// What a line offers with ALPN.
+fn alpn(global: &Global, mode: Mode, line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
     let given = entry.and_then(|e| e.alpn.as_ref()).or(line.alpn.as_ref());
     let http = mode == Mode::Http;
-    let mut names = match given {
+    match given {
         Some(wire) => protocols(wire),
         // `proxy_finalize()` offers h2 and HTTP/1.1.
         None if http && line.npn.is_none() && global.tune.bufsize >= HTTP2_BUFFER => {
-            vec![b"http/1.1".to_vec()]
+            if global.tune.h2_frontend {
+                vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+            } else {
+                vec![b"http/1.1".to_vec()]
+            }
         }
         None => Vec::new(),
-    };
-    if http && names.iter().any(|n| n == b"h2") {
-        names.retain(|n| n != b"h2");
-        if names.is_empty() {
-            return None;
-        }
     }
-    Some(names)
 }
 
 /// One context of a line: the line's options, with those of a certificate
@@ -122,17 +113,16 @@ fn line(
 ) -> Result<Server, String> {
     let tls = &bind.tls;
     let store = &global.tls.store;
-    let h2_only = || "'alpn h2' without http/1.1 (HTTP/2 is not served yet)".to_string();
     let entries: Vec<Option<&BindTls>> = tls
         .instances
         .iter()
         .map(|i| i.entry.settings.as_deref())
         .collect();
-    let line_alpn = alpn(global, proxy.mode, tls, None).ok_or_else(h2_only)?;
-    let alpns = entries
+    let line_alpn = alpn(global, proxy.mode, tls, None);
+    let alpns: Vec<_> = entries
         .iter()
-        .map(|entry| alpn(global, proxy.mode, tls, *entry).ok_or_else(h2_only))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|entry| alpn(global, proxy.mode, tls, *entry))
+        .collect();
     let mut instances = Vec::new();
     for ((instance, entry), alpn) in tls.instances.iter().zip(&entries).zip(&alpns) {
         let Some(data) = &instance.entry.certificate else {

@@ -454,6 +454,8 @@ pub(super) async fn run<C: Client>(
             return transfer::refuse(stream, client, status).await;
         }
     }
+    // The request of a service is read to its end on any client: the stream
+    // lives as long as C's does.
     let complete = {
         let (mut request, response) = client.split();
         if response.is_tunnel() {

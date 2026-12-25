@@ -1,0 +1,319 @@
+//! The demultiplexer without a socket: what goes out and what the state
+//! becomes. The answers expected are those of the reference.
+
+use hap_config::global::H2LogErrors;
+use hap_http::h1::Options;
+use hap_http::h2::{FrameHeader, PREFACE, flag, frame_type, setting, settings_frame};
+
+use super::conn::{Config, Conn, ErrorCode, Phase, State};
+use super::demux::{Demux, Events, Parsing};
+
+fn config() -> Config {
+    Config {
+        bufsize: 16384,
+        initial_window: 16384,
+        streams: 100,
+        frame_size: 16384,
+        table_size: 4096,
+        rx_buffers: 100,
+        buffer_payload: 16384,
+        glitches: 0,
+        glitch_kill: true,
+        max_total_streams: 0,
+        frames_at_once: 0,
+        rst_at_once: 0,
+        log: H2LogErrors::Stream,
+        websocket: true,
+    }
+}
+
+fn parsing() -> Parsing {
+    Parsing {
+        options: Options::default(),
+        relaxed: false,
+        max_rewrite: 1024,
+        capacity: 16344,
+    }
+}
+
+fn frame(ft: u8, flags: u8, sid: u32, payload: &[u8]) -> Vec<u8> {
+    let header = FrameHeader {
+        len: payload.len() as u32,
+        ft,
+        flags,
+        sid,
+    };
+    [header.to_bytes().as_slice(), payload].concat()
+}
+
+/// `GET /` or `POST /` as literal fields.
+fn block(method: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, value) in [
+        (":method", method),
+        (":scheme", "http"),
+        (":path", "/"),
+        (":authority", "h"),
+    ] {
+        out.push(0);
+        for part in [name, value] {
+            out.push(part.len() as u8);
+            out.extend_from_slice(part.as_bytes());
+        }
+    }
+    out
+}
+
+/// The frames of `out` as type, flags, stream and payload.
+fn frames(mut out: &[u8]) -> Vec<(u8, u8, u32, Vec<u8>)> {
+    let mut found = Vec::new();
+    while let Some(header) = FrameHeader::parse(out) {
+        let end = 9 + header.len as usize;
+        found.push((header.ft, header.flags, header.sid, out[9..end].to_vec()));
+        out = &out[end..];
+    }
+    found
+}
+
+/// A connection past the preface and the settings.
+fn open(config: Config) -> (Conn, Demux) {
+    let mut conn = Conn::new(config);
+    let mut demux = Demux::new([PREFACE, &settings_frame(&[])].concat());
+    demux.run(&mut conn, &parsing(), false, &mut Events::default());
+    assert_eq!(conn.phase, Phase::Open);
+    conn.out.clear();
+    (conn, demux)
+}
+
+fn feed(conn: &mut Conn, demux: &mut Demux, data: &[u8]) -> Events {
+    let mut events = Events::default();
+    demux.buffer.extend_from_slice(data);
+    demux.run(conn, &parsing(), false, &mut events);
+    events
+}
+
+#[test]
+fn our_settings_are_the_reference_ones() {
+    let got = frames(&config().settings());
+    assert_eq!(got.len(), 1);
+    let want = settings_frame(&[
+        (setting::ENABLE_CONNECT_PROTOCOL, 1),
+        (setting::INITIAL_WINDOW_SIZE, 16384),
+        (setting::MAX_CONCURRENT_STREAMS, 100),
+    ]);
+    assert_eq!(config().settings(), want);
+}
+
+#[test]
+fn preface_in_pieces() {
+    let mut conn = Conn::new(config());
+    let mut demux = Demux::default();
+    for piece in [&PREFACE[..1], &PREFACE[1..18], &PREFACE[18..]] {
+        assert!(conn.out.is_empty());
+        feed(&mut conn, &mut demux, piece);
+        assert!(conn.phase < Phase::Error);
+    }
+    assert_eq!(conn.phase, Phase::Settings);
+    assert_eq!(super::preface(&PREFACE[..5]), Some(false));
+    assert_eq!(super::preface(PREFACE), Some(true));
+    assert_eq!(super::preface(b"PRX"), None);
+    assert_eq!(super::preface(b""), None);
+}
+
+#[test]
+fn first_window_update_of_a_receiving_stream() {
+    let (mut conn, mut demux) = open(config());
+    let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+    let events = feed(&mut conn, &mut demux, &head);
+    assert_eq!(events.new.len(), 1);
+    assert_eq!(
+        frames(&conn.out),
+        [(
+            frame_type::WINDOW_UPDATE,
+            0,
+            1,
+            0x0015_8000_u32.to_be_bytes().to_vec()
+        )]
+    );
+    conn.out.clear();
+    // the connection's window is opened with the first data
+    feed(&mut conn, &mut demux, &frame(frame_type::DATA, 0, 1, b"ab"));
+    let got = frames(&conn.out);
+    assert_eq!(got[0].2, 1);
+    assert_eq!(
+        got[1],
+        (
+            frame_type::WINDOW_UPDATE,
+            0,
+            0,
+            0x7fff_0002_u32.to_be_bytes().to_vec()
+        )
+    );
+}
+
+#[test]
+fn rapid_reset_stops_at_the_stream_limit() {
+    let (mut conn, mut demux) = open(config());
+    let mut flood = Vec::new();
+    for n in 0..1000 {
+        let sid = 2 * n + 1;
+        flood.extend(frame(
+            frame_type::HEADERS,
+            flag::END_HEADERS | flag::END_STREAM,
+            sid,
+            &block("GET"),
+        ));
+        flood.extend(frame(frame_type::RST_STREAM, 0, sid, &8_u32.to_be_bytes()));
+    }
+    let events = feed(&mut conn, &mut demux, &flood);
+    // no stream task has finished: nothing further is taken in
+    assert_eq!(events.new.len(), 101);
+    assert!(demux.too_many);
+    assert_eq!(conn.open, 0);
+    assert_eq!(conn.attached, 101);
+    // each cancelled before its task ran
+    assert_eq!(conn.glitches, 101);
+}
+
+#[test]
+fn glitch_threshold() {
+    let (mut conn, mut demux) = open(Config {
+        glitches: 4,
+        ..config()
+    });
+    let bad = frame(
+        frame_type::HEADERS,
+        flag::END_HEADERS | flag::END_STREAM,
+        1,
+        b"\0\x01X\x01y",
+    );
+    feed(&mut conn, &mut demux, &bad);
+    assert_eq!(conn.glitches, 1);
+    assert!(!conn.goaway_sent);
+    for sid in [3, 5] {
+        let again = frame(
+            frame_type::HEADERS,
+            flag::END_HEADERS | flag::END_STREAM,
+            sid,
+            b"\0\x01X\x01y",
+        );
+        feed(&mut conn, &mut demux, &again);
+    }
+    // three quarters of the threshold: the connection is to end
+    assert!(conn.goaway_sent);
+    let last = frame(
+        frame_type::HEADERS,
+        flag::END_HEADERS | flag::END_STREAM,
+        7,
+        b"\0\x01X\x01y",
+    );
+    feed(&mut conn, &mut demux, &last);
+    assert_eq!(conn.error, ErrorCode::EnhanceYourCalm);
+}
+
+#[test]
+fn output_bounds_the_control_frames() {
+    let (mut conn, mut demux) = open(config());
+    let ping = frame(frame_type::PING, 0, 0, &[7; 8]);
+    let flood = ping.repeat(40_000);
+    feed(&mut conn, &mut demux, &flood);
+    assert!(conn.pending() <= 32 * 16384 + 17);
+    assert!(!demux.buffer.is_empty());
+}
+
+#[test]
+fn errors_of_frames() {
+    for (input, code) in [
+        (
+            frame(frame_type::DATA, 0, 1, b"x"),
+            ErrorCode::ProtocolError,
+        ),
+        (
+            frame(frame_type::PING, 0, 0, b"123"),
+            ErrorCode::FrameSizeError,
+        ),
+        (
+            frame(frame_type::WINDOW_UPDATE, 0, 0, &[0; 4]),
+            ErrorCode::ProtocolError,
+        ),
+        (
+            frame(frame_type::CONTINUATION, flag::END_HEADERS, 1, b""),
+            ErrorCode::ProtocolError,
+        ),
+        (
+            frame(frame_type::HEADERS, flag::END_HEADERS, 2, &block("GET")),
+            ErrorCode::ProtocolError,
+        ),
+        (
+            frame(
+                frame_type::HEADERS,
+                flag::END_HEADERS,
+                1,
+                b"\xff\xff\xff\x7f",
+            ),
+            ErrorCode::CompressionError,
+        ),
+    ] {
+        let (mut conn, mut demux) = open(config());
+        feed(&mut conn, &mut demux, &input);
+        assert_eq!((conn.phase, conn.error), (Phase::Error, code), "{input:?}");
+    }
+}
+
+#[test]
+fn a_stream_reset_by_the_client_is_closed() {
+    let (mut conn, mut demux) = open(config());
+    let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+    let mut events = feed(&mut conn, &mut demux, &head);
+    assert_eq!(events.new.pop().map(|h| h.sid), Some(1));
+    feed(
+        &mut conn,
+        &mut demux,
+        &frame(frame_type::RST_STREAM, 0, 1, &8_u32.to_be_bytes()),
+    );
+    let stream = &conn.streams[&1];
+    assert_eq!(stream.state, State::Closed);
+    assert!(stream.gone);
+    // data after the reset is refused for the stream alone
+    conn.out.clear();
+    feed(&mut conn, &mut demux, &frame(frame_type::DATA, 0, 1, b"x"));
+    assert_eq!(
+        frames(&conn.out)[0],
+        (frame_type::RST_STREAM, 0, 1, 5_u32.to_be_bytes().to_vec())
+    );
+    assert_eq!(conn.phase, Phase::Open);
+}
+
+/// A stream which is woken for another reason than its turn, or whose wait is
+/// given up, leaves no name behind which would hold up the others.
+#[test]
+fn a_waiting_sender_leaves_the_queue() {
+    let (mut conn, mut demux) = open(config());
+    for sid in [1, 3] {
+        let head = frame(
+            frame_type::HEADERS,
+            flag::END_HEADERS | flag::END_STREAM,
+            sid,
+            &block("GET"),
+        );
+        feed(&mut conn, &mut demux, &head);
+    }
+    conn.window = 0;
+    let link = std::rc::Rc::new(std::cell::RefCell::new(conn));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("runtime");
+    let wait = std::time::Duration::from_millis(10);
+    runtime.block_on(async {
+        let given_up = super::stream::turn(&link, 1, true, Some(wait)).await;
+        assert!(given_up.is_err());
+        assert!(link.borrow().senders.is_empty());
+        link.borrow_mut().window = 100;
+        assert!(
+            super::stream::turn(&link, 3, true, Some(wait))
+                .await
+                .is_ok()
+        );
+    });
+}

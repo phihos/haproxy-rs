@@ -33,6 +33,7 @@ mod cli;
 mod errors;
 mod filters;
 mod h1;
+mod h2;
 mod http_rules;
 mod listener;
 mod log;

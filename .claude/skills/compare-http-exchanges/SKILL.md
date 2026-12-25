@@ -28,6 +28,32 @@ connections at accept, the process's sessions only once the accept has kept them
 `bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
 There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
 
+## HTTP/2 from clients
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/h2frames.py \
+    .claude/skills/compare-http-exchanges/scripts/cases_h2_frames.py          # SHOW=1: the reference only
+python3 -B .claude/skills/compare-http-exchanges/scripts/h2load.py target/debug/haproxy 25 1   # once per proxy
+python3 -B .claude/skills/compare-http-exchanges/scripts/h2flood.py target/debug/haproxy       # once per proxy
+```
+
+`h2frames.py` sends raw frames, so no HTTP/2 library is needed, and diffs frames, server and log lines. Case files:
+`cases_h2.py` (messages, timeouts, flow control), `_frames` (invalid ones), `_abort`, `_rules`, `_more` (header blocks,
+trailers, windows), `_stop` (soft stop, idle timers), `_upgrade`, `_streams`, `_filters` (Lua waits, compression,
+tunnels), `_tune`. Only `big`, `big-wu` and `max-frame` differ: how a body is cut into DATA frames follows the reads
+from the server. A field sent without Huffman and without the table keeps requests readable in a diff.
+
+What the reference does, where guessing goes wrong:
+
+- Errors found while the preface or the first SETTINGS are awaited send no GOAWAY. A connection error resets the
+  streams with code 0 after it; a stream error of HEADERS which opens no stream logs a session line `PR-- <BADREQ>`.
+- The GOAWAY of an idle timeout comes twice, the second after `client-fin` (at once if bytes are unread).
+- A stream reset before its task ran is logged `CR--`, status -1 if the request was whole.
+- A client which takes nothing gets RST_STREAM CANCEL after `timeout client`, `cL--` with the response all in.
+- `reject` rules send RST ENHANCE_YOUR_CALM and GOAWAY; `silent-drop` keeps the connection, mute.
+- Trailers are decoded only once the stream has taken the data before them.
+- Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
+
 ## Load balancing
 
 `balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread

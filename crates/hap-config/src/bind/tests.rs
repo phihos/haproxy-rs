@@ -16,7 +16,10 @@ fn options_are_kept() {
     };
     assert_eq!((first.nice, first.idle_ping), (-3, 1000));
     assert_eq!(first.shards, BindShards::ByThread);
-    assert_eq!(first.unserved(), ["bind shards", "bind nice"]);
+    assert_eq!(
+        first.unserved(),
+        ["bind idle-ping", "bind shards", "bind nice"]
+    );
     assert_eq!(second.tls.verify, ClientVerify::Optional);
     assert_eq!(second.tls.alpn.as_deref(), Some(&b""[..]));
     assert_eq!(second.unserved(), ["bind thread"]);

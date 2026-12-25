@@ -10,6 +10,7 @@ use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
 use hap_tls::x509::Certificate;
 use rustls::{AlertDescription, Error, HandshakeKind, PeerIncompatible, ProtocolVersion};
+use std::rc::Rc;
 
 use crate::runtime::Shared;
 use crate::session::Session;
@@ -343,7 +344,7 @@ pub async fn accept(
             .as_deref()
             .and_then(|text| u32::from_str_radix(text.get(6..14)?, 16).ok())
             .unwrap_or(0);
-        session.tls = Some(Box::new(data));
+        session.tls = Some(Rc::new(data));
         return Err(failure);
     }
     let resumed = transport
@@ -369,6 +370,6 @@ pub async fn accept(
         Some(transport),
         line_tls13,
     );
-    session.tls = Some(Box::new(data));
+    session.tls = Some(Rc::new(data));
     Ok(())
 }

@@ -2,7 +2,9 @@
 //! other while it is kept alive.
 //! C: session.c, mux_h1.c: h1_process, h1_timeout_task
 
+use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
@@ -18,13 +20,16 @@ use tokio::time::Instant;
 
 use crate::errors;
 use crate::h1::{Front, ReadError, Reader, client_modes, client_violations, write_all};
+use crate::h2;
 use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
 
-/// What a connection keeps from one stream to the next.
+/// What a connection keeps from one stream to the next. The streams of an
+/// HTTP/2 connection each have their own copy, which shares what lives on.
+#[derive(Clone)]
 pub struct Session {
     pub frontend: usize,
     /// `http-hardening` of the `bind` line.
@@ -47,21 +52,38 @@ pub struct Session {
     /// Its place in [`Shared::listeners`].
     pub socket: usize,
     /// `sess` variables.
-    pub vars: Vars,
+    pub vars: Rc<RefCell<Vars>>,
     /// Server connections only this session may use (`sess->priv_conns`).
     pub private: idle::Private,
     /// A server asked for authentication which ties it to the connection:
     /// the next request goes there too (`SESS_FL_PREFER_LAST`).
-    pub prefer_last: bool,
+    pub prefer_last: Rc<Cell<bool>>,
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
-    pub tls: Option<Box<hap_tls::connection::ConnectionData>>,
+    pub tls: Option<Rc<hap_tls::connection::ConnectionData>>,
+}
+
+impl Session {
+    /// The session as the next stream of a multiplexed connection sees it: it
+    /// has the accept date and the handshake time, and the one after counts
+    /// from now (`h2c_frt_stream_new`).
+    pub(crate) fn for_stream(&mut self) -> Session {
+        let mut stream = self.clone();
+        stream.idle = Some(self.accepted_at.elapsed().as_millis() as i64 - self.handshake);
+        self.accepted = now();
+        self.accepted_at = Instant::now();
+        self.handshake = 0;
+        self.idle = None;
+        stream
+    }
 }
 
 /// How the wait for a request ended.
 enum Request {
     Head(Message),
+    /// The connection speaks HTTP/2 from here on.
+    Preface,
     /// Refused with this status, the session ending as `termination` says.
     Refused {
         status: u16,
@@ -86,6 +108,7 @@ async fn read_request(
     front: &mut Front,
     session: &mut Session,
     first: bool,
+    mux: Mux,
 ) -> Request {
     let frontend = session.frontend;
     let timeouts = shared.proxies[frontend].timeouts;
@@ -111,7 +134,28 @@ async fn read_request(
     let mut message = Message::new(shared.message_capacity());
     let mut state = shared.state.subscribe();
     loop {
-        if !front.reader.buffer.is_empty() {
+        // The preface of HTTP/2 may come where a request would.
+        let preface = if message.is_empty() {
+            h2::preface(&front.reader.buffer)
+        } else {
+            None
+        };
+        if preface == Some(true) {
+            let options = &shared.proxies[frontend].options;
+            if first
+                && mux == Mux::Either
+                && shared.global.tune.h2_frontend
+                && !options.on.contains(Flags::DISABLE_H2_UPGRADE)
+            {
+                return Request::Preface;
+            }
+            return Request::Refused {
+                status: 405,
+                termination: *b"PR",
+                received: true,
+            };
+        }
+        if preface.is_none() && !front.reader.buffer.is_empty() {
             session.idle.get_or_insert_with(|| {
                 session.accepted_at.elapsed().as_millis() as i64 - session.handshake
             });
@@ -189,32 +233,60 @@ async fn read_request(
 }
 
 /// The line's profile, or the one for where the client comes from.
-fn parser_options(
-    shared: &Shared,
-    hardening: Option<Hardening>,
-    source: Option<SocketAddr>,
-) -> Options {
-    let mut options = shared.client_parser;
-    if let Some(hardening) = hardening {
+pub(crate) fn harden(shared: &Shared, options: &mut Options, session: &Session) {
+    if let Some(hardening) = session.hardening {
         options.hardening = hardening;
-    } else if source.is_some_and(|a| is_untrusted(a.ip())) {
+    } else if session.source.is_some_and(|a| is_untrusted(a.ip())) {
         options.hardening = shared.global.hardening_untrusted;
     }
-    options
 }
 
 /// Counts a new session (`session_new`).
 fn count(shared: &Shared, session: &Session) {
     let now = shared.clock.now();
-    let http = shared.proxies[session.frontend].mode == Mode::Http;
     for counters in [
         &shared.states[session.frontend].front,
         &shared.listeners[session.socket].counters,
     ] {
         let mut counters = counters.lock();
         counters.sessions += 1;
-        counters.h1_sessions += u64::from(http);
         counters.session_rate.count(now);
+    }
+}
+
+/// A connection gets the mux of HTTP/1 or of HTTP/2 (`h1_init`, `h2_init`).
+fn count_mux(shared: &Shared, session: &Session, version: u8) {
+    for counters in [
+        &shared.states[session.frontend].front,
+        &shared.listeners[session.socket].counters,
+    ] {
+        let mut counters = counters.lock();
+        match version {
+            1 => counters.h1_sessions += 1,
+            _ => counters.h2_sessions += 1,
+        }
+    }
+}
+
+/// Which protocol of HTTP a connection to an HTTP frontend starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mux {
+    /// HTTP/1, which the preface may turn into HTTP/2.
+    Either,
+    /// `proto h1`
+    Http1,
+    Http2,
+}
+
+/// `proto` on the `bind` line, else what ALPN settled on
+/// (`conn_install_mux_fe`).
+fn mux(shared: &Shared, session: &Session, bind: usize, negotiated: bool) -> Mux {
+    let line = &shared.proxies[session.frontend].binds[bind];
+    match line.mux.map(|m| m.name) {
+        Some("h2") => Mux::Http2,
+        Some("h1") => Mux::Http1,
+        _ if negotiated => Mux::Http2,
+        _ => Mux::Either,
     }
 }
 
@@ -240,7 +312,8 @@ fn count_refused(shared: &Shared, session: &Session, status: u16, received: bool
 pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
-    let mut options = parser_options(&shared, session.hardening, session.source);
+    let mut options = shared.client_parser;
+    harden(&shared, &mut options, &session);
     options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = Instant::now();
@@ -248,6 +321,9 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
     else {
         return;
     };
+    let negotiated = transport
+        .tls()
+        .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
     count(&shared, &session);
     let mut upgrade = None;
     if shared.proxies[session.frontend].mode == Mode::Tcp {
@@ -255,14 +331,13 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             return;
         };
         transport = next.client;
-        // The connection gets the HTTP/1 mux now and is counted as
-        // one of its sessions.
-        for counters in [
-            &shared.states[session.frontend].front,
-            &shared.listeners[session.socket].counters,
-        ] {
-            counters.lock().h1_sessions += 1;
+        // The connection gets a mux now.
+        if negotiated || h2::preface(&next.received) == Some(true) {
+            count_mux(&shared, &session, 2);
+            h2::run(shared, session, transport, next.received).await;
+            return;
         }
+        count_mux(&shared, &session, 1);
         upgrade = Some((
             next.received,
             next.backend,
@@ -271,6 +346,21 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
             next.record,
             next.captured,
         ));
+    }
+    let mux = match upgrade {
+        Some(_) => Mux::Either,
+        None if shared.proxies[session.frontend].mode == Mode::Http => {
+            mux(&shared, &session, bind, negotiated)
+        }
+        None => Mux::Either,
+    };
+    if upgrade.is_none() {
+        if mux == Mux::Http2 {
+            count_mux(&shared, &session, 2);
+            h2::run(shared, session, transport, Vec::new()).await;
+            return;
+        }
+        count_mux(&shared, &session, 1);
     }
     let more = transport.more_flag();
     let (read, writer) = tokio::io::split(transport);
@@ -288,11 +378,17 @@ pub async fn run(shared: Arc<Shared>, mut session: Session, bind: usize, transpo
     loop {
         front.reset(Parser::request(options));
         front.reader.read_at_most(shared.head_read_limit());
-        let request = read_request(&shared, &mut front, &mut session, first).await;
+        let request = read_request(&shared, &mut front, &mut session, first, mux).await;
         front.reader.read_at_most(usize::MAX);
         let message = match request {
             Request::Head(message) => message,
             Request::Gone => break,
+            Request::Preface => {
+                let received = std::mem::take(&mut front.reader.buffer);
+                count_mux(&shared, &session, 2);
+                h2::run(shared, session, front.into_transport(), received).await;
+                return;
+            }
             Request::Refused {
                 status,
                 termination,

@@ -1,5 +1,5 @@
-//! `tune.h2.*`. The values are those HTTP/2 connections are to be set up
-//! with; nothing serves them yet.
+//! `tune.h2.*`: what HTTP/2 connections are set up with. Those of the server
+//! side (`tune.h2.be.*`) are not served yet.
 
 use hap_core::number::{parse_i32, parse_u32};
 use hap_core::units::parse_size_u32;
@@ -209,6 +209,10 @@ pub(super) fn max_concurrent_streams(
             }
         }
         at += 2;
+    }
+    // The load of the run queue is not measured.
+    if h2.fe_rq_load != RqLoad::Ignore {
+        context.not_served(b"tune.h2.fe.max-concurrent-streams rq-load");
     }
     Ok(())
 }

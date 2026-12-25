@@ -8,6 +8,8 @@
 //! srv_cleanup_connections; backend.c: conn_backend_get,
 //! kill_random_idle_conn
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -439,14 +441,18 @@ struct Own {
     id: u64,
 }
 
-/// The idle connections of a session, which end with it.
+/// The idle connections of a session, which end with it. The streams of a
+/// multiplexed connection share them.
+#[derive(Default, Clone)]
+pub struct Private(Rc<RefCell<Owned>>);
+
 #[derive(Default)]
-pub struct Private {
+struct Owned {
     shared: Option<Arc<Shared>>,
     connections: Vec<Own>,
 }
 
-impl Private {
+impl Owned {
     /// Drops the names of those the server has closed.
     fn prune(&mut self) {
         let Some(shared) = &self.shared else {
@@ -460,30 +466,35 @@ impl Private {
                 .is_some_and(|t| t.entries.iter().any(|e| e.id == own.id))
         });
     }
+}
 
+impl Private {
     /// The server of the first connection in `backend` which `usable` accepts
     /// (`prefer-last-server`).
     pub fn server_in(&mut self, backend: usize, usable: impl Fn(usize) -> bool) -> Option<usize> {
-        self.prune();
-        self.connections
+        let mut owned = self.0.borrow_mut();
+        owned.prune();
+        owned
+            .connections
             .iter()
             .filter(|own| own.place.backend == backend)
             .map(|own| own.place.server)
             .find(|&server| usable(server))
     }
 
-    /// The session's own connection to `place` for `key` (`session_get_conn`).
-    pub async fn take(&mut self, place: Place, key: &Key) -> Option<(Transport, Lease)> {
-        let shared = self.shared.clone()?;
+    /// Takes the next name of a connection to `place` for `key` off the list:
+    /// what to claim it with, and on which thread.
+    fn detach(&self, shared: &Shared, place: Place, key: &Key) -> Option<(Option<Entry>, usize)> {
+        let mut owned = self.0.borrow_mut();
         let mut at = 0;
-        while at < self.connections.len() {
-            let own = self.connections[at];
+        while at < owned.connections.len() {
+            let own = owned.connections[at];
             if own.place != place {
                 at += 1;
                 continue;
             }
             let entry = {
-                let mut lists = pool(&shared, place).lists.lock();
+                let mut lists = pool(shared, place).lists.lock();
                 let fits = lists
                     .threads
                     .get(own.thread)
@@ -498,9 +509,18 @@ impl Private {
                     None => None,
                 }
             };
-            self.connections.remove(at);
+            owned.connections.remove(at);
+            return Some((entry, own.thread));
+        }
+        None
+    }
+
+    /// The session's own connection to `place` for `key` (`session_get_conn`).
+    pub async fn take(&mut self, place: Place, key: &Key) -> Option<(Transport, Lease)> {
+        let shared = self.0.borrow().shared.clone()?;
+        while let Some((entry, thread)) = self.detach(&shared, place, key) {
             if let Some(entry) = entry
-                && let Some(taken) = claim(entry.claim, own.thread).await
+                && let Some(taken) = claim(entry.claim, thread).await
             {
                 return Some(taken);
             }
@@ -518,15 +538,16 @@ impl Private {
         transport: Transport,
         lease: Lease,
     ) {
-        self.shared = Some(shared.clone());
-        self.prune();
+        let mut owned = self.0.borrow_mut();
+        owned.shared = Some(shared.clone());
+        owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];
-        if self.connections.len() as i64 >= i64::from(most) || server.settings().maint {
+        if owned.connections.len() as i64 >= i64::from(most) || server.settings().maint {
             return;
         }
         let place = lease.place;
         let id = add(shared, thread, Kind::Private, transport, lease);
-        self.connections.push(Own {
+        owned.connections.push(Own {
             place,
             thread: thread.index,
             id,
@@ -534,7 +555,7 @@ impl Private {
     }
 }
 
-impl Drop for Private {
+impl Drop for Owned {
     fn drop(&mut self) {
         if let Some(shared) = &self.shared {
             for own in &self.connections {

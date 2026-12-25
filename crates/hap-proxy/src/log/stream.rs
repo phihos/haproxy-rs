@@ -486,7 +486,7 @@ impl Context for Failed<'_> {
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
-            sess: Some(&mut self.session.vars),
+            sess: Some(&mut self.session.vars.borrow_mut()),
             txn: None,
             reqres: None,
         };

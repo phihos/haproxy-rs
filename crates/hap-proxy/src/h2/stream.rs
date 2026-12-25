@@ -1,0 +1,743 @@
+//! A stream of the connection as the stream engine sees it: one more client
+//! ([`crate::stream::client`]).
+//! C: mux_h2.c: h2_rcv_buf, h2_snd_buf, h2s_snd_fhdrs, h2s_make_data,
+//! h2s_make_trailers, h2_shut, h2_detach
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_http::h1::Hardening;
+use hap_http::h2::{
+    ResponseState, Room, flag, frame_type, response_frames, response_status, trailer_frames,
+};
+use hap_http::message::{Block, Message};
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+use super::conn::{ErrorCode, Link, Phase, State};
+use super::demux::{Head, stream_error};
+use crate::runtime::Shared;
+use crate::session::Session;
+use crate::stream::client::{Client, Request, RequestError, Response, SendError};
+use crate::stream::{Outcome, Stream};
+
+/// What the response of a stream takes from the proxies.
+#[derive(Debug, Clone, Copy)]
+pub struct Sending {
+    /// `tune.http.maxhdr`
+    pub max_headers: usize,
+    /// `option http-drop-response-trailers` of the frontend.
+    pub drop_trailers: bool,
+}
+
+/// One stream of a connection.
+pub struct H2Client {
+    link: Link,
+    sid: u32,
+    sending: Sending,
+    /// The whole request has been given out.
+    complete: bool,
+    tunnel: bool,
+    length: Option<u64>,
+    received: u64,
+    hardening: (Hardening, Hardening),
+    response: Sent,
+    /// A rule rejected the request: the connection goes with the stream.
+    kill: bool,
+}
+
+/// How far the response is.
+#[derive(Debug, Default, Clone, Copy)]
+struct Sent {
+    done: bool,
+    tunnel: bool,
+}
+
+impl H2Client {
+    fn new(link: Link, head: &Head, sending: Sending) -> H2Client {
+        let conn = link.borrow();
+        let length = conn
+            .streams
+            .get(&head.sid)
+            .and_then(|s| s.flags.content_length.then_some(s.body_len));
+        drop(conn);
+        H2Client {
+            link,
+            sid: head.sid,
+            sending,
+            complete: head.message.eom(),
+            tunnel: false,
+            length,
+            received: 0,
+            hardening: head.hardening,
+            response: Sent::default(),
+            kill: false,
+        }
+    }
+}
+
+impl Client for H2Client {
+    type Request<'a> = H2Request<'a>;
+    type Response<'a> = H2Response<'a>;
+
+    fn split(&mut self) -> (H2Request<'_>, H2Response<'_>) {
+        let request = H2Request {
+            link: self.link.clone(),
+            sid: self.sid,
+            complete: &mut self.complete,
+            tunnel: &mut self.tunnel,
+            length: self.length,
+            received: &mut self.received,
+            hardening: self.hardening,
+        };
+        let response = H2Response {
+            link: self.link.clone(),
+            sid: self.sid,
+            sending: self.sending,
+            sent: &mut self.response,
+        };
+        (request, response)
+    }
+
+    fn keeps_alive(&self) -> bool {
+        true
+    }
+
+    fn close_after(&mut self) {}
+
+    fn kill(&mut self) {
+        self.kill = true;
+    }
+
+    fn drains(&self) -> bool {
+        false
+    }
+}
+
+/// A stream's place among those which wait to send.
+struct Queued<'a> {
+    link: &'a Link,
+    sid: u32,
+    waiting: bool,
+}
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        if self.waiting {
+            // It may have been woken by something else than its turn, or
+            // given up: the queue moves on.
+            let mut conn = self.link.borrow_mut();
+            conn.senders.retain(|&s| s != self.sid);
+            conn.wake_sender();
+        }
+    }
+}
+
+/// Waits for `notify`, at most `inactivity`. False when that ran out.
+async fn wait(notify: &Notify, inactivity: Option<Duration>) -> bool {
+    match inactivity {
+        Some(limit) => timeout(limit, notify.notified()).await.is_ok(),
+        None => {
+            notify.notified().await;
+            true
+        }
+    }
+}
+
+pub struct H2Request<'a> {
+    link: Link,
+    sid: u32,
+    complete: &'a mut bool,
+    tunnel: &'a mut bool,
+    length: Option<u64>,
+    received: &'a mut u64,
+    hardening: (Hardening, Hardening),
+}
+
+/// What one look at the receive queue gave.
+enum Taken {
+    Something,
+    Nothing(std::rc::Rc<Notify>),
+    Failed(RequestError),
+}
+
+impl H2Request<'_> {
+    /// Moves what has arrived into `message`.
+    fn take(&mut self, message: &mut Message) -> Taken {
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let Some(stream) = conn.streams.get_mut(&self.sid) else {
+            return Taken::Failed(RequestError::Reset);
+        };
+        if stream.malformed {
+            return Taken::Failed(RequestError::Invalid(400));
+        }
+        if stream.flags.reset_received || stream.state == State::Error {
+            return Taken::Failed(RequestError::Reset);
+        }
+        let mut moved = 0;
+        while let Some(chunk) = stream.rx.data.front_mut() {
+            let taken = message.push_data(chunk, *self.tunnel);
+            moved += taken;
+            if taken < chunk.len() {
+                chunk.drain(..taken);
+                break;
+            }
+            stream.rx.data.pop_front();
+        }
+        if moved != 0 {
+            stream.rx.length = stream.rx.length.saturating_sub(moved);
+            conn.held = conn.held.saturating_sub(moved);
+            *self.received += moved as u64;
+            // The demultiplexer may have waited for the room.
+            conn.wake.notify_one();
+        }
+        let rest = !stream.rx.data.is_empty();
+        if !rest && stream.flags.end_received && !*self.complete && !*self.tunnel {
+            if let Some(mut trailers) = stream.rx.trailers.take() {
+                while let Some(block) = trailers.pop_front() {
+                    // They were read into a message as large.
+                    if message.push(block).is_err() {
+                        return Taken::Failed(RequestError::Invalid(500));
+                    }
+                }
+            }
+            message.set_eom();
+            *self.complete = true;
+            return Taken::Something;
+        }
+        if moved != 0 || rest {
+            Taken::Something
+        } else if stream.gone || *self.tunnel && stream.flags.end_received {
+            Taken::Failed(RequestError::Closed)
+        } else {
+            Taken::Nothing(stream.readable.clone())
+        }
+    }
+}
+
+impl Request for H2Request<'_> {
+    async fn receive(
+        &mut self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), RequestError> {
+        if *self.complete && !*self.tunnel {
+            return Ok(());
+        }
+        loop {
+            match self.take(message) {
+                Taken::Something => return Ok(()),
+                Taken::Failed(error) => return Err(error),
+                Taken::Nothing(notify) => {
+                    if !wait(&notify, inactivity).await {
+                        return Err(RequestError::TimedOut);
+                    }
+                }
+            }
+        }
+    }
+
+    fn complete(&self) -> bool {
+        *self.complete
+    }
+
+    fn announced(&self) -> u64 {
+        0
+    }
+
+    fn body_size(&self) -> u64 {
+        self.length.unwrap_or(*self.received)
+    }
+
+    async fn gone(&mut self, sent: Option<&Cell<bool>>) {
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                match conn.streams.get(&self.sid) {
+                    Some(stream) if !stream.gone => {
+                        if let Some(sent) = sent {
+                            sent.set(!stream.rx.data.is_empty());
+                        }
+                        stream.readable.clone()
+                    }
+                    _ => return,
+                }
+            };
+            notify.notified().await;
+        }
+    }
+
+    fn tunnel(&mut self) {
+        *self.tunnel = true;
+    }
+
+    fn hardening(&self) -> (Hardening, Hardening) {
+        self.hardening
+    }
+}
+
+/// Waits until the client can take something of the stream `sid`; `data` is
+/// whether the windows have to be open. The stream waits its turn behind those
+/// which wait already.
+pub(super) async fn turn(
+    link: &Link,
+    sid: u32,
+    data: bool,
+    inactivity: Option<Duration>,
+) -> Result<(), SendError> {
+    // Leaves the queue however the wait ends, so that all in it wait.
+    let mut queued = Queued {
+        link,
+        sid,
+        waiting: false,
+    };
+    loop {
+        let notify = {
+            let mut conn = link.borrow_mut();
+            let conn = &mut *conn;
+            let Some(stream) = conn.streams.get(&sid) else {
+                return Err(SendError::Gone);
+            };
+            if conn.phase >= Phase::Error
+                || stream.gone
+                || matches!(stream.state, State::Error | State::Closed)
+            {
+                return Err(SendError::Gone);
+            }
+            let notify = stream.writable.clone();
+            let open = !data || i64::from(conn.peer_window) + stream.window > 0;
+            let room = if data {
+                conn.window > 0 && conn.data_room() > hap_http::h2::FRAME_HEADER_SIZE
+            } else {
+                !conn.output_full()
+            };
+            let first = queued.waiting || conn.senders.is_empty();
+            if open && room && first {
+                return Ok(());
+            }
+            if open {
+                if !conn.senders.contains(&sid) {
+                    conn.senders.push_back(sid);
+                }
+                queued.waiting = true;
+            }
+            // The queue moves whenever there is room: a stream behind
+            // others does not rely on them to be woken.
+            if !open || room {
+                conn.wake_sender();
+            }
+            notify
+        };
+        if !wait(&notify, inactivity).await {
+            return Err(SendError::TimedOut);
+        }
+    }
+}
+
+pub struct H2Response<'a> {
+    link: Link,
+    sid: u32,
+    sending: Sending,
+    sent: &'a mut Sent,
+}
+
+impl H2Response<'_> {
+    /// Sends as much of `data` as the windows allow at a time.
+    async fn data(
+        &self,
+        data: &[u8],
+        end: bool,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let mut at = 0;
+        loop {
+            if data.is_empty() {
+                if end {
+                    turn(&self.link, self.sid, false, inactivity).await?;
+                    self.end_frame();
+                }
+                return Ok(());
+            }
+            turn(&self.link, self.sid, true, inactivity).await?;
+            let mut conn = self.link.borrow_mut();
+            let Some(stream) = conn.streams.get(&self.sid) else {
+                return Err(SendError::Gone);
+            };
+            let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
+            let most = (conn.peer_frame_size as usize)
+                .min(conn.config.bufsize - hap_http::h2::FRAME_HEADER_SIZE)
+                .min(conn.data_room() - hap_http::h2::FRAME_HEADER_SIZE)
+                .min(window.max(0) as usize);
+            let part = &data[at..data.len().min(at + most)];
+            if part.is_empty() {
+                continue;
+            }
+            at += part.len();
+            let last = at == data.len();
+            let flags = if last && end { flag::END_STREAM } else { 0 };
+            conn.frame(frame_type::DATA, flags, self.sid, part);
+            conn.stream_output = true;
+            conn.window -= part.len() as i64;
+            if let Some(stream) = conn.streams.get_mut(&self.sid) {
+                stream.window -= part.len() as i64;
+            }
+            if last && end {
+                conn.end_sent(self.sid);
+            }
+            conn.wake.notify_one();
+            conn.wake_sender();
+            if last {
+                return Ok(());
+            }
+        }
+    }
+
+    /// An empty DATA frame which ends the stream.
+    fn end_frame(&self) {
+        let mut conn = self.link.borrow_mut();
+        if conn
+            .streams
+            .get(&self.sid)
+            .is_some_and(|s| !s.flags.end_sent && s.state != State::Closed)
+        {
+            conn.frame(frame_type::DATA, flag::END_STREAM, self.sid, &[]);
+            conn.stream_output = true;
+            conn.end_sent(self.sid);
+            conn.wake.notify_one();
+            conn.wake_sender();
+        }
+    }
+
+    /// The message cannot be put into HTTP/2: the stream is reset.
+    fn unwritable(&self) -> SendError {
+        stream_error(
+            &mut self.link.borrow_mut(),
+            self.sid,
+            ErrorCode::InternalError,
+        );
+        SendError::Unwritable
+    }
+
+    fn room(&self, end_stream: bool) -> Room {
+        let conn = self.link.borrow();
+        Room {
+            stream: self.sid,
+            end_stream,
+            table_size_update: conn.table_size_update && !conn.table_size_said,
+            capacity: conn.config.bufsize,
+            max_frame_size: conn.peer_frame_size as usize,
+        }
+    }
+
+    fn queue(&self, frames: &[u8]) {
+        let mut conn = self.link.borrow_mut();
+        conn.out.extend_from_slice(frames);
+        conn.stream_output = true;
+        conn.wake.notify_one();
+        conn.wake_sender();
+    }
+
+    fn said_table_size(&self) {
+        let mut conn = self.link.borrow_mut();
+        if conn.table_size_update {
+            conn.table_size_said = true;
+        }
+    }
+
+    /// The head at the start of `message`, which is taken off it
+    /// (`h2s_snd_fhdrs`).
+    async fn head(
+        &mut self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let Some(Block::Response(line)) = message.blocks().next() else {
+            return Err(self.unwritable());
+        };
+        let state = {
+            let conn = self.link.borrow();
+            let Some(stream) = conn.streams.get(&self.sid) else {
+                return Err(SendError::Gone);
+            };
+            ResponseState {
+                extended_connect: stream.flags.extended_connect,
+                tunnel: stream.flags.tunnel,
+            }
+        };
+        let Ok(status) = response_status(line, state) else {
+            return Err(self.unwritable());
+        };
+        turn(&self.link, self.sid, false, inactivity).await?;
+        let ended = message.eom();
+        let last = message
+            .blocks()
+            .position(|b| *b == Block::EndOfHeaders)
+            .is_some_and(|at| at + 1 == message.blocks().count());
+        let interim = status.status < 200;
+        let tunnel = state.tunnel && !interim && !status.tunnel_aborted;
+        let end = ended && last && !interim && !tunnel;
+        let Ok(frames) = response_frames(
+            message,
+            status.status,
+            self.sending.max_headers,
+            self.room(end),
+        ) else {
+            return Err(self.unwritable());
+        };
+        while let Some(block) = message.pop_front() {
+            if block == Block::EndOfHeaders {
+                break;
+            }
+        }
+        self.queue(&frames);
+        self.said_table_size();
+        let mut conn = self.link.borrow_mut();
+        if let Some(stream) = conn.streams.get_mut(&self.sid) {
+            stream.flags.more_data |= status.more_data && !tunnel;
+            stream.flags.bodyless_response |= status.bodyless;
+            stream.flags.headers_sent |= !interim;
+            if status.tunnel_aborted {
+                stream.flags.tunnel = false;
+                stream.flags.tunnel_aborted = true;
+            }
+        }
+        if tunnel {
+            self.sent.tunnel = true;
+        }
+        if end {
+            conn.end_sent(self.sid);
+            self.sent.done = true;
+        }
+        Ok(())
+    }
+}
+
+impl Response for H2Response<'_> {
+    async fn send(
+        &mut self,
+        message: &mut Message,
+        _announced: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        enum Next {
+            Head,
+            Data,
+            Trailers,
+            Other,
+        }
+        let ended = message.eom();
+        loop {
+            let next = match message.blocks().next() {
+                None => break,
+                Some(Block::Response(_)) => Next::Head,
+                Some(Block::Data(_) | Block::Tunnel(_)) => Next::Data,
+                Some(Block::Trailer(_) | Block::EndOfTrailers) => Next::Trailers,
+                Some(_) => Next::Other,
+            };
+            match next {
+                Next::Head => {
+                    // What follows the head keeps the end of the message.
+                    self.head(message, inactivity).await?;
+                    if ended && !message.is_empty() {
+                        message.set_eom();
+                    }
+                }
+                Next::Data => {
+                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                        break;
+                    };
+                    let (skip, tunnel) = {
+                        let conn = self.link.borrow();
+                        let Some(stream) = conn.streams.get(&self.sid) else {
+                            return Err(SendError::Gone);
+                        };
+                        let tunnel = stream.flags.tunnel;
+                        (stream.flags.bodyless_response && !tunnel, tunnel)
+                    };
+                    let end = ended && message.is_empty() && !tunnel && !self.sent.tunnel;
+                    let data: &[u8] = if skip { &[] } else { &data };
+                    self.data(data, end, inactivity).await?;
+                    self.sent.done |= end;
+                }
+                Next::Trailers => {
+                    turn(&self.link, self.sid, false, inactivity).await?;
+                    let room = self.room(true);
+                    let Ok(frames) = trailer_frames(
+                        message,
+                        self.sending.drop_trailers,
+                        self.sending.max_headers,
+                        room,
+                    ) else {
+                        return Err(self.unwritable());
+                    };
+                    while message.pop_front().is_some() {}
+                    // Only a HEADERS frame says the size of the table.
+                    let head = frames.get(3) == Some(&frame_type::HEADERS);
+                    self.queue(&frames);
+                    if head {
+                        self.said_table_size();
+                    }
+                    self.link.borrow_mut().end_sent(self.sid);
+                    self.sent.done = true;
+                }
+                Next::Other => {
+                    message.pop_front();
+                }
+            }
+        }
+        // The end came with nothing to carry it.
+        if ended && !self.sent.done && !self.sent.tunnel {
+            let sent = self
+                .link
+                .borrow()
+                .streams
+                .get(&self.sid)
+                .is_some_and(|s| s.flags.headers_sent);
+            if sent {
+                turn(&self.link, self.sid, false, inactivity).await?;
+                self.end_frame();
+                self.sent.done = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn complete(&self) -> bool {
+        self.sent.done || self.sent.tunnel
+    }
+
+    fn is_tunnel(&self) -> bool {
+        self.sent.tunnel
+    }
+
+    fn multiplexed(&self) -> bool {
+        true
+    }
+
+    fn takes_interim(&self) -> bool {
+        true
+    }
+
+    fn no_delay(&mut self) {}
+
+    fn early_data(&mut self) {}
+
+    async fn finish(&mut self) {
+        self.end_frame();
+    }
+}
+
+/// Serves the request `head` and then lets its stream go.
+pub async fn serve(
+    link: Link,
+    head: Head,
+    shared: Arc<Shared>,
+    mut session: Session,
+    sending: Sending,
+) {
+    let (gone, malformed) = {
+        let mut conn = link.borrow_mut();
+        let (gone, malformed) = conn
+            .streams
+            .get_mut(&head.sid)
+            .map_or((true, false), |stream| {
+                stream.started = true;
+                (stream.gone, stream.malformed)
+            });
+        (gone, malformed)
+    };
+    let mut client = H2Client::new(link.clone(), &head, sending);
+    let sid = head.sid;
+    let mut head = head;
+    // What has arrived of a request given up is part of it, as it is of C's
+    // buffer.
+    if gone && !malformed {
+        let mut conn = link.borrow_mut();
+        if let Some(stream) = conn.streams.get_mut(&sid) {
+            while let Some(chunk) = stream.rx.data.pop_front() {
+                head.message.push_data(&chunk, false);
+            }
+            // A body cut short never ends the message.
+            let short = stream.flags.content_length && stream.body_len != 0;
+            if stream.flags.end_received && !short {
+                head.message.set_eom();
+            }
+        }
+    }
+    let complete = head.message.eom();
+    // A request which turned out bad before it was looked at is refused as
+    // one which could not be read.
+    let message = if malformed {
+        Message::new(shared.message_capacity())
+    } else {
+        head.message
+    };
+    let mut stream = Stream::new(shared, &mut session, message, false);
+    // The client has given up before the request was looked at: the rules run
+    // but nothing is sent.
+    if gone && !malformed {
+        stream.abandoned_by_client(complete);
+    }
+    let outcome = stream.run(&mut client).await;
+    detach(&link, sid, client.kill, outcome);
+}
+
+/// The stream of the application is over (`h2_shut`, `h2_detach`): the client
+/// is told how, if it does not know.
+fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
+    let mut conn = link.borrow_mut();
+    let conn = &mut *conn;
+    if let Outcome::Drop(ttl) = outcome {
+        conn.silent_drop = Some(ttl);
+    }
+    let usable = !conn.goaway_failed && conn.silent_drop.is_none();
+    if let Some(stream) = conn.streams.get(&sid)
+        && usable
+        && stream.state != State::Closed
+        && !stream.flags.reset_sent
+    {
+        let flags = stream.flags;
+        if kill && !conn.goaway_sent && !conn.goaway_failed {
+            conn.fail(ErrorCode::EnhanceYourCalm);
+            conn.rst(sid, ErrorCode::EnhanceYourCalm);
+            conn.close(sid);
+        } else if stream.state == State::Error {
+            let code = stream.error;
+            conn.rst(sid, code);
+            conn.close(sid);
+        } else if !flags.end_sent {
+            if flags.headers_sent && !flags.more_data {
+                conn.frame(frame_type::DATA, flag::END_STREAM, sid, &[]);
+                conn.end_sent(sid);
+            } else {
+                let code = if flags.more_data {
+                    ErrorCode::Cancel
+                } else {
+                    ErrorCode::RefusedStream
+                };
+                conn.rst(sid, code);
+                conn.close(sid);
+            }
+        }
+        // The response is complete and the request is not: it is not wanted.
+        if conn
+            .streams
+            .get(&sid)
+            .is_some_and(|s| s.state == State::HalfClosedLocal)
+        {
+            conn.rst(sid, ErrorCode::NoError);
+            conn.close(sid);
+        }
+    }
+    conn.close(sid);
+    if let Some(stream) = conn.streams.remove(&sid) {
+        conn.held = conn.held.saturating_sub(stream.rx.length);
+    }
+    conn.attached = conn.attached.saturating_sub(1);
+    conn.senders.retain(|&s| s != sid);
+    conn.closed_streams = true;
+    conn.wake_sender();
+    conn.wake.notify_one();
+}
