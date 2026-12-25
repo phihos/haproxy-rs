@@ -40,7 +40,8 @@ only the CPU it may burn there is not.
   `for i in $(seq 280); do grep -q "all gates pass\|failed\|error" log && break; sleep 2; done`. Ten fixed sleeps cost an hour in one day. Unit tests run in every item's gates: a crate's tests take seconds. A test that
   does not end is a bug to find, not a timeout to wait for.
 - Compare and load test with `target/debug` (opt-level 1), which the gates build anyway. The debug binary
-  needs about half as much CPU again per request as an optimised one, so do not judge speed by it. A release build compiles all dependencies a second time: at most
+  needs about half as much CPU again per request as an optimised one, so do not judge speed by it, and let load tests that look for rare faults
+  run half as long again (or on a release build): they get fewer requests done in the same time. A release build compiles all dependencies a second time: at most
   one per item, only to measure speed.
 - Correct first, then fast: measure speed once, fix what is cheap, name the factor and hand in.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more

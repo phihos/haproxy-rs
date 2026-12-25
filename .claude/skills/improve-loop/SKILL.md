@@ -42,4 +42,5 @@ it by following it once.
 2. Fix the cause of the largest one or two: a sharper plan, an earlier check, a helper, a clearer instruction.
 3. Did the changes of the previous retrospective help? Keep, correct or delete them. Merge overlapping skills and remove
    those nobody used.
-4. Commit with the reason: `Improve loop: <what> because <evidence>`.
+4. A change made for speed is measured on everything it touches before it is committed: builds, unit tests, VTCs, strictness, load.
+5. Commit with the reason: `Improve loop: <what> because <evidence>`.
