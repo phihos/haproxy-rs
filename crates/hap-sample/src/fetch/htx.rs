@@ -195,3 +195,75 @@ pub(super) const TABLE: &[Fetch] = &[
     fetch("internal.htx_blk.type", STR_1, Some(check_block), T::Str, U::HRQHV | U::HRSHV, blk_type),
     fetch("internal.strm.is_htx", NONE, None, T::Bool, use_::INTRN, is_htx),
 ];
+
+#[cfg(test)]
+mod tests {
+    use hap_http::message::{Field, LineFlags, RequestLine};
+    use hap_http::method::Method;
+
+    use super::*;
+
+    struct Ctx(Message);
+
+    impl Context for Ctx {
+        fn message(&self, _: Direction) -> Option<&Message> {
+            Some(&self.0)
+        }
+
+        fn htx_stream(&self) -> Option<bool> {
+            Some(true)
+        }
+    }
+
+    fn request() -> Ctx {
+        let mut message = Message::new(16000);
+        let line = RequestLine {
+            flags: LineFlags::default(),
+            method: Method::Get,
+            name: b"GET".to_vec(),
+            uri: b"/a".to_vec(),
+            version: b"HTTP/1.1".to_vec(),
+        };
+        message.push(Block::Request(line)).expect("room");
+        let field = Field {
+            name: b"host".to_vec(),
+            value: b"x".to_vec(),
+        };
+        message.push(Block::Header(field)).expect("room");
+        message.push(Block::EndOfHeaders).expect("room");
+        Ctx(message)
+    }
+
+    type Run = fn(&[Arg], &mut Sample, &mut dyn Context) -> bool;
+
+    fn value(run: Run, position: i64, ctx: &mut Ctx) -> Data {
+        let mut smp = Sample::new(0);
+        assert!(run(&[Arg::Sint(position)], &mut smp, ctx));
+        smp.data
+    }
+
+    #[test]
+    fn parts_of_blocks() {
+        let mut ctx = request();
+        let text = |t: &str| Data::Str(t.into());
+        assert_eq!(value(blk_type, HEAD, &mut ctx), text("HTX_BLK_REQ_SL"));
+        assert_eq!(value(blk_type, FIRST, &mut ctx), text("HTX_BLK_REQ_SL"));
+        assert_eq!(value(blk_type, TAIL, &mut ctx), text("HTX_BLK_EOH"));
+        assert_eq!(value(blk_type, 9, &mut ctx), text("HTX_BLK_UNUSED"));
+        assert_eq!(value(start_line, 0, &mut ctx), text("GET /a HTTP/1.1"));
+        assert_eq!(value(start_line, 1, &mut ctx), text(""));
+        assert_eq!(value(header_name, 1, &mut ctx), text("host"));
+        assert_eq!(value(header_value, 1, &mut ctx), text("x"));
+        assert_eq!(value(blk_size, 1, &mut ctx), Data::Sint(5));
+        assert_eq!(value(blk_size, 2, &mut ctx), Data::Sint(1));
+        assert_eq!(value(blk_data, 1, &mut ctx), Data::Bin(Vec::new()));
+    }
+
+    #[test]
+    fn nothing_of_an_empty_message() {
+        let mut ctx = Ctx(Message::new(16000));
+        let mut smp = Sample::new(0);
+        assert!(!blk_type(&[Arg::Sint(0)], &mut smp, &mut ctx));
+        assert!(!has_eom(&[], &mut smp, &mut ctx));
+    }
+}

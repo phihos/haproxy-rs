@@ -93,3 +93,15 @@ pub fn is_local(addr: IpAddr) -> Option<bool> {
         Err(_) => None,
     }
 }
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[test]
+    fn addresses_of_this_machine() {
+        assert_eq!(is_local("127.0.0.1".parse().expect("address")), Some(true));
+        // Of documentation: no machine has it.
+        assert_eq!(is_local("192.0.2.1".parse().expect("address")), Some(false));
+    }
+}
