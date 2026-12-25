@@ -137,11 +137,6 @@ pub(super) fn sha1(phrase: &[u8], setting: &[u8]) -> Option<Vec<u8>> {
     let mut out = format!("$sha1${iterations}$").into_bytes();
     out.extend_from_slice(salt);
     out.push(b'$');
-    // A salt which leaves no room in C's output buffer matches nothing.
-    if out.len() + 28 >= OUTPUT_SIZE {
-        return Some(Vec::new());
-    }
-
     let key = Hmac::<Sha1>::new_from_slice(phrase).ok()?;
     let turn = |data: &[u8]| key.clone().chain_update(data).finalize().into_bytes();
     let mut digest = turn(&[salt, format!("$sha1${iterations}").as_bytes()].concat());
@@ -152,5 +147,11 @@ pub(super) fn sha1(phrase: &[u8], setting: &[u8]) -> Option<Vec<u8>> {
         encode24(&mut out, digest[i], digest[i + 1], digest[i + 2], 4);
     }
     encode24(&mut out, digest[18], digest[19], digest[0], 4);
+    // C: snprintf() ends the string where its buffer of this size ends, and
+    // what is written past that is seen only if the salt fitted.
+    let fitted = out.len() - 28 < OUTPUT_SIZE;
+    if !fitted {
+        out.truncate(OUTPUT_SIZE - 1);
+    }
     Some(out)
 }

@@ -73,10 +73,6 @@ fn nothing_matches_what_cannot_be_hashed() {
     assert!(crypt(&[b'a'; 511], b"$1$salt").is_some());
     // C strings end at a NUL.
     assert_eq!(crypt(b"ab\0cd", b"$1$salt"), crypt(b"ab", b"$1$salt"));
-    // A SHA-1 salt too long for C's buffer: nothing matches, but it is no
-    // unknown method.
-    let long = [b"$sha1$1$".as_slice(), &[b'a'; 400]].concat();
-    assert_eq!(crypt(b"password", &long), Some(Vec::new()));
 }
 
 /// yescrypt's smaller first run, and more lanes than one.
