@@ -1,5 +1,5 @@
 title = "QUIC streams: data in and out, flow control, limits of streams"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["quic-transport"]
 touches = ["crates/hap-quic/src/streams/"]
