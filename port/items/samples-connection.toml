@@ -5,29 +5,14 @@ depends_on = ["sample-registry", "tcp-proxying", "h1-connections"]
 touches = ["crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/stream/context.rs"]
 subsystems = []
 upstream = ["src/tcp_sample.c", "src/connection.c, src/stconn.c, src/stream.c, src/http_htx.c, src/listener.c: the fetches"]
-vtc = ["reg-tests/quic/stream_max_total.vtc"]
+vtc = ["reg-tests/quic/stream_max_total.vtc", "reg-tests/log/last_rule.vtc", "reg-tests/log/txn_state.vtc", "reg-tests/sample_fetches/conn_addresses.vtc", "reg-tests/sample_fetches/h2_stream_state.vtc", "reg-tests/sample_fetches/http_request.vtc", "reg-tests/sample_fetches/tcpinfo_counters.vtc", "reg-tests/sample_fetches/tcpinfo_rtt.vtc", "reg-tests/converter/time.vtc"]
 details = """
 accept_date, request_date, fc_* and bc_* (addresses, is_local, rtt and the other TCP_INFO values, err, pp_authority, pp_tlv, rcvd_proxy, http_major, nb_streams, settings, glitches), bs.* and fs.*, cur_*_timeout,
 cur_max_retries, last_rule_*, last_entity, waiting_entity, term_events, txn.*, dst_conn, internal.htx* and internal.strm.is_htx. The names are registered by sample-registry; remove their lines from served.rs.
 internal.htx* shows C's block layout: find out what a configuration can observe and give the same, or list it as a deviation with the reason.
 Proof: record-reference-samples and exchange.py with every fetch in requests, responses, logs and TCP rules.
 The method fetch: C remembers txn->meth, so in response rules `method` is GET where ours is empty, and after set-method it is the original. capture.req.uri is there in C only with %r in the log.
-When the server resets while `tcp-response content` rules still hold its data, C drops the data and ours forwards it. A POST answered before its end whose client then leaves is logged `CL` by C, `--` by ours. A request with
-`Connection: upgrade` and early bytes in the same write keeps the connection in C, ours closes it.
-cur_queue_timeout, set-timeout queue. After the queues: %ac and %fc are higher than C's when several queued streams wake at once; a `100 Continue` followed by a close under retry-on empty-response logs %ST -1, C 0; srv_conn is
-sometimes 1 in http-response rules where C has 0.
-A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C (server with a full accept queue). A request replayed after a reused connection failed counts under `connect` in ours, under
-`reuse` in C.
-tcp-response content rules run for TCP services in C, not in ours. On hard-stop-after C logs a killed service stream (500, KC), ours nothing. show stat has no h1_* counters for streams of services.
-When tune.vars.proc-max-size or global-max-size runs out while the configuration is read, C refuses `proc` variables declared by later rules and by var() fetches too, ours accepts them.
-After `http-request return` C counts `intercepted` and logs %[server_status] as 0, ours does neither. C counts a connection closed without a byte in req_tot of the frontend.
-Seen by http-faults: a request whose bad trailer arrives with its head is logged as a session error (PR--, no hdng) where C logs a stream (PH--); `tcp-request content reject` on an HTTP request logs <BADREQ> in C, the request line in
-ours; CONNECT or upgrade followed at once by a half-close reaches the server in C, not in ours; idle HTTP/2 tunnels end as sD in ours, cD in C. After a response fails for too much data (ID) C keeps the client connection until its timeout.
-Seen by stats-page: listener counters rise when a stream ends, not while it runs; need_conn_est; a running check shows code 0 where C keeps the last; a request whose body never arrives is closed after one timeout client, in C after two.
-After persistence: with both active servers full and a backup enabled by `set weight`, C gives a new request to the backup, ours queues it (seed 12, case 22 of cookies.py; C's ready_srv in assign_server_and_queue() is the suspect);
-%U differs by two bytes on a refused request with a 15 kB head (case 41); after an interim response C retries under retry-on, ours does not (retries.py 100 1, seeds 44 and 65); the warning about two equal dynamic cookies comes at the
-start only, not when a command computes them anew.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: log/last_rule.vtc, sample_fetches/conn_addresses.vtc, sample_fetches/http_request.vtc, sample_fetches/tcpinfo_counters.vtc, sample_fetches/tcpinfo_rtt.vtc.
+The tests of `vtc` wait for this and may need more: read them first and name at once what belongs to another item.
 sample_fetches/h2_stream_state.vtc needs fs.* and bs.* of HTTP/2 streams on both sides and txn.sess_term_state (actions-rest).
 log/txn_state.vtc lacks only last_entity, waiting_entity, txn.id32 and term_events, all of them here: take it into `vtc`.
 fs.id over QUIC is what quic/stream_max_total.vtc lacks.

@@ -1,0 +1,15 @@
+title = "Dynamic cookies checked again at run time; retries counted for HTTP/2 clients"
+status = "ready"
+priority = 5
+depends_on = ["copy-c-behaviour"]
+touches = ["crates/hap-proxy/src/cli/persistence.rs", "crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/stream/"]
+subsystems = ["cli"]
+upstream = ["src/server.c: srv_check_for_dup_dyncookie(), srv_set_dyncookie(), cli_parse_enable_server()", "src/proxy.c: set dynamic-cookie-key, enable dynamic-cookie"]
+vtc = []
+details = """
+Found with cookies.py of compare-http-exchanges, reproducible:
+`cookies.py 25 9103 checks`: after commands at run time the reference warns on standard error "We generated two equal cookies for two different servers in ..."; ours says it at the start only (hap-config persistence.rs). Do it wherever C calls
+srv_check_for_dup_dyncookie(): `enable server`, `set dynamic-cookie-key`, `enable dynamic-cookie`, a changed address, a server added.
+`cookies.py 25 9102 h2`: with `maxconn 1` and `retry-on 404 500` the reference counts 6 retries (wretr, stot) where ours counts none, and in another case ours resets an HTTP/2 stream (curl 92) that the reference answers. Find both causes; h2-details may hold a part.
+Then all modes of cookies.py with several new seeds each, on both proxies.
+"""

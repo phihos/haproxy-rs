@@ -1,0 +1,23 @@
+title = "Small differences of streams: early ends, counters, log flags, retries"
+status = "ready"
+priority = 6
+depends_on = ["copy-c-behaviour", "samples-connection"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/"]
+subsystems = ["http"]
+upstream = ["src/stream.c, src/http_ana.c, src/tcp_rules.c, src/backend.c, src/stconn.c"]
+vtc = []
+details = """
+Collected from earlier items (formerly in samples-connection). Reproduce each on both binaries first; some may be gone. Then the comparison scripts of compare-http-exchanges with new seeds.
+When the server resets while `tcp-response content` rules still hold its data, C drops the data and ours forwards it. A POST answered before its end whose client then leaves is logged `CL` by C, `--` by ours. A request with
+`Connection: upgrade` and early bytes in the same write keeps the connection in C, ours closes it.
+cur_queue_timeout, set-timeout queue. After the queues: %ac and %fc are higher than C's when several queued streams wake at once; a `100 Continue` followed by a close under retry-on empty-response logs %ST -1, C 0; srv_conn is
+sometimes 1 in http-response rules where C has 0.
+A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C (server with a full accept queue). A request replayed after a reused connection failed counts under `connect` in ours, under
+`reuse` in C.
+tcp-response content rules run for TCP services in C, not in ours. On hard-stop-after C logs a killed service stream (500, KC), ours nothing. show stat has no h1_* counters for streams of services.
+Seen by http-faults: a request whose bad trailer arrives with its head is logged as a session error (PR--, no hdng) where C logs a stream (PH--); `tcp-request content reject` on an HTTP request logs <BADREQ> in C, the request line in
+ours; CONNECT or upgrade followed at once by a half-close reaches the server in C, not in ours; idle HTTP/2 tunnels end as sD in ours, cD in C. After a response fails for too much data (ID) C keeps the client connection until its timeout.
+Seen by stats-page: listener counters rise when a stream ends, not while it runs; need_conn_est; a running check shows code 0 where C keeps the last; a request whose body never arrives is closed after one timeout client, in C after two.
+After persistence: with both active servers full and a backup enabled by `set weight`, C gives a new request to the backup, ours queues it (seed 12, case 22 of cookies.py; C's ready_srv in assign_server_and_queue() is the suspect);
+%U differs by two bytes on a refused request with a 15 kB head (case 41); after an interim response C retries under retry-on, ours does not (retries.py 100 1, seeds 44 and 65).
+"""
