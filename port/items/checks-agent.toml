@@ -12,4 +12,5 @@ Left by checks-runtime: check-reuse-pool, set-var-from-map in check rules, check
 retry-on retries; tune.max-checks-per-thread queues checks without moving them between threads; check connections are missing in need_conn_est; the text of a failed TLS handshake of a check has no error number. Not tested: spread-checks,
 max-spread-checks, check-via-socks4, failed verification of a check's TLS. crates/hap-proxy/src/checks and the skill compare-checks are the place.
 The second check of a server resumes the TLS session of the first in ours (ssl_bc_is_resumed 1), not in C (0), seen with `http-check connect ssl sni ...`: find out when C offers a session in a check.
+C sometimes leaves out ` (Connection refused)` after `ECONNREFUSED returned by OS` in a health check message, by what errno happens to hold; ours always prints it: nothing to do unless a rule behind it shows.
 """
