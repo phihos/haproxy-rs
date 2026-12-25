@@ -1074,3 +1074,26 @@ fn sockets_give_lines_and_counts_and_send_within_their_room() {
     assert_eq!(socket.lock().output, b"3456789");
     assert!(socket.lock().closed);
 }
+
+#[test]
+fn a_socket_nothing_holds_is_closed_with_its_task() {
+    let script = "
+        core.register_task(function() core.tcp():connect('127.0.0.1', 25) end)
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut all = states
+        .expect("loads")
+        .post_init(1, &mut stream)
+        .expect("starts");
+    let state = &mut all[0];
+    let mut task = state.take_tasks().pop().expect("a task");
+    stream.signal = Some(Arc::new(Raised(Default::default())));
+    let mut context = StreamContext::default();
+    state.resume(&mut task, &mut context, &mut stream, true);
+    let socket = stream.connected.pop().expect("connecting");
+    socket.lock().phase = Phase::Gone;
+    let outcome = state.resume(&mut task, &mut context, &mut stream, true);
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    state.finish(task);
+    assert!(socket.lock().closed);
+}

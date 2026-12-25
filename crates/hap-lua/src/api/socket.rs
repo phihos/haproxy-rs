@@ -110,13 +110,22 @@ impl SocketState {
 /// The userdata: the socket is closed with the object.
 struct Handle {
     socket: Arc<Socket>,
-    live: Arc<AtomicUsize>,
+    /// The sockets of the state nobody has closed (`gc_count`), of which this one still is one.
+    open: Option<Arc<AtomicUsize>>,
+}
+
+impl Handle {
+    fn close(&mut self) {
+        if let Some(open) = self.open.take() {
+            open.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.socket.close();
+    }
 }
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.live.fetch_sub(1, Ordering::Relaxed);
-        self.socket.close();
+        self.close();
     }
 }
 
@@ -167,11 +176,11 @@ pub(super) fn tcp(_: &mut Lua, data: &Shared) -> Outcome {
             let message = not_served("core.tcp outside of tasks and event handlers");
             return Err(lua.error_from_host(message));
         }
-        let live = lock(&data).sockets.clone();
-        live.fetch_add(1, Ordering::Relaxed);
+        let open = lock(&data).sockets.clone();
+        open.fetch_add(1, Ordering::Relaxed);
         let handle = Handle {
             socket: Arc::default(),
-            live,
+            open: Some(open),
         };
         let class = class(lua, &data)?;
         let object = lua.create_table(0, 0)?;
@@ -570,7 +579,13 @@ fn close(lua: &mut Lua, data: &Shared) -> Outcome {
     if lock(data).running.is_none() {
         return nothing();
     }
-    check(lua)?.close();
+    check(lua)?;
+    if let Value::Table(object) = lua.arg(1) {
+        let held = lua.raw_get(object, Value::Int(0));
+        if let Some(handle) = lua.userdata_mut::<Handle>(held) {
+            handle.close();
+        }
+    }
     nothing()
 }
 

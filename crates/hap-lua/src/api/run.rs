@@ -728,9 +728,11 @@ impl State {
     pub fn finish(&mut self, coroutine: Coroutine) {
         self.with_memory(|state| {
             state.lua.release(coroutine.anchor);
-            // A socket nothing holds any more is closed with the function, not at some later collection.
+            // A socket a task has left open and nothing holds is closed with it, not at some later
+            // collection.
             let sockets = lock(&state.data).sockets.clone();
-            if sockets.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            let task = matches!(coroutine.limit, Limit::Task);
+            if task && sockets.load(std::sync::atomic::Ordering::Relaxed) != 0 {
                 state.lua.collect_garbage();
             }
         });
