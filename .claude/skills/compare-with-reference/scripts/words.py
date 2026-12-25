@@ -10,6 +10,9 @@ error, standard output (as bytes) and the exit status must be equal.
 
 Cases are numbered in a fixed random order, so `--start` goes on where a run stopped (it prints where). Cases the
 reference crashes on or never returns from are counted apart. With `--keep` one case of each way of differing is kept.
+
+Differences which are not the parser's: the time stamps of `filter trace`, and the texts of invalid regular
+expressions until the item `regex-pcre2` is in.
 """
 from __future__ import annotations
 

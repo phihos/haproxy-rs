@@ -9,6 +9,7 @@ use hap_tls::store::Report;
 use super::{AccessLevel, BindLine, BindShards, Error, Options, SeverityOutput, required};
 use crate::global::MAX_THREADS;
 use crate::proxy::server::MUXES;
+use crate::sections::namespaces::opens;
 
 pub(super) fn level(
     _: &mut Options,
@@ -665,8 +666,7 @@ pub(super) fn namespace(
 ) -> Result<(), Error> {
     let value = required(word, value, "namespace id")?;
     let path = [b"/var/run/netns/", value].concat();
-    let missing = crate::tls::read(options.system, &path);
-    if missing.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    if !opens(crate::tls::read(options.system, &path)) {
         options.alert(&[b"Cannot open namespace '", value, b"'."]);
         return Err(Error::Unexplained);
     }

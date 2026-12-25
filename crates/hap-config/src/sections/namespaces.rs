@@ -51,3 +51,14 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     ErrorCode::empty()
 }
+
+/// Whether `open()` of a namespace's file would have worked, going by what
+/// reading it said: reading fails for the file of a namespace and for a
+/// directory, both of which open.
+pub(crate) fn opens(read: std::io::Result<Vec<u8>>) -> bool {
+    use std::io::ErrorKind::{InvalidInput, IsADirectory};
+    read.map_or_else(
+        |e| matches!(e.kind(), InvalidInput | IsADirectory),
+        |_| true,
+    )
+}

@@ -14,6 +14,24 @@ One case per line: arguments only, shell quoting, optional leading `NAME=VALUE`.
 case's working directory. For whole `port/configs/*.cfg` cases, call `compare()` of
 `.claude/skills/catch-up/scripts/configs.py` as `port.py check` does.
 
+## Words no one expects, everywhere
+
+`words.py` puts control characters, bytes above 0x7e, broken UTF-8, quotes, backslashes, very long and empty words into
+every argument position of every keyword the reference lists, and compares the output as bytes:
+
+```sh
+python3 -B .claude/skills/compare-with-reference/scripts/words.py <reference dir> target/debug/haproxy --seconds 60 --keep <dir>
+python3 -B .claude/skills/compare-with-reference/scripts/words.py ... --start <where it stopped>   # --only REGEX for some keywords
+```
+
+Run it after a change to how words are read or quoted. It found what reading the source had not: what a half-compiled
+format leaves behind, the 4 KiB buffer of the message context, a file that cannot be opened for another reason than
+being missing.
+
+A message that quotes the configuration is bytes from where it arises to the output: build it with
+`hap_core::msg!("... '{}'", word)` (a word as C's `%s`, ending at a NUL; `[c]` for `%c`), never with `format!` or
+`from_utf8_lossy`.
+
 ## Random configuration lines
 
 For the keywords of a section, `fuzz_config.py` finds what reading the C source missed (absent argument-count checks,

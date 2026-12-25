@@ -11,6 +11,7 @@ use super::settings::{
 use super::target::{Problem, Target, fatal};
 use super::{check, network, ssl};
 use crate::proxy::Mode;
+use crate::sections::namespaces::opens;
 
 pub(super) type Apply = fn(&mut Target) -> Result<(), Problem>;
 
@@ -574,11 +575,9 @@ fn namespace(t: &mut Target) -> Result<(), Problem> {
         t.settings.namespace = Namespace::FromProxyProtocol;
         return Ok(());
     }
-    // `netns_store_insert()` opens the file; what reading it says is
-    // irrelevant as long as it is there.
+    // `netns_store_insert()` opens the file.
     let path = [&b"/var/run/netns/"[..], &name].concat();
-    let missing = t.context.system.read_file(network::path(&path).as_ref());
-    if missing.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    if !opens(t.context.system.read_file(network::path(&path).as_ref())) {
         return Err(Problem::Fatal(
             [&b"Cannot open namespace '"[..], &name, b"'"].concat(),
         ));
