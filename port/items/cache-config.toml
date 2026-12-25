@@ -1,5 +1,5 @@
 title = "The HTTP cache: section, rules, storage and its command"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["http-rules", "compression", "sample-registry"]
 touches = ["crates/hap-config/src/sections/cache.rs", "crates/hap-config/src/filters/cache.rs", "crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/cli/cache.rs"]
