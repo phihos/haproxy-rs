@@ -220,8 +220,9 @@ fn events_count_what_is_stored() {
 fn many_threads_keys_and_evictions() {
     const THREADS: u32 = 4;
     const KEYS: u32 = 100_000;
-    // exact counts: room for every key
-    let exact = table(KEYS, 1 << 30);
+    // exact counts: room for every key, and for what the other threads count
+    // as used while they lose the race to make the same one
+    let exact = table(KEYS + THREADS, 1 << 30);
     // and a table which holds a tenth of them
     let small = table(KEYS / 10, 50);
     let pinned: Vec<EntryRef> = (0..100)
