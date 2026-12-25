@@ -48,7 +48,7 @@ use crate::server::ServerConn;
 use crate::session::Session;
 use crate::tcp::pipe::Pipe;
 use crate::tcp::prefetch::Head;
-use client::Client;
+use client::{Client, Request};
 pub(crate) use phases::switching;
 pub(crate) use transfer::connect_options;
 
@@ -98,6 +98,9 @@ pub struct Stream<'a> {
     pub captured: Captured,
     /// The announced length of the request's body and of the response's.
     pub body_sizes: [u64; 2],
+    /// Bytes of a tunnel which arrived ahead of the response. In C they lie
+    /// in the request's buffer; here they stay with the client.
+    pub(crate) early: usize,
     /// The `http-hardening` conditions met and rules applied, of the client's
     /// request and of the server's response, once there is one.
     pub(crate) hardening: [Option<(Hardening, Hardening)>; 2],
@@ -229,6 +232,7 @@ impl<'a> Stream<'a> {
             response_scope: false,
             captured,
             body_sizes: [0; 2],
+            early: 0,
             hardening: [None; 2],
             first,
             to_proxy: false,
@@ -364,6 +368,9 @@ impl<'a> Stream<'a> {
             self.shut_down(cause);
             Outcome::Close
         });
+        // What came for a tunnel which did not stand was still received.
+        let early = client.split().0.early().min(self.request.free_data());
+        self.record.bytes_in += early as u64;
         self.count_end();
         self.release_backend();
         if !self.unlogged {

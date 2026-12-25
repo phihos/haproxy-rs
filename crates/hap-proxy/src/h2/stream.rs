@@ -269,6 +269,32 @@ impl Request for H2Request<'_> {
         }
     }
 
+    fn early(&self) -> usize {
+        let conn = self.link.borrow();
+        match conn.streams.get(&self.sid) {
+            Some(stream) if *self.complete && !*self.tunnel => {
+                stream.rx.data.iter().map(Vec::len).sum()
+            }
+            _ => 0,
+        }
+    }
+
+    async fn sends_more(&mut self, seen: usize) -> bool {
+        loop {
+            if self.early() != seen {
+                return true;
+            }
+            let notify = {
+                let conn = self.link.borrow();
+                match conn.streams.get(&self.sid) {
+                    Some(stream) if !stream.gone => stream.readable.clone(),
+                    _ => return false,
+                }
+            };
+            notify.notified().await;
+        }
+    }
+
     fn tunnel(&mut self) {
         *self.tunnel = true;
     }

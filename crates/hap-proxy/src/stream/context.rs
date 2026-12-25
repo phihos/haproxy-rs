@@ -112,7 +112,10 @@ impl hap_sample::Context for Stream<'_> {
     fn buffer(&self, direction: Direction) -> Option<Buffer<'_>> {
         let Some(pipe) = &self.pipe else {
             let message = self.message(direction)?;
-            let used = message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum();
+            let mut used = message.blocks().map(|b| b.size() - BLOCK_OVERHEAD).sum();
+            if direction == Direction::Request {
+                used += self.early;
+            }
             return Some(Buffer::Http { used });
         };
         let side = match direction {

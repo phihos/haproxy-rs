@@ -738,6 +738,13 @@ async fn forward<C: Client>(
     }
     stream.record.bytes_in += progress.received.get();
     stream.sent.req_out += progress.received.get();
+    // A tunnel the server has agreed to takes the connection with it; after a
+    // `CONNECT` it refused, the connection serves on.
+    let tunnelled = sent_method == Method::Connect
+        && stream
+            .record
+            .server_status
+            .is_some_and(|status| (200..300).contains(&status));
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
         let server = (back.reader, back.parser, back.writer);
@@ -818,7 +825,7 @@ async fn forward<C: Client>(
                 && back.exchange.want == Want::KeepAlive
                 && back.parser.is_done()
                 && back.reader.buffer.is_empty()
-                && sent_method != Method::Connect
+                && !tunnelled
                 && !shared.closing(stream.backend);
             if reusable {
                 if stream.server_private {
@@ -890,7 +897,7 @@ async fn forward<C: Client>(
                 && back.reader.buffer.is_empty()
                 && back.exchange.want == Want::KeepAlive
                 && progress.request_done.get()
-                && sent_method != Method::Connect
+                && !tunnelled
                 && !shared.closing(stream.backend)
             {
                 let most = shared.proxies[stream.session.frontend]

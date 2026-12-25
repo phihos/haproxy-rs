@@ -57,8 +57,12 @@ pub async fn inspect_request<C: Client>(
     loop {
         let expired = deadline.is_some_and(|d| d <= Instant::now());
         let last = delay.is_none() || expired;
+        // As much of it as the buffer would hold.
+        let most = stream.request.free_data().saturating_sub(reserve);
+        stream.early = client.split().0.early().min(most);
+        let room = stream.request.free_data() - stream.early;
         let finality = Finality {
-            conditions: last || failed.is_some() || stream.request.free_data() <= reserve,
+            conditions: last || failed.is_some() || room <= reserve,
             // A client which failed lets no function wait.
             actions: last || matches!(failed, Some(Decision::ClientGone)),
         };
@@ -110,10 +114,19 @@ pub async fn inspect_request<C: Client>(
             }
         };
         tokio::pin!(expiry);
-        if request.complete() || stream.request.free_data() <= reserve {
+        if room <= reserve {
             tokio::select! {
                 () = &mut expiry => {}
                 () = request.gone(None) => failed = Some(Decision::ClientGone),
+            }
+        } else if request.complete() {
+            tokio::select! {
+                () = &mut expiry => {}
+                open = request.sends_more(stream.early) => {
+                    if !open {
+                        failed = Some(Decision::ClientGone);
+                    }
+                }
             }
         } else {
             tokio::select! {

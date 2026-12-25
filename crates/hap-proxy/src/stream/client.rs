@@ -59,6 +59,20 @@ pub trait Request {
     /// `sent` is set once there is something of it.
     async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
+    /// Bytes of the tunnel a whole request asks for which have arrived with it,
+    /// before any response. Only a multiplexed client delivers them then: what
+    /// follows the request on an HTTP/1 connection is not read as its own.
+    fn early(&self) -> usize {
+        0
+    }
+
+    /// Waits until [`Request::early`] is no longer `seen`, or the client
+    /// leaves; false then.
+    async fn sends_more(&mut self, _seen: usize) -> bool {
+        self.gone(None).await;
+        false
+    }
+
     /// What follows the request belongs to another protocol.
     fn tunnel(&mut self);
 
