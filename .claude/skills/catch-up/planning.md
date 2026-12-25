@@ -74,3 +74,6 @@ checkout while no merge or parity run uses it. A full disk makes every build and
 
 Identical configurations are a measure of their own beside the tests: one place works on them until 98% are reached. `gap_areas.py` of compare-with-reference sorts what differs by the keyword ours refuses, which strictness-gaps.json hides.
 The reading of a section is split from the large item that runs it.
+
+Checks take turns: `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <item>` waits for a lock and runs with priority; merges and exact time measurements go through it as well. Implementers once waited an hour and a half for a
+load average that never came. At most three work at a time on four cores. Two cases depend on the clock (`port/configs/auth-crypt-methods.cfg` above ten milliseconds, `lua-keywords.cfg` when the second changes): if they are all that differs, repeat.
