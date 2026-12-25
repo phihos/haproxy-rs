@@ -16,7 +16,7 @@ use crate::sockaddr::Peer;
 use crate::sockaddr::to_sockaddr;
 use crate::sockpair::send_fd;
 use crate::sys::{self, errno, strerror};
-use crate::transport::Transport;
+use crate::transport::{Detached, Transport};
 use crate::udp::Datagrams;
 
 /// The source ports of a `source` with a range, handed out in turn.
@@ -333,6 +333,14 @@ impl Connecting {
 
     /// Waits for the connection to be established. Dropping this gives it up.
     pub async fn established(mut self) -> Result<Transport, ConnectError> {
+        self.ready().await?;
+        Ok(self.transport)
+    }
+
+    /// Like [`Connecting::established`] for a caller which may stop waiting
+    /// and come back, or hand it to another thread. After success
+    /// [`Connecting::into_transport`] gives the connection.
+    pub async fn ready(&mut self) -> Result<(), ConnectError> {
         if self.pending {
             let failed = |e: io::Error| errno(&e);
             let result = match self.transport.writable().await {
@@ -347,8 +355,38 @@ impl Connecting {
                 self.transport.set_linger_risk(false);
                 return Err(ConnectError(ConnectErrorKind::Failed(code)));
             }
+            self.pending = false;
         }
-        Ok(self.transport)
+        Ok(())
+    }
+
+    pub fn into_transport(self) -> Transport {
+        self.transport
+    }
+
+    /// Takes it off this thread's runtime, so that another may wait for it.
+    pub fn detach(self) -> DetachedConnecting {
+        DetachedConnecting {
+            transport: self.transport.detach(),
+            pending: self.pending,
+        }
+    }
+}
+
+/// A [`Connecting`] between two runtimes.
+#[derive(Debug)]
+pub struct DetachedConnecting {
+    transport: Detached,
+    pending: bool,
+}
+
+impl DetachedConnecting {
+    /// Registers with the runtime of the calling thread.
+    pub fn attach(self) -> io::Result<Connecting> {
+        Ok(Connecting {
+            transport: self.transport.attach()?,
+            pending: self.pending,
+        })
     }
 }
 

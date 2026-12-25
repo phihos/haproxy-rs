@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_http::h2::PREFACE;
-use hap_net::{Connecting, Detached, Transport};
+use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -17,7 +17,7 @@ use super::super::demux::{Demux, Events, Parsing};
 use super::State;
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
-use crate::server::idle::{Claim, Handed, Lease, Place};
+use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::Server;
 
@@ -32,6 +32,8 @@ pub struct Parked {
 enum Moving {
     Here(Transport),
     Away(Detached),
+    /// Still on its way to the server.
+    Connecting(DetachedConnecting),
 }
 
 impl Parked {
@@ -157,21 +159,53 @@ pub fn start_connecting(
     server
 }
 
-async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
+async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
     let wake = link.borrow().wake.clone();
-    let established = connecting.established();
-    tokio::pin!(established);
     let transport = loop {
-        let unwanted = {
-            let conn = link.borrow();
-            conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing)
+        let (unwanted, mut parked) = {
+            let mut conn = link.borrow_mut();
+            let unwanted = conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing);
+            (unwanted, take_parked(&mut conn))
         };
         if unwanted {
             break None;
         }
-        tokio::select! {
-            result = &mut established => break result.ok(),
-            () = wake.notified() => {}
+        let event = tokio::select! {
+            biased;
+            claimed = claimed(&mut parked) => Connect::Claimed(claimed),
+            result = connecting.ready() => Connect::Done(result.is_ok()),
+            () = wake.notified() => Connect::Woken,
+        };
+        if let Some(state) = link.borrow_mut().server.as_mut() {
+            // A stream of the thread has taken the connection back: what was
+            // listened with is stale.
+            if std::mem::take(&mut state.reclaimed) {
+                parked = None;
+                if matches!(event, Connect::Claimed(_)) {
+                    continue;
+                }
+            }
+            // Put back what was not answered; a stream may have had it wait
+            // anew in the meantime.
+            if !matches!(event, Connect::Claimed(_))
+                && let Some(parked) = parked.take()
+            {
+                state.parked = Some(parked);
+            }
+        }
+        match event {
+            Connect::Claimed(Some(claim)) => {
+                return hand_over(
+                    &server,
+                    &link,
+                    Moving::Connecting(connecting.detach()),
+                    claim,
+                );
+            }
+            // Purged or cleared.
+            Connect::Claimed(None) => break None,
+            Connect::Done(established) => break established.then(|| connecting.into_transport()),
+            Connect::Woken => {}
         }
     };
     let Some(mut transport) = transport else {
@@ -208,6 +242,48 @@ async fn connect(server: Rc<Server>, link: Link, connecting: Connecting) {
     );
 }
 
+enum Connect {
+    Claimed(Option<Claim>),
+    Done(bool),
+    Woken,
+}
+
+/// What the task is to listen for while the connection waits.
+fn take_parked(conn: &mut Conn) -> Option<Waiting> {
+    let state = conn.server.as_mut()?;
+    let parked = state.parked.take();
+    // One which is there is newer than any taking back.
+    state.reclaimed &= parked.is_none();
+    parked
+}
+
+/// The claim of the connection, while it waits for its next stream.
+async fn claimed(parked: &mut Option<Waiting>) -> Option<Claim> {
+    match parked {
+        Some((receiver, _)) => receiver.await.ok(),
+        None => std::future::pending().await,
+    }
+}
+
+/// Gives a waiting connection to the stream of another thread which asked for
+/// it. One still connecting goes as readily as any (`h2_takeover`).
+fn hand_over(server: &Server, link: &Link, transport: Moving, claim: Claim) {
+    crate::server::mux::unparked(server.id);
+    let config = link.borrow().config;
+    let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
+    if let Some(state) = conn.server.as_mut() {
+        state.parked = None;
+    }
+    let parked = Parked {
+        transport,
+        conn: Box::new(conn),
+        demux: Demux::new(Vec::new()),
+        output: Vec::new(),
+    };
+    // Nobody waits any more: the connection goes with the reply.
+    let _ = claim.reply.send(Handed::Multiplexed(Box::new(parked)));
+}
+
 /// HTTP/2 on the connection of a health check.
 pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> Rc<Server> {
     let config = Config::backend(shared);
@@ -228,6 +304,14 @@ pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
     let transport = match transport {
         Moving::Here(transport) => transport,
         Moving::Away(detached) => detached.attach().ok()?,
+        Moving::Connecting(detached) => {
+            let connecting = detached.attach().ok()?;
+            let link: Link = Rc::new(RefCell::new(*conn));
+            let server = Server::h2(shared, link.clone());
+            flush_counts(shared, &link);
+            spawn_local(connect(server.clone(), link, connecting));
+            return Some(server);
+        }
     };
     Some(spawn(shared, transport, *conn, demux, output))
 }
@@ -340,7 +424,7 @@ async fn run(
                 written = 0;
                 conn.writing = output.len();
             }
-            let parked = conn.server.as_mut().and_then(|s| s.parked.take());
+            let parked = take_parked(conn);
             (parked, closed)
         };
         flush_counts(&shared, &link);
@@ -374,12 +458,7 @@ async fn run(
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
         let event = tokio::select! {
             biased;
-            claimed = async {
-                match &mut parked {
-                    Some((receiver, _)) => receiver.await.ok(),
-                    None => std::future::pending().await,
-                }
-            } => Event::Claimed(claimed),
+            claimed = claimed(&mut parked) => Event::Claimed(claimed),
             wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
             () = wake.notified() => Event::Woken,
             () = yield_now(), if events.yielded => Event::Woken,
