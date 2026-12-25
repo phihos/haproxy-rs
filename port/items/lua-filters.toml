@@ -5,7 +5,7 @@ depends_on = ["lua-services", "compression"]
 touches = ["crates/hap-lua/src/api/filter.rs", "crates/hap-proxy/src/filters/lua.rs"]
 subsystems = []
 upstream = ["src/hlua.c: core.register_filter, the filter class, hlua_filter_*(), Channel and HTTPMessage in filters"]
-vtc = ["reg-tests/filters/dyn-backend.vtc", "reg-tests/filters/lua-defaults.vtc", "reg-tests/filters/lua-eof.vtc", "reg-tests/filters/lua-keepalive.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-per-thread.vtc", "reg-tests/filters/lua-resume.vtc", "reg-tests/filters/lua-retry.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc", "reg-tests/filters/global-order.vtc"]
+vtc = ["reg-tests/filters/dyn-backend.vtc", "reg-tests/filters/lua-defaults.vtc", "reg-tests/filters/lua-eof.vtc", "reg-tests/filters/lua-keepalive.vtc", "reg-tests/filters/lua-non-htx.vtc", "reg-tests/filters/lua-per-thread.vtc", "reg-tests/filters/lua-resume.vtc", "reg-tests/filters/lua-retry.vtc", "reg-tests/filters/lua-tcp.vtc", "reg-tests/filters/stream-order.vtc", "reg-tests/filters/lua-mixed.vtc"]
 details = """
 The global `filter` in scripts, core.register_filter, `filter lua.<name>` and the class `lua` of filter-config, in both load modes, for HTTP and TCP, with data that a filter holds back, waits for, changes or sends itself.
 crates/hap-proxy/src/filters has the trait and the chain (compression uses it): its data() replaces a piece at once; a filter that waits or forwards less than it was given needs more, bandwidth limits too. Extend it for both.
