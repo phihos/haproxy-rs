@@ -23,7 +23,7 @@ use hap_quic::connection::{Accept, Config, Connection, Event, Phase, State as Ha
 use hap_quic::recovery::{Algorithm, Settings, Time};
 use hap_quic::streams::{Elasticity, Load, Mux, Settings as MuxSettings};
 use hap_quic::transport_params::{LocalSettings, TransportParameters};
-use hap_quic::error::CONNECTION_REFUSED;
+use hap_quic::error::{CONNECTION_REFUSED, NO_ERROR};
 use hap_quic::{Cid, ConnectionError, Side};
 use hap_stick::Event as Counted;
 use tokio::sync::{Notify, mpsc};
@@ -318,8 +318,8 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         tls: Some(Rc::new(data)),
     };
     drop(arriving);
-    if let Err(silent) = crate::tcp::handshake::admit(shared, &mut session) {
-        link.silent |= silent.is_some();
+    // `silent-drop` closes as `reject` does: the connection says so.
+    if crate::tcp::handshake::admit(shared, &mut session).is_err() {
         return Taken::Refused;
     }
     session::count(shared, &session);
@@ -434,6 +434,9 @@ impl Task {
             self.half_open.leave();
         }
         if self.complete && conn.app.is_none() && conn.quic.phase() == Phase::Open {
+            // What ends the handshake leaves before the connection is looked
+            // at further.
+            conn.flush(time);
             self.try_accept(conn);
         }
         if let Some(app) = conn.app.as_mut() {
@@ -594,7 +597,7 @@ impl Task {
                 self.unaccepted.leave();
                 if conn.closing.is_none() {
                     conn.quic
-                        .close(ConnectionError::transport(CONNECTION_REFUSED));
+                        .close(ConnectionError::transport(NO_ERROR));
                 }
             }
         }
