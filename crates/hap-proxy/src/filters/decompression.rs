@@ -440,3 +440,53 @@ impl Filter for DecompressionFilter {
         Ok((window.offset + total, delta))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hap_http::message::{Block, StatusLine};
+
+    use super::*;
+
+    #[test]
+    fn a_decompressed_response_says_nothing_of_how_it_was_encoded() {
+        let mut flags = LineFlags::default();
+        flags.set(LineFlags::CLEN | LineFlags::XFER_LEN);
+        let mut message = Message::new(1000);
+        let line = StatusLine {
+            flags,
+            status: 200,
+            code: b"200".to_vec(),
+            version: b"HTTP/1.1".to_vec(),
+            reason: b"OK".to_vec(),
+        };
+        message.push(Block::Response(line)).expect("fits");
+        for (name, value) in [
+            ("content-length", "7"),
+            ("content-encoding", "gzip"),
+            ("vary", "Accept-Encoding"),
+            ("vary", "accept"),
+            ("etag", "\"a\""),
+        ] {
+            message
+                .add_header(name.as_bytes(), value.as_bytes(), false)
+                .expect("fits");
+        }
+        message.push(Block::EndOfHeaders).expect("fits");
+        rewrite(&mut message, flags, true).expect("fits");
+        let fields: Vec<_> = message
+            .blocks()
+            .filter_map(|block| match block {
+                Block::Header(field) => Some((&field.name[..], &field.value[..])),
+                _ => None,
+            })
+            .collect();
+        let expected: [(&[u8], &[u8]); 3] = [
+            (b"vary", b"accept"),
+            (b"etag", b"W/\"a\""),
+            (b"transfer-encoding", b"chunked"),
+        ];
+        assert_eq!(fields, expected);
+        let flags = message.status_line().expect("a response").flags;
+        assert!(flags.has(LineFlags::CHNK) && !flags.has(LineFlags::CLEN));
+    }
+}

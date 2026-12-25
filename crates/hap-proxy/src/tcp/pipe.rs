@@ -782,6 +782,18 @@ mod tests {
     }
 
     #[test]
+    fn what_was_taken_does_not_pile_up_in_front_of_what_is_added() {
+        let mut buffer = Buffer::default();
+        buffer.splice(0, 0, b"ab");
+        for _ in 0..100 {
+            buffer.splice(buffer.len(), 0, b"cd");
+            buffer.consume(2);
+        }
+        assert_eq!(buffer.data(), b"cd");
+        assert!(buffer.bytes.len() <= 4);
+    }
+
+    #[test]
     fn a_buffer_moves_what_is_left_to_make_room() {
         let mut buffer = Buffer::default();
         let room = buffer.room(8);
