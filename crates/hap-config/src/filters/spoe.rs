@@ -338,6 +338,21 @@ fn tie(
         agent.var_prefix = Some(agent.id.clone());
     }
 
+    let prefix = agent.var_prefix.as_deref().unwrap_or_default();
+    // Of the total time C names the variable of the processing time.
+    let total_as = agent.var_process_time.as_deref().unwrap_or(b"(null)");
+    let options = [
+        (&agent.var_on_error, None),
+        (&agent.var_process_time, None),
+        (&agent.var_total_time, Some(total_as)),
+    ];
+    for (name, shown) in options {
+        if let Some(name) = name {
+            let shown = shown.unwrap_or(name);
+            register(context, &agent.id, b"txn", prefix, name, shown)?;
+        }
+    }
+
     let mut messages = std::mem::take(&mut reading.messages);
     let mut on_event = Vec::new();
     let mut groups = Vec::new();
@@ -376,37 +391,7 @@ fn tie(
 
     let prefix = agent.var_prefix.as_deref().unwrap_or_default();
     for name in &reading.var_names {
-        let full = [b"proc.", prefix, b".", name].concat();
-        let parsed = VarDesc::parse(&full).and_then(|var| {
-            let sample = &mut context.proxies.sample;
-            let fits = sample.vars.declare(&var, &sample.var_limits);
-            fits.then_some(()).ok_or(None)
-        });
-        match parsed {
-            Ok(()) => {}
-            Err(why) => {
-                let mut why = why.unwrap_or_else(|| b"(null)".to_vec());
-                // C prints the byte it stopped at as it is, which a `String` cannot hold.
-                let allowed = |c: &&u8| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'.';
-                if let Some(&byte) = name.iter().find(|c| !allowed(c)) {
-                    let head: &[u8] = b"Invalid character '";
-                    let tail = [b"' in variable name ", prefix, b".", name].concat();
-                    why = [head, &[byte], &tail].concat();
-                }
-                let parts = [
-                    b"SPOE agent '",
-                    &agent.id[..],
-                    b"': failed to register variable ",
-                    prefix,
-                    b".",
-                    name,
-                    b" (",
-                    &why,
-                    b")",
-                ];
-                return Err(parts.concat());
-            }
-        }
+        register(context, &agent.id, b"proc", prefix, name, name)?;
     }
     Ok(SpoeFilter {
         engine: reading.engine.unwrap_or_else(|| agent.id.clone()),
@@ -417,6 +402,42 @@ fn tie(
         loggers: reading.loggers,
         dontlog_normal: reading.dontlog_normal,
     })
+}
+
+/// Declares `<scope>.<prefix>.<name>`, which `agent` sets. A refusal names it
+/// `<prefix>.<shown>`.
+fn register(
+    context: &mut Context,
+    agent: &[u8],
+    scope: &[u8],
+    prefix: &[u8],
+    name: &[u8],
+    shown: &[u8],
+) -> Result<(), Vec<u8>> {
+    let mut full = [scope, b".", prefix, b".", name].concat();
+    // C writes the name into its buffer for passing things around, whose size
+    // is still the default one here, and checks as many bytes as it would have
+    // taken: the 0 at the buffer's end is refused.
+    const ROOM: usize = 16384;
+    if full.len() >= ROOM {
+        full.truncate(ROOM - 1);
+        full.push(0);
+    }
+    VarDesc::parse(&full)
+        .and_then(|var| {
+            let sample = &mut context.proxies.sample;
+            let fits = sample.vars.declare(&var, &sample.var_limits);
+            fits.then_some(()).ok_or(None)
+        })
+        .map_err(|why| {
+            msg!(
+                "SPOE agent '{}': failed to register variable {}.{} ({})",
+                agent,
+                prefix,
+                shown,
+                why.unwrap_or_else(|| b"(null)".to_vec())
+            )
+        })
 }
 
 /// Whether a message the agent names is sent on its event in `proxy`.

@@ -212,6 +212,10 @@ impl Vars {
     /// Makes a `proc` variable which something names exist
     /// (`vars_check_arg`), if the limits leave room for it.
     pub fn declare(&mut self, desc: &VarDesc, limits: &VarLimits) -> bool {
+        // those of other scopes exist once a stream sets them
+        if desc.scope != Scope::Proc {
+            return true;
+        }
         let mut scopes = VarScopes {
             proc: self,
             sess: None,

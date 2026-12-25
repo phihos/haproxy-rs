@@ -66,10 +66,11 @@ impl Part for Vec<u8> {
     }
 }
 
-/// Bytes as they are; `[c]` is what C's `%c` puts.
+/// Bytes as they are; `[c]` is what C's `%c` puts, a 0 included, which ends the
+/// message for whoever puts it into another one.
 impl<const N: usize> Part for [u8; N] {
     fn put(&self, out: &mut Vec<u8>) {
-        self.as_slice().put(out);
+        out.extend_from_slice(self);
     }
 }
 
@@ -175,9 +176,12 @@ mod tests {
 
     #[test]
     fn messages_keep_bytes() {
-        let word = b"a\xe9\xff\0z";
+        let word: &[u8] = b"a\xe9\xff\0z";
         assert_eq!(crate::msg!("'{}' {{{}}}", word, 7u32), b"'a\xe9\xff' {7}");
         assert_eq!(crate::msg!("{}{}", [0xe9u8], 7u8), b"\xe97");
+        let inner = crate::msg!("'{}' here", [0u8]);
+        assert_eq!(inner, b"'\0' here");
+        assert_eq!(crate::msg!("({})", inner), b"(')");
     }
 
     #[test]

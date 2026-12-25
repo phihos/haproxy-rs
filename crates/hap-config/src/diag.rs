@@ -259,9 +259,11 @@ impl Diagnostics {
             line.extend_from_slice(prefix.as_bytes());
             line.extend_from_slice(b" : ");
         }
-        line.extend_from_slice(message);
+        // A 0 that `%c` put there ends the line, newline and all.
+        let text = message.split(|&c| c == 0).next().unwrap_or_default();
+        line.extend_from_slice(text);
         self.log.push(line.clone());
-        let unterminated = std::mem::take(&mut self.unterminated);
+        let unterminated = std::mem::take(&mut self.unterminated) || text.len() < message.len();
         if !self.silent() {
             if !unterminated {
                 line.push(b'\n');
