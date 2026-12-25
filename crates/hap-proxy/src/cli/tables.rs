@@ -11,6 +11,7 @@ use hap_sample::{Data, SmpType};
 use hap_stick::{DataType, EntryRef, KeyType, Kind, Table};
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
+use crate::peers::Sharding;
 use crate::runtime::counters::Clock;
 use crate::stick;
 
@@ -82,25 +83,35 @@ fn find(client: &Client, name: &[u8]) -> Option<Found> {
 /// All tables, the last declared first (`stktables_list`).
 fn every(client: &Client) -> impl Iterator<Item = Found> + '_ {
     let bufsize = client.shared.global.tune.bufsize;
+    let tables = &client.shared.tables;
+    let of_peers = move |place| {
+        tables.of_peers_after(place).map(|table| Found {
+            table: table.clone(),
+            disabled: false,
+        })
+    };
     client
         .shared
         .proxies
         .live()
         .rev()
-        .filter_map(move |(_, proxy)| {
-            let table = proxy.table.as_ref()?;
-            let running = client.shared.tables.named(&table.name);
-            Some(match running.filter(|_| !proxy.disabled) {
-                Some(table) => Found {
-                    table: table.clone(),
-                    disabled: false,
-                },
-                None => Found {
-                    table: Table::new(table.settings(bufsize)),
-                    disabled: true,
-                },
-            })
+        .flat_map(move |(_, proxy)| {
+            let own = proxy.table.as_ref().map(|table| {
+                let running = tables.named(&table.name);
+                match running.filter(|_| !proxy.disabled) {
+                    Some(table) => Found {
+                        table: table.clone(),
+                        disabled: false,
+                    },
+                    None => Found {
+                        table: Table::new(table.settings(bufsize)),
+                        disabled: true,
+                    },
+                }
+            });
+            of_peers(Some((&proxy.file[..], proxy.line))).chain(own)
         })
+        .chain(of_peers(None))
 }
 
 /// The answer to arguments which make no command.
@@ -242,7 +253,8 @@ fn process(
         Action::Show => {
             let size = client.shared.global.tune.bufsize as usize;
             let mut out = head(table, size, false);
-            let line = line(&entry, size, now);
+            let sharding = client.shared.peers.sharding(table);
+            let line = line(&entry, sharding, size, now);
             if out.len() + line.len() <= size {
                 out.extend(line);
                 return Ok(Reply::Output(out));
@@ -553,7 +565,7 @@ fn head(table: &Table, size: usize, not_dumped: bool) -> Vec<u8> {
 
 /// The line of one entry (`table_dump_entry_to_buffer`). The holder which is
 /// passed is not counted in `use`.
-fn line(entry: &EntryRef, size: usize, now: u32) -> Vec<u8> {
+fn line(entry: &EntryRef, sharding: Sharding, size: usize, now: u32) -> Vec<u8> {
     let table = entry.table();
     let key = entry.key();
     let mut chunk = Chunk::new(size);
@@ -585,9 +597,10 @@ fn line(entry: &EntryRef, size: usize, now: u32) -> Vec<u8> {
         }
     }
     let used = format!(
-        " use={} exp={} shard=0",
+        " use={} exp={} shard={}",
         entry.holders() as i32 - 1,
-        entry.remaining(now)
+        entry.remaining(now),
+        sharding.of(key)
     );
     chunk.append(used.as_bytes());
     for data in DataType::ALL {
@@ -647,6 +660,8 @@ struct Walk {
     filters: Vec<Filter>,
     size: usize,
     clock: Clock,
+    /// How the keys of each of `tables` are spread over shards.
+    sharding: Vec<Sharding>,
 }
 
 impl Walk {
@@ -677,7 +692,8 @@ impl Walk {
             seen += 1;
             let wanted = self.filters.iter().all(|f| f.matches(&entry, now));
             if self.action == Action::Show && wanted {
-                out.extend(line(&entry, self.size, now));
+                let sharding = self.sharding.get(self.at).copied().unwrap_or_default();
+                out.extend(line(&entry, sharding, self.size, now));
             }
             let next = entry.table().walk(Some(&entry));
             match self.action {
@@ -719,7 +735,12 @@ fn dump(
 ) -> Reply {
     let line = &client.shared.global.stats.sockets[client.bind];
     let may = matches!(line.level, AccessLevel::Operator | AccessLevel::Admin);
+    let sharding = tables
+        .iter()
+        .map(|found| client.shared.peers.sharding(&found.table))
+        .collect();
     let mut walk = Walk {
+        sharding,
         tables,
         at: 0,
         entry: None,
@@ -773,7 +794,7 @@ mod tests {
     #[test]
     fn a_line_escapes_the_key_and_numbers_the_elements() {
         let entry = entry(b"a b=\x01", 16384);
-        let line = String::from_utf8(line(&entry, 16384, 1000)).expect("text");
+        let line = String::from_utf8(line(&entry, Sharding::default(), 16384, 1000)).expect("text");
         let (_, rest) = line.split_once(':').expect("an address");
         assert_eq!(
             rest,

@@ -10,6 +10,7 @@
 mod dict;
 mod learn;
 mod session;
+mod show;
 mod sync;
 mod teach;
 mod wire;
@@ -31,6 +32,7 @@ use hap_tls::client::Client;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
+pub(crate) use show::Show;
 pub(crate) use sync::{hold, start, unlisten};
 
 use crate::runtime::Shared;
@@ -145,6 +147,14 @@ pub(super) struct SessionRef {
     pub accepted: bool,
     /// The handshake is over (`PEER_SESS_ST_WAITMSG`).
     pub connected: bool,
+    /// What `show peers` says of its stream,
+    pub stream_state: &'static str,
+    /// how often it has run,
+    pub turns: u32,
+    /// and, of an accepted one, where from and to it goes and whether with
+    /// TLS.
+    pub addresses: Option<(String, String)>,
+    pub tls: bool,
 }
 
 /// What changes of a peer (`struct peer`).
@@ -177,6 +187,8 @@ pub(super) struct State {
     pub flags: u32,
     /// A tick, 0 before the first run.
     pub resync_timeout: u32,
+    /// How often the section's task has run.
+    pub runs: u32,
     /// One per [`PeerConfig`], in the same order.
     pub peers: Vec<Peer>,
 }
@@ -303,7 +315,8 @@ pub(crate) async fn serve(
     if !crate::log::receive::handshakes(&shared, line, at, bind, &mut transport, limit).await {
         return;
     }
-    session::accepted(shared, found, transport).await;
+    let tls = line.tls.enabled;
+    session::accepted(shared, found.clone(), transport, tls).await;
 }
 
 /// The tables of the section `name`, in the order C registers them: those of
@@ -349,6 +362,38 @@ fn server_address(server: &Server) -> Address {
         Some(std::net::IpAddr::V4(ip)) => Address::V4(ip),
         Some(std::net::IpAddr::V6(ip)) => Address::V6(ip),
         None => server.address.address.clone(),
+    }
+}
+
+impl Peers {
+    /// What tells the shard of a key of `table`: the seed of its name and the
+    /// number of shards of its section.
+    pub(crate) fn sharding(&self, table: &Arc<Table>) -> Sharding {
+        let mut tables = self.sections.iter().flat_map(|section| {
+            let shards = section.shards;
+            section.tables.iter().map(move |t| (t, shards))
+        });
+        match tables.find(|(t, _)| Arc::ptr_eq(&t.table, table)) {
+            Some((t, shards)) => Sharding {
+                seed: t.seed,
+                shards,
+            },
+            None => Sharding::default(),
+        }
+    }
+}
+
+/// How the keys of a table are spread over shards.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Sharding {
+    seed: u64,
+    shards: i32,
+}
+
+impl Sharding {
+    /// The shard of `key`, from 1, or 0 without shards.
+    pub(crate) fn of(self, key: &[u8]) -> i32 {
+        teach::shard_of(self.seed, self.shards, key)
     }
 }
 
@@ -428,6 +473,7 @@ impl Section {
             state: Mutex::new(State {
                 flags: 0,
                 resync_timeout: 0,
+                runs: 0,
                 peers: states,
             }),
             wake,

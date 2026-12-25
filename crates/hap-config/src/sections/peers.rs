@@ -70,6 +70,10 @@ pub struct PeersSections {
     pub list: Vec<PeersSection>,
     /// The `table` lines of all of them, named `<section>/<table>`.
     pub tables: Vec<StickTable>,
+    /// For each of `tables`, where the last proxy declared before it began, by
+    /// file and line: `show table` lists them all in the reverse order of
+    /// declaration.
+    pub table_places: Vec<Option<(Vec<u8>, u32)>>,
     /// The last good `shards` line of any section.
     shards: i32,
 }
@@ -583,6 +587,9 @@ fn table(context: &mut Context, section: &mut PeersSection, statement: &Statemen
     }
     match parse_peers_table(context, statement, &name) {
         Ok(table) => {
+            let before = context.proxies.list.last();
+            let place = before.map(|p| (p.file.clone(), p.line));
+            context.sections.peers.table_places.push(place);
             context.sections.peers.tables.push(table);
             ErrorCode::empty()
         }

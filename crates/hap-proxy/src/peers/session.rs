@@ -154,7 +154,12 @@ async fn hello(
 }
 
 /// Serves a connection which a peer has made.
-pub(crate) async fn accepted(shared: Arc<Shared>, section: Arc<Section>, mut transport: Transport) {
+pub(crate) async fn accepted(
+    shared: Arc<Shared>,
+    section: Arc<Section>,
+    mut transport: Transport,
+    tls: bool,
+) {
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     let Ok(found) = hello(&section, &mut transport, &mut input).await else {
         return;
@@ -168,6 +173,13 @@ pub(crate) async fn accepted(shared: Arc<Shared>, section: Arc<Section>, mut tra
     };
     let notify = Arc::new(Notify::new());
     let id = section.next_id();
+    let shown = |address: std::io::Result<hap_net::Peer>| {
+        address
+            .ok()
+            .and_then(|a| a.inet())
+            .map(|a| format!("{}:{}", a.ip(), a.port()))
+    };
+    let addresses = shown(transport.peer_address()).zip(shown(transport.local_address()));
     let taken = {
         let now = crate::stick::now(shared.clock);
         let mut state = section.state.lock();
@@ -193,6 +205,10 @@ pub(crate) async fn accepted(shared: Arc<Shared>, section: Arc<Section>, mut tra
                 notify: notify.clone(),
                 accepted: true,
                 connected: false,
+                stream_state: "EST",
+                turns: 0,
+                addresses,
+                tls,
             });
             section
                 .counts
@@ -232,11 +248,9 @@ pub(super) async fn outgoing(
     notify: Arc<Notify>,
 ) {
     let current = || is_current(&section.state.lock().peers[at], id);
-    let opened = tokio::select! {
-        opened = open(&shared, &section, at, &current) => opened,
-        () = gone(&notify, &current) => return,
-    };
-    let Some(mut transport) = opened else {
+    // One which is replaced meanwhile still connects and says hello: C has
+    // written it into the buffer of the stream, which outlives its applet.
+    let Some(mut transport) = open(&shared, &section, at, id).await else {
         end(&section, at, id);
         return;
     };
@@ -260,12 +274,7 @@ async fn gone(notify: &Notify, current: &impl Fn() -> bool) {
     }
 }
 
-async fn open(
-    shared: &Shared,
-    section: &Section,
-    at: usize,
-    current: &impl Fn() -> bool,
-) -> Option<Transport> {
+async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<Transport> {
     let config = &section.peers[at];
     let tune = &shared.global.tune;
     let size = |value: u32| (value != 0).then_some(value as i32);
@@ -302,14 +311,25 @@ async fn open(
         match timeout(CONNECT_TIMEOUT, connecting).await {
             Ok(Some(transport)) => return Some(transport),
             // The next one follows at once after a timeout.
-            Ok(None) if retries > 0 => sleep(CONNECT_TIMEOUT).await,
+            Ok(None) if retries > 0 => {
+                show_state(section, at, id, "TAR");
+                sleep(CONNECT_TIMEOUT).await;
+                show_state(section, at, id, "CON");
+            }
             _ => {}
-        }
-        if !current() {
-            break;
         }
     }
     None
+}
+
+/// Notes what `show peers` says of the stream which connects.
+fn show_state(section: &Section, at: usize, id: u64, what: &'static str) {
+    let mut state = section.state.lock();
+    if let Some(session) = &mut state.peers[at].session
+        && session.id == id
+    {
+        session.stream_state = what;
+    }
 }
 
 /// Says hello and takes the answer. False if the session is over.
@@ -344,6 +364,9 @@ async fn greet(
             return false;
         }
         peer.status = wire::CONNECTED;
+        if let Some(session) = &mut peer.session {
+            session.stream_state = "EST";
+        }
     }
     let Ok(line) = input.line(transport).await else {
         return false;
@@ -440,6 +463,9 @@ fn turn(
     let peer = &mut state.peers[at];
     if !is_current(peer, id) {
         return Turn::End(End::Close);
+    }
+    if let Some(session) = &mut peer.session {
+        session.turns = session.turns.wrapping_add(1);
     }
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
         return Turn::Wait;

@@ -15,6 +15,7 @@ mod filters;
 mod general;
 mod input;
 mod patterns;
+mod peers;
 mod persistence;
 pub(crate) mod proxies;
 mod servers;

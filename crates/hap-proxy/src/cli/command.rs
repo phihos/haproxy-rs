@@ -11,7 +11,7 @@ use super::input::{self, Command as Line};
 use super::{
     backends, cache, dynamic,
     events::{self, Follow},
-    filters, general, patterns, persistence, proxies, servers, ssl, stats, tables, wait,
+    filters, general, patterns, peers, persistence, proxies, servers, ssl, stats, tables, wait,
 };
 use crate::runtime::Shared;
 
@@ -140,6 +140,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     filters::COMMANDS,
     persistence::COMMANDS,
     tables::COMMANDS,
+    peers::COMMANDS,
     events::COMMANDS,
     ssl::COMMANDS,
     wait::COMMANDS,

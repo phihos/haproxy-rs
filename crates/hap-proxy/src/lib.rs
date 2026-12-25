@@ -282,7 +282,13 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     let bufsize = global.tune.bufsize;
     let sections = std::mem::take(&mut setup.peers);
-    let tables = stick::Tables::new(&proxies, &sections.tables, global.stick_counters, bufsize);
+    let tables = stick::Tables::new(
+        &proxies,
+        &sections.tables,
+        &sections.table_places,
+        global.stick_counters,
+        bufsize,
+    );
     let peers = peers::Peers::new(&global, &proxies, &sections, &tables, setup.old_processes);
     let jwt = hap_tls::jose::Jwt {
         allow_none_alg: global.jwt.allow_none_alg,

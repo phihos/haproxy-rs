@@ -35,6 +35,8 @@ pub(crate) struct Tables {
     by_proxy: Vec<Option<Arc<Table>>>,
     /// Those the `peers` sections declare, by name `<section>/<table>`.
     of_peers: Vec<Arc<Table>>,
+    /// The file and line of the proxy declared last before each of them.
+    of_peers_places: Vec<Option<(Vec<u8>, u32)>>,
     /// The first proxy whose table has each name (`stktable_find_by_name`).
     named: HashMap<Vec<u8>, usize>,
     /// `tune.stick-counters`, 0 without a table to track anything in.
@@ -45,6 +47,7 @@ impl Tables {
     pub fn new(
         proxies: &hap_core::slots::Slots<Proxy>,
         of_peers: &[StickTable],
+        places: &[Option<(Vec<u8>, u32)>],
         counters: u32,
         bufsize: u32,
     ) -> Tables {
@@ -67,6 +70,7 @@ impl Tables {
         Tables {
             by_proxy,
             of_peers,
+            of_peers_places: places.to_vec(),
             named,
             counters: counters as usize,
         }
@@ -77,6 +81,19 @@ impl Tables {
             Some(&at) => self.by_proxy.get(at)?.as_ref(),
             None => self.of_peers.iter().find(|t| t.settings().name == name),
         }
+    }
+
+    /// The tables of `peers` sections declared after the proxy which begins
+    /// at `place` and before the next one, the newest first.
+    pub fn of_peers_after<'a>(
+        &'a self,
+        place: Option<(&'a [u8], u32)>,
+    ) -> impl Iterator<Item = &'a Arc<Table>> {
+        let places = self.of_peers_places.iter().map(|p| p.as_ref());
+        let tables = self.of_peers.iter().zip(places).rev();
+        tables.filter_map(move |(table, at)| {
+            (at.map(|(file, line)| (&file[..], *line)) == place).then_some(table)
+        })
     }
 
     /// The slots of one session or stream.

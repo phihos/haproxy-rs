@@ -124,6 +124,7 @@ fn follow(section: &Section, state: &mut State, at: usize, now: u32) {
         flags,
         resync_timeout,
         peers,
+        ..
     } = state;
     let peer = &mut peers[at];
     match peer.app_state {
@@ -185,6 +186,10 @@ fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u3
         notify: notify.clone(),
         accepted: false,
         connected: false,
+        stream_state: "CON",
+        turns: 0,
+        addresses: None,
+        tls: false,
     });
     section.counts.active.fetch_add(1, Ordering::Relaxed);
     Connect { at, id, notify }
@@ -361,6 +366,7 @@ async fn run(shared: Arc<Shared>, section: Arc<Section>) {
         let now = crate::stick::now(shared.clock);
         let next = {
             let mut state = section.state.lock();
+            state.runs = state.runs.wrapping_add(1);
             if shared.stopping() {
                 stopping(&shared, &section, &mut state, &mut seen, &mut connects, now)
             } else {
