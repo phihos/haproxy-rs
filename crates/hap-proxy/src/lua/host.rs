@@ -6,8 +6,8 @@ use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
-    ChannelEdit, ChannelState, Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar,
-    Txn,
+    Applet, ChannelEdit, ChannelState, Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply,
+    Scalar, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
@@ -34,6 +34,8 @@ pub(super) struct StreamHost<'a> {
     pub rules: usize,
     /// What `txn:done` has made: `Some(None)` closes without a response.
     pub done: Option<Option<Box<Message>>>,
+    /// The buffers of the service which runs.
+    pub applet: Option<&'a mut dyn Applet>,
 }
 
 /// `hlua_smp2lua`
@@ -108,6 +110,13 @@ impl Host for StreamHost<'_> {
 
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
+    }
+
+    fn applet(&mut self) -> Option<&mut dyn Applet> {
+        match &mut self.applet {
+            Some(applet) => Some(&mut **applet),
+            None => None,
+        }
     }
 }
 

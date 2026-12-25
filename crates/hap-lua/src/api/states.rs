@@ -189,8 +189,8 @@ impl States {
             let data = lock(&state.data);
             data.services
                 .iter()
-                .find(|(_, n)| n == name)
-                .map(|&(http, _)| http)
+                .find(|s| s.name == name)
+                .map(|s| s.http)
         })
     }
 

@@ -107,6 +107,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     {
         return answer(stream, client, intercept).await;
     }
+    if stream.service.is_some() {
+        return serve(stream, client).await;
+    }
     // `act.ABORT` alone: not even a backend is chosen.
     if stream.abandoned[0] {
         return forward_abandoned(stream, client).await;
@@ -140,6 +143,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             return answer(stream, client, intercept).await;
         }
     }
+    if stream.service.is_some() {
+        return service_ready(stream, client).await;
+    }
     if stream.abandoned[0] {
         return transfer::run(stream, client).await;
     }
@@ -169,6 +175,39 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     // cookie, stickiness: their items
     filter_request(stream);
     transfer::run(stream, client).await
+}
+
+/// A rule of the frontend has handed the request to a service: no backend is chosen.
+async fn serve<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
+    stream.assign_backend();
+    service_ready(stream, client).await
+}
+
+/// The service takes over once the rules are done (`http_process_req_common`, `back_handle_st_req`).
+async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
+    let shared = stream.shared.clone();
+    if stream.backend == stream.session.frontend {
+        stream.front(|c| c.intercepted += 1);
+    }
+    let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
+    if let Err(intercept) = expect_continue(stream, client, timeout).await {
+        return answer(stream, client, intercept).await;
+    }
+    // Not an error: the response comes from the proxy.
+    stream.end(b"LR");
+    client_cookie(stream);
+    stream.count_service();
+    stream.record.request = stream.elapsed();
+    stream.record.queue = stream.record.request;
+    stream.record.connect = stream.record.request;
+    if !log::request_processed(stream) {
+        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+    }
+    filter_request(stream);
+    let Some(service) = stream.service.take() else {
+        return Outcome::Close;
+    };
+    super::service::run(stream, client, service).await
 }
 
 /// The request is complete: the filters of both proxies see its head.
@@ -449,6 +488,10 @@ async fn http_process<'a, C: Client>(
             }
         }
     }
+    // A service answers in place of the redirections.
+    if stream.service.is_some() {
+        return Ok(());
+    }
     // `option http-restrict-req-hdr-names`, `Early-Data` and statistics come
     // here.
     for rule in &proxy.redirects {
@@ -462,7 +505,9 @@ async fn http_process<'a, C: Client>(
         };
         match http_rules::redirect(redirect, stream) {
             Ok(Some(message)) => {
-                stream.front(|c| c.intercepted += 1);
+                if stream.backend == stream.session.frontend {
+                    stream.front(|c| c.intercepted += 1);
+                }
                 return Err(Intercept::Made(Box::new(message), *b"LR"));
             }
             Ok(None) => {}

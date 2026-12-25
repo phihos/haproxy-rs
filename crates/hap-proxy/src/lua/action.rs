@@ -101,10 +101,12 @@ pub(crate) fn run_action(
         target,
         rules,
         done: None,
+        applet: None,
     };
     let words = Call {
         args: args.to_vec(),
         http,
+        service: None,
     };
     let may_yield = refusal.is_none();
     let outcome = resume(

@@ -166,6 +166,11 @@ impl Stream<'_> {
         });
     }
 
+    /// A service takes the place of a server (`be_set_sess_last`).
+    pub(crate) fn count_service(&self) {
+        self.back(|c| c.last_session = epoch_seconds());
+    }
+
     /// There is no server to choose.
     pub(crate) fn count_no_server(&self) {
         self.back(|c| c.failed_connections += 1);

@@ -202,7 +202,7 @@ pub(super) async fn answer<C: Client>(
 
 /// Reads and drops what is left of a request whose response is out.
 /// Returns the bytes read, as logs count them.
-async fn drain_request(
+pub(super) async fn drain_request(
     request: &mut impl Request,
     shared: &Shared,
     timeout: Option<std::time::Duration>,
@@ -949,6 +949,15 @@ async fn request_failed<C: Client>(
     if matches!(error, RequestError::Closed | RequestError::Reset) {
         return Outcome::Close;
     }
+    refuse(stream, client, status).await
+}
+
+/// Answers a request which has failed with the error of `status`; what is left of it is not waited for.
+pub(super) async fn refuse<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    status: u16,
+) -> Outcome {
     client.close_after();
     if let Some(mut message) = finished_message(stream, Local::Error(status)) {
         let timeout = millis(

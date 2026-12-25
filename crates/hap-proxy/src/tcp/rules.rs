@@ -8,7 +8,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use hap_config::proxy::http_rules::{Action, AddressPart, CaptureSlot, HttpRule, VarValue};
+use hap_config::proxy::http_rules::{
+    Action, AddressPart, CaptureSlot, HttpRule, Service, VarValue,
+};
 use hap_lua::api::RuleKind;
 use hap_sample::expr::Expr;
 use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
@@ -142,6 +144,13 @@ pub fn run(
                         }
                         Some(Step::Quit) => return Verdict::Scripted,
                     }
+                }
+                Action::UseService(Service::Lua(name)) => {
+                    let Some(service) = crate::lua::service(stream, name) else {
+                        return Verdict::Broken { internal: true };
+                    };
+                    stream.use_service(service);
+                    return Verdict::Accept;
                 }
                 Action::Allow => return Verdict::Accept,
                 Action::Reject => return Verdict::Reject,

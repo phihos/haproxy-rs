@@ -88,6 +88,7 @@ impl LuaTune {
             forced_yield: self.forced_yield,
             burst_ms: self.burst_timeout_ms,
             session_ms: self.session_timeout_ms,
+            service_ms: self.service_timeout_ms,
             max_memory: self.max_memory,
         }
     }

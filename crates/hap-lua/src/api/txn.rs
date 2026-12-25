@@ -3,7 +3,7 @@
 use hap_sample::Keywords;
 
 use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
-use super::{Reply, Scalar, Shared, c_bytes, channel, http, lock, run::act, samples};
+use super::{Reply, Scalar, Shared, applet, c_bytes, channel, http, lock, run::act, samples};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua, Ref};
@@ -14,6 +14,8 @@ pub(crate) struct Classes {
     reply: Ref,
     pub(super) http: Ref,
     pub(super) channel: Ref,
+    pub(super) applet_tcp: Ref,
+    pub(super) applet_http: Ref,
     fetches: Ref,
     converters: Ref,
 }
@@ -28,6 +30,17 @@ pub(crate) struct Values {
 }
 
 impl Classes {
+    pub fn applets(&self, lua: &Lua) -> applet::Classes {
+        let table = |reference: &Ref| match lua.deref_ref(reference) {
+            Value::Table(t) => t,
+            _ => lua.globals(),
+        };
+        applet::Classes {
+            tcp: table(&self.applet_tcp),
+            http: table(&self.applet_http),
+        }
+    }
+
     pub fn values(&self, lua: &Lua) -> Values {
         let table = |reference: &Ref| match lua.deref_ref(reference) {
             Value::Table(t) => t,
@@ -62,17 +75,29 @@ fn holder(lua: &mut Lua, class: TableRef, stream: Stream) -> Result<TableRef, Lu
     Ok(object)
 }
 
-/// A txn object for a stream.
-pub(crate) fn new(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
-    let object = holder(lua, classes.txn, stream)?;
+/// The fields `f`, `sf`, `c` and `sc` of `object`; those of a service cannot fetch from the buffers.
+pub(super) fn add_samples(
+    lua: &mut Lua,
+    classes: &Values,
+    object: TableRef,
+    response: bool,
+    service: bool,
+) -> Result<(), LuaError> {
     for (name, as_string) in [("f", false), ("sf", true)] {
-        let value = samples::object(lua, classes.fetches, as_string, stream.response)?;
+        let value = samples::object(lua, classes.fetches, as_string, response, service)?;
         lua.set_field(object, name, value)?;
     }
     for (name, as_string) in [("c", false), ("sc", true)] {
-        let value = samples::object(lua, classes.converters, as_string, stream.response)?;
+        let value = samples::object(lua, classes.converters, as_string, response, service)?;
         lua.set_field(object, name, value)?;
     }
+    Ok(())
+}
+
+/// A txn object for a stream.
+pub(crate) fn new(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
+    let object = holder(lua, classes.txn, stream)?;
+    add_samples(lua, classes, object, stream.response, false)?;
     for (name, response) in [("req", false), ("res", true)] {
         let value = holder(lua, classes.channel, Stream { response, ..stream })?;
         lua.set_field(object, name, Value::Table(value))?;
@@ -149,6 +174,11 @@ fn set_var(lua: &mut Lua, data: &Shared) -> Outcome {
         return Err(lua.error_from_host("'set_var' needs between 3 and 4 arguments"));
     }
     check_txn(lua, data)?;
+    store_var(lua)
+}
+
+/// `set_var` once the object is checked.
+pub(super) fn store_var(lua: &mut Lua) -> Outcome {
     let name = lua.check_string(2)?;
     let value = scalar(lua, lua.arg(3));
     let ifexist = lua.top() == 4 && !matches!(lua.arg(4), Value::Nil | Value::Bool(false));
@@ -161,6 +191,10 @@ fn set_var(lua: &mut Lua, data: &Shared) -> Outcome {
 fn unset_var(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "unset_var")?;
     check_txn(lua, data)?;
+    drop_var(lua)
+}
+
+pub(super) fn drop_var(lua: &mut Lua) -> Outcome {
     let name = lua.check_string(2)?;
     on_txn(move |lua, txn| {
         let unset = txn.unset_var(&name);
@@ -171,6 +205,10 @@ fn unset_var(lua: &mut Lua, data: &Shared) -> Outcome {
 fn get_var(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "get_var")?;
     check_txn(lua, data)?;
+    read_var(lua)
+}
+
+pub(super) fn read_var(lua: &mut Lua) -> Outcome {
     let name = lua.check_string(2)?;
     on_txn(move |lua, txn| {
         core::push_scalar(lua, txn.get_var(&name).unwrap_or(Scalar::Nil))?;
@@ -181,6 +219,10 @@ fn get_var(lua: &mut Lua, data: &Shared) -> Outcome {
 fn set_priv(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "set_priv")?;
     check_txn(lua, data)?;
+    keep_priv(lua, data)
+}
+
+pub(super) fn keep_priv(lua: &mut Lua, data: &Shared) -> Outcome {
     if lock(data).running.is_none() {
         return nothing();
     }
@@ -199,6 +241,10 @@ fn set_priv(lua: &mut Lua, data: &Shared) -> Outcome {
 fn get_priv(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 1, "get_priv")?;
     check_txn(lua, data)?;
+    read_priv(lua, data)
+}
+
+pub(super) fn read_priv(lua: &mut Lua, data: &Shared) -> Outcome {
     let value = lock(data)
         .running
         .as_ref()
@@ -591,7 +637,12 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
     let converters = lua.create_ref(Value::Table(converters))?;
     let channel = class(lua, data, &channel::METHODS)?;
     let channel = lua.create_ref(Value::Table(channel))?;
+    let applets = applet::classes(lua, data)?;
+    let applet_tcp = lua.create_ref(Value::Table(applets.tcp))?;
+    let applet_http = lua.create_ref(Value::Table(applets.http))?;
     Ok(Classes {
+        applet_tcp,
+        applet_http,
         txn,
         reply,
         http,

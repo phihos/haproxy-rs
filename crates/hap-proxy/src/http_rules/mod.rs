@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::{
-    Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, VarValue,
+    Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, Service, VarValue,
 };
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_lua::api::RuleKind;
@@ -174,6 +174,8 @@ pub trait Target: LogContext {
     /// Whether the request came as to a proxy, under
     /// `option http-use-proxy-header` (`TX_USE_PX_CONN`).
     fn to_proxy(&self) -> bool;
+    /// `use-service`: the service answers in place of a server.
+    fn use_service(&mut self, service: Box<dyn crate::service::Service>);
 }
 
 /// Why a rule could not be applied.
@@ -265,6 +267,11 @@ fn apply<'a>(
                 Step::Abandon => Verdict::Abandon,
                 Step::Wait(wake) => Verdict::Wait(Wait::Lua(wake)),
             }));
+        }
+        Action::UseService(Service::Lua(name)) => {
+            let service = crate::lua::service(target, name).ok_or(Error::Internal)?;
+            target.use_service(service);
+            return Ok(Some(Verdict::Stop));
         }
         Action::Allow => return Ok(Some(Verdict::Stop)),
         Action::Deny(reply) => return Ok(Some(Verdict::Deny(reply))),

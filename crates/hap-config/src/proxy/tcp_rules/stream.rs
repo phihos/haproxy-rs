@@ -133,10 +133,11 @@ pub(crate) fn use_service(a: &mut Args) -> Parsed {
     if name.is_empty() {
         return Err(quoted(a.first_word(), " expects a service name."));
     }
-    let lua = name
-        .strip_prefix(b"lua.")
-        .and_then(|name| a.context.lua.as_ref()?.service(name));
-    if let Some(http) = lua {
+    let lua = name.strip_prefix(b"lua.").and_then(|name| {
+        let http = a.context.lua.as_ref()?.service(name)?;
+        Some((name.to_vec(), http))
+    });
+    if let Some((name, http)) = lua {
         a.at += 1;
         if http && a.set != RuleSet::Request {
             return Err(b"HTTP applets are forbidden from 'tcp-request' rulesets".to_vec());
@@ -144,7 +145,7 @@ pub(crate) fn use_service(a: &mut Args) -> Parsed {
         if !http && a.proxy.mode == Mode::Http {
             return Err(b"Lua TCP services cannot be used on HTTP proxies".to_vec());
         }
-        return Ok(Action::UseService(Service::Lua));
+        return Ok(Action::UseService(Service::Lua(name)));
     }
     if name != b"prometheus-exporter" {
         // The second word of the line: the service in an HTTP rule.

@@ -27,7 +27,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("LINUX_CAP", false),
     ("LINUX_SPLICE", false),
     ("LINUX_TPROXY", false),
-    ("LUA", false),
+    ("LUA", true),
     ("MATH", false),
     ("MEMORY_PROFILING", false),
     ("MINIDEBUG", false),

@@ -3,6 +3,7 @@
 
 use hap_sample::args::{Arg, Spec};
 use hap_sample::expr::ParseEnv;
+use hap_sample::place::use_;
 use hap_sample::registry::{self, Conv, Fetch, Keywords, LUA_PREFIX};
 use hap_sample::{Data, Own, Proxy, Sample, SmpType, opt};
 
@@ -22,6 +23,8 @@ struct Fetches {
     as_string: bool,
     /// Whether the rules of the object are the response's.
     response: bool,
+    /// Of a service, which has no buffer to fetch from.
+    service: bool,
 }
 
 /// `hlua_smp2lua`, and with `as_string` `hlua_smp2lua_str`.
@@ -107,12 +110,14 @@ pub(super) fn object(
     class: TableRef,
     as_string: bool,
     response: bool,
+    service: bool,
 ) -> Result<Value, LuaError> {
     let object = lua.create_table(1, 0)?;
     let data = lua.create_userdata(
         Fetches {
             as_string,
             response,
+            service,
         },
         0,
     )?;
@@ -187,6 +192,15 @@ fn options(response: bool) -> u32 {
 /// `txn.f:<name>(...)`
 fn run_fetch(lua: &mut Lua, data: &Shared, class: TableRef, fetch: &'static Fetch) -> Outcome {
     let this = check_self(lua, class)?;
+    let buffers = use_::L6REQ | use_::L6RES | use_::HTTP_ANY;
+    if this.service && fetch.use_bits & buffers != 0 {
+        let message = format!(
+            "the sample-fetch '{}' needs to access data from channel's buffer which is not available \
+             in Lua services",
+            fetch.name
+        );
+        return Err(bare_error(lua, message.as_bytes()));
+    }
     let given = given(lua, 2);
     let own = fetch.name.strip_prefix(LUA_PREFIX).filter(|name| {
         let registry = lock(data);

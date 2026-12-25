@@ -16,7 +16,7 @@ use hap_sample::place::{place_name, source_names, val};
 
 use super::http_rules::actions::{self, Args};
 use super::http_rules::names::{self as action_names, Names};
-use super::http_rules::{Action, CaptureSlot, HttpRule, RuleSet, misplaced_http_request};
+use super::http_rules::{Action, CaptureSlot, HttpRule, RuleSet, Service, misplaced_http_request};
 use super::keywords::{Failure, Line, Outcome, Table, alert, warning};
 use super::sample::with_env;
 use super::switching::condition;
@@ -464,6 +464,7 @@ fn is_served(action: &Action) -> bool {
             | Action::Capture { .. }
             | Action::SwitchToHttp { proto: None }
             | Action::Lua { .. }
+            | Action::UseService(Service::Lua(_))
     )
 }
 

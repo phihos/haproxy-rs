@@ -20,6 +20,7 @@ pub mod context;
 mod count;
 mod phases;
 pub(crate) mod queue;
+mod service;
 mod transfer;
 mod tunnel;
 
@@ -141,6 +142,10 @@ pub struct Stream<'a> {
     server_private: bool,
     /// The filters of the two proxies, if they have any.
     pub(crate) filters: Option<filters::Filters>,
+    /// What answers in place of a server (`use-service`).
+    pub(crate) service: Option<Box<dyn crate::service::Service>>,
+    /// Its name, which logs show in the server's place.
+    pub(crate) service_name: Option<Vec<u8>>,
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
     pub(crate) unlogged: bool,
@@ -224,6 +229,8 @@ impl<'a> Stream<'a> {
             connected: false,
             server_private: false,
             filters: None,
+            service: None,
+            service_name: None,
             unlogged: false,
         }
     }

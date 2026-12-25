@@ -333,6 +333,13 @@ impl LogContext for Stream<'_> {
         self.uri.as_deref()
     }
 
+    fn target_name(&self) -> Option<&[u8]> {
+        let server = hap_sample::Context::names(self)
+            .server
+            .map(|(name, _)| name);
+        self.service_name.as_deref().or(server)
+    }
+
     fn client_cookie(&self) -> Option<&[u8]> {
         self.captured.client_cookie.as_deref()
     }
@@ -355,6 +362,15 @@ impl LogContext for Stream<'_> {
 }
 
 impl Target for Stream<'_> {
+    fn use_service(&mut self, service: Box<dyn crate::service::Service>) {
+        self.service_name = Some(service.name().to_vec());
+        // A rule of a `tcp-request` set intercepts where it stands (`process_use_service`).
+        if self.pipe.is_some() && self.backend == self.session.frontend {
+            self.front(|c| c.intercepted += 1);
+        }
+        self.service = Some(service);
+    }
+
     fn message_mut(&mut self, direction: Direction) -> &mut Message {
         match direction {
             Direction::Request => &mut self.request,

@@ -6,6 +6,7 @@
 
 mod action;
 mod host;
+mod service;
 
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,6 +20,7 @@ use parking_lot::{Mutex, MutexGuard};
 pub(crate) use action::{Pending, Step, run_action};
 pub use hap_lua::api::Wake;
 use host::StreamHost;
+pub(crate) use service::service;
 
 use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
@@ -116,6 +118,15 @@ impl Engine {
             self.states
                 .get(at)
                 .is_some_and(|slot| slot.state.lock().has_action(kind, name))
+        })
+    }
+
+    /// Which state has the service for a stream of `thread`.
+    fn state_of_service(&self, name: &[u8], thread: usize) -> Option<usize> {
+        [0, thread + 1].into_iter().find(|&at| {
+            self.states
+                .get(at)
+                .is_some_and(|slot| slot.state.lock().has_service(name))
         })
     }
 
@@ -220,6 +231,7 @@ fn run_keyword(
         target,
         rules: proxy,
         done: None,
+        applet: None,
     };
     let result = engine.lock(at).and_then(|mut state| {
         state.call_keyword(

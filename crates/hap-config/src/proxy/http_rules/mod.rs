@@ -242,11 +242,11 @@ pub enum Gpc {
 }
 
 /// What `use-service` hands the request to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Service {
     PrometheusExporter,
-    /// One of `core.register_service`, which nothing serves yet.
-    Lua,
+    /// `lua.<name>`, one of `core.register_service`.
+    Lua(Vec<u8>),
 }
 
 impl Action {
@@ -668,6 +668,7 @@ fn is_served(action: &Action) -> bool {
             | Action::DelHeadersBin { .. }
             | Action::EarlyHint { .. }
             | Action::Lua { .. }
+            | Action::UseService(Service::Lua(_))
             | Action::Pause(_)
             | Action::UpdateMap { .. }
             | Action::Capture { .. }

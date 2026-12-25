@@ -1,0 +1,142 @@
+//! Services of the proxy's own, which answer a stream in place of a server (C: applets, applet.c).
+//!
+//! A [`Service`] is a state machine which the stream runs: it takes what has come of the request from its
+//! [`Io`], puts its response there and says what it waits for. The stream takes the response through the phases
+//! a server's takes (response rules, filters, logs, keep-alive; `stream::service`), or for a `mode tcp` stream
+//! passes the bytes on (`tcp::service`), and runs the service again. A client which takes nothing keeps the
+//! service from running once the buffer is full.
+
+use hap_http::message::Message;
+use tokio::time::Instant;
+
+use crate::http_rules::Target;
+
+/// What a service waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Its turn again once others had theirs.
+    Yield,
+    /// More of the request, room for more of the response, or this time.
+    Wait(Option<Instant>),
+    /// The response is whole. An HTTP service which has made none gets a `500`.
+    Done,
+    /// It cannot go on. What it has produced goes out and the connection is closed; without a response the
+    /// client gets a `500`.
+    Failed,
+}
+
+pub(crate) trait Service {
+    /// What logs show in the server's place.
+    fn name(&self) -> &[u8];
+
+    /// Goes on as far as it can. `stream` answers what it asks about its stream.
+    fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
+}
+
+/// The buffers between a service and its stream.
+pub(crate) struct Io {
+    /// The head of the request, of an HTTP service.
+    pub head: Message,
+    /// The request's body, or a TCP client's bytes: `input[taken..]` is still to be taken.
+    input: Vec<u8>,
+    taken: usize,
+    /// No more input will come.
+    pub input_ended: bool,
+    /// What may be held of the input.
+    pub limit: usize,
+    /// The response of an HTTP service.
+    pub response: Message,
+    /// What the data of the response leaves free for the rules (`tune.maxrewrite`).
+    pub reserve: usize,
+    /// What a TCP service has written, and how much more of it there is room for.
+    pub output: Vec<u8>,
+    pub room: usize,
+    pub http: bool,
+}
+
+impl Io {
+    /// `limit` bounds the input and `capacity` the response.
+    pub fn new(http: bool, limit: usize, capacity: usize) -> Io {
+        Io {
+            head: Message::new(capacity),
+            input: Vec::new(),
+            taken: 0,
+            input_ended: false,
+            limit,
+            response: Message::new(capacity),
+            reserve: capacity.saturating_sub(limit),
+            output: Vec::new(),
+            room: 0,
+            http,
+        }
+    }
+
+    pub fn input(&self) -> &[u8] {
+        &self.input[self.taken..]
+    }
+
+    pub fn consume(&mut self, count: usize) {
+        self.taken = (self.taken + count).min(self.input.len());
+        if self.taken == self.input.len() {
+            self.input.clear();
+            self.taken = 0;
+        }
+    }
+
+    pub fn input_full(&self) -> bool {
+        self.input().len() >= self.limit
+    }
+
+    /// Adds to the input.
+    pub fn receive(&mut self, bytes: &[u8]) {
+        if self.taken > self.input.len() / 2 {
+            self.input.drain(..self.taken);
+            self.taken = 0;
+        }
+        self.input.extend_from_slice(bytes);
+    }
+
+    /// Takes as much of `data` for the response as there is room for.
+    pub fn write(&mut self, data: &[u8]) -> usize {
+        if self.http {
+            let room = self.response.free_data().saturating_sub(self.reserve);
+            let count = data.len().min(room);
+            if count == 0 {
+                return 0;
+            }
+            return self.response.push_data(&data[..count], false);
+        }
+        let count = data.len().min(self.room);
+        self.output.extend_from_slice(&data[..count]);
+        self.room -= count;
+        count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Io;
+
+    #[test]
+    fn input_is_taken_in_pieces() {
+        let mut io = Io::new(false, 8, 16);
+        io.receive(b"abcd");
+        io.consume(3);
+        io.receive(b"efgh");
+        assert_eq!(io.input(), b"defgh");
+        assert!(!io.input_full());
+        io.receive(b"ijk");
+        assert!(io.input_full());
+        io.consume(100);
+        assert_eq!(io.input(), b"");
+    }
+
+    #[test]
+    fn output_is_bounded() {
+        let mut io = Io::new(false, 8, 16);
+        io.room = 3;
+        assert_eq!(io.write(b"abcde"), 3);
+        assert_eq!(io.write(b"de"), 0);
+        assert_eq!(io.output, b"abc");
+    }
+}

@@ -591,17 +591,18 @@ impl Writer {
             return Err(Unwritable);
         }
         if !self.skips_payload(ex) {
-            if self.chunked() {
-                self.chunk(data, announced, out);
-            } else {
-                out.extend_from_slice(data);
-            }
+            // Nothing goes out of data which does not agree with the length.
             if has(self.flags, MsgFlags::CLEN) {
                 let sent = data.len() as u64;
                 if sent > self.remaining || last && sent < self.remaining {
                     return Err(Unwritable);
                 }
                 self.remaining -= sent;
+            }
+            if self.chunked() {
+                self.chunk(data, announced, out);
+            } else {
+                out.extend_from_slice(data);
             }
         }
         if last {

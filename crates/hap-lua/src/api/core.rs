@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    Action as Registered, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar, Shared,
-    c_bytes, concat, lock, run::act,
+    Action as Registered, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar, Service,
+    Shared, c_bytes, concat, lock, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -445,11 +445,22 @@ fn register_service(lua: &mut Lua, data: &Shared) -> Outcome {
     body_only(lua, data, "register_service")?;
     let name = c_string(lua, 1)?;
     let mode = c_string(lua, 2)?;
-    check_function(lua, 3)?;
+    let function = check_function(lua, 3)?;
+    let function = lua.create_ref(function)?;
+    let again = register_name(data, "service", &name);
+    let mut registry = lock(data);
+    // A name keeps the mode it was first registered with.
+    if let Some(service) = registry.services.iter_mut().find(|s| s.name == name) {
+        lua.release(std::mem::replace(&mut service.function, function));
+        drop(registry);
+        return warn_all(again.into_iter().collect());
+    }
     let http = match mode.as_slice() {
         b"tcp" => false,
         b"http" => true,
         _ => {
+            drop(registry);
+            lua.release(function);
             let message = [
                 b"Lua service environment '",
                 &mode[..],
@@ -459,9 +470,14 @@ fn register_service(lua: &mut Lua, data: &Shared) -> Outcome {
             return Err(lua.error_from_host(message));
         }
     };
-    let again = register_name(data, "service", &name);
-    lock(data).services.push((http, name));
-    unserved(data, "core.register_service")?;
+    let shown = [b"<lua.", &name[..], b">"].concat();
+    registry.functions.push((Function::Service, shown));
+    registry.services.push(Service {
+        http,
+        name,
+        function,
+    });
+    drop(registry);
     warn_all(again.into_iter().collect())
 }
 

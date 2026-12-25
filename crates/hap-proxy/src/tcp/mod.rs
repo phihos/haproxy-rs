@@ -15,6 +15,7 @@ pub mod header;
 pub mod pipe;
 pub mod prefetch;
 pub mod rules;
+mod service;
 pub mod stream;
 #[cfg(test)]
 mod tests;

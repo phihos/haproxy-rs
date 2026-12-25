@@ -7,6 +7,7 @@ use super::txn;
 use hap_sample::Data;
 use hap_sample::args::Arg;
 
+use super::applet::{self, ServiceCall};
 use super::samples;
 use super::{Host, Platform, RuleKind, State, lock};
 use crate::error::{ErrorKind, LuaError};
@@ -85,6 +86,8 @@ pub struct Coroutine {
     response: bool,
     /// CPU milliseconds used by the calls that are over.
     spent: u64,
+    /// The most it may use of them in all; 0 is no limit.
+    limit_ms: u64,
 }
 
 /// What the first resume passes to the function: the TXN object and the words of the rule.
@@ -93,6 +96,8 @@ pub struct Call {
     pub args: Vec<Vec<u8>>,
     /// Whether the stream speaks HTTP.
     pub http: bool,
+    /// What a service gets in place of a txn object.
+    pub service: Option<Box<ServiceCall>>,
 }
 
 /// The two kinds of keywords scripts register.
@@ -191,7 +196,33 @@ impl State {
                 .find(|a| a.kind == kind && a.name == name)?;
             self.lua.deref_ref(&action.function)
         };
-        Some(self.with_memory(|state| {
+        let response = matches!(
+            kind,
+            RuleKind::TcpResponse | RuleKind::HttpResponse | RuleKind::HttpAfterResponse
+        );
+        let limit = self.settings.session_ms.into();
+        Some(self.coroutine(function, call, response, limit))
+    }
+
+    /// A coroutine which will run the service `name`; `None` if this state has no such service.
+    pub fn start_service(&mut self, name: &[u8], call: Call) -> Option<Result<Coroutine, Outcome>> {
+        let function = {
+            let data = lock(&self.data);
+            let service = data.services.iter().find(|s| s.name == name)?;
+            self.lua.deref_ref(&service.function)
+        };
+        let limit = self.settings.service_ms.into();
+        Some(self.coroutine(function, call, false, limit))
+    }
+
+    fn coroutine(
+        &mut self,
+        function: Value,
+        call: Call,
+        response: bool,
+        limit_ms: u64,
+    ) -> Result<Coroutine, Outcome> {
+        self.with_memory(|state| {
             let thread = state
                 .lua
                 .create_thread(function)
@@ -204,13 +235,16 @@ impl State {
                 thread,
                 anchor,
                 pending: Some(call),
-                response: matches!(
-                    kind,
-                    RuleKind::TcpResponse | RuleKind::HttpResponse | RuleKind::HttpAfterResponse
-                ),
+                response,
                 spent: 0,
+                limit_ms,
             })
-        }))
+        })
+    }
+
+    /// Whether a script has registered this service in this state.
+    pub fn has_service(&self, name: &[u8]) -> bool {
+        lock(&self.data).services.iter().any(|s| s.name == name)
     }
 
     fn class_values(&self) -> Option<txn::Values> {
@@ -225,6 +259,21 @@ impl State {
         let Some(classes) = self.class_values() else {
             return Ok(Vec::new());
         };
+        if let Some(service) = &call.service {
+            let applets = lock(&self.data)
+                .classes
+                .as_ref()
+                .map(|c| c.applets(&self.lua));
+            let Some(applets) = applets else {
+                return Ok(Vec::new());
+            };
+            return Ok(vec![applet::new(
+                &mut self.lua,
+                &applets,
+                &classes,
+                service,
+            )?]);
+        }
         let stream = txn::Stream {
             http: call.http,
             response,
@@ -308,7 +357,7 @@ impl State {
             started: self.platform.cpu_ms(),
             spent: coroutine.spent,
             burst_ms: self.settings.burst_ms.into(),
-            session_ms: self.settings.session_ms.into(),
+            session_ms: coroutine.limit_ms,
         };
         lock(&self.data).running = Some(Running {
             may_yield,
@@ -412,6 +461,7 @@ impl State {
                 pending: None,
                 response,
                 spent: 0,
+                limit_ms: state.settings.session_ms.into(),
             };
             let values = match (kind, input, state.class_values()) {
                 (KeywordKind::Fetch, _, Some(classes)) => {

@@ -499,6 +499,10 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         end(stream, cause, b'R');
         return Next::End;
     }
+    if let Some(service) = stream.service.take() {
+        super::service::run(stream, service).await;
+        return Next::End;
+    }
     // The `req` variables are gone once the server is looked for.
     stream.enter_response_scope();
     let response = lists(backend, |p| &p.tcp.response);

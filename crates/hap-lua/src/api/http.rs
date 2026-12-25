@@ -6,7 +6,7 @@ use super::core::{Method, Outcome, c_string, check_args};
 use super::txn::{check_stream, on_txn};
 use super::{Edit, Part, Shared};
 use crate::error::LuaError;
-use crate::value::{Type, Value};
+use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua};
 
 /// `check_args` and `hlua_checkhttp`, then the direction: C raises whatever is on top of the stack when the
@@ -48,25 +48,35 @@ fn edit(response: bool, edit: Edit, answer: bool) -> Outcome {
 fn get_headers(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {
     check(lua, data, Some((1, name)), response)?;
     on_txn(move |lua, txn| {
-        let all = lua.create_table(0, 0)?;
-        for (name, value) in txn.headers(response) {
-            let name = lua.new_string(name)?;
-            let value = lua.new_string(value)?;
-            match lua.raw_get(all, name) {
-                Value::Table(values) => {
-                    let end = lua.raw_len(values) + 1;
-                    lua.raw_set(values, Value::Int(end), value)?;
-                }
-                _ => {
-                    let values = lua.create_table(1, 0)?;
-                    lua.raw_set(values, Value::Int(0), value)?;
-                    lua.raw_set(all, name, Value::Table(values))?;
-                }
-            }
-        }
+        let headers = txn.headers(response);
+        let all = header_table(lua, headers.into_iter())?;
         lua.push(Value::Table(all))?;
         Ok(Action::Return(1))
     })
+}
+
+/// The headers by name, each with an array of values from index 0 (`hlua_http_get_headers`).
+pub(super) fn header_table(
+    lua: &mut Lua,
+    headers: impl Iterator<Item = (Vec<u8>, Vec<u8>)>,
+) -> Result<TableRef, LuaError> {
+    let all = lua.create_table(0, 0)?;
+    for (name, value) in headers {
+        let name = lua.new_string(name)?;
+        let value = lua.new_string(value)?;
+        match lua.raw_get(all, name) {
+            Value::Table(values) => {
+                let end = lua.raw_len(values) + 1;
+                lua.raw_set(values, Value::Int(end), value)?;
+            }
+            _ => {
+                let values = lua.create_table(1, 0)?;
+                lua.raw_set(values, Value::Int(0), value)?;
+                lua.raw_set(all, name, Value::Table(values))?;
+            }
+        }
+    }
+    Ok(all)
 }
 
 fn del_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {

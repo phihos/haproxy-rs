@@ -6,6 +6,7 @@
 //! everything a script asks of the proxy goes through the [`Host`] of the call, which is the loader while the
 //! configuration is read and the stream while a function runs for one.
 
+mod applet;
 mod channel;
 mod concat;
 mod core;
@@ -32,6 +33,7 @@ use crate::system::System;
 use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
+pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
 pub use load::LoadError;
 pub use run::{Call, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use states::{PostInit, States};
@@ -58,6 +60,8 @@ pub struct Settings {
     /// Milliseconds; 0 is no limit.
     pub burst_ms: u32,
     pub session_ms: u32,
+    /// The same for a service (`tune.lua.service-timeout`).
+    pub service_ms: u32,
     /// Bytes for all states together; 0 is no limit.
     pub max_memory: u64,
 }
@@ -70,6 +74,7 @@ impl Default for Settings {
             forced_yield: 0,
             burst_ms: 1000,
             session_ms: 4000,
+            service_ms: 4000,
             max_memory: 0,
         }
     }
@@ -268,6 +273,10 @@ pub trait Host {
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         None
     }
+    /// The buffers of the service the function is.
+    fn applet(&mut self) -> Option<&mut dyn Applet> {
+        None
+    }
     /// `Map.new`: the file, loaded once, and its index for `method`. Files are only read while the
     /// configuration is.
     fn load_map(
@@ -309,12 +318,23 @@ pub(crate) struct Keyword {
     pub function: Ref,
 }
 
+/// A function registered as a service.
+#[derive(Debug)]
+pub(crate) struct Service {
+    /// Whether it serves HTTP rather than TCP, as first registered.
+    pub http: bool,
+    /// Without `lua.`.
+    pub name: Vec<u8>,
+    pub function: Ref,
+}
+
 /// A function which every state of a thread must register if any does.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Function {
     Action(RuleKind),
     Fetch,
     Converter,
+    Service,
 }
 
 /// What the functions of the API share with their [`State`].
@@ -330,8 +350,8 @@ pub(crate) struct Data {
     pub state: u32,
     /// Booleans reach scripts as integers.
     pub bool_as_integer: bool,
-    /// `register_service`: whether it serves HTTP, and the name.
-    pub services: Vec<(bool, Vec<u8>)>,
+    /// `register_service`, in the order of registration.
+    pub services: Vec<Service>,
     /// What else `register_*` has named, to warn of a second time.
     pub names: Vec<(String, Vec<u8>)>,
     /// `core.register_*` calls which nothing serves yet.

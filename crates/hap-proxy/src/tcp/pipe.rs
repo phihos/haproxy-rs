@@ -282,6 +282,24 @@ impl Pipe {
         end.forwarded += data.len();
     }
 
+    /// Adds to what goes to the client what a service has made, which counts as what the server side has sent.
+    pub fn produce(&mut self, data: &[u8]) {
+        self.send(Side::Server, data);
+        self.server.total += data.len() as u64;
+    }
+
+    /// Takes `count` bytes of what the client has sent for a service, which counts as passed on to a server.
+    pub fn consume(&mut self, count: usize) {
+        self.rewrite(Side::Client, 0, count, &[]);
+        self.server.written += count as u64;
+    }
+
+    /// Closes the sending side of the client's connection, for a service which is done; all of its bytes
+    /// are out.
+    pub fn end_sending(&mut self) {
+        self.shut(Side::Client);
+    }
+
     /// Sends on the next `count` bytes of `side`, whatever rules still have to look.
     pub fn forward(&mut self, side: Side, count: usize) {
         let end = self.end_mut(side);

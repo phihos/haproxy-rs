@@ -298,6 +298,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         process: info,
         tls,
         global,
+        proc_vars: std::mem::take(&mut proxies.sample.proc_vars),
         patterns,
         http_errors,
         proxies: proxies.list,

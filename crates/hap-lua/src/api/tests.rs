@@ -73,6 +73,7 @@ struct Stream {
     /// The input of the request channel.
     input: Vec<u8>,
     context: Nothing,
+    service: Fed,
 }
 
 /// A stream which knows nothing of itself.
@@ -103,6 +104,9 @@ impl Host for Stream {
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
+    }
+    fn applet(&mut self) -> Option<&mut dyn Applet> {
+        Some(&mut self.service)
     }
 }
 
@@ -251,6 +255,7 @@ fn run(script: &str, settings: Settings, may_yield: bool) -> (Vec<Outcome>, Stre
     let call = Call {
         args: vec![b"one".to_vec()],
         http: true,
+        service: None,
     };
     let mut coroutine = state
         .start(RuleKind::HttpRequest, b"a", call)
@@ -514,6 +519,7 @@ fn channels_show_and_change_the_input_and_wait_for_more() {
     let call = Call {
         args: Vec::new(),
         http: false,
+        service: None,
     };
     let mut context = StreamContext::default();
     let mut coroutine = states[0]
@@ -537,4 +543,163 @@ fn channels_show_and_change_the_input_and_wait_for_more() {
             "XYY.cd0123"
         ]
     );
+}
+
+/// The buffers of a service: `pieces` of the request come one a turn.
+#[derive(Default)]
+struct Fed {
+    input: Vec<u8>,
+    pieces: Vec<&'static str>,
+    ended: bool,
+    output: Vec<u8>,
+    head: Option<ResponseHead>,
+}
+
+impl Applet for Fed {
+    fn input(&self) -> &[u8] {
+        &self.input
+    }
+    fn consume(&mut self, count: usize) {
+        self.input.drain(..count);
+    }
+    fn input_ended(&self) -> bool {
+        self.ended
+    }
+    fn input_full(&self) -> bool {
+        self.input.len() >= 8
+    }
+    fn write(&mut self, data: &[u8]) -> usize {
+        // Three bytes a turn.
+        let count = data.len().min(3);
+        self.output.extend_from_slice(&data[..count]);
+        count
+    }
+    fn respond(&mut self, head: ResponseHead) -> bool {
+        self.head = Some(head);
+        true
+    }
+    fn responded(&self) -> bool {
+        self.head.is_some()
+    }
+}
+
+/// Runs the service `s` of the script, feeding it `pieces`, and ends the input after them.
+fn serve(body: &str, http: bool, pieces: &[&'static str]) -> (Outcome, Stream) {
+    let mode = if http { "http" } else { "tcp" };
+    let script = format!("core.register_service('s', '{mode}', function(applet) {body} end)");
+    let (loaded, _, _) = load(&script, Settings::default());
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    let mut stream = Stream::default();
+    let mut states = match states.post_init(1, &mut stream) {
+        Ok(states) => states,
+        Err(failed) => panic!("{failed:?}"),
+    };
+    stream.service.pieces = pieces.iter().rev().copied().collect();
+    let state = &mut states[0];
+    let request = http.then(|| RequestHead {
+        method: b"GET".to_vec(),
+        version: b"HTTP/1.1".to_vec(),
+        headers: vec![(b"x-a".to_vec(), b"1".to_vec())],
+        target: Some((b"/p".to_vec(), b"q".to_vec())),
+        length: 0,
+    });
+    let call = Call {
+        args: Vec::new(),
+        http,
+        service: Some(Box::new(ServiceCall {
+            name: b"<lua.s>".to_vec(),
+            request,
+        })),
+    };
+    let mut coroutine = state
+        .start_service(b"s", call)
+        .expect("registered")
+        .expect("memory");
+    let mut context = StreamContext::default();
+    let outcome = loop {
+        let outcome = state.resume(&mut coroutine, &mut context, &mut stream, true);
+        match outcome {
+            Outcome::Again(_) => match stream.service.pieces.pop() {
+                Some(piece) => stream.service.input.extend_from_slice(piece.as_bytes()),
+                None => stream.service.ended = true,
+            },
+            other => break other,
+        }
+    };
+    state.finish(coroutine);
+    state.release(context);
+    (outcome, stream)
+}
+
+fn written(stream: &Stream) -> String {
+    String::from_utf8_lossy(&stream.service.output).into_owned()
+}
+
+#[test]
+fn an_http_service_reads_the_request_and_frames_its_response() {
+    let body = "local l = applet:getline() local r = applet:receive(4) local rest = applet:receive() \
+                applet:add_header('x-b', applet.path .. applet.qs .. applet.headers['x-a'][0]) \
+                applet:start_response() applet:send(l .. '|' .. r .. '|' .. rest .. applet:receive())";
+    let (outcome, stream) = serve(body, true, &["ab", "c\nde", "fghij", "k"]);
+    assert_eq!(outcome, done(act::CONTINUE));
+    assert_eq!(written(&stream), "abc\n|defg|hijk");
+    let head = stream.service.head.expect("head");
+    assert!(head.transfer_encoding && head.length_known && !head.chunked);
+    let header = |name: &str, value: &str| (name.into(), value.into());
+    assert_eq!(
+        head.headers,
+        [
+            header("x-b", "/pq1"),
+            header("transfer-encoding", "chunked")
+        ]
+    );
+}
+
+#[test]
+fn a_response_is_refused_as_c_refuses_it() {
+    let cases = [
+        (
+            "applet:add_header('content-length', 'x') applet:start_response()",
+            "Invalid 'content-length' header.",
+        ),
+        (
+            "applet:set_status(100) applet:start_response()",
+            "interim responses are not supported.",
+        ),
+        (
+            "applet:send('x')",
+            "Lua: 'send' you must call start_response() before sending data.",
+        ),
+        (
+            "applet.response['a'] = 'b' applet:start_response()",
+            "AppletHTTP['response']['a'] element must be an table. got string.",
+        ),
+    ];
+    for (body, expected) in cases {
+        let (outcome, _) = serve(body, true, &[]);
+        let Outcome::Error(message) = outcome else {
+            panic!("{body}: {outcome:?}");
+        };
+        let message = String::from_utf8_lossy(&message).into_owned();
+        assert!(message.contains(expected), "{body}: {message}");
+    }
+    let body = "applet:add_header('content-length', '2') applet:add_header('content-length', '2') \
+                applet:start_response()";
+    let (_, stream) = serve(body, true, &[]);
+    let head = stream.service.head.expect("head");
+    assert!(head.content_length && !head.bodyless);
+    assert_eq!(head.headers.len(), 1);
+}
+
+#[test]
+fn a_tcp_service_gathers_what_it_asks_for() {
+    let body = "applet:send(tostring(applet:try_receive())) applet:send(applet:getline()) \
+                applet:send(applet:receive(5)) applet:send(applet:getline()) \
+                applet:send('[' .. applet:receive() .. ']')";
+    let (outcome, stream) = serve(body, false, &["ab\ncd", "efg", "hi"]);
+    assert_eq!(outcome, done(act::CONTINUE));
+    assert_eq!(written(&stream), "nilab\ncdefghi[]");
+    // A line which fills the buffer is given as it is.
+    let (_, stream) = serve("applet:send(applet:getline())", false, &["12345", "6789"]);
+    assert_eq!(written(&stream), "123456789");
 }
