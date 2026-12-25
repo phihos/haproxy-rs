@@ -45,7 +45,8 @@ def main():
             if args.remote:
                 start("B", "C", listen=lb, other="A", port=la)
             old = start("A", pair[0], sock=f"{d}/old.sock", listen=la, other="B", port=lb)
-            time.sleep(1)
+            # Until it has learnt its tables itself, which it must have to teach.
+            time.sleep(12 if args.remote else 1)
             for i in range(args.entries):
                 peers.cli(f"{d}/old.sock", f"set table str key k{i} data.gpc0 {i + 1} data.conn_cnt 2")
             peers.cli(f"{d}/old.sock", "set table int key 7 data.gpt[1] 9 data.gpc_rate[0] 5")
