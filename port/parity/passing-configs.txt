@@ -7,6 +7,9 @@ examples/socks4.cfg
 examples/traces.cfg
 examples/transparent_proxy.cfg
 examples/wurfl-example.cfg
+port/configs/auth-crypt-methods.cfg
+port/configs/auth-stats-accounts.cfg
+port/configs/auth-userlist-resolve.cfg
 port/configs/bind-certificates-bad.cfg
 port/configs/bind-guid-invalid.cfg
 port/configs/bind-guid.cfg
@@ -93,6 +96,7 @@ port/configs/env-default-first-line.cfg
 port/configs/env-expand.cfg
 port/configs/fc-pp-tlv.cfg
 port/configs/filter-bad.cfg
+port/configs/filter-bwlim-inspect-delay.cfg
 port/configs/filter-config-bad.cfg
 port/configs/filter-defaults-chain.cfg
 port/configs/filter-defaults-listen.cfg
@@ -209,6 +213,7 @@ port/configs/server-options-bad-2.cfg
 port/configs/server-options-bad-3.cfg
 port/configs/server-options-bad-4.cfg
 port/configs/server-options-good.cfg
+port/configs/server-proto-ws.cfg
 port/configs/server-proxy-checks.cfg
 port/configs/server-template-resolve.cfg
 port/configs/server-transport-bad.cfg
@@ -224,9 +229,11 @@ port/configs/stats-warnings.cfg
 port/configs/stick-counters-actions.cfg
 port/configs/stick-counters-disabled.cfg
 port/configs/stick-counters-global.cfg
+port/configs/stick-table-array-index.cfg
 port/configs/stick-table-checks.cfg
 port/configs/stick-table-conflict.cfg
 port/configs/stick-table-errors.cfg
+port/configs/stick-table-late-context.cfg
 port/configs/stick-table-peers.cfg
 port/configs/stick-table-track-warnings.cfg
 port/configs/stick-table-write-to.cfg

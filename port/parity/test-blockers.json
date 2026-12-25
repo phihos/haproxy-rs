@@ -1,15 +1,5 @@
 [
  {
-  "alone": 38,
-  "cause": "runs, but behaves differently",
-  "examples": [
-   "reg-tests/connection/http_reuse_safe.vtc",
-   "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
-  ],
-  "tests": 38
- },
- {
   "alone": 36,
   "cause": "feature QUIC",
   "examples": [
@@ -20,14 +10,14 @@
   "tests": 36
  },
  {
-  "alone": 14,
-  "cause": "not served: 'server proto'",
+  "alone": 26,
+  "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/cache/zero_copy_eom.vtc",
-   "reg-tests/checks/http-check.vtc",
-   "reg-tests/connection/tcp_to_http_upgrade.vtc"
+   "reg-tests/connection/http_reuse_aggressive.vtc",
+   "reg-tests/cli/httpclient_no_headers.vtc",
+   "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 17
+  "tests": 26
  },
  {
   "alone": 7,
@@ -68,16 +58,6 @@
    "reg-tests/connection/reverse_server_name.vtc"
   ],
   "tests": 3
- },
- {
-  "alone": 2,
-  "cause": "not served: 'filter trace'",
-  "examples": [
-   "reg-tests/filters/legacy-implicit-order.vtc",
-   "reg-tests/filters/lua-non-htx.vtc",
-   "reg-tests/filters/lua-tcp.vtc"
-  ],
-  "tests": 4
  },
  {
   "alone": 2,
@@ -162,14 +142,6 @@
    "reg-tests/protobuf/ungrpc_realign.vtc"
   ],
   "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "feature H2",
-  "examples": [
-   "reg-tests/ssl/h2_fe_enabled.vtc"
-  ],
-  "tests": 1
  },
  {
   "alone": 1,
@@ -309,9 +281,9 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Proxy 'px-clr': cannot serve server 's20#alpn h2' without http/1.1 (HTTP/2 is not served yet).",
+  "cause": "refused: backend 'test' has no server available!",
   "examples": [
-   "reg-tests/ssl/ssl_alpn.vtc"
+   "reg-tests/ssl/dynamic_server_ssl.vtc"
   ],
   "tests": 1
  },
@@ -391,16 +363,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'filter-config bwlim-in'",
-  "examples": [
-   "reg-tests/filters/global-order.vtc",
-   "reg-tests/filters/lua-mixed.vtc",
-   "reg-tests/filters/lua-non-htx.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
   "cause": "unknown keyword: 'crt-store'",
   "examples": [
    "reg-tests/jwt/jws_verify.vtc",
@@ -441,26 +403,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'filter-config bwlim-out'",
-  "examples": [
-   "reg-tests/filters/global-order.vtc",
-   "reg-tests/filters/lua-mixed.vtc",
-   "reg-tests/filters/lua-tcp.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'filter-config trace'",
-  "examples": [
-   "reg-tests/filters/global-order.vtc",
-   "reg-tests/filters/lua-mixed.vtc",
-   "reg-tests/filters/lua-non-htx.vtc"
-  ],
-  "tests": 4
- },
- {
-  "alone": 0,
   "cause": "refused: config : # : 'server' not allowed in 'defaults' section.",
   "examples": [
    "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
@@ -498,36 +440,6 @@
    "reg-tests/stickiness/lb-services.vtc"
   ],
   "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'filter bwlim-in'",
-  "examples": [
-   "reg-tests/filters/lua-non-htx.vtc",
-   "reg-tests/filters/lua-tcp.vtc",
-   "reg-tests/http-messaging/websocket.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "not served: 'filter bwlim-out'",
-  "examples": [
-   "reg-tests/filters/bwlim-trailers.vtc",
-   "reg-tests/filters/lua-tcp.vtc",
-   "reg-tests/http-messaging/websocket.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request set-bandwidth-limit'",
-  "examples": [
-   "reg-tests/filters/lua-mixed.vtc",
-   "reg-tests/filters/lua-non-htx.vtc",
-   "reg-tests/http-messaging/websocket.vtc"
-  ],
-  "tests": 3
  },
  {
   "alone": 0,
@@ -625,15 +537,6 @@
   "examples": [
    "reg-tests/connection/h2_glitches.vtc",
    "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-response set-bandwidth-limit'",
-  "examples": [
-   "reg-tests/filters/bwlim-trailers.vtc",
-   "reg-tests/filters/lua-mixed.vtc"
   ],
   "tests": 2
  },
@@ -1448,22 +1351,6 @@
   "cause": "not served: 'http-request wait-for-handshake'",
   "examples": [
    "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http_auth'",
-  "examples": [
-   "reg-tests/http-rules/http_auth.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http_auth_group'",
-  "examples": [
-   "reg-tests/http-rules/http_auth.vtc"
   ],
   "tests": 1
  },
@@ -2541,14 +2428,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'server ws'",
-  "examples": [
-   "reg-tests/http-messaging/srv_ws.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'src_bytes_in_rate'",
   "examples": [
    "reg-tests/stick-table/sc_counters.vtc"
@@ -2973,14 +2852,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'tcp-request content set-bandwidth-limit'",
-  "examples": [
-   "reg-tests/filters/lua-tcp.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'tcp-request content switch-mode'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
@@ -3000,14 +2871,6 @@
   "cause": "not served: 'tcp-request session track-sc'",
   "examples": [
    "reg-tests/connection/h2_glitches.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-response content set-bandwidth-limit'",
-  "examples": [
-   "reg-tests/filters/lua-tcp.vtc"
   ],
   "tests": 1
  },
@@ -3141,7 +3004,7 @@
  },
  {
   "alone": 0,
-  "cause": "refused: parsing [/tmp/vtc-wr8_ro1",
+  "cause": "refused: parsing # : 'table_gpc' is ",
   "examples": [
    "reg-tests/stick-table/sc_gpc_gpt.vtc"
   ],

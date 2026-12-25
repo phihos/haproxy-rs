@@ -126,6 +126,8 @@ reg-tests/http-errorfiles/http_errors.vtc
 reg-tests/http-errorfiles/http_return.vtc
 reg-tests/http-messaging/authority_pct_encoding.vtc
 reg-tests/http-messaging/connect_aborted_inflight.vtc
+reg-tests/http-messaging/connect_tunnels.vtc
+reg-tests/http-messaging/drop_trailers.vtc
 reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc
 reg-tests/http-messaging/h1_absolute_uri_no_host.vtc
 reg-tests/http-messaging/h1_authority_fragment_char.vtc
@@ -144,14 +146,19 @@ reg-tests/http-messaging/h1_to_h2_upgrade.vtc
 reg-tests/http-messaging/h1_to_h2_upgrade_split_preface.vtc
 reg-tests/http-messaging/h1_upgrade_early_data.vtc
 reg-tests/http-messaging/h1_ws_1xx_101_same_read.vtc
+reg-tests/http-messaging/h2_connect_1xx.vtc
+reg-tests/http-messaging/h2_desync_attacks.vtc
 reg-tests/http-messaging/h2_to_h1.vtc
 reg-tests/http-messaging/h2_trailers.vtc
 reg-tests/http-messaging/h2_upgrade_early_data.vtc
 reg-tests/http-messaging/http-ntlm.vtc
+reg-tests/http-messaging/http_1xx_responses.vtc
 reg-tests/http-messaging/http_abortonclose.vtc
 reg-tests/http-messaging/http_bodyless_response.vtc
 reg-tests/http-messaging/http_hardening_h1.vtc
+reg-tests/http-messaging/http_hardening_h2.vtc
 reg-tests/http-messaging/http_hardening_report.vtc
+reg-tests/http-messaging/http_hardening_trailers.vtc
 reg-tests/http-messaging/http_no_delay.vtc
 reg-tests/http-messaging/http_request_buffer.vtc
 reg-tests/http-messaging/http_transfer_encoding.vtc
@@ -159,7 +166,10 @@ reg-tests/http-messaging/http_wait_for_body.vtc
 reg-tests/http-messaging/http_wait_for_body_no_fail.vtc
 reg-tests/http-messaging/httpclose.vtc
 reg-tests/http-messaging/scheme_based_normalize.vtc
+reg-tests/http-messaging/srv_ws.vtc
 reg-tests/http-messaging/truncated.vtc
+reg-tests/http-messaging/truncated_response.vtc
+reg-tests/http-messaging/websocket.vtc
 reg-tests/http-rules/acl_icase_tree.vtc
 reg-tests/http-rules/acl_map_updates.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
@@ -172,6 +182,7 @@ reg-tests/http-rules/except-forwardfor-originalto.vtc
 reg-tests/http-rules/h1or2_to_h1c.vtc
 reg-tests/http-rules/headers_bin.vtc
 reg-tests/http-rules/http_after_response.vtc
+reg-tests/http-rules/http_auth.vtc
 reg-tests/http-rules/http_return.vtc
 reg-tests/http-rules/ifnone-forwardfor.vtc
 reg-tests/http-rules/map_acl_long_lines.vtc
@@ -232,6 +243,7 @@ reg-tests/ssl/new_del_ssl_crlfile.vtc
 reg-tests/ssl/set_ssl_bug_2265.vtc
 reg-tests/ssl/set_ssl_cafile.vtc
 reg-tests/ssl/set_ssl_cert.vtc
+reg-tests/ssl/set_ssl_cert_bundle.vtc
 reg-tests/ssl/set_ssl_cert_noext.vtc
 reg-tests/ssl/set_ssl_crlfile.vtc
 reg-tests/ssl/set_ssl_server_cert.vtc
