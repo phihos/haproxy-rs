@@ -26,7 +26,8 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
 - `-c` never returns for `ssl-dh-param-file` with a directory.
 - A server with `redir` loses a slot of its `maxconn` with every redirect, after which it queues all requests.
-- Under load with rules that change `content-length`, now and then a server receives as a request what was the body of another; ours closes such a connection.
+- With rules that set or delete `content-length` and `transfer-encoding`, a pooled server connection now and then gets part of a body as a next request, and the process dies after some hundred requests (3 of 3 runs of resize.py of
+  compare-http-exchanges, seeds 1, 4711 and 21). Ours never uses such a connection again.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
 - `req:data()` in Lua with nothing left returns what lies in memory; a TCP filter's `chn:set()` on a full, wrapped buffer leaves part of it garbled.
 
