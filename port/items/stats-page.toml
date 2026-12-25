@@ -2,10 +2,10 @@ title = "Statistics page and its authentication"
 status = "active"
 priority = 3
 depends_on = ["cli-core"]
-touches = ["crates/hap-proxy/src/stats/", "crates/hap-config/src/proxy/stats.rs"]
+touches = ["crates/hap-proxy/src/services/stats/", "crates/hap-config/src/proxy/stats.rs"]
 subsystems = []
 upstream = ["src/uri_auth.c", "src/stats-html.c", "src/stats-proxy.c", "src/stats.c", "src/cfgparse-listen.c: the `stats` keywords", "src/http_ana.c: http_handle_stats(), http_stats_check_uri()"]
-vtc = []
+vtc = ["reg-tests/converter/when_debug.vtc", "reg-tests/http-rules/http_after_response.vtc", "reg-tests/lua/txn_get_priv-thread.vtc", "reg-tests/lua/txn_get_priv.vtc", "reg-tests/mcli/mcli_proc_ids.vtc", "reg-tests/webstats/webstats-scope-and-post-change.vtc"]
 details = """
 The `stats` keywords of proxies (enable, uri, realm, auth, admin, refresh, scope, hide-version, show-*, http-request) with the shared defaults and copy
 rules of uri_auth.c, which core-values left out because it needs userlists and conditions. The counters of proxies and servers, and the
