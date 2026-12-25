@@ -328,6 +328,18 @@ pub trait Context {
         None
     }
 
+    /// What is known of the TLS of the connection to the server the stream
+    /// has (`sc_conn(strm->scb)`), if that connection is one with TLS.
+    fn server_tls(&self) -> Option<&ConnectionData> {
+        None
+    }
+
+    /// The error of that connection, with TLS or without, once it has been
+    /// made or has failed.
+    fn server_error(&self) -> Option<ConnectionError> {
+        None
+    }
+
     /// The error of the client's connection (`conn->err_code`).
     fn connection_error(&self) -> Option<ConnectionError> {
         None

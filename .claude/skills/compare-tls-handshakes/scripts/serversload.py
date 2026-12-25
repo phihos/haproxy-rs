@@ -6,7 +6,9 @@
 Clients keep their connections and switch names between requests; the server answers every request
 with the name its connection was made with. It also closes connections on its own, with and without
 close_notify, and a relay in between cuts what goes both ways into small pieces. mode is the value of
-http-reuse (always). Prints what it saw; exits 1 if a name was crossed or a request failed.
+http-reuse (always). The proxy adds what `ssl_bc_*` say of the connection a response came over: the
+name has to be the request's, and one connection of the server has to have one client random, its own.
+Prints what it saw; exits 1 if a name or a value was crossed or a request failed.
 """
 import random, re, socket, ssl, subprocess, sys, threading, time, os
 
@@ -106,12 +108,15 @@ defaults
 listen p
   bind 127.0.0.1:%d
   http-reuse %s
+  http-response set-header x-bc-sni "%%[ssl_bc_sni]"
+  http-response set-header x-bc-random "%%[ssl_bc_client_random,hex]"
   server s 127.0.0.1:%d ssl verify required ca-file %sca.crt sni req.hdr(x-n)
 ''' % (port, mode, relay.getsockname()[1], D))
 h = subprocess.Popen([binary, '-db', '-f', D + 'load.cfg'], stdout=subprocess.DEVNULL)
 time.sleep(0.5)
 names = [b'a.example', b'b.example', b'x.w.example', b'y.w.example', b'z.w.example', b'-']
-stats = {'requests': 0, 'crossed': 0, 'failed': 0, 'reused': 0, 'statuses': {}}
+stats = {'requests': 0, 'crossed': 0, 'wrong_values': 0, 'failed': 0, 'reused': 0, 'statuses': {}}
+randoms, numbers = {}, {}
 lock = threading.Lock()
 end = time.time() + seconds
 
@@ -143,6 +148,11 @@ def client(k):
                         sni, want, number, served = body.split(b' ')
                         stats['crossed'] += sni != name or want != name
                         stats['reused'] += int(served) > 1
+                        random_ = re.search(rb'x-bc-random: (\w+)', head)[1]
+                        stats['wrong_values'] += (
+                            re.search(rb'x-bc-sni: (\S+)', head)[1] != name
+                            or randoms.setdefault(number, random_) != random_
+                            or numbers.setdefault(random_, number) != number)
         except OSError as e:
             with lock:
                 stats['failed'] += 1
@@ -158,4 +168,4 @@ h.terminate()
 h.wait()
 print(stats, 'connections=%d' % made[0], 'alive=%s' % alive)
 shutil.rmtree(D, ignore_errors=True)
-sys.exit(not alive or stats['crossed'] > 0)
+sys.exit(not alive or stats['crossed'] + stats['wrong_values'] > 0)

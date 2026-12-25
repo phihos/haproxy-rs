@@ -44,6 +44,7 @@ use crate::filters;
 use crate::log::{self, Record};
 use crate::runtime::Shared;
 use crate::runtime::counters;
+use crate::server::ServerConn;
 use crate::session::Session;
 use crate::tcp::pipe::Pipe;
 use crate::tcp::prefetch::Head;
@@ -71,6 +72,9 @@ pub struct Stream<'a> {
     /// The frontend until a backend is chosen.
     pub backend: usize,
     pub server: Option<usize>,
+    /// The connection to it, which stays known to the log after it has gone
+    /// back to the pool.
+    pub(crate) server_conn: Option<ServerConn>,
     /// The addresses as `src` and `dst` see them: those of the session, which
     /// rules may change for this stream.
     pub client: Addresses,
@@ -212,6 +216,7 @@ impl<'a> Stream<'a> {
             response: Message::new(capacity),
             backend,
             server: None,
+            server_conn: None,
             client,
             pipe: None,
             upgraded: false,

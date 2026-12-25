@@ -44,6 +44,17 @@ const ANSWERED: &[(&str, &str)] = &[
          x509_v_err_str",
     ),
     (
+        "what is known of the connection to the server, its TLS and its error",
+        "bc_err bc_err_name bc_err_str ssl_bc ssl_bc_alg_keysize ssl_bc_alpn ssl_bc_cipher \
+         ssl_bc_client_early_traffic_secret ssl_bc_client_handshake_traffic_secret \
+         ssl_bc_client_random ssl_bc_client_traffic_secret_0 ssl_bc_curve \
+         ssl_bc_early_exporter_secret ssl_bc_err ssl_bc_err_str ssl_bc_exporter_secret \
+         ssl_bc_is_resumed ssl_bc_npn ssl_bc_protocol ssl_bc_server_handshake_traffic_secret \
+         ssl_bc_server_random ssl_bc_server_traffic_secret_0 ssl_bc_session_id ssl_bc_sni \
+         ssl_bc_use_keysize ssl_s_chain_der ssl_s_der ssl_s_i_dn ssl_s_key_alg ssl_s_notafter \
+         ssl_s_notbefore ssl_s_s_dn ssl_s_serial ssl_s_sha1 ssl_s_sig_alg ssl_s_version",
+    ),
+    (
         "the proxies and servers the runtime runs",
         "nbsrv be_conn be_conn_free be_sess_rate connslots queue avg_queue fe_conn fe_req_rate \
          fe_sess_rate be_connect_timeout be_max_retries be_queue_timeout be_server_timeout \

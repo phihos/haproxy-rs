@@ -9,6 +9,8 @@ const CHANGE_CIPHER_SPEC: u8 = 20;
 const HANDSHAKE: u8 = 22;
 const CLIENT_HELLO: u8 = 1;
 const SERVER_HELLO: u8 = 2;
+const NEW_SESSION_TICKET: u8 = 4;
+const CERTIFICATE: u8 = 11;
 
 /// The random of a ServerHello which only asks for a second ClientHello.
 const RETRY: [u8; 32] = [
@@ -45,7 +47,9 @@ fn messages(bytes: &[u8], take: &mut dyn FnMut(&[u8])) {
             let Some(message) = pending.get(at..at + 4 + body) else {
                 break;
             };
-            if !ciphered || message[0] == CLIENT_HELLO {
+            // A server which asked for a second ClientHello answers that
+            // after its `ChangeCipherSpec`.
+            if !ciphered || matches!(message[0], CLIENT_HELLO | SERVER_HELLO) {
                 take(message);
             }
             at += 4 + body;
@@ -63,6 +67,54 @@ pub fn client_hello(received: &[u8]) -> Option<Vec<u8>> {
         }
     });
     found
+}
+
+/// The first handshake message of the kind `kind`.
+fn first(bytes: &[u8], kind: u8) -> Option<Vec<u8>> {
+    let mut found = None;
+    messages(bytes, &mut |m| {
+        if m[0] == kind && found.is_none() {
+            found = Some(m.to_vec());
+        }
+    });
+    found
+}
+
+/// The ticket of a `NewSessionTicket` of TLS 1.2, which goes in the clear.
+pub fn session_ticket(received: &[u8]) -> Option<Vec<u8>> {
+    let message = first(received, NEW_SESSION_TICKET)?;
+    // After the header, the lifetime and the ticket's length.
+    let ticket = vector(message.get(8..)?, 2)?;
+    (!ticket.is_empty()).then(|| ticket.to_vec())
+}
+
+/// The certificates of the `Certificate` message of TLS 1.2, which goes in
+/// the clear, the sender's own first.
+pub fn certificates(received: &[u8]) -> Vec<Vec<u8>> {
+    let message = first(received, CERTIFICATE).unwrap_or_default();
+    let mut list = message
+        .get(4..)
+        .and_then(|body| vector(body, 3))
+        .unwrap_or_default();
+    let mut found = Vec::new();
+    while let Some(certificate) = vector(list, 3) {
+        found.push(certificate.to_vec());
+        list = &list[3 + certificate.len()..];
+    }
+    found
+}
+
+/// Whether a `ChangeCipherSpec` is among the records.
+pub fn changed_cipher(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some((header, after)) = rest.split_first_chunk::<5>() {
+        if header[0] == CHANGE_CIPHER_SPEC {
+            return true;
+        }
+        let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
+        rest = after.get(length..).unwrap_or_default();
+    }
+    false
 }
 
 /// What a ClientHello starts with: the version it names and its random.
@@ -97,20 +149,6 @@ pub fn server_name(hello: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// Whether the extension `kind` is in the list with its length at the start
-/// of `from`.
-fn has_extension(from: &[u8], kind: u16) -> bool {
-    let mut extensions = vector(from, 2).unwrap_or_default();
-    while let Some((head, rest)) = extensions.split_first_chunk::<4>() {
-        if u16::from_be_bytes([head[0], head[1]]) == kind {
-            return true;
-        }
-        let length = usize::from(u16::from_be_bytes([head[2], head[3]]));
-        extensions = rest.get(length..).unwrap_or_default();
-    }
-    false
-}
-
 /// What the ServerHello said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerHello {
@@ -119,6 +157,24 @@ pub struct ServerHello {
     pub suite: Option<u16>,
     /// It has the `session_ticket` extension: a ticket follows.
     pub ticket: bool,
+    /// The version of the connection.
+    pub version: u16,
+    /// The protocol of ALPN, which TLS 1.3 does not say here.
+    pub alpn: Option<Vec<u8>>,
+}
+
+/// The content of the extension `kind` in the list with its length at the
+/// start of `from`.
+fn extension(from: &[u8], kind: u16) -> Option<&[u8]> {
+    let mut extensions = vector(from, 2)?;
+    while let Some((head, rest)) = extensions.split_first_chunk::<4>() {
+        let length = usize::from(u16::from_be_bytes([head[2], head[3]]));
+        if u16::from_be_bytes([head[0], head[1]]) == kind {
+            return rest.get(..length);
+        }
+        extensions = rest.get(length..).unwrap_or_default();
+    }
+    None
 }
 
 /// The ServerHello among what was sent, not one asking to try again.
@@ -142,14 +198,24 @@ pub fn server_hello(sent: &[u8]) -> Option<ServerHello> {
             .get(39 + session_id.len()..)
             .and_then(|rest| rest.first_chunk())
             .map(|&s| u16::from_be_bytes(s));
+        // After the suite and the compression method.
+        let extensions = m.get(42 + session_id.len()..).unwrap_or_default();
+        // The version chosen, else the one the message names.
+        let version = extension(extensions, 43)
+            .or_else(|| m.get(4..6))
+            .and_then(|v| v.first_chunk())
+            .map_or(0, |&v| u16::from_be_bytes(v));
         found = Some(ServerHello {
             random,
             session_id: session_id.to_vec(),
             suite,
-            // After the suite and the compression method.
-            ticket: m
-                .get(42 + session_id.len()..)
-                .is_some_and(|rest| has_extension(rest, 35)),
+            ticket: extension(extensions, 35).is_some(),
+            version,
+            // A list of one name.
+            alpn: extension(extensions, 16)
+                .and_then(|list| vector(list, 2))
+                .and_then(|list| vector(list, 1))
+                .map(<[u8]>::to_vec),
         });
     });
     found
@@ -319,5 +385,42 @@ mod tests {
             let _ = capture(&hello[..end], 100);
             let _ = server_name(&hello[..end]);
         }
+    }
+
+    fn message(kind: u8, body: &[u8]) -> Vec<u8> {
+        let length = (body.len() as u32).to_be_bytes();
+        [&[kind], &length[1..], body].concat()
+    }
+
+    #[test]
+    fn what_a_server_says_of_tls_1_2() {
+        let ticket = message(NEW_SESSION_TICKET, &[0, 0, 1, 0, 0, 2, 7, 8]);
+        let chain = message(CERTIFICATE, &[0, 0, 9, 0, 0, 2, 1, 2, 0, 0, 1, 3]);
+        let bytes = [record(HANDSHAKE, &chain), record(HANDSHAKE, &ticket)].concat();
+        assert_eq!(certificates(&bytes), [vec![1, 2], vec![3]]);
+        assert_eq!(session_ticket(&bytes), Some(vec![7, 8]));
+        assert!(!changed_cipher(&bytes));
+        assert!(changed_cipher(
+            &[bytes, record(CHANGE_CIPHER_SPEC, &[1])].concat()
+        ));
+    }
+
+    #[test]
+    fn a_server_hello_after_change_cipher_spec_is_read() {
+        // As after a request to send the ClientHello again.
+        let mut body = vec![3, 3];
+        body.extend_from_slice(&[5; 32]);
+        body.extend_from_slice(&[0, 0x13, 0x01, 0, 0, 15]);
+        body.extend_from_slice(&[0, 43, 0, 2, 3, 4, 0, 16, 0, 5, 0, 3, 2, b'h', b'2']);
+        let bytes = [
+            record(CHANGE_CIPHER_SPEC, &[1]),
+            record(HANDSHAKE, &message(SERVER_HELLO, &body)),
+        ]
+        .concat();
+        let hello = server_hello(&bytes).expect("hello");
+        assert_eq!(hello.random, [5; 32]);
+        assert_eq!(hello.version, 0x0304);
+        assert_eq!(hello.alpn.as_deref(), Some(&b"h2"[..]));
+        assert!(!hello.ticket);
     }
 }

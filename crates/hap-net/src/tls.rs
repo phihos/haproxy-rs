@@ -64,6 +64,28 @@ impl Write for Recorded<'_> {
         Ok(written)
     }
 
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        // Only what is recorded, the handshake, goes gathered: data keeps one
+        // record to a send, which leaves room for `close_notify` after it.
+        let Some(into) = &mut self.into else {
+            let first = bufs.iter().find(|b| !b.is_empty());
+            return self.wire.write(first.map_or(&[][..], |b| b));
+        };
+        // As OpenSSL sends a flight: a peer which refuses its first record
+        // closes before a second send.
+        let written = self
+            .wire
+            .socket
+            .send_vectored_with_flags(bufs, self.wire.flags())?;
+        let mut left = written;
+        for buf in bufs {
+            let taken = left.min(buf.len());
+            keep(into, &buf[..taken]);
+            left -= taken;
+        }
+        Ok(written)
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -83,10 +105,15 @@ impl Read for Wire<'_> {
     }
 }
 
+impl Wire<'_> {
+    fn flags(&self) -> libc::c_int {
+        libc::MSG_NOSIGNAL | if self.more { libc::MSG_MORE } else { 0 }
+    }
+}
+
 impl Write for Wire<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let flags = libc::MSG_NOSIGNAL | if self.more { libc::MSG_MORE } else { 0 };
-        self.socket.send_with_flags(buf, flags)
+        self.socket.send_with_flags(buf, self.flags())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -431,11 +458,13 @@ pub(crate) async fn accept(
 }
 
 /// The client side of a handshake on `io`, which calls the server `name`.
-/// Cancelling it leaves the connection unusable.
+/// Cancelling it leaves the connection unusable, and in `transcript` what had
+/// passed.
 pub(crate) async fn connect(
     io: &AsyncFd<Socket>,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
+    transcript: &mut Transcript,
 ) -> Result<Tls, HandshakeError> {
     let conn = ClientConnection::new(config, name).map_err(|error| HandshakeError::Tls {
         error,
@@ -449,7 +478,7 @@ pub(crate) async fn connect(
         _guard: None,
     };
     tls.conn.set_buffer_limit(Some(2 * PIECE));
-    finish(io, &mut tls, Vec::new(), &mut Transcript::default()).await?;
+    finish(io, &mut tls, Vec::new(), transcript).await?;
     Ok(tls)
 }
 

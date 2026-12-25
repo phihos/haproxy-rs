@@ -24,6 +24,9 @@ pub struct Secrets {
 pub struct ConnectionData {
     /// The handshake has completed; else it failed with what is here.
     pub established: bool,
+    /// It has neither completed nor failed: it was given up while it went on
+    /// (`CO_FL_WAIT_XPRT` without `err_code`). Only of a server's.
+    pub pending: bool,
     /// `TLSv1.3`
     pub version: &'static str,
     /// The number of the suite, if one was agreed.

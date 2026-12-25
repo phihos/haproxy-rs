@@ -23,6 +23,8 @@ pub struct Reader<R> {
     capacity: usize,
     /// The most one read takes.
     most: usize,
+    /// The error of the system which a read ended with.
+    errno: Option<i32>,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -32,6 +34,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             buffer: Vec::new(),
             capacity,
             most: capacity,
+            errno: None,
         }
     }
 
@@ -39,6 +42,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// `tune.maxrewrite` of the buffer out of each (`h1_recv`).
     pub fn read_at_most(&mut self, most: usize) {
         self.most = most.max(1);
+    }
+
+    pub fn errno(&self) -> Option<i32> {
+        self.errno
     }
 
     /// The source of the bytes, dropping what is not parsed yet.
@@ -63,7 +70,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         match limited.read_buf(&mut self.buffer).await {
             Ok(0) => Err(ReadError::Closed),
             Ok(n) => Ok(n),
-            Err(_) => Err(ReadError::Failed),
+            Err(error) => {
+                self.errno = error.raw_os_error();
+                Err(ReadError::Failed)
+            }
         }
     }
 

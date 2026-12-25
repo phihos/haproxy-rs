@@ -14,12 +14,14 @@ pub mod tls;
 use state::Settings;
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
 use hap_core::addr::Address;
-use hap_net::{ConnectOptions, Transport, connect};
+use hap_net::{ConnectOptions, ErrorCode, Transport, connect};
 use hap_sample::logformat::LogAddress;
+use hap_tls::connection::ConnectionData;
 use tokio::time::timeout;
 
 use crate::log::Record;
@@ -36,6 +38,53 @@ pub enum Failure {
     /// The server's certificate is not for the name that was sent: `SC` as a
     /// refusal, and no other attempt is made (`CO_ER_SSL_MISMATCH_SNI`).
     WrongName,
+}
+
+/// What is known of the connection to a server a stream has
+/// (`sc_conn(strm->scb)`), which `bc_*`, `ssl_bc_*` and `ssl_s_*` read.
+#[derive(Debug, Clone)]
+pub struct ServerConn {
+    /// With `ssl`; shared by the streams a kept connection serves.
+    pub tls: Option<Arc<ConnectionData>>,
+    /// `conn->err_code`; none while the connection is being made, also if it
+    /// was given up then.
+    pub error: Option<ErrorCode>,
+}
+
+/// One attempt at a connection, and what is learned of it even if it is
+/// cancelled.
+pub struct Opening {
+    pub tls: Option<tls::Attempt>,
+    /// Whether there is a connection at all.
+    made: bool,
+    error: Option<ErrorCode>,
+}
+
+impl Opening {
+    pub fn new(tls: Option<tls::Attempt>) -> Opening {
+        Opening {
+            tls,
+            made: false,
+            error: None,
+        }
+    }
+
+    /// The connection the stream is left with, with `transport` if the attempt
+    /// succeeded.
+    pub fn connection(&self, transport: Option<&Transport>) -> Option<ServerConn> {
+        if !self.made {
+            return None;
+        }
+        let tls = match &self.tls {
+            // Nothing is left of one which `maxsslconn` refused.
+            Some(tls) => Some(Arc::new(tls.data(transport, self.error.is_none())?)),
+            None => None,
+        };
+        Some(ServerConn {
+            tls,
+            error: self.error,
+        })
+    }
 }
 
 /// Where a server is for a client that connected to `client_destination`.
@@ -62,14 +111,14 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
 
 /// One attempt to connect to `server` within `timeout connect`, given up if
 /// `abort` completes first. Retrying is the caller's, which may choose another
-/// server for it. With `tls` the handshake is part of the attempt.
+/// server for it. With TLS the handshake is part of the attempt.
 pub async fn open(
     backend: &Proxy,
     server: &Settings,
     client_destination: Option<SocketAddr>,
     options: &ConnectOptions,
     record: &mut Record,
-    tls: Option<&tls::Attempt>,
+    opening: &mut Opening,
     abort: impl Future<Output = ()>,
 ) -> Result<Transport, Failure> {
     let (address, port) = destination(server, client_destination);
@@ -82,17 +131,22 @@ pub async fn open(
     let attempt = async {
         match connect(&address, port, options) {
             Ok(connecting) => {
+                opening.made = true;
                 if let Ok(local) = connecting.local_address() {
                     record.source_address =
                         Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
                 }
-                let mut transport = connecting
-                    .established()
-                    .await
-                    .map_err(|_| Failure::Refused)?;
-                if let Some(tls) = tls {
-                    tls.run(&mut transport, limit).await?;
+                let mut transport = connecting.established().await.map_err(|why| {
+                    opening.error = Some(why.code());
+                    Failure::Refused
+                })?;
+                if let Some(tls) = &mut opening.tls
+                    && let Err(failure) = tls.run(&mut transport, limit).await
+                {
+                    opening.error = Some(tls.error());
+                    return Err(failure);
                 }
+                opening.error = Some(ErrorCode::None);
                 Ok(transport)
             }
             Err(_) => Err(Failure::Refused),

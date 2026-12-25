@@ -46,6 +46,15 @@ impl hap_sample::Context for Stream<'_> {
         self.session.tls.as_deref()
     }
 
+    fn server_tls(&self) -> Option<&ConnectionData> {
+        self.server_conn.as_ref()?.tls.as_deref()
+    }
+
+    fn server_error(&self) -> Option<ConnectionError> {
+        let error = self.server_conn.as_ref()?.error?;
+        Some(crate::log::connection_error(error))
+    }
+
     fn connection_error(&self) -> Option<ConnectionError> {
         Some(crate::log::connection_error(ErrorCode::None))
     }

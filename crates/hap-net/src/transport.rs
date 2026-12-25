@@ -143,8 +143,9 @@ impl Transport {
         &mut self,
         config: Arc<ClientConfig>,
         name: ServerName<'static>,
+        transcript: &mut tls::Transcript,
     ) -> Result<(), HandshakeError> {
-        let tls = tls::connect(&self.io, config, name).await?;
+        let tls = tls::connect(&self.io, config, name, transcript).await?;
         self.tls = Some(Box::new(tls));
         Ok(())
     }

@@ -17,6 +17,7 @@ use std::time::Duration;
 use hap_core::addr::Address;
 use hap_net::{Detached, Transport};
 use hap_sample::logformat::LogAddress;
+use hap_tls::connection::ConnectionData;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::spawn_local;
@@ -76,6 +77,8 @@ pub struct Lease {
     pub key: Key,
     /// What the logs say of its two ends.
     pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
+    /// What `ssl_bc_*` and `ssl_s_*` say of it, with `ssl`.
+    pub tls: Option<Arc<ConnectionData>>,
     /// Only the session which has it may use it again.
     pub private: bool,
     /// It has carried a response before, which makes it safe for the first
@@ -93,6 +96,7 @@ impl Lease {
             place,
             key,
             log_addresses: (None, None),
+            tls: None,
             private,
             served: false,
             _open: Open::new(shared),

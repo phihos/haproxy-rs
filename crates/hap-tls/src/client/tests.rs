@@ -5,7 +5,8 @@ use rustls::pki_types::PrivateKeyDer;
 use rustls::server::ServerConfig;
 use rustls::{ClientConnection, HandshakeKind, ServerConnection};
 
-use super::{Client, ServerSpec, hostcheck, name_mismatch};
+use super::{Client, Handshake, Reason, ServerSpec, hostcheck, name_mismatch};
+use crate::connection::ConnectionData;
 use crate::pem::Reader;
 use crate::server::chain::{self, Purpose, Trust};
 use crate::store::{CaFile, CaKind};
@@ -203,5 +204,86 @@ fn names_are_verified_before_anything_is_sent() {
         assert_eq!(mismatch(handshake(&named, Some(b""))), Some(false));
         let unverified = client(&ca, Some(b"b.example"), false, tls13);
         assert!(handshake(&unverified, Some(b"c.example")).is_ok());
+    }
+}
+
+/// A handshake in memory, and what the fetches are told of it.
+fn seen(server: &Arc<ServerConfig>, client: &Client) -> (ConnectionData, Option<Reason>) {
+    let connect = client.connect(Some(b"a.example"));
+    let near = ClientConnection::new(connect.config.clone(), connect.name.clone()).expect("client");
+    let mut near = rustls::Connection::from(near);
+    let mut far = ServerConnection::new(server.clone()).expect("server");
+    far.writer().write_all(b"x").expect("data");
+    let (mut sent, mut received) = (Vec::new(), Vec::new());
+    let mut failed = None;
+    for _ in 0..4 {
+        let mut bytes = Vec::new();
+        while near.write_tls(&mut bytes).expect("write") > 0 {}
+        sent.extend_from_slice(&bytes);
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() {
+            far.read_tls(&mut rest).expect("read");
+            let _ = far.process_new_packets();
+        }
+        let mut bytes = Vec::new();
+        while far.write_tls(&mut bytes).expect("write") > 0 {}
+        received.extend_from_slice(&bytes);
+        let mut rest = bytes.as_slice();
+        while failed.is_none() && !rest.is_empty() {
+            near.read_tls(&mut rest).expect("read");
+            failed = near.process_new_packets().err();
+        }
+    }
+    let reason = failed.as_ref().and_then(|e| Reason::of(e, &received));
+    let data = connect.data(Handshake {
+        sent: &sent,
+        received: &received,
+        connection: failed.is_none().then_some(&near),
+        keys: None,
+    });
+    (data, reason)
+}
+
+#[test]
+fn a_resumed_session_keeps_what_rustls_does_not() {
+    let ca = ca();
+    let config = server();
+    let client = client(&ca, None, true, false);
+    let (first, _) = seen(&config, &client);
+    let (second, _) = seen(&config, &client);
+    assert!(first.established && !first.resumed && second.resumed);
+    assert_eq!(first.server_name.as_deref(), Some(&b"a.example"[..]));
+    assert!(!first.session_id.is_empty() && first.group.is_some() && first.peer.is_some());
+    assert_eq!(second.session_id, first.session_id);
+    assert_eq!(second.group, first.group);
+    // The chain is that of a handshake which sent one.
+    assert!(!first.peer_chain.is_empty() && second.peer_chain.is_empty());
+    assert!(second.peer.is_some());
+}
+
+#[test]
+fn a_refused_certificate_leaves_what_was_agreed_before() {
+    let ca = ca();
+    let config = server();
+    for tls13 in [false, true] {
+        let client = client(&ca, Some(b"b.example"), true, tls13);
+        // Without SNI the name is that of `verifyhost`.
+        let connect = client.connect(None);
+        assert!(connect.data(Handshake::default()).suite.is_none());
+        let client = Client::new(ServerSpec {
+            tls12: !tls13,
+            tls13,
+            verify: true,
+            security_level: 2,
+            ..ServerSpec::default()
+        })
+        .expect("client");
+        let (data, reason) = seen(&config, &client);
+        assert_eq!(reason, Some(Reason::VerifyFailed));
+        assert!(!data.established && data.peer.is_none() && data.session_id.is_empty());
+        assert_eq!(data.version, if tls13 { "TLSv1.3" } else { "TLSv1.2" });
+        // TLS 1.3 has the suite with the ServerHello, 1.2 with the keys.
+        assert_eq!(data.suite.is_some(), tls13);
+        assert!(data.client_random.is_some() && data.server_random.is_some());
     }
 }

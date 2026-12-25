@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
+use hap_tls::client::Reason;
 use hap_tls::connection::ConnectionData;
 use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
@@ -52,12 +53,34 @@ fn alert_reason(alert: AlertDescription) -> Option<&'static str> {
         90 => "tlsv1 alert user cancelled",
         100 => "tlsv1 alert no renegotiation",
         116 => "tlsv13 alert certificate required",
+        22 => "tlsv1 alert record overflow",
+        109 => "tlsv13 alert missing extension",
+        112 => "tlsv1 unrecognized name",
+        115 => "tlsv1 alert unknown psk identity",
+        120 => "tlsv1 alert no application protocol",
         _ => return None,
     })
 }
 
 fn openssl(code: u32, reason: &str) -> String {
     format!("error:{code:08X}:SSL routines::{reason}")
+}
+
+/// The number `ERR_peek_error()` gives for a failed handshake with a server,
+/// and its `ERR_error_string()`.
+pub fn error_of(reason: Reason) -> (u32, String) {
+    let code = 0x0A00_0000 + reason.number();
+    let text = match reason {
+        Reason::VerifyFailed => "certificate verify failed",
+        Reason::WrongVersionNumber => "wrong version number",
+        Reason::DataLengthTooLong => "data length too long",
+        Reason::UnsupportedProtocol => "unsupported protocol",
+        Reason::Alert(_) => match reason.alert().and_then(alert_reason) {
+            Some(text) => text,
+            None => return (code, openssl(code, &format!("reason({})", reason.number()))),
+        },
+    };
+    (code, openssl(code, text))
 }
 
 /// What OpenSSL would say of the error, where it can be told.

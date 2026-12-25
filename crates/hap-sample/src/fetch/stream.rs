@@ -312,9 +312,27 @@ const STR_1: Spec = spec(1, &[A::Str]);
 #[rustfmt::skip]
 pub(super) const LATER: &[Fetch] = &[
     // src/connection.c
-    later_fetch("bc_err", NONE, None, T::Sint, U::L4SRV),
-    later_fetch("bc_err_name", NONE, None, T::Str, U::L4SRV),
-    later_fetch("bc_err_str", NONE, None, T::Str, U::L4SRV),
+    fetch("bc_err", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| {
+        ctx.server_error().is_some_and(|error| {
+            smp.set_sint(error.number.into());
+            smp.flags = 0;
+            true
+        })
+    }),
+    fetch("bc_err_name", NONE, None, T::Str, U::L4SRV, |_, smp, ctx| {
+        ctx.server_error().is_some_and(|error| {
+            smp.set_str(error.name);
+            smp.flags = 0;
+            true
+        })
+    }),
+    fetch("bc_err_str", NONE, None, T::Str, U::L4SRV, |_, smp, ctx| {
+        ctx.server_error().is_some_and(|error| {
+            smp.set_str(error.text);
+            smp.flags = 0;
+            true
+        })
+    }),
     later_fetch("bc_glitches", NONE, None, T::Sint, U::L4SRV),
     later_fetch("bc_http_major", NONE, None, T::Sint, U::L4SRV),
     later_fetch("bc_nb_streams", NONE, None, T::Sint, U::L5SRV),

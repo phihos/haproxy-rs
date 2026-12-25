@@ -16,7 +16,7 @@ use hap_config::proxy::persistence::Reuse;
 use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
-use hap_net::{ConnectOptions, Transport};
+use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::{Direction, SmpType, opt};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
@@ -313,6 +313,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let state = &shared.states[stream.backend];
     let thread = stream.session.thread;
     let settings = state.servers[server].settings();
+    stream.server_conn = None;
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         return Connected::Ended(phases::answer(stream, client, redirect).await);
     }
@@ -351,6 +352,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         (stream.record.source_address, stream.record.server_address) = lease.log_addresses;
         stream.record.connect = stream.elapsed();
         stream.record.reused = true;
+        stream.server_conn = Some(server::ServerConn {
+            tls: lease.tls.clone(),
+            error: Some(ErrorCode::None),
+        });
         stream.count_connection(true);
         stream.observe(Observed::Connected);
         return Connected::To(Box::new(transport), Box::new(lease), true);
@@ -364,6 +369,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let mut lease = Lease::new(&shared, place, key, private);
     let options = connect_options(stream);
     stream.count_connection(false);
+    let mut opening = server::Opening::new(tls);
     let opened = {
         let (mut request, _) = client.split();
         server::open(
@@ -372,12 +378,14 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             stream.client.destination,
             &options,
             &mut stream.record,
-            tls.as_ref(),
+            &mut opening,
             // abortonclose, which HTTP has unless told otherwise
             request.gone(None),
         )
         .await
     };
+    stream.server_conn = opening.connection(opened.as_ref().ok());
+    lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     let mut transport = match opened {
         Ok(transport) => {
             stream.record.connect = stream.elapsed();
@@ -388,7 +396,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             return connect_failed(stream, client, failure).await;
         }
     };
-    if tls.is_none() && !lease.key.proxy.is_empty() {
+    if opening.tls.is_none() && !lease.key.proxy.is_empty() {
         let limit = millis(backend.timeouts.connect);
         if write_all(&mut transport, &lease.key.proxy, limit)
             .await
@@ -415,6 +423,8 @@ async fn connect_failed<C: Client>(
         match stream.connect_failed(failure) {
             Retry::GiveUp(first) => first,
             Retry::Again { delay, choose } => {
+                // The connection which failed is gone.
+                stream.server_conn = None;
                 let Some(delay) = delay else {
                     return Connected::Again(choose);
                 };
@@ -697,6 +707,11 @@ async fn forward<C: Client>(
         }
         (request_result, response_result)
     };
+    if let Some(errno) = back.reader.errno()
+        && let Some(connection) = &mut stream.server_conn
+    {
+        connection.error = Some(ErrorCode::from_errno(errno));
+    }
     if let Some(report) = progress.client_hardening.get() {
         stream.hardening[0] = Some(report);
     }
@@ -750,6 +765,7 @@ async fn forward<C: Client>(
         // The failed response is forgotten.
         stream.status = 0;
         stream.record.server_status = None;
+        stream.server_conn = None;
         stream.record.data = -1;
         stream.record.bytes_out = 0;
         stream.response = Message::new(shared.message_capacity());

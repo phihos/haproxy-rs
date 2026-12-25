@@ -372,7 +372,8 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         let private = backend.persistence.reuse == Reuse::Never;
         let allowed = state.servers[server].may_connect(line);
         let tls = server::tls::attempt(shared, stream, server, &key.proxy);
-        let lease = Lease::new(shared, place, key, private);
+        let mut lease = Lease::new(shared, place, key, private);
+        let mut opening = server::Opening::new(tls);
         let opened = if !allowed {
             Err(server::Failure::Refused)
         } else {
@@ -383,7 +384,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 destination,
                 &options,
                 record,
-                tls.as_ref(),
+                &mut opening,
                 std::future::pending(),
             );
             tokio::pin!(open);
@@ -402,8 +403,10 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 }
             }
         };
+        stream.server_conn = opening.connection(opened.as_ref().ok());
+        lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
         let failure = match opened {
-            Ok(transport) => break (transport, lease, tls.is_some()),
+            Ok(transport) => break (transport, lease, opening.tls.is_some()),
             Err(failure) => failure,
         };
         // The failed attempt counts among the server's no longer.
@@ -414,6 +417,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             match stream.connect_failed(failure) {
                 Retry::GiveUp(first) => first,
                 Retry::Again { delay, choose } => {
+                    stream.server_conn = None;
                     let delay = delay.unwrap_or_default();
                     // Told once the client will send nothing and there is
                     // nothing to send: then no attempt is repeated.

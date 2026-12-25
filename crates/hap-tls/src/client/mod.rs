@@ -3,6 +3,7 @@
 //! C: ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx(), ssl_sock_init(),
 //! backend.c: connect_server() (the server name)
 
+mod data;
 mod hostcheck;
 mod sessions;
 #[cfg(test)]
@@ -17,8 +18,10 @@ use rustls::sign::CertifiedKey;
 use rustls::{CertificateError, SignatureScheme};
 
 use crate::algorithms::{self, support};
-use crate::server::{BuildError, ContextSpec, certified, chain, trust, with_eddsa};
+use crate::server::{BuildError, ContextSpec, Keys, certified, chain, trust, with_eddsa};
 use crate::store::{CaFile, CertificateData};
+
+pub use data::{Handshake, Reason};
 
 /// The suites of OpenSSL without `ciphersuites`.
 const DEFAULT_SUITES: &[u8] =
@@ -118,6 +121,13 @@ pub struct Connect {
 }
 
 impl Connect {
+    /// The configuration of a connection whose secrets `keys` is to have.
+    pub fn logging(&self, keys: Arc<Keys>) -> Arc<ClientConfig> {
+        let mut config = ClientConfig::clone(&self.config);
+        config.key_log = keys;
+        Arc::new(config)
+    }
+
     /// The handshake failed: its session is not to be used again.
     pub fn failed(&self) {
         self.made.sessions.forget();

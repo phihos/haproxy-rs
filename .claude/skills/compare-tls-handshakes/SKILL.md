@@ -58,6 +58,7 @@ s=.claude/skills/compare-tls-handshakes/scripts
 python3 -I $s/servers.py ../upstream/ref/haproxy target/debug/haproxy [name-part]   # answers, stats, logs
 python3 -I $s/serversload.py target/debug/haproxy 1 30   # 4 threads: does a request cross to another name?
 python3 -I $s/serversretry.py ../upstream/ref/haproxy target/debug/haproxy          # retries, redispatch, replays, queues
+python3 -I $s/serversamples.py ../upstream/ref/haproxy target/debug/haproxy [name-part]  # ssl_bc_*, ssl_s_*, bc_err
 python3 -I $s/certificates.py ../upstream/ref/haproxy $PWD/target/debug/haproxy --server [--only-random --random 1 250]
 python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client/testdata/certificates
 ```
@@ -100,3 +101,12 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
   A new branch is a case in `certificates.py`, then `--save`, which records the reference's answers for the unit test.
 - `ss` is not installed here; `/proc/<pid>/net/tcp` with the inodes of `/proc/<pid>/fd` shows what a proxy still holds.
   Idle server connections stay for a while: stress with `pool-max-conn 0` when counting descriptors.
+- `serversamples.py`: expected `!!` are `midhello` (rustls verifies a TLS 1.3 certificate only at the `CertificateVerify`,
+  so `ssl_s_*` is empty), `short` (a made-up message whose OpenSSL reason is not mapped), `plain-tcp` (`bc_err` of errors
+  after the connect in `mode tcp`) and now and then `send-proxy` (C says `ERESET` or `SSL_HANDSHAKE` as the reset comes). A new fetch about the
+  server connection is a name in `NAMES` or `SIZES`.
+- A peer which refuses the first record of a flight closes before a second `send`: OpenSSL writes a flight at once, so
+  do the same (`Recorded::write_vectored` in `hap-net/src/tls.rs`), or the peer's alert is lost to a write error now and
+  then. Gathering data writes too fills the socket buffer and leaves no room for `close_notify`.
+- A value logged about a connection outlives it: C logs with the connection still attached, also after the request has
+  put it back in the pool or the handshake failed. A test must read the log line, not only the response headers.

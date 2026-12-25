@@ -173,7 +173,8 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     // The share of the connections which needed no new key.
     let (made, needed) = (handshakes.read(now), keys.read(now));
     let reused = if needed < made {
-        100 - needed * 100 / made
+        // In floating point and cut off, as C: 1 key of 21 gives 95.
+        (100.0 * (1.0 - needed as f64 / made as f64)) as u64
     } else {
         0
     };

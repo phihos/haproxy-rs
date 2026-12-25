@@ -15,8 +15,17 @@ use rustls::pki_types::ServerName;
 /// How many TLS 1.3 tickets wait for a connection, each of which serves once.
 const TICKETS: usize = 8;
 
+/// What is said of a session of TLS 1.2 which rustls does not keep.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Known {
+    pub id: Vec<u8>,
+    /// The group of its key exchange.
+    pub group: Option<u16>,
+}
+
 #[derive(Default)]
 struct Kept {
+    known: Known,
     tls12: Option<Tls12ClientSessionValue>,
     tls13: VecDeque<Tls13ClientSessionValue>,
 }
@@ -27,6 +36,14 @@ pub(super) struct Store(Mutex<Kept>);
 impl Store {
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn known(&self) -> Known {
+        self.lock().known.clone()
+    }
+
+    pub(super) fn know(&self, known: Known) {
+        self.lock().known = known;
     }
 
     /// After a handshake which failed (`ssl_sock_handle_hs_error()`).

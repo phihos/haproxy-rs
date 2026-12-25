@@ -14,9 +14,11 @@ use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::checks::{Action, CheckTarget, Connect};
 use hap_config::proxy::server::{SslSettings, Verify};
 use hap_config::proxy::{Mode, Proxy, Server};
-use hap_net::{HandshakeError, Transport};
+use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
 use hap_sample::{SmpType, opt};
-use hap_tls::client::{Client, ServerSpec};
+use hap_tls::client::{Client, Connect as Prepared, Handshake, Reason, ServerSpec};
+use hap_tls::connection::ConnectionData;
+use hap_tls::server::Keys;
 use rustls::HandshakeKind;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
@@ -208,16 +210,24 @@ impl Clients {
     }
 }
 
-/// What one stream's connections to a server are made with.
+/// What a stream's connection to a server is made with, and what is seen of
+/// the handshake.
 pub struct Attempt {
     shared: Arc<Shared>,
-    client: Arc<Client>,
     backend: usize,
     server: usize,
-    /// The value of `sni`.
-    name: Option<Vec<u8>>,
+    connect: Prepared,
     /// The PROXY protocol header, which goes first.
     header: Vec<u8>,
+    transcript: Transcript,
+    /// With `tune.ssl.keylog`.
+    keys: Option<Arc<Keys>>,
+    /// Why it failed: for `bc_err`, and for `ssl_bc_err` if OpenSSL would
+    /// say something.
+    error: ErrorCode,
+    reason: Option<Reason>,
+    /// `maxsslconn` let it have no TLS.
+    refused: bool,
 }
 
 /// What `stream` needs for a connection to `server`, if that has TLS.
@@ -236,11 +246,15 @@ pub fn attempt(
         .map(|sample| sample.data.bytes().to_vec());
     Some(Attempt {
         shared: shared.clone(),
-        client,
         backend,
         server,
-        name,
+        connect: client.connect(name.as_deref()),
         header: header.to_vec(),
+        transcript: Transcript::default(),
+        keys: shared.global.ssl.keylog.then(Arc::default),
+        error: ErrorCode::None,
+        reason: None,
+        refused: false,
     })
 }
 
@@ -248,38 +262,55 @@ impl Attempt {
     /// Sends the PROXY header and does the handshake. Once it has succeeded
     /// the transport carries the data inside.
     pub async fn run(
-        &self,
+        &mut self,
         transport: &mut Transport,
         header_limit: Option<Duration>,
     ) -> Result<(), Failure> {
         if !self.header.is_empty() {
             let write = transport.write_all(&self.header);
             let written = match header_limit {
-                Some(limit) => timeout(limit, write).await.is_ok_and(|w| w.is_ok()),
-                None => write.await.is_ok(),
+                Some(limit) => timeout(limit, write)
+                    .await
+                    .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())),
+                None => write.await,
             };
-            if !written {
+            if let Err(error) = written {
+                self.error = ErrorCode::from_errno(error.raw_os_error().unwrap_or_default());
                 return Err(Failure::Refused);
             }
         }
         // `maxsslconn` counts the connections of both sides.
         let Some(permit) = self.shared.tls.connections.take() else {
+            self.refused = true;
+            self.error = ErrorCode::SslTooMany;
             return Err(Failure::Refused);
         };
-        let connect = self.client.connect(self.name.as_deref());
+        let config = match &self.keys {
+            Some(keys) => self.connect.logging(keys.clone()),
+            None => self.connect.config.clone(),
+        };
+        let name = self.connect.name.clone();
         let result = transport
-            .connect_tls(connect.config.clone(), connect.name.clone())
+            .connect_tls(config, name, &mut self.transcript)
             .await;
         if let Err(error) = result {
-            connect.failed();
+            self.connect.failed();
             self.count(None);
-            return Err(match &error {
-                HandshakeError::Tls { error, .. }
-                    if hap_tls::client::name_mismatch(error) == Some(true) =>
-                {
+            self.error = ErrorCode::SslHandshake;
+            let HandshakeError::Tls { error, .. } = &error else {
+                return Err(Failure::Refused);
+            };
+            self.reason = Reason::of(error, &self.transcript.received);
+            return Err(match hap_tls::client::name_mismatch(error) {
+                Some(true) => {
+                    self.error = ErrorCode::SslMismatchSni;
                     Failure::WrongName
                 }
-                _ => Failure::Refused,
+                Some(false) => {
+                    self.error = ErrorCode::SslMismatch;
+                    Failure::Refused
+                }
+                None => Failure::Refused,
             });
         }
         transport.set_tls_guard(Box::new(permit));
@@ -288,6 +319,32 @@ impl Attempt {
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
         self.count(Some(resumed));
         Ok(())
+    }
+
+    /// `conn->err_code` after [`Attempt::run`] has failed.
+    pub fn error(&self) -> ErrorCode {
+        self.error
+    }
+
+    /// What `ssl_bc_*` and `ssl_s_*` are told of the connection, `transport`
+    /// if the handshake has completed. `None` if it never had TLS.
+    pub fn data(&self, transport: Option<&Transport>, pending: bool) -> Option<ConnectionData> {
+        if self.refused {
+            return None;
+        }
+        let mut data = self.connect.data(Handshake {
+            sent: &self.transcript.sent,
+            received: &self.transcript.received,
+            connection: transport.and_then(Transport::tls),
+            keys: self.keys.as_deref(),
+        });
+        data.pending = pending && !data.established;
+        if let Some(reason) = self.reason {
+            let (code, text) = crate::tls::error_of(reason);
+            data.error = code;
+            data.error_text = Some(text);
+        }
+        Some(data)
     }
 
     /// The handshakes of the backend and the server, and the keys made

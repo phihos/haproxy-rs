@@ -15,7 +15,9 @@ use hap_core::addr::Address;
 use hap_http::h1::Parser;
 use hap_http::message::Message;
 use hap_http::method::Method;
-use hap_net::{ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transport};
+use hap_net::{
+    ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transcript, Transport,
+};
 use hap_sample::{Data, SmpType, opt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -552,7 +554,10 @@ impl<'a, R: Recorder> Run<'a, R> {
                 return Flow::Stop;
             };
             let with = client.connect(name.as_deref());
-            let handshake = connection.connect_tls(with.config.clone(), with.name.clone());
+            // Nothing is kept of a check's handshake.
+            let mut transcript = Transcript::default();
+            let handshake =
+                connection.connect_tls(with.config.clone(), with.name.clone(), &mut transcript);
             match timeout_at(self.deadline, handshake).await {
                 Ok(Ok(())) => {
                     connection.set_tls_guard(Box::new(permit));
