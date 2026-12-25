@@ -1,5 +1,5 @@
 title = "HTTP/3 over QUIC on bind lines"
-status = "ready"
+status = "active"
 priority = 30
 depends_on = ["quic-transport", "quic-streams", "h3-qpack", "h2-frontend"]
 touches = ["crates/hap-proxy/src/quic/"]
