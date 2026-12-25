@@ -158,6 +158,8 @@ reg-tests/http-messaging/h2_desync_attacks.vtc
 reg-tests/http-messaging/h2_to_h1.vtc
 reg-tests/http-messaging/h2_trailers.vtc
 reg-tests/http-messaging/h2_upgrade_early_data.vtc
+reg-tests/http-messaging/h3_drop_trailers.vtc
+reg-tests/http-messaging/h3_trailers.vtc
 reg-tests/http-messaging/http-ntlm.vtc
 reg-tests/http-messaging/http_1xx_responses.vtc
 reg-tests/http-messaging/http_abortonclose.vtc
@@ -231,6 +233,7 @@ reg-tests/proxy/cli_purge_backend.vtc
 reg-tests/proxy/proxy_id.vtc
 reg-tests/proxy/rate_limit_sessions_tgroups.vtc
 reg-tests/proxy/retry_on.vtc
+reg-tests/quic/add_ssl_crt-list.vtc
 reg-tests/quic/del_ssl_crt-list.vtc
 reg-tests/quic/dynamic_server_ssl.vtc
 reg-tests/quic/h3_unknown_length_req.vtc

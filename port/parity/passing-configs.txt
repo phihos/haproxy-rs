@@ -1,4 +1,5 @@
 examples/acme-lua.cfg
+examples/basic-config-edge.cfg
 examples/content-sw-sample.cfg
 examples/games.cfg
 examples/keylog-test.cfg

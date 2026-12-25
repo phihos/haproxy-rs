@@ -1,23 +1,13 @@
 [
  {
-  "alone": 36,
-  "cause": "feature QUIC",
-  "examples": [
-   "reg-tests/http-messaging/h3_drop_trailers.vtc",
-   "reg-tests/http-messaging/h3_trailers.vtc",
-   "reg-tests/qmux/h3.vtc"
-  ],
-  "tests": 36
- },
- {
-  "alone": 10,
+  "alone": 13,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 10
+  "tests": 13
  },
  {
   "alone": 7,
@@ -123,6 +113,15 @@
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc",
    "reg-tests/http-rules/restrict_req_hdr_names.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'fs.id'",
+  "examples": [
+   "reg-tests/quic/stream_max_total.vtc",
+   "reg-tests/sample_fetches/h2_stream_state.vtc"
   ],
   "tests": 2
  },
@@ -372,6 +371,15 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'bind proto'",
+  "examples": [
+   "reg-tests/connection/tcp_to_http_upgrade.vtc",
+   "reg-tests/qmux/h3_clr.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'http-request do-resolve'",
   "examples": [
    "reg-tests/resolvers/response_flag.vtc",
@@ -507,14 +515,6 @@
   "cause": "not served: 'bc_src_port'",
   "examples": [
    "reg-tests/sample_fetches/conn_addresses.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'bind proto'",
-  "examples": [
-   "reg-tests/connection/tcp_to_http_upgrade.vtc"
   ],
   "tests": 1
  },
@@ -784,14 +784,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'fs.id'",
-  "examples": [
-   "reg-tests/sample_fetches/h2_stream_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'fs.rst_code'",
   "examples": [
    "reg-tests/sample_fetches/h2_stream_state.vtc"
@@ -1035,6 +1027,14 @@
   "cause": "not served: 'server proto fcgi'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'server proto qmux'",
+  "examples": [
+   "reg-tests/qmux/h3_clr.vtc"
   ],
   "tests": 1
  },
