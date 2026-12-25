@@ -243,6 +243,7 @@ reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/spoe/wrong_init.vtc
 reg-tests/ssl/add_ssl_crt-list.vtc
+reg-tests/ssl/crt_store.vtc
 reg-tests/ssl/curve2name.vtc
 reg-tests/ssl/del_ssl_crt-list.vtc
 reg-tests/ssl/h2_fe_enabled.vtc

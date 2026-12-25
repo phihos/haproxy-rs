@@ -1,5 +1,5 @@
 title = "Configuration: crt-store"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["tls-certificates", "tls-ciphers", "config-state-acme"]
 touches = ["crates/hap-config/src/sections/crt_store.rs"]
