@@ -36,6 +36,8 @@ for name, item in wanted.items():
             text += (UPSTREAM / test).parent.joinpath(name).read_text(errors="replace")
         verbs = "abort|add|clear|commit|del|disable|dump|enable|get|kill|new|prepare|publish|purge|set|show|shutdown|unpublish|update"
         sent = set(re.findall(rf"\b((?:{verbs}) (?:ssl )?[a-z][a-z-]+)", "\n".join(re.findall(r"^.*(?:socat|send|echo|printf|-cli).*$", text, re.M))))
+        if re.search(r"^haproxy \w+ .*-(?:W|Ws|S)\b", text, re.M):
+            print(f"  runs with a master process: {Path(test).stem}")
         if sent:
             print(f"  sends in {Path(test).stem}: {', '.join(sorted(sent))[:170]}")
     for cause, names in sorted(by_cause.items(), key=lambda c: -len(c[1])):
