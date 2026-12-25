@@ -275,7 +275,7 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
         let settings = &mut parsed.settings;
         settings.added_health = 0;
         if settings.starts_at_rise && !settings.disabled {
-            settings.added_health = i32::try_from(settings.check.rise).unwrap_or(i32::MAX);
+            settings.added_health = settings.check.rise;
             settings.init_added_health();
         }
     }

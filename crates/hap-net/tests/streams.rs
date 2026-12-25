@@ -199,7 +199,7 @@ fn a_socket_disconnected_while_watched_is_registered_anew() {
         let listener = watch();
         receiver.suspend().expect("disconnect");
         // The runtime hears of it, and only then does the socket listen again.
-        drop(listener.pending().await.expect("ready"));
+        let _ = listener.pending().await.expect("ready");
         receiver.resume(8).expect("listen");
         // A port the system chose is given up with the disconnection.
         let port = listener.local_address().expect("name").port;

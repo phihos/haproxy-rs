@@ -188,7 +188,7 @@ fn positive(t: &mut Target) -> Result<i32, Problem> {
 pub(super) fn rise(t: &mut Target) -> Result<(), Problem> {
     t.settings.check.rise = positive(t)?;
     if t.settings.added_health != 0 {
-        t.settings.added_health = i32::try_from(t.settings.check.rise).unwrap_or(i32::MAX);
+        t.settings.added_health = t.settings.check.rise;
     }
     Ok(())
 }
