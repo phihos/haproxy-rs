@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ use hap_net::{
     ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transcript, Transport,
 };
 use hap_sample::{Data, SmpType, opt};
+use hap_tls::client::Handshake;
+use hap_tls::server::Keys;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
@@ -434,6 +437,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.secure = false;
         self.ctx.received.clear();
         self.ctx.ended = false;
+        (self.ctx.server_tls, self.ctx.connected) = (None, false);
         (self.ctx.local, self.ctx.peer) = (None, None);
         self.reset_response();
         self.must_read = true;
@@ -553,15 +557,26 @@ impl<'a, R: Recorder> Run<'a, R> {
                 self.failed(fault, false);
                 return Flow::Stop;
             };
-            let with = client.connect(name.as_deref());
-            // Nothing is kept of a check's handshake.
+            let mut with = client.connect(name.as_deref());
+            let keys = shared.global.ssl.keylog.then(Arc::<Keys>::default);
+            let config = match &keys {
+                Some(keys) => with.logging(keys.clone()),
+                None => with.config.clone(),
+            };
             let mut transcript = Transcript::default();
-            let handshake =
-                connection.connect_tls(with.config.clone(), with.name.clone(), &mut transcript);
+            with.offer();
+            let handshake = connection.connect_tls(config, with.name.clone(), &mut transcript);
             match timeout_at(self.deadline, handshake).await {
                 Ok(Ok(())) => {
                     connection.set_tls_guard(Box::new(permit));
                     self.secure = true;
+                    // For the expressions of the rules which follow.
+                    self.ctx.server_tls = Some(with.data(Handshake {
+                        sent: &transcript.sent,
+                        received: &transcript.received,
+                        connection: connection.tls(),
+                        keys: keys.as_deref(),
+                    }));
                 }
                 Ok(Err(error)) => {
                     with.failed();
@@ -589,6 +604,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
         }
         self.stage = Stage::Up;
+        self.ctx.connected = true;
         self.connection = Some(connection);
         if let Some(limit) = millis(proxy.timeouts.check) {
             self.deadline = Instant::now() + limit;

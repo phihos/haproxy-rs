@@ -8,10 +8,12 @@ use std::net::SocketAddr;
 use hap_config::proxy::checks::{Action, PresetValue, PresetVar, Step};
 use hap_config::proxy::http_rules::{Action as Rule, VarValue};
 use hap_http::message::Message;
+use hap_net::ErrorCode;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext};
 use hap_sample::vars::{VarDesc, VarLimits, VarScopes, Vars};
-use hap_sample::{Buffer, Context, Data, Direction, LocalTime, Measure, Names};
+use hap_sample::{Buffer, ConnectionError, Context, Data, Direction, LocalTime, Measure, Names};
 use hap_sample::{ProxyValue, Sample, ServerValue, opt};
+use hap_tls::connection::ConnectionData;
 
 use crate::balance::info::{self, Asking};
 use crate::log;
@@ -33,6 +35,10 @@ pub struct CheckContext<'a> {
     pub received: Vec<u8>,
     /// The server has sent all it will.
     pub ended: bool,
+    /// What `ssl_bc_*` say of the connection, with TLS.
+    pub server_tls: Option<ConnectionData>,
+    /// Whether a connection has been made, for `bc_err`.
+    pub connected: bool,
     unique_id: Option<Vec<u8>>,
 }
 
@@ -54,6 +60,8 @@ impl<'a> CheckContext<'a> {
             response: None,
             received: Vec::new(),
             ended: false,
+            server_tls: None,
+            connected: false,
             unique_id: None,
         }
     }
@@ -171,6 +179,15 @@ impl Context for CheckContext<'_> {
     // directions read.
     fn one_sided(&self) -> bool {
         true
+    }
+
+    fn server_tls(&self) -> Option<&ConnectionData> {
+        self.server_tls.as_ref()
+    }
+
+    fn server_error(&self) -> Option<ConnectionError> {
+        self.connected
+            .then(|| log::connection_error(ErrorCode::None))
     }
 
     fn message(&self, _direction: Direction) -> Option<&Message> {
