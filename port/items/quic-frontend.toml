@@ -1,7 +1,7 @@
 title = "QUIC and HTTP/3 on bind lines"
 status = "ready"
 priority = 11
-depends_on = ["quic-transport", "h3-qpack", "h2-frontend"]
+depends_on = ["quic-transport", "quic-streams", "h3-qpack", "h2-frontend"]
 touches = ["crates/hap-proxy/src/quic/"]
 subsystems = []
 upstream = ["src/quic_sock.c, src/quic_rules.c, src/xprt_quic.c, src/quic_cli.c, src/quic_stats.c, src/quic_trace.c, src/proto_quic.c"]

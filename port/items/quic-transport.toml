@@ -1,17 +1,22 @@
-title = "QUIC connections: handshake, streams, flow control, migration, closing"
+title = "QUIC connections: packets, handshake, acknowledgements, probes, migration, closing"
 status = "ready"
-priority = 10
+priority = 4
 depends_on = ["quic-recovery"]
 touches = ["crates/hap-quic/src/connection/"]
 subsystems = []
-upstream = ["src/quic_conn.c, src/quic_rx.c, src/quic_tx.c, src/quic_stream.c, src/quic_fctl.c, src/quic_ssl.c, src/mux_quic.c"]
+upstream = ["src/quic_conn.c, src/quic_rx.c, src/quic_tx.c, src/quic_ssl.c, src/quic_cid.c, src/quic_retransmit.c, without what only sockets, lists of connections or the CLI need"]
 vtc = []
 details = """
-The state of a connection for both sides, still without sockets. Amplification limit before the address is validated, out of order crypto data and streams within bounds, stateless reset, closing and draining.
-Proof: client and server against each other with loss, reordering and duplicates; recorded traffic of the reference; hostile peers. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+The state of a connection for both sides, still without sockets. Amplification limit before the address is validated, out of order crypto data within bounds, stateless reset, closing and draining.
+Proof: client and server against each other with loss, reordering and duplicates; recorded traffic of the reference; hostile peers.
+Streams, their flow control and what is sent again of them are the item quic-streams: hand their frames through a trait or as data, received and acknowledged or lost, and ask it for frames that fit the room left in a packet. Agree on that boundary first.
 rustls makes no QUIC connection without TLS_AES_128_GCM_SHA256 in the list: add it if the line lacks it and refuse the handshake if it is chosen. The provider of server/mod.rs choose() goes through quic::suites(). A server
 that switches versions (RFC 9368) reads the transport parameters before it creates the connection. Packets which fail to open are counted per connection against integrity_limit(); their payload is zeroed.
 From quic-frames, left to the connection: acting on frames (the switch in qc_parse_pkt_frms); the order in quic_rx_pkt_retrieve_conn (token, quic-initial rules, retry threshold, stateless reset); the table of connection ids shared by threads, which for Initial and
-0-RTT packets is asked for Cid::derive too; HANDSHAKE_DONE, NEW_TOKEN and cid::extra_for_peer after the handshake; the limit on resets; conn_calc_max_streams for initial_max_streams_bidi; the token cache per server and 0-RTT parameters. quic_hash64_from_cid is NULL in C, so
+0-RTT packets is asked for Cid::derive too; HANDSHAKE_DONE, NEW_TOKEN and cid::extra_for_peer after the handshake; the limit on resets; the token cache per server and 0-RTT parameters. quic_hash64_from_cid is NULL in C, so
 extra ids are random. Not compared with C yet: LocalCids::retire, Amplification, TransportParameters::from_peer and for_frontend, unprotect, whole coalesced datagrams.
+From quic-recovery (hap_quic::recovery, its module doc describes the calls): one Recovery<F> per path, F being the record of what a packet carried, which comes back through Owner::acked and lost, where false means close. room() is what the window still takes,
+probes and CONNECTION_CLOSE ignore it; on_packet_built, on_packet_sent, on_ack, timer and on_timeout, discard; set_timer after a change of `path`. Left to the connection there: copies of frames sent again and cc.max-frame-loss, C's ACK after two ack-eliciting packets
+or on its timer, the loop that builds the two probes with a PING when there is no frame, no Initial packet when the window leaves less than 1200 bytes unless it is a probe.
+If this grows past 3000 lines, hand in a sound server side first and name what is left.
 """
