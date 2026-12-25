@@ -145,6 +145,9 @@ struct Progress {
     head_sent: Cell<bool>,
     /// The request as sent to the server asks for an upgrade.
     upgrade_asked: bool,
+    /// The client is multiplexed: what arrived with its request head is not yet
+    /// in the head sent to the server, as it is for HTTP/1.
+    body_follows_head: bool,
     /// The client has sent more than its request.
     client_sent: Cell<bool>,
     /// Part of the request was not passed on, or not as announced.
@@ -920,6 +923,7 @@ async fn forward<C: Client>(
     let attempts_left = stream.record.retries < stream.max_retries();
     let progress = Progress {
         upgrade_asked,
+        body_follows_head: !client.drains(),
         retry_on,
         ..Progress::default()
     };
@@ -1585,6 +1589,7 @@ async fn send_request(
     (client_timeout, server_timeout): (Option<Duration>, Option<Duration>),
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
+    let mut first_chunk = progress.body_follows_head;
     match &mut server {
         Sink::H1 {
             server,
@@ -1652,6 +1657,9 @@ async fn send_request(
                     f.moved(Direction::Request) && !f.sent_end(Direction::Request)
                 });
                 let body = given.as_mut().unwrap_or(&mut message);
+                // Whether these bytes came after the response was through. What
+                // came with the head goes out with it in the reference.
+                let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();
                 match &mut server {
                     Sink::H1 {
                         server,
@@ -1671,7 +1679,7 @@ async fn send_request(
                             progress.server_failed.set(true);
                         }
                         // With the response through, nothing else would end the stream.
-                        if !server_reads && progress.response_done.get() {
+                        if !server_reads && through {
                             return Err(UploadError::ServerGone);
                         }
                         if writer.is_done() {

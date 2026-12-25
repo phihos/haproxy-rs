@@ -459,10 +459,15 @@ impl<'a> Stream<'a> {
         let timeout = millis(shared.proxies[self.session.frontend].timeouts.client);
         drop(self);
         let (mut request, _) = client.split();
-        if transfer::drain_request(&mut request, &shared, timeout).await {
-            outcome
-        } else {
-            Outcome::Close
+        if !transfer::drain_request(&mut request, &shared, timeout).await {
+            return Outcome::Close;
+        }
+        // A client found to have closed by then keeps no connection, whatever
+        // came behind the request (`h1s_must_shut_conn`, `H1C_F_EOS`).
+        tokio::select! {
+            biased;
+            () = request.gone(None) => Outcome::Close,
+            () = std::future::ready(()) => outcome,
         }
     }
 }
