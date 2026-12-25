@@ -165,8 +165,8 @@ const SMALL: Link = Link {
 };
 
 /// Runs `requests` exchanges; returns how many ran to the end and how many
-/// were reset. `None` if a frame which the receiver keeps refusing closed the
-/// connection.
+/// were reset. `None` if a frame lost too often closed the connection, which
+/// only a receiver which had refused frames may cause.
 fn run(seed: u64, requests: usize, link: Link, resets: u64) -> Option<(usize, usize)> {
     let mut random = Random(seed * 2 + 1);
     let windows = [600, 2000, 20_000];
@@ -389,5 +389,5 @@ fn long_run() {
         closed += u64::from(end.is_none());
         runs += 1;
     }
-    println!("{runs} runs, {closed} closed for refused frames");
+    println!("{runs} runs, {closed} closed");
 }

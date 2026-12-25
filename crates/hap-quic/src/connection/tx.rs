@@ -106,6 +106,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return out;
         }
         self.check_key_limit();
+        self.streams.congestion_window(self.recovery.cwnd());
         if self.phase != Phase::Open {
             if !self.immediate_close {
                 return out;

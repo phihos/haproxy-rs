@@ -23,6 +23,10 @@ pub trait Streams {
     /// The peer's transport parameters are known: the flow control limits.
     fn peer_parameters(&mut self, peer: &TransportParameters);
 
+    /// The congestion window, which bounds what is kept to be sent; told
+    /// before anything is sent.
+    fn congestion_window(&mut self, _bytes: u64) {}
+
     /// A STREAM, RESET_STREAM, STOP_SENDING, MAX_DATA, MAX_STREAM_DATA or
     /// MAX_STREAMS frame.
     fn receive(&mut self, frame: &Frame<'_>) -> Result<(), Refused>;

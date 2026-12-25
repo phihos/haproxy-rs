@@ -1,13 +1,16 @@
 //! Our two ends against the reference over UDP: see SKILL.md.
 //! Copy to crates/hap-quic/src/connection/tests/interop.rs and do not commit it there.
 
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use super::pair::*;
 use super::super::accept::{Decision, Listener, Load, Verdict, accept};
 use super::*;
+use crate::frame::Frame;
 use crate::recovery::Time;
+use crate::streams::{self, Event as StreamEvent, Mux};
 use hap_core::freq::FreqCtr;
 use rustls::pki_types::ServerName;
 use std::rc::Rc;
@@ -42,8 +45,180 @@ impl Net {
     }
 }
 
-fn show(c: &mut Connection<TestStreams, TestHost>, events: &[Event]) {
-    let got = c.streams().received_len();
+/// One stream of `hq-interop` (HTTP/0.9 on a stream): what goes out and what
+/// has come.
+#[derive(Default)]
+struct Exchange {
+    out: Vec<u8>,
+    written: usize,
+    waiting: bool,
+    finished: bool,
+    got: usize,
+    /// FNV-1a of what came; on a server the request line is not counted.
+    hash: u64,
+    line: bool,
+    ended: bool,
+}
+
+/// The application: a client asks `REQUESTS` times for `/x`, with a body of
+/// `UP` bytes; a server answers each request with `DOWN` bytes.
+struct Hq {
+    mux: Mux,
+    side: Side,
+    ready: bool,
+    to_open: u32,
+    open: BTreeMap<u64, Exchange>,
+    done: Vec<(u64, usize, u64)>,
+}
+
+fn pattern(length: u32) -> impl Iterator<Item = u8> {
+    (0..length).map(|i| (i * 31 % 251) as u8)
+}
+
+fn fnv(hash: u64, byte: u8) -> u64 {
+    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+}
+
+impl Hq {
+    fn new(side: Side) -> Self {
+        let settings = streams::Settings { bufsize: 16384, max_frame_loss: 10, max_total_streams: 0, elasticity: None };
+        Self {
+            mux: Mux::new(side, &local_parameters(side), settings),
+            side,
+            ready: false,
+            to_open: if side == Side::Client { env("REQUESTS", 1) } else { 0 },
+            open: BTreeMap::new(),
+            done: Vec::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        let server = self.side == Side::Server;
+        while let Some(event) = self.mux.poll_event() {
+            match event {
+                // The control streams of HTTP/3 peers are left alone.
+                StreamEvent::Opened(id) if server && id & 2 == 0 => {
+                    self.mux.attach(id);
+                    self.open.insert(id, Exchange { hash: 0xcbf2_9ce4_8422_2325, ..Default::default() });
+                }
+                StreamEvent::Writable(id) => {
+                    if let Some(x) = self.open.get_mut(&id) {
+                        x.waiting = false;
+                    }
+                }
+                StreamEvent::Reset { id, code } | StreamEvent::StopSending { id, code } => {
+                    eprintln!("stream {id} given up with {code}");
+                }
+                _ => {}
+            }
+        }
+        while self.ready && self.to_open > 0 {
+            let Ok(id) = self.mux.open(true) else { break };
+            self.to_open -= 1;
+            self.mux.attach(id);
+            let mut out = b"GET /x\r\n".to_vec();
+            out.extend(pattern(env("UP", 0)));
+            self.open.insert(id, Exchange { out, line: true, hash: 0xcbf2_9ce4_8422_2325, ..Default::default() });
+        }
+        let ids: Vec<u64> = self.open.keys().copied().collect();
+        for id in ids {
+            let Some(x) = self.open.get_mut(&id) else { continue };
+            while let Some((data, fin)) = self.mux.read(id) {
+                let length = data.len();
+                for &b in data {
+                    if x.line {
+                        x.got += 1;
+                        x.hash = fnv(x.hash, b);
+                    }
+                    x.line |= b == b'\n';
+                }
+                if length == 0 {
+                    if fin && !x.ended {
+                        x.ended = true;
+                        if server {
+                            x.out = pattern(env("DOWN", 100)).collect();
+                        }
+                    }
+                    break;
+                }
+                self.mux.consume(id, length);
+            }
+            if !x.finished && !x.waiting && (!server || x.ended) {
+                x.written += self.mux.write(id, &x.out[x.written..], true);
+                x.finished = x.written == x.out.len();
+                x.waiting = !x.finished;
+            }
+            if x.finished && x.ended {
+                self.done.push((id, x.got, x.hash));
+                self.open.remove(&id);
+                self.mux.detach(id);
+            }
+        }
+        self.mux.process();
+    }
+}
+
+impl Streams for Hq {
+    type Record = streams::Record;
+
+    fn congestion_window(&mut self, bytes: u64) {
+        self.mux.set_window(bytes);
+        self.run();
+    }
+
+    fn peer_parameters(&mut self, parameters: &TransportParameters) {
+        self.mux.peer_parameters(parameters);
+        self.ready = true;
+    }
+
+    fn receive(&mut self, frame: &Frame<'_>) -> Result<(), Refused> {
+        let result = self.mux.receive(frame);
+        self.run();
+        result
+    }
+
+    fn has_lost(&self) -> bool {
+        self.mux.has_lost()
+    }
+
+    fn fill_lost(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
+        self.mux.fill_lost(room, out, records);
+    }
+
+    fn wants_to_send(&self) -> bool {
+        self.mux.wants_to_send()
+    }
+
+    fn fill(&mut self, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
+        self.mux.fill(room, out, records);
+        self.run();
+    }
+
+    fn resend(&mut self, record: &Self::Record, room: usize, out: &mut Vec<u8>, records: &mut Vec<Self::Record>) {
+        self.mux.resend(record, room, out, records);
+    }
+
+    fn is_acked(&self, record: &Self::Record) -> bool {
+        self.mux.is_acked(record)
+    }
+
+    fn acked(&mut self, record: Self::Record) {
+        self.mux.acked(record);
+        self.run();
+    }
+
+    fn lost(&mut self, record: Self::Record) -> bool {
+        self.mux.lost(record)
+    }
+}
+
+fn show(c: &mut Connection<Hq, TestHost>, events: &[Event]) {
+    let hq = c.streams();
+    let done = hq.done.len();
+    let got: usize = hq.done.iter().map(|d| d.1).sum();
+    let mut hashes: Vec<(usize, u64)> = hq.done.iter().map(|d| (d.1, d.2)).collect();
+    hashes.dedup();
+    eprintln!("streams done {done}, open {}, gaps {}; (bytes, hash) {hashes:x?}", hq.open.len(), hq.mux.gap_limit());
     eprintln!(
         "state {:?} phase {:?} version {:?} error {:?} stream bytes {got} events {:?}\ncounters {:?}\npeer {:?}",
         c.state(), c.phase(), c.version(), c.error(),
@@ -62,10 +237,10 @@ fn run_client(token: Vec<u8>, port: u32) -> Vec<u8> {
     let version = Version::V1;
     let local = local_parameters(Side::Client);
     let cid = Cid::random([9; 8]);
-    let params = Connection::<TestStreams, TestHost>::client_parameters(&local, cid, version).expect("params");
-    let tls = rustls::quic::ClientConnection::new(client_tls(b"h3"), version.tls(), ServerName::try_from("a.example").expect("name"), params).expect("client");
+    let params = Connection::<Hq, TestHost>::client_parameters(&local, cid, version).expect("params");
+    let tls = rustls::quic::ClientConnection::new(client_tls(b"hq-interop"), version.tls(), ServerName::try_from("a.example").expect("name"), params).expect("client");
     let host = TestHost::new(env("SEED", 1) as u64 + 3);
-    let mut c = Connection::connect(&config(&secret, &memory), &local, Connect { version, cid, peer, token, tls }, host, TestStreams::default(), clock(start));
+    let mut c = Connection::connect(&config(&secret, &memory), &local, Connect { version, cid, peer, token, tls }, host, Hq::new(Side::Client), clock(start));
     let mut events = Vec::new();
     let mut new_token = Vec::new();
     let mut closed = false;
@@ -80,11 +255,14 @@ fn run_client(token: Vec<u8>, port: u32) -> Vec<u8> {
             if let Event::NewToken(t) = &e { new_token = t.clone(); }
             events.push(e);
         }
+        // All that is there, or the kernel drops some.
         net.socket.set_read_timeout(Some(Duration::from_millis(5))).expect("timeout");
-        if let Ok((n, from)) = net.socket.recv_from(&mut buf) {
+        for _ in 0..64 {
+            let Ok((n, from)) = net.socket.recv_from(&mut buf) else { break };
             if !net.lose() {
                 c.receive(&buf[..n], from, clock(start));
             }
+            net.socket.set_read_timeout(Some(Duration::from_micros(100))).expect("timeout");
         }
         c.on_timeout(clock(start));
         if !closed && start.elapsed() > Duration::from_millis(u64::from(env("MS", 2000)) - 300) {
@@ -115,7 +293,7 @@ fn interop_server() {
     let memory = Rc::new(TxMemory::new(Arc::new(AtomicU64::new(0)), 0));
     let socket = UdpSocket::bind(format!("127.0.0.1:{}", env("PORT", 18444))).expect("bind");
     let mut net = Net { socket, seed: u64::from(env("SEED", 1)) * 2 + 1, loss: env("LOSS", 0) };
-    let mut c: Option<(Connection<TestStreams, TestHost>, SocketAddr)> = None;
+    let mut c: Option<(Connection<Hq, TestHost>, SocketAddr)> = None;
     let mut events = Vec::new();
     let mut resets = FreqCtr::default();
     let mut buf = [0; 65536];
@@ -126,16 +304,21 @@ fn interop_server() {
             if !net.lose() {
                 let datagram = &buf[..n];
                 match &mut c {
-                    Some((c, peer)) if *peer == from => c.receive(datagram, from, clock(start)),
+                    Some((c, peer)) if *peer == from && c.phase() == Phase::Open => c.receive(datagram, from, clock(start)),
                     _ => {
                         let listener = Listener { force_retry: env("RETRY", 0) == 1, retry_threshold: 100, max_queued: 100, reset_rate: 100 };
                         let decision = accept(datagram, from, &listener, Load::default(), &secret, |_| Verdict::Accept, &mut resets, clock(start).ms, 1_000_000, &mut |o| random(&mut seed, o));
                         eprintln!("datagram {n} from {from}: {}", match &decision { Decision::Send(d) => format!("send {} {:02x}", d.len(), d[0]), d => format!("{d:?}") });
                         match decision {
                             Decision::Send(d) => { net.socket.send_to(&d, from).expect("send"); }
-                            Decision::Connect(i) if c.is_none() => {
+                            Decision::Connect(i) if c.as_ref().is_none_or(|(c, _)| c.phase() != Phase::Open) => {
+                                // The reference takes a new connection for another request.
+                                if let Some((old, _)) = &mut c {
+                                    show(old, &events);
+                                    events.clear();
+                                }
                                 let cid = Cid::derive(&i.dcid, from, &[3; 20]).expect("cid");
-                                let mut new = Connection::accept(&config(&secret, &memory), &local_parameters(Side::Server), Accept { version: i.version, dcid: i.dcid, scid: i.scid, cid, retry_original: i.retry_original, validated: i.validated, peer: from }, TestHost::new(77).alpn(b"h3"), TestStreams::default(), clock(start));
+                                let mut new = Connection::accept(&config(&secret, &memory), &local_parameters(Side::Server), Accept { version: i.version, dcid: i.dcid, scid: i.scid, cid, retry_original: i.retry_original, validated: i.validated, peer: from }, TestHost::new(77).alpn(b"hq-interop"), Hq::new(Side::Server), clock(start));
                                 new.receive(datagram, from, clock(start));
                                 c = Some((new, from));
                             }

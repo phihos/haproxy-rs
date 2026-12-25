@@ -499,6 +499,10 @@ impl Streams for Mux {
         self.credit.raise(peer.initial_max_data);
     }
 
+    fn congestion_window(&mut self, bytes: u64) {
+        self.set_window(bytes);
+    }
+
     fn receive(&mut self, frame: &Frame<'_>) -> Result<(), Refused> {
         self.receive_frame(frame)
     }

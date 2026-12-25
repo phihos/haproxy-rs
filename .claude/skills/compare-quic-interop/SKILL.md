@@ -21,7 +21,11 @@ $BIN --ignored --nocapture interop_client   # PORT=18443 LOSS=20 SEED=3 MS=4000 
 $BIN --ignored --nocapture interop_server   # PORT=18444 RETRY=1
 ```
 
-Each prints the final state, events, counters and the peer's transport parameters.
+Each prints the finished streams with their lengths and FNV-1a hashes, the frames our streams refused, the final state,
+events, counters and the peer's transport parameters.
+
+The application is `hq-interop` (HTTP/0.9 on a stream) on the real streams: `REQUESTS=3` and `UP=<bytes of body>` for the
+client, `DOWN=<bytes of each response>` for the server. The bytes are `i*31%251`, so the other side can check the hash.
 
 ## The reference's side
 
@@ -32,21 +36,27 @@ certificate is `crates/hap-tls/src/client/testdata/server.crt` and `server.key` 
 global
     limited-quic
     expose-experimental-directives    # for a quic4@ server line
+    tune.quic.interop fe              # allows alpn hq-interop on a bind line
 defaults
     mode http
     timeout client 5s
     timeout connect 3s
     timeout server 3s
 frontend f                              # our client's peer
-    bind quic4@127.0.0.1:18443 ssl crt /tmp/x/s.pem alpn h3     # add quic-force-retry for Retry
-    http-request return status 200 string "hello" content-type text/plain
+    bind quic4@127.0.0.1:18443 ssl crt /tmp/x/s.pem alpn hq-interop   # add quic-force-retry for Retry
+    default_backend app               # a small HTTP/1 server: `http-request return` takes no more than a buffer
 frontend g                              # curl this to make the reference connect to our server
     bind 127.0.0.1:18080
     default_backend b
+backend app
+    server a 127.0.0.1:18081
 backend b
-    server s quic4@127.0.0.1:18444 ssl verify none alpn h3
+    server s quic4@127.0.0.1:18444 ssl verify none alpn hq-interop
 ```
 
-`timeout 60 haproxy -f x.cfg -d` in the background. Our server answers no HTTP/3, so curl gets 504 after the server
-timeout: success is `Confirmed` with stream bytes on our side. A reference backend keeps its old connection, so a
-restarted server of ours first sees datagrams of it and answers with stateless resets.
+`timeout 60 haproxy -f x.cfg -db` in the background; `-dt qmux:developer` traces its streams. The reference's `hq-interop`
+frontend drops what follows the request line, so an upload there only tests flow control. Towards our server, upload and
+download with `curl -X GET --data-binary @file http://127.0.0.1:18080/x`. A reference backend keeps its old connection, so
+a restarted server of ours first sees datagrams of it and answers with stateless resets: restart the reference too.
+
+The driver reads all datagrams which are there before it sends: reading one a turn, the kernel drops some.

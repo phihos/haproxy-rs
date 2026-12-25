@@ -65,8 +65,7 @@ fn a_byte_a_frame_with_holes() {
     let limits = parameters(1_000_000, 10_000, 1);
     let mut mux = server(&limits);
     // From the end of the window down, every ninth byte.
-    // Not just after the start of a buffer, where there is no room for the
-    // size of the gap.
+    // Without the offsets just after the start of a buffer.
     for offset in (1..1100)
         .rev()
         .map(|i| i * 9)

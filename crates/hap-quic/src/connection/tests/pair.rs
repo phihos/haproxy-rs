@@ -45,8 +45,7 @@ impl TestStreams {
             max_total_streams: 0,
             elasticity: None,
         };
-        let mut mux = Mux::new(side, &local_parameters(side), settings);
-        mux.set_window(1 << 20);
+        let mux = Mux::new(side, &local_parameters(side), settings);
         Self {
             mux,
             side,
@@ -103,6 +102,11 @@ impl TestStreams {
 
 impl Streams for TestStreams {
     type Record = streams::Record;
+
+    fn congestion_window(&mut self, bytes: u64) {
+        self.mux.set_window(bytes);
+        self.run();
+    }
 
     fn peer_parameters(&mut self, parameters: &TransportParameters) {
         self.mux.peer_parameters(parameters);

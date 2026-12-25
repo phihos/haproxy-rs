@@ -160,14 +160,8 @@ impl Mux {
                 None => {
                     let aligned = offset - offset % size;
                     let end = aligned.saturating_add(size);
-                    // A realigned buffer may reach into the new one.
-                    let base = stream
-                        .buffers
-                        .range(..=offset)
-                        .next_back()
-                        .map_or(aligned, |(_, b)| b.end.max(aligned));
-                    stream.buffers.insert(base, RxBuf::new(base, end));
-                    base
+                    stream.buffers.insert(aligned, RxBuf::new(aligned, end));
+                    aligned
                 }
             };
             let Some(buffer) = stream.buffers.get_mut(&key) else {

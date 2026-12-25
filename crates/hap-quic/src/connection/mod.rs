@@ -370,6 +370,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
             recovery::MTU_IPV6
         };
         let recovery = Recovery::new(&config.recovery, side, mtu, config.memory.clone(), now);
+        let mut streams = streams;
+        streams.congestion_window(recovery.cwnd());
         let mut cids = LocalCids::default();
         cids.register(scid, config.secret);
         let idle = Idle {

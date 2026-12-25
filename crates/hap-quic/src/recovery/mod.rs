@@ -341,6 +341,11 @@ impl<F> Recovery<F> {
         self.rtt.timeout().wrapping_add(ack_delay)
     }
 
+    /// The congestion window.
+    pub fn cwnd(&self) -> u64 {
+        self.window.cwnd
+    }
+
     /// The bytes of new packets which the window takes
     /// (`quic_cc_path_prep_data()`).
     pub fn room(&self) -> u64 {

@@ -51,7 +51,7 @@ fn bad_network(seed: u64, lose: u8, twice: u8, jitter: u32) -> pair::Network {
     })
 }
 
-/// `Err(None)` if it did not end after the streams had refused frames.
+/// `Err(None)` if it did not end and the streams had refused frames.
 fn transfer(seed: u64, lose: u8, twice: u8, jitter: u32) -> Result<(), Option<String>> {
     let mut pair = Pair::new(Setup {
         network: bad_network(seed, lose, twice, jitter),
@@ -73,8 +73,6 @@ fn transfer(seed: u64, lose: u8, twice: u8, jitter: u32) -> Result<(), Option<St
         // Under this much loss a handshake can fail.
         None => Ok(()),
         Some((_, _, state, _)) if state < State::Confirmed => Ok(()),
-        // Frames which the streams refuse leave their packet without an
-        // acknowledgement, and then a run may not end.
         _ if refused > 0 => Err(None),
         _ => Err(Some(format!(
             "seed {seed}: client {got} {phase:?} {:?} {:?}, server {server:?}",
