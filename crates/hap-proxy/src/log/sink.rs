@@ -127,8 +127,8 @@ impl Sink {
         let mut retries = 10;
         let mut last = 0;
         let mut count = dropped >> 1;
+        let mut text = String::new();
         let done = loop {
-            let mut text = String::new();
             while count > last && retries > 0 {
                 retries -= 1;
                 last = count;
@@ -146,8 +146,9 @@ impl Sink {
                 break false;
             }
             self.dropped.fetch_sub(count << 1, Ordering::AcqRel);
-            count = self.dropped.load(Ordering::Acquire) >> 1;
-            if count == 0 {
+            // What was just said is what C starts over from, so the next
+            // message can say more than was lost.
+            if retries == 0 {
                 break true;
             }
         };
