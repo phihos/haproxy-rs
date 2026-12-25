@@ -1,0 +1,16 @@
+title = "Faults the reference tests show in merged HTTP code"
+status = "ready"
+priority = 2
+depends_on = ["h2-frontend", "h1-connections"]
+touches = ["crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/mux_h1.c: the end of a message shorter than announced, trailers and hardening", "src/http_ana.c", "src/mux_h2.c: tunneled data before the response"]
+vtc = ["reg-tests/http-messaging/h1_clen_short_payload.vtc", "reg-tests/http-messaging/h2_upgrade_early_data.vtc", "reg-tests/http-messaging/http_hardening_report.vtc"]
+details = """
+Three tests that run on main and fail (parity of 2026-12-25, 02:40 UTC):
+- h1_clen_short_payload: a rule sets a content-length larger than the body. C sends the head and what there is and answers 500, 502 when the data was forwarded later; ours answers 500 and resets the server before it has the head.
+- h2_upgrade_early_data: data on an extended CONNECT before the server has answered is held until the tunnel stands, or dropped if it is refused with the server connection kept for the next request; ours ends the stream with
+  ENHANCE_YOUR_CALM once `tcp-request content` has looked at 1024 bytes.
+- http_hardening_report: a trailer of a response rejected by hardening is logged with bs.hdng.found and fixed and the name of the rule; ours logs zeros.
+Look at the neighbours of each: the same end in the other direction and with chunked bodies, HTTP/1 upgrades and CONNECT with early data, trailers of requests. ends.py and exchange.py compare them.
+"""
