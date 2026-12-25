@@ -1,5 +1,5 @@
 title = "QUIC on server lines, and the last small differences of -c"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["config-spoe"]
 touches = ["crates/hap-config/src/proxy/server.rs", "crates/hap-config/src/proxy/server/", "crates/hap-sample/src/acl.rs"]
