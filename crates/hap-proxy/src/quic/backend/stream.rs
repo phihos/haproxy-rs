@@ -414,7 +414,7 @@ impl Drop for Handle {
     /// The stream of the proxy is over: the server is told how, if it does
     /// not know (`qcm_strm_shut()`, `qcm_strm_detach()`).
     fn drop(&mut self) {
-        {
+        let left = {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let ended = conn.streams.remove(&self.id).is_none_or(|s| s.ended);
@@ -450,7 +450,11 @@ impl Drop for Handle {
             conn.attached = conn.attached.saturating_sub(1);
             conn.active = tokio::time::Instant::now();
             conn.wake.notify_one();
+            conn.quic.streams_ref().has(self.id) && conn.reusable()
+        };
+        // `qcm_strm_detach()`
+        if !left {
+            self.server.detached(self.thread);
         }
-        self.server.detached(self.thread);
     }
 }
