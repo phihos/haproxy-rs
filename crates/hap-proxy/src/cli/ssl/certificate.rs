@@ -5,13 +5,13 @@
 use std::sync::Arc;
 
 use hap_config::bind::AccessLevel;
-use hap_tls::store::{Parts, PayloadKind, Report, Stored};
+use hap_tls::store::{Parts, PayloadKind, Report, Stored, pem};
 
 use super::commit::{self, What};
 use super::show;
 use super::state::{Certificate, Files, State};
 use super::{file, level_or_memory, lock, notice, refused};
-use crate::cli::command::{Answer, Args, Client, Reply};
+use crate::cli::command::{Answer, Args, Client, Dump, Reply};
 
 const NOT_FOUND: &str =
     "Can't display the certificate: Not found or the certificate is a bundle!\n";
@@ -272,6 +272,53 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         parts,
         uncommitted,
     )))
+}
+
+/// Each block is written through a buffer of `tune.bufsize`.
+fn block(out: &mut Vec<u8>, mut pem: Vec<u8>, limit: usize) {
+    pem.truncate(limit);
+    out.extend(pem);
+}
+
+/// The only answer with a private key in it.
+pub(super) fn dump(client: &mut Client, args: &Args<'_>) -> Answer {
+    level_or_memory(client, AccessLevel::Admin)?;
+    let lock = lock(client, "show")?;
+    let state = lock.state();
+    let word = args.get(3);
+    let found = match word.strip_prefix(b"*") {
+        Some(name) => state
+            .certificate_change
+            .as_ref()
+            .and_then(|(path, parts)| (name == path).then_some(parts)),
+        None => state.certificates.get(word).map(|c| &c.parts),
+    };
+    let parts = found
+        .filter(|_| !word.is_empty())
+        .ok_or_else(|| refused(&[NOT_FOUND.as_bytes()]))?;
+    if parts.encrypted {
+        return Err(refused(&[
+            b"Can't display the contents of an encrypted certificate!\n",
+        ]));
+    }
+    let limit = (client.shared.global.tune.bufsize as usize).saturating_sub(1);
+    let mut out = Vec::new();
+    if let Some(key) = &parts.key {
+        match key.pem() {
+            Some(pem) => block(&mut out, pem, limit),
+            None => return Ok(Reply::Silent),
+        }
+    }
+    if let Some(certificate) = &parts.certificate {
+        for certificate in std::iter::once(certificate).chain(&parts.chain) {
+            block(&mut out, pem(b"CERTIFICATE", &certificate.der), limit);
+        }
+    }
+    // Unlike other replies, this kind shows nothing of itself to `Debug`.
+    Ok(Reply::Dump(Dump::new(move |answer| {
+        answer.append(&mut out);
+        false
+    })))
 }
 
 fn set_jwt(client: &mut Client, args: &Args<'_>, value: bool) -> Answer {

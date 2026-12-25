@@ -114,6 +114,20 @@ pub struct Store {
     phrases: Vec<Vec<u8>>,
 }
 
+/// A PEM block of `data`.
+pub fn pem(name: &[u8], data: &[u8]) -> Vec<u8> {
+    let content = cafile::content_of(data);
+    text(&[
+        b"-----BEGIN ",
+        name,
+        b"-----\n",
+        &content,
+        b"-----END ",
+        name,
+        b"-----\n",
+    ])
+}
+
 /// Joins message parts.
 fn text(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()

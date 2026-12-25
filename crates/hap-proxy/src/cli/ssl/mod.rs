@@ -56,6 +56,11 @@ pub(super) const COMMANDS: &[Command] = &[
         certificate::show,
     ),
     Command::new(
+        &["dump", "ssl", "cert"],
+        "dump ssl cert <certfile>                : dump the SSL certificates in PEM format",
+        certificate::dump,
+    ),
+    Command::new(
         &["add", "ssl", "jwt"],
         "add ssl jwt <certfile>                  : add certificate to list of certificates used for JWT validation",
         certificate::add_jwt,

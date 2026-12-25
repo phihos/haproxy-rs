@@ -50,6 +50,8 @@ pub struct CertificateData {
     pub chain: Vec<Certificate>,
     /// The file of `issuers-chain-path` the chain is from.
     pub chain_file: Option<Vec<u8>>,
+    /// Reading the key asked for a pass phrase.
+    pub encrypted: bool,
     /// The `DH PARAMETERS` of the file, DER.
     pub dh_parameters: Option<Vec<u8>>,
     pub sctl: Option<Vec<u8>>,
@@ -74,6 +76,7 @@ struct PemContent {
     chain: Vec<Certificate>,
     chain_file: Option<Vec<u8>>,
     dh_parameters: Option<Vec<u8>>,
+    encrypted: bool,
 }
 
 /// The cached pass phrases, then one run of the command.
@@ -84,11 +87,14 @@ struct Phrases<'a> {
     path: &'a [u8],
     /// Set once the command has been asked.
     asked: bool,
+    /// Set once a pass phrase was wanted.
+    wanted: bool,
     reports: &'a mut Vec<Report>,
 }
 
 impl PassPhrases for Phrases<'_> {
     fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {
+        self.wanted = true;
         let Some(command) = self.command else {
             if attempt == 0 {
                 self.reports.push(Report::alert(
@@ -229,7 +235,8 @@ impl Store {
         reports: &mut Vec<Report>,
     ) -> Result<PemContent, Vec<u8>> {
         // Errors with the key are not reported: it may be in another file.
-        let key = self.read_key(env, path, content, reports).ok();
+        let (key, encrypted) = self.read_key(env, path, content, reports);
+        let key = key.ok();
         let dh_parameters = dh_parameters(content);
 
         let failed = |what: &str, why: &str, end: &[u8]| {
@@ -274,6 +281,7 @@ impl Store {
             certificate: Some(certificate),
             chain,
             chain_file,
+            encrypted,
             dh_parameters,
         })
     }
@@ -284,16 +292,18 @@ impl Store {
         path: &[u8],
         content: &[u8],
         reports: &mut Vec<Report>,
-    ) -> Result<PrivateKey, KeyError> {
+    ) -> (Result<PrivateKey, KeyError>, bool) {
         let mut phrases = Phrases {
             cache: &mut self.phrases,
             env,
             command: self.options.passphrase_command.as_deref(),
             path,
             asked: false,
+            wanted: false,
             reports,
         };
-        key::read(content, &mut phrases)
+        let key = key::read(content, &mut phrases);
+        (key, phrases.wanted)
     }
 
     /// `ssl_sock_load_key_into_ckch()`
@@ -302,10 +312,11 @@ impl Store {
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
-    ) -> Result<PrivateKey, Vec<u8>> {
+    ) -> Result<(PrivateKey, bool), Vec<u8>> {
         // C says nothing of a file that it cannot open.
         let content = self.read(env, path).map_err(|_| Vec::new())?;
-        self.read_key(env, path, &content, reports).map_err(|e| {
+        let (key, encrypted) = self.read_key(env, path, &content, reports);
+        key.map(|key| (key, encrypted)).map_err(|e| {
             text(&[
                 b"unable to load private key from file '",
                 path,
@@ -340,6 +351,7 @@ impl Store {
         let with = |extension: &str| text(&[&base, extension.as_bytes()]);
 
         let key_elsewhere = pem.key.is_none();
+        let mut encrypted = pem.encrypted;
         let key = match pem.key {
             Some(key) => key,
             None => {
@@ -353,7 +365,7 @@ impl Store {
                 let mut key = None;
                 if env.is_dir(&file).is_ok() {
                     match self.load_key(env, &file, reports) {
-                        Ok(found) => key = Some(found),
+                        Ok((found, asked)) => (key, encrypted) = (Some(found), asked),
                         Err(why) => {
                             said.extend(why);
                             return Err(fail(
@@ -394,6 +406,7 @@ impl Store {
             key_elsewhere,
             chain: pem.chain,
             chain_file: pem.chain_file,
+            encrypted,
             dh_parameters: pem.dh_parameters,
             sctl: None,
             ocsp_response: None,
@@ -464,7 +477,8 @@ impl Store {
         let [key, ocsp, issuer, sctl] = &options.files;
         if let Some(file) = key {
             let found = self.load_key(env, file, reports);
-            pem.key = Some(found.map_err(|why| unreadable([&said[..], &why].concat(), file))?);
+            let found = found.map_err(|why| unreadable([&said[..], &why].concat(), file))?;
+            (pem.key, pem.encrypted) = (Some(found.0), found.1);
         }
         let mut ocsp_response = None;
         if let Some(file) = ocsp {
@@ -499,6 +513,7 @@ impl Store {
             key_elsewhere: false,
             chain: pem.chain,
             chain_file: pem.chain_file,
+            encrypted: pem.encrypted,
             dh_parameters: pem.dh_parameters,
             sctl: list,
             ocsp_response,
@@ -609,6 +624,7 @@ pub struct Parts {
     pub key: Option<PrivateKey>,
     pub chain: Vec<Certificate>,
     pub chain_file: Option<Vec<u8>>,
+    pub encrypted: bool,
     pub dh_parameters: Option<Vec<u8>>,
     pub sctl: Option<Vec<u8>>,
     pub ocsp_response: Option<Vec<u8>>,
@@ -622,6 +638,7 @@ impl From<&CertificateData> for Parts {
             key: Some(data.key.clone()),
             chain: data.chain.clone(),
             chain_file: data.chain_file.clone(),
+            encrypted: data.encrypted,
             dh_parameters: data.dh_parameters.clone(),
             sctl: data.sctl.clone(),
             ocsp_response: data.ocsp_response.clone(),
@@ -650,6 +667,7 @@ impl Parts {
             key_elsewhere: false,
             chain: self.chain.clone(),
             chain_file: self.chain_file.clone(),
+            encrypted: self.encrypted,
             dh_parameters: self.dh_parameters.clone(),
             sctl: self.sctl.clone(),
             ocsp_response: self.ocsp_response.clone(),
@@ -671,6 +689,8 @@ impl Store {
         parts: &mut Parts,
         reports: &mut Vec<Report>,
     ) -> Result<(), Vec<u8>> {
+        // As `ssl_sock_copy_cert_key_and_chain()`, which leaves it out.
+        parts.encrypted = false;
         match kind {
             PayloadKind::Pem => {
                 let mut said = Vec::new();
@@ -686,6 +706,7 @@ impl Store {
                     key: pem.key,
                     chain: pem.chain,
                     chain_file: pem.chain_file,
+                    encrypted: pem.encrypted,
                     dh_parameters: pem.dh_parameters,
                     sctl: None,
                     ocsp_response: None,
@@ -693,7 +714,8 @@ impl Store {
                 };
             }
             PayloadKind::Key => {
-                let key = self.read_key(env, path, payload, reports).map_err(|e| {
+                let (key, encrypted) = self.read_key(env, path, payload, reports);
+                let key = key.map_err(|e| {
                     text(&[
                         b"unable to load private key from file '",
                         path,
@@ -702,7 +724,7 @@ impl Store {
                         b").\n",
                     ])
                 })?;
-                parts.key = Some(key);
+                (parts.key, parts.encrypted) = (Some(key), encrypted);
             }
             PayloadKind::Ocsp => {
                 let joined: Vec<u8> = payload

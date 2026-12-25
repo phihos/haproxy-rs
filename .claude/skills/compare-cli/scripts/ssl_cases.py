@@ -126,7 +126,12 @@ def steps(cli):
         *one("commit ssl cert n.pem", "add ssl crt-list {dir}/list n.pem", "show ssl cert n.pem",
              "del ssl cert n.pem", "del ssl cert n.pem", "add ssl jwt {dir}/c.pem", "show ssl jwt",
              "show ssl cert {dir}/c.pem", "del ssl cert {dir}/c.pem", "del ssl jwt {dir}/c.pem",
-             "add ssl jwt nope"),
+             "add ssl jwt nope", "dump ssl cert", "dump ssl cert nope", "dump ssl cert {dir}/a.pem",
+             "dump ssl cert {dir}/b.pem", "dump ssl cert *{dir}/a.pem", "dump ssl cert \\\\{dir}/a.pem",
+             "dump ssl cert n.pem", "new ssl cert empty", "dump ssl cert empty"),
+        payload("set ssl cert {dir}/c.pem", "d.pem"),
+        *one("dump ssl cert *{dir}/c.pem", "dump ssl cert *{dir}/a.pem", "dump ssl cert {dir}/c.pem",
+             "abort ssl cert {dir}/c.pem"),
         ("said",),
     ]
     ca = [
@@ -179,5 +184,5 @@ def steps(cli):
         "show ssl cert", "new ssl cert q", "set ssl cert q", "commit ssl cert q", "abort ssl cert q", "del ssl cert q",
         "show ssl ca-file", "new ssl ca-file q", "show ssl crl-file", "new ssl crl-file q", "show ssl sni",
         "show ssl crt-list", "add ssl crt-list", "del ssl crt-list", "show tls-keys", "set ssl tls-key",
-        "add ssl jwt q", "show ssl jwt", "show ssl providers")]
+        "add ssl jwt q", "show ssl jwt", "show ssl providers", "dump ssl cert q", "dump ssl cert {dir}/a.pem")]
     return {"ssl cert": cert, "ssl ca": ca, "ssl crt-list": lists, "ssl levels": levels}

@@ -715,3 +715,24 @@ fn ca_payloads_keep_the_order_of_their_objects() {
     assert!(!file.add_payload(b"junk"));
     assert!(CaFile::new(CaKind::Certificates).add_payload(LEAF_KEY));
 }
+
+#[test]
+fn keys_are_written_as_pkcs8() {
+    let mut phrases = Vec::new();
+    for key in [LEAF_KEY, RSA_KEY, include_bytes!("testdata/ed.key")] {
+        let read = key::read(key, &mut NoPhrases(&mut phrases)).expect("a key");
+        let written = read.pem().expect("PEM");
+        assert!(written.starts_with(b"-----BEGIN PRIVATE KEY-----\n"));
+        let again = key::read(&written, &mut NoPhrases(&mut phrases)).expect("a key");
+        assert_eq!(again.pem(), Some(written));
+    }
+}
+
+struct NoPhrases<'a>(&'a mut Vec<usize>);
+
+impl key::PassPhrases for NoPhrases<'_> {
+    fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {
+        self.0.push(attempt);
+        None
+    }
+}

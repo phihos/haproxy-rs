@@ -126,9 +126,7 @@ impl CaFile {
                     if encryption.is_some() {
                         return Err("bad password read");
                     }
-                    let mut pem = text(&[b"-----BEGIN ", &block.name, b"-----\n"]);
-                    pem.extend(content_of(&block.data));
-                    pem.extend(text(&[b"-----END ", &block.name, b"-----\n"]));
+                    let pem = super::pem(&block.name, &block.data);
                     if let Err(e) = key::read(&pem, &mut NoPhrases)
                         && e != KeyError::NoPassword
                     {

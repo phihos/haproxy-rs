@@ -266,8 +266,13 @@ fn rsa(content: &[u8]) -> Result<(u32, Vec<u8>), DerError> {
 }
 
 fn der_sequence(values: &[&[u8]]) -> Vec<u8> {
+    der_value(der::SEQUENCE, values)
+}
+
+/// One value of the content `values` make up.
+fn der_value(tag: u8, values: &[&[u8]]) -> Vec<u8> {
     let length: usize = values.iter().map(|v| v.len()).sum();
-    let mut out = vec![der::SEQUENCE];
+    let mut out = vec![tag];
     if length < 0x80 {
         out.push(length as u8);
     } else {
@@ -302,6 +307,78 @@ fn sec1(content: &[u8]) -> Result<Sec1<'_>, DerError> {
     };
     fields.end()?;
     Ok((scalar, curve, point))
+}
+
+const RSA_ENCRYPTION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+const EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const DSA: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x01];
+
+/// `ECPrivateKey` as OpenSSL writes it inside PKCS#8: without the curve, the
+/// scalar as long as `size` at least.
+fn bare_sec1(content: &[u8], size: usize) -> Result<Vec<u8>, DerError> {
+    let mut fields = sequence(content)?;
+    let version = fields.expect(der::INTEGER)?.whole;
+    let scalar = fields.expect(der::OCTET_STRING)?.content;
+    fields.optional(context(0))?;
+    let point = fields.last(context(1))?.map_or(&[][..], |v| v.whole);
+    let padding = vec![0; size.saturating_sub(scalar.len())];
+    let scalar = der_value(der::OCTET_STRING, &[&padding, scalar]);
+    Ok(der_sequence(&[version, &scalar, point]))
+}
+
+/// The `AlgorithmIdentifier` and the key of a PKCS#8 structure for a key.
+fn pkcs8_parts(key: &PrivateKey) -> Result<(Vec<u8>, Vec<u8>), DerError> {
+    let content = &key.der[..];
+    let size = (key.bits as usize).div_ceil(8);
+    let oid = |oid: &[u8]| der_value(der::OID, &[oid]);
+    Ok(match key.format {
+        Format::Pkcs1 => {
+            let algorithm = der_sequence(&[&oid(RSA_ENCRYPTION), &[0x05, 0x00]]);
+            (algorithm, content.to_vec())
+        }
+        Format::Sec1 => {
+            let mut fields = sequence(content)?;
+            integer(&mut fields)?;
+            fields.expect(der::OCTET_STRING)?;
+            let curve = fields.optional(context(0))?;
+            let curve = curve.ok_or(DerError::FieldMissing)?.content;
+            let algorithm = der_sequence(&[&oid(EC_PUBLIC_KEY), curve]);
+            (algorithm, bare_sec1(content, size)?)
+        }
+        Format::Dsa => {
+            let mut fields = sequence(content)?;
+            integer(&mut fields)?;
+            let p = fields.expect(der::INTEGER)?.whole;
+            let q = fields.expect(der::INTEGER)?.whole;
+            let g = fields.expect(der::INTEGER)?.whole;
+            integer(&mut fields)?;
+            let x = fields.expect(der::INTEGER)?.whole;
+            let parameters = der_sequence(&[p, q, g]);
+            (der_sequence(&[&oid(DSA), &parameters]), x.to_vec())
+        }
+        Format::Pkcs8 => {
+            let mut fields = sequence(content)?;
+            integer(&mut fields)?;
+            let algorithm = fields.expect(der::SEQUENCE)?.whole;
+            let inner = fields.expect(der::OCTET_STRING)?.content;
+            let inner = match key.algorithm {
+                Algorithm::Ec(_) => bare_sec1(inner, size)?,
+                _ => inner.to_vec(),
+            };
+            (algorithm.to_vec(), inner)
+        }
+    })
+}
+
+impl PrivateKey {
+    /// The key as `PEM_write_bio_PrivateKey()` writes it: PKCS#8, not
+    /// encrypted. Only `dump ssl cert` is to ask for this.
+    pub fn pem(&self) -> Option<Vec<u8>> {
+        let (algorithm, key) = pkcs8_parts(self).ok()?;
+        let key = der_value(der::OCTET_STRING, &[&key]);
+        let der = der_sequence(&[&[der::INTEGER, 1, 0], &algorithm, &key]);
+        Some(super::pem(b"PRIVATE KEY", &der))
+    }
 }
 
 /// Whether an uncompressed public point is on its curve; true when there is
