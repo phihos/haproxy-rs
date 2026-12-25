@@ -45,6 +45,8 @@ pub struct Start<'a> {
     pub userlists: hap_config::sections::userlist::Userlists,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
+    /// The `ring` sections.
+    pub rings: Vec<hap_config::sections::ring::Ring>,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -73,6 +75,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         http_errors,
         userlists,
         caches,
+        rings,
         mailers,
         env,
         unserved,
@@ -336,6 +339,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
     hap_sample::pattern::number_files(&patterns);
     let default_filters = proxies.default_filters();
+    let log_sections = hap_proxy::LogSections {
+        sinks: std::mem::take(&mut proxies.sample.sinks),
+        rings,
+    };
     let list = std::mem::take(&mut proxies.list);
     let vars = std::mem::take(&mut proxies.sample.vars);
     let runtime = hap_config::dynamic::Runtime::new(
@@ -367,6 +374,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         local_time: process::local_time,
         lua,
         quiet: diag.quiet && !diag.verbose,
+        log_sections,
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
         on_threads_started: Box::new(move || after.seal_process()),
         seed: process::random_seed(),

@@ -68,7 +68,10 @@ pub(crate) fn add(
             format!("{kind} '{name}' uses a non dynamic load balancing method")
         });
         shared.states.add(state);
-        shared.logs.proxies.add(ProxyLog::new(&proxy));
+        shared
+            .logs
+            .proxies
+            .add(ProxyLog::new(&proxy, &shared.logs.sinks));
         let at = shared.proxies.add(proxy);
         (
             at,

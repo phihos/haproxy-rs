@@ -10,26 +10,53 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// What a header says besides the priority and the date.
-pub(super) struct Metadata<'a> {
-    /// `log-send-hostname`
-    pub host: Option<&'a [u8]>,
+/// What a header says besides the priority and the date: C's `metadata`. An
+/// empty field is an absent one.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Metadata<'a> {
+    /// The priority was read from a received message.
+    pub prio: bool,
+    /// The date of a received message, as it was written there.
+    pub time: &'a [u8],
+    /// `log-send-hostname`, or the sender's.
+    pub host: &'a [u8],
     pub tag: &'a [u8],
-    pub pid: u32,
+    pub pid: &'a [u8],
+    pub msgid: &'a [u8],
     /// The structured data of RFC 5424.
     pub structured: &'a [u8],
 }
 
 /// The current date as headers need it.
-pub(super) struct Date {
-    pub local: LocalTime,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock {
+    pub seconds: i64,
     pub micros: u32,
+    pub local: fn(i64) -> LocalTime,
 }
 
+impl Clock {
+    pub fn now(local: fn(i64) -> LocalTime) -> Clock {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Clock {
+            seconds: now.as_secs() as i64,
+            micros: now.subsec_micros(),
+            local,
+        }
+    }
+}
+
+/// `LOG_LEGACYTIME_LEN` and `LOG_ISOTIME_MINLEN`
+pub(super) const LEGACY_TIME: usize = 15;
+pub(super) const ISO_TIME_MIN: usize = 20;
+
 /// `timeofday_as_iso_us()`
-fn iso(out: &mut Vec<u8>, date: &Date) {
-    let tm = &date.local.tm;
-    let utc = hap_core::time::gmtime(date.local.seconds);
+fn iso(out: &mut Vec<u8>, date: &Clock) {
+    let local = (date.local)(date.seconds);
+    let tm = &local.tm;
+    let utc = hap_core::time::gmtime(local.seconds);
     let offset = gmt_offset(tm, &utc);
     let (hours, minutes) = offset.split_at(offset.len().min(3));
     // writing to a `Vec` cannot fail
@@ -46,53 +73,114 @@ fn iso(out: &mut Vec<u8>, date: &Date) {
     );
 }
 
-/// `Jan  1 00:00:00 `
-fn legacy(out: &mut Vec<u8>, date: &Date) {
-    let tm = &date.local.tm;
-    let month = MONTHS.get(tm.month as usize).copied().unwrap_or("Jan");
+fn month_name(month: u32) -> &'static str {
+    MONTHS.get(month as usize).copied().unwrap_or("Jan")
+}
+
+/// `Jan  1 00:00:00 `, from the date of the message if it has one.
+fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
+    if time.len() == LEGACY_TIME {
+        out.extend_from_slice(time);
+        out.push(b' ');
+        return;
+    }
+    if time.len() >= ISO_TIME_MIN {
+        // C computes with `char`, which is signed, into an unsigned month.
+        let digit = |at: usize| i32::from(time[at] as i8) - i32::from(b'0');
+        let month = (10 * digit(5) + digit(6)) as u32;
+        let month = month.saturating_sub(1);
+        if month <= 11 {
+            out.extend_from_slice(month_name(month).as_bytes());
+            let tens = if time[8] == b'0' { b' ' } else { time[8] };
+            out.extend_from_slice(&[b' ', tens, time[9], b' ']);
+            out.extend_from_slice(&time[11..19]);
+            out.push(b' ');
+            return;
+        }
+    }
+    let local = (date.local)(date.seconds);
+    let tm = &local.tm;
     let _ = write!(
         out,
-        "{month} {:2} {:02}:{:02}:{:02} ",
-        tm.day, tm.hour, tm.minute, tm.second
+        "{} {:2} {:02}:{:02}:{:02} ",
+        month_name(tm.month as u32),
+        tm.day,
+        tm.hour,
+        tm.minute,
+        tm.second
     );
 }
 
+/// The date of RFC 5424, from the date of the message if it has one.
+fn timestamp(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
+    if time.len() >= ISO_TIME_MIN {
+        out.extend_from_slice(time);
+        out.push(b' ');
+        return;
+    }
+    if time.len() == LEGACY_TIME
+        && let Some(month) = MONTHS.iter().position(|m| m.as_bytes() == &time[..3])
+    {
+        let local = (date.local)(date.seconds);
+        let tm = &local.tm;
+        // The year has changed since.
+        let year = tm.year - i64::from((tm.month as usize) < month);
+        // `%4d-%02d-%c%cT` must come to eleven bytes.
+        if (0..=9999).contains(&year) {
+            let tens = if time[4] == b' ' { b'0' } else { time[4] };
+            let _ = write!(out, "{year:4}-{:02}-", month + 1);
+            out.extend_from_slice(&[tens, time[5], b'T']);
+            out.extend_from_slice(&time[7..15]);
+            out.extend_from_slice(b"-00:00 ");
+            return;
+        }
+    }
+    iso(out, date);
+}
+
 /// Appends the header of a message of `level` from `facility` in `format` to
-/// `out`. Without a format it is the one for a local syslog server, or that of
-/// RFC 3164 if there is a host name to send.
-pub(super) fn build(
+/// `out`. Without a format it is chosen by what the metadata have.
+pub(crate) fn build(
     out: &mut Vec<u8>,
     format: WireFormat,
     (facility, level): (u8, u8),
     meta: &Metadata<'_>,
-    date: &Date,
+    date: &Clock,
 ) {
     let format = match format {
-        WireFormat::Unset if meta.host.is_some() => WireFormat::Rfc3164,
-        WireFormat::Unset => WireFormat::Local,
+        WireFormat::Unset if !meta.host.is_empty() => {
+            if meta.time == b"-" || meta.time.len() >= ISO_TIME_MIN {
+                WireFormat::Rfc5424
+            } else {
+                WireFormat::Rfc3164
+            }
+        }
+        WireFormat::Unset if !meta.tag.is_empty() => WireFormat::Local,
+        WireFormat::Unset if meta.prio => WireFormat::Priority,
+        WireFormat::Unset => WireFormat::Raw,
         other => other,
     };
     let priority = u32::from(facility) * 8 + u32::from(level);
     match format {
-        WireFormat::Local
-        | WireFormat::Rfc3164
-        | WireFormat::Rfc5424
-        | WireFormat::Priority
-        | WireFormat::Unset => {
+        WireFormat::Local | WireFormat::Rfc3164 | WireFormat::Rfc5424 | WireFormat::Priority => {
             let _ = write!(out, "<{priority}>");
         }
         WireFormat::Timed | WireFormat::Short => {
             let _ = write!(out, "<{level}>");
         }
-        WireFormat::Iso | WireFormat::Raw => {}
+        WireFormat::Iso | WireFormat::Raw | WireFormat::Unset => {}
     }
     match format {
-        WireFormat::Local | WireFormat::Rfc3164 => legacy(out, date),
+        WireFormat::Local | WireFormat::Rfc3164 => legacy(out, meta.time, date),
         WireFormat::Rfc5424 => {
             out.extend_from_slice(b"1 ");
-            iso(out, date);
+            if meta.time == b"-" {
+                out.extend_from_slice(b"- ");
+            } else {
+                timestamp(out, meta.time, date);
+            }
         }
-        WireFormat::Timed | WireFormat::Iso => iso(out, date),
+        WireFormat::Timed | WireFormat::Iso => timestamp(out, meta.time, date),
         _ => {}
     }
     let word = |out: &mut Vec<u8>, text: &[u8]| {
@@ -100,25 +188,36 @@ pub(super) fn build(
         out.push(b' ');
     };
     let tagged = |out: &mut Vec<u8>| {
+        if meta.tag.is_empty() {
+            return;
+        }
         out.extend_from_slice(meta.tag);
-        let _ = write!(out, "[{}]: ", meta.pid);
+        if !meta.pid.is_empty() {
+            out.push(b'[');
+            out.extend_from_slice(meta.pid);
+            out.push(b']');
+        }
+        out.extend_from_slice(b": ");
     };
     match format {
         WireFormat::Rfc3164 => {
-            word(out, meta.host.unwrap_or(b"localhost"));
-            if !meta.tag.is_empty() {
-                tagged(out);
-            }
+            word(
+                out,
+                if meta.host.is_empty() {
+                    b"localhost"
+                } else {
+                    meta.host
+                },
+            );
+            tagged(out);
         }
-        WireFormat::Local if !meta.tag.is_empty() => tagged(out),
+        WireFormat::Local => tagged(out),
         WireFormat::Rfc5424 => {
-            word(out, meta.host.unwrap_or_default());
+            word(out, meta.host);
             word(out, meta.tag);
-            let _ = write!(out, "{} ", meta.pid);
-            word(out, b"");
-            // Trailing spaces of the structured data are dropped.
-            let end = meta.structured.iter().rposition(|&c| c != b' ');
-            word(out, &meta.structured[..end.map_or(0, |at| at + 1)]);
+            word(out, meta.pid);
+            word(out, meta.msgid);
+            word(out, meta.structured);
         }
         _ => {}
     }
@@ -128,20 +227,22 @@ pub(super) fn build(
 mod tests {
     use super::*;
 
-    fn date() -> Date {
+    fn date() -> Clock {
         // Sun, 06 Nov 1994 08:49:37 UTC
-        Date {
-            local: crate::utc(784_111_777),
+        Clock {
+            seconds: 784_111_777,
             micros: 1234,
+            local: crate::utc,
         }
     }
 
     fn header(format: WireFormat, host: Option<&[u8]>) -> String {
         let meta = Metadata {
-            host,
+            host: host.unwrap_or_default(),
             tag: b"haproxy",
-            pid: 7,
-            structured: b"- ",
+            pid: b"7",
+            structured: b"-",
+            ..Metadata::default()
         };
         let mut out = Vec::new();
         build(&mut out, format, (16, 6), &meta, &date());
@@ -169,5 +270,25 @@ mod tests {
         assert_eq!(header(Timed, None), "<6>1994-11-06T08:49:37.001234+00:00 ");
         assert_eq!(header(Iso, None), "1994-11-06T08:49:37.001234+00:00 ");
         assert_eq!(header(Raw, None), "");
+    }
+
+    #[test]
+    fn dates_of_received_messages() {
+        let built = |format, time: &[u8]| {
+            let meta = Metadata {
+                time,
+                ..Metadata::default()
+            };
+            let mut out = Vec::new();
+            build(&mut out, format, (16, 6), &meta, &date());
+            String::from_utf8(out).unwrap()
+        };
+        use WireFormat::*;
+        assert_eq!(
+            built(Rfc3164, b"2026-10-06T01:02:03Z"),
+            "<134>Oct  6 01:02:03 localhost "
+        );
+        assert_eq!(built(Iso, b"Oct  6 01:02:03"), "1994-10-06T01:02:03-00:00 ");
+        assert_eq!(built(Iso, b"Dec  6 01:02:03"), "1993-12-06T01:02:03-00:00 ");
     }
 }

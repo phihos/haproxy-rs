@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
-use hap_config::proxy::logging::{Logger, WireFormat};
+use hap_config::proxy::logging::{LogTarget, Logger, WireFormat};
 use hap_sample::LocalTime;
 use parking_lot::Mutex;
 
@@ -28,7 +28,8 @@ pub(crate) use stream::{
     stream_ended, unique_id,
 };
 
-pub(crate) use sink::{SINKS, Sinks};
+pub(crate) use header::{Clock, Metadata};
+pub(crate) use sink::{Header, Sinks};
 pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
 
@@ -55,9 +56,9 @@ struct Target {
 }
 
 impl Target {
-    fn new(logger: &Logger) -> Target {
+    fn new(logger: &Logger, sinks: &Sinks) -> Target {
         Target {
-            destination: Destination::new(&logger.target),
+            destination: Destination::new(logger, sinks),
             logger: logger.clone(),
             turn: Mutex::default(),
         }
@@ -80,6 +81,15 @@ impl Target {
     }
 }
 
+/// Makes the rings of the `log` lines to stream servers.
+fn implicit_rings<'a>(sinks: &mut Sinks, loggers: impl IntoIterator<Item = &'a Logger>) {
+    for logger in loggers {
+        if matches!(logger.target, LogTarget::Stream(_)) {
+            sinks.implicit(&target::implicit_name(logger), &logger.file, logger.line);
+        }
+    }
+}
+
 /// The logging of one proxy.
 pub(crate) struct ProxyLog {
     targets: Vec<Target>,
@@ -90,13 +100,17 @@ pub(crate) struct ProxyLog {
 }
 
 impl ProxyLog {
-    pub fn new(proxy: &Proxy) -> ProxyLog {
+    pub fn new(proxy: &Proxy, sinks: &Sinks) -> ProxyLog {
         ProxyLog {
-            targets: proxy.logging.loggers.iter().map(Target::new).collect(),
+            targets: targets(&proxy.logging.loggers, sinks),
             needs: needs::of(proxy),
             count: AtomicU32::new(0),
         }
     }
+}
+
+fn targets(loggers: &[Logger], sinks: &Sinks) -> Vec<Target> {
+    loggers.iter().map(|l| Target::new(l, sinks)).collect()
 }
 
 pub(crate) struct Logs {
@@ -127,17 +141,20 @@ fn program_name() -> Vec<u8> {
 }
 
 impl Logs {
-    pub fn new(global: &Global, proxies: &Slots<Proxy>) -> Logs {
+    pub fn new(global: &Global, proxies: &Slots<Proxy>, mut sinks: Sinks) -> Logs {
         let longest = global
             .loggers
             .iter()
             .chain(proxies.iter().flat_map(|p| &p.logging.loggers))
             .map(|l| l.max_len as usize)
             .fold(DEFAULT_LENGTH, usize::max);
+        // The order in which `show events` lists them.
+        let of_proxies = proxies.iter().flat_map(|p| &p.logging.loggers);
+        implicit_rings(&mut sinks, global.loggers.iter().chain(of_proxies));
         Logs {
-            sinks: Sinks::default(),
-            proxies: proxies.iter().map(ProxyLog::new).collect(),
-            global: global.loggers.iter().map(Target::new).collect(),
+            proxies: proxies.iter().map(|p| ProxyLog::new(p, &sinks)).collect(),
+            global: targets(&global.loggers, &sinks),
+            sinks,
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),
             host: global.log_send_hostname.clone(),
@@ -166,26 +183,19 @@ impl Logs {
         self.send_to(targets, level, tag, message, structured, local_time);
     }
 
-    /// A line for the sink `name`, which rings keep with priority and date.
+    /// A line for the sink `name`, without any metadata (`LOG_HEADER_NONE`).
     pub fn event(&self, name: &[u8], message: &[u8], local_time: fn(i64) -> LocalTime) {
-        self.sinks.write(name, message, || {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            let date = header::Date {
-                local: local_time(now.as_secs() as i64),
-                micros: now.subsec_micros(),
-            };
-            let meta = header::Metadata {
-                host: None,
-                tag: b"",
-                pid: 0,
-                structured: b"",
-            };
-            let mut out = Vec::new();
-            header::build(&mut out, WireFormat::Timed, (0, 0), &meta, &date);
-            out
-        });
+        let Some(sink) = self.sinks.find(name) else {
+            return;
+        };
+        let header = Header {
+            format: WireFormat::Unset,
+            facility: 0,
+            level: 0,
+            meta: Metadata::default(),
+            clock: Clock::now(local_time),
+        };
+        sink.write(&header, usize::MAX, message);
     }
 
     /// [`Logs::send`] to the `log` lines of `global`.
@@ -205,19 +215,17 @@ impl Logs {
         // historically some messages end with newlines or zeros
         let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
         let message = &message[..end.map_or(0, |at| at + 1)];
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let date = header::Date {
-            local: local_time(now.as_secs() as i64),
-            micros: now.subsec_micros(),
-        };
-        let meta = header::Metadata {
-            host: self.host.as_deref(),
+        let pid = std::process::id().to_string();
+        // Trailing spaces of the structured data are dropped.
+        let end = structured.iter().rposition(|&c| c != b' ');
+        let meta = Metadata {
+            host: self.host.as_deref().unwrap_or_default(),
             tag: tag.unwrap_or(&self.tag),
-            pid: std::process::id(),
-            structured,
+            pid: pid.as_bytes(),
+            structured: &structured[..end.map_or(0, |at| at + 1)],
+            ..Metadata::default()
         };
+        let clock = Clock::now(local_time);
         let mut number = 0;
         for target in targets {
             let logger = &target.logger;
@@ -228,13 +236,24 @@ impl Logs {
             if message.is_empty() {
                 continue;
             }
-            let format = match logger.format {
-                WireFormat::Unset if self.host.is_some() => WireFormat::Rfc3164,
-                other => other,
-            };
-            let mut line = Vec::new();
             let priority = (logger.facility, level.max(logger.min_level));
-            header::build(&mut line, format, priority, &meta, &date);
+            if let Destination::Ring(at) = target.destination {
+                if let Some(sink) = self.sinks.get(at) {
+                    let header = Header {
+                        format: logger.format,
+                        facility: priority.0,
+                        level: priority.1,
+                        meta,
+                        clock,
+                    };
+                    // Room is left for the line feed a forwarder may add.
+                    let longest = (logger.max_len as usize).saturating_sub(1);
+                    sink.write(&header, longest, message);
+                }
+                continue;
+            }
+            let mut line = Vec::new();
+            header::build(&mut line, logger.format, priority, &meta, &clock);
             line.extend_from_slice(message);
             line.truncate((logger.max_len as usize).saturating_sub(1));
             line.push(b'\n');
@@ -261,11 +280,11 @@ impl Logs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hap_config::proxy::logging::{LogTarget, Sampling};
+    use hap_config::proxy::logging::Sampling;
 
     #[test]
     fn sampled_lines() {
-        let target = Target::new(&Logger {
+        let logger = Logger {
             target: LogTarget::Ring(Vec::new()),
             max_len: 1024,
             format: WireFormat::Unset,
@@ -281,7 +300,8 @@ mod tests {
             line: 0,
             origin: Default::default(),
             ring_number: None,
-        });
+        };
+        let target = Target::new(&logger, &Sinks::default());
         let taken: Vec<bool> = (0..10).map(|_| target.takes()).collect();
         let expected = [true, false, true, false, false];
         assert_eq!(taken, [expected, expected].concat());

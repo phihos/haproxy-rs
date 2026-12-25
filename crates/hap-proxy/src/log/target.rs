@@ -8,8 +8,15 @@ use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixDatagram};
 
-use hap_config::proxy::logging::LogTarget;
+use hap_config::proxy::logging::{LogTarget, Logger};
 use hap_core::addr::Address;
+
+use super::sink::Sinks;
+
+/// The name of the ring of a `log` line to a stream server.
+pub(super) fn implicit_name(logger: &Logger) -> Vec<u8> {
+    format!("ring#{}", logger.ring_number.unwrap_or_default()).into_bytes()
+}
 
 /// Where lines go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +26,9 @@ pub(super) enum Destination {
     /// A name in the abstract namespace, padded to the full length for `abns@`.
     Abstract(Vec<u8>),
     Fd(i32),
-    /// Rings and log backends, with which nothing starts.
+    /// A ring, by its place in the sinks.
+    Ring(usize),
+    /// Log backends and the like, with which nothing starts.
     None,
 }
 
@@ -27,9 +36,20 @@ pub(super) enum Destination {
 const UNIX_PATH: usize = 108;
 
 impl Destination {
-    pub fn new(target: &LogTarget) -> Destination {
-        let LogTarget::Address(parsed) = target else {
-            return Destination::None;
+    pub fn new(logger: &Logger, sinks: &Sinks) -> Destination {
+        let parsed = match &logger.target {
+            LogTarget::Address(parsed) => parsed,
+            LogTarget::Ring(name) => {
+                return sinks
+                    .position(name)
+                    .map_or(Destination::None, Destination::Ring);
+            }
+            LogTarget::Stream(_) => {
+                return sinks
+                    .position(&implicit_name(logger))
+                    .map_or(Destination::None, Destination::Ring);
+            }
+            LogTarget::Backend(_) => return Destination::None,
         };
         let port = parsed.port as u16;
         match &parsed.address {
@@ -104,6 +124,7 @@ pub(super) fn send(destination: &Destination, line: &[u8]) -> io::Result<()> {
             unix(&mut sockets.unix)?.send_to_addr(line, &to).map(drop)
         }
         Destination::Fd(fd) => hap_net::write_line(*fd, line),
-        Destination::None => Ok(()),
+        // The sinks see to rings.
+        Destination::Ring(_) | Destination::None => Ok(()),
     })
 }

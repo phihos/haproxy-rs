@@ -42,6 +42,7 @@ mod lua;
 pub use lua::{Mailers, config_world, mailers};
 mod persistence;
 mod quic;
+mod ring;
 mod runtime;
 mod server;
 mod service;
@@ -161,6 +162,17 @@ pub struct Setup {
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// `-q`, or running in the background.
     pub quiet: bool,
+    /// The sinks, `ring` and `log-forward` sections.
+    pub log_sections: LogSections,
+}
+
+/// What the configuration declares for logs besides the `log` lines of the
+/// proxies.
+#[derive(Debug, Default)]
+pub struct LogSections {
+    /// All sinks in the order they were named.
+    pub sinks: hap_config::sections::ring::Sinks,
+    pub rings: Vec<hap_config::sections::ring::Ring>,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -269,7 +281,11 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         default_filters: std::mem::take(&mut setup.default_filters),
         quiet: setup.quiet,
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
-        logs: log::Logs::new(&global, &proxies),
+        logs: log::Logs::new(
+            &global,
+            &proxies,
+            log::Sinks::new(&setup.log_sections.sinks, &setup.log_sections.rings),
+        ),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
         case_map: Arc::new(case_map(&global)),

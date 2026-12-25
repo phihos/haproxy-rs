@@ -307,7 +307,6 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     });
     rings.current = Some(at);
     context.proxies.sample.sinks.define(name, at);
-    context.not_served(b"ring");
     ErrorCode::empty()
 }
 
@@ -426,6 +425,8 @@ fn backing_file(context: &mut Context, current: Option<usize>, value: &[u8]) -> 
             ],
         );
     }
+    context.not_served(b"backing-file");
+    let ring = &mut context.sections.rings.list[at];
     let path = OsStr::from_bytes(value);
     rotate(path);
     let length = ring.size.saturating_add(4095) & !4095;
@@ -479,6 +480,7 @@ fn server(context: &mut Context, statement: &Statement, current: Option<usize>) 
             &[b"unable to create server '", statement.arg(1), b"'."],
         );
     };
+    context.not_served(b"ring server");
     let mut ring = context.sections.rings.list.remove(at);
     let status = proxy::server_line(context, &mut ring.proxy, statement, "ring");
     context.sections.rings.list.insert(at, ring);

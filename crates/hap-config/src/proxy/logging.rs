@@ -497,9 +497,9 @@ pub(crate) fn parse_logger(
         return Err(msg!("expects <address> and <facility> {} as arguments", or));
     }
     let logger = logger(context, words)?;
-    // Rings, log backends and profiles are not served yet.
+    // Log backends and profiles are not served yet.
     let unserved: Option<&[u8]> = match &logger.target {
-        LogTarget::Ring(_) => Some(b"log ring@"),
+        LogTarget::Ring(_) => None,
         LogTarget::Backend(_) => Some(b"log backend@"),
         LogTarget::Stream(_) => Some(b"log to a stream server"),
         LogTarget::Address(a) if matches!(a.address, Address::Sockpair(_) | Address::Rhttp) => {

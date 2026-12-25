@@ -208,6 +208,7 @@ impl Proxying {
             lua,
             vars: std::mem::take(&mut parser.proxies.sample.vars),
             quiet: false,
+            log_sections: Default::default(),
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
             default_filters: Vec::new(),

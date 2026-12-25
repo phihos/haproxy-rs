@@ -1,117 +1,238 @@
-//! The event sinks: the two in-memory rings, and standard output and error.
-//! C: sink.c: sink_init, sink_write; ring.c
+//! The event sinks: standard output and error, the two built-in rings, those of
+//! the `ring` sections and those made for `log` lines to stream servers.
+//! C: sink.c
 
-use std::collections::VecDeque;
 use std::io::Write as _;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use parking_lot::Mutex;
-use tokio::sync::Notify;
+use hap_config::proxy::logging::WireFormat;
+use hap_config::sections::ring::{Ring as Section, SinkKind, Sinks as Declared};
 
-/// The size of `buf0` and `dpapi`.
-const RING_SIZE: usize = 1 << 20;
+use super::header::{self, Clock, Metadata};
+use crate::ring::Ring;
 
-/// What a ring keeps of a message besides its bytes.
-const OVERHEAD: usize = 3;
-
-/// The longest message a sink takes (`sink->maxlen`, `BUFSIZE`).
+/// The longest message a built-in sink takes (`sink->maxlen`, `BUFSIZE`).
 const MAX_MESSAGE: usize = 16384;
+/// What the storage of the built-in rings holds, and of one made for a server.
+const BUILT_IN_SIZE: u64 = 1_048_576 - 192;
+pub(crate) const IMPLICIT_SIZE: u64 = 16384 - 192;
+/// `LOG_NOTICE`
+const NOTICE: u8 = 5;
 
-/// The names, types and descriptions, as `show events` lists them.
-pub(crate) const SINKS: [(&str, &str, &str); 4] = [
-    ("stdout", "fd", "standard output (fd#1)"),
-    ("stderr", "fd", "standard output (fd#2)"),
-    ("buf0", "buffer", "in-memory ring buffer"),
-    ("dpapi", "buffer", "DPAPI ring buffer"),
-];
-
-#[derive(Debug, Default)]
-struct Kept {
-    messages: VecDeque<Arc<[u8]>>,
-    bytes: usize,
-    /// The number of the oldest one kept.
-    first: u64,
+/// What a message has in front of it, apart from what the sink decides.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Header<'a> {
+    pub format: WireFormat,
+    pub facility: u8,
+    pub level: u8,
+    pub meta: Metadata<'a>,
+    pub clock: Clock,
 }
 
-/// A ring of messages, whose oldest ones make room for new ones.
-#[derive(Debug, Default)]
-pub(crate) struct Ring {
-    kept: Mutex<Kept>,
-    /// Told of each new message.
-    pub added: Notify,
+#[derive(Debug)]
+pub(crate) enum Out {
+    Fd(i32),
+    Ring(Arc<Ring>),
 }
 
-impl Ring {
-    fn write(&self, message: Vec<u8>) {
-        let mut kept = self.kept.lock();
-        kept.bytes += message.len() + OVERHEAD;
-        kept.messages.push_back(message.into());
-        while kept.bytes > RING_SIZE {
-            let Some(old) = kept.messages.pop_front() else {
-                break;
-            };
-            kept.bytes -= old.len() + OVERHEAD;
-            kept.first += 1;
+#[derive(Debug)]
+pub(crate) struct Sink {
+    pub name: Vec<u8>,
+    pub description: Vec<u8>,
+    pub out: Out,
+    /// What the header is made like; `Unset` is as the sender says.
+    format: WireFormat,
+    max_len: usize,
+    /// Twice the messages lost since the last announcement, and one while
+    /// that is made (`ctx.dropped`).
+    dropped: AtomicU32,
+}
+
+impl Sink {
+    fn new(name: &[u8], description: &[u8], out: Out, format: WireFormat) -> Sink {
+        Sink {
+            name: name.to_vec(),
+            description: description.to_vec(),
+            out,
+            format,
+            max_len: usize::MAX,
+            dropped: AtomicU32::new(0),
         }
-        drop(kept);
-        self.added.notify_waiters();
     }
 
-    /// The number the next message will have.
-    pub fn end(&self) -> u64 {
-        let kept = self.kept.lock();
-        kept.first + kept.messages.len() as u64
+    /// The count as `show events` shows it, which is C's: twice the lost ones.
+    pub fn dropped(&self) -> u32 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
-    /// The messages from number `from` on, as far as they are kept, and the
-    /// number to ask for next.
-    pub fn since(&self, from: u64) -> (Vec<Arc<[u8]>>, u64) {
-        let kept = self.kept.lock();
-        let skip = from.saturating_sub(kept.first) as usize;
-        let messages = kept.messages.iter().skip(skip).cloned().collect();
-        (messages, kept.first + kept.messages.len() as u64)
+    pub fn ring(&self) -> Option<&Arc<Ring>> {
+        match &self.out {
+            Out::Ring(ring) => Some(ring),
+            Out::Fd(_) => None,
+        }
+    }
+
+    /// `__sink_write()`: false if the message is lost.
+    fn emit(&self, header: &Header<'_>, longest: usize, message: &[u8]) -> bool {
+        let mut front = Vec::new();
+        if self.format != WireFormat::Raw {
+            let format = match self.format {
+                WireFormat::Unset => header.format,
+                own => own,
+            };
+            let priority = (header.facility, header.level);
+            header::build(&mut front, format, priority, &header.meta, &header.clock);
+        }
+        let longest = longest.min(self.max_len);
+        match &self.out {
+            Out::Ring(ring) => ring.write(&[&front, message], longest),
+            Out::Fd(fd) => {
+                let mut line = [&front[..], message].concat();
+                line.truncate(longest);
+                line.push(b'\n');
+                match fd {
+                    1 => {
+                        let mut out = std::io::stdout();
+                        out.write_all(&line).and_then(|()| out.flush()).is_ok()
+                    }
+                    _ => std::io::stderr().write_all(&line).is_ok(),
+                }
+            }
+        }
+    }
+
+    /// Says how many messages were lost, ahead of the next one
+    /// (`sink_announce_dropped()`). False while that cannot be done.
+    fn announce(&self, header: &Header<'_>) -> bool {
+        let mut dropped = self.dropped.load(Ordering::Acquire);
+        loop {
+            if dropped & 1 != 0 {
+                return false;
+            }
+            match self.dropped.compare_exchange_weak(
+                dropped,
+                dropped | 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(now) => dropped = now,
+            }
+        }
+        let header = Header {
+            level: NOTICE,
+            ..*header
+        };
+        let mut retries = 10;
+        let mut last = 0;
+        let mut count = dropped >> 1;
+        let done = loop {
+            let mut text = String::new();
+            while count > last && retries > 0 {
+                retries -= 1;
+                last = count;
+                text = match count {
+                    1 => "1 event dropped".to_string(),
+                    n => format!("{n} events dropped"),
+                };
+                count = self.dropped.load(Ordering::Acquire) >> 1;
+            }
+            if count == 0 {
+                break true;
+            }
+            last = 0;
+            if !self.emit(&header, usize::MAX, text.as_bytes()) {
+                break false;
+            }
+            self.dropped.fetch_sub(count << 1, Ordering::AcqRel);
+            count = self.dropped.load(Ordering::Acquire) >> 1;
+            if count == 0 {
+                break true;
+            }
+        };
+        self.dropped.fetch_and(!1, Ordering::AcqRel);
+        done
+    }
+
+    /// `sink_write()`
+    pub fn write(&self, header: &Header<'_>, longest: usize, message: &[u8]) {
+        let dropped = self.dropped.load(Ordering::Relaxed);
+        let announced = dropped == 0 || (dropped & 1 == 0 && self.announce(header));
+        if !announced || !self.emit(header, longest, message) {
+            self.dropped.fetch_add(2, Ordering::AcqRel);
+        }
     }
 }
 
+/// All sinks, in the order `show events` lists them.
 #[derive(Debug, Default)]
 pub(crate) struct Sinks {
-    buf0: Ring,
-    dpapi: Ring,
+    list: Vec<Sink>,
 }
 
 impl Sinks {
-    pub fn ring(&self, name: &[u8]) -> Option<&Ring> {
-        match name {
-            b"buf0" => Some(&self.buf0),
-            b"dpapi" => Some(&self.dpapi),
-            _ => None,
+    /// The built-in ones and those the configuration declares.
+    pub fn new(declared: &Declared, sections: &[Section]) -> Sinks {
+        let mut list = Vec::new();
+        for sink in declared.list() {
+            let (out, format, max_len) = match sink.kind {
+                SinkKind::Descriptor(fd) => (Out::Fd(fd.into()), WireFormat::Raw, MAX_MESSAGE),
+                SinkKind::Buffer => (
+                    Out::Ring(Arc::new(Ring::new(BUILT_IN_SIZE))),
+                    WireFormat::Timed,
+                    MAX_MESSAGE,
+                ),
+                SinkKind::Ring(at) => {
+                    let section = &sections[at];
+                    let max_len = match section.max_len {
+                        u32::MAX => usize::MAX,
+                        length => length as usize,
+                    };
+                    (
+                        Out::Ring(Arc::new(Ring::new(section.size))),
+                        section.format,
+                        max_len,
+                    )
+                }
+                // The start has refused one nothing defines.
+                SinkKind::Forward => continue,
+            };
+            let mut made = Sink::new(&sink.name, &sink.description, out, format);
+            made.max_len = max_len;
+            list.push(made);
         }
+        Sinks { list }
     }
 
-    /// Writes `message` to the sink `name`. `header` is what a ring puts in
-    /// front, made only for one.
-    pub fn write(&self, name: &[u8], message: &[u8], header: impl FnOnce() -> Vec<u8>) {
-        let cut = |room: usize| &message[..message.len().min(room)];
-        match name {
-            // A sink which cannot be written to loses the message.
-            b"stdout" => {
-                let line = [cut(MAX_MESSAGE), b"\n"].concat();
-                let _ = std::io::stdout().write_all(&line);
-                let _ = std::io::stdout().flush();
-            }
-            b"stderr" => {
-                let line = [cut(MAX_MESSAGE), b"\n"].concat();
-                let _ = std::io::stderr().write_all(&line);
-            }
-            _ => {
-                let Some(ring) = self.ring(name) else {
-                    return;
-                };
-                let mut line = header();
-                line.extend_from_slice(cut(MAX_MESSAGE.saturating_sub(line.len())));
-                ring.write(line);
-            }
-        }
+    pub fn position(&self, name: &[u8]) -> Option<usize> {
+        self.list.iter().position(|s| s.name == name)
+    }
+
+    /// The ring a `log` line to a stream server gets, made for the first of its
+    /// copies (`sink_new_from_logger()`).
+    pub fn implicit(&mut self, name: &[u8], file: &[u8], line: u32) -> usize {
+        self.position(name).unwrap_or_else(|| {
+            let mut description = b"created from log directive declared into '".to_vec();
+            description.extend_from_slice(file);
+            description.extend(format!("' at line {line}").into_bytes());
+            let out = Out::Ring(Arc::new(Ring::new(IMPLICIT_SIZE)));
+            self.list
+                .push(Sink::new(name, &description, out, WireFormat::Unset));
+            self.list.len() - 1
+        })
+    }
+
+    pub fn list(&self) -> &[Sink] {
+        &self.list
+    }
+
+    pub fn get(&self, at: usize) -> Option<&Sink> {
+        self.list.get(at)
+    }
+
+    pub fn find(&self, name: &[u8]) -> Option<&Sink> {
+        self.position(name).and_then(|at| self.get(at))
     }
 }
 
@@ -119,18 +240,41 @@ impl Sinks {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_oldest_messages_make_room() {
-        let sinks = Sinks::default();
-        let message = vec![b'x'; 1000];
-        for _ in 0..2000 {
-            sinks.write(b"buf0", &message, Vec::new);
+    fn header() -> Header<'static> {
+        Header {
+            format: WireFormat::Unset,
+            facility: 0,
+            level: 0,
+            meta: Metadata::default(),
+            clock: Clock {
+                seconds: 0,
+                micros: 0,
+                local: crate::utc,
+            },
         }
-        let ring = sinks.ring(b"buf0").expect("ring");
-        let (kept, next) = ring.since(0);
-        assert_eq!(next, 2000);
-        assert_eq!(kept.len(), RING_SIZE / (1000 + OVERHEAD));
-        assert_eq!(ring.since(next).0.len(), 0);
-        assert_eq!(ring.since(next - 1).0.len(), 1);
+    }
+
+    #[test]
+    fn lost_messages_are_announced() {
+        let ring = Arc::new(Ring::new(60));
+        let sink = Sink::new(b"r", b"r", Out::Ring(ring.clone()), WireFormat::Raw);
+        let mut reader = crate::ring::Reader::attach(&ring).unwrap();
+        reader.read(false, |_| crate::ring::Took::Message);
+        for _ in 0..6 {
+            sink.write(&header(), usize::MAX, &[b'x'; 20]);
+        }
+        assert_eq!(sink.dropped(), 8);
+        let mut got = Vec::new();
+        let mut take = |m: &[u8]| {
+            got.push(m.to_vec());
+            crate::ring::Took::Message
+        };
+        reader.read(false, &mut take);
+        sink.write(&header(), usize::MAX, b"y");
+        reader.read(false, &mut take);
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[2], b"4 events dropped");
+        assert_eq!(got[3], b"y");
+        assert_eq!(sink.dropped(), 0);
     }
 }

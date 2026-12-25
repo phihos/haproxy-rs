@@ -30,7 +30,7 @@ use std::time::Duration;
 use hap_net::Transport;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::yield_now;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::h1::write_all;
 use crate::runtime::Shared;
@@ -77,28 +77,44 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                     let last = command.last;
                     let mut out = match client.execute(&command) {
                         Reply::Follow(mut follow) => {
+                            let room = client.shared.global.tune.bufsize as usize;
+                            // With `-u`, how long a client which has closed
+                            // its side is waited for without news.
+                            let mut left: Option<Instant> = None;
                             let waited = loop {
+                                let ring = follow.reader.ring().clone();
+                                let added = ring.added.notified();
+                                tokio::pin!(added);
+                                added.as_mut().enable();
                                 let mut part = Vec::new();
-                                let ring = client.shared.logs.sinks.ring(&follow.sink);
-                                let added = ring.map(|ring| ring.added.notified());
-                                follow.read(&client.shared, &mut part);
-                                if !follow.wait {
+                                let ended = follow.read(&mut part, room);
+                                if ended && !follow.wait {
                                     break Ok(part);
                                 }
                                 if write_all(&mut writer, &part, client.timeout).await.is_err() {
                                     break Err(());
                                 }
-                                let Some(added) = added else {
-                                    break Ok(Vec::new());
-                                };
+                                if !part.is_empty() && left.is_some() {
+                                    left = client.timeout.map(|t| Instant::now() + t);
+                                }
+                                if !ended {
+                                    continue;
+                                }
                                 tokio::select! {
                                     () = added => {}
                                     // Any key stops it, as does the end.
-                                    read = reader.read(&mut chunk) => match read {
+                                    read = reader.read(&mut chunk), if left.is_none() => match read {
                                         Ok(n) if n > 0 && follow.uninterruptible => {}
                                         Ok(n) if n > 0 => break Ok(Vec::new()),
-                                        _ => break Err(()),
+                                        Ok(_) if follow.uninterruptible && client.timeout.is_some() => {
+                                            left = client.timeout.map(|t| Instant::now() + t);
+                                        }
+                                        Ok(_) => break Ok(Vec::new()),
+                                        Err(_) => break Err(()),
                                     },
+                                    () = sleep_until(left.unwrap_or_else(Instant::now)), if left.is_some() => {
+                                        break Ok(Vec::new());
+                                    }
                                 }
                             };
                             match waited {
