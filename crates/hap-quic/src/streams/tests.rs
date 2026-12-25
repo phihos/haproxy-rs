@@ -1,3 +1,218 @@
 //! Unit tests of the streams.
 
+mod limits;
+mod link;
 mod replay;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::*;
+use crate::frame::Frames;
+use crate::packet::PacketType;
+
+const BUFSIZE: u32 = 1024;
+
+fn settings() -> Settings {
+    Settings {
+        bufsize: BUFSIZE,
+        max_frame_loss: 10,
+        max_total_streams: 0,
+        elasticity: None,
+    }
+}
+
+/// Transport parameters with these limits of data: of the connection and of
+/// each stream, and of bidirectional streams.
+fn parameters(data: u64, stream: u64, bidi: u64) -> TransportParameters {
+    TransportParameters {
+        initial_max_data: data,
+        initial_max_stream_data_bidi_local: stream,
+        initial_max_stream_data_bidi_remote: stream,
+        initial_max_stream_data_uni: stream,
+        initial_max_streams_bidi: bidi,
+        initial_max_streams_uni: 3,
+        ..TransportParameters::default()
+    }
+}
+
+/// A mux of `side` which announced `local` and was told `peer`.
+fn mux(
+    side: Side,
+    local: &TransportParameters,
+    peer: &TransportParameters,
+    settings: Settings,
+) -> Mux {
+    let mut mux = Mux::new(side, local, settings);
+    mux.peer_parameters(peer);
+    mux.set_window(1 << 20);
+    mux
+}
+
+fn frames(bytes: &[u8]) -> Vec<Frame<'_>> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    Frames::new(bytes, PacketType::OneRtt, Side::Client, 0)
+        .map(|f| f.expect("a frame"))
+        .collect()
+}
+
+/// All that one call of `fill` gives.
+fn fill(mux: &mut Mux, room: usize) -> (Vec<u8>, Vec<Record>) {
+    let mut bytes = Vec::new();
+    let mut records = Vec::new();
+    mux.fill(room, &mut bytes, &mut records);
+    assert!(bytes.len() <= room);
+    (bytes, records)
+}
+
+#[test]
+fn elasticity_shares_streams_between_connections() {
+    let committed = Arc::new(AtomicU32::new(0));
+    let elasticity = Elasticity {
+        percent: 200,
+        thread_groups: 1,
+        committed: committed.clone(),
+        load: Arc::new(|| Load {
+            hard_max_connections: 100,
+            connections: 1,
+        }),
+    };
+    // Nothing is committed: all 100 may be had.
+    assert_eq!(elasticity.max_streams(100), 100);
+    committed.store(100, Ordering::Relaxed);
+    assert_eq!(elasticity.max_streams(100), 1);
+    committed.store(60, Ordering::Relaxed);
+    assert_eq!(elasticity.max_streams(100), 40);
+    // Each connection which may still come is left one.
+    committed.store(99, Ordering::Relaxed);
+    assert_eq!(elasticity.max_streams(100), 2);
+    assert_eq!(elasticity.max_streams(1), 1);
+
+    let mut local = parameters(1000, 1000, 100);
+    committed.store(60, Ordering::Relaxed);
+    elasticity.cap(&mut local);
+    assert_eq!(local.initial_max_streams_bidi, 40);
+    let server = Mux::new(
+        Side::Server,
+        &local,
+        Settings {
+            elasticity: Some(elasticity.clone()),
+            ..settings()
+        },
+    );
+    assert_eq!(committed.load(Ordering::Relaxed), 60 + 39);
+    drop(server);
+    assert_eq!(committed.load(Ordering::Relaxed), 60);
+}
+
+#[test]
+fn a_lost_frame_is_sent_again_without_what_was_acknowledged() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    assert_eq!(client.write(id, &[1; 300], true), 300);
+    let (_, first) = fill(&mut client, 100);
+    let (_, second) = fill(&mut client, 1000);
+    assert!(!client.wants_to_send());
+    assert!(client.lost(first[0].clone()));
+    assert!(client.has_lost());
+    // The second half is acknowledged: nothing of it is sent again.
+    client.acked(second[0].clone());
+    assert!(client.is_acked(&second[0]));
+    let mut bytes = Vec::new();
+    let mut records = Vec::new();
+    client.fill_lost(1000, &mut bytes, &mut records);
+    let [Frame::Stream(s)] = frames(&bytes)[..] else {
+        panic!("one frame");
+    };
+    assert_eq!((s.offset, s.data.len() < 100, s.fin), (0, true, false));
+    client.acked(records.remove(0));
+    assert!(client.is_acked(&first[0]));
+    assert!(!client.has_lost());
+}
+
+#[test]
+fn a_probe_and_its_original_share_the_acknowledgement() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    client.write(id, b"hello", true);
+    let (bytes, records) = fill(&mut client, 1000);
+    let mut again = Vec::new();
+    let mut copies = Vec::new();
+    client.resend(&records[0], 1000, &mut again, &mut copies);
+    assert_eq!(again, bytes);
+    assert!(!client.is_acked(&records[0]));
+    client.acked(copies.remove(0));
+    assert!(client.is_acked(&records[0]));
+    // Lost after all: nothing to do.
+    assert!(client.lost(records[0].clone()));
+    assert!(!client.has_lost());
+}
+
+#[test]
+fn a_frame_lost_too_often_closes() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    client.write(id, b"hello", false);
+    let (_, mut records) = fill(&mut client, 1000);
+    for loss in 1..10 {
+        assert!(client.lost(records.remove(0)), "{loss}");
+        client.fill_lost(1000, &mut Vec::new(), &mut records);
+    }
+    assert!(!client.lost(records.remove(0)));
+}
+
+#[test]
+fn a_critical_stream_closes_the_connection() {
+    let limits = parameters(100_000, 10_000, 4);
+    for frame in [
+        Frame::ResetStream {
+            id: 2,
+            code: 0,
+            final_size: 0,
+        },
+        Frame::StopSending { id: 3, code: 0 },
+    ] {
+        let mut server = mux(Side::Server, &limits, &limits, settings());
+        // The peer's control stream and ours.
+        let data = Frame::Stream(crate::frame::Stream {
+            id: 2,
+            offset: 0,
+            fin: false,
+            with_length: true,
+            data: b"x",
+        });
+        server.receive(&data).expect("accepted");
+        assert_eq!(server.open(false), Ok(3));
+        server.set_critical(2, 0x104);
+        server.set_critical(3, 0x104);
+        assert_eq!(
+            server.receive(&frame),
+            Err(Refused::Close(ConnectionError::application(0x104)))
+        );
+    }
+}
+
+#[test]
+fn the_last_stream_of_a_connection_is_told() {
+    let limits = parameters(100_000, 10_000, 2);
+    let mut server = mux(
+        Side::Server,
+        &limits,
+        &limits,
+        Settings {
+            max_total_streams: 2,
+            ..settings()
+        },
+    );
+    for (id, last) in [(0, false), (4, true)] {
+        server
+            .receive(&Frame::MaxStreamData { id, max: 1 })
+            .expect("opens it");
+        assert_eq!(server.attach(id), last);
+    }
+}
