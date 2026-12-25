@@ -1,0 +1,15 @@
+title = "CONNECT over HTTP/2 whose client sends trailers: the server is not always closed"
+status = "ready"
+priority = 1
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/cli/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_frt_handle_headers(), trailers of a tunnel", "src/mux_h1.c", "src/stream.c", "src/proxy.c, src/server.c: purge"]
+vtc = ["reg-tests/http-messaging/connect_tunnels.vtc"]
+details = """
+Counted with flaky.py of compare-with-reference, binaries in turn under load:
+- connect_tunnels.vtc: the reference never failed in 140 runs, ours in 7 to 12 of 120, builds of the last days alike: "s1 Expected close: timeout". Its first client sends CONNECT over HTTP/2, data, and then trailers before the server has answered; the server must see the connection
+  closed at once, and now and then does not. Find the order of events which loses the end, and prove it with the test (none in 500 runs) and with a script of your own which varies the pauses between the frames.
+- cli_purge_backend.vtc: about 23 of 1,030 for ours, 3 of 417 for the reference, "resp.status failed" at c1. Take 1,000 runs each with one profile; if the difference holds, find it, else say so.
+Then the same question for the other tests which `port parity` ever called flaky (failing.json of the git history): which fail more often on ours than on the reference?
+"""

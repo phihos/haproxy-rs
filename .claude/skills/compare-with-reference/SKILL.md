@@ -284,3 +284,8 @@ older build goes into a directory of its own), or nearly every case differs.
 - Closed output: give both a pipe whose read end is closed as stdout and stderr and compare the exit status (-13 where
   the reference dies by `SIGPIPE`; it ignores the signal only after the configuration has been read).
 - Files the process makes: run it under several `umask`s and compare `st_mode`, not only the content.
+
+## A test that fails now and then
+
+`scripts/flaky.py TEST SECONDS WORKERS ref=... main=... new=...` runs it in turn on copies of the binaries under one load. Two faults of ours passed for noise
+until at least 100 runs each were counted. Only a rate like the reference's is a race of the test.
