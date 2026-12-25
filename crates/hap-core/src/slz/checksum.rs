@@ -35,7 +35,7 @@ const fn crc_tables() -> [[u32; 256]; 8] {
 /// CRC-32 of gzip, eight bytes at a time. `crc` is the value of the data
 /// before, 0 at the start.
 // C: slz_crc32_by4. `hash::crc32` cannot be continued and takes a byte at a time.
-pub(super) fn crc32(crc: u32, data: &[u8]) -> u32 {
+pub(crate) fn crc32(crc: u32, data: &[u8]) -> u32 {
     let at = |table: usize, value: u32| CRC_TABLES[table][(value & 0xff) as usize];
     let mut crc = !crc;
     let (words, tail) = data.as_chunks::<8>();
@@ -65,7 +65,7 @@ const ADLER_RUN: usize = 5552;
 
 /// Adler-32 of zlib, 1 at the start.
 // C: slz_adler32_block
-pub(super) fn adler32(sum: u32, data: &[u8]) -> u32 {
+pub(crate) fn adler32(sum: u32, data: &[u8]) -> u32 {
     let mut a = sum & 0xffff;
     let mut b = sum >> 16;
     for run in data.chunks(ADLER_RUN) {

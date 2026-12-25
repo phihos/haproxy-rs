@@ -15,6 +15,7 @@ pub mod features;
 pub mod fingerprint;
 pub mod freq;
 pub mod hash;
+pub mod inflate;
 pub mod ip;
 pub mod number;
 pub mod slots;

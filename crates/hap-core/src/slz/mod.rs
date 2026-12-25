@@ -12,7 +12,7 @@
 //! of the data. `flush` makes all of it decodable, `finish` ends the stream.
 
 mod block;
-mod checksum;
+pub(crate) mod checksum;
 mod event;
 mod fixed;
 mod matcher;
