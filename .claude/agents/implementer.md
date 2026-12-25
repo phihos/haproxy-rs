@@ -65,3 +65,6 @@ nothing is needed): the commit, what works now, what in the item is still missin
 that differs from C only because Rust-only dependencies leave no alternative.
 - The configuration check of `port/configs/lua-keywords.cfg` prints a clock time (`358/030344`), which differs when the second changes between the two runs. If that
   is the only difference, run `port.py check` again; leave the case and the gate as they are. Every other difference there is real.
+- This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
+  memory, requests or users mixed up), nothing in the repository describes it: no code comment, test, skill or commit message says more than that ours differs there. Put the
+  trigger and what you saw into your report. Faults that need a broken configuration may be described.

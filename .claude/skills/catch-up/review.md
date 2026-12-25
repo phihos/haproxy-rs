@@ -44,3 +44,6 @@ shows while others run load tests is measured again before it counts.
 
 `port merge` runs the gates in the implementer's worktree and then deletes it with its branch. Merge only what is handed in and at rest, never while its author
 goes on working there: the next part is an item of its own, with a new worktree.
+
+Before a merge, read the branch's skills, tests, comments and commit messages for faults of the reference that a remote peer could use. The repository is
+public: they are worded as "ours differs there", and the details go to the owner by message. The same holds for items, lessons and `docs/`.
