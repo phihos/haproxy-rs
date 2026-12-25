@@ -288,6 +288,10 @@ impl TraceFilter {
 }
 
 impl Filter for TraceFilter {
+    fn id(&self) -> Vec<u8> {
+        b"trace filter".to_vec()
+    }
+
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Attached => {

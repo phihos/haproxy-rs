@@ -120,14 +120,14 @@ fn reset_code(smp: &mut Sample, ctx: &mut dyn Context, server: bool) -> bool {
 }
 
 /// The text of `last_entity` and `waiting_entity`.
-fn entity_text(entity: Entity<'_>) -> Vec<u8> {
+fn entity_text(entity: Entity) -> Vec<u8> {
     match entity {
         Entity::Rule { file, line } => {
-            let mut text = file.to_vec();
+            let mut text = file;
             text.extend_from_slice(format!(":{line}").as_bytes());
             text
         }
-        Entity::Filter(id) => id.to_vec(),
+        Entity::Filter(id) => id,
         Entity::BufferRequest => b"http-buffer-request".to_vec(),
     }
 }

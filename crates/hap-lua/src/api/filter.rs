@@ -46,7 +46,17 @@ pub struct FilterClassInfo {
 
 /// The copy of a filter's class which one `filter` line of a proxy has.
 #[derive(Debug)]
-pub struct FilterConf(Ref);
+pub struct FilterConf {
+    class: Ref,
+    /// The `id` the class has, if it is a string (`FLT_ID`).
+    id: Option<Vec<u8>>,
+}
+
+impl FilterConf {
+    pub fn id(&self) -> Option<&[u8]> {
+        self.id.as_deref()
+    }
+}
 
 /// The instance of one stream.
 #[derive(Debug)]
@@ -208,7 +218,14 @@ impl State {
             .lua
             .call_hosted(parse, &[Value::Table(copy), Value::Table(list)], host)
         {
-            Ok(_) => Ok(FilterConf(anchor)),
+            Ok(_) => {
+                let id = self.lua.index_field(copy, "id", host);
+                let id = match id {
+                    Ok(id @ Value::Str(_)) => self.lua.bytes(id).map(<[u8]>::to_vec),
+                    _ => None,
+                };
+                Ok(FilterConf { class: anchor, id })
+            }
             Err(error) => {
                 self.lua.release(anchor);
                 let what: &[u8] = match error.kind {
@@ -230,7 +247,7 @@ impl State {
         host: &mut dyn Host,
     ) -> Result<Option<FilterObject>, FilterError> {
         self.with_memory(|state| {
-            let Value::Table(class) = state.lua.deref_ref(&conf.0) else {
+            let Value::Table(class) = state.lua.deref_ref(&conf.class) else {
                 return Ok(None);
             };
             let new = state

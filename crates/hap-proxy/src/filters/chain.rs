@@ -25,6 +25,8 @@ use super::body::Body;
 use super::{Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, lua, trace};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
+use crate::stream::context::Entities;
+use hap_sample::Entity;
 
 /// The filters of a stream, shared by its two directions.
 pub(crate) type Filters = Rc<Chain>;
@@ -76,6 +78,7 @@ struct State {
 }
 
 pub(crate) struct Chain {
+    entities: Rc<Entities>,
     filters: RefCell<Vec<Slot>>,
     state: RefCell<State>,
     /// A script's filter is among them: its callbacks need the stream.
@@ -154,6 +157,10 @@ pub(crate) fn attach_backend(
     Ok(())
 }
 
+fn entity(filter: &Slot) -> Entity {
+    Entity::Filter(filter.borrow().id())
+}
+
 impl Chain {
     fn new(shared: &Shared, frontend: usize, target: &mut dyn Target) -> Chain {
         let info = StreamInfo {
@@ -162,6 +169,7 @@ impl Chain {
             ..StreamInfo::default()
         };
         Chain {
+            entities: target.entities().clone(),
             filters: RefCell::default(),
             state: RefCell::default(),
             scripted: std::cell::Cell::new(false),
@@ -395,11 +403,17 @@ impl Chain {
     ) -> Result<Step, Failed> {
         let side = side(direction);
         let from = self.state.borrow().flows[side].resume;
+        self.entities.resume_filters();
         for (number, &at) in list.iter().enumerate().skip(from) {
             let Some(filter) = self.filter(at) else {
                 continue;
             };
             let step = f(filter.borrow_mut().as_mut(), at);
+            match step {
+                Ok(Step::Done) => {}
+                Ok(Step::Wait) => self.entities.waits(entity(&filter)),
+                Err(_) => self.entities.interrupted(entity(&filter)),
+            }
             if !matches!(step, Ok(Step::Done)) {
                 self.state.borrow_mut().flows[side].resume = if step.is_ok() { number } else { 0 };
                 return step;
@@ -627,6 +641,7 @@ impl Chain {
                     passed[at] = upto;
                 }
                 Err(error) => {
+                    self.entities.interrupted(entity(&filter));
                     failed = Some(error);
                     break;
                 }
@@ -716,6 +731,7 @@ impl Chain {
                     passed[at] = upto;
                 }
                 Err(error) => {
+                    self.entities.interrupted(entity(&filter));
                     result = Err(error);
                     break;
                 }

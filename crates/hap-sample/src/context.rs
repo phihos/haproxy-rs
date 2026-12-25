@@ -270,12 +270,12 @@ pub trait Context {
     }
 
     /// The last rule or filter which interrupted the processing.
-    fn last_entity(&self) -> Option<Entity<'_>> {
+    fn last_entity(&self) -> Option<Entity> {
         None
     }
 
     /// The one which was waiting to go on.
-    fn waiting_entity(&self) -> Option<Entity<'_>> {
+    fn waiting_entity(&self) -> Option<Entity> {
         None
     }
 
@@ -526,15 +526,13 @@ pub struct Mux {
 }
 
 /// What `last_entity` and `waiting_entity` name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entity<'a> {
-    Rule {
-        file: &'a [u8],
-        line: u32,
-    },
-    /// The id of a filter.
-    Filter(&'a [u8]),
-    /// `http-buffer-request` waiting for the body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entity {
+    /// The rule written there.
+    Rule { file: Vec<u8>, line: u32 },
+    /// A filter, by its identifier.
+    Filter(Vec<u8>),
+    /// The wait for the request's body (`option http-buffer-request`).
     BufferRequest,
 }
 

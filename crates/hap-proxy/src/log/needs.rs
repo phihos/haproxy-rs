@@ -125,6 +125,52 @@ fn each_format(section: &Proxy, see: &mut dyn FnMut(&LogFormat)) {
     }
 }
 
+/// What the sample expressions of a proxy tell.
+#[derive(Default)]
+struct Evaluated {
+    /// A format has one.
+    any: bool,
+    /// An expression or a condition reads HTTP.
+    http: bool,
+}
+
+impl Evaluated {
+    fn see(&mut self, format: &LogFormat) {
+        for node in &format.nodes {
+            if let Node::Expr(expr, _) = node {
+                self.any = true;
+                self.http |= expr.fetch.use_bits & use_::HTTP_ANY != 0;
+            }
+        }
+    }
+
+    fn conditions(&mut self, section: &Proxy) {
+        let tcp = &section.tcp;
+        let lists = [
+            &section.http_request,
+            &section.http_response,
+            &section.http_after_response,
+            &section.redirects,
+            &tcp.content,
+            &tcp.response,
+        ];
+        let conditions = lists
+            .into_iter()
+            .flatten()
+            .filter_map(|rule| rule.condition.as_ref())
+            .chain(
+                section
+                    .switching_rules
+                    .iter()
+                    .filter_map(|r| r.condition.as_ref()),
+            )
+            .chain(section.server_rules.iter().map(|r| &r.condition));
+        self.http |= conditions
+            .into_iter()
+            .any(|c| c.use_bits & use_::HTTP_ANY != 0);
+    }
+}
+
 /// What a frontend waits for before it logs.
 pub(super) fn of(proxy: &Proxy) -> Needs {
     let logging = &proxy.logging;
@@ -134,14 +180,28 @@ pub(super) fn of(proxy: &Proxy) -> Needs {
         &logging.unique_id,
         &logging.error,
     ];
+    let mut evaluated = Evaluated::default();
     let mut needs = lines
         .into_iter()
         .filter_map(|l| l.as_ref()?.compiled.as_deref())
-        .fold(Needs::INIT, |all, l| all | format(l));
+        .fold(Needs::INIT, |all, l| {
+            evaluated.see(l);
+            all | format(l)
+        });
     // The formats written elsewhere in the proxy count too, and those of its
     // `defaults` section (`lf_expr_postcheck`).
     for section in proxy.rules_from.as_deref().into_iter().chain([proxy]) {
-        each_format(section, &mut |l| needs |= format(l));
+        each_format(section, &mut |l| {
+            evaluated.see(l);
+            needs |= format(l);
+        });
+        evaluated.conditions(section);
+    }
+    // Once a proxy handles HTTP for anything, each sample expression of its
+    // formats waits for the request (`px->http_needed`), and so
+    // `capture.req.*` work.
+    if evaluated.any && evaluated.http {
+        needs |= Needs::REQ;
     }
     let inherited = proxy.rules_from.iter().flat_map(|d| &d.http_request);
     let captured_by_rule = inherited

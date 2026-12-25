@@ -108,6 +108,12 @@ pub(crate) struct MuxFacts {
 }
 
 impl MuxFacts {
+    /// With the code `left` behind by a stream which is gone.
+    pub fn or_abort(mut self, left: &Cell<Option<u64>>) -> MuxFacts {
+        self.abort = self.abort.or(left.get());
+        self
+    }
+
     /// HTTP/1 carries one stream at a time, numbered by those before it.
     pub fn h1(before: u32) -> MuxFacts {
         MuxFacts {

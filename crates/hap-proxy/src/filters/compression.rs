@@ -548,6 +548,13 @@ impl CompressionFilter {
 }
 
 impl Filter for CompressionFilter {
+    fn id(&self) -> Vec<u8> {
+        match self.direction {
+            Direction::Request => b"comp-req filter".to_vec(),
+            Direction::Response => b"comp-res filter".to_vec(),
+        }
+    }
+
     fn request_selected(&mut self, request: &mut Message) {
         if self.direction == Direction::Response {
             let proxies = both(&self.shared, self.backend, self.frontend);

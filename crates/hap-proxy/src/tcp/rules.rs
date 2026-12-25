@@ -118,6 +118,7 @@ pub fn run(
                     Some(true) => {}
                 }
             }
+            stream.entities.resume();
             match &rule.action {
                 Action::Lua { name, args } => {
                     let kind = match direction {
@@ -132,36 +133,46 @@ pub fn run(
                         Some(Step::Wait(wake)) => {
                             at.resume = true;
                             at.wake = Some(wake);
-                            return Verdict::Wait;
+                            return stream.rule_waits(rule);
                         }
-                        Some(Step::Stop | Step::Done) => return Verdict::Accept,
-                        Some(Step::Deny) => return Verdict::Reject,
-                        Some(Step::Failed) => return Verdict::Broken { internal: true },
-                        Some(Step::Invalid) => return Verdict::Broken { internal: false },
-                        Some(Step::Abandon) => return Verdict::Abandon,
+                        Some(Step::Stop | Step::Done) => {
+                            return stream.interrupted(rule, Verdict::Accept);
+                        }
+                        Some(Step::Deny) => return stream.interrupted(rule, Verdict::Reject),
+                        Some(Step::Failed) => {
+                            return stream.interrupted(rule, Verdict::Broken { internal: true });
+                        }
+                        Some(Step::Invalid) => {
+                            return stream.interrupted(rule, Verdict::Broken { internal: false });
+                        }
+                        Some(Step::Abandon) => return stream.interrupted(rule, Verdict::Abandon),
                         Some(Step::Answer(message)) => {
                             stream.script_reply = Some(message);
-                            return Verdict::Scripted;
+                            return stream.interrupted(rule, Verdict::Scripted);
                         }
-                        Some(Step::Quit) => return Verdict::Scripted,
+                        Some(Step::Quit) => return stream.interrupted(rule, Verdict::Scripted),
                     }
                 }
                 Action::UseService(Service::Lua(name)) => {
                     let Some(service) = crate::lua::service(stream, name) else {
-                        return Verdict::Broken { internal: true };
+                        return stream.interrupted(rule, Verdict::Broken { internal: true });
                     };
                     stream.use_service(service);
-                    return Verdict::Accept;
+                    return stream.interrupted(rule, Verdict::Accept);
                 }
                 Action::SetBandwidthLimit(rule) => {
                     let options = options | opt::FINAL;
                     crate::filters::set_bandwidth_limit(proxy, rule, options, stream);
                 }
-                Action::Allow => return Verdict::Accept,
-                Action::Reject => return Verdict::Reject,
-                Action::Close => return Verdict::CloseServer,
-                Action::SilentDrop { rst_ttl } => return Verdict::Drop(*rst_ttl),
-                Action::SwitchToHttp { .. } => return Verdict::SwitchToHttp,
+                Action::Allow => return stream.interrupted(rule, Verdict::Accept),
+                Action::Reject => return stream.interrupted(rule, Verdict::Reject),
+                Action::Close => return stream.interrupted(rule, Verdict::CloseServer),
+                Action::SilentDrop { rst_ttl } => {
+                    return stream.interrupted(rule, Verdict::Drop(*rst_ttl));
+                }
+                Action::SwitchToHttp { .. } => {
+                    return stream.interrupted(rule, Verdict::SwitchToHttp);
+                }
                 Action::ExpectProxy => expect.proxy = true,
                 Action::ExpectNetscalerCip => expect.netscaler_cip = true,
                 Action::Capture { expr, slot } => {
@@ -180,7 +191,7 @@ pub fn run(
                     if let Some((index, sample)) = sample {
                         if sample.flags & flag::MAY_CHANGE != 0 && !finality.actions {
                             at.resume = true;
-                            return Verdict::Wait;
+                            return stream.rule_waits(rule);
                         }
                         let value = sample.data.bytes();
                         stream.set_capture(direction, index as usize, value);
@@ -239,11 +250,11 @@ pub fn run(
                     };
                     if stream.table_action(&rule.action, proxy, source, finality.actions) {
                         at.resume = true;
-                        return Verdict::Wait;
+                        return stream.rule_waits(rule);
                     }
                 }
                 // Nothing else is served; a start refuses it.
-                _ => return Verdict::Reject,
+                _ => return stream.interrupted(rule, Verdict::Reject),
             }
             at.rule += 1;
         }
@@ -290,6 +301,20 @@ fn set_address(client: &mut hap_sample::Addresses, part: AddressPart, data: &Dat
             *slot = Some(SocketAddr::new(address, *port as u16));
         }
         _ => {}
+    }
+}
+
+impl Stream<'_> {
+    /// `rule` has ended what its rules do (`last_entity`).
+    fn interrupted(&mut self, rule: &HttpRule, verdict: Verdict) -> Verdict {
+        self.entities.rule(rule, false);
+        verdict
+    }
+
+    /// And `rule` has to wait (`waiting_entity`).
+    fn rule_waits(&mut self, rule: &HttpRule) -> Verdict {
+        self.entities.rule(rule, true);
+        Verdict::Wait
     }
 }
 

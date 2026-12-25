@@ -43,6 +43,8 @@ pub struct Handle {
     thread: ThreadInfo,
     /// 0 until the request head has gone out.
     sid: Rc<Cell<u32>>,
+    /// The code of the server's RST_STREAM, kept when the stream goes.
+    abort: Rc<Cell<Option<u64>>>,
     /// Told when it has, or will not.
     sent: Notify,
     /// The request cannot go out any more.
@@ -140,6 +142,7 @@ impl Handle {
             link,
             thread,
             sid: Rc::default(),
+            abort: Rc::default(),
             sent: Notify::new(),
             refused: Cell::new(false),
         }
@@ -150,7 +153,7 @@ impl Handle {
     }
 
     pub(crate) fn mux(&self) -> ServerMux {
-        ServerMux::H2(self.link.clone(), self.sid.clone())
+        ServerMux::H2(self.link.clone(), self.sid.clone(), self.abort.clone())
     }
 
     pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
@@ -614,6 +617,7 @@ impl Drop for Handle {
             let broken = closed || conn.goaway_failed || conn.err_pending;
             let usable = !leaving && !broken && conn.phase < Phase::Error;
             if let Some(stream) = conn.streams.get(&sid) {
+                self.abort.set(stream.abort.map(u64::from));
                 let flags = stream.flags;
                 if usable && stream.state != StreamState::Closed && !flags.reset_sent {
                     // Without more to come the request ends cleanly.

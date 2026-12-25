@@ -13,6 +13,7 @@ mod normalize;
 mod redirect;
 pub(crate) mod rewrite;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ pub use redirect::{redirect, server_redirect};
 
 use crate::lua::{Refusal, Step};
 use crate::runtime::Shared;
+use crate::stream::context::Entities;
 use crate::tcp;
 
 /// What the rules decided (`HTTP_RULE_RES_*`).
@@ -160,6 +162,8 @@ pub trait Target: LogContext {
     fn set_mark(&mut self, server: bool, mark: u32);
     /// `set-fc-tos` and `set-bc-tos`.
     fn set_tos(&mut self, server: bool, tos: i32);
+    /// Where `last_entity` and `waiting_entity` are kept.
+    fn entities(&self) -> &Rc<Entities>;
     /// `set-log-level`, `None` being `silent`.
     fn set_log_level(&mut self, level: Option<u8>);
     /// `do-log`, for the rule set `origin` names.
@@ -235,14 +239,20 @@ pub fn run<'a>(
                 continue;
             }
             let next = rules.get(at.rule);
-            match apply(&rule.action, proxy, phase, target, at, next) {
-                Ok(Some(verdict)) => return verdict,
-                Ok(None) => {}
-                Err(Error::Rewrite) if at.lax => {}
-                Err(Error::Rewrite) => return Verdict::RewriteFailed,
-                Err(Error::Invalid) => return Verdict::Invalid,
-                Err(Error::Internal) => return Verdict::Failed,
-            }
+            target.entities().resume();
+            let verdict = match apply(&rule.action, proxy, phase, target, at, next) {
+                // Nothing of C's waits for what is only sent along.
+                Ok(Some(verdict @ Verdict::Wait(Wait::Interim(_)))) => return verdict,
+                Ok(Some(verdict)) => verdict,
+                Ok(None) => continue,
+                Err(Error::Rewrite) if at.lax => continue,
+                Err(Error::Rewrite) => Verdict::RewriteFailed,
+                Err(Error::Invalid) => Verdict::Invalid,
+                Err(Error::Internal) => Verdict::Failed,
+            };
+            let waits = matches!(verdict, Verdict::Wait(_));
+            target.entities().rule(rule, waits);
+            return verdict;
         }
         *at = Position {
             set: at.set + 1,

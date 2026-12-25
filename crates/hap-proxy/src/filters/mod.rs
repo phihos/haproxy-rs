@@ -131,6 +131,9 @@ pub(crate) enum Event<'a> {
 /// One filter of one stream. The callbacks are in the order in which C has
 /// them; a filter leaves out what it has no use for.
 pub(crate) trait Filter {
+    /// What `last_entity` and `waiting_entity` call it (`FLT_ID`).
+    fn id(&self) -> Vec<u8>;
+
     fn event(&mut self, _: Event<'_>) {}
 
     /// The stream has been given the backend.

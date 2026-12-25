@@ -1,11 +1,13 @@
 //! What expressions and log-formats ask the stream.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::Mode;
-use hap_config::proxy::http_rules::Action;
 use hap_config::proxy::http_rules::TimeoutKind;
+use hap_config::proxy::http_rules::{Action, HttpRule};
 use hap_config::proxy::persistence::CookieFlags;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
@@ -32,19 +34,46 @@ use crate::stick::{self, Source};
 use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
 
-/// What `last_entity` and `waiting_entity` name, kept by the stream.
-pub(crate) enum Marked {
-    Rule { file: Vec<u8>, line: u32 },
-    Filter(&'static str),
-    BufferRequest,
+/// What `last_entity` and `waiting_entity` name: written by the rules and by
+/// the filters, so the later of them stays.
+#[derive(Default)]
+pub(crate) struct Entities {
+    last: RefCell<Option<Entity>>,
+    waiting: RefCell<Option<Entity>>,
 }
 
-impl Marked {
-    fn entity(&self) -> Entity<'_> {
-        match self {
-            Marked::Rule { file, line } => Entity::Rule { file, line: *line },
-            Marked::Filter(id) => Entity::Filter(id.as_bytes()),
-            Marked::BufferRequest => Entity::BufferRequest,
+impl Entities {
+    /// `entity` has ended what was being done.
+    pub fn interrupted(&self, entity: Entity) {
+        *self.last.borrow_mut() = Some(entity);
+    }
+
+    /// `entity` has to wait.
+    pub fn waits(&self, entity: Entity) {
+        *self.waiting.borrow_mut() = Some(entity);
+    }
+
+    /// Nothing waits any more.
+    pub fn resume(&self) {
+        self.waiting.borrow_mut().take();
+    }
+
+    /// The same, if a filter is what waited.
+    pub fn resume_filters(&self) {
+        let mut waiting = self.waiting.borrow_mut();
+        if matches!(*waiting, Some(Entity::Filter(_))) {
+            *waiting = None;
+        }
+    }
+
+    pub fn rule(&self, rule: &HttpRule, waits: bool) {
+        let entity = Entity::Rule {
+            file: rule.file.clone(),
+            line: rule.line,
+        };
+        match waits {
+            true => self.waits(entity),
+            false => self.interrupted(entity),
         }
     }
 }
@@ -330,7 +359,7 @@ impl hap_sample::Context for Stream<'_> {
     fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
         let probe = if server {
             let connection = self.server_conn.as_ref()?;
-            if let ServerMux::Quic(link, _) = &connection.mux {
+            if let ServerMux::Quic(link, ..) = &connection.mux {
                 return crate::quic::backend::info(link, what);
             }
             // A multiplexed connection may be made after the stream has
@@ -392,12 +421,12 @@ impl hap_sample::Context for Stream<'_> {
         transaction.then_some(self.request_method.as_deref())
     }
 
-    fn last_entity(&self) -> Option<Entity<'_>> {
-        self.last_entity.as_ref().map(Marked::entity)
+    fn last_entity(&self) -> Option<Entity> {
+        self.entities.last.borrow().clone()
     }
 
-    fn waiting_entity(&self) -> Option<Entity<'_>> {
-        self.waiting_entity.as_ref().map(Marked::entity)
+    fn waiting_entity(&self) -> Option<Entity> {
+        self.entities.waiting.borrow().clone()
     }
 
     fn pp_tlv(&self, kind: u8, from: usize) -> Option<(usize, &[u8])> {
@@ -702,6 +731,10 @@ impl Target for Stream<'_> {
         {
             socket.set_tos(peer.ip(), tos);
         }
+    }
+
+    fn entities(&self) -> &Rc<Entities> {
+        &self.entities
     }
 
     fn set_log_level(&mut self, level: Option<u8>) {

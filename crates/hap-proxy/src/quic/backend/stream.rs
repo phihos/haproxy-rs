@@ -32,6 +32,8 @@ pub struct Handle {
     link: Link,
     thread: ThreadInfo,
     id: u64,
+    /// The code of the server's STOP_SENDING, kept when the stream goes.
+    abort: Rc<Cell<Option<u64>>>,
     /// The head of the request has gone out, or cannot any more.
     head_sent: Cell<bool>,
     /// Our side of the stream has ended.
@@ -64,6 +66,7 @@ impl Handle {
             link,
             thread,
             id,
+            abort: Rc::default(),
             head_sent: Cell::new(false),
             end_sent: Cell::new(false),
             unknown_length: Cell::new(false),
@@ -87,7 +90,7 @@ impl Handle {
     }
 
     pub(crate) fn mux(&self) -> ServerMux {
-        ServerMux::Quic(self.link.clone(), self.id)
+        ServerMux::Quic(self.link.clone(), self.id, self.abort.clone())
     }
 
     pub fn tls(&self) -> Option<Arc<ConnectionData>> {
@@ -422,7 +425,9 @@ impl Drop for Handle {
         let left = {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
-            let ended = conn.streams.remove(&self.id).is_none_or(|s| s.ended);
+            let stream = conn.streams.remove(&self.id);
+            self.abort.set(stream.as_ref().and_then(|s| s.abort));
+            let ended = stream.is_none_or(|s| s.ended);
             let mux = conn.quic.streams();
             if !conn.gone {
                 if !self.end_sent.get() {

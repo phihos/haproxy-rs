@@ -39,6 +39,7 @@ use crate::services::stats;
 use crate::stick;
 use crate::tcp::content::{self, Decision};
 use crate::tcp::handshake;
+use hap_sample::Entity;
 
 /// What stands for a timeout which is not set.
 const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
@@ -216,7 +217,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             no_fail: false,
             large_buffer: false,
         };
-        if let Err(intercept) = hold_request(stream, client, wait).await {
+        if let Err(intercept) = body_of_request(stream, client, wait).await {
             return answer(stream, client, intercept).await;
         }
     }
@@ -465,7 +466,20 @@ async fn buffer_request<'a, C: Client>(
         no_fail: false,
         large_buffer: false,
     };
-    hold_request(stream, client, wait).await
+    body_of_request(stream, client, wait).await
+}
+
+/// The analyser which waits for the request's body, and is known as that
+/// while it does.
+async fn body_of_request<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    wait: Wait,
+) -> Result<(), Intercept<'a>> {
+    stream.entities.waits(Entity::BufferRequest);
+    hold_request(stream, client, wait).await?;
+    stream.entities.resume();
+    Ok(())
 }
 
 /// Whether `TRACE` may carry a body: an accepted violation.
@@ -539,7 +553,10 @@ async fn request_rules<'a, C: Client>(
                 stream.record.request = stream.elapsed();
                 return Err(Intercept::Abort(termination));
             }
-            Verdict::Wait(wait) => hold_request(stream, client, wait).await?,
+            Verdict::Wait(wait) => {
+                hold_request(stream, client, wait).await?;
+                stream.entities.resume();
+            }
             Verdict::Done => return Ok(false),
             Verdict::Abandon => {
                 stream.count_abandoned(Phase::Request);
@@ -965,6 +982,8 @@ pub(super) fn response_rules<'r>(
     stream: &mut Stream<'_>,
     rules: &mut ResponseRules,
 ) -> Result<(), Intercept<'r>> {
+    // What the rules waited for has come.
+    stream.entities.resume();
     let proxies = response_proxies(shared, stream);
     while let Some(entry) = proxies.get(rules.proxy) {
         let Some((proxy, ran)) = *entry else {

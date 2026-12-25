@@ -157,6 +157,19 @@ impl Engine {
     }
 
     /// `new` of the filter line `at.1` of the proxy `at.0`: the state it runs in and what it gave.
+    /// What `last_entity` calls the filter of line `number` of the proxy
+    /// `proxy` in `state`; C shows the address of one without an `id`.
+    pub fn filter_id(&self, state: usize, (proxy, number): (usize, usize)) -> Vec<u8> {
+        let conf = self.confs.read().get(&(state, proxy, number)).cloned();
+        match conf.as_deref() {
+            Some(conf) => conf.id().map_or_else(
+                || format!("{:p}", std::ptr::from_ref(conf)).into_bytes(),
+                <[u8]>::to_vec,
+            ),
+            None => Vec::new(),
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn new_filter(
         &self,

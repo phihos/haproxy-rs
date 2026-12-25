@@ -203,6 +203,13 @@ impl BwlimStream {
 }
 
 impl Filter for BwlimStream {
+    fn id(&self) -> Vec<u8> {
+        match self.direction() {
+            Direction::Request => b"input bandwidth limitation filter".to_vec(),
+            Direction::Response => b"output bandwidth limitation filter".to_vec(),
+        }
+    }
+
     fn headers(&mut self, _: Direction, _: Facts, _: &mut dyn Target) -> Result<Step, Failed> {
         Ok(Step::Done)
     }

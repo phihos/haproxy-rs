@@ -99,6 +99,10 @@ pub(crate) struct CacheFilter {
 }
 
 impl Filter for CacheFilter {
+    fn id(&self) -> Vec<u8> {
+        b"cache store filter".to_vec()
+    }
+
     fn response_received(&mut self, _: &Message, facts: Facts) {
         self.disabled |= facts.compressing;
     }

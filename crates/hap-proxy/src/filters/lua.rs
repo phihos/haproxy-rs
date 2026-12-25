@@ -16,6 +16,7 @@ use crate::lua::FilterView;
 use crate::runtime::Shared;
 
 struct Script {
+    id: Vec<u8>,
     shared: Arc<Shared>,
     config: Config,
     /// The state the filter is registered in.
@@ -65,6 +66,7 @@ pub(super) fn attach(
         return Ok(None);
     };
     Ok(Some(Box::new(Script {
+        id: shared.lua.filter_id(state, (proxy, at)),
         shared: shared.clone(),
         config: config.clone(),
         state,
@@ -242,6 +244,10 @@ impl Script {
 }
 
 impl Filter for Script {
+    fn id(&self) -> Vec<u8> {
+        self.id.clone()
+    }
+
     fn start(&mut self, direction: Direction, target: &mut dyn Target) -> Result<Step, Failed> {
         let at = side(direction);
         (self.in_body[at], self.seen[at]) = (false, Window::default());

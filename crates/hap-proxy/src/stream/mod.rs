@@ -33,6 +33,7 @@ pub(crate) use count::class;
 
 use hap_lua::api::StreamContext;
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -86,8 +87,7 @@ pub struct Stream<'a> {
     pub(crate) request_method: Option<Vec<u8>>,
     /// The last rule or filter which interrupted the processing, and the one
     /// which waits to go on (`last_entity`, `waiting_entity`).
-    pub(crate) last_entity: Option<context::Marked>,
-    pub(crate) waiting_entity: Option<context::Marked>,
+    pub(crate) entities: Rc<context::Entities>,
     /// The addresses as `src` and `dst` see them: those of the session, which
     /// rules may change for this stream.
     pub client: Addresses,
@@ -264,8 +264,7 @@ impl<'a> Stream<'a> {
             server: None,
             server_conn: None,
             request_method,
-            last_entity: None,
-            waiting_entity: None,
+            entities: Rc::default(),
             websocket: false,
             client,
             pipe: None,
