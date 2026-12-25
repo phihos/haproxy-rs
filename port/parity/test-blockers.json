@@ -10,14 +10,14 @@
   "tests": 36
  },
  {
-  "alone": 27,
+  "alone": 28,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/runtime_settings.vtc",
    "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 27
+  "tests": 28
  },
  {
   "alone": 7,
@@ -112,6 +112,15 @@
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc",
    "reg-tests/http-rules/restrict_req_hdr_names.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 1,
+  "cause": "not served: 'jwt_verify_cert'",
+  "examples": [
+   "reg-tests/jwt/jws_verify.vtc",
+   "reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc"
   ],
   "tests": 2
  },
@@ -272,14 +281,6 @@
  },
  {
   "alone": 1,
-  "cause": "refused: backend 'test' has no server available!",
-  "examples": [
-   "reg-tests/ssl/dynamic_server_ssl.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "refused: config : parsing # : 'tcp-request content set-var(txn.gt)' : error detected in frontend 'fe2' while parsing 'if' condition : 'gt' is not a dotted numb",
   "examples": [
    "reg-tests/sample_fetches/ssl_hello_type.vtc"
@@ -331,26 +332,6 @@
    "reg-tests/decompression/basic.vtc",
    "reg-tests/decompression/headers.vtc",
    "reg-tests/decompression/http.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'crt-store'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc",
-   "reg-tests/jwt/jwt_decrypt.vtc",
-   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
-  "cause": "unknown keyword: 'load'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc",
-   "reg-tests/jwt/jwt_decrypt.vtc",
-   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
   ],
   "tests": 5
  },
@@ -453,6 +434,24 @@
    "reg-tests/spoe/switching_rules.vtc"
   ],
   "tests": 3
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_decrypt_cert'",
+  "examples": [
+   "reg-tests/jwt/jwt_decrypt.vtc",
+   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
+  ],
+  "tests": 2
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_decrypt_jwk'",
+  "examples": [
+   "reg-tests/jwt/jwt_decrypt.vtc",
+   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
+  ],
+  "tests": 2
  },
  {
   "alone": 0,
@@ -866,6 +865,46 @@
  },
  {
   "alone": 0,
+  "cause": "not served: 'jwt_decrypt_secret'",
+  "examples": [
+   "reg-tests/jwt/jwt_decrypt.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_header_query'",
+  "examples": [
+   "reg-tests/jwt/jws_verify.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_payload_query'",
+  "examples": [
+   "reg-tests/jwt/jws_verify.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_verify'",
+  "examples": [
+   "reg-tests/jwt/jws_verify.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
+  "cause": "not served: 'jwt_verify_secret'",
+  "examples": [
+   "reg-tests/jwt/jws_verify.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 0,
   "cause": "not served: 'last_entity'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
@@ -1154,25 +1193,9 @@
  },
  {
   "alone": 0,
-  "cause": "refused: config : parsing # : # in section 'listen' : No Private Key found in #.",
-  "examples": [
-   "reg-tests/ssl/crt_store.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "refused: config : parsing # : 'tcp-request content' expects 'accept', 'reject', 'capture', 'expect-proxy', 'expect-netscaler-cip', 'track-sc0' ... 'track-sc2',",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: config : parsing # : error detected in frontend 'fe' while parsing 'http-request return' rule : failed to parse sample expression <req.hdr(x-tok),jwt_",
-  "examples": [
-   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
   ],
   "tests": 1
  },
