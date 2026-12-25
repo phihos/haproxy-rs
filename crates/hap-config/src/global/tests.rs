@@ -793,3 +793,11 @@ fn global_variables_are_kept_in_order() {
          permitted in the global section."
     );
 }
+
+#[test]
+fn check_rules_name_variables_too() {
+    let proxies = crate::proxy::tests::accepted(
+        "backend b\n mode http\n option tcp-check\n tcp-check set-var(proc.seen) int(1)\n",
+    );
+    assert!(proxies.sample.proc_vars.iter().any(|v| v.name == b"seen"));
+}
