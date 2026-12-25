@@ -37,7 +37,7 @@ Every comparison of yours prints how many cases got to the point in question (ac
 Reproduce a failing reference test with `vtc.py`, which sets the time limits of the gates. A hand-written `vtest -t 20` hid that a connection was
 closed only after five seconds. In comparisons of your own, print how long each step took on both sides.
 
-A deviation is accepted only if it is impossible to avoid with Rust-only dependencies. "Our library does not have it" is no such reason: ask whether the
+A deviation is accepted only if it is impossible to avoid with Rust-only dependencies. That C is wrong is no reason: its mistakes are copied, without asking the owner (`docs/ARCHITECTURE.md`, rule 1). "Our library does not have it" is no such reason: ask whether the
 library takes it from outside, whether another crate has it, or whether we can write it. Until that is answered it is open work, with an item.
 
 Review and merge before starting anything new, while the author still knows the code and `main` has not moved under it.

@@ -8,6 +8,14 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
 1. **Observable behaviour is identical**: configuration language, messages, exit codes, wire bytes, logs,
    CLI and stats output, defaults, limits, timeouts. Where Rust-only dependencies leave no alternative,
    the difference goes into `docs/DEVIATIONS.md`.
+   **Mistakes of C are copied too.** This is the owner's standing decision, so nobody asks again: what looks like a bug, an
+   oversight or a setting without its effect behaves here as it does there, also where that is less safe. What C does decides,
+   not what its code or documentation seems to mean. When upstream repairs it, the repair arrives as a commit to port.
+   The only limit is rule 4: where the reference crashes, never returns, uses memory that is freed or not initialised, or grows
+   without limit, there is no result to copy. Ours then does the nearest sound thing, and `docs/DEVIATIONS.md` says so.
+   The repository is public: a mistake a remote peer could use, or one that leaves a protection without effect, is copied
+   without a word about it in code, tests, commit messages, items, skills or `docs/`. It goes into the report, marked private,
+   and the coordinator writes it into `.git/private-findings.md`.
 2. **Rust-only dependencies.** No crate that compiles or links C, directly or transitively. `libc`, `nix`
    and `socket2` are bindings to the system's libc and are fine. Checked against the crates that
    can be built on any platform (`cargo tree --target all`); names that are only in `Cargo.lock` are never built.
@@ -17,7 +25,7 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    file and line, exit code, and the same decision to start or not. Being more lenient is as wrong as being stricter. This has
    priority over convenience and structure. Where a setting is understood by C but cannot take effect here, it still parses
    and complains as in C, and the missing effect is listed in `docs/DEVIATIONS.md`; a difference in messages is not acceptable
-   as a deviation without the owner's consent.
+   as a deviation.
    Configuration may be parsed before the part it controls exists. Then `-c` answers as C does, but a start refuses: the typed
    configuration keeps a list of the settings nobody serves yet (keyword, file, line), and starting with an entry on it is an
    alert that names it, with exit code 1. The item that builds the part removes the entry. At the end the list is gone.

@@ -16,6 +16,9 @@ compare its output with yours. Change nothing in that directory.
 
 Behaviour must match exactly: messages, defaults, limits, ordering, exit codes, bytes on the wire. Structure must not:
 write idiomatic Rust, do not transliterate C.
+Mistakes of C are behaviour too: copy them, also where they look like bugs or weaken security, and do not ask whether to
+(`docs/ARCHITECTURE.md`, rule 1, with the only limit). One that a remote peer could use, or that leaves a protection without
+effect, is named only in your report, marked private: not in code, tests, commit messages, items or skills.
 
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.

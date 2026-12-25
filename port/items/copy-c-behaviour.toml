@@ -1,0 +1,15 @@
+title = "Behave as C where ours was made to differ on purpose"
+status = "ready"
+priority = 6
+depends_on = ["cli-servers", "config-state-acme"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-stick/src/"]
+subsystems = []
+upstream = ["src/backend.c, src/stream.c, src/server.c: slots of servers with redir", "src/stick_table.c: a full table", "src/auth.c"]
+vtc = []
+details = """
+Rule 1 of docs/ARCHITECTURE.md: mistakes of C are copied. Some places were written before that was decided. Make each behave as the reference does, and take it out of docs/DEVIATIONS.md:
+how a server with `redir` counts its maxconn; a full stick table with entries in use; $sha1$ hashes with a very long salt. The prompt may name more.
+Watch the reference for each before changing anything. Where it crashes or reads memory that is not its own, there is nothing to copy: then the entry goes back to the list of those.
+Then search the code, the skills and docs for other places which say that ours differs, is stricter, safer or does what C means, and treat them the same way. A limit on memory which a peer can make grow stays (rule 4).
+Proof: a comparison on both binaries for each, kept as a test or a port/configs case. What a remote peer could use is described only in the report, marked private.
+"""

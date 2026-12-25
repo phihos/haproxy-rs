@@ -24,7 +24,8 @@ The goal is met when every upstream commit up to the target has a decision and i
 every bug fix is transferred or documented as not occurring here, and tests, config checks, parser strictness, registered keywords and the
 feature list equal the reference, with nothing extra. A hook measures this whenever you stop, and sends
 you back while anything is left. Only the user ends it earlier. Do not ask whether to go on, do not summarise and wait.
-Ask the user only for what nobody else can provide, and continue with other work meanwhile.
+Ask the user only for what nobody else can provide, and continue with other work meanwhile. Whether to copy a mistake of C is
+no question: copy it (`docs/ARCHITECTURE.md`, rule 1).
 
 A git branch is one HAProxy version line: `main` is the development version, `3.5` is HAProxy 3.5. Everything here concerns the
 branch of this checkout. On `main`, the goal also includes every stable version upstream still maintains; they start once `main`

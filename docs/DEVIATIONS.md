@@ -21,9 +21,9 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - QUIC to servers: a rustls connection cannot change its version, so `version_information` offers a server only the version in use, not V1, V2 and draft29.
 - Tasks have no priority here: `set-nice` and `nice` are read and change nothing; `tune.max-rules-at-once` neither, rules run through without a pause.
 
-## Faults of the reference which are not copied
+## Where the reference has no result to copy
 
-Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The owner can decide otherwise for each.
+Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only where C 3.6-dev2 crashes, never returns, uses memory that is freed or not initialised, or grows without limit.
 
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
@@ -32,12 +32,9 @@ Found by comparing with 3.6-dev2. Ours does what the C code evidently means. The
 - `-c` never returns and takes more and more memory for `log to` in a `loggers` section that names the section itself; ours copies each line once.
 - After a `log-forward` header that is refused, with no such section before it, some lines read memory that is no proxy, and `-c` warns about it or crashes; ours reports the refusal and goes on.
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
-- Ours differs in how a server with `redir` counts its `maxconn`.
 - Ours differs in which server connections it uses again after rules have set or deleted `content-length` or `transfer-encoding`.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.
-- A `$sha1$` password hash with a salt of some hundred characters: ours takes it at `-c` as C does, and no password matches it.
-- Stick tables: ours differs in a full table with entries in use.
 
 ## Open work
 
@@ -48,6 +45,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
   at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
 - ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written. `generate-dummy` has the same limits: `-c` takes a 2048 bit RSA key instead, so that a size which C refuses on the `bind` line passes, and a start refuses.
+- To be copied from C (`copy-c-behaviour`): how a server with `redir` counts its `maxconn`; a full stick table with entries in use; a `$sha1$` password hash with a salt of some hundred characters, which no password matches here.
 - State files (`server-state`): `-c` does not print the changes of servers that a state file brings, and does not create the `shm-stats-file`.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
