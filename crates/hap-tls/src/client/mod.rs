@@ -118,9 +118,17 @@ pub struct Connect {
     /// What rustls calls the server.
     pub name: ServerName<'static>,
     made: Arc<Made>,
+    /// What is known of the session which is offered.
+    offered: sessions::Known,
 }
 
 impl Connect {
+    /// The handshake begins now, with the session kept now: other connections
+    /// may keep another before it ends.
+    pub fn offer(&mut self) {
+        self.offered = self.made.sessions.known();
+    }
+
     /// The configuration of a connection whose secrets `keys` is to have.
     pub fn logging(&self, keys: Arc<Keys>) -> Arc<ClientConfig> {
         let mut config = ClientConfig::clone(&self.config);
@@ -342,6 +350,7 @@ impl Client {
             config: made.config.clone(),
             name: wire
                 .unwrap_or_else(|| ServerName::IpAddress(std::net::Ipv4Addr::UNSPECIFIED.into())),
+            offered: made.sessions.known(),
             made,
         }
     }

@@ -290,6 +290,7 @@ impl Attempt {
             None => self.connect.config.clone(),
         };
         let name = self.connect.name.clone();
+        self.connect.offer();
         let result = transport
             .connect_tls(config, name, &mut self.transcript)
             .await;

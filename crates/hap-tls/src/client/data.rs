@@ -156,7 +156,7 @@ impl Connect {
         // A session which is resumed without a new ticket stays what it was,
         // which rustls does not say.
         let mut known = if data.resumed {
-            self.made.sessions.known()
+            self.offered.clone()
         } else {
             Known::default()
         };
