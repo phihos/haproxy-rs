@@ -67,6 +67,20 @@ fn steps<'a>(context: &'a Context, id: RulesetId) -> &'a [Step] {
         .map_or(&[], |r| r.steps.as_slice())
 }
 
+/// The steps a `connect` is checked against; other lines look at none, and a
+/// ruleset may have thousands.
+fn before_connect(context: &Context, statement: &Statement, id: RulesetId) -> Vec<Step> {
+    if statement.arg(1) != b"connect" {
+        return Vec::new();
+    }
+    // The first `connect` ends what matters.
+    let steps = steps(context, id);
+    let connect = steps
+        .iter()
+        .position(|s| matches!(s.action, Action::Connect(_)));
+    steps[..connect.map_or(steps.len(), |at| at + 1)].to_vec()
+}
+
 fn push(context: &mut Context, id: RulesetId, step: Step) {
     if let Some(ruleset) = context.proxies.rulesets.get_mut(id) {
         ruleset.steps.push(step);
@@ -82,7 +96,7 @@ pub(crate) fn tcp_check_line(
     id: RulesetId,
 ) -> Result<(), Vec<u8>> {
     let index = steps(context, id).last().map_or(0, |s| s.index + 1);
-    let rules = steps(context, id).to_vec();
+    let rules = before_connect(context, statement, id);
     let mut source = Source {
         context,
         proxy,
@@ -145,7 +159,7 @@ pub(crate) fn http_check_line(
         Some(last) if !from_option(&last.action) => last.index + 1,
         _ => 0,
     };
-    let rules = steps(context, id).to_vec();
+    let rules = before_connect(context, statement, id);
     let mut source = Source {
         context,
         proxy,

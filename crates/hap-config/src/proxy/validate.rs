@@ -1178,11 +1178,11 @@ fn check_each(
                     }
                 }
             }
-            for ruleset in rulesets.owned_by(described.id.as_bytes()) {
+            rulesets.for_owned(described.id.as_bytes(), |ruleset| {
                 for format in ruleset.steps.iter_mut().flat_map(|s| s.formats()) {
                     Arc::make_mut(format).check(described, env);
                 }
-            }
+            });
             std::mem::take(&mut env.warnings)
         });
         print(diag, warnings);

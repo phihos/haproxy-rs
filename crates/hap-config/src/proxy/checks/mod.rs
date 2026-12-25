@@ -100,8 +100,6 @@ pub struct Ruleset {
     /// `http-check send-state`
     pub send_state: bool,
     pub steps: Vec<Step>,
-    /// The proxy whose lines wrote the steps first.
-    pub(crate) owner: Vec<u8>,
     /// What a `healthcheck` section leaves besides the steps.
     pub(crate) section: Option<Section>,
 }
@@ -122,6 +120,8 @@ pub type RulesetId = usize;
 pub struct Rulesets {
     list: Vec<Ruleset>,
     names: HashMap<Vec<u8>, RulesetId>,
+    /// By the proxy which made them.
+    owners: HashMap<Vec<u8>, Vec<RulesetId>>,
 }
 
 impl Rulesets {
@@ -143,10 +143,10 @@ impl Rulesets {
         self.list.push(Ruleset {
             name: name.to_vec(),
             protocol,
-            owner: owner.to_vec(),
             ..Ruleset::default()
         });
         self.names.insert(name.to_vec(), id);
+        self.owners.entry(owner.to_vec()).or_default().push(id);
         id
     }
 
@@ -158,11 +158,14 @@ impl Rulesets {
         self.list.get_mut(id)
     }
 
-    pub(crate) fn owned_by<'a>(
-        &'a mut self,
-        owner: &'a [u8],
-    ) -> impl Iterator<Item = &'a mut Ruleset> {
-        self.list.iter_mut().filter(move |r| r.owner == owner)
+    /// Runs `visit` on the rulesets whose steps the lines of `owner` wrote
+    /// first.
+    pub(crate) fn for_owned(&mut self, owner: &[u8], mut visit: impl FnMut(&mut Ruleset)) {
+        for &id in self.owners.get(owner).into_iter().flatten() {
+            if let Some(ruleset) = self.list.get_mut(id) {
+                visit(ruleset);
+            }
+        }
     }
 
     /// The protocol of the ruleset `id`, if there is one.
