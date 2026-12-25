@@ -45,6 +45,9 @@ for b in $R/haproxy target/debug/haproxy; do
 - At small remainders it forwards a few bytes every millisecond; many tiny chunks are its own behaviour.
 - A rule of `tcp-request content` turns a limit on for both directions; `tcp-response` rules need a filter of the backend.
 
+`h2share.py <binary> $R down|up` puts a limited stream and an unlimited one on one HTTP/2 connection to the
+client and one to the server: the second must end at once, and the server connections must count 1.
+
 ## The trace filter
 
 Its lines carry C's analyser bits (`filters/analysers.rs`). Normalise time and stream address and diff:
