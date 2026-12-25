@@ -261,6 +261,13 @@ thirty lines around `subprocess.run` of both binaries finds what hand-written ca
   `cpu-policy` and `cpu-set`. The reference crashes (status -11) when `cpu-set` leaves no processor. It found mistakes that reading C did
   not. Trees from any other source can be bound the same way. The reference's `-dc` prints the topology it understood.
 - `scripts/signals.py CONFIG` records the signals sent to `-sf` processes and compares them.
+- `scripts/takeover.py OLD NEW [--fail]` lets a new process take the port of a running one (`noreuseport`, `-sf`) with
+  idle and busy clients. Run it with the reference twice, ours twice and mixed; the outputs must be the same.
+- Signals to a running process: the listeners answer `SIGTTOU`/`SIGTTIN` (hold a port with another socket to see a
+  failed resume), `SIGHUP` dumps, `SIGUSR1` with `grace`, `close-spread-time` and `hard-stop-after` changes what
+  connections see and when the process ends. Connections without a stream (nothing sent yet, partial head, idle
+  keep-alive) resist a hard stop for one second more. Print from client threads under a lock, and compare standard
+  output and error each on its own: their interleaving is not fixed.
 - `-V` or `-d` with `-m N` prints the computed `maxconn` on stderr; `ulimit -n` with even and odd values shows by one how
   many descriptors the reference counted.
 - A start which succeeds keeps the reference running: give it `timeout`. Its failures (chroot, uid, gid, bind) are
