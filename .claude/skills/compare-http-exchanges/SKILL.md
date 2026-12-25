@@ -142,6 +142,8 @@ several seeds run side by side. Run both after any change to what may be stored 
   `Authorization` storable. Ask it before assuming a cache rule from the RFCs.
 - What a body takes in blocks depends on how the pieces arrive (4 bytes a block of C's buffer): send a response in one
   write where sizes are compared.
+- A rule after a hit still runs, but C cannot attach a second applet: `use-service` there answers 500. When a rule
+  meets an answer of the proxy's own, ask the reference; do not infer it from the code of the rule alone.
 
 ## Connection ends
 
@@ -204,6 +206,8 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
 
 ## Differences that are not yours
 
+- After `http-request return` C counts the request in `intercepted` and `%[server_status]` logs `0`; ours does not
+  count it and logs `-`. A frontend's `req_tot` also counts a connection closed without a byte in C.
 - The reference reuses a server connection for the next request of a session, so it sees both requests on one
   connection, and a server that answers only once leaves the second request unanswered: `serve: [REQ, OK, REQ, OK]`.
 - `http-response set-status 100`: the reference sends the head, ours nothing (the H1 writer).
