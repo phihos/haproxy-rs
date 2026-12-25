@@ -673,3 +673,45 @@ fn damaged_lists() {
         let _ = crt_list(&list);
     }
 }
+
+#[test]
+fn payloads_change_the_part_they_name() {
+    let files = list_files(b"");
+    let mut store = Store::default();
+    let mut parts = Parts::default();
+    let payload = |store: &mut Store, kind, content: &[u8], parts: &mut Parts| {
+        store
+            .load_payload(&files, b"x", kind, content, parts, &mut Vec::new())
+            .map_err(|e| String::from_utf8_lossy(&e).into_owned())
+    };
+    payload(&mut store, PayloadKind::Pem, LEAF, &mut parts).expect("a certificate");
+    assert!(parts.certificate.is_some() && parts.key.is_none());
+    assert!(!parts.inconsistent() && parts.complete().is_none());
+    payload(&mut store, PayloadKind::Key, RSA_KEY, &mut parts).expect("a key");
+    assert!(parts.inconsistent());
+    payload(&mut store, PayloadKind::Key, LEAF_KEY, &mut parts).expect("a key");
+    assert!(!parts.inconsistent() && parts.complete().is_some());
+    // A new certificate comes without the key before.
+    payload(&mut store, PayloadKind::Pem, RSA, &mut parts).expect("a certificate");
+    assert!(parts.key.is_none());
+    let refused = payload(&mut store, PayloadKind::Pem, b"junk", &mut parts);
+    assert_eq!(
+        refused,
+        Err("unable to load certificate from file 'x': no start line.\n".to_string())
+    );
+    assert!(payload(&mut store, PayloadKind::Sctl, b"\0", &mut parts).is_err());
+}
+
+#[test]
+fn ca_payloads_keep_the_order_of_their_objects() {
+    let mut file = CaFile::new(CaKind::Certificates);
+    assert!(file.add_payload(CRL));
+    assert!(file.add_payload(CA));
+    assert!(file.add_payload(CA));
+    assert_eq!(
+        file.objects,
+        [CaObject::RevocationList(0), CaObject::Certificate(0)]
+    );
+    assert!(!file.add_payload(b"junk"));
+    assert!(CaFile::new(CaKind::Certificates).add_payload(LEAF_KEY));
+}

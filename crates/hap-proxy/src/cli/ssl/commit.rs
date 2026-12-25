@@ -4,7 +4,7 @@
 //! C: cli_io_handler_commit_cert(), cli_io_handler_commit_cafile_crlfile(),
 //! cli_io_handler_add_crtlist()
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -51,6 +51,12 @@ struct Commit {
     instances: BTreeMap<(usize, usize), Option<Arc<Served>>>,
     servers: Vec<(usize, Remade)>,
     over: bool,
+}
+
+/// A warning of a command that makes contexts, which C prefixes with where it
+/// comes from.
+pub(super) fn warn_making(shared: &Shared, text: &[u8]) {
+    warn(shared, &[b"CLI : ", text].concat());
 }
 
 /// A warning of a command, said as `ha_warning()` says it.
@@ -166,6 +172,8 @@ impl Commit {
         for (bind, made) in lines {
             let state = &mut *state;
             let line = &mut state.binds[bind];
+            let changed: HashSet<usize> = made.iter().map(|&(number, _)| number).collect();
+            line.names.remove(|number| changed.contains(number));
             for &(number, _) in &made {
                 let Some(instance) = &line.instances[number] else {
                     continue;
@@ -174,7 +182,6 @@ impl Commit {
                 let Some(data) = certificate.and_then(|c| c.data.as_ref()) else {
                     continue;
                 };
-                line.names.remove(&number);
                 let warnings = line.names.add(
                     &number,
                     &data.certificate,
@@ -200,7 +207,7 @@ impl Commit {
         let late = |w: &[u8]| w.windows(16).any(|w| w == b"negative filters");
         said.sort_by_key(|w| late(w));
         for warning in &said {
-            warn(&shared, warning);
+            warn_making(&shared, warning);
         }
         said.iter().flat_map(|w| [w, &b"\n"[..]].concat()).collect()
     }

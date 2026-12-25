@@ -519,10 +519,8 @@ pub(crate) fn certified(
     Ok(certified)
 }
 
-/// What the sessions of an instance belong to: the certificate, the names,
-/// how clients are verified, against what and which errors are ignored. Of a
-/// revocation list only the issuer and the number count
-/// (`ssl_set_session_id_context()`).
+/// What the sessions of an instance belong to: what
+/// `ssl_set_session_id_context()` and `ssl_ctx_hash_store()` take.
 fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     use graviola::hashing::{Hash, HashContext, Sha256};
     let mut hash = Sha256::new();

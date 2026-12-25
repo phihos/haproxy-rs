@@ -60,6 +60,20 @@ The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written fr
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
 an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
 
+## Certificates
+
+The groups `ssl *` (`-k ssl`) are in `scripts/ssl_cases.py`, with a configuration and keys made for each run; a payload
+takes a file with `{f:name}`. `scripts/ssl_fuzz.py <reference dir> <ours> [seed [seconds]]` damages the payloads of
+`set ssl cert`, `ca-file` and `crl-file`; expected are keys rustls refuses at the commit and the finer reasons of the
+PEM, key and DER readers, which compare-certificates covers at `-c`. `scripts/ssl_load.py` replaces certificates under
+handshakes. What handshakes, resumption and connections to servers see after a commit needs `openssl s_client
+-sess_out/-sess_in` and a server of your own next to `ask.py`; no script of the skill does that.
+
+- The answer of a commit has the warnings of its contexts, without `[WARNING] (pid)`. Whether standard error has
+  `CLI : ` in front of those of `add ssl crt-list` depends on the thread.
+- A certificate under no name (`!*.x` only) gets no context, and a CA file's commit does not count it.
+- Keep `server ... sni str(name)` in a test of TLS to servers: `sni-auto` otherwise verifies against the Host header.
+
 ## Under traffic
 
 `python3 -B .claude/skills/compare-cli/scripts/load.py target/debug/haproxy` changes states under 24 clients,

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Damaged PEM as payloads of `set ssl cert`, `ca-file` and `crl-file`, each
+committed, through both binaries until the time is up.
+
+    python3 -B ssl_fuzz.py <reference dir> <our haproxy> [seed [seconds]]
+
+The damage is that of compare-certificates/scripts/fuzz_pem.py."""
+
+import ast
+import os
+import random
+import re
+import sys
+import time
+from pathlib import Path
+
+import cli_compare
+from ssl_cases import SSL_CONFIG, files
+
+source = Path(__file__).resolve().parents[2] / "compare-certificates/scripts/fuzz_pem.py"
+wanted = ("KINDS", "BODIES", "LINES", "mutate")
+tree = ast.parse(source.read_text())
+tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted
+             or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in wanted]
+damage = {"random": random}
+exec(compile(tree, str(source), "exec"), damage)
+
+reference, ours = sys.argv[1] + "/haproxy", os.path.abspath(sys.argv[2])
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+seconds = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+content = files()
+damage["SEEDS"] = [content[n].encode() for n in ("a.pem", "d.pem", "b.pem", "root.crt", "empty.crl", "c.key")]
+
+runs = []
+for binary in (reference, ours):
+    fe, li = cli_compare.free_ports(2)
+    runs.append(cli_compare.Run(binary, dict(fe=fe, li=li, s1=1), 16384, SSL_CONFIG))
+
+TARGETS = [("cert", "a.pem", ""), ("cert", "a.pem", ".key"), ("cert", "a.pem", ".issuer"),
+           ("ca-file", "root.crt", ""), ("crl-file", "c.crl", "")]
+for run in runs:
+    run.talk("adm", [b"new ssl crl-file " + run.dir.encode() + b"/c.crl\n"])
+
+
+def answer(run, command):
+    out = run.talk("adm", [command.replace(b"{dir}", run.dir.encode())]).decode("latin1")
+    return out.replace(run.dir, "DIR")
+
+
+r = random.Random(seed)
+end = time.time() + seconds
+cases = differ = 0
+try:
+    while time.time() < end and differ < 8:
+        cases += 1
+        kind, name, suffix = r.choice(TARGETS)
+        body = damage["mutate"](r.choice(damage["SEEDS"]), r)
+        # An empty line ends a payload.
+        body = b"\n".join(line for line in body.split(b"\n") if line)
+        path = b"{dir}/" + name.encode()
+        if name == "c.crl":
+            path = path
+        commands = [b"set ssl %s %s%s <<\n%s\n\n" % (kind.encode(), path, suffix.encode(), body),
+                    b"commit ssl %s %s\n" % (kind.encode(), path),
+                    b"abort ssl %s %s\n" % (kind.encode(), path)]
+        for command in commands:
+            theirs, mine = (answer(run, command) for run in runs)
+            if theirs != mine:
+                differ += 1
+                print(f"--- seed {seed} case {cases} {kind}{suffix}: {command[:60]!r}\n{body!r}")
+                print(f"reference: {theirs!r}\nours: {mine!r}")
+                for run in runs:
+                    answer(run, commands[2])
+                break
+    print(f"seed {seed}: {cases} cases, {differ} differ")
+finally:
+    for run in runs:
+        run.stop()

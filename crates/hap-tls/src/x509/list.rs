@@ -1,5 +1,4 @@
-//! A revocation list as `show ssl crl-file` writes it, and what tells two
-//! lists of an issuer apart.
+//! A revocation list as `show ssl crl-file` writes it, and its names.
 //! C: ssl_ckch.c: show_crl_detail()
 //! C (OpenSSL): a_int.c: i2a_ASN1_INTEGER()
 
@@ -109,8 +108,7 @@ fn integer(out: &mut Vec<u8>, content: &[u8]) {
     }
 }
 
-/// The issuer of a list and its number: all of a list that goes into what a
-/// session belongs to (`ssl_ctx_hash_store()`).
+/// The issuer of a list and its number.
 pub fn crl_identity(list: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     let list = parse(list).ok()?;
     Some((list.issuer.der, list.number))

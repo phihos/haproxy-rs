@@ -70,11 +70,12 @@ impl<T: Clone + PartialEq> SniNames<T> {
         self.wildcard.get(suffix).map_or(&[], Vec::as_slice)
     }
 
-    /// Takes every name of `target` out again, as when its context is freed.
-    pub fn remove(&mut self, target: &T) {
+    /// Takes every name of the targets `gone` out again, as when their
+    /// contexts are freed.
+    pub fn remove(&mut self, gone: impl Fn(&T) -> bool) {
         for tree in [&mut self.exact, &mut self.wildcard] {
             tree.retain(|_, entries| {
-                entries.retain(|e| e.target != *target);
+                entries.retain(|e| !gone(&e.target));
                 !entries.is_empty()
             });
         }

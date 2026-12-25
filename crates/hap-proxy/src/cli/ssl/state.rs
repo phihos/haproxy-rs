@@ -200,8 +200,7 @@ impl State {
             .collect()
     }
 
-    /// Only a server with a certificate is made anew for another CA file, as
-    /// C only keeps an instance for those.
+    /// The servers to make anew for a CA file: those C has an instance for.
     pub fn servers_of_ca(&self, path: &[u8]) -> Vec<usize> {
         let uses = |s: &Server| s.certificate.is_some() && s.files.iter().any(|f| f == path);
         (0..self.servers.len())

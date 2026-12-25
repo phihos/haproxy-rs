@@ -311,3 +311,34 @@ pub(super) fn show_jwt(client: &mut Client, _: &Args<'_>) -> Answer {
     }
     Ok(Reply::Output(out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_suffix_says_which_part_a_payload_replaces() {
+        assert_eq!(kind_of(b"a.pem"), (&b"a.pem"[..], PayloadKind::Pem));
+        assert_eq!(kind_of(b"a.pem.key"), (&b"a.pem"[..], PayloadKind::Key));
+        assert_eq!(kind_of(b"a.issuer"), (&b"a"[..], PayloadKind::Issuer));
+    }
+
+    #[test]
+    fn a_payload_names_the_transaction_or_a_certificate() {
+        let mut state = State {
+            noext: true,
+            ..State::default()
+        };
+        let empty = Certificate::new(Parts::default(), Stored::default());
+        state.certificates.insert(b"a.crt".to_vec(), empty);
+        let found = |state: &State, name: &[u8], kind| target(state, name, kind).ok();
+        assert_eq!(
+            found(&state, b"a", PayloadKind::Key),
+            Some(b"a.crt".to_vec())
+        );
+        assert_eq!(found(&state, b"a", PayloadKind::Pem), None);
+        state.certificate_change = Some((b"b".to_vec(), Parts::default()));
+        assert_eq!(found(&state, b"a.crt", PayloadKind::Pem), None);
+        assert_eq!(found(&state, b"b", PayloadKind::Pem), Some(b"b".to_vec()));
+    }
+}

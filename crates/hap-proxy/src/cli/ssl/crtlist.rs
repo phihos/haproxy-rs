@@ -192,10 +192,8 @@ impl Add {
                 &instance.certificate,
             );
             for warning in warnings {
-                commit::warn(
-                    &shared,
-                    &about_line(&shared, line.proxy, line.bind, &warning),
-                );
+                let warning = about_line(&shared, line.proxy, line.bind, &warning);
+                commit::warn(&shared, &warning);
             }
             line.instances.push(Some(instance));
             if let Some(served) = shared.tls.line(line.proxy, line.bind)
@@ -380,7 +378,7 @@ fn remove(
     for (at, instance) in instances {
         let line = &mut state.binds[at];
         line.instances[instance] = None;
-        line.names.remove(&instance);
+        line.names.remove(|&target| target == instance);
         if let Some(served) = client.shared.tls.line(line.proxy, line.bind) {
             let new = served.replaced(line.names.clone(), [(instance, None)]);
             client
@@ -560,4 +558,44 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         out.push(b'\n');
     }
     Ok(Reply::Output(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brackets_show_the_line_then_the_certificate() {
+        let shown = |tls: Option<&BindTls>, described: &Stored| {
+            let mut out = Vec::new();
+            options(&mut out, tls, described);
+            out
+        };
+        let plain = Stored::default();
+        assert_eq!(shown(None, &plain), b"");
+        let tls = BindTls {
+            alpn: Some(b"\x02h2\x08http/1.1".to_vec()),
+            verify: ClientVerify::Required,
+            verify_given: true,
+            ciphers: Some(b"ALL".to_vec()),
+            ..BindTls::default()
+        };
+        // C ends the protocols with a NUL.
+        assert_eq!(
+            shown(Some(&tls), &plain),
+            b" [alpn h2,http/1.1\0 verify required ciphers ALL]"
+        );
+        let described = Stored {
+            used: true,
+            ocsp_update: Some(false),
+            ..Stored::default()
+        };
+        assert_eq!(shown(None, &described), b" [ocsp-update off]");
+    }
+
+    #[test]
+    fn a_list_is_named_without_trailing_slashes() {
+        assert_eq!(list_name(b"/a/list//"), b"/a/list");
+        assert_eq!(list_name(b"/"), b"");
+    }
 }

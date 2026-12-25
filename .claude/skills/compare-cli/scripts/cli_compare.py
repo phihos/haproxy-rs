@@ -8,6 +8,7 @@ A case is a name and steps (CASES below). Each binary runs each group of cases
 in a fresh process. Pids, dates, times and timings are masked, and what
 `help` lists is cut to the commands we have."""
 
+import functools
 import os
 import re
 import select
@@ -18,6 +19,8 @@ import sys
 import tempfile
 import threading
 import time
+
+from ssl_cases import SSL_CONFIG, files, steps as ssl_steps
 
 CONFIG = """
 global
@@ -278,6 +281,10 @@ class Run:
         for name, content in MAPS_FILES.items():
             with open(f"{self.dir}/{name}", "w") as f:
                 f.write(content)
+        if config == SSL_CONFIG:
+            for name, content in files().items():
+                with open(f"{self.dir}/{name}", "w") as f:
+                    f.write(content)
         config = config.format(dir=self.dir, bufsize=bufsize, **ports)
         with open(self.dir + "/a.cfg", "w") as f:
             f.write(config)
@@ -887,6 +894,9 @@ CASES["maps levels"] = [
 ]
 
 
+CASES.update(ssl_steps(cli))
+
+
 def mask_csv(text, columns):
     out, names = [], None
     for line in text.split("\n"):
@@ -914,6 +924,8 @@ def mask_csv(text, columns):
 
 def mask(data, run, options):
     text = data.decode("latin1").replace(run.dir, "DIR")
+    # Whether C puts this in front of a warning depends on the thread.
+    text = text.replace(" : CLI : parsing [", " : parsing [")
     # Both close with input unread, where the reset may or may not be seen.
     text = text.replace("<ConnectionResetError>", "")
     for name, port in run.ports.items():
@@ -971,6 +983,9 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
         for step in steps:
             if step[0] == "cli":
                 _, who, pieces, options = step
+                if config == SSL_CONFIG:
+                    pieces = [functools.reduce(lambda p, f: p.replace(b"{f:%s}" % f[0].encode(), f[1].encode()),
+                                               files().items(), p) for p in pieces]
                 pieces = [p.replace(b"{dir}", run.dir.encode()) for p in pieces]
                 # The connection before is over, as `Jobs` counts.
                 time.sleep(0.03)
@@ -1052,6 +1067,8 @@ def main():
         config = CONFIG
         if name.startswith("maps"):
             config = MAPS_CONFIG
+        if name.startswith("ssl"):
+            config = SSL_CONFIG
         if name == "tcp":
             ports.update(zip(TCP_PORTS, free_ports(len(TCP_PORTS))))
             config = TCP_CONFIG

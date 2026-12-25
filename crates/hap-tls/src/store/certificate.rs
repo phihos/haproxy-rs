@@ -675,8 +675,10 @@ impl Store {
             PayloadKind::Pem => {
                 let mut said = Vec::new();
                 let pem = self.parse_pem(env, path, payload, &mut said, reports)?;
+                // What OpenSSL fails to read without saying why C takes as
+                // loaded, and nothing changes.
                 let Some(certificate) = pem.certificate else {
-                    return Err(said);
+                    return Ok(());
                 };
                 // Everything else is of the certificate before.
                 *parts = Parts {
