@@ -297,3 +297,34 @@ fn after_a_failed_write_nothing_is_opened_and_reading_goes_on() {
     conn.discard_output();
     assert!(conn.out.is_empty());
 }
+
+#[test]
+fn a_head_after_a_refused_one_goes_unheard() {
+    let refused = head(
+        1,
+        flag::END_HEADERS,
+        &[(":status", "103"), ("content-length", "x")],
+    );
+    let next = head(
+        1,
+        flag::END_HEADERS | flag::END_STREAM,
+        &[(":status", "200")],
+    );
+    let settings = frame(frame_type::SETTINGS, flag::ACK, 0, &[]);
+    for (between, unheard) in [(Vec::new(), true), (settings, false)] {
+        let (mut conn, mut demux) = connection(-1);
+        feed(&mut conn, &mut demux, &settings_frame(&[]));
+        request(&mut conn, 1);
+        let all = [refused.clone(), between, next.clone()].concat();
+        // All in one read: what has arrived later, C is done with.
+        let parsing = Parsing {
+            options: Options::default(),
+            relaxed: false,
+            max_rewrite: 1024,
+            capacity: 16344,
+        };
+        demux.buffer = all;
+        demux.run(&mut conn, &parsing, false, &mut Events::default());
+        assert_eq!(conn.streams[&1].unheard, unheard);
+    }
+}

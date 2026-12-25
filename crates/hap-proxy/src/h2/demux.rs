@@ -133,6 +133,7 @@ impl Demux {
             return;
         }
         self.held_up = false;
+        conn.untold = None;
         let mut at = 0;
         if conn.phase == Phase::Preface {
             let have = &self.buffer[..self.buffer.len().min(PREFACE.len())];
@@ -274,6 +275,17 @@ impl Demux {
         *at += skipped;
         conn.current = header.sid;
         conn.current_type = header.ft;
+        if conn.untold.is_some_and(|sid| sid != header.sid) {
+            conn.untold = None;
+        }
+        // Any other frame of a stream brings it back to C's attention.
+        if header.ft != frame_type::HEADERS
+            && let Some(stream) = conn.streams.get_mut(&header.sid)
+            && stream.unheard
+        {
+            stream.unheard = false;
+            stream.readable.notify_one();
+        }
         self.frame = Some(Current {
             ft: header.ft,
             flags: header.flags,
@@ -937,6 +949,7 @@ impl Demux {
             started: false,
             gone: false,
             malformed,
+            unheard: false,
             upgrade: Vec::new(),
             readable: Default::default(),
             writable: Default::default(),

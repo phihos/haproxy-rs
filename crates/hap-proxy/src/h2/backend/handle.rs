@@ -505,12 +505,17 @@ impl Handle {
     fn arrived(&self) -> Option<Arc<Notify>> {
         let conn = self.link.borrow();
         let stream = conn.streams.get(&self.sid.get())?;
-        let waiting = stream.rx.heads.is_empty()
-            && stream.rx.data.is_empty()
-            && !stream.flags.end_received
-            && !stream.malformed
-            && !stream.gone
-            && stream.state < StreamState::Error;
+        // What happens to the whole connection reaches every stream.
+        let unheard = stream.unheard
+            && conn.phase < Phase::Error
+            && conn.server.as_ref().is_some_and(|s| !s.closed);
+        let waiting = unheard
+            || stream.rx.heads.is_empty()
+                && stream.rx.data.is_empty()
+                && !stream.flags.end_received
+                && !stream.malformed
+                && !stream.gone
+                && stream.state < StreamState::Error;
         waiting.then(|| stream.readable.clone())
     }
 
@@ -672,6 +677,7 @@ impl H2s {
             started: true,
             gone: false,
             malformed: false,
+            unheard: false,
             upgrade: Vec::new(),
             readable: Default::default(),
             writable: Default::default(),

@@ -28,6 +28,11 @@ pub(in super::super) fn headers(
     };
     if stream.state >= State::Error {
         let code = stream.error;
+        if conn.untold.take() == Some(sid)
+            && let Some(stream) = conn.streams.get_mut(&sid)
+        {
+            stream.unheard = true;
+        }
         reset(conn, sid, frame_type::HEADERS, code);
         return;
     }
@@ -135,6 +140,7 @@ fn refuse(conn: &mut Conn, sid: u32) {
     }
     stream_error(conn, sid, ErrorCode::ProtocolError);
     reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+    conn.untold = Some(sid);
 }
 
 /// A GOAWAY: no stream is opened any more, and those the server has not taken

@@ -226,6 +226,9 @@ pub struct H2s {
     pub gone: bool,
     /// Its trailers could not be taken: the message is a bad one.
     pub malformed: bool,
+    /// The refusal of its response was never passed on to the stream of the
+    /// proxy, which goes on waiting (see `Conn::untold`).
+    pub unheard: bool,
     /// What an extended CONNECT to a server asked to speak.
     pub upgrade: Vec<u8>,
     /// Wakes what waits for the peer's data.
@@ -258,6 +261,10 @@ pub struct Conn {
     pub last_sid: Option<u32>,
     /// The highest stream id seen.
     pub max_id: u32,
+    /// The stream whose response the last frame made us refuse. C wakes it
+    /// when the demultiplexer turns to another stream or is done; a HEADERS
+    /// for the same stream next makes it forget which one that was.
+    pub untold: Option<u32>,
     pub preface_seen: bool,
     /// The client's initial window and largest frame.
     pub peer_window: u32,
@@ -322,6 +329,7 @@ impl Conn {
             err_pending: false,
             last_sid: None,
             max_id: 0,
+            untold: None,
             preface_seen: false,
             peer_window: 65535,
             peer_frame_size: 16384,

@@ -1,7 +1,7 @@
 # Interim responses with every kind of length field before the final one, and
-# 204 and 304 which declare a length (h2backend.py). Ours differs from the
-# reference in the cases with an interim response it refuses and a final head
-# which ends the stream.
+# 204 and 304 which declare a length (h2backend.py). A refused interim response
+# with another HEADERS right behind it ends the request by `timeout server`, so
+# cases which hang on how the frames are read can differ now and then.
 from h2backend import *
 
 HEAD = b"HEAD / HTTP/1.1\r\nHost: a\r\n\r\n"
