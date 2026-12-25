@@ -1,24 +1,27 @@
-title = "QUIC and HTTP/3 on bind lines"
+title = "HTTP/3 over QUIC on bind lines"
 status = "ready"
-priority = 11
+priority = 30
 depends_on = ["quic-transport", "quic-streams", "h3-qpack", "h2-frontend"]
 touches = ["crates/hap-proxy/src/quic/"]
 subsystems = []
-upstream = ["src/quic_sock.c, src/quic_rules.c, src/xprt_quic.c, src/quic_cli.c, src/quic_stats.c, src/quic_trace.c, src/proto_quic.c"]
+upstream = ["src/quic_sock.c, src/xprt_quic.c, src/proto_quic.c", "src/quic_rx.c, src/quic_conn.c: what is left of them", "src/h3.c, src/mux_quic.c: the parts named below"]
 vtc = []
 details = """
-Sockets per listener and per connection, datagrams to the thread that owns the connection, quic-initial rules, retry and its threshold, the command show quic, counters, the feature QUIC which lets 56 tests run. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/h3_drop_trailers.vtc, http-messaging/h3_trailers.vtc, qmux/h3_clr.vtc.
-Also here, planned nowhere before: HTTP/3 over TCP with TLS and in clear (qmux, src/xprt_qmux.c, src/qcm_qmux.c). Make it an item of its own if it is large.
-All of reg-tests/quic waits for this and quic-backend: take into `vtc` what passes, retry_wildcard, h3_unknown_length_req and stream_max_total first.
-quic-transport left for here and for the QUIC side of servers: a client's 0-RTT, and the store for each server of tokens (Event::NewToken, Connect.token) and 0-RTT parameters; sockets, pacing, the lists of connections, the CLI and the evaluation of quic-initial rules.
+Requests over HTTP/3 from `bind quic4@... ssl crt ...` to any server, through the same stream engine as HTTP/2: sockets per listener and per connection (quic-socket, tune.quic.socket-owner), datagrams to the thread which owns the
+connection, the handshake with hap-tls, Retry and its threshold, streams to and from the stream engine, timeouts, graceful stop, maxconn. The start no longer refuses QUIC bind lines; -vv and -cc name the feature QUIC only when quic-backend is done,
+since nearly all tests in reg-tests/quic need both ends.
+Not here: quic-initial rules, `show quic`, statistics and traces (quic-observe), QMUX (qmux), servers (quic-backend).
+Clients for the comparison: the reference with a `quic4@` server line, and the clients the tests bring (reg-tests/quic/*.py: h3_get_request, iscid_close, negver_nictx, init_cwnd_short_pkt, retired_cid_ncid, qc_err_accept, 0rtt_undecryptable),
+which run without VTest. All of those have to give the reference's result.
+More than 3000 lines: hand in one request over one connection first, then load, limits and hostile peers.
+quic-transport left for here and for the QUIC side of servers: a client's 0-RTT, and the store for each server of tokens (Event::NewToken, Connect.token) and 0-RTT parameters; sockets, pacing and the lists of connections.
 Compare there: the TLS alert for transport parameters that cannot be read (112, from C's code only), a key update by the peer, draft29, many connections and speed. Skill: compare-quic-interop.
 From quic-streams (hap_quic::streams::Mux): Elasticity is not connected to the counts of the process (committed streams are shared with HTTP/2), and Mux::gap_limit() feeds no counter (quic_ncbuf_gap_limit).
 The end of the connection by the application is not there: qcc_app_shutdown(), GOAWAY, strm_reject and the hooks of h3 beyond set_critical(). C's zero-copy path (qcm_strm_nego_ff) is left out: measure speed before deciding whether anything takes its place. Streams were tried in one thread and at frame level only:
 stalling, half-closing and byte-splitting peers on real sockets belong here.
 From h3-qpack (hap_http::h3, compared with h3.c but for the following, which is this item's): the loop which sends DATA (h3_resp_data_send, h3_snd_buf, h3_nego_ff, h3_done_ff: only data_header() exists), the second try of the head and
 trailers with a larger buffer (Unsendable::NoRoom), h3_reject(), closing at the glitch threshold and H3_NO_ERROR after GOAWAY (h3_report_susp, h3_shutdown), the hardening profile of the proxy (h3_init), the timeout of the request head,
-h3_sctl. Counters are to be registered in `show stat`. Call set_critical and set_unrestricted on our control stream and use Stream::critical() on the peer's; after Outcome::Full do not call receive() before the message was taken; with
+h3_sctl. Call set_critical and set_unrestricted on our control stream and use Stream::critical() on the peer's; after Outcome::Full do not call receive() before the message was taken; with
 Outcome::More and nothing consumed call Mux::need_more. The two have never run together.
 Decoding a field section takes 2.5 times the instructions of C at opt-level 1: measure requests per second beside the reference with a release build.
 """

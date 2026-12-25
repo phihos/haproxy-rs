@@ -1,12 +1,13 @@
 title = "QUIC and HTTP/3 to servers"
 status = "ready"
-priority = 13
+priority = 29
 depends_on = ["quic-frontend", "tls-backend"]
 touches = ["crates/hap-proxy/src/quic/client.rs"]
 subsystems = []
 upstream = ["src/server.c, src/backend.c: quic; src/mux_quic.c for the client side"]
 vtc = []
 details = """
-`server quic4@...` with reuse, ALPN, 0-RTT and token reuse. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+`server quic4@...` with reuse, ALPN, 0-RTT and token reuse. Then name the feature QUIC in -vv and -cc, which lets 36 tests run.
+Before the start: take every test of reg-tests/quic into `vtc` which needs nothing else; split this if it is larger than 3000 lines.
 What is left of reg-tests/quic after quic-frontend belongs here, unknown_version_backend and ssl_default_server among them.
 """

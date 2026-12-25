@@ -1,0 +1,11 @@
+title = "QMUX: HTTP/3 over TCP, with TLS and in clear"
+status = "ready"
+priority = 8
+depends_on = ["quic-frontend", "quic-backend"]
+touches = ["crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/xprt_qmux.c, src/qcm_qmux.c, src/mux_quic.c"]
+vtc = []
+details = """
+`proto qmux` on bind and server lines: the streams and HTTP/3 of the QUIC multiplexer on a TCP connection. Tests that wait for this: qmux/h3.vtc, qmux/h3_clr.vtc, http-messaging/h3_trailers.vtc, http-messaging/h3_drop_trailers.vtc.
+"""

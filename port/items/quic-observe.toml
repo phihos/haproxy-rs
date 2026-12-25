@@ -1,0 +1,12 @@
+title = "QUIC: quic-initial rules, show quic, statistics, traces"
+status = "ready"
+priority = 9
+depends_on = ["quic-frontend"]
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-proxy/src/cli/"]
+subsystems = []
+upstream = ["src/quic_rules.c, src/quic_cli.c, src/quic_stats.c, src/quic_trace.c, src/h3_stats.c"]
+vtc = []
+details = """
+Evaluation of `quic-initial` rules, `show quic` in all its forms and `clear` of its limits, the columns of quic and h3 in `show stat` (hap_http::h3::Counters has its own), the traces when the trace subsystem exists.
+Mux::gap_limit() of hap-quic feeds quic_ncbuf_gap_limit.
+"""
