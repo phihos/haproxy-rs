@@ -296,6 +296,8 @@ pub(super) struct Settings {
     pub newline: Newline,
     /// `\R` matches only CR, LF and CRLF.
     pub bsr_anycrlf: bool,
+    /// `(*NO_AUTO_POSSESS)`.
+    pub no_auto_possess: bool,
     /// Whether `(*NOTEMPTY)`, `(*LIMIT_MATCH=...)` and the like were used.
     pub limited: bool,
     pub not_empty: bool,
@@ -401,6 +403,7 @@ fn start_options(
         ];
         if let Some((name, option)) = flags.iter().find(|(n, _)| rest.starts_with(n)) {
             *options |= option;
+            settings.no_auto_possess |= name.starts_with(b"NO_AUTO_P");
             skip += 2 + name.len();
         } else if let Some((name, newline)) = newlines.iter().find(|(n, _)| rest.starts_with(n)) {
             settings.newline = *newline;

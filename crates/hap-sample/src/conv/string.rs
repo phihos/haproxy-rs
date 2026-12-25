@@ -801,18 +801,20 @@ fn regsub(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     loop {
         // C searches the rest of the input as a text of its own, telling only
         // `^` that it is not at the beginning.
-        let found = if !(global || first) {
-            None
-        } else if re.anchored() {
-            re.captures_at(input, start)
+        let rest = &input[start..];
+        let found = if first {
+            re.captures(rest)
+        } else if global {
+            re.captures_inside(rest)
         } else {
-            re.captures_at(&input[start..], 0).map(|mut found| {
-                for m in found.iter_mut().flatten() {
-                    *m = (m.0 + start, m.1 + start);
-                }
-                found
-            })
+            None
         };
+        let found = found.map(|mut found| {
+            for m in found.iter_mut().flatten() {
+                *m = (m.0 + start, m.1 + start);
+            }
+            found
+        });
         let head = found.and_then(|f| f[0]).map_or(input.len(), |(s, _)| s);
         append_bounded(&mut out, &input[start..head], size);
         let Some(mut found) = found else {
@@ -821,8 +823,7 @@ fn regsub(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         // offsets relative to where this round started
         let match_end = found[0].map_or(0, |(_, e)| e) - start;
         for m in found.iter_mut().flatten() {
-            // a lookbehind may capture what came before
-            *m = (m.0.saturating_sub(start), m.1.saturating_sub(start));
+            *m = (m.0 - start, m.1 - start);
         }
         let Some(new) = regex::replace(with, &input[start..], &found, size) else {
             break;

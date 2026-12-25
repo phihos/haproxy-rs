@@ -162,7 +162,7 @@ impl Index {
         let tables = self.read();
         tables.listed().find_map(|(id, p)| {
             let Listed::Regex(r) = p else { return None };
-            let found = r.captures_at(text, 0)?;
+            let found = r.captures(text)?;
             Some((tables.entries.get(&id)?.0.clone(), found))
         })
     }

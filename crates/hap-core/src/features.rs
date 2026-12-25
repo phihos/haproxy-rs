@@ -38,7 +38,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("OPENSSL_AWSLC", false),
     ("OPENSSL_WOLFSSL", false),
     ("PCRE", false),
-    ("PCRE2", false),
+    ("PCRE2", true),
     ("PCRE2_JIT", false),
     ("PCRE_JIT", false),
     ("POLL", false),

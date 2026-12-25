@@ -85,7 +85,7 @@ pub(crate) fn headers(
     let mut after = None;
     while let Some(mut pos) = message.find_header(name, after.as_ref(), full) {
         let value = message.header_value(&pos);
-        if let Some(found) = regex.captures_at(value, 0) {
+        if let Some(found) = regex.captures(value) {
             let new = expand(replacement, value, &found, size)
                 .filter(|new| !forbidden(new, rejects_ctl))
                 .ok_or(Error::Rewrite)?;
@@ -123,7 +123,7 @@ pub(super) fn line(
     let Some(text) = part_of(&line.uri, part).filter(|text| !text.is_empty()) else {
         return Ok(());
     };
-    let Some(found) = regex.captures_at(text, 0) else {
+    let Some(found) = regex.captures(text) else {
         return Ok(());
     };
     let new = expand(replacement, text, &found, size)
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn only_back_references_are_expanded_and_results_are_checked() {
-        let found = regex("(a)(b)?").captures_at(b"a", 0).expect("match");
+        let found = regex("(a)(b)?").captures(b"a").expect("match");
         assert_eq!(
             expand(b"\\1\\2\\x41\\", b"a", &found, 64),
             Some(b"a\\x41\\".to_vec())

@@ -1,0 +1,75 @@
+use std::io::{BufRead, Write};
+use hap_sample::regex::Regex;
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+}
+
+fn main() {
+    let out = std::io::stdout();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let mut w = line.split(' ');
+        let pattern = hex(w.next().unwrap());
+        let flags = w.next().unwrap();
+        let re = if flags.contains('n') {
+            Regex::without_captures(&pattern, flags.contains('i'))
+        } else {
+            Regex::new(&pattern, flags.contains('i'))
+        };
+        if flags.contains('a') {
+            let r = re.unwrap();
+            let mut out = Vec::new();
+            if r.unrunnable() {
+                println!("unrunnable");
+            } else {
+                let utf = pattern.starts_with(b"(*UTF)");
+                for c in 0..if utf { 0x110000 } else { 256 } {
+                    let text = if utf {
+                        match char::from_u32(c) {
+                            Some(c) => c.to_string().into_bytes(),
+                            None => continue,
+                        }
+                    } else {
+                        vec![c as u8]
+                    };
+                    if r.is_match(&text) {
+                        out.push(c.to_string());
+                    }
+                }
+                println!("{}", out.join(" "));
+            }
+            std::io::stdout().flush().unwrap();
+            continue;
+        }
+        let answer = match re {
+            Err(_) => "invalid".to_string(),
+            Ok(r) if r.unrunnable() => "unrunnable".to_string(),
+            Ok(r) => w
+                .map(|s| {
+                    let (inside, s) = match s.strip_prefix('^') {
+                        Some(s) => (true, s),
+                        None => (false, s),
+                    };
+                    let text = hex(s);
+                    let found = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if inside { r.captures_inside(&text) } else { r.captures(&text) })) { Ok(f) => f, Err(_) => return "PANIC".to_string() };
+                    match found {
+                        None => "-".to_string(),
+                        Some(c) => c
+                            .iter()
+                            .map(|m| match m {
+                                None => "u".to_string(),
+                                Some((a, b)) => format!("{a}:{b}"),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
+        let mut o = out.lock();
+        writeln!(o, "{answer}").unwrap();
+        o.flush().unwrap();
+    }
+}

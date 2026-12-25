@@ -181,6 +181,17 @@ behind a small cargo project outside the tree that answers a line per hex patter
 the offset of a limit's error does not follow from upstream's source, measure it on the library: it is what counts.
 `crates/hap-sample/src/regex/recorded.rs` holds the recorded answers.
 
+Matching: `scripts/regex/diff.py SEED SECONDS DIR` compares random patterns and subjects (about 500,000 a minute a
+process; run two seeds side by side) and `scripts/regex/record.py` records `regex/matches.rs`. What it takes to read
+the library's answers:
+- `pcre2_match_8` in UTF mode rechecks the subject at each call; loops over every code point need
+  `PCRE2_NO_UTF_CHECK` (0x40000000).
+- To tell a rule of the syntax from one of the optimizer, compile the same pattern with `(*NO_AUTO_POSSESS)` or
+  `(*NO_START_OPT)` and compare the library with itself. A greedy repeat is made possessive by PCRE2 where its tables
+  take the next item to share nothing with it, and a leading `.*` is only tried at line starts: both can change what
+  matches, so take the library's answer and not the meaning of the syntax.
+- A panic of a matching library shows in the harness as `PANIC`: subjects come from the network, so none may be left.
+
 ## Crypto and protocol vectors (`quic_tls.c` and the like)
 
 - Functions that only call OpenSSL link and run with no init calls at all. `crates/hap-tls/src/quic/testdata/record.py`

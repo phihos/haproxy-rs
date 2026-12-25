@@ -46,7 +46,9 @@ pub fn build_text() -> String {
          Built with Rust compiler version {compiler}\n\
          Built with libslz for stateless compression.\n\
          Compression algorithms supported : identity(\"identity\"), deflate(\"deflate\"), \
-         raw-deflate(\"deflate\"), gzip(\"gzip\")\n\n\
+         raw-deflate(\"deflate\"), gzip(\"gzip\")\n\
+         Built with PCRE2 version : 10.42 2022-12-11\n\
+         PCRE2 library supports JIT : no (USE_PCRE2_JIT not set)\n\n\
          {pollers}\n\
          Available multiplexer protocols :\n\
          (protocols marked as <default> cannot be specified using 'proto' keyword)\n\n\

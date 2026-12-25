@@ -551,6 +551,8 @@ dependencies = [
  "hap-tls",
  "md-5",
  "regex",
+ "regex-automata",
+ "regex-syntax",
  "ripemd",
  "sha1",
  "sha2",
