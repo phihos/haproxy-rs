@@ -1,5 +1,5 @@
 title = "HTTP decompression"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["compression", "config-app-sections"]
 touches = ["crates/hap-core/src/inflate/", "crates/hap-proxy/src/filters/decompression.rs", "crates/hap-config/src/filters/decompression.rs"]
