@@ -434,8 +434,6 @@
  "src/filters.c: filter_place_class: filters: class '%s' cannot be placed relative to itself\\n",
  "src/filters.c: filter_place_class: filters: class '%s' already placed on the %s side\\n",
  "src/filters.c: filter_place_class: filters: reference class '%s' has no %s side\\n",
- "src/flt_bwlim.c: check_bwlim_action: %s '%s' : a 'tcp-request content set-bandwidth-limit*' rule explicitly depending on request contents without any 'tcp-request inspect-delay'",
- "src/flt_bwlim.c: check_bwlim_action: %s '%s' : a 'tcp-response content set-bandwidth-limit*' rule explicitly depending on response contents without any 'tcp-response inspect-del",
  "src/flt_bwlim.c: parse_bandwidth_limit: missing limit value or expression",
  "src/flt_bwlim.c: parse_bandwidth_limit: missing period value or expression",
  "src/flt_decomp.c: parse_decompression_options: '%s %s' : Can't init '%s' algorithm.",

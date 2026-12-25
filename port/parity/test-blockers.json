@@ -1,13 +1,13 @@
 [
  {
-  "alone": 13,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 13
+  "tests": 10
  },
  {
   "alone": 7,

@@ -67,6 +67,7 @@ port/configs/bind-warnings.cfg
 port/configs/bwlim-defaults-rule.cfg
 port/configs/bwlim-instance-tables-bad.cfg
 port/configs/bwlim-rules-bad.cfg
+port/configs/bwlim-shared-key-inspect.cfg
 port/configs/bwlim-tables-bad.cfg
 port/configs/bytes-in-messages.cfg
 port/configs/bytes-in-spoe.cfg
