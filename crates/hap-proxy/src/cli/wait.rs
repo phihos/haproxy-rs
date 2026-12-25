@@ -34,18 +34,20 @@ pub(super) const COMMANDS: &[Command] = &[
 /// `CLI_MAX_JOBS_UNINTR`
 const MAX_UNINTERRUPTIBLE: usize = 3;
 
-const USAGE: &str = "Usage: wait {-h|[-u] <duration>} [condition [args...]]\n\
-  - '-h' displays this help\n\
-  - '-u' activates uninterruptible mode\n\
-  - <duration> is the maximum wait time, optionally suffixed by the unit among\n    \
-    'us', 'ms', 's', 'm', 'h', and 'd'. ; the default unit is milliseconds.\n\
-  - <condition> indicates what to wait for, no longer than the specified\n    \
-    duration. Supported conditions are:\n    \
-    - <none> : by default, just sleep for the specified duration.\n    \
-    - srv-removable <px>/<sv> : wait for this server to become removable.\n    \
-    - srv-unknown <px>/<sv> : wait for this server name to be available.\n    \
-    - be-removable <px> : wait for this backend to become removable.\n    \
-    - be-unknown <px> : wait for this backend name to become available.\n";
+const USAGE: &str = concat!(
+    "Usage: wait {-h|[-u] <duration>} [condition [args...]]\n",
+    "  - '-h' displays this help\n",
+    "  - '-u' activates uninterruptible mode\n",
+    "  - <duration> is the maximum wait time, optionally suffixed by the unit among\n",
+    "    'us', 'ms', 's', 'm', 'h', and 'd'. ; the default unit is milliseconds.\n",
+    "  - <condition> indicates what to wait for, no longer than the specified\n",
+    "    duration. Supported conditions are:\n",
+    "    - <none> : by default, just sleep for the specified duration.\n",
+    "    - srv-removable <px>/<sv> : wait for this server to become removable.\n",
+    "    - srv-unknown <px>/<sv> : wait for this server name to be available.\n",
+    "    - be-removable <px> : wait for this backend to become removable.\n",
+    "    - be-unknown <px> : wait for this backend name to become available.\n",
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Condition {
