@@ -6,14 +6,15 @@ use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
-    Applet, ChannelEdit, ChannelState, Edit, Host, OwnProxy, Part, PatternError, PatternOp, Reply,
-    Scalar, Txn,
+    Applet, ChannelEdit, ChannelState, Coroutine, Edit, Host, OwnProxy, Part, PatternError,
+    PatternOp, Reply, Scalar, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
 
 use super::{send_error, send_line};
 use crate::http_rules::{Target, remove_headers, rewrite};
+use crate::runtime::Shared;
 use crate::tcp::pipe::Side;
 
 fn side(response: bool) -> Side {
@@ -64,6 +65,31 @@ fn data(value: Scalar) -> Option<Data> {
     }
 }
 
+/// `ha_warning()`
+pub(super) fn warning(message: &[u8]) {
+    let head = format!("[WARNING]  ({}) : ", std::process::id());
+    super::eprint_bytes(&[head.as_bytes(), message, b"\n"].concat());
+}
+
+/// `core.get_var`
+pub(super) fn proc_var(shared: &Shared, name: &[u8]) -> Option<Scalar> {
+    let desc = VarDesc::parse(name).ok()?;
+    let value = shared.proc_vars.lock().get(desc.hash).cloned()?;
+    Some(scalar(value, shared.global.lua.settings().bool_as_integer))
+}
+
+/// `core.set_map` and the like.
+pub(super) fn change_pattern(
+    shared: &Shared,
+    op: PatternOp,
+    file: &[u8],
+    key: &[u8],
+    value: &[u8],
+) -> Result<(), PatternError> {
+    let size = shared.global.tune.bufsize as usize;
+    hap_config::global::change_pattern(&shared.patterns, op, file, key, value, size)
+}
+
 impl Host for StreamHost<'_> {
     fn log(&mut self, of_stream: bool, level: u8, message: &[u8]) {
         let shared = self.target.shared().clone();
@@ -72,8 +98,11 @@ impl Host for StreamHost<'_> {
     }
 
     fn warning(&mut self, message: &[u8]) {
-        let head = format!("[WARNING]  ({}) : ", std::process::id());
-        super::eprint_bytes(&[head.as_bytes(), message, b"\n"].concat());
+        warning(message);
+    }
+
+    fn spawn(&mut self, task: Coroutine) {
+        super::task::spawn(self.target.shared().clone(), task);
     }
 
     fn now(&mut self) -> (i64, u32) {
@@ -84,10 +113,7 @@ impl Host for StreamHost<'_> {
     }
 
     fn proc_var(&mut self, name: &[u8]) -> Option<Scalar> {
-        let desc = VarDesc::parse(name).ok()?;
-        let shared = self.target.shared();
-        let value = shared.proc_vars.lock().get(desc.hash).cloned()?;
-        Some(scalar(value, shared.global.lua.settings().bool_as_integer))
+        proc_var(self.target.shared(), name)
     }
 
     fn pattern(
@@ -97,9 +123,7 @@ impl Host for StreamHost<'_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<(), PatternError> {
-        let shared = self.target.shared();
-        let size = shared.global.tune.bufsize as usize;
-        hap_config::global::change_pattern(&shared.patterns, op, file, key, value, size)
+        change_pattern(self.target.shared(), op, file, key, value)
     }
 
     fn alert(&mut self, message: &[u8]) {

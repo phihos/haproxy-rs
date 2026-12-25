@@ -703,3 +703,26 @@ fn a_tcp_service_gathers_what_it_asks_for() {
     let (_, stream) = serve("applet:send(applet:getline())", false, &["12345", "6789"]);
     assert_eq!(written(&stream), "123456789");
 }
+
+#[test]
+fn tasks_of_the_load_wait_for_the_threads() {
+    let script =
+        "core.register_task(function(a, b) core.Info(a .. tostring(b)) core.msleep(1) end, 'x', 2)";
+    let (loaded, _, _) = load(script, Settings::default());
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    let mut stream = Stream::default();
+    let mut states = match states.post_init(1, &mut stream) {
+        Ok(states) => states,
+        Err(failed) => panic!("{failed:?}"),
+    };
+    let state = &mut states[0];
+    let mut tasks = state.take_tasks();
+    let [task] = &mut tasks[..] else {
+        panic!("one task");
+    };
+    let mut context = StreamContext::default();
+    let outcome = state.resume(task, &mut context, &mut stream, true);
+    assert_eq!(outcome, Outcome::Again(Wake::After(1)));
+    assert_eq!(stream.logs, ["false 6 x2"]);
+    assert!(state.take_tasks().is_empty());
+}

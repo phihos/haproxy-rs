@@ -62,6 +62,8 @@ pub struct Settings {
     pub session_ms: u32,
     /// The same for a service (`tune.lua.service-timeout`).
     pub service_ms: u32,
+    /// The same for a task (`tune.lua.task-timeout`).
+    pub task_ms: u32,
     /// Bytes for all states together; 0 is no limit.
     pub max_memory: u64,
 }
@@ -75,6 +77,7 @@ impl Default for Settings {
             burst_ms: 1000,
             session_ms: 4000,
             service_ms: 4000,
+            task_ms: 0,
             max_memory: 0,
         }
     }
@@ -273,6 +276,8 @@ pub trait Host {
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         None
     }
+    /// Runs the task a function has registered, on the calling thread.
+    fn spawn(&mut self, _task: Coroutine) {}
     /// The buffers of the service the function is.
     fn applet(&mut self) -> Option<&mut dyn Applet> {
         None
@@ -354,6 +359,8 @@ pub(crate) struct Data {
     pub services: Vec<Service>,
     /// What else `register_*` has named, to warn of a second time.
     pub names: Vec<(String, Vec<u8>)>,
+    /// `core.register_task` while the configuration was read.
+    pub tasks: Vec<Coroutine>,
     /// `core.register_*` calls which nothing serves yet.
     pub unserved: Vec<&'static str>,
     pub inits: Vec<Ref>,

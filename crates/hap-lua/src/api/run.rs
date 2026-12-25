@@ -86,8 +86,40 @@ pub struct Coroutine {
     response: bool,
     /// CPU milliseconds used by the calls that are over.
     spent: u64,
-    /// The most it may use of them in all; 0 is no limit.
-    limit_ms: u64,
+    /// Which limit they count against.
+    limit: Limit,
+    /// What `register_task` was given to pass to the task.
+    given: Vec<Ref>,
+    /// The state of a task (`core.thread`).
+    state: u32,
+}
+
+/// The `tune.lua.*-timeout` which holds for a coroutine.
+#[derive(Clone, Copy, Debug)]
+enum Limit {
+    Session,
+    Service,
+    Task,
+}
+
+impl Coroutine {
+    pub(crate) fn task(state: u32, thread: ThreadRef, anchor: Ref, given: Vec<Ref>) -> Coroutine {
+        Coroutine {
+            thread,
+            anchor,
+            pending: None,
+            response: false,
+            spent: 0,
+            limit: Limit::Task,
+            given,
+            state,
+        }
+    }
+
+    /// The `core.thread` of the state it belongs to: 0 for the shared one.
+    pub fn state(&self) -> u32 {
+        self.state
+    }
 }
 
 /// What the first resume passes to the function: the TXN object and the words of the rule.
@@ -200,8 +232,7 @@ impl State {
             kind,
             RuleKind::TcpResponse | RuleKind::HttpResponse | RuleKind::HttpAfterResponse
         );
-        let limit = self.settings.session_ms.into();
-        Some(self.coroutine(function, call, response, limit))
+        Some(self.coroutine(function, call, response, Limit::Session))
     }
 
     /// A coroutine which will run the service `name`; `None` if this state has no such service.
@@ -211,8 +242,7 @@ impl State {
             let service = data.services.iter().find(|s| s.name == name)?;
             self.lua.deref_ref(&service.function)
         };
-        let limit = self.settings.service_ms.into();
-        Some(self.coroutine(function, call, false, limit))
+        Some(self.coroutine(function, call, false, Limit::Service))
     }
 
     fn coroutine(
@@ -220,7 +250,7 @@ impl State {
         function: Value,
         call: Call,
         response: bool,
-        limit_ms: u64,
+        limit: Limit,
     ) -> Result<Coroutine, Outcome> {
         self.with_memory(|state| {
             let thread = state
@@ -237,9 +267,16 @@ impl State {
                 pending: Some(call),
                 response,
                 spent: 0,
-                limit_ms,
+                limit,
+                given: Vec::new(),
+                state: state.id,
             })
         })
+    }
+
+    /// The tasks registered while the scripts were loaded, to be started once the proxy runs.
+    pub fn take_tasks(&mut self) -> Vec<Coroutine> {
+        std::mem::take(&mut lock(&self.data).tasks)
     }
 
     /// Whether a script has registered this service in this state.
@@ -310,7 +347,14 @@ impl State {
                 Ok(args) => args,
                 Err(_) => return Outcome::OutOfMemory,
             },
-            None => Vec::new(),
+            None => {
+                let given = std::mem::take(&mut coroutine.given);
+                let values = given.iter().map(|r| self.lua.deref_ref(r)).collect();
+                for value in given {
+                    self.lua.release(value);
+                }
+                values
+            }
         };
         let (end, wake) = self.drive(coroutine, args, context, host, may_yield);
         let outcome = match end {
@@ -357,7 +401,11 @@ impl State {
             started: self.platform.cpu_ms(),
             spent: coroutine.spent,
             burst_ms: self.settings.burst_ms.into(),
-            session_ms: coroutine.limit_ms,
+            session_ms: match coroutine.limit {
+                Limit::Session => self.settings.session_ms.into(),
+                Limit::Service => self.settings.service_ms.into(),
+                Limit::Task => self.settings.task_ms.into(),
+            },
         };
         lock(&self.data).running = Some(Running {
             may_yield,
@@ -461,7 +509,9 @@ impl State {
                 pending: None,
                 response,
                 spent: 0,
-                limit_ms: state.settings.session_ms.into(),
+                limit: Limit::Session,
+                given: Vec::new(),
+                state: state.id,
             };
             let values = match (kind, input, state.class_values()) {
                 (KeywordKind::Fetch, _, Some(classes)) => {

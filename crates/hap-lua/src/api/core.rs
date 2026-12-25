@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    Action as Registered, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar, Service,
-    Shared, c_bytes, concat, lock, run::act,
+    Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
+    Service, Shared, c_bytes, concat, lock, run::act,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -583,11 +583,27 @@ fn register_task(lua: &mut Lua, data: &Shared) -> Outcome {
             lua.error_from_host("register_task: no more that 4 optional arguments may be provided")
         );
     }
-    check_function(lua, 1)?;
-    if lock(data).running.is_some() {
-        return Err(lua.error_from_host(not_served("core.register_task")));
+    let function = check_function(lua, 1)?;
+    let mut args = Vec::new();
+    for index in 2..=lua.top() {
+        let value = lua.arg(index);
+        args.push(lua.create_ref(value)?);
     }
-    unserved(data, "core.register_task")
+    let thread = lua.create_thread(function)?;
+    let anchor = lua.create_ref(Value::Thread(thread))?;
+    let state = lock(data).state;
+    let task = Coroutine::task(state, thread, anchor, args);
+    let mut registry = lock(data);
+    // One registered while the configuration is read starts with the threads.
+    if registry.running.is_none() {
+        registry.tasks.push(task);
+        return nothing();
+    }
+    drop(registry);
+    Ok(Action::Host(Box::new(move |_, host| {
+        host.spawn(task);
+        nothing()
+    })))
 }
 
 /// `coroutine.create` and `.wrap` are refused to functions run for a stream or a task, as their coroutines

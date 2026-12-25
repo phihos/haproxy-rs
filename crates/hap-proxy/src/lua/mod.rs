@@ -7,8 +7,10 @@
 mod action;
 mod host;
 mod service;
+mod task;
 
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -119,6 +121,20 @@ impl Engine {
                 .get(at)
                 .is_some_and(|slot| slot.state.lock().has_action(kind, name))
         })
+    }
+
+    /// Starts the tasks registered while the configuration was read, on the thread `thread`: those of its state
+    /// and, on the first, those of the shared one.
+    pub fn start_tasks(&self, shared: &Arc<Shared>, thread: usize) {
+        for at in [(thread == 0).then_some(0), Some(thread + 1)]
+            .into_iter()
+            .flatten()
+        {
+            let tasks = self.lock(at).map(|mut state| state.take_tasks());
+            for one in tasks.into_iter().flatten() {
+                task::spawn(shared.clone(), one);
+            }
+        }
     }
 
     /// Which state has the service for a stream of `thread`.

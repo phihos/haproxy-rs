@@ -107,8 +107,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     {
         return answer(stream, client, intercept).await;
     }
+    // A service of the frontend's rules: no backend is chosen, and none counts the stream.
     if stream.service.is_some() {
-        return serve(stream, client).await;
+        return service_ready(stream, client).await;
     }
     // `act.ABORT` alone: not even a backend is chosen.
     if stream.abandoned[0] {
@@ -175,12 +176,6 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     // cookie, stickiness: their items
     filter_request(stream);
     transfer::run(stream, client).await
-}
-
-/// A rule of the frontend has handed the request to a service: no backend is chosen.
-async fn serve<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    stream.assign_backend();
-    service_ready(stream, client).await
 }
 
 /// The service takes over once the rules are done (`http_process_req_common`, `back_handle_st_req`).
