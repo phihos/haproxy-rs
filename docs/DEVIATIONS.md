@@ -31,8 +31,10 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
-- TLS samples (`tls-details`): `ssl_fc_unique_id` and `ssl_fc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
+- TLS samples (`tls-details`): `ssl_fc_unique_id`, `ssl_fc_session_key`, `ssl_bc_unique_id` and `ssl_bc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
   handshake although `crt-ignore-err` ignores its size (`tls-algorithms`).
+- Samples of connections to servers (`tls-details`): `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`; `bc_err` does not
+  tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Health checks (`checks-agent`): `check-reuse-pool`, `set-var-from-map` in check rules, agent and external checks refuse the start, checks over HTTP/2 (`h2-backend`) and FastCGI (`fastcgi`) too. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).

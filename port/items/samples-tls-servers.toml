@@ -5,7 +5,7 @@ depends_on = ["samples-tls", "tls-backend"]
 touches = ["crates/hap-sample/src/fetch/tls.rs", "crates/hap-tls/src/client/", "crates/hap-tls/src/connection.rs"]
 subsystems = []
 upstream = ["src/ssl_sample.c: ssl_bc_*, ssl_s_*"]
-vtc = []
+vtc = ["reg-tests/ssl/ssl_server_samples.vtc", "reg-tests/ssl/tls12_resume_stateful.vtc", "reg-tests/ssl/tls12_resume_stateless.vtc", "reg-tests/ssl/tls13_resume_stateful.vtc", "reg-tests/ssl/tls13_resume_stateless.vtc"]
 details = """
 The second half of samples-tls: ssl_bc_* and ssl_s_*, bc_err and its relatives as far as TLS needs them. Notes and a patch of the first implementer may be in /tmp/samples-tls-step2.
 Values belong to the connection the request really used: pooled connections, retries on another server, resumed sessions, failed handshakes in the log. samples.py of compare-tls-handshakes compares fetches and log lines.
