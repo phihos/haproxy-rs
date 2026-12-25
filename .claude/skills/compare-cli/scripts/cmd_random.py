@@ -4,7 +4,9 @@ sockets of both proxies; each pair ends at its first different answer.
     cmd_random.py REFERENCE OURS SEED SECONDS [THREADS]
 
 Prints one example of each kind of difference and how many commands were
-compared. With one thread (the default) no answer is left to chance.
+compared. With one thread (the default) no answer is left to chance. A pair also
+ends where ours refuses what it does not serve yet, which is counted apart from
+the differences: add such words to the lists to see that nothing gets through.
 Directories are made below TMPDIR and removed.
 """
 import collections
@@ -79,7 +81,7 @@ def norm(c,s):
     s=re.sub(r"\S*/cr\w+/","T/",s)
     if "servers state" in c: s="\n".join(" ".join(f for i,f in enumerate(l.split(" ")) if i not in(9,14)) for l in s.splitlines())
     return s
-end=time.time()+T; n=bad=runs=0; kinds=collections.Counter()
+end=time.time()+T; n=bad=refused=runs=0; kinds=collections.Counter()
 while time.time()<end:
     runs+=1; P=[];S=[]
     for i,b in enumerate(BIN):
@@ -90,6 +92,8 @@ while time.time()<end:
         try: a,o=[norm(c,ask(p,c)) for p in S]
         except OSError as e: print("LOST",e,[q.poll() for q in P],hist[-3:]); bad+=1; break
         n+=1
+        if a!=o and "is not served yet" in o:
+            refused+=1; break
         if a!=o:
             bad+=1; key=(c.split()[0]+" "+(c.split()[1] if len(c.split())>1 else ""),a[:70] if len(a)<300 else "long"); kinds[key]+=1
             if kinds[key]==1 and len(kinds)<=14:
@@ -97,4 +101,4 @@ while time.time()<end:
             break
     for q in P: q.kill(); q.wait()
     for p in S: shutil.rmtree(os.path.dirname(p), ignore_errors=True)
-print("seed",seed,"runs",runs,"commands",n,"different",bad)
+print("seed",seed,"runs",runs,"commands",n,"different",bad,"refused",refused)

@@ -108,6 +108,9 @@ in a null ruleset (`http-check` or `tcp-check` lines in a frontend that inherits
 
 - Write two generators: one that also makes broken lines, for the parse messages, and one whose lines all parse, for
   the checks after reading. In the first most cases stop at the first bad line.
+- Where one line has fifty options, one generator can do both: let a share of the files draw only from words that can
+  be right (and `verify none`), and print the reference's commonest first `[ALERT]` of those files. That took the
+  accepted share of random server lines from 8% to 25%; most differences are in what comes after reading.
 - `/tmp` is shared by all worktrees: keep generators and scripts in a directory of your own (`mktemp -d`), or another
   agent's file of the same name runs instead of yours.
 - Do not rebuild while a comparison runs: the binary is gone for a moment and the run ends with `FileNotFoundError`.
