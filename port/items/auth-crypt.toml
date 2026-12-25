@@ -1,5 +1,5 @@
 title = "Password hashes of userlists: crypt(3) in Rust, and http_auth"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["config-small-sections", "runtime-http1"]
 touches = ["crates/hap-core/src/crypt/", "crates/hap-config/src/sections/userlist/", "crates/hap-proxy/src/auth.rs"]
