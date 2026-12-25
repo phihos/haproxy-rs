@@ -181,9 +181,7 @@ def case(rng):
             words.append("maxconn 1")
             if rng.random() < 0.4:
                 words.append("maxqueue 1")
-        # A server with `redir` and `maxconn` cannot be compared: ours
-        # differs there.
-        if rng.random() < 0.05 and "maxconn 1" not in words:
+        if rng.random() < 0.05:
             words.append("redir http://r.example/x")
         port = DEAD if rng.random() < 0.12 else PORTS[i]
         lines.append("    server s%d 127.0.0.1:%d %s" % (i, port, " ".join(words)))

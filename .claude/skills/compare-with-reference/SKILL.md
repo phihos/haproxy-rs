@@ -278,3 +278,9 @@ those it refuses. Use it when planning: each line needs a work item. `option for
 
 `strict.py` compares complete output, the program's path included: give it a binary named `haproxy` (a copy of an
 older build goes into a directory of its own), or nearly every case differs.
+
+## What the command line does not show
+
+- Closed output: give both a pipe whose read end is closed as stdout and stderr and compare the exit status (-13 where
+  the reference dies by `SIGPIPE`; it ignores the signal only after the configuration has been read).
+- Files the process makes: run it under several `umask`s and compare `st_mode`, not only the content.

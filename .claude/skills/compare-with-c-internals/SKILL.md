@@ -115,7 +115,9 @@ layer and collects what `qc_send_mux()` is given.
 - Tasks are never run: call their functions yourself. What earlier cases registered with them stays (a table in the
   expiration tree of another clock stops the walk): take the old object out before the next case.
 - Random choices (the bucket eviction starts at) drop out when every key is in one bucket.
-- A difference you keep on purpose: change our code back to C's behaviour once and see that nothing else differs.
+- A difference which has to stay: change our code to C's behaviour once and see that nothing else differs.
+- A library of the system (libxcrypt for `crypt()`) needs no harness: call it with `ctypes`, one process per batch,
+  since some inputs make it corrupt its own memory and abort.
 
 ## Self-contained C (slz and the like)
 

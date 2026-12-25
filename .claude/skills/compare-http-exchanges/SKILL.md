@@ -158,7 +158,7 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
 - Without a `balance` line the algorithm is `random`: the two proxies never agree. Name one.
 - A scripted comparison on a fixed port can reach another agent's proxy (`SO_REUSEPORT` lets both bind). Use free ports.
 - A held stream still open when the proxy is stopped is logged in either order: end them one by one first.
-- A server with `redir` and `maxconn` cannot be compared, because ours differs there.
+- `show servers conn` prints counts as unsigned.
 - C's `!(flags & (TX_CK_DOWN|TX_CK_EXPIRED|TX_CK_OLD))` tests all the bits of the field: true only for no state.
 
 ## Server connections
@@ -348,11 +348,9 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
 
 ## Differences that are not yours
 
-- After `http-request return` C counts the request in `intercepted` and `%[server_status]` logs `0`; ours does not
-  count it and logs `-`. A frontend's `req_tot` also counts a connection closed without a byte in C.
+- A rule which sets status 101 on a response that is no upgrade: C sends the client nothing, ours the head.
 - The reference reuses a server connection for the next request of a session, so it sees both requests on one
   connection, and a server that answers only once leaves the second request unanswered: `serve: [REQ, OK, REQ, OK]`.
-- `http-response set-status 100`: the reference sends the head, ours nothing (the H1 writer).
 - Pids, temporary file names and the binary's path in start-up messages.
 - `10.255.255.1` is answered by this sandbox's egress proxy; do not use it for connect timeouts.
 
