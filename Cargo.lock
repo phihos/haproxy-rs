@@ -486,6 +486,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hap-quic"
+version = "0.1.0"
+dependencies = [
+ "graviola",
+ "hap-core",
+ "hap-tls",
+ "sha1",
+ "thiserror",
+]
+
+[[package]]
 name = "hap-sample"
 version = "0.1.0"
 dependencies = [

@@ -5,6 +5,7 @@
 # Writes only OUTPUT and temporary files; the reference directory is not changed.
 set -eu
 src=$(realpath "$1")
+dir_of_harness=$(dirname "$src")
 out=$(realpath -m "$2")
 shift 2
 repo=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
@@ -23,10 +24,20 @@ fi
 compile=$(make -n $options -W src/h1.c src/h1.o | grep ' -c -o src/h1\.o src/h1\.c' | tail -1)
 link=$(make -n $options -W src/h1.c haproxy | grep '^cc .* -o haproxy ')
 ${compile%% -c -o src/h1.o*} -I "$ref/src" -c -o "$tmp/harness.o" "$src"
+# EXTRA_SOURCES: more translation units of the harness. Two C files of the reference cannot be included in one
+# (pool and trace names clash); include each in its own.
+extra=
+n=0
+for more in ${EXTRA_SOURCES:-}; do
+	n=$((n + 1))
+	${compile%% -c -o src/h1.o*} -I "$ref/src" -c -o "$tmp/extra$n.o" "$dir_of_harness/$more"
+	extra="$extra $tmp/extra$n.o"
+done
 objcopy --redefine-sym main=haproxy_main src/haproxy.o "$tmp/nomain.o"
-link=$(printf '%s\n' "${link%%;*}" | sed "s| src/haproxy.o | $tmp/nomain.o $tmp/harness.o |; s| -o haproxy | -o $out |")
+link=$(printf '%s\n' "${link%%;*}" | sed "s| src/haproxy.o | $tmp/nomain.o $tmp/harness.o$extra |; s| -o haproxy | -o $out |")
 for object in "$@"; do
 	link=$(printf '%s\n' "$link" | sed "s| $object | |")
 done
-eval "$link"
+# LDFLAGS adds options to the link, such as -Wl,--wrap=RAND_bytes to replace what the reference calls
+eval "${link%% -o *} ${LDFLAGS:-} -o ${link#* -o }"
 echo "$out"

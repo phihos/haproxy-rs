@@ -30,6 +30,19 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 5. Record a few hundred C dumps as test data, so `cargo test` holds the result without C. See
    `crates/hap-http/tests/data/record.py`, which also records the proxy's answers.
 
+## Several static functions from several C files (`crates/hap-quic/src/testdata/record.py`)
+
+- Two reference C files cannot be included in one translation unit (pool, initcall and trace names clash). Give each its
+  own small file which includes it and exports wrappers, list them in `EXTRA_SOURCES="h_rx.c h_tx.c"` (next to the
+  harness) and leave their objects out as link-harness.sh's further arguments.
+- Replace what the reference calls (random bytes, the send on a socket) with `LDFLAGS="-Wl,--wrap=RAND_bytes,..."` and a
+  `__wrap_` function. It works for calls between objects only. Time is the thread-local `date`.
+- Traps of hand-built objects: `struct quic_dgram` addresses are `sockaddr_in46`, smaller than `sockaddr_storage` (a
+  `memset` through the wrong type cleared the next static); `global.tune.options` starts with flags which make a fresh
+  listener "foreign" to the thread, set it to 0; a list of arguments of fixed size cuts long operation lines silently.
+- A static function too small for a file of its own (`quic_get_dgram_dcid`): extract it with `awk` into an `.inc` file,
+  delete its `TRACE_` lines.
+
 ## Functions that take a connection
 
 `conn_recv_proxy()`, `make_proxy_line()` and the like need no proxy, only this (Rust side and driver:
