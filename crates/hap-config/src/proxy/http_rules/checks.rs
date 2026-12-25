@@ -105,7 +105,9 @@ pub(crate) fn check(
             ]
             .concat());
         }
-        Action::DoLog { profile, loggers } => {
+        Action::DoLog {
+            profile, loggers, ..
+        } => {
             if let Some(profile) = profile {
                 let Some(found) = named.log_profiles.find(profile) else {
                     return Err(
