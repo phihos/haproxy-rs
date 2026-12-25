@@ -587,7 +587,6 @@ async fn forward<C: Client>(
     if let Some(at) = server_name_at
         && let Some(line) = options::server_name_header(stream)
     {
-        stream.sent.req_out += line.len() as u64;
         head.splice(at..at, line);
     }
     let mut back = Back {

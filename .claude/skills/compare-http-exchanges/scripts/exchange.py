@@ -11,7 +11,8 @@ CASES.py defines CASES (a list of dicts) and may define CONFIG. A case:
           request), bytes (send), float (pause), CLOSE; default [REQ, OK]
   config  lines appended to CONFIG (sections, or rules for the last one)
   wait    seconds of silence after which the client gives up (default 0.5)
-CONFIG may use {fe} (listen port), {s1} (server port) and {dead} (closed port).
+CONFIG and a case's config may use {fe} (listen port), {s1} (server port) and {dead}
+(closed port).
 """
 import os
 import socket
@@ -125,7 +126,8 @@ def run(binary, case, base):
     server = Server(case.get("serve", [REQ, OK]))
     fe, dead = free_port(), free_port()
     text = base.replace("{fe}", str(fe)).replace("{s1}", str(server.port)).replace("{dead}", str(dead))
-    text += case.get("config", "").replace("{s1}", str(server.port)).replace("{dead}", str(dead))
+    text += (case.get("config", "").replace("{fe}", str(fe)).replace("{s1}", str(server.port))
+             .replace("{dead}", str(dead)))
     with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
         f.write(text + "\n")
     proc = subprocess.Popen([binary, "-db", "-f", f.name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

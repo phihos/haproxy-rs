@@ -492,6 +492,7 @@ async fn http_process<'a, C: Client>(
     if options::restrict_names(stream, proxy).is_err() {
         stream.count_verdict(&Verdict::Forbid, Phase::Request);
         client_cookie(stream);
+        stream.record.request = stream.elapsed();
         return Err(Intercept::Error(403, *b"PR"));
     }
     // A service answers in place of the redirections.
