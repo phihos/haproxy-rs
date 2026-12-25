@@ -114,6 +114,11 @@ impl<G: Deref<Target = Data>> Values<'_, G> {
     pub fn server_key(&self) -> Option<&[u8]> {
         self.data.server_key.as_deref()
     }
+
+    /// The same, to be kept.
+    pub fn server_key_shared(&self) -> Option<&Arc<[u8]>> {
+        self.data.server_key.as_ref()
+    }
 }
 
 impl<G: DerefMut<Target = Data>> Values<'_, G> {

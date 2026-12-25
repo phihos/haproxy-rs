@@ -209,6 +209,8 @@ impl Proxying {
             vars: std::mem::take(&mut parser.proxies.sample.vars),
             quiet: false,
             traces: false,
+            peers: Default::default(),
+            old_processes: 0,
             log_sections: Default::default(),
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),

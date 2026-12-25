@@ -324,6 +324,7 @@ fn finish(
         log_profiles: std::mem::take(&mut parser.sections.log_profiles.list),
         loggers: std::mem::take(&mut parser.sections.loggers.list),
         mailers: std::mem::take(&mut parser.sections.mailers.sections),
+        peers: std::mem::take(&mut parser.sections.peers),
         env,
         unserved: &parser.unserved,
         lua: parser.lua.take(),

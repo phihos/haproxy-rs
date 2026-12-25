@@ -82,6 +82,12 @@ impl Counts {
                 let limit = shared.max_connections.load(Ordering::Relaxed);
                 (frontend, Some(Count::take(&shared.connections, limit)?))
             }
+            // Not held to `global.maxconn` either (`BC_O_UNLIMITED`).
+            Owner::Peers { section, .. } => {
+                let section = &shared.peers.sections[section];
+                let limit = section.max_connections;
+                (Count::take(&section.connections, limit)?, None)
+            }
             Owner::Cli { .. } => {
                 let limit = shared.global.stats.max_conn.max(0) as u32;
                 (Count::take(&shared.cli_connections, limit)?, None)
@@ -229,7 +235,7 @@ fn accept(
     // Looked at again here: another thread may have taken what was left.
     let frontend = match socket.owner {
         Owner::Frontend { proxy, bind } => Some((proxy, bind)),
-        Owner::Cli { .. } | Owner::Forward { .. } => None,
+        Owner::Cli { .. } | Owner::Forward { .. } | Owner::Peers { .. } => None,
     };
     if let Some((proxy, bind)) = frontend
         && let Some(wait) = rate_wait(shared, proxy, bind)
@@ -319,6 +325,10 @@ fn count(shared: &Shared, socket: &Socket) {
             totals.conn_rate.count(now);
             let section = &shared.logs.forward_sections[section];
             section.accepted.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        Owner::Peers { .. } => {
+            totals.conn_rate.count(now);
             return;
         }
     };
@@ -587,6 +597,17 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             spawn_local(async move {
                 crate::log::receive::connection(shared.clone(), section, bind, transport, source)
                     .await;
+                drop(slot);
+            });
+        }
+        Owner::Peers { section, bind } => {
+            transport.apply_client_options(&ClientOptions {
+                sndbuf: size(shared.global.tune.client_sndbuf),
+                rcvbuf: size(shared.global.tune.client_rcvbuf),
+                ..ClientOptions::default()
+            });
+            spawn_local(async move {
+                crate::peers::serve(shared, section, bind, transport).await;
                 drop(slot);
             });
         }

@@ -179,7 +179,7 @@ fn address(server: &Server) -> Address {
     }
 }
 
-fn server_name(server: &Server) -> Option<Vec<u8>> {
+pub(crate) fn server_name(server: &Server) -> Option<Vec<u8>> {
     let expr = server.sni.as_ref()?;
     let found = expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, &mut NoStream)?;
     Some(found.data.bytes().to_vec())

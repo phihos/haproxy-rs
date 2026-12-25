@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_config::proxy::Proxy;
+use hap_config::proxy::stick::StickTable;
 use hap_core::freq::tick;
 use hap_stick::Table;
 use tokio::task::{spawn_local, yield_now};
@@ -32,6 +33,8 @@ pub(crate) fn now(clock: Clock) -> u32 {
 /// The stick tables of all proxies.
 pub(crate) struct Tables {
     by_proxy: Vec<Option<Arc<Table>>>,
+    /// Those the `peers` sections declare, by name `<section>/<table>`.
+    of_peers: Vec<Arc<Table>>,
     /// The first proxy whose table has each name (`stktable_find_by_name`).
     named: HashMap<Vec<u8>, usize>,
     /// `tune.stick-counters`, 0 without a table to track anything in.
@@ -39,7 +42,12 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
-    pub fn new(proxies: &hap_core::slots::Slots<Proxy>, counters: u32, bufsize: u32) -> Tables {
+    pub fn new(
+        proxies: &hap_core::slots::Slots<Proxy>,
+        of_peers: &[StickTable],
+        counters: u32,
+        bufsize: u32,
+    ) -> Tables {
         let mut named = HashMap::new();
         let by_proxy: Vec<_> = proxies
             .iter()
@@ -50,16 +58,25 @@ impl Tables {
                 Some(Table::new(table.settings(bufsize)))
             })
             .collect();
-        let counters = if named.is_empty() { 0 } else { counters };
+        let of_peers: Vec<_> = of_peers
+            .iter()
+            .map(|table| Table::new(table.settings(bufsize)))
+            .collect();
+        let none = named.is_empty() && of_peers.is_empty();
+        let counters = if none { 0 } else { counters };
         Tables {
             by_proxy,
+            of_peers,
             named,
             counters: counters as usize,
         }
     }
 
     pub fn named(&self, name: &[u8]) -> Option<&Arc<Table>> {
-        self.by_proxy.get(*self.named.get(name)?)?.as_ref()
+        match self.named.get(name) {
+            Some(&at) => self.by_proxy.get(at)?.as_ref(),
+            None => self.of_peers.iter().find(|t| t.settings().name == name),
+        }
     }
 
     /// The slots of one session or stream.
@@ -70,7 +87,7 @@ impl Tables {
     /// Removes expired entries for as long as the process runs
     /// (`process_tables_expire`).
     pub fn start_expiry(&self, clock: Clock) {
-        for table in self.by_proxy.iter().flatten() {
+        for table in self.by_proxy.iter().flatten().chain(&self.of_peers) {
             if table.settings().expire != 0 {
                 spawn_local(expire(table.clone(), clock));
             }

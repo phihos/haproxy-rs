@@ -11,6 +11,7 @@ use hap_config::diag::Diagnostics;
 use hap_config::global::{BindLine, Global};
 use hap_config::proxy::Proxy;
 use hap_config::sections::log_forward::LogForward;
+use hap_config::sections::peers::PeersSection;
 use hap_core::addr::{Address, Protocol};
 use hap_net::{
     BindOptions, Endpoint, ErrorFlags, InheritedFds, Receiver, Status, bind_receiver,
@@ -47,7 +48,7 @@ struct Listener<'a> {
 
 /// The number of sockets `global` listens on.
 pub fn count(global: &Global) -> usize {
-    listeners(global, &[], &[], 0).len()
+    listeners(global, &[], &[], &[], 0).len()
 }
 
 /// Every socket to bind, `max_conn` being what a proxy without `maxconn` gets.
@@ -55,6 +56,7 @@ fn listeners<'a>(
     global: &'a Global,
     proxies: &'a [Proxy],
     forwards: &'a [LogForward],
+    peers: &'a [PeersSection],
     max_conn: u32,
 ) -> Vec<Listener<'a>> {
     let mut all = Vec::new();
@@ -125,6 +127,18 @@ fn listeners<'a>(
             let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, p.max_conn);
             let frontend = ("frontend", p.name.as_slice());
             add(line, Owner::Forward { section, bind }, frontend, backlog);
+        }
+    }
+    for (section, peers) in peers.iter().enumerate() {
+        let Some(p) = &peers.frontend else {
+            continue;
+        };
+        // Three connections for each peer.
+        let own = 3 * peers.peers.len() as u32;
+        for (bind, line) in peers.bind.iter().enumerate() {
+            let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, own);
+            let frontend = ("frontend", p.name.as_slice());
+            add(line, Owner::Peers { section, bind }, frontend, backlog);
         }
     }
     // C binds protocol by protocol, in this order.
@@ -226,7 +240,7 @@ fn bind_once(
 /// alerts of a failure.
 pub fn bind_all(
     global: &Global,
-    (proxies, forwards): (&[Proxy], &[LogForward]),
+    (proxies, forwards, peers): (&[Proxy], &[LogForward], &[PeersSection]),
     max_conn: u32,
     max_fd: i64,
     old: &mut dyn OldProcesses,
@@ -255,7 +269,7 @@ pub fn bind_all(
             ..BindOptions::default()
         }
     };
-    let mut all = listeners(global, proxies, forwards, max_conn);
+    let mut all = listeners(global, proxies, forwards, peers, max_conn);
     let mut inherited = InheritedFds::default();
     let mut retry = RETRIES;
     let flags = loop {

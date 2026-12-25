@@ -281,9 +281,6 @@ impl Parser {
             &mut loader,
         );
         // A `peers` section nothing is done with is not missed by a start.
-        for section in &self.sections.peers.list {
-            self.unserved.add(b"peers", &section.file, section.line);
-        }
         // A signature of such a key would be judged wrong.
         if let Some(name) = self.global.tls.store.jwt_unsupported() {
             let what = [&b"the elliptic curve of the JWT key of "[..], name].concat();

@@ -286,6 +286,8 @@ pub struct Shared {
     pub clock: Clock,
     /// The stick tables.
     pub(crate) tables: crate::stick::Tables,
+    /// The `peers` sections at work.
+    pub(crate) peers: crate::peers::Peers,
     pub process: ProcessInfo,
     /// Connections accepted in one go.
     pub max_accept: u32,

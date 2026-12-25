@@ -39,6 +39,7 @@ mod http_rules;
 mod listener;
 mod log;
 mod lua;
+mod peers;
 pub use lua::{Mailers, config_world, mailers};
 mod persistence;
 mod quic;
@@ -99,6 +100,8 @@ pub enum Owner {
     /// The `bind` or `dgram-bind` line at `bind` of the `log-forward` section
     /// at `section`.
     Forward { section: usize, bind: usize },
+    /// A `bind` line of a `peers` section.
+    Peers { section: usize, bind: usize },
 }
 
 /// What start-up knows of the process, which `show info` reports.
@@ -168,6 +171,10 @@ pub struct Setup {
     pub traces: bool,
     /// The sinks, `ring` and `log-forward` sections.
     pub log_sections: LogSections,
+    /// The `peers` sections which are kept.
+    pub peers: hap_config::sections::peers::PeersSections,
+    /// The processes which this one replaces (`nb_oldpids`).
+    pub old_processes: usize,
 }
 
 /// What the configuration declares for logs besides the `log` lines of the
@@ -274,7 +281,9 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .max_accept
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     let bufsize = global.tune.bufsize;
-    let tables = stick::Tables::new(&proxies, global.stick_counters, bufsize);
+    let sections = std::mem::take(&mut setup.peers);
+    let tables = stick::Tables::new(&proxies, &sections.tables, global.stick_counters, bufsize);
+    let peers = peers::Peers::new(&global, &proxies, &sections, &tables, setup.old_processes);
     let jwt = hap_tls::jose::Jwt {
         allow_none_alg: global.jwt.allow_none_alg,
         algorithms: global.jwt.algorithms.clone(),
@@ -282,6 +291,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         keys: std::sync::RwLock::new(global.tls.store.jwt_tree()),
     };
     Shared {
+        peers,
         jwt,
         quic: quic::Quic::new(&global),
         changes: Mutex::new(()),
@@ -374,6 +384,7 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
         Owner::Forward { section, bind } => {
             &shared.logs.forward_sections[section].proxy.binds[bind]
         }
+        Owner::Peers { section, bind } => &shared.peers.sections[section].binds[bind],
     };
     let bases: Vec<usize> = (0..=threads.iter().map(|t| t.group).max().unwrap_or(0))
         .map(|group| threads.iter().filter(|t| t.group < group).count())
@@ -425,6 +436,10 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             }
             Owner::Forward { section, bind } => {
                 let line = &shared.logs.forward_sections[section].proxy.binds[bind];
+                (line.max_conn, line.id.unwrap_or(bind as u32 + 1))
+            }
+            Owner::Peers { section, bind } => {
+                let line = &shared.peers.sections[section].binds[bind];
                 (line.max_conn, line.id.unwrap_or(bind as u32 + 1))
             }
         };

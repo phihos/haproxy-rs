@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use hap_config::bind::BindLine;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::logging::Logger;
 use hap_config::proxy::options::Flags;
@@ -292,7 +293,8 @@ pub(crate) async fn connection(
             totals.ssl_rate.count(now);
         }
     }
-    if !handshakes(&shared, at, bind, &mut transport, limit).await {
+    let line = &shared.logs.forward_sections[at].proxy.binds[bind];
+    if !handshakes(&shared, line, at, bind, &mut transport, limit).await {
         return;
     }
     let _stream = Stream::new(&shared);
@@ -397,14 +399,14 @@ async fn refuse(mut transport: Transport, chunk: &mut [u8]) {
 /// The NetScaler and PROXY protocol headers and the TLS handshake the line
 /// asks for, within one `timeout client`. The source stays the address the
 /// connection came from. False if the connection is to be closed.
-async fn handshakes(
+pub(crate) async fn handshakes(
     shared: &Shared,
+    line: &BindLine,
     at: usize,
     bind: usize,
     transport: &mut Transport,
     limit: Option<Duration>,
 ) -> bool {
-    let line = &shared.logs.forward_sections[at].proxy.binds[bind];
     let deadline = limit.map(|l| Instant::now() + l);
     let permit = if line.tls.enabled {
         let Some(permit) = shared.tls.connections.take() else {

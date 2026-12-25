@@ -386,7 +386,7 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     line.counters(LI, |column| front_counter(column, &c, now, http));
     let bind = match state.owner {
         Owner::Frontend { bind, .. } => Some(&proxy.binds[bind]),
-        Owner::Cli { .. } | Owner::Forward { .. } => None,
+        Owner::Cli { .. } | Owner::Forward { .. } | Owner::Peers { .. } => None,
     };
     let name = bind.and_then(|b| b.name.clone());
     let name = name.unwrap_or_else(|| format!("sock-{}", state.number).into_bytes());

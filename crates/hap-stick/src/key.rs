@@ -30,6 +30,11 @@ impl Key<'_> {
     pub fn into_owned(self) -> Key<'static> {
         Key(Cow::Owned(self.0.into_owned()))
     }
+
+    /// The key of the bytes a table keeps, as a peer sends them.
+    pub fn from_bytes(bytes: &[u8]) -> Key<'_> {
+        Key(Cow::Borrowed(bytes))
+    }
 }
 
 impl Table {
@@ -64,7 +69,7 @@ impl Table {
 
     /// What an entry made for `key` is found by. A string is cut again where
     /// a whole update would not fit in a buffer (`stksess_setkey`).
-    pub(crate) fn stored<'k>(&self, key: &'k [u8]) -> &'k [u8] {
+    pub fn stored<'k>(&self, key: &'k [u8]) -> &'k [u8] {
         let settings = self.settings();
         if settings.key_type != KeyType::Str {
             return key;

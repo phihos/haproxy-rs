@@ -188,14 +188,26 @@ impl Table {
         Some(self.insert(at, stored, tick::add(now, self.settings.expire)))
     }
 
-    /// What an update from a peer does before it looks for the key
-    /// (`stksess_new`, then `stktable_set_entry`): a full table makes room
-    /// even if it has the key. A new entry expires at `expire`.
-    pub fn entry_from_peer(self: &Arc<Self>, key: &[u8], now: u32, expire: u32) -> Option<EntryRef> {
+    /// What an update from a peer does (`stksess_new`, then
+    /// `stktable_set_entry`): a full table makes room before the key is even
+    /// read, and takes no update if it cannot. A new entry expires at
+    /// `expire`. `key` gives the key as the table keeps it.
+    pub fn entry_from_peer<'k, E>(
+        self: &Arc<Self>,
+        now: u32,
+        expire: u32,
+        key: impl FnOnce() -> Result<&'k [u8], E>,
+    ) -> Result<Option<EntryRef>, E> {
         if !self.reserve(now) {
-            return None;
+            return Ok(None);
         }
-        Some(self.insert(self.bucket_of(key), key, expire))
+        match key() {
+            Ok(key) => Ok(Some(self.insert(self.bucket_of(key), key, expire))),
+            Err(error) => {
+                self.used.fetch_sub(1, Ordering::Relaxed);
+                Err(error)
+            }
+        }
     }
 
     /// Takes the room of one entry.

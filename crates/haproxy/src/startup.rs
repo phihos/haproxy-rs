@@ -51,6 +51,8 @@ pub struct Start<'a> {
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
     pub log_profiles: Vec<hap_config::sections::log_profile::LogProfile>,
     pub loggers: Vec<hap_config::sections::loggers::LoggerSection>,
+    /// The `peers` sections.
+    pub peers: hap_config::sections::peers::PeersSections,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -83,6 +85,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         forwards,
         log_profiles,
         loggers,
+        peers,
         mailers,
         env,
         unserved,
@@ -103,8 +106,17 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    let of_forwards: Vec<&hap_config::proxy::Proxy> = forwards.iter().map(|f| &*f.proxy).collect();
+    let mut of_forwards: Vec<(&hap_config::proxy::Proxy, &[BindLine])> = forwards
+        .iter()
+        .map(|f| (&*f.proxy, f.proxy.binds.as_slice()))
+        .collect();
     let tls = hap_proxy::tls::Tls::new(&global, &proxies.list, &ticket_files(&proxies));
+    // The lines of the `peers` sections come after those of `log-forward`.
+    let of_peers = peers.list.iter().filter_map(|p| {
+        let frontend = p.frontend.as_deref()?;
+        Some((frontend, p.bind.as_slice()))
+    });
+    of_forwards.extend(of_peers);
     let tls = tls.and_then(|mut tls| {
         tls.add_forwards(&global, &of_forwards)?;
         Ok(tls)
@@ -122,7 +134,13 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         .flat_map(|f| &f.proxy.binds)
         .map(BindLine::sockets)
         .sum();
-    let listening = listeners::count(&global) + forwarding + proxies.sockets();
+    let peering: usize = peers
+        .list
+        .iter()
+        .flat_map(|p| &p.bind)
+        .map(BindLine::sockets)
+        .sum();
+    let listening = listeners::count(&global) + forwarding + peering + proxies.sockets();
     let mut input = Input::new(
         &global,
         process::descriptor_limits_at_boot(),
@@ -186,7 +204,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
     let Some(bound) = listeners::bind_all(
         &global,
-        (&proxies.list, &forwards),
+        (&proxies.list, &forwards, &peers.list),
         max_conn,
         limits.maxsock,
         &mut old,
@@ -397,6 +415,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         quiet: diag.quiet && !diag.verbose,
         traces: options.debug && (!diag.quiet || diag.verbose),
         log_sections,
+        peers,
+        old_processes: options.old_pids.len(),
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
         on_threads_started: Box::new(move || after.seal_process()),
         seed: process::random_seed(),

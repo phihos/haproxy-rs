@@ -225,9 +225,13 @@ fn line(
 impl Tls {
     /// Makes what the `bind` lines with `ssl` of the `log-forward` sections
     /// serve, `sections` being theirs in order.
-    pub fn add_forwards(&mut self, global: &Global, sections: &[&Proxy]) -> Result<(), String> {
-        for (at, proxy) in sections.iter().enumerate() {
-            for (number, bind) in proxy.binds.iter().enumerate() {
+    pub fn add_forwards(
+        &mut self,
+        global: &Global,
+        sections: &[(&Proxy, &[BindLine])],
+    ) -> Result<(), String> {
+        for (at, &(proxy, binds)) in sections.iter().enumerate() {
+            for (number, bind) in binds.iter().enumerate() {
                 if !bind.tls.enabled {
                     continue;
                 }

@@ -581,7 +581,6 @@ fn table(context: &mut Context, section: &mut PeersSection, statement: &Statemen
         .concat();
         return fail(context, &[&message]);
     }
-    context.not_served(b"table");
     match parse_peers_table(context, statement, &name) {
         Ok(table) => {
             context.sections.peers.tables.push(table);
