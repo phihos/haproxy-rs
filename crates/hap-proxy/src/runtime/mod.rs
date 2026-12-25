@@ -146,6 +146,10 @@ fn run_thread(
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
         crate::checks::start(&shared, place);
+        // One thread looks after the tables, which all share.
+        if place.index == 0 {
+            shared.tables.start_expiry(shared.clock);
+        }
         let handed = spawn_local(listener::serve_queue(
             shared.clone(),
             place,

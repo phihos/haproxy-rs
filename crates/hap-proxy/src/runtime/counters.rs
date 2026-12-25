@@ -78,7 +78,7 @@ impl FreqCounter {
 }
 
 /// A clock for the rates.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Clock(Instant);
 
 impl Clock {

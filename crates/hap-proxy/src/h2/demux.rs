@@ -33,6 +33,10 @@ pub struct Events {
     /// (`h2_sess_log_conn`) and of streams (`h2_sess_log_strm`).
     pub logs: u32,
     pub stream_logs: u32,
+    /// Requests of a client which never became a stream, and errors of it
+    /// without a request, which its session counts.
+    pub refused: u32,
+    pub errors: u32,
     /// More frames are buffered; the rest of the thread gets a turn first.
     pub yielded: bool,
 }
@@ -727,6 +731,7 @@ impl Demux {
                 events.logs += 1;
                 conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::ProtocolError);
+                events.refused += u32::from(!back);
                 return Step::Stop;
             }
             if self.too_many {
@@ -737,9 +742,17 @@ impl Demux {
                 conn.glitch(1);
                 events.logs += 1;
                 conn.fail(ErrorCode::EnhanceYourCalm);
+                events.refused += u32::from(!back);
                 return Step::Stop;
             }
         }
+        // What cannot be decoded counts as a request refused, or an error of
+        // one whose trailers these are.
+        let undecoded = |events: &mut Events| match () {
+            () if back => {}
+            () if exists => events.errors += 1,
+            () => events.refused += 1,
+        };
         // Trailers go into the stream's buffer once the data is out of it
         // (`H2_CF_DEM_SFULL`).
         if exists
@@ -760,6 +773,7 @@ impl Demux {
                     self.seen(conn, sid);
                     conn.fail(ErrorCode::InternalError);
                     events.logs += 1;
+                    undecoded(events);
                     return Step::Stop;
                 }
                 return Step::Wait;
@@ -768,6 +782,7 @@ impl Demux {
                 self.seen(conn, sid);
                 conn.fail(error);
                 events.logs += 1;
+                undecoded(events);
                 return Step::Stop;
             }
         };
@@ -777,6 +792,7 @@ impl Demux {
             self.seen(conn, sid);
             conn.fail(ErrorCode::InternalError);
             events.logs += 1;
+            undecoded(events);
             return Step::Stop;
         }
         let mut fields = &block[..];
@@ -793,6 +809,7 @@ impl Demux {
                 self.seen(conn, sid);
                 events.logs += 1;
                 conn.fail(error);
+                undecoded(events);
                 return Step::Stop;
             }
             fields = &fields[5..];
@@ -803,6 +820,7 @@ impl Demux {
             self.seen(conn, sid);
             events.logs += 1;
             conn.fail(ErrorCode::CompressionError);
+            undecoded(events);
             return Step::Stop;
         };
         self.frame = None;
@@ -883,6 +901,7 @@ impl Demux {
         if !ok {
             conn.count(h2::STREAM_ERRORS);
             events.stream_logs += 1;
+            events.refused += 1;
             if conn.phase < Phase::Error {
                 reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
             }
@@ -891,6 +910,7 @@ impl Demux {
         if conn.open >= conn.config.streams {
             conn.glitch(1);
             events.stream_logs += 1;
+            events.refused += 1;
             reset(conn, sid, frame_type::HEADERS, ErrorCode::RefusedStream);
             return;
         }
@@ -979,6 +999,7 @@ fn trailer_block(
     if trailers_to_message(list, &mut message, false, checks).is_err() {
         conn.glitch(1);
         events.stream_logs += 1;
+        events.errors += 1;
         if let Some(stream) = conn.streams.get_mut(&sid) {
             stream.malformed = true;
         }

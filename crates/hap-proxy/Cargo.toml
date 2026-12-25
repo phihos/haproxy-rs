@@ -16,6 +16,7 @@ hap-http = { path = "../hap-http" }
 hap-lua = { path = "../hap-lua" }
 hap-net = { path = "../hap-net" }
 hap-sample = { path = "../hap-sample" }
+hap-stick = { path = "../hap-stick" }
 hap-tls = { path = "../hap-tls" }
 libc = "0.2"
 memchr = "2"

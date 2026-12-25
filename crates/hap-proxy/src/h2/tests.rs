@@ -4,6 +4,7 @@
 use hap_config::global::H2LogErrors;
 use hap_http::h1::Options;
 use hap_http::h2::{FrameHeader, PREFACE, flag, frame_type, setting, settings_frame};
+use std::sync::atomic::Ordering;
 
 use super::conn::{Config, Conn, ErrorCode, Phase, State};
 use super::demux::{Demux, Events, Parsing};
@@ -173,7 +174,7 @@ fn rapid_reset_stops_at_the_stream_limit() {
     assert_eq!(conn.open, 0);
     assert_eq!(conn.attached, 101);
     // each cancelled before its task ran
-    assert_eq!(conn.glitches, 101);
+    assert_eq!(conn.glitches.load(Ordering::Relaxed), 101);
 }
 
 #[test]
@@ -189,7 +190,7 @@ fn glitch_threshold() {
         b"\0\x01X\x01y",
     );
     feed(&mut conn, &mut demux, &bad);
-    assert_eq!(conn.glitches, 1);
+    assert_eq!(conn.glitches.load(Ordering::Relaxed), 1);
     assert!(!conn.goaway_sent);
     for sid in [3, 5] {
         let again = frame(

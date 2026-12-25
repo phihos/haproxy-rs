@@ -22,6 +22,7 @@ use hap_http::method::Method;
 use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_sample::{Direction, SmpType, opt};
+use hap_stick::Event;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
@@ -44,6 +45,7 @@ use crate::lua::Wake;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::{self, millis};
+use crate::stick;
 use crate::tcp::content::{Look, ResponseContent};
 use crate::tcp::header;
 use crate::{errors, runtime::Shared};
@@ -220,6 +222,9 @@ pub(super) async fn answer<C: Client>(
     let Some(mut message) = finished_message(stream, local) else {
         return Outcome::Close;
     };
+    if std::mem::take(&mut stream.challenged) {
+        stream.count_tracked(Event::HttpErr);
+    }
     // An empty error file answers by closing, at once and whatever is left of
     // the request (`http_reply_and_close`).
     if stream.client_left || message.status_line().is_none() {
@@ -448,6 +453,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.server_established();
         stream.record.reused = true;
         stream.server_conn = Some(server::ServerConn {
+            glitches: None,
             tls,
             error: Some(ErrorCode::None),
         });
@@ -503,6 +509,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         };
         list(stream, &connection, false);
         stream.server_conn = Some(server::ServerConn {
+            glitches: None,
             tls: None,
             error: Some(ErrorCode::None),
         });
@@ -719,7 +726,12 @@ async fn forward<C: Client>(
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
     let mut server = match upstream {
-        Upstream::Multiplexed(handle) => Server::H2(handle),
+        Upstream::Multiplexed(handle) => {
+            if let Some(connection) = &mut stream.server_conn {
+                connection.glitches = Some(handle.glitches());
+            }
+            Server::H2(handle)
+        }
         Upstream::Single(transport, lease) => {
             let (read, writer) = tokio::io::split(*transport);
             let mut request_writer = Writer::new(false);
@@ -1386,6 +1398,11 @@ async fn response_failed<C: Client>(
             _ => {}
         }
     }
+    // The server's doing, before the head or inside the response
+    // (`stream_inc_http_fail_ctr`).
+    if matches!(cause, b'S' | b's' | b'P') {
+        stream.count_tracked(Event::HttpFail);
+    }
     stream.end(&[cause, phase]);
     match local {
         // Nothing can be said once the response is under way.
@@ -2035,6 +2052,8 @@ async fn receive_response<'r>(
             && let Some(status) = stream.record.server_status
         {
             stream.count_answer(status);
+            stream.count_status(status);
+            stick::response_rules(stream);
         }
         // `act.ABORT` of a content rule: no response rule looks at it.
         if stream.abandoned[1] && head_done && !rules.done {

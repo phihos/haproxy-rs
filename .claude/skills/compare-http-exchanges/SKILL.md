@@ -28,6 +28,24 @@ connections at accept, the process's sessions only once the accept has kept them
 `bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
 There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
 
+## Stick tables
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py .claude/skills/compare-http-exchanges/scripts/cases_stick_rules.py
+STEPS=40 python3 -B .claude/skills/compare-http-exchanges/scripts/stick.py 1 2 3        # entries after random clients
+python3 -B .claude/skills/compare-http-exchanges/scripts/stick_servers.py 1 2 3 4       # which server `stick` chooses
+python3 -B .claude/skills/compare-http-exchanges/scripts/stick_load.py target/debug/haproxy 10000   # nothing stays held
+```
+
+Without `show table`, a second frontend which answers with `table_*` fetches in a header reads the entries. To compare
+counts, let each side read the same things in the same order:
+
+- Give the server time to answer before a client closes, half-closes or resets, and before it sends what ends an HTTP/2
+  connection; let a scripted server pause before it closes.
+- Read a client's connection dry before closing it: unread bytes make the close a reset.
+- A small table evicts from random places; keep it large enough where entries are compared.
+- Python threads under `RLIMIT_AS` fail to start long before the memory is used; limit `RLIMIT_DATA` instead.
+
 ## HTTP/2 from clients
 
 ```sh

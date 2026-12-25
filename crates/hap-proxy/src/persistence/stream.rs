@@ -70,14 +70,14 @@ pub(crate) fn forces_backend(stream: &mut Stream<'_>, frontend: &Proxy) -> bool 
 }
 
 /// Sends the stream to `server`, which the request names.
-fn assign(stream: &mut Stream<'_>, server: usize) {
+pub(crate) fn assign(stream: &mut Stream<'_>, server: usize) {
     stream.server = Some(server);
     stream.persist.direct = true;
     stream.persist.assigned = true;
 }
 
 /// Whether a request may go to `server` because it names it.
-fn reachable(stream: &Stream<'_>, server: usize) -> bool {
+pub(crate) fn reachable(stream: &Stream<'_>, server: usize) -> bool {
     let backend = &stream.shared.proxies[stream.backend];
     let state = &stream.shared.states[stream.backend];
     state.servers[server].settings().operational != Operational::Stopped

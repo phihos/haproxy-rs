@@ -703,6 +703,10 @@ fn is_served(action: &Action) -> bool {
             | Action::CacheStore(_)
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
+            | Action::TrackSc { .. }
+            | Action::ScIncGpc { .. }
+            | Action::ScAddGpc { .. }
+            | Action::ScSetGpt { .. }
             | Action::WaitForBody { .. }
     )
 }

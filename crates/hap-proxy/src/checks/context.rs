@@ -3,6 +3,7 @@
 //! the `check` scope.
 //! C: tcpcheck.c (`check->sess`), http_fetch.c: smp_prefetch_htx() of checks
 
+use hap_stick::Table;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -147,6 +148,14 @@ impl Context for CheckContext<'_> {
     fn debug_event(&mut self, sink: &[u8], line: &[u8]) {
         let logs = &self.shared.logs;
         logs.event(sink, line, self.shared.local_time);
+    }
+
+    fn table(&self, name: &[u8]) -> Option<Arc<Table>> {
+        self.shared.tables.named(name).cloned()
+    }
+
+    fn ticks(&self) -> u32 {
+        crate::stick::now(self.shared.clock)
     }
 
     fn bufsize(&self) -> usize {

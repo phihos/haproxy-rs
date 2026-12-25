@@ -17,6 +17,7 @@ use hap_http::h1::Violations;
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
+use hap_stick::Event;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -35,6 +36,7 @@ use crate::persistence::stream::{self as persistence, Spoiled};
 use crate::runtime::Shared;
 use crate::server::millis;
 use crate::services::stats;
+use crate::stick;
 use crate::tcp::content::{self, Decision};
 use crate::tcp::handshake;
 
@@ -178,6 +180,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         analyse::after(stream, ana::REQ_INSPECT_BE);
         if !stream.abandoned[0] {
             analyse::before(stream, ana::REQ_HTTP_PROCESS_BE);
+            stream.counters.count_backend_request(shared.clock);
             if let Err(intercept) = http_process(stream, client, backend).await {
                 return answer(stream, client, intercept).await;
             }
@@ -223,7 +226,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     }
     analyse::forwarding(stream);
     analyse::passes(stream, ana::REQ_PRST_RDP_COOKIE);
-    analyse::passes(stream, ana::REQ_STICKING_RULES);
+    analyse::before(stream, ana::REQ_STICKING_RULES);
+    stick::request_rules(stream);
+    analyse::after(stream, ana::REQ_STICKING_RULES);
     if let Err(intercept) = filtering::headers(stream, client).await {
         return answer(stream, client, intercept).await;
     }
@@ -247,6 +252,7 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     // No server is chosen for it.
     stream.persist.assigned = true;
     persistence::request_cookies(stream);
+    stick::request_rules(stream);
     stream.count_service();
     stream.record.request = stream.elapsed();
     stream.record.queue = stream.record.request;
@@ -416,6 +422,7 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     stream.persist.post = method == Method::Post;
     let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
+        stream.count_tracked(Event::HttpErr);
         return Err(bad);
     }
     if method == Method::Other && line.name.eq_ignore_ascii_case(b"PRI") {

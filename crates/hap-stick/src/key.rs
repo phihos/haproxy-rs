@@ -25,6 +25,11 @@ impl Key<'_> {
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// The key without the value it was made from, to use later.
+    pub fn into_owned(self) -> Key<'static> {
+        Key(Cow::Owned(self.0.into_owned()))
+    }
 }
 
 impl Table {

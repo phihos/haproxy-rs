@@ -10,6 +10,7 @@ use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Poll;
@@ -515,6 +516,8 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 listener: number,
                 socket: socket.at,
                 vars: Default::default(),
+                counters: Rc::new(shared.tables.slots()),
+                glitches: Default::default(),
                 private: Default::default(),
                 prefer_last: Default::default(),
                 tlvs: Vec::new(),

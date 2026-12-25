@@ -34,6 +34,7 @@ use crate::runtime::Shared;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::{self, millis};
 use crate::session::Session;
+use crate::stick::{self, Slots};
 use crate::stream::queue::{self, Assign, Refusal, Retry, Step};
 use crate::stream::{Captured, Stream, connect_options, switching};
 
@@ -48,6 +49,8 @@ pub(crate) struct Upgrade {
     pub message_vars: Vars,
     pub record: Record,
     pub captured: Captured,
+    /// What the stream's rules have tracked.
+    pub counters: Slots,
 }
 
 /// What the server counts of the stream while it lasts.
@@ -534,7 +537,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         crate::stream::analyse::passes(stream, ana::REQ_SRV_RULES);
         persistence::rdp_cookie(stream);
         crate::stream::analyse::passes(stream, ana::REQ_PRST_RDP_COOKIE);
-        crate::stream::analyse::passes(stream, ana::REQ_STICKING_RULES);
+        crate::stream::analyse::before(stream, ana::REQ_STICKING_RULES);
+        stick::request_rules(stream);
+        crate::stream::analyse::after(stream, ana::REQ_STICKING_RULES);
     }
     // The `req` variables are gone once the server is looked for.
     stream.enter_response_scope();
@@ -564,11 +569,14 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
             Next::Go => {}
             next => return next,
         }
+        stick::response_rules(stream);
         if stream.filters.is_none()
             && let Some(server) = pipe(stream)
         {
             server.release_response();
         }
+    } else {
+        stick::response_rules(stream);
     }
     if let Some(chain) = stream.filters.clone() {
         filtering::run(stream, chain).await;
@@ -635,6 +643,7 @@ pub(crate) async fn run(
         return None;
     }
     let pipe = stream.pipe.take()?;
+    let counters = std::mem::take(&mut stream.counters);
     let chosen = (stream.backend != stream.session.frontend).then_some(stream.backend);
     let vars = std::mem::take(&mut stream.vars);
     let message_vars = std::mem::take(&mut stream.message_vars);
@@ -649,5 +658,6 @@ pub(crate) async fn run(
         message_vars,
         record,
         captured,
+        counters,
     })
 }

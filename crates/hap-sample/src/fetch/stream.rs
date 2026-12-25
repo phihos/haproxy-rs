@@ -74,6 +74,21 @@ fn check_tlv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), String> {
     Ok(())
 }
 
+/// `smp_fetch_fc_glitches`
+fn glitches(smp: &mut Sample, counted: Option<Option<u32>>) -> bool {
+    match counted {
+        Some(Some(count)) => {
+            smp.set_sint(count.into());
+            true
+        }
+        Some(None) => {
+            smp.flags |= flag::MAY_CHANGE;
+            false
+        }
+        None => false,
+    }
+}
+
 pub(super) const TABLE: &[Fetch] = &[
     fetch("src", NONE, None, T::Addr, use_::L4CLI, src),
     fetch("src_port", NONE, None, T::Sint, use_::L4CLI, src_port),
@@ -348,7 +363,9 @@ pub(super) const LATER: &[Fetch] = &[
             true
         })
     }),
-    later_fetch("bc_glitches", NONE, None, T::Sint, U::L4SRV),
+    fetch("bc_glitches", NONE, None, T::Sint, U::L4SRV, |_, smp, ctx| {
+        glitches(smp, ctx.glitches(true))
+    }),
     later_fetch("bc_http_major", NONE, None, T::Sint, U::L4SRV),
     later_fetch("bc_nb_streams", NONE, None, T::Sint, U::L5SRV),
     later_fetch("bc_settings_streams_limit", NONE, None, T::Sint, U::L5SRV),
@@ -373,7 +390,9 @@ pub(super) const LATER: &[Fetch] = &[
             true
         })
     }),
-    later_fetch("fc_glitches", NONE, None, T::Sint, U::L4CLI),
+    fetch("fc_glitches", NONE, None, T::Sint, U::L4CLI, |_, smp, ctx| {
+        glitches(smp, ctx.glitches(false))
+    }),
     later_fetch("fc_http_major", NONE, None, T::Sint, U::L4CLI),
     later_fetch("fc_nb_streams", NONE, None, T::Sint, U::L4CLI),
     later_fetch("fc_rcvd_proxy", NONE, None, T::Bool, U::L4CLI),

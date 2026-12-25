@@ -60,6 +60,7 @@ fn apply(
     let proxy = &shared.proxies[session.frontend];
     let unused = AtomicU32::new(0);
     let mut stream = Stream::numbered(shared.clone(), session, Message::new(0), true, &unused);
+    stream.session_rules = true;
     let verdict = rules::run(
         lists,
         &proxy.name,

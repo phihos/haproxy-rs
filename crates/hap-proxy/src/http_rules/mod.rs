@@ -164,6 +164,8 @@ pub trait Target: LogContext {
     fn set_log_level(&mut self, level: Option<u8>);
     /// `do-log`, for the rule set `origin` names.
     fn do_log(&mut self, origin: &'static str);
+    /// `track-sc*` and the `sc-*` actions, in a rule of `proxy`.
+    fn table_action(&mut self, action: &Action, proxy: &[u8], phase: Phase);
     /// The class, or else the offset, by which the stream is queued.
     fn set_priority(&mut self, class: bool, value: i64);
     /// The proxy's error message of `status` (`http_error_message`).
@@ -491,6 +493,10 @@ fn apply<'a>(
         Action::SetAddress { part, value } => {
             tcp::rules::set_address_from(target, *part, value, phase.options());
         }
+        Action::TrackSc { .. }
+        | Action::ScIncGpc { .. }
+        | Action::ScAddGpc { .. }
+        | Action::ScSetGpt { .. } => target.table_action(action, proxy, phase),
         Action::DisableL7Retry => target.disable_l7_retry(),
         Action::SetMark { .. }
         | Action::SetTos { .. }

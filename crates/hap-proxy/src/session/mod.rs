@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hap_config::proxy::Mode;
@@ -27,8 +27,10 @@ use crate::h2;
 use crate::log;
 use crate::runtime::{Shared, State, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
+use crate::stick;
 use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
+use hap_stick::Event;
 
 /// What a connection keeps from one stream to the next. The streams of an
 /// HTTP/2 connection each have their own copy, which shares what lives on.
@@ -58,6 +60,11 @@ pub struct Session {
     pub socket: usize,
     /// `sess` variables.
     pub vars: Rc<RefCell<Vars>>,
+    /// What the `tcp-request connection` and `session` rules track, which the
+    /// streams see and count in.
+    pub(crate) counters: Rc<stick::Slots>,
+    /// The glitches of the connection's mux (`fc_glitches`).
+    pub(crate) glitches: Arc<AtomicU32>,
     /// Server connections only this session may use (`sess->priv_conns`).
     pub private: idle::Private,
     /// A server asked for authentication which ties it to the connection:
@@ -348,6 +355,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         .tls()
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
     count(&shared, &session);
+    session.counters.count(Event::Session, shared.clock);
     let mut upgrade = None;
     if shared.proxies[session.frontend].mode == Mode::Tcp {
         let Some(next) = tcp::stream::run(shared.clone(), &mut session, transport).await else {
@@ -368,6 +376,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             next.message_vars,
             next.record,
             next.captured,
+            next.counters,
         ));
     }
     let mux = match upgrade {
@@ -427,6 +436,17 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                 let _ = write_all(&mut front.writer, &reply, timeout).await;
                 count_refused(&shared, &session, status, received);
+                // `session_inc_http_req_ctr` and, for what the client got
+                // wrong, `session_inc_http_err_ctr`.
+                session.counters.count(Event::HttpReq, shared.clock);
+                if !matches!(status, 408 | 500 | 501) {
+                    session.counters.count(Event::HttpErr, shared.clock);
+                }
+                // `h1_report_glitch`: the parser has refused something.
+                if termination == *b"PR" {
+                    session.glitches.fetch_add(1, Ordering::Relaxed);
+                    session.counters.count(Event::Glitches(1), shared.clock);
+                }
                 log::session_error(&shared, &mut session, status, termination, received);
                 break;
             }
@@ -463,10 +483,16 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             None => &shared.logs.requests,
         };
         let mut stream = Stream::numbered(shared.clone(), &mut session, message, first, numbers);
-        if let Some((_, backend, vars, message_vars, record, captured)) = upgrade.take() {
-            stream.upgraded(backend, vars, message_vars, record, captured);
+        if let Some((_, backend, vars, message_vars, record, captured, counters)) = upgrade.take() {
+            stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
-        match stream.run(&mut front).await {
+        let outcome = stream.run(&mut front).await;
+        // `h1_report_glitch`
+        if std::mem::take(&mut front.refused_body) {
+            session.glitches.fetch_add(1, Ordering::Relaxed);
+            session.counters.count(Event::Glitches(1), shared.clock);
+        }
+        match outcome {
             Outcome::KeepAlive => {}
             Outcome::Close => break,
             Outcome::Drop(ttl) => {

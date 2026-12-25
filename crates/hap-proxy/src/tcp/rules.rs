@@ -18,6 +18,7 @@ use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 use crate::http_rules::Target;
 use crate::http_rules::{connection_action, set_priority, set_retries, variables_from_map};
 use crate::lua::{Refusal, Step, Wake, run_action};
+use crate::stick::Source;
 use crate::stream::Stream;
 
 /// What the rules decided.
@@ -226,6 +227,20 @@ pub fn run(
                 Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
                     let class = matches!(rule.action, Action::SetPriorityClass(_));
                     set_priority(stream, class, value, options | opt::FINAL);
+                }
+                Action::TrackSc { .. }
+                | Action::ScIncGpc { .. }
+                | Action::ScAddGpc { .. }
+                | Action::ScSetGpt { .. } => {
+                    let source = match direction {
+                        _ if stream.session_rules => Source::Session,
+                        Direction::Request => Source::TcpContent,
+                        Direction::Response => Source::TcpResponse,
+                    };
+                    if stream.table_action(&rule.action, proxy, source, finality.actions) {
+                        at.resume = true;
+                        return Verdict::Wait;
+                    }
                 }
                 // Nothing else is served; a start refuses it.
                 _ => return Verdict::Reject,

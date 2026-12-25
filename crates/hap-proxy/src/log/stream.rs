@@ -2,7 +2,9 @@
 //! frontend.c: frontend_accept, http_ana.c: http_wait_for_request,
 //! http_wait_for_response
 
+use hap_stick::{EntryRef, Table};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::options::Flags;
@@ -484,6 +486,18 @@ struct Failed<'a> {
 }
 
 impl Context for Failed<'_> {
+    fn table(&self, name: &[u8]) -> Option<Arc<Table>> {
+        self.shared.tables.named(name).cloned()
+    }
+
+    fn ticks(&self) -> u32 {
+        crate::stick::now(self.shared.clock)
+    }
+
+    fn tracked(&self, number: u32) -> Option<&EntryRef> {
+        self.session.counters.get(number as usize)
+    }
+
     fn client_is_tls(&self) -> bool {
         crate::tls::on_line(self.shared, self.session)
     }

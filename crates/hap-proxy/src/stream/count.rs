@@ -6,6 +6,7 @@
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::{Caps, Mode};
+use hap_stick::Event;
 
 use super::Stream;
 use crate::http_rules::{Phase, Verdict};
@@ -71,6 +72,30 @@ impl Stream<'_> {
             counters.requests[version] += 1;
             counters.request_rate.count(now);
         });
+        // `stream_inc_http_req_ctr`, and for a head which cannot be.
+        self.count_tracked(Event::HttpReq);
+        if self.bad_head {
+            self.count_tracked(Event::HttpErr);
+        }
+    }
+
+    /// Counts `event` in what the stream and its session track.
+    pub(crate) fn count_tracked(&self, event: Event) {
+        let clock = self.shared.clock;
+        self.counters
+            .count_with(&self.session.counters, event, clock);
+    }
+
+    /// The server has answered with `status`, which may be one of
+    /// `http-err-codes` or `http-fail-codes`.
+    pub(crate) fn count_status(&self, status: u16) {
+        let global = &self.shared.global;
+        if global.http_err_codes.contains(status.into()) {
+            self.count_tracked(Event::HttpErr);
+        }
+        if global.http_fail_codes.contains(status.into()) {
+            self.count_tracked(Event::HttpFail);
+        }
     }
 
     /// Makes the log show a status of 0, as a script's `txn:done` without a reply does.
@@ -86,6 +111,19 @@ impl Stream<'_> {
     /// What a rule that ends the processing counts.
     pub(super) fn count_verdict(&mut self, verdict: &Verdict<'_>, phase: Phase) {
         let request = phase == Phase::Request;
+        // A request which is denied or challenged is the client's error.
+        match verdict {
+            Verdict::Deny(_) | Verdict::Forbid | Verdict::Tarpit(_) if request => {
+                self.count_tracked(Event::HttpErr);
+            }
+            // `auth` counts once its reply has been made, so that the rules
+            // which see it do not see it counted (`http_action_auth`).
+            Verdict::Respond(message) if request => {
+                let status = message.status_line().map(|line| line.status);
+                self.challenged = matches!(status, Some(401 | 407));
+            }
+            _ => {}
+        }
         match verdict {
             // `silent-drop` refuses the request whichever way the rules run
             // (`tcp_exec_action_silent_drop`).
@@ -301,6 +339,12 @@ impl Stream<'_> {
             res_in: self.record.bytes_out,
             ..self.sent
         };
+        if bytes.req_in != 0 {
+            self.count_tracked(Event::BytesIn(bytes.req_in));
+        }
+        if bytes.res_in != 0 {
+            self.count_tracked(Event::BytesOut(bytes.res_in));
+        }
         self.front(|c| c.bytes += bytes);
         if assigned {
             self.both(|c| c.bytes += bytes);

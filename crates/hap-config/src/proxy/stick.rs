@@ -530,7 +530,6 @@ fn stick_table(line: &mut Line) -> Outcome {
     let table = parse_stick_table(line.context, line.statement, 1, &name)
         .map_err(|()| Failure::Reported)?;
     line.proxy.table = Some(table);
-    line.context.not_served(b"stick-table");
     Ok(())
 }
 
@@ -622,7 +621,6 @@ fn stick(line: &mut Line) -> Outcome {
     } else {
         line.proxy.stick_rules.push(rule);
     }
-    line.context.not_served(b"stick");
     Ok(())
 }
 

@@ -30,6 +30,9 @@ pub struct Front {
     /// Of the request being read.
     pub parser: Parser,
     pub exchange: Exchange,
+    /// The parser has refused the body of a request, which the mux counts as a
+    /// glitch of the client.
+    pub refused_body: bool,
     /// Of the response being written.
     output: Writer,
     /// What parsing may add to a message.
@@ -52,6 +55,7 @@ impl Front {
             reader,
             writer,
             parser,
+            refused_body: false,
             exchange: Exchange::default(),
             output: Writer::new(true),
             limit,
@@ -109,6 +113,7 @@ impl Client for Front {
             limit: self.limit,
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
+            refused_body: &mut self.refused_body,
         };
         let response = H1Response {
             io: &mut self.writer,
@@ -166,6 +171,7 @@ pub struct H1Request<'a> {
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
+    refused_body: &'a mut bool,
 }
 
 impl H1Request<'_> {
@@ -194,7 +200,10 @@ impl Request for H1Request<'_> {
                         message,
                         (self.limit + message.grown()).saturating_sub(message.used()),
                     )
-                    .map_err(|error| RequestError::Invalid(error.status))?;
+                    .map_err(|error| {
+                        *self.refused_body = true;
+                        RequestError::Invalid(error.status)
+                    })?;
                 self.reader.buffer.drain(..parsed.consumed);
                 if parsed.consumed != 0 {
                     return Ok(());

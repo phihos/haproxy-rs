@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use hap_http::h2::{
@@ -24,6 +25,13 @@ use super::{Server, task};
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
 use crate::stream::client::SendError;
+
+impl Handle {
+    /// The glitches of the connection.
+    pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
+        self.server.link.borrow().glitches.clone()
+    }
+}
 
 pub struct Handle {
     server: Rc<Server>,

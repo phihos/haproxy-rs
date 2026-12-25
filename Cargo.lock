@@ -476,6 +476,7 @@ dependencies = [
  "hap-lua",
  "hap-net",
  "hap-sample",
+ "hap-stick",
  "hap-tls",
  "libc",
  "memchr",

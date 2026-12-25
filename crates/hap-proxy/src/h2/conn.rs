@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::global::H2LogErrors;
 use hap_http::h1::Hardening;
@@ -279,7 +280,8 @@ pub struct Conn {
     /// The stream of the last frame (`dsi`).
     pub current: u32,
     pub current_type: u8,
-    pub glitches: u32,
+    /// Shared with what the fetches of the streams see (`fc_glitches`).
+    pub glitches: Arc<AtomicU32>,
     /// Frames to be written.
     pub out: Vec<u8>,
     /// Bytes handed to the writer and not written yet.
@@ -335,7 +337,7 @@ impl Conn {
             window_opened: false,
             current: 0,
             current_type: 0,
-            glitches: 0,
+            glitches: Arc::default(),
             out: Vec::new(),
             writing: 0,
             held: 0,
@@ -465,11 +467,15 @@ impl Conn {
     /// Counts something a client should not do. True when it is one too many
     /// (`_h2c_report_glitch`).
     pub fn glitch(&mut self, increment: u32) -> bool {
-        self.glitches = self.glitches.saturating_add(increment);
+        let glitches = self
+            .glitches
+            .load(Ordering::Relaxed)
+            .saturating_add(increment);
+        self.glitches.store(glitches, Ordering::Relaxed);
         let threshold = self.config.glitches;
-        if threshold != 0 && u64::from(self.glitches) >= (u64::from(threshold) * 3).div_ceil(4) {
+        if threshold != 0 && u64::from(glitches) >= (u64::from(threshold) * 3).div_ceil(4) {
             self.limit_streams();
-            if self.glitches >= threshold && load::idle_percent() <= self.config.glitch_max_idle {
+            if glitches >= threshold && load::idle_percent() <= self.config.glitch_max_idle {
                 self.fail(ErrorCode::EnhanceYourCalm);
                 return true;
             }

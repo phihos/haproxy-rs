@@ -138,6 +138,8 @@ impl Outgoing<'_> {
             stream.status = status;
             stream.record.server_status = Some(status);
             stream.cache.response_status(status);
+            // A service is the server side: its status counts.
+            stream.count_status(status);
             stream.record.data = stream.elapsed();
             stream.enter_response_scope();
             let frontend = &shared.proxies[stream.session.frontend];

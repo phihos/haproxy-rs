@@ -285,6 +285,14 @@ pub trait Context {
         None
     }
 
+    /// The glitches the mux of the client's connection has counted, or with
+    /// `server` that of the server's (`MUX_CTL_GET_GLITCHES`). `None` without
+    /// a connection which counts them, `Some(None)` while its mux is not
+    /// there yet.
+    fn glitches(&self, _server: bool) -> Option<Option<u32>> {
+        None
+    }
+
     /// The stick table `name`.
     fn table(&self, _name: &[u8]) -> Option<Arc<Table>> {
         None

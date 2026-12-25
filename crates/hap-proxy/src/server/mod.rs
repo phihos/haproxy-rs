@@ -15,6 +15,7 @@ use state::Settings;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use hap_config::proxy::server::Websocket;
@@ -50,6 +51,8 @@ pub struct ServerConn {
     /// `conn->err_code`; none while the connection is being made, also if it
     /// was given up then.
     pub error: Option<ErrorCode>,
+    /// The glitches of its mux, if that is HTTP/2 (`bc_glitches`).
+    pub(crate) glitches: Option<Arc<AtomicU32>>,
 }
 
 /// One attempt at a connection, and what is learned of it even if it is
@@ -82,6 +85,7 @@ impl Opening {
             None => None,
         };
         Some(ServerConn {
+            glitches: None,
             tls,
             error: self.error,
         })

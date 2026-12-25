@@ -12,12 +12,14 @@ mod tests;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::global::H2LogErrors;
 use hap_config::proxy::options::Flags;
 use hap_http::h1::Options;
 use hap_net::Transport;
+use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -161,6 +163,9 @@ pub(crate) async fn run(
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
     let link: Link = Rc::new(RefCell::new(Conn::new(config)));
+    // `session_add_glitch_ctr`: what has been counted of them.
+    let mut glitches_counted = 0;
+    session.glitches = link.borrow().glitches.clone();
     {
         let mut conn = link.borrow_mut();
         conn.count(h2::OPEN_CONNECTIONS);
@@ -223,6 +228,18 @@ pub(crate) async fn run(
             if preface_seen || !empty || !ignored {
                 log::session_error(&shared, &mut session, 0, *b"PR", preface_seen || !empty);
             }
+        }
+        let counters = &session.counters;
+        for _ in 0..events.refused {
+            counters.count(Counted::HttpReq, shared.clock);
+        }
+        for _ in 0..events.refused + events.errors {
+            counters.count(Counted::HttpErr, shared.clock);
+        }
+        let glitches = session.glitches.load(Ordering::Relaxed);
+        if glitches != glitches_counted {
+            counters.count(Counted::Glitches(glitches - glitches_counted), shared.clock);
+            glitches_counted = glitches;
         }
         for head in events.new.drain(..) {
             let stream_session = session.for_stream();

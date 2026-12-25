@@ -26,7 +26,6 @@
 //!
 //! - `stats`: counters and the statistics page; `runtime::ProxyState` holds
 //!   the counters, the page intercepts in `stream::phases`.
-//! - `stick_table`: tables and tracked counters, fed from the phases.
 
 mod auth;
 mod balance;
@@ -46,6 +45,7 @@ mod server;
 mod service;
 mod services;
 mod session;
+mod stick;
 mod stream;
 mod tcp;
 #[cfg(test)]
@@ -261,6 +261,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .tune
         .max_accept
         .map_or(4, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
+    let bufsize = global.tune.bufsize;
+    let tables = stick::Tables::new(&proxies, global.stick_counters, bufsize);
     Shared {
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
@@ -303,6 +305,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         totals: Mutex::default(),
         warnings: AtomicU32::new(setup.process.warnings),
         clock: Clock::new(),
+        tables,
         process: setup.process,
         max_accept,
         max_fd: setup.max_fd,

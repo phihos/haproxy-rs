@@ -51,6 +51,7 @@ use crate::runtime::Shared;
 use crate::runtime::counters;
 use crate::server::ServerConn;
 use crate::session::Session;
+use crate::stick;
 use crate::tcp::pipe::Pipe;
 use crate::tcp::prefetch::Head;
 use client::{Client, Request};
@@ -97,6 +98,16 @@ pub struct Stream<'a> {
     /// which makes C give the stream a transaction.
     pub http_seen: Cell<bool>,
     pub backend_chosen: bool,
+    /// What the rules of this stream track; what the session tracks is in
+    /// [`Session`].
+    pub(crate) counters: stick::Slots,
+    /// The `tcp-request` rules running are those of a connection or a session,
+    /// which this only stands in for.
+    pub(crate) session_rules: bool,
+    /// The reply under way is a challenge to authenticate.
+    pub(crate) challenged: bool,
+    /// What `stick` rules have noted to store.
+    pub(crate) stores: stick::Stores,
     /// `txn` variables.
     pub vars: Vars,
     /// `req` and then `res` variables.
@@ -230,9 +241,14 @@ impl<'a> Stream<'a> {
             source: session.source,
             destination: session.destination,
         };
+        let counters = shared.tables.slots();
         Stream {
             shared,
             session,
+            counters,
+            session_rules: false,
+            challenged: false,
+            stores: stick::Stores::default(),
             request,
             response: Message::new(capacity),
             backend,
@@ -387,7 +403,9 @@ impl<'a> Stream<'a> {
         message_vars: Vars,
         record: Record,
         captured: Captured,
+        counters: stick::Slots,
     ) {
+        self.counters = counters;
         self.captured = captured;
         // The log line is that of the whole stream.
         let bytes_in = self.record.bytes_in;

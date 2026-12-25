@@ -471,6 +471,10 @@ fn is_served(action: &Action) -> bool {
             }
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
+            | Action::TrackSc { .. }
+            | Action::ScIncGpc { .. }
+            | Action::ScAddGpc { .. }
+            | Action::ScSetGpt { .. }
             | Action::SilentDrop { .. }
             | Action::Capture { .. }
             | Action::SwitchToHttp { proto: None }

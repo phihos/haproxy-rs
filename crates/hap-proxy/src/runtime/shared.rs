@@ -220,6 +220,8 @@ pub struct Shared {
     /// Warnings said so far (`tot_warnings`).
     pub warnings: AtomicU32,
     pub clock: Clock,
+    /// The stick tables.
+    pub(crate) tables: crate::stick::Tables,
     pub process: ProcessInfo,
     /// Connections accepted in one go.
     pub max_accept: u32,

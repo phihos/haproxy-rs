@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::proxy::Mode;
+use hap_config::proxy::http_rules::Action;
 use hap_config::proxy::http_rules::TimeoutKind;
 use hap_config::proxy::persistence::CookieFlags;
 use hap_core::time::Tm;
@@ -16,14 +17,16 @@ use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
 use hap_sample::{Condition, Sample};
 use hap_sample::{ConnectionError, ProxyValue, ServerValue};
+use hap_stick::{EntryRef, Table};
 use hap_tls::connection::ConnectionData;
 
 use super::{Stream, options};
 use crate::balance::info;
-use crate::http_rules::Target;
+use crate::http_rules::{Phase, Target};
 use crate::log::Counted;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
+use crate::stick::{self, Source};
 use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
 
@@ -232,6 +235,31 @@ impl hap_sample::Context for Stream<'_> {
 
     fn redispatched(&self) -> Option<bool> {
         Some(self.record.redispatched)
+    }
+
+    fn glitches(&self, server: bool) -> Option<Option<u32>> {
+        if self.pipe.is_some() {
+            return None;
+        }
+        if server {
+            let connection = self.server_conn.as_ref()?;
+            let counted = connection.glitches.as_ref();
+            return Some(Some(counted.map_or(0, |g| g.load(Ordering::Relaxed))));
+        }
+        let counted = (!self.session_rules).then(|| self.session.glitches.load(Ordering::Relaxed));
+        Some(counted)
+    }
+
+    fn table(&self, name: &[u8]) -> Option<Arc<Table>> {
+        self.shared.tables.named(name).cloned()
+    }
+
+    fn tracked(&self, number: u32) -> Option<&EntryRef> {
+        self.tracked_entry(number as usize)
+    }
+
+    fn ticks(&self) -> u32 {
+        stick::now(self.shared.clock)
     }
 
     fn priority(&self) -> Option<(i64, i64)> {
@@ -477,6 +505,15 @@ impl Target for Stream<'_> {
 
     fn filters(&self) -> Option<crate::filters::Filters> {
         self.filters.clone()
+    }
+
+    fn table_action(&mut self, action: &Action, proxy: &[u8], phase: Phase) {
+        let source = match phase {
+            Phase::Request => Source::HttpRequest,
+            Phase::Response | Phase::AfterResponse => Source::HttpResponse,
+        };
+        // Nothing of an HTTP rule may wait.
+        Stream::table_action(self, action, proxy, source, true);
     }
 
     fn answered(&self) -> bool {
