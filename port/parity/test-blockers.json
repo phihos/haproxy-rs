@@ -127,15 +127,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'jwt_verify_cert'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc",
-   "reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
   "cause": "not served: 'monitor-uri'",
   "examples": [
    "reg-tests/checks/http-monitor-uri.vtc",
@@ -219,33 +210,9 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'digest'",
-  "examples": [
-   "reg-tests/converter/digest.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'hmac'",
-  "examples": [
-   "reg-tests/converter/hmac.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'option external-check'",
   "examples": [
    "reg-tests/checks/extcheck.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'secure_memcmp'",
-  "examples": [
-   "reg-tests/converter/secure_memcmp.vtc"
   ],
   "tests": 1
  },
@@ -262,14 +229,6 @@
   "cause": "not served: 'server socks4'",
   "examples": [
    "reg-tests/checks/tcp-checks-socks4.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'sha2'",
-  "examples": [
-   "reg-tests/converter/sha2.vtc"
   ],
   "tests": 1
  },
@@ -389,62 +348,12 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'jwt_decrypt_cert'",
-  "examples": [
-   "reg-tests/jwt/jwt_decrypt.vtc",
-   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_decrypt_jwk'",
-  "examples": [
-   "reg-tests/jwt/jwt_decrypt.vtc",
-   "reg-tests/jwt/jwt_decrypt_direct_cek.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
   "cause": "not served: 'server resolvers'",
   "examples": [
    "reg-tests/resolvers/tcp_fallback.vtc",
    "reg-tests/server/cli_set_fqdn.vtc"
   ],
   "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'aes_cbc_dec'",
-  "examples": [
-   "reg-tests/converter/aes_cbc.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'aes_cbc_enc'",
-  "examples": [
-   "reg-tests/converter/aes_cbc.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'aes_gcm_dec'",
-  "examples": [
-   "reg-tests/converter/aes_gcm.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'aes_gcm_enc'",
-  "examples": [
-   "reg-tests/converter/aes_gcm.vtc"
-  ],
-  "tests": 1
  },
  {
   "alone": 0,
@@ -811,46 +720,6 @@
   "cause": "not served: 'internal.strm.is_htx'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_decrypt_secret'",
-  "examples": [
-   "reg-tests/jwt/jwt_decrypt.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_header_query'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_payload_query'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_verify'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'jwt_verify_secret'",
-  "examples": [
-   "reg-tests/jwt/jws_verify.vtc"
   ],
   "tests": 1
  },
