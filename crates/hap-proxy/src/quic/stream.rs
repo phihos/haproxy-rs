@@ -193,7 +193,7 @@ impl H3Request<'_> {
         let rest =
             !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
         let ended = stream.message.eom() || stream.ended && !*self.tunnel;
-        let reset = stream.reset || stream.failed;
+        let reset = stream.reset || stream.stopped || stream.failed;
         let readable = stream.readable.clone();
         if moved != 0 {
             // The decoding may have waited for the room.
@@ -264,7 +264,7 @@ impl Request for H3Request<'_> {
                 let conn = self.link.borrow();
                 let stream = conn.app.as_ref().and_then(|a| a.streams.get(&self.id));
                 match stream {
-                    Some(stream) if !stream.reset && !conn.gone => {
+                    Some(stream) if !stream.reset && !stream.stopped && !conn.gone => {
                         if let Some(sent) = sent {
                             sent.set(!stream.message.is_empty());
                         }
@@ -524,7 +524,7 @@ pub(super) async fn serve(
     let gone = {
         let conn = link.borrow();
         let stream = conn.app.as_ref().and_then(|a| a.streams.get(&id));
-        stream.is_none_or(|s| s.reset)
+        stream.is_none_or(|s| s.reset || s.stopped)
     };
     let method = message
         .request_line()

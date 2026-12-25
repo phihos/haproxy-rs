@@ -146,7 +146,10 @@ impl App {
                 }
                 Event::StopSending { id, .. } => {
                     if let Some(stream) = self.streams.get_mut(&id) {
+                        // The stream is over for the application, which may
+                        // be waiting to read.
                         stream.stopped = true;
+                        stream.readable.notify_one();
                         stream.writable.notify_one();
                     }
                 }
