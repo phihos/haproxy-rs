@@ -285,6 +285,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         new_checks: Mutex::default(),
         check_added: Notify::new(),
         removed_servers: AtomicU32::new(0),
+        next_backend: AtomicU32::new(2),
         state: watch::Sender::new(State::Running),
         released: Notify::new(),
         connections: Arc::new(AtomicU32::new(0)),
@@ -462,7 +463,7 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
             }
         }
     }
-    filters::trace::deinitialized(&shared.proxies);
+    filters::trace::deinitialized(shared.proxies.live().map(|(_, p)| p));
     0
 }
 

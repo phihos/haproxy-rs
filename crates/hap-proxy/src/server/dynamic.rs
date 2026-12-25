@@ -286,6 +286,7 @@ pub fn remove_backend(shared: &Shared, at: usize) {
     for server in left {
         remove(shared, (at, server));
     }
+    crate::server::backend::removed(shared, at);
     shared.proxies.remove(at);
     shared.states.remove(at);
 }

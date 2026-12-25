@@ -89,8 +89,18 @@ pub(crate) struct ProxyLog {
     pub count: AtomicU32,
 }
 
+impl ProxyLog {
+    pub fn new(proxy: &Proxy) -> ProxyLog {
+        ProxyLog {
+            targets: proxy.logging.loggers.iter().map(Target::new).collect(),
+            needs: needs::of(proxy),
+            count: AtomicU32::new(0),
+        }
+    }
+}
+
 pub(crate) struct Logs {
-    pub proxies: Vec<ProxyLog>,
+    pub proxies: Slots<ProxyLog>,
     /// The `log` lines of `global`, for what belongs to no proxy.
     global: Vec<Target>,
     /// The longest line (`global.max_syslog_len`).
@@ -126,14 +136,7 @@ impl Logs {
             .fold(DEFAULT_LENGTH, usize::max);
         Logs {
             sinks: Sinks::default(),
-            proxies: proxies
-                .iter()
-                .map(|proxy| ProxyLog {
-                    targets: proxy.logging.loggers.iter().map(Target::new).collect(),
-                    needs: needs::of(proxy),
-                    count: AtomicU32::new(0),
-                })
-                .collect(),
+            proxies: proxies.iter().map(ProxyLog::new).collect(),
             global: global.loggers.iter().map(Target::new).collect(),
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),

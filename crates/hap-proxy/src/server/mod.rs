@@ -2,6 +2,7 @@
 //! and in [`idle`] and [`reuse`] those kept for later requests.
 //! C: backend.c: connect_server, back_handle_st_cer
 
+pub(crate) mod backend;
 pub mod dynamic;
 pub mod idle;
 pub mod queue;

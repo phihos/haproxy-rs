@@ -7,6 +7,7 @@ pub mod checks;
 pub mod connections;
 pub mod errors;
 pub mod http_rules;
+pub(crate) mod dynamic;
 pub(crate) mod keywords;
 mod log_backend;
 pub mod logging;
@@ -588,6 +589,31 @@ impl Proxies {
             .map(BindLine::sockets)
             .sum::<usize>()
             + self.check_sockets
+    }
+
+    /// What has `value` as its `guid`, as messages say it.
+    pub(crate) fn guid_refusal(&self, value: &[u8]) -> Vec<u8> {
+        match self.guids.iter().find(|(guid, _)| guid == value) {
+            Some((_, other)) => [b"duplicate entry with ", &other[..]].concat(),
+            None => {
+                let bad = hap_core::text::invalid_name_char(value);
+                let bad = bad.map_or(&[][..], |at| &value[at..=at]);
+                [b"invalid character '", bad, b"'"].concat()
+            }
+        }
+    }
+
+    /// The names of the `defaults` sections, as declared.
+    pub(crate) fn default_names(&self) -> impl Iterator<Item = &[u8]> {
+        // C has freed the others.
+        let kept = self.defaults.iter();
+        kept.filter(|d| d.referenced || (!d.hidden && !d.proxy.name.is_empty()))
+            .map(|d| d.proxy.name.as_slice())
+    }
+
+    /// Gives up the `guid` of a proxy which is gone.
+    pub(crate) fn forget_guid(&mut self, owner: &[u8]) {
+        self.guids.retain(|(_, o)| o != owner);
     }
 
     /// The last `defaults` section of the name.

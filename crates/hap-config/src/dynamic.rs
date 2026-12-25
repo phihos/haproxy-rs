@@ -11,12 +11,13 @@ use crate::diag::Diagnostics;
 use crate::env::Environment;
 use crate::global::{Global, System};
 use crate::parse::{Context, Statement};
+pub use crate::proxy::dynamic::{Backend, Failure};
 use crate::proxy::keywords::Line;
 use crate::proxy::{Proxies, Proxy, Server};
 use crate::sections::Sections;
 use crate::unserved::Unserved;
 
-fn said(diag: &Diagnostics) -> Vec<Said> {
+pub(crate) fn said(diag: &Diagnostics) -> Vec<Said> {
     let messages = diag.startup_log().messages();
     messages
         .filter_map(|line| {
@@ -37,7 +38,7 @@ pub struct Runtime {
     pub(crate) system: Box<dyn System + Send>,
     /// Without the list of the proxies, which the runtime has.
     pub(crate) proxies: Proxies,
-    sections: Sections,
+    pub(crate) sections: Sections,
     unserved: Unserved,
 }
 
@@ -111,6 +112,46 @@ impl Runtime {
         &self.global.tls.store
     }
 
+    /// The backend `wanted`, with what was said of it.
+    pub fn backend(&mut self, wanted: &Backend) -> (Result<Proxy, Failure>, Vec<Said>) {
+        let mut diag = Diagnostics::captured().0;
+        diag.quiet = true;
+        let made = self.make_backend(&mut diag, wanted);
+        let mut unserved = std::mem::take(&mut self.unserved);
+        unserved.append(std::mem::take(&mut self.proxies.sample.unserved));
+        let made = match unserved.settings().first() {
+            Some(setting) => {
+                let why = [
+                    b"'",
+                    &setting.keyword[..],
+                    b"' is not served yet by this implementation",
+                ];
+                Err(Failure::Creation(why.concat()))
+            }
+            None => made,
+        };
+        if made.is_err() {
+            self.proxies.forget_guid(&[b"backend ", wanted.name].concat());
+        }
+        (made, said(&diag))
+    }
+
+    /// A backend of this name is gone.
+    pub fn forget_backend(&mut self, name: &[u8]) {
+        self.proxies.forget_guid(&[b"backend ", name].concat());
+    }
+
+    /// The numbers of the proxies of `log-forward` sections, which `add
+    /// backend` must leave alone.
+    pub fn forward_ids(&self) -> impl Iterator<Item = u32> {
+        self.sections.log_forwards.list.iter().map(|f| f.proxy.uuid)
+    }
+
+    /// The names of the `defaults` sections, as declared.
+    pub fn default_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.proxies.default_names()
+    }
+
     /// Runs `apply` on a line of `proxy` which is in no file.
     pub(crate) fn with_line<T>(
         &mut self,
@@ -118,6 +159,23 @@ impl Runtime {
         proxy: &mut Proxy,
         statement: &Statement,
         apply: &mut dyn FnMut(&mut Line) -> T,
+    ) -> T {
+        self.with_context(diag, |context| {
+            let mut line = Line {
+                context,
+                proxy,
+                statement,
+                section: "backend",
+                inherited: None,
+            };
+            apply(&mut line)
+        })
+    }
+
+    pub(crate) fn with_context<T>(
+        &mut self,
+        diag: &mut Diagnostics,
+        run: impl FnOnce(&mut Context) -> T,
     ) -> T {
         let mut lua = None;
         let mut context = Context {
@@ -135,13 +193,6 @@ impl Runtime {
             after_other_section: false,
             lua: &mut lua,
         };
-        let mut line = Line {
-            context: &mut context,
-            proxy,
-            statement,
-            section: "backend",
-            inherited: None,
-        };
-        apply(&mut line)
+        run(&mut context)
     }
 }

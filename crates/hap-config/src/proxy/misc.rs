@@ -276,12 +276,12 @@ fn monitor(line: &mut Line) -> Outcome {
 }
 
 /// What `guid_name()` calls a proxy.
-fn guid_owner(proxy: &Proxy) -> Vec<u8> {
+pub(super) fn guid_owner(proxy: &Proxy) -> Vec<u8> {
     [proxy.type_name().as_bytes(), b" ", &proxy.name].concat()
 }
 
 /// `guid_is_valid_fmt()` and `guid_insert()`
-fn guid(line: &mut Line) -> Outcome {
+pub(super) fn guid(line: &mut Line) -> Outcome {
     let (keyword, value) = (line.statement.arg(0), line.statement.arg(1));
     if line.proxy.caps.contains(Caps::DEF) {
         return Err(alert(&[

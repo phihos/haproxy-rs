@@ -28,7 +28,7 @@ fn place(file: &[u8], line: u32) -> String {
     format!("{}:{line}", lossy(file))
 }
 
-fn open(
+pub(super) fn open(
     context: &mut Context,
     statement: &Statement,
     section: &'static str,

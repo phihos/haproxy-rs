@@ -141,7 +141,7 @@ fn run_thread(
         }
     };
     let local = LocalSet::new();
-    filters::trace::thread(&shared.proxies, place.index, true);
+    filters::trace::thread(shared.proxies.live().map(|(_, p)| p), place.index, true);
     let proxies = shared.clone();
     local.block_on(&runtime, async move {
         shared.lua.start_tasks(&shared, place.index);
@@ -188,5 +188,5 @@ fn run_thread(
             released.await;
         }
     });
-    filters::trace::thread(&proxies.proxies, place.index, false);
+    filters::trace::thread(proxies.proxies.live().map(|(_, p)| p), place.index, false);
 }

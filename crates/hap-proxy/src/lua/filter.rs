@@ -1,6 +1,7 @@
 //! The states' side of scripts' filters: the copy of its class each `filter` line has, the instances of
 //! streams and their callbacks. C: hlua.c: hlua_filter_init, hlua_filter_init_per_thread
 
+use hap_config::proxy::Proxy;
 use std::sync::Arc;
 
 use hap_config::filters::FilterConfig;
@@ -63,28 +64,42 @@ fn alert(message: &[u8]) {
 
 /// The lines of the proxies which declare a script's filter: the proxy, the place among its filters, the name
 /// and the arguments.
-fn script_filters(shared: &Shared) -> impl Iterator<Item = (usize, usize, &[u8], &[Vec<u8>])> {
-    shared.proxies.iter().enumerate().flat_map(|(at, proxy)| {
-        let filters = proxy.filters.all.iter().enumerate();
-        filters
-            .filter(|_| !proxy.disabled)
-            .filter_map(move |(number, filter)| match &filter.config {
-                FilterConfig::Lua(config) => {
-                    Some((at, number, config.name.as_slice(), config.args.as_slice()))
-                }
-                _ => None,
-            })
-    })
+fn script_filters(
+    at: usize,
+    proxy: &Proxy,
+) -> impl Iterator<Item = (usize, usize, &[u8], &[Vec<u8>])> {
+    let filters = proxy.filters.all.iter().enumerate();
+    filters
+        .filter(|_| !proxy.disabled)
+        .filter_map(move |(number, filter)| match &filter.config {
+            FilterConfig::Lua(config) => {
+                Some((at, number, config.name.as_slice(), config.args.as_slice()))
+            }
+            _ => None,
+        })
 }
 
 impl Engine {
     /// Gives every `filter` line of a script's filter the copy of its class: those of `lua-load` once, those
     /// of `lua-load-per-thread` for each thread. An error ends the start.
     pub fn init_filters(&self, shared: &Arc<Shared>, threads: usize) -> Result<(), ()> {
+        self.init_filters_of(shared, threads, 0)
+    }
+
+    /// The same for the proxies from `first` on, those `add backend` made.
+    pub fn init_filters_of(
+        &self,
+        shared: &Arc<Shared>,
+        threads: usize,
+        first: usize,
+    ) -> Result<(), ()> {
         let states = std::iter::once(None).chain((0..threads).map(Some));
         for thread in states {
             let state = thread.map_or(0, |thread| thread + 1);
-            for (proxy, number, name, args) in script_filters(shared) {
+            let proxies = shared.proxies.iter().enumerate().skip(first);
+            for (proxy, number, name, args) in
+                proxies.flat_map(|(at, proxy)| script_filters(at, proxy))
+            {
                 if (self.filter_state(name, state.saturating_sub(1)) == Some(0)) != (state == 0) {
                     continue;
                 }

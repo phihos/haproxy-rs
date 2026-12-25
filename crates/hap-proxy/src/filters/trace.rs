@@ -1,6 +1,5 @@
 //! The `trace` filter, which prints every call a filter can get. C: flt_trace.c
 
-use hap_core::slots::Slots;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::rc::Rc;
@@ -54,7 +53,7 @@ fn full_name(proxy: &Proxy, config: &Config) -> Vec<u8> {
 }
 
 /// `filter initialized`, after the configuration is checked (`trace_init`). Disabled proxies have none.
-pub(crate) fn initialized(proxies: &Slots<Proxy>) {
+pub(crate) fn initialized<'a>(proxies: impl IntoIterator<Item = &'a Proxy>) {
     for (proxy, config) in configured(proxies).filter(|(p, _)| !p.disabled) {
         let yes = |set: bool| if set { "true" } else { "false" };
         let text = format!(
@@ -69,7 +68,7 @@ pub(crate) fn initialized(proxies: &Slots<Proxy>) {
 }
 
 /// Each serving thread begins or ends (`trace_init_per_thread`, `trace_deinit_per_thread`).
-pub(crate) fn thread(proxies: &Slots<Proxy>, tid: usize, begins: bool) {
+pub(crate) fn thread<'a>(proxies: impl IntoIterator<Item = &'a Proxy>, tid: usize, begins: bool) {
     for (proxy, config) in configured(proxies).filter(|(p, _)| !p.disabled) {
         let done = if begins {
             "initialized"
@@ -81,8 +80,8 @@ pub(crate) fn thread(proxies: &Slots<Proxy>, tid: usize, begins: bool) {
     }
 }
 
-/// `filter deinitialized`, as the process ends (`trace_deinit`).
-pub(crate) fn deinitialized(proxies: &Slots<Proxy>) {
+/// `filter deinitialized`, as the process ends or the backend is removed (`trace_deinit`).
+pub(crate) fn deinitialized<'a>(proxies: impl IntoIterator<Item = &'a Proxy>) {
     for (proxy, config) in configured(proxies) {
         // Only a start has initialized it, and given it its full name.
         print(&full_name(proxy, config), b"filter deinitialized");

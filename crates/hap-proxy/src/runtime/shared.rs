@@ -199,6 +199,9 @@ pub struct Shared {
     /// Counts the times a server has been removed (`srv_id_reuse_cnt`), which
     /// a server added later is told apart by.
     pub removed_servers: AtomicU32,
+    /// The lowest number for the next backend made by `add backend`
+    /// (`dynpx_next_id`).
+    pub next_backend: AtomicU32,
     pub state: watch::Sender<State>,
     /// Told when a connection ends.
     pub released: Notify,
