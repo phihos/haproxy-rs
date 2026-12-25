@@ -1,6 +1,6 @@
 title = "HTTP/3 frames and QPACK"
 status = "ready"
-priority = 8
+priority = 7
 depends_on = ["hpack-h2-frames"]
 touches = ["crates/hap-http/src/h3/"]
 subsystems = []

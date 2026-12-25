@@ -12,4 +12,5 @@ Reading and checking OCSP responses, the ocsp-update.* keywords, and the action.
 A setting whose part of the runtime does not exist goes on the list of unserved settings: call Context::not_served(keyword). Proof: `strict.py`, fuzz_config.py, port/configs cases for the messages in
 port/parity/uncompared-messages.json.
 The converter ocsp_check_err_str, registered by sample-registry.
+reg-tests/ssl/ocsp_compat_check.vtc needs only -c with ocsp-update on crt-list lines and bind lines that contradict each other: take it into `vtc`.
 """

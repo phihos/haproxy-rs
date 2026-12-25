@@ -1,6 +1,6 @@
 title = "Health checks: connecting, HTTP, scripts and their effect on servers"
 status = "ready"
-priority = 7
+priority = 4
 depends_on = ["config-checks", "server-connections", "balance-algorithms"]
 touches = ["crates/hap-proxy/src/checks/"]
 subsystems = []

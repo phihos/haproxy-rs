@@ -1,15 +1,19 @@
-title = "The HTTP cache: section, rules and storage"
+title = "The HTTP cache: section, rules, storage and its command"
 status = "ready"
-priority = 11
-depends_on = ["http-rules", "config-resolvers-peers-cache"]
-touches = ["crates/hap-cache/", "crates/hap-proxy/src/http_rules/cache.rs"]
+priority = 4
+depends_on = ["http-rules", "compression", "sample-registry"]
+touches = ["crates/hap-config/src/sections/cache.rs", "crates/hap-config/src/filters/cache.rs", "crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/cli/cache.rs"]
 subsystems = ["cache"]
-upstream = ["src/cache.c without the CLI", "src/shctx.c for the limits and eviction that show"]
-vtc = ["reg-tests/cache/basic.vtc", "reg-tests/cache/expires.vtc", "reg-tests/cache/vary.vtc"]
-strict = ["kw:listen.http-request_cache-use.", "kw:listen.http-response_cache-store."]
+upstream = ["src/cache.c", "src/shctx.c: the limits and the eviction that show"]
+vtc = ["reg-tests/cache/basic.vtc", "reg-tests/cache/caching_rules.vtc", "reg-tests/cache/close_delimited.vtc", "reg-tests/cache/defaults_rules_forbidden.vtc", "reg-tests/cache/early_hints.vtc", "reg-tests/cache/early_hints_multiblock.vtc", "reg-tests/cache/early_hints_only.vtc", "reg-tests/cache/early_hints_parsing.vtc", "reg-tests/cache/expires.vtc", "reg-tests/cache/if-modified-since.vtc", "reg-tests/cache/if-none-match.vtc", "reg-tests/cache/lifetime.vtc", "reg-tests/cache/multi_caches_show.vtc", "reg-tests/cache/multiple_cache_use.vtc", "reg-tests/cache/post_on_entry.vtc", "reg-tests/cache/public_order.vtc", "reg-tests/cache/request_nostore.vtc", "reg-tests/cache/sample_fetches.vtc", "reg-tests/cache/smaxage_override.vtc", "reg-tests/cache/vary.vtc", "reg-tests/cache/vary_accept_encoding.vtc", "reg-tests/cache/vary_signature_change.vtc"]
+strict = ["mut:cache.", "kw:listen.http-request_cache-use.", "kw:listen.http-response_cache-store."]
 details = """
-`http-request cache-use` and `http-response cache-store`, the primary and secondary keys, Vary with its accepted headers, max-age and Expires, If-None-Match and If-Modified-Since, object and total
-sizes, eviction order, the age header, and the fetches res.cache_hit and res.cache_name. 21 reference tests stop at the section. Open the other tests of reg-tests/cache and add those whose needs are met.
-Proof: the tests, and sequences of random requests through both proxies.
-The fetches res.cache_hit and res.cache_name, registered by sample-registry, are answered by the cache itself.
+About 25 tests stop at this. The section `cache` with every keyword, http-request cache-use and http-response cache-store, `filter cache` and its class in filter-config, implicit filters (flt_reorder_implicit_conf()), the order with
+compression. Primary and secondary keys, process-vary with its accepted headers, max-age, s-maxage and Expires, If-None-Match and If-Modified-Since, object and total sizes, eviction in C's order, the age header, early hints that
+the cache keeps, res.cache_hit and res.cache_name, `show cache`.
+A response meant for one user is never given to another: Authorization, Set-Cookie, Cache-Control, Vary and Pragma in all combinations against C, the permissive direction first. A response cut short, too large or
+aborted by its client is never served. Memory stays within total-max-size, many clients on 4 threads reading and replacing the same object.
+Hits are answers of the proxy itself: lua-services builds how such an answer runs through response rules, filters and logs (applets). Use it if it is on main, else keep that part small.
+zero_copy_eom needs HTTP/2 to servers and early_hints_ratio its counters: look at both at the end.
+Proof: the tests, and random sequences of requests and responses through both proxies.
 """

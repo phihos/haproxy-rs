@@ -57,3 +57,6 @@ resolvers had one half of their items for days. Implementers cannot change `vtc`
 
 Every few merges ask which settings refuse a start and are in no open item: `not_served` in `crates/hap-config/src`, tried by starting one small configuration
 for each. Cookies, `use-server`, `monitor-uri` and logging to rings were missing from the plan until somebody looked.
+
+`alone` in test-blockers.json counts single causes. An area whose tests name several of its own keywords looks like nothing there: the cache kept 25 tests
+waiting behind an item on DNS. Group the failing tests by everything each lacks, and give priority by area.
