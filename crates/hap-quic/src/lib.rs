@@ -25,6 +25,7 @@ pub mod frame;
 pub mod packet;
 #[cfg(test)]
 mod recorded;
+pub mod recovery;
 mod secret;
 pub mod stateless;
 pub mod token;

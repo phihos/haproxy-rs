@@ -67,6 +67,20 @@ One case is a line of operations applied to one object, both sides printing afte
 - Generate only calls a real caller makes (no request-line setter on a response).
 - Use small buffer sizes (100-900) so that "no room" and compaction are common.
 
+## Connections with timers and sent packets (`crates/hap-quic/src/recovery/testdata/record.py`)
+
+Loss detection, congestion control and the timer of a `quic_conn` run without a listener: fill the struct, include
+`quic_tx.c`, `quic_rx.c`, `quic_loss.c` and the algorithms each in their own source, and call `qc_send_ppkts()`,
+`qc_parse_pkt_frms()` and `qc_process_timer()`.
+
+- Wrap `qc_snd_buf`, `__task_wakeup` and `__tasklet_wakeup_*` (nothing may run). Create the timer task with
+  `task_new_here()` and let `task_schedule()`/`task_queue()` work: what it does (a queued task only moves earlier; an
+  expired one is woken and stays so whatever is set later) is behaviour. Print "woken or expired" for it.
+- A `static` global such as `quic_mem_global` cannot be named from outside: the harness defines its own.
+- Let the driver follow the state (timer, sent packet numbers, window) and pick its next operation from it; random
+  operations alone never reach ProbeRTT or HyStart++.
+- A recorded file of full state dumps grows fast: leave out the lines which did not change.
+
 ## Static state and the clock (`crates/hap-stick/tests/record.py`)
 
 - `#include "stick_table.c"` in the harness and leave its object out (`link-harness.sh h.c out src/stick_table.o`):
@@ -82,8 +96,9 @@ One case is a line of operations applied to one object, both sides printing afte
 
 - Link only the objects it needs (`cc h.c src/slz.o src/slz_common.o -Iinclude`), which builds in a second, and use a
   binary protocol on stdin: 300000 cases then take minutes (`crates/hap-core/src/slz/testdata/record.py`).
-- Which branches did the random cases reach? Compile the C file with `--coverage` into a second harness and read
-  `gcov -o . file.o` (`#####` marks lines never run), then write generators for those. The system's `llvm-cov` is too
+- Which branches did the random cases reach? Link a second harness with `COVERAGE=<empty dir>` (link-harness.sh; the C
+  files to measure included by the harness sources, their objects left out) and in that dir `gcov -o . extraN.gcda`
+  (`#####` marks lines never run), then write generators for those. The system's `llvm-cov` is too
   old for rustc's profiles, the C side's coverage does instead.
 - Cores are shared, so timings vary by half. `valgrind --tool=callgrind` instruction counts of both programs do not.
 
