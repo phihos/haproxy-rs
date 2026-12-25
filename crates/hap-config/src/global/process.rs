@@ -270,6 +270,7 @@ pub(super) fn uid_gid(context: &mut Context, statement: &Statement) -> KeywordRe
             u32::try_from(number).ok()
         }
         _ => {
+            context.global.tune.looked_up_names = true;
             let found = if user {
                 context.system.user_id(value)
             } else {

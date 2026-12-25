@@ -295,6 +295,7 @@ pub(super) fn unix_bind(context: &mut Context, statement: &Statement) -> Keyword
             b"uid" => context.global.unix_bind.uid = number(),
             b"gid" => context.global.unix_bind.gid = number(),
             b"user" => {
+                context.global.tune.looked_up_names = true;
                 let uid = context
                     .system
                     .user_id(value)
@@ -302,6 +303,7 @@ pub(super) fn unix_bind(context: &mut Context, statement: &Statement) -> Keyword
                 context.global.unix_bind.uid = Some(uid);
             }
             b"group" => {
+                context.global.tune.looked_up_names = true;
                 let gid = context
                     .system
                     .group_id(value)

@@ -1515,7 +1515,8 @@ fn check_each(
             proxy,
         );
         if status.contains(ErrorCode::FATAL) {
-            break;
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
         }
         // The last of C's checks of a proxy; it ends the ones of all others.
         let decompression = check_decompression(proxy);

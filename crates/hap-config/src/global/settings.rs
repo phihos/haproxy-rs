@@ -243,6 +243,9 @@ pub struct Tune {
     /// The nice value of the running process.
     pub renice_runtime: Option<i32>,
     pub renice_startup: Option<i32>,
+    /// A user or group name has been looked up: what that leaves in `errno`
+    /// shows in a later warning.
+    pub looked_up_names: bool,
     /// `tune.disable-ktls` and `noktls`.
     pub ktls: bool,
     /// 0 has no large buffers.
@@ -296,6 +299,7 @@ impl Default for Tune {
             zero_copy_forwarding: true,
             renice_runtime: None,
             renice_startup: None,
+            looked_up_names: false,
             ktls: true,
             bufsize_large: 0,
             bufsize_small: 1024,

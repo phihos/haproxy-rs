@@ -211,6 +211,7 @@ impl Host for Loader<'_> {
             flags: MatchFlags {
                 ignore_case: false,
                 no_dns: true,
+                ..MatchFlags::default()
             },
             values: Some(SmpType::Str),
         };

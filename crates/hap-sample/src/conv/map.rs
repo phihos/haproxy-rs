@@ -88,6 +88,7 @@ fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> R
         flags: MatchFlags {
             ignore_case: false,
             no_dns: true,
+            ..MatchFlags::default()
         },
         values: Some(output),
     };

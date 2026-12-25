@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use hap_core::ip;
-use hap_core::number::{parse_i64, read_i64};
+use hap_core::number::{parse_dotted_version, parse_i64, read_i64};
 
 use super::tables::mask6;
 use super::{Entry, IndexKind, Match, Parser, Resolver, lossy};
@@ -63,6 +63,30 @@ fn parse_range(text: &[u8]) -> Result<Listed, String> {
     let (low, high) = (number(low)?, number(high)?);
     if low > high {
         return Err(invalid());
+    }
+    Ok(Listed::Range(Some(low), Some(high)))
+}
+
+/// `pat_parse_dotted_ver()`: a version such as `3.1` or a range of them, as a
+/// range of integers.
+fn parse_versions(text: &[u8]) -> Result<Listed, String> {
+    let range = || format!("'{}' is not a valid dotted number range", lossy(text));
+    let version = |t: &[u8]| parse_dotted_version(t).ok_or_else(range);
+    let Some(at) = text.iter().position(|&c| c == b':' || c == b'-') else {
+        let v = parse_dotted_version(text)
+            .ok_or_else(|| format!("'{}' is not a dotted number", lossy(text)))?;
+        return Ok(Listed::Range(Some(v), Some(v)));
+    };
+    let (low, high) = (&text[..at], &text[at + 1..]);
+    if low.is_empty() && !high.is_empty() {
+        return Ok(Listed::Range(None, Some(version(high)?)));
+    }
+    if high.is_empty() {
+        return Ok(Listed::Range(Some(version(low)?), None));
+    }
+    let (low, high) = (version(low)?, version(high)?);
+    if low > high {
+        return Err(range());
     }
     Ok(Listed::Range(Some(low), Some(high)))
 }
@@ -131,6 +155,7 @@ impl IndexKind {
         };
         let shape = match self.method {
             Match::Found | Match::Bool => Shape::Nothing,
+            Match::Int if self.flags.versions => Shape::Listed(parse_versions(key)?),
             Match::Int | Match::Len => Shape::Listed(parse_range(key)?),
             Match::Str | Match::Beg if key.len() < MAX_INDEXED => Shape::Key(self.fold(key)),
             Match::Str | Match::Beg | Match::Sub | Match::Dir | Match::Dom | Match::End => {

@@ -21,6 +21,9 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                     b"' in global section expects an address or a path to a UNIX socket",
                 ]));
             }
+            context.global.tune.looked_up_names |= statement
+                .args_from(3)
+                .any(|word| matches!(word, b"user" | b"group"));
             let line = bind::parse_socket(context, statement).map_err(KeywordError::Alert)?;
             context.global.stats.sockets.push(line);
             declare(context);

@@ -100,6 +100,8 @@ impl Match {
 pub struct MatchFlags {
     pub ignore_case: bool,
     pub no_dns: bool,
+    /// Integer patterns are dotted versions (`pat_parse_dotted_ver`).
+    pub versions: bool,
 }
 
 /// What distinguishes the indexes of a file.

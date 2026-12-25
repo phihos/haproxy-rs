@@ -6,6 +6,7 @@ use crate::expr::{Expr, ParseEnv, Words, keyword_len};
 use crate::pattern::{Index, IndexKind, Match, MatchFlags, Usage};
 use crate::registry;
 use crate::sample::{Sample, SmpType, flag, opt};
+use hap_core::number::parse_i64;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -241,78 +242,54 @@ fn operator(word: &[u8]) -> Option<&'static str> {
         .find(|o| o.as_bytes() == word)
 }
 
-/// Rewrites an integer pattern given after `lt`, `le`, `gt` or `ge` as a range.
-fn apply_operator(op: &str, word: &[u8]) -> Result<Vec<u8>, String> {
-    let dot = word.iter().position(|&c| c == b'.').unwrap_or(word.len());
-    let value = hap_core::number::parse_i64(&word[..dot]).ok_or_else(|| {
+/// Rewrites a pattern given after an operator as a range, for integers and for
+/// dotted versions (`parse_acl_expr`). Ranges are left alone, and so is `eq`.
+fn apply_operator(op: &str, word: &[u8], versions: bool) -> Result<Vec<u8>, String> {
+    if op == "eq" || word.iter().any(|&c| c == b':' || c == b'-') {
+        return Ok(word.to_vec());
+    }
+    let neither = || {
         format!(
             "'{}' is neither a number nor a supported operator",
             lossy(word)
         )
-    })?;
-    Ok(match op {
-        "gt" => format!("{}:", value.saturating_add(1)),
-        "ge" => format!("{value}:"),
-        "lt" => format!(":{}", value.saturating_sub(1)),
-        "le" => format!(":{value}"),
+    };
+    let too_large = |part| format!("'{}' contains too large a {part} value", lossy(word));
+    let dot = word.iter().position(|&c| c == b'.');
+    let mut minor = 0;
+    if let Some(dot) = dot.filter(|_| versions) {
+        minor = parse_i64(&word[dot + 1..]).ok_or_else(neither)?;
+        if minor >= 65536 {
+            return Err(too_large("minor"));
+        }
+    }
+    let mut value = parse_i64(&word[..dot.unwrap_or(word.len())]).ok_or_else(neither)?;
+    if versions {
+        if value >= 65536 {
+            return Err(too_large("major"));
+        }
+        value = (value << 16) | (minor & 0xffff);
+    }
+    // C: `value++` of the largest number wraps.
+    let (value, above) = match op {
+        "gt" => (value.wrapping_add(1), true),
+        "ge" => (value, true),
+        "lt" => (value.wrapping_sub(1), false),
+        "le" => (value, false),
         // C has no rewriting for `ne`, so the number is taken as it is.
         _ => return Ok(word.to_vec()),
+    };
+    let value = if versions {
+        format!("{}.{}", value >> 16, value & 0xffff)
+    } else {
+        value.to_string()
+    };
+    Ok(if above {
+        format!("{value}:")
+    } else {
+        format!(":{value}")
     }
     .into_bytes())
-}
-
-/// A version such as `3.1` or a range of them, as a range of integers
-/// (`pat_parse_dotted_ver`).
-fn dotted_version(word: &[u8]) -> Result<Vec<u8>, String> {
-    /// `strl2llrc()`, which takes bytes below `0` for negative digits.
-    fn number(text: &[u8]) -> Option<i64> {
-        let (negative, digits) = match text.split_first()? {
-            (b'-', rest) if !rest.is_empty() => (true, rest),
-            (b'-', _) => return None,
-            _ => (false, text),
-        };
-        digits.iter().try_fold(0i64, |v, &c| {
-            let digit = i64::from(c as i8) - i64::from(b'0');
-            if digit > 9 {
-                return None;
-            }
-            let v = v.checked_mul(10)?;
-            if negative {
-                v.checked_sub(digit)
-            } else {
-                v.checked_add(digit)
-            }
-        })
-    }
-    fn version(text: &[u8]) -> Option<i64> {
-        let dot = text.iter().position(|&c| c == b'.');
-        let major = number(&text[..dot.unwrap_or(text.len())])?;
-        let minor = match dot {
-            Some(dot) => number(&text[dot + 1..])?,
-            None => 0,
-        };
-        (major < 65536 && minor < 65536).then_some(major << 16 | (minor & 0xffff))
-    }
-    let bad = |what: &str| format!("'{}' is not {what}", lossy(word));
-    let range = || bad("a valid dotted number range");
-    let text = match word.iter().position(|&c| c == b':' || c == b'-') {
-        None => version(word)
-            .ok_or_else(|| bad("a dotted number"))?
-            .to_string(),
-        Some(0) if word.len() > 1 => format!(":{}", version(&word[1..]).ok_or_else(range)?),
-        Some(at) if at == word.len() - 1 => {
-            format!("{}:", version(&word[..at]).ok_or_else(range)?)
-        }
-        Some(at) => {
-            let low = version(&word[..at]).ok_or_else(range)?;
-            let high = version(&word[at + 1..]).ok_or_else(range)?;
-            if low > high {
-                return Err(range());
-            }
-            format!("{low}:{high}")
-        }
-    };
-    Ok(text.into_bytes())
 }
 
 /// Parses `<subject> [<options>] [<pattern>...]` (`parse_acl_expr`). The words
@@ -393,6 +370,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         ));
     }
 
+    let dotted = matches!(name, "req_ssl_ver" | "req.ssl_ver");
     let mut flags = MatchFlags::default();
     let mut two_columns = false;
     let mut forced = false;
@@ -419,6 +397,7 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
             }
             b"-f" => {
                 let m = method.ok_or_else(need_method)?;
+                flags.versions = dotted && !forced;
                 indexes.push(load(env, argument, m, flags, two_columns)?);
                 loaded = true;
                 rest = rest.get(1..).unwrap_or_default();
@@ -458,6 +437,9 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
         }
     }
     let method = method.ok_or_else(need_method)?;
+    // these two read their patterns as versions, unless `-m` says otherwise
+    flags.versions = dotted && !forced;
+    let versions = flags.versions;
     // `-m` and converters replace the keyword's own matching
     let own = keyword.is_some_and(|k| k.name == "http_auth_group");
     let groups = own && !forced && !converted;
@@ -501,17 +483,12 @@ pub fn parse_expr(words: &[&[u8]], env: &mut ParseEnv) -> Result<AclExpr, String
     let mut op = "eq";
     for &word in rest {
         let mut pattern = std::borrow::Cow::Borrowed(word);
-        let versions = matches!(name, "req_ssl_ver" | "req.ssl_ver") && !forced;
-        if versions {
-            pattern = dotted_version(word)?.into();
-        } else if matches!(method, Match::Int | Match::Len) {
+        if matches!(method, Match::Int | Match::Len) {
             if let Some(found) = operator(word) {
                 op = found;
                 continue;
             }
-            if op != "eq" && !word.iter().any(|&c| c == b':' || c == b'-') {
-                pattern = apply_operator(op, word)?.into();
-            }
+            pattern = apply_operator(op, word, versions)?.into();
         }
         file.add(&pattern, None, env.parser())?;
         check_pattern(env, &pattern);

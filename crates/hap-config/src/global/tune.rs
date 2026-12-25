@@ -562,7 +562,16 @@ pub(super) fn renice(context: &mut Context, statement: &Statement) -> KeywordRes
         return Ok(());
     }
     context.global.tune.renice_startup = Some(niceness);
+    // C: `getpriority()` returning -1 is taken for a failure, and the message
+    // carries whatever an earlier call left in `errno`: start-up leaves
+    // EINVAL, a look-up of a name nothing.
+    let mut left = if context.global.tune.looked_up_names {
+        "Success".to_owned()
+    } else {
+        os_error(&std::io::Error::from_raw_os_error(22))
+    };
     if let Err(error) = context.system.set_niceness(niceness) {
+        left = os_error(&error);
         let message = format!(
             "couldn't set the startup nice value to {niceness}: {}",
             os_error(&error)
@@ -575,8 +584,8 @@ pub(super) fn renice(context: &mut Context, statement: &Statement) -> KeywordRes
         Ok(now) => {
             context.global.tune.renice_runtime.get_or_insert(now);
         }
-        Err(error) => {
-            let message = format!("couldn't get the runtime nice value: {}", os_error(&error));
+        Err(_) => {
+            let message = format!("couldn't get the runtime nice value: {left}");
             context.diag.warning(message);
         }
     }

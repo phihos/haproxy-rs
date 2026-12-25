@@ -12,6 +12,7 @@ fn kind(method: Match, ignore_case: bool) -> IndexKind {
         flags: MatchFlags {
             ignore_case,
             no_dns: true,
+            ..MatchFlags::default()
         },
         values: None,
     }
@@ -241,4 +242,24 @@ fn files_are_named_by_number_or_path() {
     assert_eq!(named(b"file@a"), Some(1));
     assert_eq!(named(b"#1x"), None);
     assert_eq!(named(b""), None);
+}
+
+#[test]
+fn versions() {
+    let file = PatternStore::default().inline();
+    let mut kind = kind(Match::Int, false);
+    kind.flags.versions = true;
+    file.index(kind, PARSER).expect("index");
+    for text in ["3.1", "3.1:", ":3", "1-2.5", ":-1.65535"] {
+        file.add(text.as_bytes(), None, PARSER).expect(text);
+    }
+    for (text, message) in [
+        ("+3", "'+3' is not a dotted number"),
+        ("3.", "'3.' is not a dotted number"),
+        ("65536:", "'65536:' is not a valid dotted number range"),
+        ("2:1", "'2:1' is not a valid dotted number range"),
+    ] {
+        let refused = file.add(text.as_bytes(), None, PARSER);
+        assert_eq!(refused, Err(message.to_string()));
+    }
 }
