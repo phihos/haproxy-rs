@@ -36,8 +36,7 @@ pub const ENCODINGS: &[(&str, bool)] = &[
     ("A256GCM", true),
 ];
 
-/// What the JWT converters are told. They are not answered yet, so a start
-/// with one is refused and these have no effect so far.
+/// What the JWT converters are told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JwtSettings {
     /// `jwt_verify` takes tokens signed with `none`.

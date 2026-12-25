@@ -5,17 +5,19 @@
 use crate::args::{Arg, ArgType as A, Args, NONE, Spec};
 use crate::context::Context;
 use crate::expr::{JwtKey, ParseEnv};
-use crate::registry::{Conv, later_conv as conv, new_conv, spec};
+use crate::registry::{Conv, new_conv, spec};
 use crate::sample::{Data, Sample, SmpType as T, flag};
 use crate::vars;
 use hap_core::base64;
 use hap_core::msg;
+use hap_tls::jose::EcCurve;
 use hap_tls::x509;
 
 use super::c_str;
 
 mod aes;
 mod digest;
+mod jwe;
 mod jws;
 
 use super::json::string_at;
@@ -183,9 +185,22 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
         .then_some("Failed to parse RSA JWK"),
         b"EC" => {
             let private = field("$.d").is_none() || number("$.d");
-            let curve = field("$.crv").is_some_and(|c| is_curve(c_str(&c)));
-            (!(number("$.x") && number("$.y") && private && curve))
-                .then_some("Failed to parse EC JWK")
+            let fields = number("$.x") && number("$.y") && private;
+            let curve = field("$.crv").map(|c| c_str(&c).to_vec());
+            let built = match &curve {
+                Some(name) if EcCurve::by_name(name).is_some() => {
+                    jwe::elliptic(jwk, env.bufsize).is_some()
+                }
+                // The key of another curve cannot be tried here, and
+                // `secp256r1` is no name to build one with.
+                Some(name) if name != b"secp256r1" && is_curve(name) => {
+                    env.unanswered
+                        .push("jwt_decrypt_jwk with this elliptic curve");
+                    true
+                }
+                _ => false,
+            };
+            (!(fields && built)).then_some("Failed to parse EC JWK")
         }
         _ => Some("Unmanaged key type (expected 'oct', 'RSA' or 'EC'"),
     };
@@ -338,6 +353,30 @@ pub(super) const TABLE: &[Conv] = &[
         aes::gcm_enc,
     ),
     new_conv(
+        "jwt_decrypt_cert",
+        STR_1,
+        Some(check_certificate),
+        T::Bin,
+        T::Bin,
+        jwe::decrypt_certificate,
+    ),
+    new_conv(
+        "jwt_decrypt_jwk",
+        STR_1,
+        Some(check_jwk),
+        T::Bin,
+        T::Bin,
+        jwe::decrypt_jwk,
+    ),
+    new_conv(
+        "jwt_decrypt_secret",
+        STR_1,
+        Some(check_secret),
+        T::Bin,
+        T::Bin,
+        jwe::decrypt_secret,
+    ),
+    new_conv(
         "jwt_header_query",
         STR_STR_0,
         Some(check_jwt_query),
@@ -431,22 +470,6 @@ fn curve2name(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 pub(super) const LATER: &[Conv] = &[
-    // src/jwe.c
-    conv(
-        "jwt_decrypt_cert",
-        STR_1,
-        Some(check_certificate),
-        T::Bin,
-        T::Bin,
-    ),
-    conv("jwt_decrypt_jwk", STR_1, Some(check_jwk), T::Bin, T::Bin),
-    conv(
-        "jwt_decrypt_secret",
-        STR_1,
-        Some(check_secret),
-        T::Bin,
-        T::Bin,
-    ),
     // src/ssl_ocsp.c
     new_conv(
         "ocsp_check_err_str",

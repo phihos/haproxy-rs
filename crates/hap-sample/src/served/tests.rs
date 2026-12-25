@@ -27,7 +27,7 @@ const ANSWERED: &[(&str, &str)] = &[
     ("the variables", "var dump_all_vars set-var unset-var"),
     (
         "the variables and the arguments",
-        "aes_cbc_dec aes_cbc_enc aes_gcm_dec aes_gcm_enc digest hmac jwt_header_query jwt_payload_query jwt_verify jwt_verify_cert jwt_verify_secret secure_memcmp sha2",
+        "aes_cbc_dec aes_cbc_enc aes_gcm_dec aes_gcm_enc digest hmac jwt_decrypt_cert jwt_decrypt_jwk jwt_decrypt_secret jwt_header_query jwt_payload_query jwt_verify jwt_verify_cert jwt_verify_secret secure_memcmp sha2",
     ),
     ("the connections of the process", "act_conn"),
     (

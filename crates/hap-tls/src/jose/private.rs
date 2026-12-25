@@ -3,8 +3,9 @@
 //! Nothing here says why an operation failed.
 //! C: jwe.c: do_decrypt_cek_rsa(), derive_ecdh_secret()
 
-use crypto_bigint::BoxedUint;
+use crypto_bigint::{BoxedUint, Resize};
 use getrandom::SysRng;
+use rsa::traits::PublicKeyParts;
 use rsa::{Oaep, Pkcs1v15Encrypt};
 use rustls_pki_types::PrivateKeyDer;
 use sha1::Sha1;
@@ -63,15 +64,21 @@ fn number(bytes: &[u8]) -> BoxedUint {
     BoxedUint::from_be_slice_vartime(bytes)
 }
 
+/// OpenSSL takes the numbers as they are and works from those which fit each
+/// other: the primes, or the private exponent when those are wrong.
 fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
+    let (n, e, d) = (number(numbers.n), number(numbers.e), number(numbers.d));
     let primes = vec![number(numbers.p), number(numbers.q)];
-    let key = rsa::PrivateKey::from_components(
-        number(numbers.n),
-        number(numbers.e),
-        number(numbers.d),
-        primes,
-    );
-    Some(Kind::Rsa(Box::new(key.ok()?)))
+    let key = rsa::PrivateKey::from_components(n.clone(), e.clone(), d.clone(), primes.clone())
+        .ok()
+        .or_else(|| {
+            let [p, q] = <[BoxedUint; 2]>::try_from(primes).ok()?;
+            let key = rsa::PrivateKey::from_p_q(p, q, e.clone()).ok()?;
+            let size = key.as_ref().n().bits_precision();
+            (key.as_ref().n().as_ref() == &n.clone().try_resize(size)?).then_some(key)
+        })
+        .or_else(|| rsa::PrivateKey::from_components(n, e, d, Vec::new()).ok());
+    Some(Kind::Rsa(Box::new(key?)))
 }
 
 /// An `RSAPrivateKey`.
@@ -157,12 +164,16 @@ impl DecryptKey {
         Some(DecryptKey(kind))
     }
 
+    pub fn is_rsa(&self) -> bool {
+        matches!(self.0, Kind::Rsa(_))
+    }
+
     /// `EVP_PKEY_decrypt()`.
     pub fn rsa_decrypt(&self, padding: RsaPadding, encrypted: &[u8]) -> Option<Vec<u8>> {
         let Kind::Rsa(key) = &self.0 else {
             return None;
         };
-        let size = rsa::traits::PublicKeyParts::size(key.as_ref());
+        let size = PublicKeyParts::size(key.as_ref());
         // OpenSSL takes a shorter number than the modulus.
         let encrypted = fixed_left(encrypted, size)?;
         let mut rng = SysRng;
@@ -200,4 +211,14 @@ fn fixed_left(data: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut out = vec![0; fill];
     out.extend_from_slice(data);
     Some(out)
+}
+
+/// Whether a point is on its curve, which a public key must be.
+pub(super) fn on_curve(curve: EcCurve, point: &[u8]) -> bool {
+    match curve {
+        EcCurve::P256 => p256::PublicKey::from_sec1_bytes(point).is_ok(),
+        EcCurve::P384 => p384::PublicKey::from_sec1_bytes(point).is_ok(),
+        EcCurve::P521 => p521::PublicKey::from_sec1_bytes(point).is_ok(),
+        EcCurve::Secp256k1 => k256::PublicKey::from_sec1_bytes(point).is_ok(),
+    }
 }

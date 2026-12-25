@@ -560,6 +560,12 @@ pub(super) fn string_at(text: &[u8], path: &[u8], size: usize) -> Option<Vec<u8>
     unescape(&value[1..value.len().max(2) - 1], size)
 }
 
+/// The object `path` designates in `text`.
+pub(super) fn find_object<'a>(text: &'a [u8], path: &[u8]) -> Option<&'a [u8]> {
+    let (kind, offset, len) = find(text, path)?;
+    (kind == b'{').then(|| &text[offset..offset + len])
+}
+
 /// C's `%g`.
 fn format_g(v: f64) -> String {
     if !v.is_finite() {

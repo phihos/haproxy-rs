@@ -128,7 +128,7 @@ fn judge(token: &[u8], name: &[u8], key: &[u8], mode: Mode, ctx: &dyn Context) -
 }
 
 /// An argument as text: a variable is cast to a string.
-fn text(args: &[Arg], at: usize, opt: u32, ctx: &mut dyn Context) -> Option<Vec<u8>> {
+pub(super) fn text(args: &[Arg], at: usize, opt: u32, ctx: &mut dyn Context) -> Option<Vec<u8>> {
     match args.get(at)? {
         Arg::Str(text) => Some(text.clone()),
         Arg::Var(desc) => {

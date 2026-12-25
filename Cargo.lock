@@ -543,6 +543,7 @@ dependencies = [
  "aes",
  "blake2",
  "fancy-regex",
+ "getrandom 0.4.4",
  "ghash",
  "hap-core",
  "hap-http",
