@@ -1,5 +1,5 @@
 title = "Lua: services, tasks and the feature itself"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["lua-fetches"]
 touches = ["crates/hap-lua/src/api/", "crates/hap-proxy/src/lua/"]
