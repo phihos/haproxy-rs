@@ -187,9 +187,7 @@ the library's answers:
 - `pcre2_match_8` in UTF mode rechecks the subject at each call; loops over every code point need
   `PCRE2_NO_UTF_CHECK` (0x40000000).
 - To tell a rule of the syntax from one of the optimizer, compile the same pattern with `(*NO_AUTO_POSSESS)` or
-  `(*NO_START_OPT)` and compare the library with itself. A greedy repeat is made possessive by PCRE2 where its tables
-  take the next item to share nothing with it, and a leading `.*` is only tried at line starts: both can change what
-  matches, so take the library's answer and not the meaning of the syntax.
+  `(*NO_START_OPT)` and compare the library with itself. The library's answer counts.
 - A panic of a matching library shows in the harness as `PANIC`: subjects come from the network, so none may be left.
 
 ## Crypto and protocol vectors (`quic_tls.c` and the like)
