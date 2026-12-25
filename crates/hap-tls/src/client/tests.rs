@@ -303,7 +303,12 @@ fn a_quic_client_offers_the_suite_of_initial_packets_without_taking_it() {
     let aes128 = Some(rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
     let other = client(b"TLS_AES_256_GCM_SHA384").connect(None);
     assert_eq!(other.unwanted, aes128);
-    let offered: Vec<_> = other.config.crypto_provider().cipher_suites.iter().collect();
+    let offered: Vec<_> = other
+        .config
+        .crypto_provider()
+        .cipher_suites
+        .iter()
+        .collect();
     assert_eq!(offered.last().map(|s| s.suite()), aes128);
     assert_eq!(offered.len(), 2);
     let selected = client(b"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256").connect(None);

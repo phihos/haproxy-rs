@@ -935,7 +935,8 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     parsed.settings.quic = quic;
     check_protocols(line, prefix, &mut parsed.settings, quic)?;
     if quic && kind != Kind::Default && only_hq_interop(parsed.settings.ssl.alpn.as_deref()) {
-        line.context.not_served(b"server 'alpn hq-interop' over QUIC");
+        line.context
+            .not_served(b"server 'alpn hq-interop' over QUIC");
     }
     if kind != Kind::Default {
         for what in ssl::unusable(&parsed.settings) {
