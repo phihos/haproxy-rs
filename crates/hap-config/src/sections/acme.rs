@@ -768,7 +768,7 @@ fn account_key(context: &mut Context, section: &AcmeSection, path: &[u8]) -> Err
         }
     };
     let name = section.account_key.as_deref().unwrap_or_default();
-    match context.system.create_private_file(file, &pem) {
+    match context.system.create_key_file(file, &pem) {
         Ok(()) => ErrorCode::empty(),
         Err(_) => {
             context.diag.alert(cat(&[

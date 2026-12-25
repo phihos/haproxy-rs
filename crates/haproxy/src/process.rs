@@ -9,7 +9,6 @@ use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -229,12 +228,11 @@ impl System for Host {
         Ok((status as u8, output))
     }
 
-    fn create_private_file(&self, path: &Path, content: &[u8]) -> io::Result<()> {
+    fn create_key_file(&self, path: &Path, content: &[u8]) -> io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(path)?;
         file.write_all(content)
     }
