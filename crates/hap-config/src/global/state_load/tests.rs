@@ -127,6 +127,11 @@ fn server_state_files() {
         ["server-state partially applied for server 'be/c', invalid addr '1.2.3.4'"]
     );
     assert_eq!(says(&state("c", "2", "-")), Vec::<String>::new());
+    // A colon is no part of a domain name.
+    assert_eq!(
+        says(&state("c", "2", "-").replace(" - 80 ", " ::1 80 ")),
+        ["server-state application failed for server 'be/c', invalid srv_fqdn value '::1'"]
+    );
     assert_eq!(
         said(&config, &[]),
         ["config: Can't open global server state file '/state': No such file or directory"]

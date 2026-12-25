@@ -11,7 +11,7 @@ use std::path::Path;
 
 use hap_core::addr::parse_ip;
 use hap_core::number::{atol, parse_i32, strtol};
-use hap_core::text::invalid_name_char;
+use hap_core::text::{invalid_name_char, invalid_prefix_char};
 
 use super::{Global, System};
 use crate::diag::{Diagnostics, ErrorCode};
@@ -393,7 +393,7 @@ fn refused(line: &StateLine) -> Vec<u8> {
     check(12, "srv_f_forced_id", among(12, &flag));
     let fqdn = param(13);
     let fqdn_fits =
-        fqdn.starts_with(b"-") || (fqdn.len() <= 255 && invalid_name_char(fqdn).is_none());
+        fqdn.starts_with(b"-") || (fqdn.len() <= 255 && invalid_prefix_char(fqdn).is_none());
     check(13, "srv_fqdn", fqdn_fits);
     let (port, _) = hap_core::number::read_uint(param(14));
     check(14, "srv_port", port <= 65535);
