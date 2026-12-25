@@ -37,6 +37,7 @@ pub use stream::Handle;
 
 use super::conn::{now, transmit};
 use super::{BURST, DATAGRAM_LIMIT, tx_memory};
+use crate::filters::load;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::Failure;
 use crate::server::idle::{self, Claim, Lease, Place};
@@ -803,6 +804,15 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
                 && let Err(code) = conn.process()
             {
                 conn.closing.get_or_insert(code);
+            }
+            // `_qcc_report_glitch()`
+            let global = &shared.global;
+            let most = global.quic.be.glitches_threshold;
+            if most != 0
+                && conn.h3.glitches() >= most
+                && load::idle_percent() <= global.tune.glitch_kill_max_idle
+            {
+                conn.closing.get_or_insert(Code::H3_EXCESSIVE_LOAD);
             }
             let now_instant = Instant::now();
             let expired = conn.attached == 0
