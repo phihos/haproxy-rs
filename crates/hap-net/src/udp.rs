@@ -158,14 +158,14 @@ impl Datagrams {
 
     /// Sends datagrams one after another. With `gso` a run of the same size,
     /// its last one maybe shorter, goes in one call which the kernel cuts
-    /// apart (`UDP_SEGMENT`). What cannot leave is lost.
+    /// apart (`UDP_SEGMENT`). The error is one which no later call mends.
     pub async fn send_all(
         &self,
         datagrams: &[Vec<u8>],
         to: SocketAddr,
         from: Option<IpAddr>,
         gso: bool,
-    ) {
+    ) -> io::Result<()> {
         let mut rest = datagrams;
         while !rest.is_empty() {
             let (run, after) = rest.split_at(if gso { segments(rest) } else { 1 });
@@ -174,13 +174,18 @@ impl Datagrams {
                 .socket
                 .async_io(Interest::WRITABLE, || self.send_now(run, to, from))
                 .await;
-            // Some devices and paths take no segments.
-            if sent.is_err() && run.len() > 1 {
-                for datagram in run {
-                    let _ = self.send(datagram, to, from).await;
+            match sent {
+                Ok(()) => {}
+                // Some devices take no segments.
+                Err(error) if run.len() > 1 && error.raw_os_error() == Some(libc::EIO) => {
+                    for datagram in run {
+                        ignore_transient(self.send(datagram, to, from).await)?;
+                    }
                 }
+                Err(error) => ignore_transient(Err(error))?,
             }
         }
+        Ok(())
     }
 
     /// The same, giving up instead of waiting.
@@ -234,6 +239,14 @@ impl Datagrams {
         }
         Ok(())
     }
+}
+
+/// What `qc_snd_buf()` calls transient: the datagram is lost, no more.
+fn ignore_transient(sent: io::Result<()>) -> io::Result<()> {
+    sent.or_else(|error| match error.raw_os_error() {
+        Some(libc::ENOTCONN | libc::EINPROGRESS) => Ok(()),
+        _ => Err(error),
+    })
 }
 
 /// The most segments of one call, and the most bytes of them.
@@ -309,5 +322,24 @@ mod tests {
         assert_eq!(runs(&[90, 1200]), 1);
         assert_eq!(runs(&[1252; 80]), 51);
         assert_eq!(runs(&[]), 1);
+    }
+
+    #[tokio::test]
+    async fn a_peer_which_is_gone_fails_a_connected_socket() {
+        let local = "127.0.0.1:0".parse().expect("address");
+        let gone = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+        let peer = gone.local_addr().expect("address");
+        drop(gone);
+        let ours = Datagrams::connected(local, peer).expect("socket");
+        let datagrams = [b"ping".to_vec()];
+        let mut failed = false;
+        for _ in 0..100 {
+            failed |= ours.send_all(&datagrams, peer, None, false).await.is_err();
+            if failed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(failed);
     }
 }

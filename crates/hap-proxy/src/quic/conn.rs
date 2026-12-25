@@ -6,6 +6,7 @@
 //! mux_quic.c: qcc_init, qcc_io_cb
 
 use std::cell::RefCell;
+use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -625,9 +626,11 @@ impl Task {
     /// Reads what has arrived on the connection's own socket. It goes the way
     /// of the listener's: some may have arrived before the socket was
     /// connected, for others.
-    fn read_own(&self) {
+    /// `false` if the peer's host says that nothing listens there any more,
+    /// which ends the connection without a word (`qc_kill_conn()`).
+    fn read_own(&self) -> bool {
         let Some((socket, _)) = &self.own else {
-            return;
+            return true;
         };
         let mut buffer = [0; DATAGRAM_LIMIT];
         for _ in 0..BURST {
@@ -637,9 +640,11 @@ impl Task {
                     let bytes = &buffer[..got.length];
                     self.new.reader.datagram(bytes, got.from, to);
                 }
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => return false,
                 Ok(None) | Err(_) => break,
             }
         }
+        true
     }
 
     /// Gives the transport a datagram and those which wait behind it.
@@ -760,9 +765,12 @@ pub(super) async fn run(
             None => (task.new.reader.datagrams.borrow().clone(), source),
         };
         if let Some(socket) = &socket {
-            // What cannot leave is lost, which the transport finds out.
             let gso = shared.global.quic.fe.udp_gso;
-            socket.send_all(&turn.datagrams, peer, source, gso).await;
+            let sent = socket.send_all(&turn.datagrams, peer, source, gso).await;
+            // `qc_send_ppkts()`: it kills the connection.
+            if sent.is_err() {
+                break;
+            }
         }
         if task.link.borrow().quic.phase() == Phase::Dead {
             break;
@@ -784,7 +792,9 @@ pub(super) async fn run(
                 }
             } => {
                 if readable.is_ok() {
-                    task.read_own();
+                    if !task.read_own() {
+                        break;
+                    }
                     yield_now().await;
                 }
             }
