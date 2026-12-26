@@ -1,5 +1,5 @@
 title = "ACME: certificates on demand"
-status = "ready"
+status = "active"
 priority = 15
 depends_on = ["http-client", "cli-ssl", "config-state-acme"]
 touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-proxy/src/acme/"]
