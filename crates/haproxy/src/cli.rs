@@ -50,6 +50,12 @@ pub struct Options {
     pub insecure_fork: bool,
     /// `-dC`
     pub dump_config: Option<Dump>,
+    /// `-dL`, which `-dA` implies.
+    pub dump_libs: bool,
+    /// `-dA<file>`
+    pub libs_file: Option<Vec<u8>>,
+    /// `-dc`
+    pub dump_cpus: bool,
     /// `-dK`
     pub dump_keywords: Option<Vec<u8>>,
     /// `-L`
@@ -190,9 +196,12 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
                 diag.alert("-dA: missing output file name");
                 return Err(Stop::Exit(1));
             }
-            (b'd', b'A') => return Err(unimplemented(diag, "-dA")),
-            (b'd', b'L') => return Err(unimplemented(diag, "-dL")),
-            (b'd', b'c') => return Err(unimplemented(diag, "-dc")),
+            (b'd', b'A') => {
+                options.libs_file = Some(value.to_vec());
+                options.dump_libs = true;
+            }
+            (b'd', b'L') => options.dump_libs = true,
+            (b'd', b'c') => options.dump_cpus = true,
             // Printed at once, before anything is read.
             (b'd', b'H') => diag.print_out(hardening::dump_settings(value)),
             (b'd', b't') => return Err(unimplemented(diag, "-dt")),

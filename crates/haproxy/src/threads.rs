@@ -5,6 +5,7 @@
 //! `thread_map_to_groups()` and the `thread_detect_*()` warnings.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use hap_config::diag::Diagnostics;
 use hap_config::global::{
@@ -401,6 +402,37 @@ impl Threads {
         cpus.filter(|c| !c.is_empty())
     }
 
+    /// The thread bindings of `-dc`: one line for the threads of a group which follow each other and may run
+    /// on the same processors.
+    pub fn dump_bindings(&self, layout: &[(usize, usize)]) -> String {
+        let mut text = String::from("Thread CPU Bindings:\n  Tgrp/Thr  Tid        CPU set\n");
+        for (number, group) in (1..).zip(groups(layout)) {
+            let base = group.base as usize;
+            let cpus = |thread: usize| self.cpus((number - 1, thread));
+            let count = group.count as usize;
+            let mut first = 0;
+            for last in 0..count {
+                if last + 1 < count && cpus(first) == cpus(last + 1) {
+                    continue;
+                }
+                let mut threads = format!("{number}/{}", first + 1);
+                let mut tids = format!("{}", base + first + 1);
+                if first != last {
+                    let _ = write!(threads, "-{}", last + 1);
+                    let _ = write!(tids, "-{}", base + last + 1);
+                }
+                let line = format!("{threads:<10}{tids}");
+                let set = match cpus(last) {
+                    Some(set) => format!("{}: {}", set.len(), cpu_ranges(set)),
+                    None => "<all>".into(),
+                };
+                let _ = writeln!(text, "  {line:<21}{set}");
+                first = last + 1;
+            }
+        }
+        text
+    }
+
     /// `thread_detect_binding_discrepancies()` and
     /// `thread_detect_more_than_cpus()`.
     pub fn check_binding(&self, layout: &[(usize, usize)], diag: &mut Diagnostics) {
@@ -447,6 +479,25 @@ impl Threads {
     }
 }
 
+/// `print_cpu_set()`: `0-3,5`.
+fn cpu_ranges(set: &BTreeSet<u16>) -> String {
+    let mut ranges: Vec<(u16, u16)> = Vec::new();
+    for &cpu in set {
+        match ranges.last_mut() {
+            Some((_, last)) if *last + 1 == cpu => *last = cpu,
+            _ => ranges.push((cpu, cpu)),
+        }
+    }
+    let ranges = ranges.iter().map(|&(first, last)| {
+        if first == last {
+            first.to_string()
+        } else {
+            format!("{first}-{last}")
+        }
+    });
+    ranges.collect::<Vec<_>>().join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,6 +523,11 @@ mod tests {
             groups,
             ..Request::default()
         }
+    }
+
+    #[test]
+    fn processors_as_ranges() {
+        assert_eq!(cpu_ranges(&BTreeSet::from([0, 1, 2, 4, 6, 7])), "0-2,4,6-7");
     }
 
     #[test]

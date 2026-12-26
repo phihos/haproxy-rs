@@ -2,6 +2,7 @@
 
 mod cli;
 mod keywords;
+mod libs;
 mod limits;
 mod listeners;
 mod lua;
@@ -338,6 +339,12 @@ fn finish(
     let Some(layout) = threads.layout(diag) else {
         return 1;
     };
+    if options.dump_cpus {
+        let mut text = topology.dump();
+        text.push_str(&threads.dump_bindings(&layout));
+        text.push('\n');
+        diag.print_out(text);
+    }
     if global.tune.idle_takeover == Some(Takeover::Full)
         && global.no_effect.fd_tables_per_thread_group
         && threads.groups > 1
@@ -370,6 +377,16 @@ fn finish(
     if diag.warned() && diag.zero_warning {
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
         return 1;
+    }
+    if options.dump_libs {
+        if let Some(path) = &options.libs_file
+            && let Err(why) = libs::save(path)
+        {
+            diag.alert(why);
+            return 1;
+        }
+        diag.say("List of loaded object files:\n");
+        diag.print_out(libs::list(options.verbose && !options.quiet));
     }
     if let Some(classes) = &options.dump_keywords {
         keywords::dump(classes, parser.lua.as_ref(), diag);

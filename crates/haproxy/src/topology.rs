@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -118,6 +119,8 @@ impl Assignment {
 
 #[derive(Debug, Default, Clone, Copy)]
 struct Cluster {
+    /// Processors it can use.
+    cpus: u32,
     cores: i32,
     capa: i32,
 }
@@ -215,6 +218,44 @@ fn sort_with(cpus: &mut [Cpu], compare: fn(&Cpu, &Cpu) -> Ordering) {
 }
 
 impl Topology {
+    /// What `-dc` prints about the processors and their clusters (`cpu_topo_debug`,
+    /// `cpu_topo_dump_summary`).
+    pub fn dump(&self) -> String {
+        let mut cpus: Vec<&Cpu> = self.cpus.iter().collect();
+        cpus.sort_by_key(|c| c.idx);
+        let has_smt = cpus.iter().any(|c| c.th_cnt > 1);
+        let mut text = String::new();
+        for cpu in cpus.into_iter().filter(|c| !c.offline) {
+            let state = if cpu.excluded() { "----" } else { "keep" };
+            let _ = write!(
+                text,
+                "[{state}] cpu={:3} pk={:02} no={:02} cl={:03}({:03})",
+                cpu.idx, cpu.pk, cpu.node, cpu.cl_gid, cpu.cl_lid
+            );
+            for (level, &cache) in cpu.ca.iter().enumerate().rev().filter(|c| *c.1 >= 0) {
+                let width = if level < 3 { 2 } else { 3 };
+                let _ = write!(text, " l{level}={cache:0width$}");
+            }
+            let _ = write!(text, " ts={:03} capa={}", cpu.ts, cpu.capa);
+            if has_smt && cpu.th_cnt > 1 {
+                let _ = write!(text, " smt={}/{}", cpu.th_id, cpu.th_cnt);
+            } else if has_smt {
+                let _ = write!(text, " smt={}", cpu.th_cnt);
+            }
+            text.push('\n');
+        }
+        text.push_str("CPU clusters:\n");
+        let clusters = self.clusters.iter().enumerate();
+        for (index, cluster) in clusters.filter(|c| c.1.cpus != 0) {
+            let _ = writeln!(
+                text,
+                "  {index:3}  cpus={:3} cores={:3} capa={}",
+                cluster.cpus, cluster.cores, cluster.capa
+            );
+        }
+        text
+    }
+
     /// Reads `sys` for `configured` processors of which the process may run
     /// on `bound`, and applies `cpu-set`.
     pub fn detect(
@@ -810,6 +851,7 @@ fn compose_clusters(cpus: &mut [Cpu]) -> Vec<Cluster> {
         let cpu = &cpus[i];
         if !cpu.excluded() {
             let cluster = &mut clusters[global as usize];
+            cluster.cpus += 1;
             if cpu.ts != core {
                 cluster.cores += 1;
                 cluster.capa = cluster.capa.saturating_add(cpu.capa.into());

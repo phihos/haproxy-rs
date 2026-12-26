@@ -277,6 +277,60 @@ pub fn exec_path() -> Option<Vec<u8>> {
     Some(path.to_bytes().to_vec())
 }
 
+/// An object file the dynamic loader has put into this process.
+pub struct Object {
+    /// Empty for the executable.
+    pub name: Vec<u8>,
+    /// The first and last address it occupies, unless it has no segments at all.
+    pub range: Option<(u64, u64)>,
+}
+
+/// The object files of the process, in the order of the loader.
+pub fn loaded_objects() -> Vec<Object> {
+    unsafe extern "C" fn object(
+        info: *mut libc::dl_phdr_info,
+        _size: libc::size_t,
+        data: *mut libc::c_void,
+    ) -> libc::c_int {
+        // SAFETY: the loader passes a valid record, and `data` is the vector below.
+        let (info, objects) = unsafe { (&*info, &mut *data.cast::<Vec<Object>>()) };
+        if info.dlpi_name.is_null() {
+            return 0;
+        }
+        // SAFETY: the name of a record is a NUL-terminated string.
+        let name = unsafe { CStr::from_ptr(info.dlpi_name) }.to_bytes();
+        let count = usize::from(info.dlpi_phnum);
+        let segments = if info.dlpi_phdr.is_null() || count == 0 {
+            &[]
+        } else {
+            // SAFETY: the record has as many program headers as it says.
+            unsafe { std::slice::from_raw_parts(info.dlpi_phdr, count) }
+        };
+        let used = segments.iter().filter(|s| s.p_memsz != 0);
+        let begin = used.clone().map(|s| s.p_vaddr).min().unwrap_or(u64::MAX);
+        let end = used
+            .map(|s| s.p_vaddr.wrapping_add(s.p_memsz - 1))
+            .max()
+            .unwrap_or(0);
+        let range = (count != 0).then(|| {
+            (
+                info.dlpi_addr.wrapping_add(begin),
+                info.dlpi_addr.wrapping_add(end),
+            )
+        });
+        objects.push(Object {
+            name: name.to_vec(),
+            range,
+        });
+        0
+    }
+
+    let mut objects: Vec<Object> = Vec::new();
+    // SAFETY: the callback gets the pointer to `objects`, which outlives the call.
+    unsafe { libc::dl_iterate_phdr(Some(object), (&raw mut objects).cast()) };
+    objects
+}
+
 pub fn host_name() -> Vec<u8> {
     uname().map_or_else(|_| Vec::new(), |u| u.nodename().to_os_string().into_vec())
 }
