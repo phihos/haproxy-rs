@@ -13,4 +13,6 @@ CA keys of `ca-sign-file` other than RSA, P-256 and P-384 refuse the start. The 
 Look at `tune.ssl.cachesize 0`: rustls takes early data only for sessions it keeps (read, not run). SPOP connections send early data in C, not in ours.
 Not tried with early data to servers: a server that accepts and never reads while large bodies are sent, a refusal after a large early body, speed.
 Proof: scripts/earlydata.py and earlyservers.py of compare-tls-handshakes, compare-quic-interop; load and memory.
+Also left, TLS over TCP to servers: a reset or an end during the handshake gives `bc_err` 34 at times where C says 48 (h2 by alpn, no early data); a thread that claims a connection which is still being made with early data makes its own, where the plain path hands it over. Not tried: a `ws h1` server line and `send-proxy` in this state, many threads with `http-reuse always` on one connecting connection.
+earlydown.py has no server that accepts and never answers; add it.
 """
