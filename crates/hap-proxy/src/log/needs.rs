@@ -2,11 +2,13 @@
 //! logged. C: log.c: lf_expr_postcheck (`px->to_log`), the `lw` column of
 //! `logformat_alias_list`
 
-use hap_config::proxy::http_rules::{Action, Body, RedirectText, VarValue};
+use hap_config::proxy::http_rules::{Action, Body, HttpRule, RedirectText, VarValue};
 use hap_config::proxy::misc::CaptureHeader;
 use hap_config::proxy::{Proxy, ServerTarget, Target};
+use hap_config::sections::log_profile::LogProfile;
 use hap_sample::logformat::{Field, LogFormat, Node};
 use hap_sample::place::use_;
+use std::sync::Arc;
 
 bitflags::bitflags! {
     /// `LW_*`, as far as it changes the moment of the log.
@@ -68,7 +70,7 @@ fn format(format: &LogFormat) -> Needs {
 }
 
 /// The log-formats of the rules of `section`.
-fn each_format(section: &Proxy, see: &mut dyn FnMut(&LogFormat)) {
+fn rules(section: &Proxy) -> impl Iterator<Item = &HttpRule> {
     let tcp = &section.tcp;
     let lists = [
         &section.http_request,
@@ -80,7 +82,11 @@ fn each_format(section: &Proxy, see: &mut dyn FnMut(&LogFormat)) {
         &tcp.content,
         &tcp.response,
     ];
-    for rule in lists.into_iter().flatten() {
+    lists.into_iter().flatten()
+}
+
+fn each_format(section: &Proxy, see: &mut dyn FnMut(&LogFormat)) {
+    for rule in rules(section) {
         match &rule.action {
             Action::SetHeader { value, .. }
             | Action::AddHeader { value, .. }
@@ -172,7 +178,7 @@ impl Evaluated {
 }
 
 /// What a frontend waits for before it logs.
-pub(super) fn of(proxy: &Proxy) -> Needs {
+pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
     let logging = &proxy.logging;
     let lines = [
         &logging.format,
@@ -196,6 +202,24 @@ pub(super) fn of(proxy: &Proxy) -> Needs {
             needs |= format(l);
         });
         evaluated.conditions(section);
+    }
+    // So do those of the profiles its `log` lines and `do-log` rules name
+    // (`log_profile_postcheck`).
+    let of_rules = proxy.rules_from.as_deref().into_iter().chain([proxy]);
+    let of_rules = of_rules.flat_map(rules).filter_map(|r| match &r.action {
+        Action::DoLog { profile, .. } => profile.as_deref(),
+        _ => None,
+    });
+    let of_lines = logging.loggers.iter().filter_map(|l| l.profile.as_deref());
+    for name in of_lines.chain(of_rules) {
+        let Some(profile) = profiles.iter().find(|p| p.name == name) else {
+            continue;
+        };
+        let formats = profile.steps.values();
+        for l in formats.flat_map(|s| s.format.iter().chain(&s.structured)) {
+            evaluated.see(l);
+            needs |= format(l);
+        }
     }
     // Once a proxy handles HTTP for anything, each sample expression of its
     // formats waits for the request (`px->http_needed`), and so

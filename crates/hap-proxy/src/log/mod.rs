@@ -191,7 +191,7 @@ impl ProxyLog {
     fn resolved(proxy: &Proxy, named: Named<'_>) -> ProxyLog {
         ProxyLog {
             targets: named.targets(&proxy.logging.loggers),
-            needs: needs::of(proxy),
+            needs: needs::of(proxy, named.profiles),
             count: AtomicU32::new(0),
         }
     }

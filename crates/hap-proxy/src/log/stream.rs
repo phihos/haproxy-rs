@@ -86,7 +86,10 @@ pub(crate) fn accepted(stream: &mut Stream<'_>) {
         return;
     }
     if proxy.log_steps().is_some() {
+        // There is no transaction yet to have a status.
+        let without = std::mem::replace(&mut stream.no_status, true);
         step(stream, Step::Accept, "txn_accept");
+        stream.no_status = without;
         return;
     }
     if compiled(&proxy.logging.format).is_some() {
@@ -137,7 +140,9 @@ fn stepped(stream: &Stream<'_>, at: Step) -> Option<bool> {
 /// Logs the step `at` if `log-steps` names it.
 fn step(stream: &mut Stream<'_>, at: Step, origin: &'static str) {
     if stepped(stream, at) == Some(true) {
+        let counted = uncounted(stream);
         log(stream, origin);
+        (stream.record.bytes_in, stream.record.bytes_out) = counted;
     }
 }
 
@@ -210,7 +215,7 @@ pub(crate) fn captures_headers(stream: &Stream<'_>) -> bool {
 pub(crate) fn connect_step(stream: &mut Stream<'_>) {
     if stepped(stream, Step::Connect) == Some(true) {
         stream.record.close = stream.record.connect;
-        log(stream, "txn_connect");
+        step(stream, Step::Connect, "txn_connect");
     }
 }
 
@@ -248,6 +253,7 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
         return;
     }
     let size = shared.logs.size;
+    let counted = uncounted(stream);
     let before = std::mem::replace(&mut stream.record.origin, rule.origin);
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(stream, size))
@@ -271,6 +277,16 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
         .logs
         .send_to(targets.lines(), line, local_time, Some(&mut event));
     stream.record.origin = before;
+    (stream.record.bytes_in, stream.record.bytes_out) = counted;
+}
+
+/// Hides the bytes of both sides, which C counts when the stream ends
+/// (`stream_process_counters`), and gives them to be put back.
+fn uncounted(stream: &mut Stream<'_>) -> (u64, u64) {
+    (
+        std::mem::take(&mut stream.record.bytes_in),
+        std::mem::take(&mut stream.record.bytes_out),
+    )
 }
 
 /// Where a `do-log` rule writes: what `to` names, or else the `log` lines of

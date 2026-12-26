@@ -167,7 +167,7 @@ pub struct Stream<'a> {
     /// The version it spoke, for `req.ver` after that.
     client_version: Option<Vec<u8>>,
     /// `txn:done` closed without a response, which logs show as status 0.
-    no_status: bool,
+    pub(crate) no_status: bool,
     /// `act.ABORT` alone has ended the request rules, or the response rules.
     pub(crate) abandoned: [bool; 2],
     /// What `txn:done` of a `tcp-request` or `tcp-response` rule has to say: a response, or nothing.
