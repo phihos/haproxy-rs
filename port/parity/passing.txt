@@ -58,6 +58,7 @@ reg-tests/cli/httpclient_no_headers.vtc
 reg-tests/cli/levels.vtc
 reg-tests/cli/payload_parsing.vtc
 reg-tests/cli/runtime_settings.vtc
+reg-tests/cli/show_commands.vtc
 reg-tests/cli/unintr.vtc
 reg-tests/compression/basic.vtc
 reg-tests/compression/etags_conversion.vtc
