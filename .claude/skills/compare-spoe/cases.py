@@ -217,6 +217,13 @@ for name, connect, hello, ack in [
          processing="9s", agent_server="1s", agent_connect=connect,
          spop=["option independent-streams"] if name == "indep" else [])
 
+# The connection taken over ends before the `HELLO`.
+for name, hello in [("one", ["ok", "ok"]), ("all", ("lateclose", 1.5))]:
+    if name == "one":
+        hello = [("lateclose", 1.5), "ok"]
+    case("time-hello-close-" + name, agent={"hello": hello, "acks": ["ok"]}, options=ERRS, steps=GETS2,
+         processing="9s", agent_server="3s")
+
 # events at the analysers
 TCPMSG = "spoe-message m\n    args x=src\n    event on-%s\n"
 PIECES = ("raw", [b"GET /", b" HTTP/1.1\r\nhost: a\r\n", b"connection: close\r\n\r\n"], {})

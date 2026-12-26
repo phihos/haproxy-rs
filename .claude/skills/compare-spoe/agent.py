@@ -262,7 +262,7 @@ class Agent:
             self.note("c%d drained, DISCONNECT %s" % (number, "last" if last == 2 else "not seen"))
 
     def hello(self, c, lock, number, payload):
-        """HELLO: "ok", "never", "close", ("late", seconds), ("split", n), ("raw", bytes),
+        """HELLO: "ok", "never", "close", ("late", seconds), ("lateclose", seconds), ("split", n), ("raw", bytes),
         ("kv", dict of default_hello arguments), a list of these per connection."""
         how = self.script.get("hello", "ok")
         if isinstance(how, list):
@@ -280,6 +280,10 @@ class Agent:
         elif how[0] == "late":
             time.sleep(how[1])
             data = frame(101, default_hello())
+        elif how[0] == "lateclose":
+            time.sleep(how[1])
+            c.shutdown(socket.SHUT_RDWR)
+            return False
         elif how[0] == "split":
             data, split = frame(101, default_hello()), how[1]
         elif how[0] == "kv":
