@@ -166,14 +166,11 @@ pub trait Client {
     /// those bytes are the tunnel's and not a next request.
     async fn notice_early(&mut self) {}
 
-    /// Takes in what has arrived of a handshake which early data overtook,
-    /// without waiting for more.
-    async fn handshake_progress(&mut self) {}
-
-    /// Returns once that handshake has ended. The connection of a
-    /// multiplexed stream is read all the while.
-    async fn handshake_done(&mut self, early: &hap_net::EarlyData) {
+    /// Returns once that handshake has ended, false if it is known to have
+    /// failed. The connection of a multiplexed stream is read all the while.
+    async fn handshake_done(&mut self, early: &hap_net::EarlyData) -> bool {
         early.completed().await;
+        true
     }
 
     /// Whether another request may follow on the connection.

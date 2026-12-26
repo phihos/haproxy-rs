@@ -633,17 +633,13 @@ async fn request_rules<'a, C: Client>(
 
 /// Tells the server of a request which may be replayed (`Early-Data`): one
 /// which is served while the handshake of its early data goes on.
-async fn early_data_header<'a, C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
-) -> Result<(), Intercept<'a>> {
+fn early_data_header<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     let Some(early) = stream.session.early.clone() else {
         return Ok(());
     };
-    if !early.is_complete() {
-        // What has arrived meanwhile may complete it.
-        client.handshake_progress().await;
-    }
+    // As C, which hears of the end of the handshake when its connection is
+    // next handled: a client's Finished which has arrived meanwhile does not
+    // count.
     if early.is_complete()
         || stream
             .request
@@ -723,7 +719,7 @@ async fn http_process<'a, C: Client>(
     if stream.service.is_some() {
         return Ok(());
     }
-    early_data_header(stream, client).await?;
+    early_data_header(stream)?;
     if let Some(page) = &proxy.stats
         && !stream.answered()
         && stats::wants(page, &stream.request)
@@ -901,8 +897,10 @@ async fn hold_request<'a, C: Client>(
         Wait::Resolve(_) => Ok(()),
         // What ends the connection ends the wait too.
         Wait::Handshake => {
-            if let Some(early) = stream.session.early.clone() {
-                client.handshake_done(&early).await;
+            if let Some(early) = stream.session.early.clone()
+                && !client.handshake_done(&early).await
+            {
+                return Err(Intercept::Error(500, *b"IR"));
             }
             Ok(())
         }
