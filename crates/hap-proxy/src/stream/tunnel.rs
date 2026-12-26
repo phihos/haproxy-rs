@@ -78,11 +78,33 @@ impl Activity {
         }
     }
 
+    /// Ends when nothing has passed for `limit`: the server's own timeout,
+    /// where it is the shorter and no tunnel timeout rules.
+    async fn silent_for(&self, limit: Option<Duration>) {
+        let Some(limit) = limit else {
+            return std::future::pending().await;
+        };
+        while self.last.get() + limit > Instant::now() {
+            sleep_until(self.last.get() + limit).await;
+        }
+    }
+
     /// Ends when nothing has passed for `tunnel`, or after the client's close
     /// for `fin` between what the server sends: the mux gives up a half-closed
     /// connection (`h1_refresh_timeout`).
-    async fn expired(&self, tunnel: Option<Duration>, fin: Option<Duration>) -> Broken {
+    async fn expired(
+        &self,
+        open: Option<Duration>,
+        half_closed: Option<Duration>,
+        fin: Option<Duration>,
+    ) -> Broken {
         loop {
+            // Once the client has closed it is the server which is waited for.
+            let tunnel = if self.client_closed.get() {
+                half_closed
+            } else {
+                open
+            };
             let fin = fin.filter(|_| self.fin_running.get());
             let Some(limit) = tunnel.into_iter().chain(fin).min() else {
                 self.changed.notified().await;
@@ -345,12 +367,21 @@ pub(super) async fn run(
     let shared = stream.shared.clone();
     let timeouts = shared.proxies[stream.backend].timeouts;
     stream.timeouts.tunnelled();
-    let limit = stream.timeouts.tunnel(&timeouts).or_else(|| {
-        stream
-            .timeouts
-            .client()
-            .max(stream.timeouts.server(&timeouts))
-    });
+    // Without a tunnel timeout each side keeps its own. The client's ends the
+    // tunnel; the server's, when it runs out first, only ends what the client
+    // is sent.
+    let (client_limit, server_limit) =
+        (stream.timeouts.client(), stream.timeouts.server(&timeouts));
+    let (limit, server_first) = match stream.timeouts.tunnel(&timeouts) {
+        Some(tunnel) => (Some(tunnel), None),
+        None => match (client_limit, server_limit) {
+            (client, Some(server)) if client.is_none_or(|client| server < client) => {
+                (client, Some(server))
+            }
+            (client, server) => (client.or(server), None),
+        },
+    };
+    let half_closed = stream.timeouts.tunnel(&timeouts).or(server_limit);
     let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
     client_request.tunnel();
     let proxies = (stream.session.frontend, stream.backend);
@@ -374,6 +405,7 @@ pub(super) async fn run(
         received: &received,
     };
     let activity = Activity::new();
+    let server_silent = Cell::new(false);
     let both = async {
         match &mut server {
             Server::H1(reader, parser, writer, socket) => tokio::try_join!(
@@ -389,18 +421,27 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                down(
-                    &shared,
-                    (reader, parser),
-                    &mut client_response,
-                    Splice {
-                        lane: lane_down,
-                        server: socket.as_ref(),
-                        proxies,
-                    },
-                    &activity,
-                    &received
-                ),
+                async {
+                    tokio::select! {
+                        ended = down(
+                            &shared,
+                            (reader, parser),
+                            &mut client_response,
+                            Splice {
+                                lane: lane_down,
+                                server: socket.as_ref(),
+                                proxies,
+                            },
+                            &activity,
+                            &received
+                        ) => ended,
+                        () = activity.silent_for(server_first) => {
+                            server_silent.set(true);
+                            client_response.finish().await;
+                            Ok(())
+                        }
+                    }
+                },
             )
             .map(|_| ()),
             Server::H2(stream) => tokio::try_join!(
@@ -416,7 +457,22 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                down_stream(&shared, stream, &mut client_response, &activity, &received),
+                async {
+                    tokio::select! {
+                        ended = down_stream(
+                            &shared,
+                            stream,
+                            &mut client_response,
+                            &activity,
+                            &received
+                        ) => ended,
+                        () = activity.silent_for(server_first) => {
+                            server_silent.set(true);
+                            client_response.finish().await;
+                            Ok(())
+                        }
+                    }
+                },
             )
             .map(|_| ()),
         }
@@ -425,7 +481,11 @@ pub(super) async fn run(
         tokio::select! {
             biased;
             ended = both => ended,
-            idle = activity.expired(limit, fin) => Err(idle),
+            idle = activity.expired(
+                limit,
+                half_closed,
+                fin
+            ) => Err(idle),
         }
     };
     let ended = counting(ended, contstats, || {
@@ -433,7 +493,14 @@ pub(super) async fn run(
     })
     .await;
     drop(counted);
+    // A tunnel given up for its silence is closed towards the server, not reset.
+    if ended == Err(Broken::Idle)
+        && let Server::H1(_, _, writer, _) = &mut server
+    {
+        let _ = writer.shutdown().await;
+    }
     match ended {
+        Ok(()) | Err(Broken::Idle) if server_silent.get() => stream.end(b"sD"),
         Ok(()) => {}
         Err(Broken::Client) => stream.end(b"CD"),
         Err(Broken::Server) => stream.end(b"SD"),

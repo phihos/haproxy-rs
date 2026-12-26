@@ -102,6 +102,13 @@ pub trait Context {
         None
     }
 
+    /// The version `capture.req.ver` gives (`txn->req.vsn`): a stream has one
+    /// once it has looked at the request.
+    fn captured_version(&self) -> Option<&[u8]> {
+        let line = self.message(Direction::Request)?.request_line()?;
+        Some(&line.version)
+    }
+
     /// `tune.bufsize`, which bounds what converters may produce.
     fn bufsize(&self) -> usize {
         16384

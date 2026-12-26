@@ -114,6 +114,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         analyse::after(stream, ana::REQ_INSPECT_FE);
     }
     stream.count_request();
+    stream.analysed = true;
     stream.keep_request_line();
     analyse::before(stream, ana::REQ_WAIT_HTTP);
     if let Err(intercept) = wait_request(stream) {
@@ -457,9 +458,12 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     let absolute = !matches!(line.uri.first(), Some(b'/' | b'*'));
     if method == Method::Trace && !flags.has(LineFlags::BODYLESS) && !trace_with_content(stream) {
         stream.count_tracked(Event::HttpErr);
+        // Refused before C keeps the line for the log.
+        stream.uri = None;
         return Err(bad);
     }
     if method == Method::Other && line.name.eq_ignore_ascii_case(b"PRI") {
+        stream.uri = None;
         return Err(bad);
     }
     let frontend = &stream.shared.proxies[stream.session.frontend];

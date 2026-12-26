@@ -38,7 +38,7 @@ pub(super) const TABLE: &[Fetch] = &[
         use_::HRQHP | use_::MAY_ALIAS,
         logged_path,
     ),
-    plain("capture.req.ver", T::Str, use_::HRQHP, request_version),
+    plain("capture.req.ver", T::Str, use_::HRQHP, captured_version),
     capture("capture.res.hdr", use_::HRSHP, response_capture),
     // C declares it as reading the request
     plain("capture.res.ver", T::Str, use_::HRQHP, response_version),
@@ -209,9 +209,9 @@ fn version(smp: &mut Sample, version: Option<&[u8]>) -> bool {
     true
 }
 
-fn request_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let line = ctx.message(Q).and_then(Message::request_line);
-    version(smp, line.map(|l| &l.version[..]))
+fn captured_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    let kept = ctx.captured_version().map(<[u8]>::to_vec);
+    version(smp, kept.as_deref())
 }
 
 fn response_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {

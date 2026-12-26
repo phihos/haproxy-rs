@@ -263,6 +263,10 @@ impl hap_sample::Context for Stream<'_> {
         self.client_version.as_deref()
     }
 
+    fn captured_version(&self) -> Option<&[u8]> {
+        self.client_version.as_deref().filter(|_| self.analysed)
+    }
+
     fn message(&self, direction: Direction) -> Option<&Message> {
         if self.pipe.is_some() {
             if direction == Direction::Request {
