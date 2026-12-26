@@ -1185,12 +1185,14 @@ fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
 }
 
 /// Takes into `message` what has arrived of the request's body, without
-/// waiting. A fault in it is met again by whoever waits for the rest.
-async fn receive_arrived<C: Client>(client: &mut C, message: &mut Message) {
+/// waiting, leaving `rewrite` bytes of it free. A fault in the body is met
+/// again by whoever waits for the rest.
+async fn receive_arrived<C: Client>(client: &mut C, message: &mut Message, rewrite: usize) {
     let (mut request, _) = client.split();
     if request.complete() {
         return;
     }
+    request.keep_free(rewrite);
     tokio::select! {
         biased;
         _ = request.receive(message, None) => {}
@@ -1303,7 +1305,10 @@ async fn forward<C: Client>(
         // What has arrived of the body by now counts as here: a multiplexed
         // client may not have been asked for it yet.
         if may_retry && filters.is_none() {
-            receive_arrived(client, &mut stream.request).await;
+            let held = log::payload(&stream.request);
+            receive_arrived(client, &mut stream.request, max_rewrite(&shared)).await;
+            stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+            stream.body_sizes[0] = client.split().0.body_size();
         }
         // Only a request which is here as a whole can be sent again.
         let request = (may_retry
