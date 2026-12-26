@@ -49,6 +49,8 @@ pub(crate) struct Upgrade {
     pub received: Vec<u8>,
     /// The connection speaks HTTP/2 from here on.
     pub h2: bool,
+    /// QMux, by `proto` or ALPN.
+    pub qmux: bool,
     /// `switch-mode http proto h1`: no preface turns it into HTTP/2.
     pub http1_only: bool,
     /// When the stream gives up a client which sends no request: the
@@ -836,8 +838,14 @@ pub(crate) async fn run(
     let listing = stream.listing;
     let (client, received) = pipe.into_client();
     let client = client?;
+    let qmux = match forced.as_deref() {
+        Some(mux) => mux == b"qmux",
+        None => client
+            .tls()
+            .is_some_and(|tls| tls.alpn_protocol() == Some(b"h3")),
+    };
     pending.ended = gone;
-    if gone && !h2 {
+    if gone && !h2 && !qmux {
         crate::session::count_mux(&shared, session, 1);
         return None;
     }
@@ -845,6 +853,7 @@ pub(crate) async fn run(
         client,
         received,
         h2,
+        qmux,
         http1_only,
         deadline,
         pending,

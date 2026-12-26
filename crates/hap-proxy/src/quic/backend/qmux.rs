@@ -64,7 +64,7 @@ pub(crate) async fn connect(
 ) -> Result<Made, Failure> {
     let global = &shared.global;
     let bufsize = global.tune.bufsize;
-    let opened = qmux::exchange(&mut transport, bufsize, BIDI)
+    let opened = qmux::exchange(&mut transport, bufsize, BIDI, Vec::new())
         .await
         .map_err(|_| Failure::Refused)?;
     let settings = MuxSettings {

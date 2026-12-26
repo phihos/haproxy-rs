@@ -37,6 +37,7 @@ use super::stream;
 use super::streams::{App, Head};
 use crate::h2::within;
 use crate::runtime::Shared;
+use crate::server::millis;
 use crate::session::{ClientMux, Session};
 
 /// What carries the streams of a connection.
@@ -114,12 +115,12 @@ pub(super) async fn exchange(
     transport: &mut Transport,
     bufsize: u32,
     bidi: u64,
+    mut input: Vec<u8>,
 ) -> Result<Opened, Invalid> {
     let mut hello = Vec::new();
     qmux::put_parameters(&mut hello, bufsize, &qmux::local_parameters(bufsize, bidi));
     transport.write_all(&hello).await.map_err(|_| Invalid)?;
     let size = bufsize as usize;
-    let mut input = Vec::new();
     let (prefix, length) = loop {
         match qmux::record(&input, size, true)? {
             Some((prefix, length)) if input.len() >= prefix + length => break (prefix, length),
@@ -143,7 +144,30 @@ pub(super) async fn exchange(
 /// [`exchange`] on a connection from a client.
 pub(crate) async fn accept(shared: &Shared, transport: &mut Transport) -> Result<Opened, Invalid> {
     let bufsize = shared.global.tune.bufsize;
-    exchange(transport, bufsize, client_streams(shared)).await
+    exchange(transport, bufsize, client_streams(shared), Vec::new()).await
+}
+
+/// Serves a connection of `mode tcp` which switches to QMux, `received`
+/// having been read of it. The client has as long to greet as a new one.
+pub(crate) async fn upgraded(
+    shared: Arc<Shared>,
+    session: Session,
+    mut transport: Transport,
+    received: Vec<u8>,
+) {
+    let proxy = &shared.proxies[session.frontend];
+    let timeouts = &proxy.timeouts;
+    let limit = millis(timeouts.client_hs).or_else(|| millis(timeouts.client));
+    let bufsize = shared.global.tune.bufsize;
+    let streams = client_streams(&shared);
+    let exchange = exchange(&mut transport, bufsize, streams, received);
+    let opened = match limit {
+        Some(limit) => timeout(limit, exchange).await.unwrap_or(Err(Invalid)),
+        None => exchange.await,
+    };
+    if let Ok(opened) = opened {
+        serve(shared, session, transport, opened).await;
+    }
 }
 
 /// Gives the frames of the records which have arrived whole to the streams

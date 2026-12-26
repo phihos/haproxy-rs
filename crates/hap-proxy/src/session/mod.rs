@@ -498,14 +498,18 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         };
         transport = next.client;
         // The connection gets a mux now.
-        if next.h2 {
-            count_mux(&shared, &session, 2);
+        if next.h2 || next.qmux {
+            count_mux(&shared, &session, if next.h2 { 2 } else { 3 });
             // All the stream held is let go before the connection is served.
             let received = next.received;
             next.pending.replaced();
             drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured, next.listing));
-            h2::run(shared, session, transport, received).await;
+            if next.h2 {
+                h2::run(shared, session, transport, received).await;
+            } else {
+                crate::quic::qmux::upgraded(shared, session, transport, received).await;
+            }
             return;
         }
         count_mux(&shared, &session, 1);

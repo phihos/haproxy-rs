@@ -480,7 +480,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetBandwidthLimit(_)
             | Action::SendSpoeGroup { .. }
             | Action::UseService(Service::Lua(_))
-    ) && !matches!(action, Action::SwitchToHttp { proto: Some(p) } if p == b"qmux")
+    )
 }
 
 /// The condition which may end a rule at word `at`.
