@@ -1,7 +1,4 @@
 [
- "CLI keywords: acme challenge_ready [WORKER]",
- "CLI keywords: acme renew [WORKER]",
- "CLI keywords: acme status [WORKER]",
  "CLI keywords: debug counters [WORKER]",
  "CLI keywords: debug dev abort [WORKER] [EXPERT]",
  "CLI keywords: debug dev bug [WORKER] [EXPERT]",
@@ -28,7 +25,6 @@
  "CLI keywords: trace [WORKER]",
  "configuration keywords: account-key",
  "configuration keywords: acme-vars",
- "configuration keywords: acme.scheduler",
  "configuration keywords: bind <addr> cc +1",
  "configuration keywords: bind <addr> idle-ping +1",
  "configuration keywords: bind <addr> namespace +1",

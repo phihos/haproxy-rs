@@ -1,7 +1,6 @@
 {
  "ours": [
   "-ACCEPT4",
-  "-ACME",
   "-BACKTRACE",
   "-CPU_AFFINITY",
   "-CRYPT_H",
@@ -24,7 +23,6 @@
  ],
  "reference": [
   "+ACCEPT4",
-  "+ACME",
   "+BACKTRACE",
   "+CPU_AFFINITY",
   "+CRYPT_H",
