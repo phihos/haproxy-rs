@@ -80,6 +80,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   `bs.debug_str`, `fs.debug_str` and `fc_saved_syn` refuse the start.
 - `ip.df` and `hex` after `mqtt_field_value` can differ on some inputs, where the reference reads or writes its scratch buffer out of turn.
 - Regular expressions: whether PCRE2's limits could end a search of a pattern run by the linear matcher is estimated, so in a corner case such a pattern may match where PCRE2 gives up. `\X` and case folding follow a newer Unicode version.
+- `tune.pattern.cache-size` has no effect: a list of patterns is looked through again for every value (`pattern-cache`). Only speed differs.
 - Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.
 - Stick tables over the CLI: `set table` on the table of a disabled proxy answers `Unable to allocate a new entry`. A second or later data filter whose word is shorter than `data.` is read on into the words after it, and past the end of the line it is an unknown data type. Whether the line of

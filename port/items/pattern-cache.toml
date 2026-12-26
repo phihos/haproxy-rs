@@ -1,0 +1,14 @@
+title = "Patterns: the cache of results, speed of sub, start and CLI of large maps"
+status = "ready"
+priority = 6
+depends_on = ["maps-memory"]
+touches = ["crates/hap-sample/src/pattern/"]
+subsystems = []
+upstream = ["src/pattern.c: pat_lru_tree and each pat_match_*() which uses it", "src/lru.c", "doc/configuration.txt: tune.pattern.cache-size"]
+vtc = []
+details = """
+C keeps the last `tune.pattern.cache-size` (10000) results per thread for the methods which look through a list, from 20 entries on (5 for some, see each function), by a seeded XXH3 of the value, valid for one revision of the file. Ours looks through the list each time: a repeated value costs C nearly nothing and us everything. Build the same: per thread, sized by the setting, 0 switches it off, and no change of a map or ACL may leave an old answer.
+Where C's cache gives another answer than a search would (it knows a value by its hash only), the visible behaviour is C's: do as it does, without a word about it.
+Prove no stale result: values asked while entries are added, removed, set, cleared and committed, on several threads, against C (compare-cli maps_load.py).
+Then, from maps-memory (maps_measure.py): `sub` is half as fast as C on 100k misses (memchr::memmem); a str map of a million lines takes 2.5 times as long to load; adding by CLI twice as long; the memory of a replaced map is not given back (107 MB, C 60).
+"""
