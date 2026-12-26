@@ -146,6 +146,9 @@ pub trait Response {
     /// does where no filter looks at it.
     fn no_fast_forward(&mut self) {}
 
+    /// What is sent from now on is the proxy's answer to an error.
+    fn failed(&mut self) {}
+
     /// Ends the sending direction.
     async fn finish(&mut self);
 }

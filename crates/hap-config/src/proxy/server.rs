@@ -43,7 +43,7 @@ use target::{Prefix, Problem, Target};
 pub(super) use validate::{
     HTTP_CLIENT, check_http_clients, check_modes, check_muxes, check_servers, post_check,
 };
-pub(crate) use validate::{load_http_client_ca, prepare_peer_tls};
+pub(crate) use validate::{ca_loads, load_http_client_ca, prepare_peer_tls};
 
 /// The keywords of this module.
 pub(super) const KEYWORDS: Table = &[

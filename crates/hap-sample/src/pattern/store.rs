@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hap_core::number::read_i64;
 
-use super::{File, IndexKind, Line, Match, MatchFlags, Parser, Reader};
+use super::{File, Line, Reader};
 
 pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
     let blank = |c: &u8| *c == b' ' || *c == b'\t';
@@ -216,30 +216,4 @@ pub fn lookup<'f>(files: &'f [Arc<File>], name: &[u8]) -> Option<&'f Arc<File>> 
         return files.iter().find(|f| f.id() == value as i32);
     }
     lookup_name(files, name)
-}
-
-/// The ACLs of the internal proxies of C's HTTP client, which `show acl` lists
-/// with those of the configuration (`httpclient_resolve_init`): two rules of
-/// each of its three proxies look for an address that was not resolved.
-pub fn http_client_acls() -> Vec<Arc<File>> {
-    let mut store = PatternStore::default();
-    let kind = IndexKind {
-        method: Match::Ip,
-        flags: MatchFlags::default(),
-        values: None,
-    };
-    let parser = Parser {
-        bufsize: 0,
-        resolve: &|_| None,
-        deferred: false,
-    };
-    for _ in 0..6 {
-        let file = store.inline();
-        file.inline_of("var", b"httpclient", 0);
-        // A literal address cannot be refused.
-        let indexed = file.index(kind, parser);
-        let added = file.add(b"0.0.0.0", None, parser);
-        debug_assert!(indexed.is_ok() && added.is_ok());
-    }
-    store.files
 }

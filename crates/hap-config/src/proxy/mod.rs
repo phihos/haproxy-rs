@@ -7,6 +7,7 @@ pub mod checks;
 pub mod connections;
 pub(crate) mod dynamic;
 pub mod errors;
+pub mod http_client;
 pub mod http_rules;
 pub(crate) mod keywords;
 mod log_backend;
@@ -580,6 +581,8 @@ pub struct Proxies {
     pub(crate) stats_pages: Vec<StatsPage>,
     /// What `healthcheck` sections are read into.
     pub(crate) tcpchecks: Option<TcpChecks>,
+    /// The proxy of the HTTP client, which no listing of the others has.
+    pub http_clients: Vec<Proxy>,
 }
 
 impl Proxies {

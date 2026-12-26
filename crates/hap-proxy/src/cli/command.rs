@@ -12,8 +12,8 @@ use super::input::{self, Command as Line};
 use super::{
     backends, cache, debug, dynamic,
     events::{self, Follow},
-    filters, general, hardening, patterns, peers, persistence, proxies, resolvers, servers,
-    sessions, ssl, stats, tables, vars, wait,
+    filters, general, hardening, httpclient, patterns, peers, persistence, proxies, resolvers,
+    servers, sessions, ssl, stats, tables, vars, wait,
 };
 use crate::runtime::Shared;
 use crate::stream::registry::Entry;
@@ -45,6 +45,8 @@ pub(super) enum Reply {
     /// The listening sockets, sent to the client as descriptors, after which
     /// the connection ends.
     Sockets,
+    /// What a server answers to a request of the command line.
+    Http(crate::httpclient::Exchange),
 }
 
 /// What makes a long answer a part at a time.
@@ -154,6 +156,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     debug::COMMANDS,
     hardening::COMMANDS,
     sessions::COMMANDS,
+    httpclient::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {

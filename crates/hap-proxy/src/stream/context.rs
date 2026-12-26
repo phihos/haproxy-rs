@@ -29,7 +29,7 @@ use crate::log::Counted;
 use crate::log::{self, Needs};
 use crate::runtime::{Shared, is_untrusted};
 use crate::server::ServerMux;
-use crate::session::{ClientMux, MuxFacts};
+use crate::session::{ClientMux, MuxFacts, NO_LISTENER};
 use crate::stick::{self, Source};
 use crate::tcp::pipe::{Pipe, Side};
 use crate::tcp::prefetch::Head;
@@ -436,7 +436,7 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn listener_connections(&self) -> Option<i64> {
-        let listener = &self.shared.listeners[self.session.socket];
+        let listener = self.shared.listeners.get(self.session.socket)?;
         Some(listener.connections.load(Ordering::Relaxed).into())
     }
 
@@ -566,7 +566,12 @@ impl LogContext for Stream<'_> {
     }
 
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
+        // Without a connection of a client there is no address of one, which
+        // differs from that of a UNIX socket.
+        let none = self.session.socket == NO_LISTENER;
         match end {
+            Endpoint::Client if none => self.client.source.map(LogAddress::Ip),
+            Endpoint::Frontend if none => self.client.destination.map(LogAddress::Ip),
             // As `set-src` and `set-dst` have left them for this stream.
             Endpoint::Client => log::address(self.client.source),
             Endpoint::Frontend => log::address(self.client.destination),

@@ -566,6 +566,14 @@ pub(crate) fn misplaced_http_request(
     misplaced_redirect(context, proxy, words)
 }
 
+/// Adds to `proxy` a rule the program writes itself. What is wrong with it is
+/// said as for a line of the configuration.
+pub(crate) fn add(context: &mut Context, proxy: &mut Proxy, set: RuleSet, statement: &Statement) {
+    if let Ok(rule) = parse(context, proxy, set, statement) {
+        set.rules(proxy).push(rule);
+    }
+}
+
 fn rule(line: &mut Line, set: RuleSet) -> Outcome {
     let keyword = set.keyword();
     if line.proxy.caps.contains(Caps::DEF) && line.proxy.name.is_empty() {

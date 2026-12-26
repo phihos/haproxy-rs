@@ -396,6 +396,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     // A server which the request names is not chosen.
     let named = std::mem::take(&mut stream.persist.assigned);
     let previous = stream.server.filter(|_| !named);
+    let preferred = stream.forced.as_ref().map(|f| f.server).or(preferred);
     // One it has had is avoided if there is another.
     let chosen = stream
         .server

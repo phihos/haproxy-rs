@@ -250,6 +250,34 @@ impl Parser {
         proxy::load_http_client_ca(&mut self.global, system, &self.state.env, acme, diag)
     }
 
+    /// The internal proxies of the HTTP client, which C's pre-checks make.
+    fn make_http_clients(&mut self, diag: &mut Diagnostics) -> Vec<proxy::Proxy> {
+        let tune = &self.global.httpclient;
+        let id = tune.resolvers_id.as_deref().unwrap_or(b"default");
+        let resolves = self.sections.resolvers.find(id).is_some();
+        let mut env = std::mem::take(&mut self.state.env);
+        let mut context = Context {
+            env: &mut env,
+            diag,
+            discovery: false,
+            file: b"httpclient",
+            line: 0,
+            global: &mut self.global,
+            facts: &mut self.facts,
+            system: self.system.as_ref(),
+            proxies: &mut self.proxies,
+            sections: &mut self.sections,
+            unserved: &mut self.unserved,
+            after_other_section: false,
+            lua: &mut self.lua,
+            state: &mut self.state,
+        };
+        let made = proxy::http_client::PROXIES
+            .map(|name| proxy::http_client::make(&mut context, name, resolves));
+        self.state.env = env;
+        made.into()
+    }
+
     /// `check_config_validity()`: what can only be told once everything has
     /// been read. A fatal result ends the start.
     pub fn check_validity(&mut self, diag: &mut Diagnostics) -> ErrorCode {
@@ -268,6 +296,7 @@ impl Parser {
         self.sections
             .resolvers
             .create_default(self.system.as_ref(), gai);
+        self.proxies.http_clients = self.make_http_clients(diag);
         let mut loader = spoe::Loader {
             facts: &mut self.facts,
             unserved: &mut self.unserved,

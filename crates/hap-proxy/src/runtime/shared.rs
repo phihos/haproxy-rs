@@ -217,6 +217,10 @@ pub struct Shared {
     pub(crate) splicing: Arc<crate::splicing::Splicing>,
     /// The Lua states.
     pub(crate) lua: crate::lua::Engine,
+    /// What `httpclient` and Lua send requests with.
+    pub(crate) http_client: Option<crate::httpclient::Client>,
+    /// The places of the proxies the clients have, which no listing has.
+    pub(crate) internal_proxies: std::ops::Range<usize>,
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// Nothing but logs goes to standard error (`-q`, or in the background).
     pub quiet: bool,

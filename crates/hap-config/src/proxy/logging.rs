@@ -785,7 +785,9 @@ pub(super) fn compile(
 /// A format is of no use without a `log` line.
 pub(super) fn report_unused(diag: &mut Diagnostics, proxy: &Proxy) -> ErrorCode {
     let logging = &proxy.logging;
-    let applies = matches!(proxy.mode, Mode::Tcp | Mode::Http) && proxy.caps.contains(Caps::FE);
+    let applies = matches!(proxy.mode, Mode::Tcp | Mode::Http)
+        && proxy.caps.contains(Caps::FE)
+        && !proxy.caps.contains(Caps::INT);
     let used = [&logging.format, &logging.structured]
         .into_iter()
         .flatten()

@@ -15,6 +15,7 @@ mod events;
 mod filters;
 mod general;
 mod hardening;
+mod httpclient;
 pub(crate) mod input;
 mod patterns;
 mod peers;
@@ -196,6 +197,20 @@ async fn serve(
                                 }
                                 _ => break 'connection,
                             }
+                        }
+                        Reply::Http(exchange) => {
+                            let input = wait::Input {
+                                reader: &mut reader,
+                                buffer: &mut buffer,
+                                chunk: &mut chunk,
+                                ended: &mut ended,
+                            };
+                            let limit = client.timeout;
+                            let answered = httpclient::answer(exchange, input, &mut writer, limit);
+                            if answered.await.is_err() {
+                                break 'connection;
+                            }
+                            Vec::new()
                         }
                         Reply::Sockets => {
                             hand_over = true;

@@ -42,6 +42,7 @@ mod filters;
 mod h1;
 mod h2;
 mod http_rules;
+mod httpclient;
 mod listener;
 mod log;
 mod lua;
@@ -147,6 +148,9 @@ pub struct Setup {
     pub tls: tls::Tls,
     pub global: Global,
     pub proxies: Vec<Proxy>,
+    /// The internal proxies of the HTTP client, that of the command line and
+    /// Lua first.
+    pub http_clients: Vec<Proxy>,
     /// What `add server` reads with.
     pub runtime: Option<Box<hap_config::dynamic::Runtime>>,
     /// The environment as the configuration left it.
@@ -280,7 +284,17 @@ fn set_full_conn(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>, global:
 }
 
 fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
-    let proxies = Slots::from(std::mem::take(&mut setup.proxies));
+    // The clients' proxies go last, and no listing has them: they are as
+    // ones which are gone.
+    let mut proxies = std::mem::take(&mut setup.proxies);
+    let first = proxies.len();
+    proxies.append(&mut setup.http_clients);
+    let internal = first..proxies.len();
+    let client = proxies
+        .get(first)
+        .map(|p| httpclient::Client::new(first, p));
+    let proxies = Slots::from(proxies);
+    internal.clone().for_each(|at| proxies.remove(at));
     let groups = threads.iter().map(|t| t.group + 1).max().unwrap_or(1);
     let mut states: Slots<ProxyState> = proxies
         .iter()
@@ -325,6 +339,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         keys: std::sync::RwLock::new(global.tls.store.jwt_tree()),
     };
     Shared {
+        http_client: client,
+        internal_proxies: internal,
         resolvers,
         peers,
         jwt,

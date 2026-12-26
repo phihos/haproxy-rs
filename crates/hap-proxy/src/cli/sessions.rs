@@ -250,19 +250,26 @@ impl<'a> Described<'a> {
     }
 
     fn proto(&self) -> &'static str {
-        self.shared.listeners[self.entry.identity.socket].protocol()
+        let listener = self.shared.listeners.get(self.entry.identity.socket);
+        listener.map_or("?", |l| l.protocol())
     }
 
     /// The address of one end of the client's connection.
     fn address(&self, address: Option<SocketAddr>) -> Option<String> {
-        let listener = &self.shared.listeners[self.entry.identity.socket];
+        let listener = self.listener();
         match address {
             Some(address) => Some(format!("{}:{}", address.ip(), address.port())),
             None => self
                 .proto()
                 .ends_with("stream")
-                .then(|| format!("unix:{}", listener.number)),
+                .then(|| format!("unix:{listener}")),
         }
+    }
+
+    /// The number of the listener, 0 for none.
+    fn listener(&self) -> u32 {
+        let listener = self.shared.listeners.get(self.entry.identity.socket);
+        listener.map_or(0, |l| l.number)
     }
 
     fn frontend(&self) -> &'a [u8] {
@@ -397,7 +404,7 @@ impl<'a> Described<'a> {
             ),
         );
         out.extend_from_slice(self.frontend());
-        let listener = self.shared.listeners[identity.socket].number;
+        let listener = self.listener();
         let (uuid, mode) = match identity.cli {
             true => (0, Mode::Tcp),
             false => {

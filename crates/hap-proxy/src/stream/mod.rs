@@ -75,6 +75,16 @@ pub enum Outcome {
     Drop(u8),
 }
 
+/// The server a stream of a client of the proxy's own goes to, whatever the
+/// backend's algorithm and weights say (`stream_set_target` with
+/// `SF_ASSIGNED`).
+#[derive(Debug, Clone)]
+pub(crate) struct ForcedServer {
+    pub server: usize,
+    /// Where to connect, in place of what the server's address comes to.
+    pub address: Option<(hap_core::addr::Address, u16)>,
+}
+
 /// The state of one transaction.
 pub struct Stream<'a> {
     pub shared: Arc<Shared>,
@@ -226,6 +236,7 @@ pub struct Stream<'a> {
     pub(crate) server_fd: Option<i32>,
     /// Its place in the lists of streams.
     pub(crate) listing: Option<registry::Listing>,
+    pub(crate) forced: Option<ForcedServer>,
 }
 
 impl<'a> Stream<'a> {
@@ -337,6 +348,7 @@ impl<'a> Stream<'a> {
             forced_mux: None,
             server_fd: None,
             listing: None,
+            forced: None,
         }
     }
 

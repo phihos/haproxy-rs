@@ -195,7 +195,11 @@ pub(crate) fn session_rate_wait(shared: &Shared, proxy: usize) -> Option<Duratio
 
 /// The `name` of the `bind` line which accepted the session.
 pub(crate) fn listener_name<'a>(shared: &'a Shared, session: &Session) -> &'a [u8] {
-    match shared.listeners[session.socket].owner {
+    // A stream of the proxy's own client has none.
+    let Some(listener) = shared.listeners.get(session.socket) else {
+        return &[];
+    };
+    match listener.owner {
         crate::Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds[bind]
             .name
             .as_deref()

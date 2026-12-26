@@ -33,7 +33,7 @@ use crate::sample::{Data, SmpType};
 
 pub use file::{File, Line, Listing, Retired, SetError, Usage};
 pub use index::{Hit, Index, IndexError};
-pub use store::{PatternStore, http_client_acls, lookup, lookup_name, number_files};
+pub use store::{PatternStore, lookup, lookup_name, number_files};
 
 /// Looks a host name up where an address pattern is not an address.
 pub type Resolver<'a> = &'a dyn Fn(&[u8]) -> Option<Ipv4Addr>;

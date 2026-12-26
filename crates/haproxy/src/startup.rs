@@ -426,10 +426,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     tls.connections
         .limit
         .store(limits.max_ssl_conn, Ordering::Relaxed);
-    let mut patterns = proxies.sample.patterns.files().to_vec();
-    if !global.httpclient.resolvers_disabled {
-        patterns.extend(hap_sample::pattern::http_client_acls());
-    }
+    let patterns = proxies.sample.patterns.files().to_vec();
     hap_sample::pattern::number_files(&patterns);
     let default_filters = proxies.default_filters();
     let log_sections = hap_proxy::LogSections {
@@ -440,6 +437,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         loggers,
     };
     let list = std::mem::take(&mut proxies.list);
+    let http_clients = std::mem::take(&mut proxies.http_clients);
     let vars = std::mem::take(&mut proxies.sample.vars);
     let runtime = hap_config::dynamic::Runtime::new(
         proxies,
@@ -469,6 +467,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         }
     };
     let setup = Setup {
+        http_clients,
         master_id,
         startup_log,
         process: info,

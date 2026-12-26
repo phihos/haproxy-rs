@@ -17,6 +17,7 @@ use crate::certificates::{self, CA_DIR, Certificates, Files};
 use crate::diag::Diagnostics;
 use crate::env::Environment;
 use crate::global::{Global, ServerVerify, System};
+use crate::parse::Context;
 use crate::proxy::checks::{Rulesets, finalize, init_server_check};
 use crate::proxy::connections::RetryOn;
 use crate::proxy::{Caps, Mode, Proxy};
@@ -562,6 +563,19 @@ pub(crate) fn load_http_client_ca(
         diag.alert("Fatal errors found in configuration.");
     }
     false
+}
+
+/// Whether the CA file of an HTTP client which nothing configures can be
+/// loaded. Nothing is said of it.
+pub(crate) fn ca_loads(context: &mut Context, path: &[u8]) -> bool {
+    let env = &context.state.env;
+    let files = Files {
+        system: context.system,
+        ca_dir: env.get(b"SSL_CERT_DIR").unwrap_or(CA_DIR),
+        env,
+    };
+    let store = &mut context.global.tls.store;
+    store.load_ca_file(&files, path, CaKind::Certificates, &mut Vec::new())
 }
 
 /// Their servers with TLS take what `ssl-default-server-*` say, which is

@@ -32,6 +32,10 @@ use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
 use hap_stick::Event;
 
+/// In place of the socket of a session which no listener accepted: that of a
+/// stream of the proxy's own client.
+pub(crate) const NO_LISTENER: usize = usize::MAX;
+
 /// What a connection keeps from one stream to the next. The streams of an
 /// HTTP/2 connection each have their own copy, which shares what lives on.
 #[derive(Clone)]

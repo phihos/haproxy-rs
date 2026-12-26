@@ -498,10 +498,6 @@ pub(crate) fn resisted(shared: &Shared) {
     warn_global(shared, "Some tasks resisted to hard-stop, exiting now.");
 }
 
-/// The servers of the proxies C makes for itself, which are never used here:
-/// of OCSP's checks and updates and of the HTTP client.
-const INTERNAL: [&str; 3] = ["<CLT-OCSP-CHK>", "<OCSP-UPDATE>", "<HTTPCLIENT>"];
-
 /// What the last line of a proxy says of its connections.
 #[derive(Default)]
 struct Tally {
@@ -580,26 +576,37 @@ pub(crate) fn dump_state(shared: &Shared) {
     for member in members(shared) {
         dump_proxy(shared, member);
     }
-    for proxy in INTERNAL {
-        let log = |message: &[u8]| {
-            let line = [message, b"\n"].concat();
-            shared
-                .logs
-                .send_global(log::NOTICE, &line, shared.local_time);
-        };
-        log(format!("SIGHUP received, dumping servers states for proxy {proxy}.").as_bytes());
-        for server in ["<HTTPCLIENT>", "<HTTPSCLIENT>"] {
-            let line = server_text(proxy.as_bytes(), server.as_bytes(), true, 0, 0, 0);
-            warn(shared, None, &line);
-            log(&line);
-        }
-        let line = format!(
-            "SIGHUP: Proxy {proxy} has no server available ! {}",
-            Tally::default().text()
-        );
-        warn(shared, None, line.as_bytes());
-        log(line.as_bytes());
+    // Those of the clients, the last first as C has them in its list.
+    for at in shared.internal_proxies.clone().rev() {
+        dump_internal(shared, at);
     }
+}
+
+/// The lines of a proxy of a client, which go to the global log as well as to
+/// that of the proxy.
+fn dump_internal(shared: &Shared, at: usize) {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
+    let log = |message: &[u8]| {
+        let line = [message, b"\n"].concat();
+        shared
+            .logs
+            .send_global(log::NOTICE, &line, shared.local_time);
+    };
+    let name = String::from_utf8_lossy(&proxy.name);
+    log(format!("SIGHUP received, dumping servers states for proxy {name}.").as_bytes());
+    let load = state.balancer.load();
+    for (server, settings) in proxy.servers.live() {
+        let total = state.servers[server].counters.lock().sessions;
+        let (act, pend) = (load.served(server), load.queued(server));
+        let line = server_text(&proxy.name, &settings.name, true, act, pend, total);
+        warn(shared, None, &line);
+        log(&line);
+    }
+    let tally = Tally::of(shared, Member::Proxy(at)).text();
+    let line = format!("SIGHUP: Proxy {name} has no server available ! {tally}");
+    warn(shared, None, line.as_bytes());
+    log(line.as_bytes());
 }
 
 fn dump_proxy(shared: &Shared, member: Member) {

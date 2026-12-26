@@ -242,6 +242,9 @@ pub(super) async fn answer<C: Client>(
     let Some(mut message) = finished_message(stream, local) else {
         return Outcome::Close;
     };
+    if stream.termination[0] != b'-' {
+        client.split().1.failed();
+    }
     if std::mem::take(&mut stream.challenged) {
         stream.count_tracked(Event::HttpErr);
     }
@@ -448,7 +451,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     let thread = stream.session.thread;
-    let settings = state.servers[server].settings();
+    let mut settings = state.servers[server].settings();
+    if let Some((address, port)) = stream.forced.as_ref().and_then(|f| f.address.clone()) {
+        (settings.address, settings.port, settings.map_ports) = (address, port, false);
+    }
     stream.server_conn = None;
     if let Some(redirect) = phases::server_redirect(stream, &backend.servers[server]) {
         stream.count_redirected();

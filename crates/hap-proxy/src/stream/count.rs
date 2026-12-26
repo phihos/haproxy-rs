@@ -27,7 +27,10 @@ impl Stream<'_> {
     pub(crate) fn front(&self, change: impl Fn(&mut counters::Frontend)) {
         let shared = &self.shared;
         change(&mut shared.states[self.session.frontend].front.lock());
-        change(&mut shared.listeners[self.session.socket].counters.lock());
+        // A stream of the proxy's own client has no listener.
+        if let Some(listener) = shared.listeners.get(self.session.socket) {
+            change(&mut listener.counters.lock());
+        }
     }
 
     pub(crate) fn back(&self, change: impl FnOnce(&mut counters::Backend)) {

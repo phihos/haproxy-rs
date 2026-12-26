@@ -198,7 +198,9 @@ pub(crate) fn check(
     let rings: Vec<Box<Proxy>> = rings
         .map(|r| std::mem::replace(&mut r.proxy, none()))
         .collect();
-    let (declared, extra) = (proxies.list.len(), (forwards, rings));
+    let clients = std::mem::take(&mut proxies.http_clients).into_iter();
+    let clients = clients.map(Box::new).collect::<Vec<_>>();
+    let (declared, extra) = (proxies.list.len(), (forwards, rings, clients));
     let status = check_all(proxies, global, sections, system, diag, loader, extra);
     let mut joined = proxies.list.split_off(declared).into_iter();
     for forward in sections.log_forwards.list.iter_mut().rev() {
@@ -211,11 +213,13 @@ pub(crate) fn check(
             *ring.proxy = proxy;
         }
     }
+    proxies.http_clients = joined.collect();
     status
 }
 
-/// The proxies of the `log-forward` sections and of the rings.
-type Internal = (Vec<Box<Proxy>>, Vec<Box<Proxy>>);
+/// The proxies of the `log-forward` sections and of the rings, and those of
+/// the HTTP client.
+type Internal = (Vec<Box<Proxy>>, Vec<Box<Proxy>>, Vec<Box<Proxy>>);
 
 fn check_all(
     proxies: &mut Proxies,
@@ -224,7 +228,7 @@ fn check_all(
     system: &dyn System,
     diag: &mut Diagnostics,
     loader: &mut spoe::Loader,
-    (forwards, rings): Internal,
+    (forwards, rings, clients): Internal,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let surroundings = Surroundings {
@@ -288,6 +292,7 @@ fn check_all(
     // These are numbered after the others, the internal ones not at all.
     assign_numbers(&mut proxies.list);
     proxies.list.extend(rings.into_iter().map(|p| *p));
+    proxies.list.extend(clients.into_iter().map(|p| *p));
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
     // gives up at its first server.
@@ -775,7 +780,12 @@ impl Checks<'_> {
         let kind = proxy.type_name();
         let name = proxy.name.to_vec();
 
-        if proxy.caps.contains(Caps::FE) && proxy.binds.iter().all(|b| b.listen.is_empty()) {
+        // C says nothing of these of a proxy it makes for itself.
+        let internal = proxy.caps.contains(Caps::INT);
+        if !internal
+            && proxy.caps.contains(Caps::FE)
+            && proxy.binds.iter().all(|b| b.listen.is_empty())
+        {
             self.diag.warning(msg!(
                 "{} '{}' has no 'bind' directive. Please declare it as a backend if this \
                  was intended.",
@@ -852,7 +862,10 @@ impl Checks<'_> {
         let no_server_side = proxy.caps.contains(Caps::BE)
             && !proxy.servers.is_empty()
             && (t.connect == 0 || (t.server == 0 && (http || t.tunnel == 0)));
-        if matches!(proxy.mode, Mode::Tcp | Mode::Http) && (no_client || no_server_side) {
+        if !internal
+            && matches!(proxy.mode, Mode::Tcp | Mode::Http)
+            && (no_client || no_server_side)
+        {
             self.diag.warning(msg!(
                 "missing timeouts for {} '{}'.\n   \
                  | While not properly invalid, you will certainly encounter various problems\n   \
