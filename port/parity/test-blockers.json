@@ -1,13 +1,13 @@
 [
  {
-  "alone": 11,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 11
+  "tests": 10
  },
  {
   "alone": 4,
@@ -54,15 +54,6 @@
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc",
    "reg-tests/http-rules/restrict_req_hdr_names.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 1,
-  "cause": "not served: 'monitor-uri'",
-  "examples": [
-   "reg-tests/checks/http-monitor-uri.vtc",
-   "reg-tests/proxy/monitor.vtc"
   ],
   "tests": 2
  },
@@ -132,7 +123,7 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Current worker (15794) exited with code 130 (Interrupt)",
+  "cause": "refused: Current worker (6245) exited with code 130 (Interrupt)",
   "examples": [
    "reg-tests/mcli/mcli_debug_dev.vtc"
   ],
@@ -178,10 +169,9 @@
   "alone": 0,
   "cause": "not served: 'bind proto'",
   "examples": [
-   "reg-tests/connection/tcp_to_http_upgrade.vtc",
    "reg-tests/qmux/h3_clr.vtc"
   ],
-  "tests": 2
+  "tests": 1
  },
  {
   "alone": 0,
@@ -204,14 +194,6 @@
   "cause": "not served: 'http-request send-spoe-group'",
   "examples": [
    "reg-tests/spoe/groupframe.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'monitor fail'",
-  "examples": [
-   "reg-tests/proxy/monitor.vtc"
   ],
   "tests": 1
  },
@@ -292,14 +274,6 @@
   "cause": "not served: 'tcp-request content do-ocsp-request'",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-request content switch-mode'",
-  "examples": [
-   "reg-tests/connection/tcp_to_http_upgrade.vtc"
   ],
   "tests": 1
  },

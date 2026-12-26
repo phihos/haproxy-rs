@@ -197,6 +197,8 @@ port/configs/filter-enable-bad.cfg
 port/configs/filter-instances-bad.cfg
 port/configs/filter-sequence-bad.cfg
 port/configs/filter-valid.cfg
+port/configs/frontend-modes-rules.cfg
+port/configs/frontend-modes.cfg
 port/configs/global-buffers.cfg
 port/configs/global-case-file.cfg
 port/configs/global-cli-bad.cfg
