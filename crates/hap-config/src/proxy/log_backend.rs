@@ -9,6 +9,7 @@ use hap_sample::{Cast, SmpType};
 
 use super::sample::Surroundings;
 use super::{Balance, Caps, Mode, Proxy, SampleState};
+use crate::certificates;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::{Global, System};
 use crate::sections::ring::RING_LEAST;
@@ -21,6 +22,7 @@ pub(super) fn post_check(
     system: &dyn System,
     state: &mut SampleState,
     diag: &mut Diagnostics,
+    known: &mut certificates::Known,
 ) -> ErrorCode {
     if proxy.caps.contains(Caps::INT)
         || !proxy.caps.contains(Caps::BE)
@@ -45,7 +47,7 @@ pub(super) fn post_check(
         ));
         return status | ErrorCode::ALERT_FATAL;
     }
-    let why = log_hash(proxy, global, system, state, diag)
+    let why = log_hash(proxy, global, system, state, diag, known)
         .or_else(|| rings(proxy, diag))
         .or_else(|| mixed(proxy));
     if let Some(why) = why {
@@ -112,6 +114,7 @@ fn log_hash(
     system: &dyn System,
     state: &mut SampleState,
     diag: &mut Diagnostics,
+    known: &mut certificates::Known,
 ) -> Option<Vec<u8>> {
     let Balance::LogHash(converters) = &proxy.balance else {
         return None;
@@ -130,7 +133,7 @@ fn log_hash(
         file: &file,
         line: proxy.line,
     };
-    let parsed = surroundings.run(state, diag, proxy, ArgContext::Usrv, |env| {
+    let parsed = surroundings.run_loading(known, state, diag, proxy, ArgContext::Usrv, |env| {
         env.no_late_arguments = true;
         Expr::parse(&[&text], &mut 0, env)
     });

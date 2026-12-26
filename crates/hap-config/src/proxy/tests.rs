@@ -269,3 +269,27 @@ fn guids_of_servers() {
     assert_eq!(taken(b"h"), b"duplicate entry with server b/t1");
     assert_eq!(taken(b"second"), b"duplicate entry with backend b");
 }
+
+/// C loads the certificate a `jwt_verify` converter names wherever the
+/// expression is compiled, late ones included.
+#[test]
+fn keys_named_in_late_expressions() {
+    let jwt = "str(a),jwt_verify_cert(RS256,/etc/ha/jwt.pub)";
+    for body in [
+        format!("backend b\n balance hash {jwt}\n server s 127.0.0.1:1\n"),
+        format!("backend b\n option forwarded host-expr {jwt}\n server s 127.0.0.1:1\n"),
+        format!(
+            "backend b\n mode log\n balance log-hash \
+             jwt_verify_cert(RS256,/etc/ha/jwt.pub)\n server s udp@127.0.0.1:1\n"
+        ),
+        format!(
+            "fcgi-app a\n docroot /tmp\n set-param X \"%[{jwt}]\"\n\
+             backend b\n use-fcgi-app a\n server s 127.0.0.1:1 proto fcgi\n"
+        ),
+    ] {
+        let (parser, status, messages) = load(&format!("{HEAD}{body}"));
+        assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
+        let key = parser.global.tls.store.jwt_key(b"/etc/ha/jwt.pub");
+        assert_eq!(key, hap_tls::store::JwtKey::Unavailable, "{body}");
+    }
+}

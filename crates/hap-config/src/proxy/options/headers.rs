@@ -11,6 +11,7 @@ use hap_sample::expr::{ArgContext, Expr};
 use hap_sample::place::{self, val};
 
 use super::{Line2, lacks};
+use crate::certificates;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::System;
 use crate::proxy::keywords::{Failure, Line, Outcome, alert};
@@ -247,6 +248,7 @@ pub(in crate::proxy) fn check_headers(
     state: &mut SampleState,
     diag: &mut Diagnostics,
     proxy: &mut Proxy,
+    known: &mut certificates::Known,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
     let name = proxy.name.to_vec();
@@ -293,9 +295,10 @@ pub(in crate::proxy) fn check_headers(
             let Some(ForwardedValue::Expression(text)) = field else {
                 continue;
             };
-            let parsed = surroundings.run(state, diag, proxy, ArgContext::Opt, |env| {
-                Expr::parse(&[text.as_slice()], &mut 0, env)
-            });
+            let parsed =
+                surroundings.run_loading(known, state, diag, proxy, ArgContext::Opt, |env| {
+                    Expr::parse(&[text.as_slice()], &mut 0, env)
+                });
             match parsed {
                 Err(error) => {
                     let head = msg!("{}: failed to parse 'option forwarded' expression '", at);

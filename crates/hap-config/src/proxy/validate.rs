@@ -856,8 +856,8 @@ impl Checks<'_> {
             reports: Vec::new(),
         };
         errors += logging::compile(global, system, self.state, self.diag, proxy, &mut known);
-        certificates::say(self.diag, known.reports);
-        errors += balance::compile_hash(global, system, self.state, self.diag, proxy);
+        certificates::say(self.diag, std::mem::take(&mut known.reports));
+        errors += balance::compile_hash(global, system, self.state, self.diag, proxy, &mut known);
         let accounts = has_accounts(proxy, self.stats_pages);
         errors += check_arguments(proxy, self.declared, accounts, self.userlists, self.diag);
 
@@ -966,6 +966,15 @@ impl Checks<'_> {
                     line: 0,
                 },
                 state: self.state,
+                known: certificates::Known {
+                    files: certificates::Files {
+                        system: self.system,
+                        ca_dir: certificates::CA_DIR,
+                        env: self.env,
+                    },
+                    store: &mut *self.certificates,
+                    reports: Vec::new(),
+                },
             };
             let fcgi = fcgi_app::compile(&mut list[at], compiler, self.diag);
             let shared = &self.peers.tables;
@@ -1534,9 +1543,24 @@ fn formats(rule: &mut HttpRule) -> Vec<&mut LogFormat> {
 /// diagnostic mode.
 fn check_each(
     proxies: &mut Proxies,
+    global: &mut Global,
+    system: &dyn System,
+    sections: &Sections,
+    diag: &mut Diagnostics,
+) -> ErrorCode {
+    // Expressions compiled here load the certificates they name.
+    let mut store = std::mem::take(&mut global.tls.store);
+    let status = check_each_with(proxies, global, system, sections, &mut store, diag);
+    global.tls.store = store;
+    status
+}
+
+fn check_each_with(
+    proxies: &mut Proxies,
     global: &Global,
     system: &dyn System,
     sections: &Sections,
+    store: &mut hap_tls::store::Store,
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let state = &mut proxies.sample;
@@ -1568,7 +1592,17 @@ fn check_each(
             return ErrorCode::ALERT_FATAL;
         }
         fcgi_app::restrict_names(&mut proxies.list[at]);
-        status |= log_backend::post_check(&mut proxies.list[at], global, system, state, diag);
+        let mut known = certificates::Known {
+            files: certificates::Files {
+                system,
+                ca_dir: certificates::CA_DIR,
+                env: &global.tls.env,
+            },
+            store: &mut *store,
+            reports: Vec::new(),
+        };
+        let proxy = &mut proxies.list[at];
+        status |= log_backend::post_check(proxy, global, system, state, diag, &mut known);
         if status.contains(ErrorCode::FATAL) {
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
@@ -1585,6 +1619,15 @@ fn check_each(
                     line: 0,
                 },
                 state,
+                known: certificates::Known {
+                    files: certificates::Files {
+                        system,
+                        ca_dir: certificates::CA_DIR,
+                        env: &global.tls.env,
+                    },
+                    store: &mut *store,
+                    reports: Vec::new(),
+                },
             };
             let fcgi = fcgi_app::compile(&mut proxies.list[at], compiler, diag);
             let (proxy, caches) = (&proxies.list[at], &sections.caches);
@@ -1612,6 +1655,15 @@ fn check_each(
             state,
             diag,
             proxy,
+            &mut certificates::Known {
+                files: certificates::Files {
+                    system,
+                    ca_dir: certificates::CA_DIR,
+                    env: &global.tls.env,
+                },
+                store: &mut *store,
+                reports: Vec::new(),
+            },
         );
         if status.contains(ErrorCode::FATAL) {
             diag.alert("Fatal errors found in configuration.");

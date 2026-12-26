@@ -16,6 +16,7 @@ use hap_sample::place::val;
 use hap_sample::regex::Regex;
 
 use super::too_many_args;
+use crate::certificates;
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::filters::{FilterClass, FilterConfig};
 use crate::parse::{Context, Modifier, Section, Statement};
@@ -574,6 +575,7 @@ pub(crate) struct Compiler<'a> {
     pub apps: &'a FcgiApps,
     pub surroundings: Surroundings<'a>,
     pub state: &'a mut SampleState,
+    pub known: certificates::Known<'a>,
 }
 
 /// `fcgi_flt_check()`: completes the `fcgi-app` filters of `proxy`. What is
@@ -588,6 +590,7 @@ pub(crate) fn compile(
         apps,
         surroundings,
         state,
+        mut known,
     } = compiler;
     let is_fcgi = |config: &FilterConfig| matches!(config, FilterConfig::Fcgi(_));
     let several = proxy
@@ -626,9 +629,14 @@ pub(crate) fn compile(
             let value = match &rule.value {
                 None => None,
                 Some(text) => {
-                    let parsed = at_filter.run(state, diag, proxy, ArgContext::Log, |env| {
-                        logformat::compile(text, env, options::HTTP, val::BE_HRQ_HDR)
-                    });
+                    let parsed = at_filter.run_loading(
+                        &mut known,
+                        state,
+                        diag,
+                        proxy,
+                        ArgContext::Log,
+                        |env| logformat::compile(text, env, options::HTTP, val::BE_HRQ_HDR),
+                    );
                     match parsed {
                         Ok(format) => Some(Arc::new(format)),
                         Err(error) => {

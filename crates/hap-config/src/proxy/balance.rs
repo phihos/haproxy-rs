@@ -11,6 +11,7 @@ use super::keywords::{Line, Outcome, Table, alert};
 use super::logging::WireFormat;
 use super::sample::{SampleState, Surroundings};
 use super::{Caps, Mode, Proxy};
+use crate::certificates;
 use crate::diag::Diagnostics;
 use crate::global::{Global, System};
 
@@ -305,6 +306,7 @@ pub(super) fn compile_hash(
     state: &mut SampleState,
     diag: &mut Diagnostics,
     proxy: &mut Proxy,
+    known: &mut certificates::Known,
 ) -> usize {
     // Log backends balance on the message instead.
     let Balance::Hash(text) = &proxy.balance else {
@@ -322,7 +324,7 @@ pub(super) fn compile_hash(
         file: &file,
         line,
     };
-    let parsed = surroundings.run(state, diag, proxy, ArgContext::Usrv, |env| {
+    let parsed = surroundings.run_loading(known, state, diag, proxy, ArgContext::Usrv, |env| {
         Expr::parse(&[&text], &mut 0, env)
     });
     let about = msg!(

@@ -67,16 +67,7 @@ pub(crate) fn with_env<T>(
         store: &mut context.global.tls.store,
         reports: Vec::new(),
     };
-    let result = surroundings.run_with(
-        Some(&mut known),
-        state,
-        context.diag,
-        proxy,
-        arguments,
-        parse,
-    );
-    certificates::say(context.diag, known.reports);
-    result
+    surroundings.run_loading(&mut known, state, context.diag, proxy, arguments, parse)
 }
 
 /// What a [`ParseEnv`] is made from.
@@ -98,6 +89,22 @@ impl Surroundings<'_> {
         parse: impl FnOnce(&mut ParseEnv) -> T,
     ) -> T {
         self.run_with(None, state, diag, proxy, arguments, parse)
+    }
+
+    /// [`Surroundings::run_with`] the certificates of `known`, then what
+    /// loading them said.
+    pub(crate) fn run_loading<T>(
+        &self,
+        known: &mut certificates::Known,
+        state: &mut SampleState,
+        diag: &mut Diagnostics,
+        proxy: &mut Proxy,
+        arguments: ArgContext,
+        parse: impl FnOnce(&mut ParseEnv) -> T,
+    ) -> T {
+        let result = self.run_with(Some(known), state, diag, proxy, arguments, parse);
+        certificates::say(diag, std::mem::take(&mut known.reports));
+        result
     }
 
     /// [`Surroundings::run`] with the certificates `jwt_*` converters name.
