@@ -59,3 +59,36 @@ pub(super) fn apply(profile: &LogProfile, event: &mut Event<'_>) -> Outcome {
     let structured = structured.map(|format| (event.render)(format));
     Outcome::Line(message, structured)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hap_config::sections::log_profile::STEPS;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn steps_by_origin() {
+        let at = |name| STEPS.iter().position(|&s| s == name).unwrap();
+        let drop = |drop| Step {
+            drop,
+            ..Step::default()
+        };
+        let mut profile = LogProfile {
+            name: b"p".to_vec(),
+            file: Vec::new(),
+            line: 1,
+            tag: None,
+            steps: BTreeMap::from([(at("error"), drop(true)), (at("http-req"), drop(true))]),
+        };
+        let drops = |profile: &LogProfile, origin| step(profile, origin).map(|s| s.drop);
+        assert_eq!(drops(&profile, "sess_killed"), Some(true));
+        assert_eq!(drops(&profile, "http-req"), Some(true));
+        assert_eq!(drops(&profile, "txn_close"), None);
+        // The names of steps are not origins.
+        assert_eq!(drops(&profile, "error"), None);
+        profile.steps.insert(at("any"), drop(false));
+        assert_eq!(drops(&profile, "error"), Some(false));
+        assert_eq!(drops(&profile, "txn_close"), Some(false));
+        assert_eq!(drops(&profile, "sess_error"), Some(true));
+    }
+}
