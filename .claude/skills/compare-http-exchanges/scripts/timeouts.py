@@ -3,13 +3,16 @@
 little at a time, through the reference and through ours, all at once.
 
     python3 -B timeouts.py [name-substring ...]     # -v prints every case
+    python3 -B timeouts.py random SEED COUNT        # COUNT variants drawn from the cases below
 
 Per case: status, the bytes and the time of the answer, and the log's
 termination state and total time. Times within 0.5 s count as the same.
 `timeout client` is 4 s, `server` 2 s, `http-request` 3 s, `http-keep-alive`
 1.5 s, `tunnel` 3 s.
 """
+import json
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -18,7 +21,7 @@ import threading
 import time
 
 REF = "/home/user/upstream/ref/haproxy"
-OURS = os.path.abspath("target/debug/haproxy")
+OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 HEAD = b"HTTP/1.1 200 OK\r\n"
 
 
@@ -256,6 +259,43 @@ CASES.update({
 })
 
 
+def randomize(seed, count):
+    """Adds `count` variants of the cases, other parts, splits and pauses, and returns their names."""
+    rng = random.Random(seed)
+    names = []
+    base = list(CASES)
+    tables = {"h1": H1, "h2": H2, "fcgi": FCGI}
+    pauses = [0.2, 0.4, 0.7, 0.9, 1.2, 2.4, 2.8]
+
+    def vary(parts):
+        parts = list(parts)
+        if len(parts) > 2 and rng.random() < 0.4:
+            del parts[rng.randrange(1, len(parts) - 1)]
+        for _ in range(rng.choice([0, 1, 1, 2])):
+            at = rng.randrange(len(parts))
+            if len(parts[at]) > 1:
+                cut = rng.randrange(1, len(parts[at]))
+                parts[at:at + 1] = [parts[at][:cut], parts[at][cut:]]
+        if rng.random() < 0.25:
+            parts = parts[:rng.randrange(1, len(parts) + 1)]
+        return parts
+
+    for number in range(count):
+        listener, parts, pause = CASES[rng.choice(base)]
+        table = tables.get(listener)
+        path = parts[0].split()[1][1:].decode() if table and parts[0].startswith(b"GET /") else None
+        name = "r%03d" % number
+        if path in (table or {}):
+            name = {"h1": "r", "h2": "h2r", "fcgi": "fcgir"}[listener] + "%03d" % number
+            served, wait = table[path]
+            table[name] = (vary(served), rng.choice(pauses))
+            CASES[name] = (listener, [get(name)], 0)
+        else:
+            CASES[name] = (listener, vary(parts), rng.choice(pauses))
+        names.append(name)
+    return names
+
+
 def config(ports, back):
     text = f"""global
     log stdout format raw local0
@@ -366,6 +406,8 @@ def run(binary, names):
     for t in threads:
         t.join(25)
     time.sleep(0.5)
+    if (proc.poll() or 0) < 0:
+        CRASHED.add(binary)
     proc.kill()
     proc.wait()
     logs = {}
@@ -377,6 +419,7 @@ def run(binary, names):
     return {n: (results[n][0] if results[n] else None, logs.get(n, [])) for n in names}
 
 
+CRASHED = set()
 local = threading.local()
 real_connect = socket.create_connection
 
@@ -415,7 +458,11 @@ def show(value):
 def main():
     socket.create_connection = connect_from
     wanted = [a for a in sys.argv[1:] if a != "-v"]
-    names = [n for n in CASES if not wanted or any(w in n for w in wanted)]
+    drawn = wanted[:1] == ["random"]
+    if drawn:
+        names = randomize(int(wanted[1]), int(wanted[2]))
+    else:
+        names = [n for n in CASES if not wanted or any(w in n for w in wanted)]
     out = {}
     threads = [threading.Thread(target=lambda b=b: out.__setitem__(b, run(b, names))) for b in (REF, OURS)]
     for t in threads:
@@ -429,6 +476,13 @@ def main():
         if not equal or "-v" in sys.argv:
             print("%s%s\n  ref  %s\n  ours %s" % (name, "" if equal else "  DIFFERS", show(out[REF][name]), show(out[OURS][name])))
     print(f"{len(names)} cases, {differ} differ")
+    if drawn:
+        # The point: the reference went on for longer than its shortest timeout or ended the stream itself.
+        reached = [n for n in names if out[REF][n][0] and (out[REF][n][0][3] >= 1.5 or
+                   any(not line[-1].startswith("--") for line in out[REF][n][1]))]
+        print("SAMPLE " + json.dumps({"cases": names, "reached": reached,
+                                      "differ": [n for n in names if not same(out[OURS][n], out[REF][n])],
+                                      "crashed": names if REF in CRASHED else []}))
 
 
 if __name__ == "__main__":
