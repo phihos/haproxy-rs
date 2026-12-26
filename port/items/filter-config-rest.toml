@@ -1,5 +1,5 @@
 title = "The rest of filter-config, and what show filter says"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["messages-rules"]
 touches = ["crates/hap-config/src/filters/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/cli/filters.rs"]
