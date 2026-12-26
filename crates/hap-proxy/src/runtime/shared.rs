@@ -289,6 +289,8 @@ pub struct Shared {
     pub compression: Rates,
     /// The `cache` sections.
     pub(crate) caches: Caches,
+    /// The `fcgi-app` of each backend, by its index.
+    pub(crate) fcgi: Vec<Option<Arc<crate::fcgi::App>>>,
     /// `set anon global-key`
     pub anon_key: AtomicU32,
     pub listeners: Vec<ListenerState>,

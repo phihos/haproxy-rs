@@ -42,7 +42,6 @@ use crate::h1::{
     Exchange, ReadError, Reader, Want, WriteError, Writer, response_options, server_modes,
     write_all,
 };
-use crate::h2::backend;
 use crate::log;
 use crate::lua::Wake;
 use crate::server::handle::Handle;
@@ -575,9 +574,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let ssl = &server_line.settings.ssl;
     // `set server ... ssl` may have switched it.
     let tls_on = state.servers[server].use_ssl() == 1;
-    let fixed = server_line.settings.mux.is_some_and(|m| m.name == "h2")
+    let fcgi = server_line.settings.mux.is_some_and(|m| m.name == "fcgi");
+    let fixed = (fcgi || server_line.settings.mux.is_some_and(|m| m.name == "h2"))
         && !(tls_on && ssl.alpn.is_some())
-        && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
+        && !(!fcgi && stream.websocket && server_line.settings.websocket == Websocket::H1);
     let max_reuse = server_line.settings.max_reuse;
     let (mut pending, mut single) = (None, None);
     if fixed && !tls_on {
@@ -603,9 +603,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.server_established();
         let mut lease = lease;
         lease.log_addresses = (stream.record.source_address, stream.record.server_address);
-        let connection =
-            backend::start_connecting(&shared, lease, max_reuse, connecting, proxy_header);
-        let Some(handle) = connection.attach(thread) else {
+        let attached =
+            mux::start_connecting(fcgi, &shared, lease, max_reuse, connecting, proxy_header)
+                .and_then(|connection| Some((connection.attach(thread)?, connection)));
+        let Some((handle, connection)) = attached else {
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         };
@@ -621,13 +622,13 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
     }
     if fixed {
-        let made = backend::Pending::new(&shared, lease, max_reuse);
-        let handle = made.server().and_then(|connection| {
+        let attached = mux::Pending::new(fcgi, &shared, lease, max_reuse).and_then(|made| {
+            let connection = made.server()?;
             let handle = connection.attach(thread)?;
             list(stream, connection, false);
-            Some(handle)
+            Some((made, handle))
         });
-        let Some(handle) = handle else {
+        let Some((made, handle)) = attached else {
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         };
@@ -716,14 +717,14 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
-    if !server::speaks_h2(backend, server_line, stream.websocket, &transport) {
+    if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport) {
         learn(&mut lease);
         let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
         return Connected::To(upstream, false);
     }
     // With ALPN the protocol is only known now, and C's lists differ then.
-    let made = backend::Pending::new(&shared, lease, max_reuse);
-    let connection = made.established(transport, learn);
+    let made = mux::Pending::new(fcgi, &shared, lease, max_reuse);
+    let connection = made.and_then(|made| made.established(transport, learn));
     let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
     let Some((handle, connection)) = attached else {
         stream.end(b"SC");
@@ -1047,6 +1048,13 @@ async fn forward<C: Client>(
         Upstream::Multiplexed(handle) => {
             if let Some(connection) = &mut stream.server_conn {
                 connection.glitches = Some(handle.glitches());
+            }
+            if let server::handle::Handle::Fcgi(request) = &*handle {
+                request.describe(crate::fcgi::Client {
+                    source: stream.client.source,
+                    destination: stream.client.destination,
+                    https: crate::tls::on_line(&shared, stream.session),
+                });
             }
             Server::H2(handle)
         }

@@ -282,7 +282,6 @@ fn fcgi_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
         }
         line.proxy.filters.remove(at);
     }
-    line.context.not_served(b"filter fcgi-app");
     let (file, number) = (line.context.file.to_vec(), line.context.line);
     let config = FilterConfig::Fcgi(Box::new(FcgiFilter::new(app)));
     line.proxy.filters.push(config, &file, number);

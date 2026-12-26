@@ -334,6 +334,27 @@ pub(crate) fn check_agent(
         .contains(ErrorCode::FATAL)
 }
 
+/// What `post_check_fcgi_app()` resolves of the `log-stderr` lines of an
+/// application. False if one of them cannot work.
+pub(crate) fn check_application(
+    proxies: &Proxies,
+    sections: &Sections,
+    app: &[u8],
+    loggers: &[Logger],
+    diag: &mut Diagnostics,
+) -> bool {
+    let resolver = Resolver {
+        list: &proxies.list,
+        rings: &sections.rings,
+        profiles: &sections.log_profiles,
+        sinks: &proxies.sample.sinks,
+    };
+    let place = Place::In("fcgi-app", app);
+    !resolver
+        .list(loggers, place, None, diag)
+        .contains(ErrorCode::FATAL)
+}
+
 /// What C resolves only on the way to a start: the targets and profiles of all
 /// `log` lines. False ends the start.
 pub(crate) fn resolve(

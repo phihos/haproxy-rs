@@ -358,7 +358,11 @@ impl Parser {
     pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
         let ssl = self.global.check_async_tables(diag);
         // C ends with the check that fails; the applications' come first.
-        if !self.sections.fcgi_apps.check(diag) {
+        let (proxies, sections) = (&self.proxies, &self.sections);
+        let applications = sections.fcgi_apps.check(diag, |app, diag| {
+            loggers::check_application(proxies, sections, &app.name, &app.loggers, diag)
+        });
+        if !applications {
             return false;
         }
         let loggers = loggers::resolve(&self.proxies, &self.sections, &self.global, diag);

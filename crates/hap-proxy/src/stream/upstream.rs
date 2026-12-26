@@ -162,6 +162,9 @@ impl Source<'_> {
         match self {
             Source::H1 { parser, .. } => parser.flags(),
             Source::H2 { stream, .. } => {
+                if let Some(flags) = stream.parser_flags() {
+                    return flags;
+                }
                 let length = match stream.content_length() {
                     Some(_) => MsgFlags::CLEN,
                     None => 0,

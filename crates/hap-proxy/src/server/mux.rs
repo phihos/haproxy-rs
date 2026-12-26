@@ -1,7 +1,7 @@
 //! Connections to servers which carry the streams of many clients at once,
 //! whatever protocol they speak: which of them a stream may use, and where one
-//! waits while it has none. The protocols are [`crate::h2::backend`] and
-//! [`crate::quic::backend`].
+//! waits while it has none. The protocols are [`crate::h2::backend`],
+//! [`crate::quic::backend`] and [`crate::fcgi`].
 //! C: backend.c: connect_server, be_reuse_connection; mux_h2.c: h2_detach and
 //! mux_quic.c: qcm_strm_detach, which treat a connection alike
 
@@ -9,8 +9,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use hap_net::{Connecting, Transport};
 use tokio::sync::{Notify, oneshot};
 
+use crate::fcgi;
 use crate::h2;
 use crate::quic::backend as quic;
 use crate::runtime::{Shared, ThreadInfo};
@@ -95,6 +97,85 @@ pub trait Multiplexed {
 enum Protocol {
     H2(h2::backend::Link),
     Quic(quic::Link),
+    Fcgi(fcgi::Link),
+}
+
+/// A multiplexed connection which is being made, and can be shared already.
+pub enum Pending {
+    H2(h2::backend::Pending),
+    Fcgi(fcgi::Pending),
+}
+
+impl Pending {
+    pub fn new(fcgi: bool, shared: &Arc<Shared>, lease: Lease, max_reuse: i32) -> Option<Pending> {
+        if fcgi {
+            fcgi::Pending::new(shared, lease, max_reuse).map(Pending::Fcgi)
+        } else {
+            let made = h2::backend::Pending::new(shared, lease, max_reuse);
+            Some(Pending::H2(made))
+        }
+    }
+
+    pub fn server(&self) -> Option<&Rc<Server>> {
+        match self {
+            Pending::H2(made) => made.server(),
+            Pending::Fcgi(made) => made.server(),
+        }
+    }
+
+    /// Starts the protocol on the connection, `learn` adding what is known of
+    /// it now.
+    pub fn established(
+        self,
+        transport: Transport,
+        learn: impl FnOnce(&mut Lease),
+    ) -> Option<Rc<Server>> {
+        match self {
+            Pending::H2(made) => made.established(transport, learn),
+            Pending::Fcgi(made) => made.established(transport, learn),
+        }
+    }
+}
+
+/// A multiplexed connection which takes requests before it is connected.
+pub fn start_connecting(
+    fcgi: bool,
+    shared: &Arc<Shared>,
+    lease: Lease,
+    max_reuse: i32,
+    connecting: Connecting,
+    first: Vec<u8>,
+) -> Option<Rc<Server>> {
+    if fcgi {
+        fcgi::start_connecting(shared, lease, max_reuse, connecting, first)
+    } else {
+        let start = h2::backend::start_connecting;
+        Some(start(shared, lease, max_reuse, connecting, first))
+    }
+}
+
+/// A connection without streams on its way to the stream which takes it.
+pub enum Parked {
+    H2(h2::backend::Parked),
+    Fcgi(fcgi::Parked),
+}
+
+impl Parked {
+    /// The lease of the connection, which the lists give its count back.
+    pub fn lease(&mut self) -> Option<&mut Lease> {
+        match self {
+            Parked::H2(parked) => parked.lease(),
+            Parked::Fcgi(parked) => parked.lease(),
+        }
+    }
+
+    /// Takes up the connection; `None` if it cannot be.
+    pub fn resume(self, shared: &Arc<Shared>) -> Option<Rc<Server>> {
+        match self {
+            Parked::H2(parked) => h2::backend::resume(shared, parked),
+            Parked::Fcgi(parked) => fcgi::resume(shared, parked),
+        }
+    }
 }
 
 /// A connection to a server, on the thread which serves it.
@@ -164,6 +245,10 @@ impl Server {
         Server::new(shared, Protocol::Quic(link))
     }
 
+    pub(crate) fn fcgi(shared: &Arc<Shared>, link: fcgi::Link) -> Rc<Server> {
+        Server::new(shared, Protocol::Fcgi(link))
+    }
+
     fn new(shared: &Arc<Shared>, protocol: Protocol) -> Rc<Server> {
         let id = NEXT.with(|next| {
             let id = next.get();
@@ -186,6 +271,7 @@ impl Server {
         match &self.protocol {
             Protocol::H2(link) => &**link,
             Protocol::Quic(link) => &**link,
+            Protocol::Fcgi(link) => &**link,
         }
     }
 
@@ -210,6 +296,7 @@ impl Server {
         match &self.protocol {
             Protocol::H2(link) => h2::backend::attach(self, link, thread).map(Handle::H2),
             Protocol::Quic(link) => quic::attach(self, link, thread).map(Handle::Quic),
+            Protocol::Fcgi(link) => fcgi::attach(self, link, thread).map(Handle::Fcgi),
         }
     }
 

@@ -273,6 +273,7 @@ impl Logs {
                 .chain(of_proxies())
                 .chain(of_forwards())
                 .chain(loggers.iter().flat_map(|s| &s.loggers))
+                .chain(&sections.applications)
         };
         // The `log` lines of the SPOE agents.
         let of_agents = || {
@@ -423,6 +424,25 @@ impl Logs {
             profiles: &self.profiles,
         };
         OwnLog(named.targets(loggers))
+    }
+
+    /// What an application wrote to its STDERR, to the lines of `own`, which
+    /// its name tags (`app_log`).
+    pub fn send_app(
+        &self,
+        own: &OwnLog,
+        tag: &[u8],
+        level: u8,
+        message: &[u8],
+        local_time: fn(i64) -> LocalTime,
+    ) {
+        let line = Line {
+            level,
+            tag: Some(tag),
+            message: &message[..message.len().min(self.size.saturating_sub(1))],
+            structured: b"- ",
+        };
+        self.send_to(&own.0, line, local_time, None);
     }
 
     /// [`Logs::send`] to the lines of `own`.

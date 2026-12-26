@@ -38,6 +38,7 @@ pub mod command_line {
     pub use crate::cli::input::{Command, Input, Line, MAX_ARGS, Parsed, words};
 }
 mod errors;
+mod fcgi;
 mod filters;
 mod h1;
 mod h2;
@@ -187,6 +188,8 @@ pub struct Setup {
     pub hardening: hap_config::sections::hardening::Profiles,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
+    /// The `fcgi-app` sections.
+    pub fcgi_apps: hap_config::sections::fcgi_app::FcgiApps,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
     pub lua: Vec<hap_lua::api::State>,
     /// What `get_mailers` says of each proxy.
@@ -222,6 +225,8 @@ pub struct LogSections {
     /// What `log ... profile` and `do-log` name.
     pub profiles: Vec<hap_config::sections::log_profile::LogProfile>,
     pub loggers: Vec<hap_config::sections::loggers::LoggerSection>,
+    /// The `log-stderr` lines of the `fcgi-app` sections.
+    pub applications: Vec<hap_config::proxy::logging::Logger>,
 }
 
 fn parser_options(global: &Global, request: bool) -> Options {
@@ -368,6 +373,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         hardening: std::mem::take(&mut setup.hardening),
         logs: log::Logs::new(&global, &proxies, &mut setup.log_sections),
         spoe: Default::default(),
+        fcgi: fcgi::of_backends(proxies.iter(), &setup.fcgi_apps),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
         case_map: Arc::new(case_map(&global)),

@@ -29,6 +29,7 @@ use super::monitor;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
+use crate::filters::buffers_requests;
 use crate::filters::{self, analysers as ana};
 use crate::h1::client_violations;
 use crate::http_rules::{self, Phase, Position, Target as _, Verdict, Wait};
@@ -475,10 +476,6 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         }
     }
     monitor::check(stream)
-}
-
-fn buffers_requests(proxy: &Proxy) -> bool {
-    proxy.options.on.contains(Flags::HTTP_BUFFER_REQUEST)
 }
 
 /// Waits for as much of the body as the buffer takes, where the proxy of the

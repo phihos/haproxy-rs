@@ -691,6 +691,13 @@ impl LogContext for Stream<'_> {
 }
 
 impl Target for Stream<'_> {
+    fn count_failed_rewrite(&mut self) {
+        self.front(|c| c.failed_rewrites += 1);
+        if self.assigned {
+            self.both(|c| c.failed_rewrites += 1);
+        }
+    }
+
     fn stream_number(&self) -> u32 {
         self.record.number
     }

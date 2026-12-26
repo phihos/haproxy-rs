@@ -26,6 +26,7 @@ use tokio::time::Instant;
 
 use crate::http_rules::Target;
 use body::Body;
+pub(crate) use chain::buffers_requests;
 pub(crate) use chain::{Filters, Which, attach, attach_backend};
 pub(crate) use compression::Rates;
 

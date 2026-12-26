@@ -21,6 +21,7 @@ use crate::filters::{FilterClass, FilterConfig};
 use crate::parse::{Context, Modifier, Section, Statement};
 use crate::proxy::keywords::{Line, Outcome, Table, alert};
 use crate::proxy::logging::{Logger, parse_logger};
+use crate::proxy::options::RestrictNames;
 use crate::proxy::sample::{SampleState, Surroundings, with_env};
 use crate::proxy::server::Server;
 use crate::proxy::{Caps, Mode, Proxy};
@@ -156,9 +157,15 @@ impl FcgiApps {
         self.list.iter().rev().find(|app| app.name == name)
     }
 
-    /// `post_check_fcgi_app()`: what C only says on the way to a start. False
-    /// ends it.
-    pub(crate) fn check(&self, diag: &mut Diagnostics) -> bool {
+    /// `post_check_fcgi_app()`: what C only says on the way to a start, `loggers`
+    /// resolving the `log-stderr` lines of an application. False ends the
+    /// start.
+    pub(crate) fn check(
+        &self,
+        diag: &mut Diagnostics,
+        mut loggers: impl FnMut(&FcgiApp, &mut Diagnostics) -> bool,
+    ) -> bool {
+        let mut fine = true;
         for app in self.list.iter().rev() {
             let name = &app.name;
             if app.docroot.is_none() {
@@ -171,8 +178,26 @@ impl FcgiApps {
                     name
                 ));
             }
+            fine &= loggers(app, diag);
         }
-        true
+        fine
+    }
+}
+
+/// The names of request headers of a backend with an application are
+/// restricted, and what breaks the rule is removed, unless a line says
+/// otherwise.
+pub(crate) fn restrict_names(proxy: &mut Proxy) {
+    let has_app = proxy
+        .filters
+        .all
+        .iter()
+        .any(|f| matches!(f.config, FilterConfig::Fcgi(_)));
+    if has_app {
+        proxy
+            .options
+            .restrict_names
+            .get_or_insert(RestrictNames::Delete);
     }
 }
 
@@ -211,7 +236,6 @@ fn refuse(context: &mut Context, parts: &[&[u8]]) -> ErrorCode {
 }
 
 fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
-    context.not_served(b"fcgi-app");
     let (keyword, name) = (statement.arg(0), statement.arg(1));
     if name.is_empty() {
         return refuse(
@@ -493,7 +517,6 @@ fn use_fcgi_app(line: &mut Line) -> Outcome {
     if name.is_empty() {
         return Err(alert(&[&quoted, b" expects <name> as argument"]));
     }
-    line.context.not_served(b"use-fcgi-app");
     let filters = &mut line.proxy.filters;
     let instance = filters
         .instances

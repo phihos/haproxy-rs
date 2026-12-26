@@ -1567,6 +1567,7 @@ fn check_each(
             diag.alert("Fatal errors found in configuration.");
             return ErrorCode::ALERT_FATAL;
         }
+        fcgi_app::restrict_names(&mut proxies.list[at]);
         status |= log_backend::post_check(&mut proxies.list[at], global, system, state, diag);
         if status.contains(ErrorCode::FATAL) {
             diag.alert("Fatal errors found in configuration.");

@@ -26,7 +26,7 @@ impl Message {
 
     /// Adds to the flags of the start line at the head of the message, for what
     /// only the headers tell.
-    pub(crate) fn add_line_flags(&mut self, mask: u32) {
+    pub fn add_line_flags(&mut self, mask: u32) {
         match self.store.get_mut(0) {
             Some(Block::Request(l)) => l.flags.set(mask),
             Some(Block::Response(l)) => l.flags.set(mask),

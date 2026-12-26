@@ -23,9 +23,8 @@ use tokio::sync::oneshot;
 use tokio::task::spawn_local;
 use tokio::time::sleep;
 
-use crate::h2::backend::Parked;
 use crate::runtime::{Shared, ThreadInfo};
-use crate::server::mux::{self, Server};
+use crate::server::mux::{self, Parked, Server};
 
 /// What makes a connection fit a request (`be_calculate_conn_hash`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +153,7 @@ pub(crate) struct Claim {
 pub(crate) enum Handed {
     Here(Transport, Lease),
     Moved(Detached, Lease),
-    /// One which speaks HTTP/2, with all it knows.
+    /// A multiplexed one, with all it knows.
     Multiplexed(Box<Parked>),
 }
 

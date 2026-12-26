@@ -9,7 +9,6 @@ use hap_core::addr::Address;
 use hap_net::Transport;
 
 use super::idle::{self, Key, Lease, Place, Private, Taken, Wanted};
-use crate::h2::backend;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::handle::Handle;
 use crate::server::mux;
@@ -59,7 +58,7 @@ async fn own(shared: &Arc<Shared>, private: &mut Private, demand: Demand<'_>) ->
             server.attach(demand.thread).map(stream)
         }
         Taken::Multiplexed(parked) => {
-            let server = backend::resume(shared, *parked)?;
+            let server = (*parked).resume(shared)?;
             server.give_to(private);
             server.attach(demand.thread).map(stream)
         }
@@ -125,7 +124,7 @@ async fn shared_one(
         taken => {
             let server = match taken {
                 Taken::Live(server) => server,
-                Taken::Multiplexed(parked) => backend::resume(shared, *parked)?,
+                Taken::Multiplexed(parked) => (*parked).resume(shared)?,
                 Taken::Single(..) => return None,
             };
             // Where one stream may hold back the others, `safe` keeps it to

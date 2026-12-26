@@ -10,6 +10,7 @@ use hap_http::message::Message;
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 
+use crate::fcgi;
 use crate::h2::backend::{self, Taken};
 use crate::quic::backend as quic;
 use crate::server::ServerMux;
@@ -19,6 +20,7 @@ use crate::stream::client::SendError;
 pub enum Handle {
     H2(backend::Handle),
     Quic(quic::Handle),
+    Fcgi(fcgi::Handle),
 }
 
 macro_rules! each {
@@ -26,6 +28,7 @@ macro_rules! each {
         match $handle {
             Handle::H2($inner) => $body,
             Handle::Quic($inner) => $body,
+            Handle::Fcgi($inner) => $body,
         }
     };
 }
@@ -51,6 +54,7 @@ impl Handle {
         match self {
             Handle::H2(h) => h.probe(),
             Handle::Quic(_) => None,
+            Handle::Fcgi(h) => h.probe(),
         }
     }
 
@@ -77,6 +81,7 @@ impl Handle {
             }
             // C's HTTP/3 has no `http-send-name-header`.
             Handle::Quic(h) => h.send_head(message, max_headers, inactivity).await,
+            Handle::Fcgi(h) => h.send_head(message, server_name, inactivity).await,
         }
     }
 
@@ -88,18 +93,39 @@ impl Handle {
         max_headers: usize,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        each!(self, h => h.send_body(message, drop_trailers, max_headers, inactivity).await)
+        match self {
+            Handle::H2(h) => {
+                h.send_body(message, drop_trailers, max_headers, inactivity)
+                    .await
+            }
+            Handle::Quic(h) => {
+                h.send_body(message, drop_trailers, max_headers, inactivity)
+                    .await
+            }
+            // FastCGI has no trailers.
+            Handle::Fcgi(h) => h.send_body(message, inactivity).await,
+        }
     }
 
     /// Closes our side.
     pub fn finish_writing(&self) {
-        each!(self, h => h.finish_writing())
+        match self {
+            Handle::H2(h) => h.finish_writing(),
+            Handle::Quic(h) => h.finish_writing(),
+            // The request has ended by now, or is given up with the stream
+            // (`fcgi_do_shutw`).
+            Handle::Fcgi(_) => {}
+        }
     }
 
     /// Moves what has arrived of the response into `message`, `limit` bytes
     /// of its body at most.
     pub fn take(&self, message: &mut Message, tunnel: bool, limit: usize) -> Taken {
-        each!(self, h => h.take(message, tunnel, limit))
+        match self {
+            Handle::H2(h) => h.take(message, tunnel, limit),
+            Handle::Quic(h) => h.take(message, tunnel, limit),
+            Handle::Fcgi(h) => h.take(message, limit),
+        }
     }
 
     /// Waits until there is something to take.
@@ -118,12 +144,29 @@ impl Handle {
 
     /// Whether the server closed a tunnel cleanly.
     pub fn ended(&self) -> bool {
-        each!(self, h => h.ended())
+        match self {
+            Handle::H2(h) => h.ended(),
+            Handle::Quic(h) => h.ended(),
+            Handle::Fcgi(h) => h.complete(),
+        }
     }
 
     /// The server named the length of its body.
     pub fn content_length(&self) -> Option<u64> {
-        each!(self, h => h.content_length())
+        match self {
+            Handle::H2(h) => h.content_length(),
+            Handle::Quic(h) => h.content_length(),
+            Handle::Fcgi(h) => Some(h.body_len()),
+        }
+    }
+
+    /// What is known of the response's framing, for one which HTTP/1's parser
+    /// read.
+    pub fn parser_flags(&self) -> Option<hap_http::h1::MsgFlags> {
+        match self {
+            Handle::H2(_) | Handle::Quic(_) => None,
+            Handle::Fcgi(h) => Some(h.parser_flags()),
+        }
     }
 
     /// The hardening conditions met in the response.

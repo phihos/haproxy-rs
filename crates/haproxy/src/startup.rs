@@ -51,6 +51,8 @@ pub struct Start<'a> {
     pub hardening: hap_config::sections::hardening::Profiles,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
+    /// The `fcgi-app` sections.
+    pub fcgi_apps: hap_config::sections::fcgi_app::FcgiApps,
     /// The `ring` sections.
     pub rings: Vec<hap_config::sections::ring::Ring>,
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
@@ -91,6 +93,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         userlists,
         hardening,
         caches,
+        fcgi_apps,
         rings,
         forwards,
         log_profiles,
@@ -437,6 +440,11 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         forwards,
         profiles: log_profiles,
         loggers,
+        applications: fcgi_apps
+            .list
+            .iter()
+            .flat_map(|a| a.loggers.clone())
+            .collect(),
     };
     let list = std::mem::take(&mut proxies.list);
     let http_clients = std::mem::take(&mut proxies.http_clients);
@@ -481,6 +489,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         userlists,
         hardening,
         caches,
+        fcgi_apps,
         default_filters,
         proxies: list,
         runtime: Some(Box::new(runtime)),

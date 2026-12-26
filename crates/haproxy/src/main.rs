@@ -411,6 +411,7 @@ fn finish(
         userlists: std::mem::take(&mut parser.sections.userlists),
         hardening: std::mem::take(&mut parser.sections.hardening),
         caches: std::mem::take(&mut parser.sections.caches.list),
+        fcgi_apps: std::mem::take(&mut parser.sections.fcgi_apps),
         rings: std::mem::take(&mut parser.sections.rings.list),
         forwards: std::mem::take(&mut parser.sections.log_forwards.list),
         log_profiles: std::mem::take(&mut parser.sections.log_profiles.list),

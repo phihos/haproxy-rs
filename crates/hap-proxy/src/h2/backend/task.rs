@@ -19,7 +19,7 @@ use crate::runtime::counters::h2;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
-use crate::server::mux::Server;
+use crate::server::mux::{self, Server};
 
 /// A connection without streams on its way to the stream which takes it.
 pub struct Parked {
@@ -281,7 +281,9 @@ fn hand_over(server: &Server, link: &Link, transport: Moving, claim: Claim) {
         output: Vec::new(),
     };
     // Nobody waits any more: the connection goes with the reply.
-    let _ = claim.reply.send(Handed::Multiplexed(Box::new(parked)));
+    let _ = claim
+        .reply
+        .send(Handed::Multiplexed(Box::new(mux::Parked::H2(parked))));
 }
 
 /// HTTP/2 on the connection of a health check.
@@ -612,7 +614,9 @@ async fn run(
         output: output.split_off(written),
     };
     // Nobody waits any more: the connection goes with the reply.
-    let _ = claim.reply.send(Handed::Multiplexed(Box::new(parked)));
+    let _ = claim
+        .reply
+        .send(Handed::Multiplexed(Box::new(mux::Parked::H2(parked))));
 }
 
 /// Takes the name of a parked connection off the lists.

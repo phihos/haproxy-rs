@@ -1,0 +1,455 @@
+//! One request of a FastCGI connection, as the proxy's stream uses it. The
+//! two directions run side by side and share it.
+//! C: mux_fcgi.c: fcgi_snd_buf, fcgi_rcv_buf, fcgi_shut, fcgi_detach
+
+use std::cell::{Cell, RefCell};
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::time::Duration;
+
+use hap_http::fcgi::{
+    Captures, MAX_CONTENT, Request, kind, put_begin_request, put_record, request_params, status,
+};
+use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::message::{Block, LineFlags, Message};
+use hap_sample::logformat::LogAddress;
+use hap_tls::connection::ConnectionData;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+use super::{Conn, Link, Phase, Stream};
+use crate::h2::backend::Taken;
+use crate::runtime::ThreadInfo;
+use crate::server::ServerMux;
+use crate::server::mux::Server;
+use crate::stream::client::SendError;
+
+/// What an application is told of the client's connection.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Client {
+    /// The addresses as `src` and `dst` see them; `None` for a unix socket.
+    pub source: Option<SocketAddr>,
+    pub destination: Option<SocketAddr>,
+    pub https: bool,
+}
+
+pub struct Handle {
+    server: Rc<Server>,
+    /// The connection, which `server` holds too.
+    link: Link,
+    /// That of the stream and of the connection.
+    thread: ThreadInfo,
+    /// 0 until the request head has gone out.
+    sid: Rc<Cell<u32>>,
+    client: RefCell<Client>,
+    /// Told when the head has gone, or will not.
+    sent: Notify,
+    /// The request cannot go out any more.
+    refused: Cell<bool>,
+    /// What came of the response so far.
+    seen: Cell<(MsgFlags, u64)>,
+}
+
+/// The text and port of an end of the client's connection.
+fn end(address: Option<SocketAddr>) -> (Vec<u8>, u16) {
+    match address {
+        Some(a) => (hap_core::ip::format_ip(a.ip()).into_bytes(), a.port()),
+        None => (b"unix".to_vec(), 0),
+    }
+}
+
+impl Handle {
+    pub(super) fn new(server: Rc<Server>, link: Link, thread: ThreadInfo) -> Handle {
+        Handle {
+            server,
+            link,
+            thread,
+            sid: Rc::default(),
+            client: RefCell::default(),
+            sent: Notify::new(),
+            refused: Cell::new(false),
+            seen: Cell::new((MsgFlags(0), 0)),
+        }
+    }
+
+    /// Says whose request it is, before its head is sent.
+    pub fn describe(&self, client: Client) {
+        *self.client.borrow_mut() = client;
+    }
+
+    pub fn server(&self) -> &Rc<Server> {
+        &self.server
+    }
+
+    pub(crate) fn glitches(&self) -> Arc<AtomicU32> {
+        Arc::default()
+    }
+
+    pub(crate) fn mux(&self) -> ServerMux {
+        ServerMux::Fcgi(self.link.clone(), self.sid.clone())
+    }
+
+    pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
+        probe(&self.link)
+    }
+
+    pub fn tls(&self) -> Option<Arc<ConnectionData>> {
+        self.link
+            .borrow()
+            .listing
+            .as_ref()
+            .and_then(|s| s.lease.as_ref())
+            .and_then(|l| l.tls.clone())
+    }
+
+    pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
+        self.link
+            .borrow()
+            .listing
+            .as_ref()
+            .and_then(|s| s.lease.as_ref())
+            .map_or((None, None), |l| l.log_addresses)
+    }
+
+    /// Waits until records may be queued.
+    async fn room(&self, inactivity: Option<Duration>) -> Result<(), SendError> {
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                if conn.phase == Phase::Closed || conn.failed_write || conn.listing.is_none() {
+                    return Err(SendError::Gone);
+                }
+                let full = conn.out.len() + conn.writing >= conn.bufsize;
+                if conn.phase != Phase::Values && !full {
+                    return Ok(());
+                }
+                conn.writable.clone()
+            };
+            let notified = notify.notified();
+            match inactivity {
+                Some(limit) => timeout(limit, notified)
+                    .await
+                    .map_err(|_| SendError::TimedOut)?,
+                None => notified.await,
+            }
+        }
+    }
+
+    /// Sends the head at the start of `message`, which is taken off it, as
+    /// BEGIN_REQUEST and PARAMS.
+    pub async fn send_head(
+        &self,
+        message: &mut Message,
+        server_name: Option<(&[u8], &[u8])>,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let result = match self.room(inactivity).await {
+            Ok(()) => self.head(message, server_name),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            self.refused.set(true);
+        }
+        self.sent.notify_waiters();
+        result
+    }
+
+    fn head(
+        &self,
+        message: &mut Message,
+        server_name: Option<(&[u8], &[u8])>,
+    ) -> Result<(), SendError> {
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let id = u16::try_from((conn.max_id + 1) | 1).map_err(|_| SendError::Gone)?;
+        let line = message.request_line().ok_or(SendError::Unwritable)?;
+        // The application is told the length of what it gets.
+        if !line.flags.has(LineFlags::CLEN) && !message.eom() {
+            return Err(SendError::Unwritable);
+        }
+        let (method, version_11) = (line.method, line.flags.has(LineFlags::VER_11));
+        let client = *self.client.borrow();
+        let app = conn.app.clone();
+        let name = server_name.map(|(header, _)| header.to_ascii_lowercase());
+        let captures = |path: &[u8]| {
+            let found = app.path_info.as_ref()?.captures(path)?;
+            let group = |n: usize| found[n].map(|(from, to)| from..to);
+            Some(Captures {
+                script_name: group(1),
+                path_info: group(2),
+            })
+        };
+        let software = [b"HAProxy ", hap_core::version::version().as_bytes()].concat();
+        let with = Request {
+            docroot: &app.docroot,
+            index: &app.index,
+            path_info: app
+                .path_info
+                .is_some()
+                .then_some(&captures as &dyn Fn(&[u8]) -> Option<Captures>),
+            server_name: name.as_deref().zip(server_name.map(|(_, server)| server)),
+            source: Some(end(client.source)),
+            destination: Some(end(client.destination)),
+            https: client.https,
+            software: &software,
+            bufsize: conn.bufsize,
+        };
+        let params = request_params(message, &with).map_err(|_| SendError::Unwritable)?;
+        put_begin_request(&mut conn.out, id, conn.keep_conn);
+        put_record(&mut conn.out, kind::PARAMS, id, &params);
+        put_record(&mut conn.out, kind::PARAMS, id, &[]);
+        let ends = message.eom();
+        while let Some(block) = message.pop_front() {
+            if block == Block::EndOfHeaders {
+                break;
+            }
+        }
+        // Nothing follows the headers.
+        let ended = ends && message.is_empty();
+        if ended {
+            put_record(&mut conn.out, kind::STDIN, id, &[]);
+        }
+        let options = options(&self.server, conn);
+        let stream = Stream {
+            rx: Vec::new(),
+            parser: Parser::fcgi_response(options, method, version_11),
+            sent_end: ended,
+            received_end: false,
+            closed: false,
+            error: false,
+            status: status::REQUEST_COMPLETE,
+            readable: Arc::default(),
+        };
+        conn.streams.insert(id, stream);
+        conn.max_id = i32::from(id);
+        self.sid.set(u32::from(id));
+        conn.wake.notify_one();
+        Ok(())
+    }
+
+    fn id(&self) -> u16 {
+        u16::try_from(self.sid.get()).unwrap_or_default()
+    }
+
+    /// Sends what follows the head as STDIN. Trailers are dropped.
+    pub async fn send_body(
+        &self,
+        message: &mut Message,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        let id = self.id();
+        let ended = message.eom();
+        while let Some(block) = message.pop_front() {
+            let (Block::Data(data) | Block::Tunnel(data)) = block else {
+                continue;
+            };
+            for part in data.chunks(MAX_CONTENT) {
+                if !self.wanted(id) {
+                    break;
+                }
+                self.room(inactivity).await?;
+                let mut conn = self.link.borrow_mut();
+                put_record(&mut conn.out, kind::STDIN, id, part);
+                conn.wake.notify_one();
+            }
+        }
+        if ended && self.wanted(id) {
+            self.room(inactivity).await?;
+            let mut conn = self.link.borrow_mut();
+            put_record(&mut conn.out, kind::STDIN, id, &[]);
+            if let Some(stream) = conn.streams.get_mut(&id) {
+                stream.sent_end = true;
+            }
+            conn.wake.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Whether the application still takes the request.
+    fn wanted(&self, id: u16) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&id)
+            .is_some_and(|s| !s.closed && !s.sent_end)
+    }
+
+    /// Waits for the head to have gone out, for good or not.
+    async fn head_sent(&self) {
+        loop {
+            let sent = self.sent.notified();
+            if self.sid.get() != 0 || self.refused.get() {
+                return;
+            }
+            sent.await;
+        }
+    }
+
+    /// Moves what has arrived of the response into `message`, `limit` bytes
+    /// in it at most.
+    pub fn take(&self, message: &mut Message, limit: usize) -> Taken {
+        let id = self.id();
+        if id == 0 {
+            return if self.refused.get() {
+                Taken::Failed
+            } else {
+                Taken::Nothing
+            };
+        }
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let over = conn.over();
+        let Some(stream) = conn.streams.get_mut(&id) else {
+            return Taken::Failed;
+        };
+        let held = message.used();
+        let mut stuck = true;
+        if !stream.parser.is_done() && !stream.rx.is_empty() {
+            let room = limit.saturating_sub(held);
+            let Ok(parsed) = stream.parser.parse(&mut stream.rx, message, room) else {
+                return Taken::Invalid;
+            };
+            stream.rx.drain(..parsed.consumed);
+            stuck = parsed.consumed == 0 && !parsed.congested;
+            if parsed.consumed != 0 {
+                conn.wake.notify_one();
+            }
+        }
+        let done = stream.parser.is_done();
+        // Nothing may follow a response.
+        if done && !stream.rx.is_empty() {
+            return Taken::Invalid;
+        }
+        let mut something = message.used() != held;
+        if !done && stream.received_end && stuck && stream.rx.is_empty() {
+            something |= stream.parser.end_of_input(message);
+        }
+        self.seen
+            .set((stream.parser.flags(), stream.parser.body_len()));
+        if something {
+            Taken::Something
+        } else if !done && (stream.error || stuck && (stream.received_end || over)) {
+            Taken::Failed
+        } else {
+            Taken::Nothing
+        }
+    }
+
+    /// Whether something of the response waits to be taken, or nothing more
+    /// will come.
+    fn arrived(&self) -> Option<Arc<Notify>> {
+        let conn = self.link.borrow();
+        let stream = conn.streams.get(&self.id())?;
+        let waiting = stream.rx.is_empty() && !stream.received_end && !stream.error && !conn.over();
+        waiting.then(|| stream.readable.clone())
+    }
+
+    /// Waits until there is something to take.
+    pub async fn readable(&self) {
+        if self.sid.get() == 0 {
+            self.head_sent().await;
+            if self.sid.get() == 0 {
+                return;
+            }
+        }
+        // What is there and was not taken has no room yet, or is not whole.
+        if self.has_more() {
+            let readable = self
+                .link
+                .borrow()
+                .streams
+                .get(&self.id())
+                .map(|s| s.readable.clone());
+            match readable {
+                Some(notify) => notify.notified().await,
+                None => std::future::pending().await,
+            }
+            return;
+        }
+        while let Some(notify) = self.arrived() {
+            notify.notified().await;
+        }
+    }
+
+    pub fn has_more(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id())
+            .is_some_and(|s| !s.rx.is_empty())
+    }
+
+    /// Whether the response is through.
+    pub fn complete(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id())
+            .is_some_and(|s| s.parser.is_done() && s.rx.is_empty())
+    }
+
+    pub fn parser_flags(&self) -> MsgFlags {
+        self.seen.get().0
+    }
+
+    /// The length of the body, as named or as seen.
+    pub fn body_len(&self) -> u64 {
+        self.seen.get().1
+    }
+
+    pub fn hardening(&self) -> (Hardening, Hardening) {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id())
+            .map_or_else(Default::default, |s| s.parser.hardening_report())
+    }
+}
+
+/// How the response is parsed: as leniently as `global` ever allows, with no
+/// hardening.
+fn options(server: &Server, conn: &Conn) -> hap_http::h1::Options {
+    let shared = server.shared();
+    hap_http::h1::Options {
+        accept: shared.global.accept_response_violations,
+        hardening: Hardening::NONE,
+        buffer_size: conn.bufsize,
+        ..shared.server_parser
+    }
+}
+
+impl Drop for Handle {
+    /// The stream of the proxy is over: an application which still waits for
+    /// the request is told to give it up.
+    fn drop(&mut self) {
+        let id = self.id();
+        {
+            let mut conn = self.link.borrow_mut();
+            let conn = &mut *conn;
+            if let Some(stream) = conn.streams.remove(&id) {
+                if stream.status == status::CANT_MPX_CONN {
+                    conn.mpxs = false;
+                    conn.limit = 1;
+                } else if matches!(stream.status, status::OVERLOADED | status::UNKNOWN_ROLE) {
+                    conn.keep_conn = false;
+                    conn.phase = Phase::Closed;
+                }
+                let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
+                if usable && !stream.closed && !stream.sent_end {
+                    put_record(&mut conn.out, kind::ABORT_REQUEST, id, &[]);
+                }
+                // The connection may have waited for this stream to take.
+                conn.held_up = false;
+            }
+            conn.attached = conn.attached.saturating_sub(1);
+            conn.writable.notify_waiters();
+            conn.wake.notify_one();
+        }
+        self.server.detached(self.thread);
+    }
+}
+
+/// To ask the system about the connection, once there is one.
+pub(crate) fn probe(link: &Link) -> Option<hap_net::Probe> {
+    let conn = link.try_borrow().ok()?;
+    let lease = conn.listing.as_ref().and_then(|s| s.lease.as_ref());
+    lease.and_then(|l| l.probe.clone())
+}

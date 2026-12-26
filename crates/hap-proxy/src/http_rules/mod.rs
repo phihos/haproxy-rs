@@ -207,6 +207,8 @@ pub trait Target: LogContext {
     fn stream_number(&self) -> u32;
     /// The filters of the stream.
     fn filters(&self) -> Option<crate::filters::Filters>;
+    /// Counts a header which there was no room to add.
+    fn count_failed_rewrite(&mut self) {}
     /// What the Lua functions of the stream keep: in the shared state and in the thread's.
     fn lua_contexts(&mut self) -> &mut [hap_lua::api::StreamContext; 2];
     /// What wakes the stream while a Lua function of it waits for something of its own, such as a socket.

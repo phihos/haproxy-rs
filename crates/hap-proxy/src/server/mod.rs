@@ -81,6 +81,8 @@ pub(crate) enum ServerMux {
     /// The stream's number is 0 until the request head has gone out.
     H2(crate::h2::Link, Rc<Cell<u32>>, Rc<Cell<Option<u64>>>),
     Quic(crate::quic::backend::Link, u64, Rc<Cell<Option<u64>>>),
+    /// The request's number is 0 until its head has gone out.
+    Fcgi(crate::fcgi::Link, Rc<Cell<u32>>),
     /// `mode tcp`
     Raw,
 }
@@ -91,6 +93,7 @@ impl ServerMux {
         match self {
             ServerMux::H2(link, ..) => crate::h2::backend::probe(link),
             ServerMux::Quic(link, ..) => crate::quic::backend::probe(link),
+            ServerMux::Fcgi(link, _) => crate::fcgi::probe(link),
             _ => None,
         }
     }
@@ -105,6 +108,7 @@ impl ServerMux {
             ServerMux::Quic(link, id, left) => {
                 crate::quic::backend::facts(link, *id).map(|facts| facts.or_abort(left))
             }
+            ServerMux::Fcgi(link, id) => Some(crate::fcgi::facts(link, id.get())),
             ServerMux::Raw => Some(MuxFacts::raw()),
         }
     }
@@ -117,6 +121,7 @@ impl std::fmt::Debug for ServerMux {
             ServerMux::H1(_) => "H1",
             ServerMux::H2(..) => "H2",
             ServerMux::Quic(..) => "Quic",
+            ServerMux::Fcgi(..) => "FCGI",
             ServerMux::Raw => "Raw",
         })
     }

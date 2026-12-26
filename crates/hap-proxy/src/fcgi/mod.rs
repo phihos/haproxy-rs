@@ -1,0 +1,323 @@
+//! FastCGI to servers: a connection carries the requests of one or several
+//! streams at once, each a sequence of records with an identifier. A task
+//! reads and writes them ([`task`]); the streams of the proxy use it through
+//! a [`Handle`]. Connections are listed, shared and kept as those of HTTP/2
+//! are.
+//! C: mux_fcgi.c, fcgi-app.c
+
+mod demux;
+mod filter;
+mod handle;
+mod task;
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use hap_config::proxy::Proxy;
+use hap_config::sections::fcgi_app::FcgiApps;
+use hap_config::{filters::FilterConfig, proxy::logging::Logger};
+use hap_http::h1::Parser;
+use hap_sample::regex::Regex;
+use tokio::sync::Notify;
+
+use crate::runtime::{Shared, ThreadInfo};
+use crate::server::idle::{Lease, Place};
+use crate::server::mux::{Listing, Multiplexed, Server};
+use crate::session::MuxFacts;
+
+pub(crate) use filter::attach as attach_filter;
+pub(crate) use handle::probe;
+pub use handle::{Client, Handle};
+pub use task::{Parked, Pending, resume, start_check, start_connecting};
+
+/// An `fcgi-app` section as the connections of a backend use it.
+#[derive(Debug)]
+pub struct App {
+    pub name: Vec<u8>,
+    pub docroot: Vec<u8>,
+    pub index: Vec<u8>,
+    pub path_info: Option<Arc<Regex>>,
+    /// `option keep-conn`
+    pub keep_conn: bool,
+    /// `option get-values`
+    pub get_values: bool,
+    /// `option mpxs-conns`
+    pub mpxs: bool,
+    /// The requests a connection starts out with (`max-reqs`).
+    pub max_reqs: u32,
+    /// `log-stderr`
+    pub loggers: Vec<Logger>,
+}
+
+/// The application of each backend, by its index.
+pub(crate) fn of_backends<'a>(
+    proxies: impl Iterator<Item = &'a Proxy>,
+    apps: &FcgiApps,
+) -> Vec<Option<Arc<App>>> {
+    proxies
+        .map(|proxy| {
+            let name = proxy.filters.all.iter().find_map(|f| match &f.config {
+                FilterConfig::Fcgi(filter) => Some(&filter.app),
+                _ => None,
+            })?;
+            let app = apps.find(name)?;
+            // Without a way to learn better, one request at a time.
+            let max_reqs = if app.mpxs_conns || app.get_values {
+                app.max_reqs
+            } else {
+                1
+            };
+            Some(Arc::new(App {
+                name: app.name.clone(),
+                docroot: app.docroot.clone().unwrap_or_default(),
+                index: app.index.clone().unwrap_or_default(),
+                path_info: app.path_info.clone(),
+                keep_conn: app.keep_conn,
+                get_values: app.get_values,
+                mpxs: app.mpxs_conns,
+                max_reqs,
+                loggers: app.loggers.clone(),
+            }))
+        })
+        .collect()
+}
+
+/// A connection, shared by its task and the streams on it.
+pub type Link = Rc<RefCell<Conn>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// The application has not answered GET_VALUES.
+    Values,
+    Open,
+    /// Nothing more is read or sent.
+    Closed,
+}
+
+/// One request on the connection.
+struct Stream {
+    /// What the application wrote and the stream has not taken yet.
+    rx: Vec<u8>,
+    parser: Parser,
+    /// The empty STDIN record has been queued.
+    sent_end: bool,
+    /// STDOUT has ended, or the request has.
+    received_end: bool,
+    /// END_REQUEST has come: records for it are ignored.
+    closed: bool,
+    /// The application's END_REQUEST could not be read.
+    error: bool,
+    /// The protocol status of END_REQUEST.
+    status: u8,
+    readable: Arc<Notify>,
+}
+
+pub struct Conn {
+    app: Arc<App>,
+    /// `None` once the connection has been given away.
+    pub(crate) listing: Option<Listing>,
+    /// `tune.bufsize`
+    bufsize: usize,
+    phase: Phase,
+    keep_conn: bool,
+    mpxs: bool,
+    /// Streams which may be open at once (`streams_limit`).
+    limit: u32,
+    /// The highest identifier used, -1 before the first.
+    max_id: i32,
+    streams: BTreeMap<u16, Stream>,
+    /// Streams attached, with a request or not (`nb_sc`).
+    attached: u32,
+    /// Streams the connection has had (`stream_cnt`).
+    stream_count: u32,
+    /// `max-reuse`
+    max_reuse: i32,
+    /// The TCP connection is not there yet.
+    unconnected: bool,
+    /// Records waiting to be written, and the bytes of those on their way.
+    out: Vec<u8>,
+    writing: usize,
+    /// The read side has ended or writing has failed.
+    ended: bool,
+    failed_write: bool,
+    /// The record being read.
+    record: Option<demux::Record>,
+    /// The demultiplexer waits for a stream to make room.
+    held_up: bool,
+    /// Has the task look at the connection.
+    wake: Arc<Notify>,
+    /// Told when there may be room to write, or never will be.
+    writable: Arc<Notify>,
+}
+
+/// GET_VALUES with the two settings asked for.
+fn get_values() -> Vec<u8> {
+    let mut pairs = Vec::new();
+    hap_http::fcgi::put_param(&mut pairs, b"FCGI_MAX_REQS", b"");
+    hap_http::fcgi::put_param(&mut pairs, b"FCGI_MPXS_CONNS", b"");
+    let mut out = Vec::new();
+    hap_http::fcgi::put_record(&mut out, hap_http::fcgi::kind::GET_VALUES, 0, &pairs);
+    out
+}
+
+impl Conn {
+    fn new(app: Arc<App>, bufsize: usize, max_reuse: i32, listing: Listing) -> Conn {
+        let (phase, out) = if app.get_values {
+            (Phase::Values, get_values())
+        } else {
+            (Phase::Open, Vec::new())
+        };
+        Conn {
+            keep_conn: app.keep_conn,
+            mpxs: app.mpxs,
+            limit: app.max_reqs,
+            app,
+            listing: Some(listing),
+            bufsize,
+            phase,
+            max_id: -1,
+            streams: BTreeMap::new(),
+            attached: 0,
+            stream_count: 0,
+            max_reuse,
+            unconnected: false,
+            out,
+            writing: 0,
+            ended: false,
+            failed_write: false,
+            record: None,
+            held_up: false,
+            wake: Arc::default(),
+            writable: Arc::default(),
+        }
+    }
+
+    /// Identifiers not used yet.
+    fn ids_left(&self) -> u32 {
+        (i32::from(u16::MAX) - self.max_id).unsigned_abs() / 2
+    }
+
+    /// How many more streams it takes (`fcgi_avail_streams`).
+    fn available(&self) -> u32 {
+        let closing = self.listing.as_ref().is_none_or(|l| l.closed || l.closing);
+        if closing || self.phase == Phase::Closed || self.failed_write {
+            return 0;
+        }
+        let mut free = self
+            .limit
+            .saturating_sub(self.attached)
+            .min(self.ids_left());
+        if free > 0 && self.max_reuse >= 0 {
+            let max = self.max_reuse.unsigned_abs();
+            let left = if self.stream_count <= max {
+                max - self.stream_count + 1
+            } else {
+                0
+            };
+            free = free.min(left);
+        }
+        free
+    }
+
+    /// Whether it is of no more use once its streams are gone
+    /// (`fcgi_conn_is_dead`).
+    fn is_done_for(&self) -> bool {
+        self.listing.as_ref().is_some_and(|l| l.closed)
+            || self.ended
+            || self.failed_write
+            || self.phase == Phase::Closed
+            || !self.keep_conn
+            || self.ids_left() == 0
+    }
+
+    /// Whether nothing more will come from the application.
+    fn over(&self) -> bool {
+        self.phase == Phase::Closed || self.ended && !self.held_up
+    }
+
+    fn wake_streams(&mut self) {
+        for stream in self.streams.values() {
+            stream.readable.notify_one();
+        }
+        self.writable.notify_waiters();
+    }
+
+    /// Ends the protocol on the connection.
+    fn close(&mut self) {
+        self.phase = Phase::Closed;
+        self.wake_streams();
+    }
+}
+
+impl Multiplexed for Conn {
+    fn listing(&self) -> Option<&Listing> {
+        self.listing.as_ref()
+    }
+
+    fn listing_mut(&mut self) -> Option<&mut Listing> {
+        self.listing.as_mut()
+    }
+
+    fn room(&self) -> u32 {
+        self.available()
+    }
+
+    fn done_for(&self) -> bool {
+        self.is_done_for()
+    }
+
+    fn attached(&self) -> usize {
+        self.attached as usize
+    }
+
+    fn is_unconnected(&self) -> bool {
+        self.unconnected
+    }
+
+    fn fail_silently(&mut self) {
+        self.failed_write = true;
+    }
+
+    fn wake(&self) {
+        self.wake.notify_one();
+    }
+}
+
+/// Takes a stream of the connection (`fcgi_attach`).
+pub fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Option<Handle> {
+    {
+        let mut conn = link.borrow_mut();
+        if conn.available() < 1 {
+            return None;
+        }
+        conn.attached += 1;
+        conn.stream_count += 1;
+    }
+    Some(Handle::new(server.clone(), link.clone(), thread))
+}
+
+/// What a connection of `place` starts from.
+fn connection(shared: &Shared, place: Place, lease: Option<Lease>, max_reuse: i32) -> Option<Conn> {
+    let app = shared.fcgi.get(place.backend)?.clone()?;
+    let bufsize = shared.global.tune.bufsize as usize;
+    let listing = Listing::new(place, lease);
+    Some(Conn::new(app, bufsize, max_reuse, listing))
+}
+
+/// What the fetches ask of the connection and of its request `id`
+/// (`fcgi_ctl`, `fcgi_sctl`).
+pub(crate) fn facts(link: &Link, id: u32) -> MuxFacts {
+    let conn = link.try_borrow();
+    let (streams, limit) = conn.map_or((0, 0), |c| (c.attached, c.limit));
+    MuxFacts {
+        http: Some(1),
+        id: id.into(),
+        abort: None,
+        streams,
+        limit,
+    }
+}

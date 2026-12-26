@@ -32,6 +32,19 @@ use crate::runtime::Shared;
 use crate::stream::context::Entities;
 use hap_sample::Entity;
 
+/// Whether the request's body is waited for before the rules of `proxy`:
+/// `option http-buffer-request` says so, and so does an `fcgi-app`, whose
+/// application is told the length.
+pub(crate) fn buffers_requests(proxy: &Proxy) -> bool {
+    proxy.options.on.contains(Flags::HTTP_BUFFER_REQUEST)
+        || proxy.mode == Mode::Http
+            && proxy
+                .filters
+                .all
+                .iter()
+                .any(|f| matches!(f.config, FilterConfig::Fcgi(_)))
+}
+
 /// The filters of a stream, shared by its two directions.
 pub(crate) type Filters = Rc<Chain>;
 
@@ -200,8 +213,7 @@ impl Chain {
             analysers
                 .remove(ana::REQ_INSPECT_BE | ana::REQ_HTTP_PROCESS_BE | ana::REQ_FLT_START_BE);
         }
-        let buffers = |p: &Proxy| p.options.on.contains(Flags::HTTP_BUFFER_REQUEST);
-        if !buffers(frontend) && buffers(backend) {
+        if !buffers_requests(frontend) && buffers_requests(backend) {
             analysers.add(ana::REQ_HTTP_BODY);
         }
         let response = fe.response | be.response;
@@ -364,8 +376,7 @@ impl Chain {
                         spoe::attach(shared, config, &proxy.name, &self.poke)
                     }
                     _ if !http => None,
-                    // A start refuses `fcgi-app`, whose filter does not run yet.
-                    FilterConfig::Fcgi(_) => None,
+                    FilterConfig::Fcgi(config) => Some(crate::fcgi::attach_filter(config)),
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)

@@ -802,11 +802,15 @@ impl<'a, R: Recorder> Run<'a, R> {
             Some(mux) => mux.name == "h2",
             None => offered && backend::negotiated(&connection),
         };
-        if h2 && self.http() {
-            let place = Place {
-                backend: self.ctx.backend,
-                server: self.ctx.server,
-            };
+        let fcgi = mux.is_some_and(|mux| mux.name == "fcgi");
+        let place = Place {
+            backend: self.ctx.backend,
+            server: self.ctx.server,
+        };
+        if fcgi && self.http() {
+            let check = crate::fcgi::start_check(shared, connection, place);
+            self.h2 = check.map(|server| (server, None));
+        } else if h2 && self.http() {
             self.h2 = Some((backend::start_check(shared, connection, place), None));
         } else {
             self.connection = Some(connection);

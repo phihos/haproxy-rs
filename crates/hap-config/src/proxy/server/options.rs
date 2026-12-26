@@ -729,7 +729,7 @@ fn proto(t: &mut Target) -> Result<(), Problem> {
         return fatal(msg!("'{}' :  unknown MUX protocol '{}'", keyword, name));
     };
     t.settings.mux = Some(mux);
-    if !matches!(mux.name, "h1" | "h2" | "none" | "qmux") {
+    if !matches!(mux.name, "h1" | "h2" | "fcgi" | "none" | "qmux") {
         let what = msg!("server proto {}", mux.name);
         t.context.not_served(what.as_slice());
     }
