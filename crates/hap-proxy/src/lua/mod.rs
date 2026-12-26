@@ -39,6 +39,23 @@ use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
 use crate::runtime::Shared;
 
+/// One of the `jobs` a soft stop waits for.
+struct Job(Arc<Shared>);
+
+impl Job {
+    fn new(shared: &Arc<Shared>) -> Job {
+        shared.jobs.fetch_add(1, Ordering::AcqRel);
+        Job(shared.clone())
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.0.jobs.fetch_sub(1, Ordering::AcqRel);
+        self.0.released.notify_waiters();
+    }
+}
+
 /// Sleeps until something a function of a stream waits for has happened; for ever while it has nothing to
 /// wait for.
 pub(crate) async fn signalled(signal: Option<Arc<Waker>>) {

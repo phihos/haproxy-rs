@@ -14,9 +14,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep, sleep_until};
 
-use super::eprint_bytes;
 use super::events::Waker;
-use crate::runtime::Shared;
+use super::{Job, eprint_bytes};
+use crate::runtime::{Shared, State};
 
 /// `retries` of the `LUA-SOCKET` proxy.
 const ATTEMPTS: u32 = 4;
@@ -113,8 +113,9 @@ async fn handshake(shared: &Shared, transport: &mut Transport) -> bool {
     true
 }
 
-/// The stream C makes for a connection of a script, in the counts of the process.
-struct Counted(Arc<Shared>);
+/// The stream C makes for a connection of a script, in the counts of the process. A soft stop waits for its
+/// session.
+struct Counted(Arc<Shared>, #[expect(dead_code, reason = "held until the stream ends")] Job);
 
 impl Counted {
     fn new(shared: &Arc<Shared>) -> Counted {
@@ -124,7 +125,7 @@ impl Counted {
         totals.current_streams += 1;
         drop(totals);
         shared.logs.requests.fetch_add(1, Ordering::Relaxed);
-        Counted(shared.clone())
+        Counted(shared.clone(), Job::new(shared))
     }
 }
 
@@ -141,8 +142,17 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
     let shared = shared.clone();
     let counted = Counted::new(&shared);
     spawn_local(async move {
-        if let Some(transport) = established(&shared, &socket, &waker, to).await {
-            drive(&shared, &socket, &waker, transport, to).await;
+        // `hard-stop-after` shuts the stream like any other. One made after that is left alone.
+        let mut process = shared.state.subscribe();
+        let late = *process.borrow_and_update() == State::HardStop;
+        let stream = async {
+            if let Some(transport) = established(&shared, &socket, &waker, to).await {
+                drive(&shared, &socket, &waker, transport, to).await;
+            }
+        };
+        tokio::select! {
+            () = stream => {}
+            _ = process.wait_for(|&s| s == State::HardStop), if !late => {}
         }
         let mut state = socket.lock();
         state.phase = Phase::Gone;
@@ -150,8 +160,9 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
         state.output_over = true;
         state.output = Default::default();
         drop(state);
-        drop(counted);
+        // The script is woken first: the thread ends with its last job.
         socket.wake_script();
+        drop(counted);
     });
 }
 
@@ -364,6 +375,8 @@ async fn drive(
                     state.output.clear();
                 }
                 if reading {
+                    // C: the stream has given up this side, so a close is not followed by a wait for the server.
+                    ended = true;
                     state.input_over = true;
                 }
                 drop(state);

@@ -21,3 +21,13 @@ Traps:
 - A chrooted process (the default for root) cannot open `/dev/null` any more. Open it before.
 - Rust's stack-overflow handler swallows the first `SIGSEGV` or `SIGBUS` which is sent; `main` sets both back to the
   default. A new binary of the workspace which is signalled in a comparison needs the same.
+
+## When does the old process end
+
+    python3 -B scripts/softstop.py <reference haproxy> <ours> [case.lua...]
+
+Each case of `softstop/` starts both, keeps something open (a script's socket, a subscription, a waiting command),
+sends `SIGUSR1` and reports how long the process lives and what it says. What holds C's process is `jobs`:
+sessions (those of Lua sockets and of the httpclient too) and every asynchronous event subscription until its end
+has been handled; `hard-stop-after` shuts the streams. A CLI connection whose client does not close stays until
+`stats timeout` in C (ours does not yet keep it): a driver must close it, or C never ends for a reason of its own.

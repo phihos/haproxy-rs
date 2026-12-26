@@ -1,0 +1,5 @@
+core.register_task(function()
+  local p = core.get_patref("virt@m")
+  p:event_sub({"PAT_REF_ADD"}, function(ev) core.log(core.info, "ev "..ev) core.sleep(4) core.log(core.info, "slept") end)
+  p:add("a","b")
+end)

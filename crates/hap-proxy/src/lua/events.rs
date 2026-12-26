@@ -14,14 +14,14 @@ use hap_lua::api::{
 };
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
-use tokio::task::{spawn_local, yield_now};
+use tokio::task::{JoinHandle, spawn_local, yield_now};
 use tokio::time::sleep;
 
 use super::task::TaskHost;
-use super::{host, send_error};
+use super::{Job, host, send_error};
 use crate::checks::Kind;
 use crate::checks::status::Status;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, State};
 use crate::server::state::{Change, Operational, Settings};
 
 /// More than any script means to have; each event is offered to every one.
@@ -397,9 +397,27 @@ pub(super) fn register(shared: &Shared, subscribed: &Subscribed) -> bool {
     taken
 }
 
+/// C: `event_hdl_deinit`: a soft stop ends the subscriptions there are, each after what it has queued. One made
+/// by then stays.
+fn end_at_soft_stop(shared: &Shared, subscription: &Arc<Subscription>) -> Option<JoinHandle<()>> {
+    let mut state = shared.state.subscribe();
+    if *state.borrow_and_update() >= State::Stopping {
+        return None;
+    }
+    let subscription = subscription.clone();
+    Some(spawn_local(async move {
+        if state.wait_for(|&s| s >= State::Stopping).await.is_ok() {
+            subscription.unsubscribe();
+        }
+    }))
+}
+
 pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
     let at = subscribed.state() as usize;
     let subscription = subscribed.subscription.clone();
+    // C: an async subscription is one of the `jobs` until its end has been taken.
+    let _job = Job::new(&shared);
+    let ending = end_at_soft_stop(&shared, &subscription);
     let waker = Arc::new(Waker::default());
     subscription.attend(waker.clone());
     let mut context = StreamContext::default();
@@ -499,6 +517,9 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
         }
         // Others run between two events.
         yield_now().await;
+    }
+    if let Some(ending) = ending {
+        ending.abort();
     }
     shared.lua.events.remove(&subscription);
     if let Some(mut state) = shared.lua.lock(at) {

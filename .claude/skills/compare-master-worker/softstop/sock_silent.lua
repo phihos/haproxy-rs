@@ -1,0 +1,5 @@
+core.register_task(function()
+  local s = core.tcp()
+  core.log(core.info, tostring(s:connect("127.0.0.1", os.getenv("SILENT"))))
+  core.log(core.info, "recv " .. tostring(s:receive("*l")))
+end)
