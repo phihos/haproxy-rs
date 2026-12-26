@@ -1,0 +1,15 @@
+title = "HTTP/1 byte counters as C counts them, BytesOutRate, and the rest of the counters"
+status = "ready"
+priority = 8
+depends_on = ["cli-counters", "term-events"]
+touches = ["crates/hap-proxy/src/runtime/counters.rs", "crates/hap-proxy/src/cli/stats/", "crates/hap-net/src/meter.rs", "crates/hap-proxy/src/stream/transfer.rs"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_done_ff(), h1_fastfwd(), h1_send(), h1_recv()", "src/stats-proxy.c", "include/haproxy/freq_ctr.h"]
+vtc = []
+details = """
+Left by cli-counters; its script is `counters.py` of compare-cli.
+`h1_bytes_in` and `h1_bytes_out`: C counts what its zero-copy forwarding passes on twice (at the consumer when it is handed over and again when it is written, at the producer what was buffered when the forwarding began). Ours counts each byte once, so with bodies larger than a buffer the columns are about half of C's. Copy it under the conditions under which C forwards that way (`tune.disable-fast-forward`, `-dF`, the zero-copy options of each protocol, chunked and with content-length); the amount may differ by what one buffer holds.
+`BytesOutRate` is 0. `TotalBytesOut` leaves out UDP and QUIC. need_connections_current of the exporter: compare. A listener is never WAITING; FULL and a server in NOLB were not tried.
+From server-guid: a server which answers 101 to a request without an upgrade counts hrsp_1xx and req_tot in C, not in ours; counters near the 64-bit maximum, which a `stats-file` can load, must wrap (see whether the debug build ends).
+Left by show errors: a head and an over-long chunk line in one packet, FastCGI flags where the application closes right after its answer, captures on QUIC frontends, a slow reader of a dump whose capture is replaced.
+"""

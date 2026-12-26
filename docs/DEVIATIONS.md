@@ -104,3 +104,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - `show dev` has the build options of our `-vv` and no sections about CPU clusters and thread bindings (`cli-dumps-rest`).
 - Ours differs in the value of a variable whose new content does not fit `tune.vars.*-max-size`: here it is the boolean false.
 - The last-resort 500 answer: whether `http-after-response` rules and `req` variables apply to it was not compared (`stream-details`).
+- Counters (`counters-details`): `h1_bytes_in` and `h1_bytes_out` count each byte once, C counts what its zero-copy forwarding passes on twice; `BytesOutRate` is 0 and `TotalBytesOut` leaves out QUIC. Handshakes of rustls and OpenSSL differ in size, so `TotalBytesOut` differs with TLS.

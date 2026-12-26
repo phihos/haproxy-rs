@@ -38,4 +38,5 @@ From fastcgi: a 502 which follows a response head already received logs 0 bytes,
 Not tried with FastCGI: load over TLS, a QUIC frontend, an application on a unix socket, a client's half close, leaks per way of ending.
 From ocsp-runtime, left by http-client: the internal HTTP client tells the status of a server whose response is cut after the head, C often says 0; `http://[::1]:...` without IPv6 is 500 `IC--` in C, 503 `SC--` after retries in ours.
 From vars-scopes: C skips `http-after-response`, and so keeps the `req` variables, for its constant last-resort 500 answer; ours was not compared there.
+From cli-counters: a client being served and a queued one close at the same time, the served one first: C aborts the queued request (stot 1), ours can still send it to the server (stot 2).
 """
