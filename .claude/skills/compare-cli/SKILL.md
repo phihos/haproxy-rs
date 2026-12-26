@@ -150,3 +150,9 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
   outputs. The sandbox answers connects to 10.255.255.1 itself, so its `connecting` case shows nothing.
 - Without `log` settings which need it, C does not keep the request line, and `show-uri` prints no `uri=`.
 - A reference started through a wrapper such as `strace` survives killing the wrapper: end it by its process id.
+
+## The Prometheus exporter
+
+It reads the same counters as `show stat` and `show info`, so a value which differs is first looked for there.
+`scripts/promex_compare.py <ref port> <our port> <seed> 1500` compares random query strings on two running
+processes. Run `vtest` by hand on its VTC with `-b 8M`: the answer overflows the default log buffer and vtest aborts.

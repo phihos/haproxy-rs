@@ -56,11 +56,58 @@ fn name_and_description(at: usize) -> (&'static str, &'static str) {
     }
 }
 
+mod cells {
+    use super::Field;
+
+    /// The values of a line: one for each column, or for the one column which is wanted. Nothing
+    /// else can write them, so that no column can be written past the one.
+    pub(super) struct Cells {
+        fields: Vec<Option<Field>>,
+        only: Option<usize>,
+    }
+
+    impl Cells {
+        pub(super) fn new(columns: usize, only: Option<usize>) -> Cells {
+            let fields = vec![None; only.map_or(columns, |_| 1)];
+            Cells { fields, only }
+        }
+
+        /// The one column which is wanted.
+        pub(super) fn only(&self) -> Option<usize> {
+            self.only
+        }
+
+        pub(super) fn put(&mut self, at: usize, field: Option<Field>) {
+            match self.only {
+                None => self.fields[at] = field,
+                Some(only) if only == at => self.fields[0] = field,
+                Some(_) => {}
+            }
+        }
+
+        pub(super) fn get(&self, at: usize) -> Option<&Field> {
+            match self.only {
+                None => self.fields.get(at)?.as_ref(),
+                Some(only) => self.fields[0].as_ref().filter(|_| only == at),
+            }
+        }
+
+        /// All of them, in the order of the columns.
+        pub(super) fn all(&self) -> &[Option<Field>] {
+            &self.fields
+        }
+
+        /// The value of a line which was asked for one column.
+        pub(super) fn into_one(mut self) -> Option<Field> {
+            self.fields.pop().flatten()
+        }
+    }
+}
+
 /// One line: a value or nothing for each column.
 pub(crate) struct Line {
-    fields: Vec<Option<Field>>,
-    /// The one column which is wanted: `fields` has it alone, and nothing else is worked out.
-    only: Option<usize>,
+    /// With one column wanted, nothing else is worked out.
+    fields: cells::Cells,
     /// `STATS_TYPE_*`, the proxy's number and the object's.
     pub(crate) kind: i32,
     proxy: u32,
@@ -71,8 +118,7 @@ impl Line {
     fn new(proxy: &Proxy, kind: i32, id: u32, only: Option<usize>) -> Line {
         let extra: usize = EXTRA.iter().map(|(group, ..)| group.len()).sum();
         let mut line = Line {
-            fields: vec![None; only.map_or(PROXY.len() + extra, |_| 1)],
-            only,
+            fields: cells::Cells::new(PROXY.len() + extra, only),
             kind,
             proxy: proxy.uuid,
             id,
@@ -96,27 +142,20 @@ impl Line {
     }
 
     fn put(&mut self, at: usize, field: Option<Field>) {
-        match self.only {
-            None => self.fields[at] = field,
-            Some(only) if only == at => self.fields[0] = field,
-            Some(_) => {}
-        }
+        self.fields.put(at, field);
     }
 
     fn wants(&self, at: usize) -> bool {
-        self.only.is_none_or(|only| only == at)
+        self.fields.only().is_none_or(|only| only == at)
     }
 
     /// Whether a counter of the protocols is wanted, which follow the proxies' columns.
     fn wants_extra(&self) -> bool {
-        self.only.is_none_or(|only| only >= PROXY.len())
+        self.fields.only().is_none_or(|only| only >= PROXY.len())
     }
 
     fn get(&self, at: usize) -> Option<&Field> {
-        match self.only {
-            None => self.fields.get(at)?.as_ref(),
-            Some(only) => self.fields[0].as_ref().filter(|_| only == at),
-        }
+        self.fields.get(at)
     }
 
     /// Whether the line has a value in column `at`.
@@ -146,7 +185,7 @@ impl Line {
     /// The columns which are counters, where `object` has them and `value`
     /// knows them.
     fn counters(&mut self, object: u8, value: impl Fn(usize) -> Option<Field>) {
-        let range = match self.only {
+        let range = match self.fields.only() {
             Some(only) => only..(only + 1).min(PROXY.len()),
             None => 0..PROXY.len(),
         };
@@ -178,12 +217,15 @@ impl Line {
 
     /// The stapling among them, of a frontend or a listener.
     fn stapled(&mut self, stapled: u64, failed: u64) {
+        if !self.wants_extra() {
+            return;
+        }
         let mut at = PROXY.len();
         for (group, ..) in EXTRA {
             for &(name, _, _) in group {
                 match name {
-                    "ssl_ocsp_staple" => self.fields[at] = count(stapled),
-                    "ssl_failed_ocsp_staple" => self.fields[at] = count(failed),
+                    "ssl_ocsp_staple" => self.put(at, count(stapled)),
+                    "ssl_failed_ocsp_staple" => self.put(at, count(failed)),
                     _ => {}
                 }
                 at += 1;
@@ -550,7 +592,7 @@ fn followed_to_the_end(shared: &Shared, mut at: (usize, usize)) -> (usize, usize
 /// The columns about the health check of a server.
 fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
     let checked = [px::CHKFAIL, px::CHKDOWN, px::HANAFAIL, px::DOWNTIME];
-    let shown = line.only.is_none_or(|only| {
+    let shown = line.fields.only().is_none_or(|only| {
         checked.contains(&only)
             || (px::CHECK_STATUS..=px::CHECK_DURATION).contains(&only)
             || (px::LAST_CHK..=px::AGENT_HEALTH).contains(&only)
@@ -641,7 +683,7 @@ fn agent_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
 
 /// The times of requests and their highest, after `samples` of them.
 fn times(line: &mut Line, c: &Backend, samples: u64) {
-    if !line.only.is_none_or(|only| {
+    if !line.fields.only().is_none_or(|only| {
         (px::QTIME..=px::TTIME).contains(&only) || (px::QT_MAX..=px::TT_MAX).contains(&only)
     }) {
         return;
@@ -763,7 +805,7 @@ fn server_line(
         px::NEED_CONN_EST,
         px::PRIV_IDLE_CUR,
     ];
-    if line.only.is_none_or(|only| idle.contains(&only)) {
+    if line.fields.only().is_none_or(|only| idle.contains(&only)) {
         let connections = run.idle.counts();
         let values = [
             connections.shared(),
@@ -1001,7 +1043,7 @@ pub(crate) fn written(line: &Line) -> impl Iterator<Item = (usize, Option<Named>
         TYPE_SO => LISTENER_WRITES,
         _ => SERVER_WRITES,
     };
-    let columns = PROXY.iter().zip(&line.fields).enumerate();
+    let columns = PROXY.iter().zip(line.fields.all()).enumerate();
     columns
         .filter(move |(at, (column, _))| column.counted != 0 || writes.contains(at))
         .map(|(at, (_, field))| {
@@ -1052,13 +1094,13 @@ pub(crate) fn column(shared: &Shared, at: usize, object: Side, column: usize) ->
         legends: false,
     };
     let only = Some(column);
-    let mut line = match object {
+    let line = match object {
         Side::Frontend => frontend_line(shared, at, now, only),
         Side::Backend => backend_line(shared, at, now, &selection, only),
         Side::Server(number) => server_line(shared, at, number, now, false, only),
         Side::Listener(number) => listener_line(shared, at, number, now, false, only),
     };
-    line.fields.pop().flatten()
+    line.fields.into_one()
 }
 
 /// Which line of a proxy.
@@ -1088,6 +1130,7 @@ pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize
     };
     let present = line
         .fields
+        .all()
         .iter()
         .enumerate()
         .filter_map(|(at, field)| Some((at, field.as_ref()?)));
@@ -1095,7 +1138,7 @@ pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize
     let mut piece = Vec::new();
     match form.format {
         Format::Plain => {
-            for (at, field) in line.fields.iter().enumerate() {
+            for (at, field) in line.fields.all().iter().enumerate() {
                 if let Some(field) = field {
                     piece.clear();
                     field.raw(&mut piece);
