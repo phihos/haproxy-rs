@@ -241,8 +241,8 @@ def idle(c):
     for _ in range(3):
         c.get("/", port="reuse")
     for _ in range(3):
-        c.later(b"GET /slow/300 HTTP/1.1\r\nhost: a\r\n\r\n", port="reuse")
-    time.sleep(0.6)
+        c.later(b"GET /slow/700 HTTP/1.1\r\nhost: a\r\n\r\n", port="reuse")
+    time.sleep(1.2)
     c.get("/", "/", port="reuse", hold=True)
 
 
@@ -279,7 +279,10 @@ def contstats(c):
 
 
 def checks(c):
-    time.sleep(1.2)
+    time.sleep(0.6)
+    # The checks go on with the profile as it has been changed.
+    ask(c.work + "/adm.sock", b"set http-hardening trusted http1.accept.payload-with-any-method on\n")
+    time.sleep(0.6)
 
 
 KINDS = {
@@ -291,7 +294,7 @@ CONFIG = """
 global
     stats socket {dir}/adm.sock level admin
     tune.ssl.default-dh-param 2048
-{globals}
+
 defaults
     mode http
     timeout client 20s
@@ -457,9 +460,6 @@ backend be
 }
 SECTIONS["queued"] = SECTIONS["queue"]
 
-GLOBALS = {"checks": "    set http-hardening trusted http1.accept.payload-with-any-method on\n"}
-
-
 def pem(dir):
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
@@ -496,7 +496,7 @@ def listing(path):
 def run(binary, kind, ports, pemfile):
     dir = tempfile.mkdtemp(prefix="cnt")
     shutil.copy(pemfile, dir + "/c.pem")
-    config = (CONFIG + SECTIONS[kind]).replace("{globals}", GLOBALS.get(kind, "")).format(dir=dir, **ports)
+    config = (CONFIG + SECTIONS[kind]).format(dir=dir, **ports)
     with open(dir + "/a.cfg", "w") as f:
         f.write(config)
     log = open(dir + "/log", "w+b")

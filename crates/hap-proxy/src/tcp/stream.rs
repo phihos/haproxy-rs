@@ -13,7 +13,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::options::Flags;
-use hap_config::proxy::persistence::Reuse;
 use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::Message;
 use hap_net::Transport;
@@ -483,7 +482,8 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             backend: stream.backend,
             server,
         };
-        let private = backend.persistence.reuse == Reuse::Never;
+        // What is no HTTP is the session's own (`connect_server`).
+        let private = true;
         let allowed = state.servers[server].may_connect(line);
         let mut tls = server::tls::attempt(shared, stream, server, &key.proxy);
         // Early data is what of the request is there to be written.

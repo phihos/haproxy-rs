@@ -33,11 +33,13 @@ use super::context::CheckContext;
 use super::expect::{self, About, Eval};
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
+use crate::h1::response_options;
 use crate::h2::backend::{self, Taken};
 use crate::quic::backend as quic;
 use crate::runtime::Shared;
 use crate::server::handle::Handle;
-use crate::server::idle::Place;
+use crate::runtime::counters::H1Connection;
+use crate::server::idle::{Place, Used, count_use};
 use crate::server::mux::Server;
 use crate::server::state::Operational;
 use crate::server::{destination, millis, tls};
@@ -152,6 +154,8 @@ pub struct Run<'a, R: Recorder> {
     pub ctx: CheckContext<'a>,
     recorder: R,
     connection: Option<Transport>,
+    /// The connection among the used ones of the server.
+    used: Option<Used>,
     /// In its place for a check over HTTP/2, and the stream of the request.
     h2: Option<(Rc<Server>, Option<Handle>)>,
     /// The connection of `h2` speaks FastCGI.
@@ -256,6 +260,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             ctx,
             recorder,
             connection: None,
+            used: None,
             h2: None,
             check_over_fcgi: false,
             quic: false,
@@ -369,6 +374,7 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// Closes the connection as C does: a reset, unless the server has closed
     /// or the step says `linger`.
     fn close(&mut self) {
+        self.used = None;
         if let Some((server, stream)) = self.h2.take() {
             server.abort();
             drop(stream);
@@ -689,6 +695,26 @@ impl<'a, R: Recorder> Run<'a, R> {
                 .connect_quic(&address, port, &options, client, name)
                 .await;
         }
+        // Every connection of a check counts among those of its server
+        // (`conn_new`), and HTTP/1 has it from the start unless a handshake
+        // has to say what it speaks.
+        let place = Place {
+            backend: self.ctx.backend,
+            server: self.ctx.server,
+        };
+        self.used = None;
+        self.used = Some(count_use(shared, place));
+        let offered = tls && tls::check_alpn(server, connect).is_some_and(|a| !a.is_empty());
+        let default = connect.default || connect.implicit;
+        let named = if offered {
+            self.check.mux
+        } else {
+            connect.mux.or(self.check.mux.filter(|_| default))
+        };
+        let h1_back = &shared.states[self.ctx.backend].h1_back;
+        let http = self.http();
+        let meter = (http && !offered && named.is_none_or(|m| m.name == "h1"))
+            .then(|| H1Connection::with_stream(h1_back));
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
@@ -850,10 +876,6 @@ impl<'a, R: Recorder> Run<'a, R> {
             None => offered && backend::negotiated(&connection),
         };
         let fcgi = mux.is_some_and(|mux| mux.name == "fcgi");
-        let place = Place {
-            backend: self.ctx.backend,
-            server: self.ctx.server,
-        };
         self.check_over_fcgi = fcgi;
         if fcgi && self.http() {
             let check = crate::fcgi::start_check(shared, connection, place);
@@ -861,6 +883,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         } else if h2 && self.http() {
             self.h2 = Some((backend::start_check(shared, connection, place), None));
         } else {
+            if http {
+                let meter = meter.or_else(|| offered.then(|| H1Connection::with_stream(h1_back)));
+                if let Some(meter) = meter {
+                    connection.set_meter(Some(meter));
+                }
+            }
             self.connection = Some(connection);
         }
         if let Some(limit) = millis(proxy.timeouts.check) {
@@ -1038,7 +1066,15 @@ impl<'a, R: Recorder> Run<'a, R> {
             } else {
                 Method::Options
             };
-            self.parser = Some(Parser::response(self.shared.server_parser, method, None));
+            // What `set http-hardening` says now (`h1s->hdng_chk`).
+            let server = &self.backend().servers[self.ctx.server];
+            let options = response_options(
+                self.shared.server_parser,
+                self.backend(),
+                server.settings.hardening.as_ref(),
+                &self.shared.global,
+            );
+            self.parser = Some(Parser::response(options, method, None));
             self.ctx.response = Some(Message::new(self.shared.message_capacity()));
         }
         if self.quic {
@@ -1341,6 +1377,9 @@ impl<'a, R: Recorder> Run<'a, R> {
 
     /// Runs the steps and closes the connection.
     pub async fn run(mut self) -> (Option<Outcome>, R) {
+        // Each run has a session of its own, which `CumConns` counts
+        // (`session_new`).
+        self.shared.totals.lock().connections += 1;
         let rules = self.rules;
         let mut at = 0;
         let mut stopped = false;

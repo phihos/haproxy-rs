@@ -71,8 +71,16 @@ impl Drop for Open {
     }
 }
 
-/// Counts a connection a stream holds among the used ones of its server.
-struct Used(Arc<Shared>, Place);
+/// Counts a connection a stream or a check holds among the used ones of its
+/// server.
+pub(crate) struct Used(Arc<Shared>, Place);
+
+/// Counts one among the used connections of the server at `place`
+/// (`srv_use_conn`), until what is returned is dropped.
+pub(crate) fn count_use(shared: &Arc<Shared>, place: Place) -> Used {
+    pool(shared, place).lists.lock().count_used();
+    Used(shared.clone(), place)
+}
 
 impl Drop for Used {
     fn drop(&mut self) {
@@ -128,8 +136,7 @@ impl Lease {
             _open: Open::new(shared),
             used: None,
         };
-        pool(shared, place).lists.lock().count_used();
-        lease.used = Some(Used(shared.clone(), place));
+        lease.used = Some(count_use(shared, place));
         if private {
             lease.set_private();
         }

@@ -338,29 +338,43 @@ impl H1 {
 /// One HTTP/1 connection, from when it gets its mux until it is closed. Given
 /// to its transport, it counts the bytes too.
 #[derive(Debug)]
-pub struct H1Connection(Arc<H1>);
+pub struct H1Connection {
+    counters: Arc<H1>,
+    /// One which carries a single request, as that of a health check does.
+    _stream: Option<H1Stream>,
+}
 
 impl H1Connection {
     pub fn new(counters: &Arc<H1>) -> Box<H1Connection> {
         counters.open_connections.fetch_add(1, Ordering::Relaxed);
         counters.connections.fetch_add(1, Ordering::Relaxed);
-        Box::new(H1Connection(counters.clone()))
+        Box::new(H1Connection {
+            counters: counters.clone(),
+            _stream: None,
+        })
+    }
+
+    /// One with a request of its own for as long as it lives.
+    pub fn with_stream(counters: &Arc<H1>) -> Box<H1Connection> {
+        let mut connection = H1Connection::new(counters);
+        connection._stream = Some(H1Stream::new(counters));
+        connection
     }
 }
 
 impl hap_net::Meter for H1Connection {
     fn received(&self, bytes: usize) {
-        self.0.received(bytes as u64);
+        self.counters.received(bytes as u64);
     }
 
     fn sent(&self, bytes: usize) {
-        self.0.sent(bytes as u64);
+        self.counters.sent(bytes as u64);
     }
 }
 
 impl Drop for H1Connection {
     fn drop(&mut self) {
-        self.0.open_connections.fetch_sub(1, Ordering::Relaxed);
+        self.counters.open_connections.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
