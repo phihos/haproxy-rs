@@ -58,11 +58,12 @@ fn target(state: &State, name: &[u8], kind: PayloadKind) -> Result<Vec<u8>, Vec<
         if path == name || with_crt.as_ref() == Some(path) {
             return Ok(path.clone());
         }
+        // C does not get the added `.crt` off the name it prints.
         return Err([
             b"The ongoing transaction is about '",
             &path[..],
             b"' but you are trying to set '",
-            name,
+            with_crt.as_deref().unwrap_or(name),
             b"'\n",
         ]
         .concat());
