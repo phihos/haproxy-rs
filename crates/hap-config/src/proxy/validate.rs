@@ -385,7 +385,8 @@ fn check_all(
     if fatal {
         status |= ErrorCode::ALERT_FATAL;
     }
-    status |= prepare_binds(&proxies.list, system, &mut global.tls, diag);
+    let mode_async = global.ssl.mode_async;
+    status |= prepare_binds(&proxies.list, system, &mut global.tls, mode_async, diag);
     let found = |id: &[u8]| sections.resolvers.find(id).is_some();
     let client = global.httpclient.check_resolvers(found, diag);
     if client.contains(ErrorCode::FATAL) {
@@ -557,6 +558,7 @@ fn prepare_binds(
     proxies: &[Proxy],
     system: &dyn System,
     loaded: &mut Certificates,
+    mode_async: bool,
     diag: &mut Diagnostics,
 ) -> ErrorCode {
     let mut status = ErrorCode::empty();
@@ -569,7 +571,7 @@ fn prepare_binds(
             cli: false,
         };
         for line in &proxy.binds {
-            if bind::prepare(front, line, system, loaded, &mut versions, diag) {
+            if bind::prepare(front, line, system, loaded, &mut versions, mode_async, diag) {
                 status |= ErrorCode::ALERT_FATAL;
             }
         }

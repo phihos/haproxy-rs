@@ -644,7 +644,15 @@ fn check_bind(
     let found = bind::finalize(front, &line, global, &mut Vec::new(), false, diag);
     let mut status = ErrorCode::empty();
     let mut versions = Default::default();
-    if found.errors > 0 || bind::prepare(front, &line, system, certificates, &mut versions, diag) {
+    if found.errors > 0 || bind::prepare(
+            front,
+            &line,
+            system,
+            certificates,
+            &mut versions,
+            global.ssl.mode_async,
+            diag,
+        ) {
         status |= ErrorCode::ALERT_FATAL;
     }
     status

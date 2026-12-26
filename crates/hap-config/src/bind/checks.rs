@@ -389,6 +389,7 @@ pub(crate) fn prepare(
     system: &dyn System,
     certificates: &mut Certificates,
     saved: &mut EntryVersions,
+    mode_async: bool,
     diag: &mut Diagnostics,
 ) -> bool {
     let line = Line { front, bind };
@@ -437,6 +438,9 @@ pub(crate) fn prepare(
     }
     let range = check_versions(&line, diag);
     let mut failed = range == (0, 0);
+    if bind.quic_transport {
+        failed |= check_quic_context(&line, mode_async, diag);
+    }
 
     // One message for all that the contexts lack, the one the line starts
     // with and then each certificate's.
@@ -546,6 +550,42 @@ fn refused_lists(line: &BindTls, entry: Option<&BindTls>) -> Vec<Vec<u8>> {
         Some([head.as_slice(), list, b"' for bind"].concat())
     })
     .collect()
+}
+
+/// The QUIC part of `ssl_initial_ctx()`: whether the lists of the line, which
+/// there stand in for the ones built in, cannot be set.
+fn check_quic_context(line: &Line, mode_async: bool, diag: &mut Diagnostics) -> bool {
+    let said = |what: &str| {
+        let number = msg!(":{}] for ", line.bind.line);
+        cat(&[
+            b"Binding [",
+            &line.bind.file,
+            number.as_slice(),
+            line.front.kind.as_bytes(),
+            b" ",
+            line.front.name,
+            b": ",
+            what.as_bytes(),
+        ])
+    };
+    if mode_async {
+        diag.warning(said("'ssl-mode-async' is not supported with QUIC, ignored."));
+    }
+    let tls = &line.bind.tls;
+    let mut failed = false;
+    if let Some(list) = &tls.ciphersuites
+        && algorithms::ciphersuites(list).is_none()
+    {
+        diag.warning(said("default QUIC cipher suites setting failed."));
+        failed = true;
+    }
+    if let Some(list) = &tls.curves
+        && algorithms::groups(list).is_none()
+    {
+        diag.warning(said("default QUIC cipher curves setting failed."));
+        failed = true;
+    }
+    failed
 }
 
 /// The limits each set of `crt-list` options was last left with. C writes
