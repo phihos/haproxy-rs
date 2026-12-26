@@ -1,0 +1,14 @@
+title = "Network namespaces, and what server-connect left"
+status = "ready"
+priority = 9
+depends_on = ["server-connect"]
+touches = ["crates/hap-net/src/connect.rs", "crates/hap-net/src/sys.rs", "crates/hap-proxy/src/server/connect.rs", "crates/haproxy/src/listeners.rs"]
+subsystems = []
+upstream = ["src/namespace.c", "src/proto_tcp.c: tcp_connect_server()", "src/connection.c: PP2_TYPE_NETNS"]
+vtc = []
+details = """
+`namespace` of a server line (a name or `*`) is refused as not served; see what bind lines and the section `namespace_list` do. It needs the files of the namespaces opened before the chroot, a table for the runtime, peers and rings too, and the PROXY protocol's NETNS value for `*`.
+Peers and ring servers connect with their `source` options, but a bind that fails there is silent: compare with C.
+QUIC servers: neither the report of a failed connect nor transparent binding was compared.
+Not tried: `usesrc` with SPOE and `proto fcgi` servers; `source` and `tcp-md5sig` on health checks, peers and rings; IPv6; L7 retries with `tfo`; leak.py per way of ending; the cost per connection with a release build.
+"""
