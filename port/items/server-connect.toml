@@ -1,5 +1,5 @@
 title = "Connecting to servers: source addresses, SOCKS4, WebSockets"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["server-queues", "tls-backend"]
 touches = ["crates/hap-proxy/src/server/connect.rs"]

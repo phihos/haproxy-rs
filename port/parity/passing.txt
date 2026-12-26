@@ -77,6 +77,7 @@ reg-tests/connection/expect_proxy.vtc
 reg-tests/connection/h2_glitches.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
 reg-tests/connection/http_reuse_always.vtc
+reg-tests/connection/http_reuse_be_transparent.vtc
 reg-tests/connection/http_reuse_conn_hash.vtc
 reg-tests/connection/http_reuse_dispatch.vtc
 reg-tests/connection/http_reuse_never.vtc
@@ -90,6 +91,7 @@ reg-tests/connection/proxy_protocol_tlv_validation.vtc
 reg-tests/connection/reverse_connect_full.vtc
 reg-tests/connection/reverse_server.vtc
 reg-tests/connection/reverse_server_name.vtc
+reg-tests/connection/tcp_md5_signature.vtc
 reg-tests/connection/tcp_to_http_upgrade.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/aes_cbc.vtc

@@ -112,3 +112,4 @@
 {"item": "qmux", "refusals": {}, "lesson": "One enum below the shared streams carried HTTP/3 over TCP without a second multiplexer: find the seam in the existing code before writing a new path."}
 {"item": "http-client", "refusals": {"REGRESSION": 1}, "lesson": "An internal client is a stream with another kind of client end: written against the traits of the stream engine it got rules, retries, logs and reuse without code of its own."}
 {"item": "fastcgi", "refusals": {"REGRESSION": 1}, "lesson": "A scripted peer which echoes a random body shows at once whether a multiplexer mixes streams: send it aborted requests too, and compare the counts with C's."}
+{"item": "server-connect", "refusals": {"REGRESSION": 4}, "lesson": "Whatever makes a server connection belong to one client goes into the key of idle connections first and is tested by servers which answer with the peer address, before the option itself is served."}
