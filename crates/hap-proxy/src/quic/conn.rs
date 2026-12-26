@@ -223,7 +223,7 @@ fn recovery_settings(global: &Global, line: &hap_config::bind::BindLine) -> Sett
 }
 
 /// `tune.streams-elasticity` for a connection of `thread`.
-pub(super) fn elasticity(shared: &Arc<Shared>, thread: ThreadInfo) -> Option<Elasticity> {
+pub(crate) fn elasticity(shared: &Arc<Shared>, thread: ThreadInfo) -> Option<Elasticity> {
     let percent = shared.global.tune.streams_elasticity;
     (percent != 0).then(|| {
         let counted = shared.clone();

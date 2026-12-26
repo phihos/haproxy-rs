@@ -170,11 +170,13 @@ pub(crate) async fn turned(
 async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transport, start: Start) {
     let frontend = &shared.proxies[session.frontend];
     let (made, mut demux, mut output) = match start {
-        Start::New(received) => (
-            Conn::new(Config::new(&shared)),
-            Demux::new(received),
-            Vec::new(),
-        ),
+        Start::New(received) => {
+            let mut conn = Conn::new(Config::new(&shared));
+            if let Some(elasticity) = crate::quic::elasticity(&shared, session.thread) {
+                conn.apply_elasticity(&shared, elasticity);
+            }
+            (conn, Demux::new(received), Vec::new())
+        }
         Start::Turned(turned) => *turned,
     };
     let config = made.config;
@@ -408,6 +410,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
         flush_counts(&shared, session.frontend, &link);
         let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
         conn.turn = Turn::No;
+        // Only a client's connection is counted.
+        conn.committed = None;
         conn.writing = 0;
         output.drain(..written);
         output.append(&mut conn.out);

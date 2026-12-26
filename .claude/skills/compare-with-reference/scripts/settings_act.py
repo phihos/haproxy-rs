@@ -146,6 +146,34 @@ def defaults_purge(exe):
         yield run.stop()[0]
 
 
+@case
+def streams_elasticity(exe):
+    """What SETTINGS allows each of twelve HTTP/2 connections, and what a second request on the last gets."""
+    for percent, maxconn in (("100", 100), ("150", 20), ("400", 10)):
+        head = f"global\n maxconn {maxconn}\n tune.streams-elasticity {percent}\n"
+        run = Run(exe, head + DEFAULTS + "frontend f\n bind 127.0.0.1:{f} proto h2\n timeout http-request 3s\n")
+        held = []
+        # The last comes after the others are gone: what they held is free.
+        for turn in range(9):
+            if turn == 8:
+                for s in held:
+                    s.close()
+                time.sleep(0.5)
+                held = []
+            s = socket.create_connection(("127.0.0.1", run.ports["f"]), timeout=3)
+            s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\4\0\0\0\0\0")
+            time.sleep(0.1)
+            frame = s.recv(65536)
+            length = int.from_bytes(frame[:3], "big")
+            values = frame[9 : 9 + length]
+            allowed = [int.from_bytes(values[i + 2 : i + 6], "big") for i in range(0, length, 6) if values[i + 1] == 3]
+            held.append(s)
+            yield percent, allowed
+        for s in held:
+            s.close()
+        run.stop()
+
+
 def main():
     reference, ours, *names = sys.argv[1:]
     failed = 0

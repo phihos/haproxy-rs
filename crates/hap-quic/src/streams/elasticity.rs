@@ -72,11 +72,11 @@ impl Elasticity {
     }
 
     /// Streams are counted in 32 bits, as in C.
-    pub(super) fn commit(&self, streams: u64) {
+    pub fn commit(&self, streams: u64) {
         self.committed.fetch_add(streams as u32, Ordering::Relaxed);
     }
 
-    pub(super) fn release(&self, streams: u64) {
+    pub fn release(&self, streams: u64) {
         self.committed.fetch_sub(streams as u32, Ordering::Relaxed);
     }
 }

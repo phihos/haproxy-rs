@@ -14,6 +14,7 @@ use hap_http::h1::Hardening;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
 use hap_http::hpack::Decoder;
 use hap_http::message::Message;
+use hap_quic::streams::Elasticity;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -73,8 +74,7 @@ impl Config {
             0 => bufsize as u32,
             n => n.min(bufsize as u32),
         };
-        let per_buffer = bufsize.saturating_sub(9).max(1);
-        let rx_buffers = (h2.fe.rxbuf as usize).div_ceil(per_buffer) as u32;
+        let rx_buffers = Config::frontend_rx_buffers(shared);
         Config {
             bufsize,
             initial_window,
@@ -92,6 +92,13 @@ impl Config {
             log: h2.log_errors,
             websocket: !global.h2_bogus_websocket_workaround,
         }
+    }
+
+    /// The receive buffers `tune.h2.fe.rxbuf` asks for.
+    fn frontend_rx_buffers(shared: &Shared) -> u32 {
+        let bufsize = shared.global.tune.bufsize as usize;
+        let per_buffer = bufsize.saturating_sub(9).max(1);
+        (shared.global.h2.fe.rxbuf as usize).div_ceil(per_buffer) as u32
     }
 
     /// What `tune.h2.be.*` make of a connection to a server.
@@ -326,6 +333,21 @@ pub struct Conn {
     /// Whether the peer's SETTINGS turn the connection around
     /// ([`crate::rhttp`]).
     pub turn: Turn,
+    /// What a client's connection holds of `tune.streams-elasticity`.
+    pub committed: Option<Committed>,
+}
+
+/// Streams counted as committed until the connection is gone.
+#[derive(Debug)]
+pub(crate) struct Committed {
+    elasticity: Elasticity,
+    streams: u64,
+}
+
+impl Drop for Committed {
+    fn drop(&mut self) {
+        self.elasticity.release(self.streams);
+    }
 }
 
 impl Conn {
@@ -371,7 +393,26 @@ impl Conn {
             counts: [0; H2_COUNTERS],
             server: None,
             turn: Turn::No,
+            committed: None,
             config,
+        }
+    }
+
+    /// `tune.streams-elasticity` on a new connection of a client, before
+    /// anything is said on it (`h2_init()`).
+    pub fn apply_elasticity(&mut self, shared: &Shared, elasticity: Elasticity) {
+        let allowed = elasticity.max_streams(self.config.streams);
+        if allowed < self.config.streams {
+            self.config.streams = allowed;
+            self.config.rx_buffers = Config::frontend_rx_buffers(shared).max(allowed);
+        }
+        if self.config.streams > 1 {
+            let streams = u64::from(self.config.streams - 1);
+            elasticity.commit(streams);
+            self.committed = Some(Committed {
+                elasticity,
+                streams,
+            });
         }
     }
 

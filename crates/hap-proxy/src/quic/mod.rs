@@ -31,6 +31,7 @@
 
 pub(crate) mod backend;
 mod conn;
+pub(crate) use conn::elasticity;
 mod host;
 pub(crate) mod qmux;
 mod stream;
@@ -154,7 +155,7 @@ impl Quic {
         self.frontends.lock().entry(proxy).or_default().clone()
     }
 
-    fn committed(&self, group: usize) -> Arc<AtomicU32> {
+    pub(crate) fn committed(&self, group: usize) -> Arc<AtomicU32> {
         self.committed.lock().entry(group).or_default().clone()
     }
 }
