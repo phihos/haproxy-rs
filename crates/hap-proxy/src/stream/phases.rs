@@ -564,6 +564,19 @@ async fn request_rules<'a, C: Client>(
                 stream.record.request = stream.elapsed();
                 return Err(Intercept::Abort(termination));
             }
+            Verdict::Wait(Wait::Resolve(wake)) => {
+                let (mut request, _) = client.split();
+                tokio::select! {
+                    () = wake.notified() => {}
+                    // C gives the name up with its client and lets the rules
+                    // go on; what they answer is lost.
+                    () = request.gone(None) => {
+                        stream.client_left = true;
+                        at.refuse(Refusal::Unable);
+                    }
+                }
+                stream.entities.resume();
+            }
             Verdict::Wait(wait) => {
                 hold_request(stream, client, wait).await?;
                 if !stream.client_left {
@@ -812,16 +825,8 @@ async fn hold_request<'a, C: Client>(
     match wait {
         // `http_process` sees to it.
         Wait::Lua(_) => Ok(()),
-        Wait::Resolve(wake) => {
-            let (mut request, _) = client.split();
-            tokio::select! {
-                () = wake.notified() => Ok(()),
-                () = request.gone(None) => {
-                    left(stream);
-                    Err(gone)
-                }
-            }
-        }
+        // `request_rules` sees to it.
+        Wait::Resolve(_) => Ok(()),
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {

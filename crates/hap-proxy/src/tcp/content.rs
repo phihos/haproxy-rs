@@ -53,6 +53,8 @@ pub async fn inspect_request<C: Client>(
     let delay = millis(proxy.tcp.request_inspect_delay);
     let mut deadline = None;
     let mut failed = None;
+    // The client left while the rules waited for a name.
+    let mut abandoned = false;
     let mut at = Position::default();
     loop {
         let expired = deadline.is_some_and(|d| d <= Instant::now());
@@ -64,7 +66,7 @@ pub async fn inspect_request<C: Client>(
         let finality = Finality {
             conditions: last || failed.is_some() || room <= reserve,
             // A client which failed lets no function wait.
-            actions: last || matches!(failed, Some(Decision::ClientGone)),
+            actions: last || abandoned || matches!(failed, Some(Decision::ClientGone)),
         };
         let verdict = rules::run(
             lists,
@@ -145,6 +147,13 @@ pub async fn inspect_request<C: Client>(
                     Err(_) => failed = Some(Decision::ClientGone),
                 },
             }
+        }
+        // C gives the name up with its client and lets the rules go on as
+        // though it were there.
+        if failed == Some(Decision::ClientGone) && at.resolving() {
+            failed = None;
+            abandoned = true;
+            stream.client_left = true;
         }
     }
 }

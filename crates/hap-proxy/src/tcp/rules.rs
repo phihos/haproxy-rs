@@ -63,6 +63,11 @@ pub struct Position {
 }
 
 impl Position {
+    /// Whether the rules wait for a name.
+    pub fn resolving(&self) -> bool {
+        self.resolve.is_some()
+    }
+
     /// Ends when a name the rules wait for may have arrived; never if they
     /// wait for none.
     pub fn resolved(&self) -> impl Future<Output = ()> + use<> {
