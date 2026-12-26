@@ -4,7 +4,6 @@
 
 use hap_core::slots::Slots;
 
-
 use super::validate::{self, chosen_mux, mux_fits};
 use super::{Kind, PeerLine, auto_sni, is_quic, parse};
 use crate::certificates::{self, Files};

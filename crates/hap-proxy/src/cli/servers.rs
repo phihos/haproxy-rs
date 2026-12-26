@@ -295,7 +295,11 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let since = run.counters.lock().last_change;
         let configured = server.settings.check.address.as_ref().map(|a| &a.address);
         // The name of an `SRV` record is not the server's host name.
-        let record = server.address.fqdn.as_deref().filter(|n| n.starts_with(b"_"));
+        let record = server
+            .address
+            .fqdn
+            .as_deref()
+            .filter(|n| n.starts_with(b"_"));
         let line = format!(
             "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} {agent_state} \
              {} {} {} {} {} {} {} {} {} {}\n",

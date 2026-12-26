@@ -852,4 +852,3 @@ fn weight(t: &mut Target) -> Result<(), Problem> {
     t.settings.weight = number as u16;
     Ok(())
 }
-
