@@ -250,6 +250,24 @@ fn line(
 }
 
 impl Tls {
+    /// Makes the clients of the servers of the proxies of the HTTP client,
+    /// which follow the `first` others in the runtime.
+    pub fn add_http_clients(
+        &mut self,
+        global: &Global,
+        first: usize,
+        proxies: &[Proxy],
+    ) -> Result<(), String> {
+        for (at, proxy) in (first..).zip(proxies) {
+            for (number, server) in proxy.servers.iter().enumerate() {
+                let at = (at, number);
+                let store = &global.tls.store;
+                self.servers.add(global, proxy, at, server, store)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Makes what the `bind` lines with `ssl` of the `log-forward` sections
     /// serve, `sections` being theirs in order.
     pub fn add_forwards(
