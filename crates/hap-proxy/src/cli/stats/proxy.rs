@@ -967,42 +967,87 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
 pub(super) fn resolvers(shared: &Shared, form: Form) -> Vec<u8> {
     let size = shared.global.tune.bufsize as usize;
     let lines = shared.resolvers.counters();
-    match form.format {
-        Format::Plain => {
-            let mut out = header(RESOLVER_COLUMNS.into_iter(), 0, size);
-            for line in lines {
-                let mut row = Row::new(size);
-                row.append(&[&line.nameserver[..], b",", &line.section, b","].concat());
-                for value in line.values {
-                    row.append(format!("{value},").as_bytes());
-                }
-                row.append(b"\n");
-                out.extend_from_slice(&row.data);
-            }
-            out
-        }
-        Format::Json => b"[]\n".to_vec(),
+    let mut out = match form.format {
+        Format::Plain => header(RESOLVER_COLUMNS.iter().map(|c| c.0), 0, size),
+        Format::Json => b"[".to_vec(),
         Format::Typed => Vec::new(),
+    };
+    for line in lines {
+        let names = [&line.nameserver[..], &line.section];
+        let texts = names.map(|text| Field::str(*b"CGP", text));
+        let numbers = line.values.map(|value| Field::u64(GAUGE, value));
+        let fields = texts.into_iter().chain(numbers).zip(RESOLVER_COLUMNS);
+        let mut row = Row::new(size);
+        let mut piece = Vec::new();
+        if form.format == Format::Json {
+            // Unlike the rows of proxies these follow each other with nothing
+            // in between.
+            out.push(b'[');
+        }
+        for (at, (field, (name, description))) in fields.enumerate() {
+            piece.clear();
+            match form.format {
+                Format::Plain => {
+                    field.raw(&mut piece);
+                    piece.push(b',');
+                    row.append(&piece);
+                }
+                Format::Typed => {
+                    row.append(format!("N.{at}.{name}:").as_bytes());
+                    field.typed_tags(&mut piece, false);
+                    row.append(&piece);
+                    piece.clear();
+                    field.typed(&mut piece);
+                    row.append(&piece);
+                    if form.descriptions {
+                        row.append(format!(":\"{description}\"").as_bytes());
+                    }
+                    if !row.end(b"\n") {
+                        break;
+                    }
+                }
+                Format::Json => {
+                    if at != 0 {
+                        out.push(b',');
+                    }
+                    let field_of = format!("{{\"field\":{{\"pos\":{at},\"name\":\"{name}\"}},");
+                    out.extend_from_slice(field_of.as_bytes());
+                    field.json(&mut out);
+                    out.push(b'}');
+                }
+            }
+        }
+        match form.format {
+            Format::Plain => row.append(b"\n"),
+            Format::Typed => {}
+            Format::Json => out.push(b']'),
+        }
+        out.extend_from_slice(&row.data);
     }
+    if form.format == Format::Json {
+        out.extend_from_slice(b"]\n");
+    }
+    out
 }
 
-const RESOLVER_COLUMNS: [&str; 18] = [
-    "id",
-    "pid",
-    "sent",
-    "send_error",
-    "valid",
-    "update",
-    "cname",
-    "cname_error",
-    "any_err",
-    "nx",
-    "timeout",
-    "refused",
-    "other",
-    "invalid",
-    "too_big",
-    "truncated",
-    "tcp_fallback",
-    "outdated",
+/// Name and description.
+const RESOLVER_COLUMNS: [(&str, &str); 18] = [
+    ("id", "ID"),
+    ("pid", "Parent ID"),
+    ("sent", "Sent"),
+    ("send_error", "Send error"),
+    ("valid", "Valid"),
+    ("update", "Update"),
+    ("cname", "CNAME"),
+    ("cname_error", "CNAME error"),
+    ("any_err", "Any errors"),
+    ("nx", "NX"),
+    ("timeout", "Timeout"),
+    ("refused", "Refused"),
+    ("other", "Other"),
+    ("invalid", "Invalid"),
+    ("too_big", "Too big"),
+    ("truncated", "Truncated"),
+    ("tcp_fallback", "TCP fallback"),
+    ("outdated", "Outdated"),
 ];
