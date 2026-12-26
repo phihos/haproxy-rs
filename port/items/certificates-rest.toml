@@ -1,0 +1,17 @@
+title = "Rest of the certificate messages, and damaged PEM files"
+status = "ready"
+priority = 7
+depends_on = ["messages-certificates"]
+touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-proxy/src/cli/ssl/"]
+subsystems = []
+upstream = ["src/ssl_ckch.c", "src/ssl_crtlist.c", "src/ssl_sock.c", "OpenSSL crypto/pem, crypto/asn1"]
+vtc = []
+details = """
+fuzz_pem.py of compare-certificates, seeds 919100 to 920600 (REPO REFERENCE 919100 1500): 3 of 1500 differ on what a server's `crt` says of a damaged file.
+919404: C asks for the passphrase ("Trying to load a passphrase-protected private key without an 'ssl-passphrase-cmd' defined."), ours says "not proc type."
+919553: C says "No Private Key found in 'f.pem.key'.", ours "inconsistencies between private key and certificate loaded".
+920087: C says "sequence length mismatch.", ours "unexpected eoc."
+`--keep N` keeps the files of a case. Then run 20,000 seeds of your own, and the same for `crt` and `ca-file` of a bind line, `crl-file`, `ca-sign-file` and DH files, until nothing differs.
+Messages left: "Operations on certificates are currently locked" (create, update-init, load-payload, update ocsp: a second command while a long commit holds the lock); "unable to scan directory" of crtlist_load_cert_dir (as a user without rights: a case for launch.py of compare-with-reference).
+`add ssl crt-list` and a commit with a filter or certificate name of tune.bufsize bytes or more: C cannot create the sni context, ours has no check there (a larger tune.bufsize than the name's line is needed).
+"""
