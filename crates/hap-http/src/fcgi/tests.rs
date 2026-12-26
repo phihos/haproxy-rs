@@ -187,7 +187,8 @@ fn responses_without_a_status_line() {
             303,
             "303 See Other",
         ),
-        (b"Status: abc\r\n\r\n", 200, "200 OK"),
+        // C counts every byte as a digit.
+        (b"Status: abc\r\n\r\n", 5451, "abc "),
     ];
     for (input, status, text) in cases {
         for step in [1, 3, 1000] {
