@@ -1,5 +1,5 @@
 title = "Variables of the other direction, as C has them"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["samples-crypto"]
 touches = ["crates/hap-sample/src/vars.rs", "crates/hap-proxy/src/stream/context.rs"]

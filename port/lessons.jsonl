@@ -122,3 +122,4 @@
 {"item": "server-guid", "refusals": {"REGRESSION": 2}, "lesson": "A dump which C can read back is a comparison of every counter at once: load a file with a different number in each column and diff the next dump."}
 {"item": "check-result-lock", "refusals": {}, "lesson": "a VTC lost at random in parity was a race of ours: 200 loaded runs per binary tell chance from a fault, and the log order names the lock"}
 {"item": "cli-dumps", "refusals": {}, "lesson": "a dump without a counterpart here: keep C's lines and columns, zero what does not exist, and say so in one line of DEVIATIONS"}
+{"item": "vars-scopes", "refusals": {}, "lesson": "a table of what exists at which place, written before the code, made one list with a scope of its own replace four special cases"}
