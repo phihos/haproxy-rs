@@ -241,6 +241,7 @@ def steps(cli):
         text(add, "  "),
         text(add, "{dir}/c.pem\n"),
         *one("show ssl crt-list -n {dir}/certdir", "show ssl crt-list -n {dir}/list", "show ssl sni"),
+        text("set ssl cert {dir}/a.pem.ocsp", "!!!!"),
         *one("set ssl tls-key {dir}/keys AAAA", "new ssl cert @empty", "add ssl crt-list {dir}/list @empty",
              "del ssl crt-list {dir}/list @empty", "del ssl crt-list {dir}/certdir {dir}/b.pem",
              "add ssl crt-list {dir}/certdir {dir}/b.pem", "del ssl crt-list {dir}/certdir {dir}/a.pem",
