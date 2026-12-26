@@ -6,7 +6,7 @@
 use hap_core::msg;
 use std::collections::HashMap;
 
-use hap_core::addr::{Address, Protocol, SockType};
+use hap_core::addr::{Protocol, SockType};
 use hap_core::text::invalid_name_char;
 use hap_tls::algorithms;
 
@@ -683,12 +683,7 @@ impl BindLine {
 
     /// What of the line the runtime does not do yet, as a start names it.
     pub(crate) fn unserved(&self) -> Vec<&'static str> {
-        let reverse = self
-            .listen
-            .iter()
-            .any(|l| l.address.address == Address::Rhttp);
         let settings = [
-            (reverse, "bind rhttp@"),
             (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
             (self.tls_asks(|t| t.early_data), "bind allow-0rtt"),
             (self.tls_asks(|t| t.ktls), "bind ktls"),

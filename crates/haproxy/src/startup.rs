@@ -389,7 +389,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let mut command_sockets: Vec<_> = bound
         .iter()
         .filter_map(|(owner, receiver)| match owner {
-            Owner::Cli { bind } => Some((*bind, receiver)),
+            Owner::Cli { bind } => Some((*bind, receiver.as_ref()?)),
             _ => None,
         })
         .collect();

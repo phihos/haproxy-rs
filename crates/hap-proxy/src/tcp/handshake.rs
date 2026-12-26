@@ -146,10 +146,14 @@ enum Level {
 }
 
 /// The rules of a connection which arrives with its handshake done, one of
-/// QUIC (`session_accept_fd`, `conn_complete_session`). `Err` if it was
-/// refused, with the time for which `silent-drop` wants the other side left
-/// alone.
-pub(crate) fn admit(shared: &Arc<Shared>, session: &mut Session) -> Result<(), Option<u8>> {
+/// QUIC or of reverse HTTP (`session_accept_fd`, `conn_complete_session`).
+/// `Err` if it was refused, with the time for which `silent-drop` wants the
+/// other side left alone. `tls` counts it among the sessions with TLS.
+pub(crate) fn admit(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+    tls: bool,
+) -> Result<(), Option<u8>> {
     let frontend = &shared.proxies[session.frontend];
     let mut expect = Expect {
         proxy: false,
@@ -173,7 +177,7 @@ pub(crate) fn admit(shared: &Arc<Shared>, session: &mut Session) -> Result<(), O
         count_refusal(shared, session, Level::Session, drop.is_some());
         return Err(drop);
     }
-    count_accepted(shared, true);
+    count_accepted(shared, tls);
     Ok(())
 }
 

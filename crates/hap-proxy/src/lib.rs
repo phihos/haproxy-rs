@@ -51,6 +51,7 @@ mod persistence;
 mod quic;
 mod resolvers;
 mod rhttp;
+pub use rhttp::target as rhttp_target;
 mod ring;
 mod runtime;
 mod server;
@@ -77,10 +78,11 @@ use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy, Target};
 use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
+use hap_core::addr::Address;
 use hap_http::error_file::Limits;
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Options, Violations};
-use hap_net::Receiver;
+use hap_net::{Endpoint, Receiver};
 use hap_sample::LocalTime;
 use hap_sample::pattern::File as PatternFile;
 use hap_sample::vars::{VarLimits, Vars};
@@ -98,6 +100,7 @@ pub use stream::context::utc;
 use listener::Socket;
 use runtime::counters::Clock;
 use runtime::{ListenerState, ProxyState, Shared, State, Totals};
+use server::idle::Place;
 
 /// What a socket listens for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +151,7 @@ pub struct Setup {
     /// The threads in C's order.
     pub threads: Vec<ThreadInfo>,
     /// The listening sockets.
-    pub sockets: Vec<(Owner, Receiver)>,
+    pub sockets: Vec<(Owner, Option<Receiver>)>,
     /// The effective `global.maxconn`.
     pub max_conn: u32,
     /// `global.maxsock`
@@ -381,6 +384,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         ),
         anon_key: AtomicU32::new(0),
         listeners: Vec::new(),
+        reverse: Vec::new(),
         threads: threads.len() as u32,
         thread_groups: groups as u32,
         // What `set-var-fmt` of `global` made counts as C counts it.
@@ -452,6 +456,26 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
 /// What the threads share, and the sockets each of them accepts from.
 type Prepared = (Arc<Shared>, Vec<(Socket, Receiver)>);
 
+/// The server, its name as written and `nbconn` of a `bind rhttp@` line.
+/// Start-up has checked that it can be had.
+fn reverse_of(shared: &Shared, owner: Owner) -> Option<(Place, Vec<u8>, u32)> {
+    let Owner::Frontend { proxy, bind } = owner else {
+        return None;
+    };
+    let line = &shared.proxies[proxy].binds[bind];
+    let name = line.listen.last()?.text.get(6..)?.to_vec();
+    let slash = name.iter().position(|&c| c == b'/')?;
+    let by_name = |wanted: &[u8], caps| cli::proxies::find(shared, wanted, caps);
+    let backend = by_name(&name[..slash], Caps::BE)?;
+    let server = &name[slash + 1..];
+    let by_number = server.strip_prefix(b"#").map(hap_core::number::atol);
+    let mut servers = shared.proxies[backend].servers.live();
+    let (server, _) =
+        servers.find(|(_, s)| by_number.map_or(s.name == server, |n| i64::from(s.id) == n))?;
+    let place = Place { backend, server };
+    Some((place, name, line.nbconn.max(1)))
+}
+
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String> {
     let mut global = std::mem::take(&mut setup.global);
@@ -462,6 +486,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     let mut numbers = vec![0; shared.proxies.len()];
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
+    let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
     for (owner, receiver) in std::mem::take(&mut setup.sockets) {
         let accepting = accepting_threads(&shared, owner, threads);
         let (limit, number) = match owner {
@@ -484,21 +509,44 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             }
         };
         let connections = Arc::new(AtomicU32::new(0));
-        sockets.push((
-            Socket::new(
-                owner,
-                shared.listeners.len(),
-                connections.clone(),
-                limit,
-                accepting,
-            ),
-            receiver,
-        ));
+        // A `bind rhttp@` line has no socket: `nbconn` is its limit.
+        let reverse = receiver
+            .is_none()
+            .then(|| reverse_of(&shared, owner))
+            .flatten();
+        let limit = reverse.as_ref().map_or(limit, |&(_, _, wanted)| wanted);
+        let socket = Socket::new(
+            owner,
+            shared.listeners.len(),
+            connections.clone(),
+            limit,
+            accepting,
+        );
+        let endpoint = receiver.as_ref().map_or_else(
+            || Endpoint {
+                address: Address::Rhttp,
+                port: 0,
+                mptcp: false,
+                datagram: false,
+            },
+            |r| r.endpoint().clone(),
+        );
+        let held = receiver.as_ref().and_then(|r| r.try_clone().ok());
+        if let Some(receiver) = receiver {
+            sockets.push((socket, receiver));
+        } else if let Some((place, name, wanted)) = reverse
+            && let Owner::Frontend { proxy, bind } = owner
+        {
+            let of = (proxy, bind);
+            let to = (place, name);
+            let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
+            shared.reverse.push(Arc::new(listener));
+        }
         shared.listeners.push(ListenerState {
             owner,
-            endpoint: sockets[sockets.len() - 1].1.endpoint().clone(),
+            endpoint,
             number,
-            socket: Mutex::new(sockets[sockets.len() - 1].1.try_clone().ok()),
+            socket: Mutex::new(held),
             counters: Mutex::default(),
             connections,
             max_connections: limit,

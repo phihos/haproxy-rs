@@ -177,6 +177,7 @@ impl ListenerState {
             Address::V4(_) => "tcpv4",
             Address::V6(_) => "tcpv6",
             Address::Sockpair(_) => "sockpair",
+            Address::Rhttp => "rev",
             Address::Abns(_) => "abns_stream",
             Address::Abnsz(_) => "abnsz_stream",
             _ => "unix_stream",
@@ -284,6 +285,8 @@ pub struct Shared {
     /// `set anon global-key`
     pub anon_key: AtomicU32,
     pub listeners: Vec<ListenerState>,
+    /// The `bind rhttp@` lines among them.
+    pub(crate) reverse: Vec<Arc<crate::rhttp::Listener>>,
     /// `global.nbthread` and `global.thread-groups`
     pub threads: u32,
     pub thread_groups: u32,

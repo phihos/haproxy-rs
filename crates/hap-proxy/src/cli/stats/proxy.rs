@@ -408,6 +408,7 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
         line.set(px::ADDR, Field::str(SETTING, text));
     }
     let protocol = match address {
+        Address::Rhttp => "rev",
         Address::V4(_) => "tcpv4",
         Address::V6(_) => "tcpv6",
         Address::Sockpair(_) => "sockpair",

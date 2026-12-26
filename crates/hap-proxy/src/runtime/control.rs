@@ -189,6 +189,14 @@ pub(crate) fn suspend_listener(shared: &Shared, at: usize) -> bool {
     if is_deleted(shared, at) || is_suspended(shared, at) || is_unstoppable(shared, at) {
         return true;
     }
+    // C cannot pause one which has no socket to stop.
+    if listener.endpoint.address == hap_core::addr::Address::Rhttp {
+        if let Owner::Frontend { proxy, .. } = listener.owner {
+            let message = b"cannot disable a reverse-HTTP listener.";
+            log::proxy_line(shared, proxy, log::ERR, message);
+        }
+        return false;
+    }
     // Before the socket is stopped, so that no thread takes the error it
     // then has for one of accepting.
     listener.suspended.store(true, Ordering::Release);

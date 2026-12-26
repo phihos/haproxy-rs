@@ -43,7 +43,14 @@ struct Listener<'a> {
     endpoint: Endpoint,
     /// The descriptor `fd@` or `sockpair@` names.
     inherited: Option<i32>,
-    bound: Option<Receiver>,
+    bound: Option<Listening>,
+}
+
+/// What listening has come to.
+enum Listening {
+    Socket(Receiver),
+    /// `bind rhttp@` has a server instead of a socket.
+    Reverse,
 }
 
 /// The number of sockets `global` listens on.
@@ -182,21 +189,36 @@ fn rank(protocol: Protocol) -> (u8, &'static str) {
     match protocol {
         Protocol::Quic6 => (0, "quic6"),
         Protocol::Quic4 => (1, "quic4"),
-        Protocol::Mptcp6 => (2, "mptcpv6"),
-        Protocol::Mptcp4 => (3, "mptcpv4"),
-        Protocol::Tcp6 => (4, "tcpv6"),
-        Protocol::Tcp4 => (5, "tcpv4"),
-        Protocol::AbnszStream => (6, "abnsz_stream"),
-        Protocol::AbnsStream => (7, "abns_stream"),
-        Protocol::UnixStream => (8, "unix_stream"),
-        Protocol::Sockpair => (9, "sockpair"),
+        Protocol::Rhttp => (2, "rev"),
+        Protocol::Mptcp6 => (3, "mptcpv6"),
+        Protocol::Mptcp4 => (4, "mptcpv4"),
+        Protocol::Tcp6 => (5, "tcpv6"),
+        Protocol::Tcp4 => (6, "tcpv4"),
+        Protocol::AbnszStream => (7, "abnsz_stream"),
+        Protocol::AbnsStream => (8, "abns_stream"),
+        Protocol::UnixStream => (9, "unix_stream"),
+        Protocol::Sockpair => (10, "sockpair"),
         // Stats sockets are streams.
-        _ => (10, "stream"),
+        _ => (11, "stream"),
     }
 }
 
+/// What `bind rhttp@` has to say of its server, if it cannot use it
+/// (`rhttp_bind_listener`).
+fn reverse_status(line: &BindLine, proxies: &[Proxy]) -> Status {
+    // Every listener of a line has the name of the last one.
+    let name = line.listen.last().and_then(|l| l.text.get(6..));
+    let found = hap_proxy::rhttp_target(proxies, name.unwrap_or_default());
+    let (flags, message) = match found {
+        Ok(_) => (ErrorFlags::empty(), None),
+        // `report` adds a full stop to C's own.
+        Err(message) => (ErrorFlags::ALERT | ErrorFlags::FATAL, Some(message)),
+    };
+    Status { flags, message }
+}
+
 /// The sockets of the process, listening.
-pub type Bound = Vec<(Owner, Receiver)>;
+pub type Bound = Vec<(Owner, Option<Receiver>)>;
 
 /// Reports a `status` which is worth it. `phase` is `Binding` or `Starting`.
 fn report(
@@ -236,11 +258,20 @@ fn bind_once(
     all: &mut [Listener],
     options: &dyn Fn(&Listener) -> BindOptions,
     (inherited, old_sockets): (&mut InheritedFds, &mut OldSockets),
+    proxies: &[Proxy],
     verbose: bool,
     diag: &mut Diagnostics,
 ) -> ErrorFlags {
     let mut flags = ErrorFlags::empty();
     for listener in all.iter_mut().filter(|l| l.bound.is_none()) {
+        if listener.protocol == Protocol::Rhttp {
+            let status = reverse_status(listener.line, proxies);
+            flags |= status.flags;
+            let place = (listener.line, listener.protocol, listener.frontend);
+            report("Starting", place, &status, verbose, diag);
+            listener.bound = status.flags.is_empty().then_some(Listening::Reverse);
+            continue;
+        }
         let options = options(listener);
         let owned: Option<OwnedFd> = listener.inherited.and_then(|fd| inherited.claim(fd).ok());
         // A socket of the old process instead of a new one.
@@ -266,7 +297,7 @@ fn bind_once(
         let (status, receiver) = receiver.listen(&options);
         flags |= status.flags;
         report("Starting", place, &status, verbose, diag);
-        listener.bound = receiver;
+        listener.bound = receiver.map(Listening::Socket);
         if status.flags.contains(ErrorFlags::ABORT) {
             break;
         }
@@ -314,7 +345,7 @@ pub fn bind_master(
     let mut inherited = InheritedFds::default();
     let mut none = OldSockets::default();
     let sources = (&mut inherited, &mut none);
-    let flags = bind_once(&mut all, &options, sources, diag.verbose, diag);
+    let flags = bind_once(&mut all, &options, sources, &[], diag.verbose, diag);
     if flags.intersects(ErrorFlags::all() - ErrorFlags::WARN) {
         return None;
     }
@@ -322,7 +353,11 @@ pub fn bind_master(
         Owner::Cli { bind } => bind,
         _ => 0,
     });
-    Some(all.into_iter().filter_map(|l| l.bound).collect())
+    let sockets = all.into_iter().filter_map(|l| match l.bound? {
+        Listening::Socket(receiver) => Some(receiver),
+        Listening::Reverse => None,
+    });
+    Some(sockets.collect())
 }
 
 /// What `HAPROXY_CLI` and `HAPROXY_MASTER_CLI` say of the sockets `receivers`
@@ -363,7 +398,7 @@ pub fn bind_all(
     let flags = loop {
         let verbose = retry == 0 || !old.any();
         let sources = (&mut inherited, &mut *old_sockets);
-        let flags = bind_once(&mut all, &options, sources, verbose, diag);
+        let flags = bind_once(&mut all, &options, sources, proxies, verbose, diag);
         let again = flags & (ErrorFlags::RETRYABLE | ErrorFlags::FATAL) == ErrorFlags::RETRYABLE;
         if !again || !old.any() || retry == 0 {
             break flags;
@@ -387,7 +422,13 @@ pub fn bind_all(
     }
     Some(
         all.into_iter()
-            .filter_map(|l| Some((l.owner, l.bound?)))
+            .filter_map(|l| {
+                let receiver = match l.bound? {
+                    Listening::Socket(receiver) => Some(receiver),
+                    Listening::Reverse => None,
+                };
+                Some((l.owner, receiver))
+            })
             .collect(),
     )
 }

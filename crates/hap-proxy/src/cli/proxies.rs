@@ -178,10 +178,21 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
         return Ok(notice("All sockets are already disabled.\n"));
     }
     // What cannot be stopped goes on accepting.
+    let mut all = true;
     for socket in sockets(shared, at) {
-        control::suspend_listener(shared, socket);
+        all &= control::suspend_listener(shared, socket);
     }
     control::wake(shared);
+    if !all {
+        let proxy = &shared.proxies[at];
+        let name = String::from_utf8_lossy(&proxy.name);
+        let message = format!("{} {name} failed to enter pause mode.", kind(proxy));
+        announce(shared, proxy, false, log::WARNING, &message, None);
+        return Err(error(
+            "Failed to pause frontend, check logs for precise cause.
+",
+        ));
+    }
     Ok(Reply::Silent)
 }
 

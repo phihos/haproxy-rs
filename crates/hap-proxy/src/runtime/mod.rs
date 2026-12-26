@@ -291,6 +291,9 @@ fn run_thread(
                 receiver,
             ));
         }
+        for listener in &shared.reverse {
+            crate::rhttp::start(&shared, place, listener);
+        }
         let mut state = shared.state.subscribe();
         while *state.borrow_and_update() < State::Stopping {
             if state.changed().await.is_err() {

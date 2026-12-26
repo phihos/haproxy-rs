@@ -30,10 +30,9 @@ use crate::runtime::counters::h2;
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
 
-use conn::{Config, ErrorCode, Phase};
-pub(crate) use conn::{Conn, Link, Turn};
-pub(crate) use demux::Demux;
-use demux::{Events, Parsing};
+use conn::ErrorCode;
+pub(crate) use conn::{Config, Conn, Link, Phase, Turn};
+pub(crate) use demux::{Demux, Events, Parsing};
 use stream::Sending;
 
 pub use hap_http::h2::PREFACE;
@@ -133,19 +132,52 @@ pub(crate) fn within(limit: Duration) -> Duration {
     Duration::from_millis(u64::from(crate::runtime::random()) % millis.max(1))
 }
 
+/// Where a connection stands when it is taken up.
+enum Start {
+    /// Nothing but what has been read is known.
+    New(Vec<u8>),
+    /// It has been a connection to a server until the two SETTINGS were
+    /// exchanged ([`crate::rhttp`]).
+    Turned(Box<(Conn, Demux, Vec<u8>)>),
+}
+
 /// Serves the connection `transport` of `session`, of which `received` has
 /// been read already.
 pub(crate) async fn run(
     shared: Arc<Shared>,
-    mut session: Session,
-    mut transport: Transport,
+    session: Session,
+    transport: Transport,
     received: Vec<u8>,
 ) {
-    if !shared.global.tune.h2_frontend {
-        return;
+    if shared.global.tune.h2_frontend {
+        serve(shared, session, transport, Start::New(received)).await;
     }
+}
+
+/// Serves a reversed connection, `output` of which is still to be written.
+pub(crate) async fn turned(
+    shared: Arc<Shared>,
+    session: Session,
+    transport: Transport,
+    conn: Conn,
+    demux: Demux,
+    output: Vec<u8>,
+) {
+    let start = Start::Turned(Box::new((conn, demux, output)));
+    serve(shared, session, transport, start).await;
+}
+
+async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transport, start: Start) {
     let frontend = &shared.proxies[session.frontend];
-    let config = Config::new(&shared);
+    let (made, mut demux, mut output) = match start {
+        Start::New(received) => (
+            Conn::new(Config::new(&shared)),
+            Demux::new(received),
+            Vec::new(),
+        ),
+        Start::Turned(turned) => *turned,
+    };
+    let config = made.config;
     let mut options: Options = shared.client_parser;
     crate::session::harden(&shared, &mut options, &session);
     let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
@@ -176,7 +208,7 @@ pub(crate) async fn run(
     };
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
-    let link: Link = Rc::new(RefCell::new(Conn::new(config)));
+    let link: Link = Rc::new(RefCell::new(made));
     // `session_add_glitch_ctr`: what has been counted of them.
     let mut glitches_counted = 0;
     session.glitches = link.borrow().glitches.clone();
@@ -193,14 +225,13 @@ pub(crate) async fn run(
     }
     let wake = link.borrow().wake.clone();
     let (mut reader, mut writer) = tokio::io::split(transport);
-    let mut demux = Demux::new(received);
     let mut state = shared.state.subscribe();
     let mut watching = true;
     // The client has closed its side, or the connection broke.
     let mut closed = false;
     let mut aborted = false;
-    let mut output: Vec<u8> = Vec::new();
     let mut written = 0;
+    link.borrow_mut().writing = output.len();
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
     // C looks at a soft stop when it wakes the connection for it, and at each
     // event of the connection.

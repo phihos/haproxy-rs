@@ -402,18 +402,51 @@ pub fn attempt(
         .as_ref()
         .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
         .map(|sample| sample.data.bytes().to_vec());
-    Some(Attempt {
-        shared: shared.clone(),
-        backend,
-        server,
-        connect: client.connect(name.as_deref()),
-        header: header.to_vec(),
-        transcript: Transcript::default(),
-        keys: shared.global.ssl.keylog.then(Arc::default),
-        error: ErrorCode::None,
-        reason: None,
-        refused: false,
-    })
+    Some(Attempt::new(
+        shared,
+        (backend, server),
+        &client,
+        name.as_deref(),
+        header,
+    ))
+}
+
+/// The same for a connection no stream asks for, with TLS as configured and
+/// `name` for the server's.
+pub fn attempt_alone(
+    shared: &Arc<Shared>,
+    at: (usize, usize),
+    name: Option<&[u8]>,
+    header: &[u8],
+) -> Option<Attempt> {
+    if shared.states[at.0].servers[at.1].use_ssl() != 1 {
+        return None;
+    }
+    let client = shared.tls.servers.of_traffic(at.0, at.1)?;
+    Some(Attempt::new(shared, at, &client, name, header))
+}
+
+impl Attempt {
+    fn new(
+        shared: &Arc<Shared>,
+        (backend, server): (usize, usize),
+        client: &Client,
+        name: Option<&[u8]>,
+        header: &[u8],
+    ) -> Attempt {
+        Attempt {
+            shared: shared.clone(),
+            backend,
+            server,
+            connect: client.connect(name),
+            header: header.to_vec(),
+            transcript: Transcript::default(),
+            keys: shared.global.ssl.keylog.then(Arc::default),
+            error: ErrorCode::None,
+            reason: None,
+            refused: false,
+        }
+    }
 }
 
 impl Attempt {
