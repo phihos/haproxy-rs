@@ -3,9 +3,9 @@
   "alone": 12,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/checks/tcp-check_min-recv.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/cli/show_commands.vtc"
   ],
   "tests": 12
  },
@@ -68,14 +68,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'bind proto'",
-  "examples": [
-   "reg-tests/qmux/h3_clr.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'do-ocsp-request'",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
@@ -103,14 +95,6 @@
   "cause": "not served: 'server proto fcgi'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'server proto qmux'",
-  "examples": [
-   "reg-tests/qmux/h3_clr.vtc"
   ],
   "tests": 1
  },

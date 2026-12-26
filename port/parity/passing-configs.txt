@@ -338,6 +338,11 @@ port/configs/proxy-rules-bad.cfg
 port/configs/proxy-rules.cfg
 port/configs/proxy-server-bind-bad.cfg
 port/configs/proxy-source-bad.cfg
+port/configs/qmux-check-proto.cfg
+port/configs/qmux-experimental.cfg
+port/configs/qmux-mode-tcp.cfg
+port/configs/qmux-server-quic-address.cfg
+port/configs/qmux-switch-mode-muxes.cfg
 port/configs/quic-server-check-mux.cfg
 port/configs/quic-server-check-proxy.cfg
 port/configs/quic-server-check-ssl.cfg

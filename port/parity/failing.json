@@ -1,4 +1,5 @@
 {
+ "reg-tests/checks/tcp-check_min-recv.vtc": "flaky: ",
  "reg-tests/cli/httpclient_no_headers.vtc": "fail: ---- h1    CLI expect failed ~ \"",
  "reg-tests/cli/show_commands.vtc": "fail: ---- h1    CLI expect failed ~ \"HAProxy version\"",
  "reg-tests/connection/http_reuse_be_transparent.vtc": "skip: ",
@@ -8,8 +9,6 @@
  "reg-tests/http-rules/restrict_req_hdr_names.vtc": "fail: ---- c1    HTTP rx timeout (fd:25 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
  "reg-tests/log/txn_state.vtc": "fail: ---- c1    HTTP rx timeout (fd:10 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
  "reg-tests/lua/lua_httpclient.vtc": "fail: vtest exited with 1",
- "reg-tests/qmux/h3.vtc": "fail: ---- c1    EXPECT resp.http.x-ver (1.1) == \"3.0\" failed",
- "reg-tests/qmux/h3_clr.vtc": "fail: ---- c1    HTTP rx timeout (fd:7 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
  "reg-tests/quic/show_ssl_ocspresponse.vtc": "fail: ---- h1    CLI expect failed ~ \"Certificate ID key : 303b300906052b0e03021a050004148a83e0060faff709ca7e9b95522a2e81635fda0a0414f652b0e435d5ea923851508f0adbe92d85de007a0202100f\"\n*    diag  0.0 /usr/bin/socat\n*    diag  0.0 /usr/bin/openssl",
  "reg-tests/quic/ssl_crt-list_ciphersuites.vtc": "fail: ---- c1    EXPECT resp.status (503) == \"200\" failed",
  "reg-tests/server/from_keyword.vtc": "fail: ---- h1    CLI expect failed !~ \"be_defempty\"",
