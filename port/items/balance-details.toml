@@ -1,0 +1,16 @@
+title = "Balancing: weight 0 with sticky, slowstart with roundrobin, send-state and CLI changes with many servers"
+status = "ready"
+priority = 10
+depends_on = ["resolvers-details", "stream-details"]
+touches = ["crates/hap-proxy/src/balance/", "crates/hap-proxy/src/server/state.rs", "crates/hap-proxy/src/checks/run.rs", "crates/hap-proxy/src/stream/"]
+subsystems = []
+upstream = ["src/lb_ss.c, src/lb_fwrr.c", "src/server.c: srv_update_status(), server_recalc_eweight()", "src/check.c: httpchk_build_status_header()"]
+vtc = []
+details = """
+Found by resolvers-details with balance.py (compare-http-exchanges, CHANGES=0.5):
+`balance sticky`: C has no update_server_eweight there, so `set weight ... 0` leaves the server in use; ours takes it out (8 of 60 cases of seed 2).
+`roundrobin` with `slowstart` and changes: 2 of 60 cases of seed 2 choose another server after many steps, repeatable, cause unknown.
+`http-check send-state` walks all servers of the backend at each check. A maint or ready by CLI costs 2 to 4 times C's CPU with 5,000 servers. static-rr took 18 s for 200 changes where it took 13 before resolvers-details (C 110): measure on a quiet machine, find out why.
+A client which closes its side during `do-resolve`: ours closes the socket when the stream ends, C at once. During `http-request pause`: ours logs `-1 CR`, C `200 LR`.
+Rerun compare.py (default, sequence, tcp) and doresolve.py of compare-resolvers on a quiet machine: under load the reference differs from itself in up to 400 of 1000 cases. `tcp-request content do-resolve` under load and the statistics page for maintenance by resolution were never compared.
+"""
