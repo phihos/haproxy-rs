@@ -508,6 +508,9 @@ async fn body_of_request<'a, C: Client>(
     stream.entities.waits(Entity::BufferRequest);
     hold_request(stream, client, wait).await?;
     stream.entities.resume();
+    // The request's time is up to here, also for what refuses it next
+    // (`http_wait_for_request_body`).
+    stream.record.request = stream.elapsed();
     Ok(())
 }
 
