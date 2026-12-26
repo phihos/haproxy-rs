@@ -30,7 +30,7 @@ Compared: what the proxy says on standard error, the CLI answers, and for every 
 what each connection received and how the proxy ended it. Times are compared as the
 gaps between connections, with a tolerance.
 """
-import csv, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import csv, json, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../..'))
 REF = os.environ.get('REF', '/home/user/upstream/ref/haproxy')
@@ -171,6 +171,9 @@ def get(address, path, body=None):
         return type(e).__name__
 
 
+CRASHED = []
+
+
 def run(case, binary):
     with tempfile.TemporaryDirectory() as tmp:
         start = time.monotonic()
@@ -205,6 +208,8 @@ def run(case, binary):
                         answers.append(('request ' + ' '.join(text), get(fields['fe'], *text)))
             time.sleep(max(0, start + case.get('seconds', 1.0) - time.monotonic()))
         finally:
+            if (proc.poll() or 0) < 0:
+                CRASHED.append((binary, case['name']))
             proc.send_signal(signal.SIGKILL)
             proc.wait()
         time.sleep(0.05)
@@ -333,6 +338,8 @@ def main():
     failed = []
     from concurrent.futures import ThreadPoolExecutor
 
+    sample = {'cases': [], 'reached': [], 'differ': [], 'crashed': []}
+
     def one(case):
         results = {}
         for who, binary in (('ref', REF), ('ours', OURS)):
@@ -343,6 +350,13 @@ def main():
     with ThreadPoolExecutor(2) as pool:
         for case, results in pool.map(one, cases):
             diff = [] if only else differences(case, results['ref'], results['ours'])
+            sample['cases'].append(case['name'])
+            if not only:
+                # The point: the reference checked the server more than once.
+                if any(len(s) > 1 for s in results['ref']['servers'].values()):
+                    sample['reached'].append(case['name'])
+                if diff:
+                    sample['differ'].append(case['name'])
             print('%s %s' % ('differs' if diff else 'same   ', case['name']), flush=True)
             if diff:
                 failed.append(case['name'])
@@ -358,6 +372,8 @@ def main():
                         print('    %s: %d connections %s' % (name, len(s), s[:3]))
                         print('      at', [round(t, 2) for t in r['times'][name]][:12])
     print('%d of %d cases differ' % (len(failed), len(cases)))
+    sample['crashed'] = [name for binary, name in CRASHED if binary == REF]
+    print('SAMPLE ' + json.dumps(sample))
     sys.stdout.flush()
     os._exit(1 if failed else 0)
 
