@@ -49,6 +49,22 @@ fn server(server: &crate::proxy::server::Server) -> ParsedServer {
     ParsedServer { info, address }
 }
 
+/// The names of the listeners of a proxy before the threads run: only `name` has named one by now,
+/// the others are counted.
+pub fn listener_names(proxy: &Proxy) -> Vec<Vec<u8>> {
+    let mut unnamed = 0;
+    let mut names = Vec::new();
+    for bind in &proxy.binds {
+        for _ in 0..bind.listen.iter().map(|listen| listen.count()).sum() {
+            names.push(bind.name.clone().unwrap_or_else(|| {
+                unnamed += 1;
+                format!("sock-{unnamed}").into_bytes()
+            }));
+        }
+    }
+    names
+}
+
 fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
     let servers: Vec<ParsedServer> = proxy.servers.iter().map(server).collect();
     let backups = servers.iter().filter(|s| s.info.backup).count() as u32;
@@ -65,21 +81,10 @@ fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
         active: servers.len() as u32 - backups,
         backups,
     };
-    // Only `name` has named a listener by now; the others are counted.
-    let mut unnamed = 0;
-    let mut listeners = Vec::new();
-    for bind in &proxy.binds {
-        for _ in 0..bind.listen.iter().map(|listen| listen.count()).sum() {
-            listeners.push(bind.name.clone().unwrap_or_else(|| {
-                unnamed += 1;
-                format!("sock-{unnamed}").into_bytes()
-            }));
-        }
-    }
     ParsedProxy {
         info,
         servers,
-        listeners,
+        listeners: listener_names(proxy),
         table: proxy.table.as_ref().map(|table| table.settings(bufsize)),
     }
 }

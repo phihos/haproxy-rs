@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
 
+use hap_config::global::listener_names;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxy, Server};
 use hap_config::sections::mailers::MailerSection;
@@ -97,9 +98,28 @@ fn server_info(server: &Server, run: &ServerState, rid: u32) -> ServerInfo {
     }
 }
 
+fn address_of(settings: state::Settings) -> Vec<u8> {
+    let port = settings.port;
+    match settings.address {
+        Address::V4(ip) => format!("{ip}:{port}").into_bytes(),
+        Address::V6(ip) => format!("{}:{port}", format_ip(IpAddr::V6(ip))).into_bytes(),
+        Address::Unix(path) => path,
+        Address::Abns(_) | Address::Abnsz(_) => Vec::new(),
+        _ => b"<unknown>".to_vec(),
+    }
+}
+
+/// What `register_init` reads of a proxy.
+struct Declared {
+    addresses: Vec<Vec<u8>>,
+    listeners: Vec<Vec<u8>>,
+    table: Option<hap_stick::Settings>,
+}
+
 /// The world of `register_init`: the servers as the configuration declares them.
 struct Configured {
     proxies: Vec<Option<(ProxyInfo, Vec<ServerInfo>)>>,
+    declared: Vec<Declared>,
     mailers: Mailers,
 }
 
@@ -116,8 +136,21 @@ pub fn config_world(proxies: &[Proxy], mailers: Mailers) -> Arc<dyn World> {
         let servers = pairs.map(|(server, run)| server_info(server, run, 0));
         (info, servers.collect())
     };
-    let proxies = proxies.iter().map(|p| listed(p).then(|| of(p))).collect();
-    Arc::new(Configured { proxies, mailers })
+    let declared = |proxy: &Proxy| {
+        let servers = proxy.servers.iter().map(ServerState::new);
+        let table = proxy.table.as_ref();
+        Declared {
+            addresses: servers.map(|run| address_of(run.settings())).collect(),
+            listeners: listener_names(proxy),
+            // Nothing has been put into it, so the size of a buffer bounds no key.
+            table: table.map(|table| table.settings(u32::MAX)),
+        }
+    };
+    Arc::new(Configured {
+        declared: proxies.iter().map(declared).collect(),
+        proxies: proxies.iter().map(|p| listed(p).then(|| of(p))).collect(),
+        mailers,
+    })
 }
 
 impl World for Configured {
@@ -143,6 +176,21 @@ impl World for Configured {
 
     fn mailers(&self, proxy: usize) -> Option<Arc<MailersInfo>> {
         self.mailers.get(proxy)?.clone()
+    }
+
+    fn server_address(&self, proxy: usize, server: usize) -> Option<Vec<u8>> {
+        self.declared.get(proxy)?.addresses.get(server).cloned()
+    }
+
+    fn listeners(&self, proxy: usize) -> Vec<(Vec<u8>, usize)> {
+        let found = self.declared.get(proxy).into_iter();
+        let names = found.flat_map(|p| p.listeners.iter());
+        names.cloned().zip(0..).collect()
+    }
+
+    fn stick_table(&self, proxy: usize) -> Option<(Arc<hap_stick::Table>, u32)> {
+        let settings = self.declared.get(proxy)?.table.clone()?;
+        Some((hap_stick::Table::new(settings), 0))
     }
 }
 
@@ -304,14 +352,7 @@ impl World for Running {
     fn server_address(&self, at: usize, number: usize) -> Option<Vec<u8>> {
         let shared = self.shared.upgrade()?;
         let settings = shared.states.get(at)?.servers.get(number)?.settings();
-        let port = settings.port;
-        Some(match &settings.address {
-            Address::V4(ip) => format!("{ip}:{port}").into_bytes(),
-            Address::V6(ip) => format!("{}:{port}", format_ip(IpAddr::V6(*ip))).into_bytes(),
-            Address::Unix(path) => path.clone(),
-            Address::Abns(_) | Address::Abnsz(_) => Vec::new(),
-            _ => b"<unknown>".to_vec(),
-        })
+        Some(address_of(settings))
     }
 
     fn command(

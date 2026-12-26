@@ -52,6 +52,7 @@ pub use lua::{
     LUA_LIBRARIES, Loader, LuaBoolConversion, LuaStderr, LuaTune, StderrLine, change_pattern,
     cut_line, stderr_line,
 };
+pub use lua_world::listener_names;
 pub use ocsp::OcspUpdate;
 pub use path::{DefaultPath, Mode as DefaultPathMode};
 pub use quic::{QuicSide, QuicTune};
