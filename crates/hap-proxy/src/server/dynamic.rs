@@ -82,6 +82,11 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     run.health.lock().enabled = false;
     run.agent.lock().enabled = false;
     run.mark_dynamic();
+    // `srv_id_reuse_cnt`: odd since a removal. The caller's lock serialises.
+    let mut removals = shared.server_removals.load(Ordering::Relaxed);
+    removals += removals & 1;
+    shared.server_removals.store(removals, Ordering::Relaxed);
+    run.revision.store((removals / 2) as u32, Ordering::Relaxed);
     // It waits in maintenance for somebody to let it serve.
     run.change(|s| {
         s.forced_maint = true;
@@ -209,6 +214,7 @@ pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Resu
 pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     let run = &shared.states[backend].servers[at];
     run.to_purge.store(false, Ordering::Relaxed);
+    shared.server_removals.fetch_or(1, Ordering::Relaxed);
     shared.tls.certificates.state().remove_server(backend, at);
     let tracked = shared.proxies[backend].servers[at].tracked;
     if let Some((p, s)) = tracked {

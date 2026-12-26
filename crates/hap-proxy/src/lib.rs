@@ -65,7 +65,7 @@ pub mod tls;
 mod usermsgs;
 
 use hap_core::slots::Slots;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -397,6 +397,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         proc_vars: Mutex::new(std::mem::take(&mut setup.vars)),
         tainted: AtomicU32::new(global.experimental_used.into()),
         debug_commands: AtomicU32::new(0),
+        server_removals: AtomicU64::new(0),
         streams: stream::registry::Registry::new(threads.len()),
         profiling: Mutex::new(cli::debug::Measured::new(global.profiling.tasks)),
         var_limits,

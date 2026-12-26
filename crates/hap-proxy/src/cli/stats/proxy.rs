@@ -637,7 +637,10 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         let limit = config.settings.max_queue as u64;
         line.set(px::QLIMIT, Field::u32(SETTING, limit));
     }
-    line.set(px::SRID, Field::u32(COUNTER, 0));
+    line.set(
+        px::SRID,
+        Field::u32(COUNTER, run.revision.load(Ordering::Relaxed).into()),
+    );
     line.set(px::RATE_MAX, Field::u32(MAXIMUM, c.session_rate.max));
     let samples = if http { c.requests } else { c.balanced };
     times(&mut line, &c, samples);

@@ -109,6 +109,9 @@ pub struct ServerState {
     pub to_purge: AtomicBool,
     /// `SRV_F_DYNAMIC`: added at run time.
     dynamic: AtomicBool,
+    /// `rid`: tells a server added at run time from one deleted before,
+    /// whose name or number it may have.
+    pub revision: AtomicU32,
     /// The streams which `on-marked-down` or `on-marked-up` may end.
     pub holders: shutdown::Holders,
     /// What the health check knows.
@@ -162,6 +165,7 @@ impl ServerState {
             use_ssl: AtomicI8::new(server.settings.ssl.enabled),
             to_purge: AtomicBool::new(false),
             dynamic: AtomicBool::new(false),
+            revision: AtomicU32::new(0),
             idle: idle::Pool::default(),
             holders: shutdown::Holders::default(),
             health: Health::new(server),

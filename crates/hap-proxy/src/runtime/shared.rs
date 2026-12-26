@@ -310,6 +310,8 @@ pub struct Shared {
     pub proc_vars: Mutex<Vars>,
     /// `Tainted`: what has been used that bug reports should know of.
     pub tainted: AtomicU32,
+    /// Where the revisions of the servers added at run time come from.
+    pub(crate) server_removals: AtomicU64,
     pub(crate) streams: Arc<crate::stream::registry::Registry>,
     /// `set profiling`
     pub(crate) profiling: Mutex<crate::cli::debug::Measured>,
