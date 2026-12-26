@@ -80,16 +80,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'decompression'",
-  "examples": [
-   "reg-tests/decompression/basic.vtc",
-   "reg-tests/decompression/headers.vtc",
-   "reg-tests/decompression/http.vtc"
-  ],
-  "tests": 6
- },
- {
-  "alone": 1,
   "cause": "not served: 'fcgi-app'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc",
@@ -204,16 +194,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'filter decomp-res'",
-  "examples": [
-   "reg-tests/decompression/basic.vtc",
-   "reg-tests/decompression/headers.vtc",
-   "reg-tests/decompression/http.vtc"
-  ],
-  "tests": 5
- },
- {
-  "alone": 0,
   "cause": "not served: 'table'",
   "examples": [
    "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
@@ -221,16 +201,6 @@
    "reg-tests/stickiness/lb-services.vtc"
   ],
   "tests": 4
- },
- {
-  "alone": 0,
-  "cause": "not served: 'filter decomp-req'",
-  "examples": [
-   "reg-tests/decompression/basic.vtc",
-   "reg-tests/decompression/http.vtc",
-   "reg-tests/decompression/tcp.vtc"
-  ],
-  "tests": 3
  },
  {
   "alone": 0,
