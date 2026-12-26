@@ -278,10 +278,9 @@ fn keys_named_in_late_expressions() {
     for body in [
         format!("backend b\n balance hash {jwt}\n server s 127.0.0.1:1\n"),
         format!("backend b\n option forwarded host-expr {jwt}\n server s 127.0.0.1:1\n"),
-        format!(
-            "backend b\n mode log\n balance log-hash \
-             jwt_verify_cert(RS256,/etc/ha/jwt.pub)\n server s udp@127.0.0.1:1\n"
-        ),
+        "backend b\n mode log\n balance log-hash \
+         jwt_verify_cert(RS256,/etc/ha/jwt.pub)\n server s udp@127.0.0.1:1\n"
+            .to_owned(),
         format!(
             "fcgi-app a\n docroot /tmp\n set-param X \"%[{jwt}]\"\n\
              backend b\n use-fcgi-app a\n server s 127.0.0.1:1 proto fcgi\n"

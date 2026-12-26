@@ -257,11 +257,11 @@ impl<const L: usize> Field<L> {
         t1 = t0 + t0 + t0;
         t2 = self.a * t2;
         t4 = self.b3 * t4;
-        t1 = t1 + t2;
+        t1 += t2;
         t2 = self.a * (t0 - t2);
-        t4 = t4 + t2;
+        t4 += t2;
         t0 = t1 * t4;
-        y = y + t0;
+        y += t0;
         t0 = t5 * t4;
         x = t3 * x - t0;
         t0 = t3 * t1;
@@ -338,7 +338,7 @@ impl<const L: usize> Field<L> {
             if power(&other, &half) != one {
                 break;
             }
-            other = other + one;
+            other += one;
         }
         let mut order = twos;
         let mut c = power(&other, &odd);
@@ -360,8 +360,8 @@ impl<const L: usize> Field<L> {
             }
             order = steps;
             c = b.square();
-            t = t * c;
-            root = root * b;
+            t *= c;
+            root *= b;
         }
         (root.square() == n).then_some(root)
     }
