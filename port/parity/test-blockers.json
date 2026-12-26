@@ -1,13 +1,13 @@
 [
  {
-  "alone": 9,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 9
+  "tests": 10
  },
  {
   "alone": 4,
@@ -105,26 +105,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'filter spoe'",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc",
-   "reg-tests/spoe/largeframe.vtc",
-   "reg-tests/spoe/switching_rules.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
-  "cause": "not served: 'mode spop'",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc",
-   "reg-tests/spoe/largeframe.vtc",
-   "reg-tests/spoe/switching_rules.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
   "cause": "not served: 'bind proto'",
   "examples": [
    "reg-tests/qmux/h3_clr.vtc"
@@ -144,22 +124,6 @@
   "cause": "not served: 'http-request do-ocsp-request'",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request send-spoe-group'",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'send-spoe-group'",
-  "examples": [
-   "reg-tests/spoe/groupframe.vtc"
   ],
   "tests": 1
  },
