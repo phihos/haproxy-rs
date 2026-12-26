@@ -111,6 +111,11 @@ struct Member {
 struct Members {
     all: Vec<Member>,
     lookup: Lookup,
+    /// How many members have a weight and what these add up to, active and
+    /// backup, kept as weights change so that no change walks all of them.
+    usable: [(u32, u32); 2],
+    /// The backup servers among those, of which the first may serve alone.
+    usable_backups: BTreeSet<usize>,
     /// Usable servers, active and backup (`srv_act`, `srv_bck`).
     active: u32,
     backups: u32,
@@ -134,23 +139,28 @@ enum Class {
 }
 
 impl Members {
-    /// `recount_servers` and `update_backend_weight`. `sticky` does not count
-    /// anew but keeps sums and its first backup of the start.
-    fn recount(&mut self, all_backups: bool) {
-        let (mut active, mut backups) = ((0u32, 0u32), (0u32, 0u32));
-        let mut first = None;
-        for (server, member) in self.all.iter().enumerate() {
+    /// The member `server` counts with its weight, which was `old` before.
+    fn count(&mut self, server: usize, old: u32) {
+        let member = self.all[server];
+        let (servers, sum) = &mut self.usable[usize::from(member.backup)];
+        *sum = sum.wrapping_sub(old).wrapping_add(member.weight);
+        *servers = *servers + u32::from(member.weight != 0) - u32::from(old != 0);
+        if member.backup {
             if member.weight == 0 {
-                continue;
-            }
-            let class = if member.backup {
-                first.get_or_insert((server, member.weight));
-                &mut backups
+                self.usable_backups.remove(&server);
             } else {
-                &mut active
-            };
-            *class = (class.0 + 1, class.1.wrapping_add(member.weight));
+                self.usable_backups.insert(server);
+            }
         }
+    }
+
+    /// `recount_servers` and `update_backend_weight`, from what [`Self::count`]
+    /// has added up. `sticky` does not count anew but keeps sums and its first
+    /// backup of the start.
+    fn recount(&mut self, all_backups: bool) {
+        let [mut active, mut backups] = self.usable;
+        let first = self.usable_backups.first();
+        let first = first.map(|&server| (server, self.all[server].weight));
         let mut first = first.filter(|_| !all_backups);
         if let Some(sums) = self.sticky {
             first = self
@@ -294,6 +304,8 @@ impl Balancer {
         let mut members = Members {
             all: Vec::with_capacity(proxy.servers.len()),
             lookup: Lookup::Trees,
+            usable: [(0, 0); 2],
+            usable_backups: BTreeSet::new(),
             active: 0,
             backups: 0,
             first_backup: None,
@@ -321,6 +333,9 @@ impl Balancer {
             *class = class.wrapping_add(weight);
         }
         let all_backups = proxy.options.on.contains(Flags::ALLBACKUPS);
+        for server in 0..members.all.len() {
+            members.count(server, 0);
+        }
         members.recount(all_backups);
         if sticky {
             // From here on the sums are only added to and taken from.
@@ -472,6 +487,7 @@ impl Balancer {
                 *sum = sum.wrapping_sub(old);
             }
         }
+        members.count(server, old);
         members.recount(self.all_backups);
         let class = usize::from(backup);
         match &mut members.lookup {
@@ -840,6 +856,13 @@ impl Balancer {
     /// The active servers which may be chosen (`srv_act`).
     pub fn active_servers(&self) -> u32 {
         self.members.read().active
+    }
+
+    /// The usable active and backup servers (`srv_act`, `srv_bck`), without a
+    /// look at each server.
+    pub fn counts(&self) -> (u32, u32) {
+        let members = self.members.read();
+        (members.active, members.backups)
     }
 
     /// How many servers the backend can choose from (`be_usable_srv`).

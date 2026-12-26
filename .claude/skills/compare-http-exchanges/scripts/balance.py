@@ -23,9 +23,12 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-REF = "/home/user/upstream/ref/haproxy"
-OURS = os.path.abspath("target/debug/haproxy")
+# `REF=` and `OURS=` compare other binaries, such as a build from before a change.
+REF = os.path.abspath(os.environ.get("REF", "/home/user/upstream/ref/haproxy"))
+OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 SERVERS = 6
+# The share of steps which are commands; raise it to stress changes of state.
+CHANGES = float(os.environ.get("CHANGES", "0.15"))
 HELD = {}  # id -> Event
 LOCK = threading.Lock()
 
@@ -105,6 +108,9 @@ def server_lines(rng, mode, count=None):
             words.append("backup")
         if rng.random() < 0.1:
             words.append("disabled")
+        # So long that the first step of the weight stands for the whole case.
+        if rng.random() < 0.15:
+            words.append("slowstart 1000s")
         if ids:
             words.append("id %d" % ids[i])
         if rng.random() < 0.1:
@@ -200,7 +206,7 @@ def case(rng, mode):
     steps = []
     held = []
     for i in range(70):
-        if rng.random() < 0.15:
+        if rng.random() < CHANGES:
             steps.append(command(rng, len(lines)))
         elif mode == "factor" and rng.random() < 0.35:
             key = "h%d-%d" % (id(steps), i)
@@ -307,9 +313,11 @@ def run(binary, settings, threads, steps, tag):
         for key, c in held.items():
             event(tag + key).set()
             c.close()
-        errors = proxy.stop()
+        errors = proxy.stop().decode(errors="replace")
         if not got:
-            got.append(errors.decode(errors="replace"))
+            got.append(errors)
+        # What is said of the changes, with the counts of servers left.
+        got += [line.split(" : ", 1)[-1] for line in errors.splitlines() if "server" in line.lower()]
     return got
 
 

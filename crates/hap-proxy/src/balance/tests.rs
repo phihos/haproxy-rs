@@ -210,3 +210,37 @@ fn the_sums_of_sticky_drift_as_those_of_c_do() {
     lb.update(1, None);
     assert_eq!(weight(&lb) as i32, -3);
 }
+
+/// What is added up as weights change is what a look at every server gives.
+#[test]
+fn sums_kept_over_changes_are_those_of_all_servers() {
+    let servers = ["weight 3", "", "backup", "backup weight 7", "weight 2"];
+    for balance in ["balance roundrobin", "balance static-rr", "balance first"] {
+        for all_backups in ["", "\n option allbackups"] {
+            let balancer = balancer(&format!("{balance}{all_backups}"), &servers);
+            let mut seed = 1u32;
+            for _ in 0..500 {
+                seed = seed.wrapping_mul(0x0019_660d).wrapping_add(0x3c6e_f35f);
+                let weight = ((seed >> 8) % 4) as u16;
+                let server = (seed >> 16) as usize % servers.len();
+                balancer.update(server, (weight != 0).then_some(weight));
+                let members = balancer.members.read();
+                let mut usable = [(0, 0); 2];
+                for member in members.all.iter().filter(|m| m.weight != 0) {
+                    let class = &mut usable[usize::from(member.backup)];
+                    *class = (class.0 + 1, class.1 + member.weight);
+                }
+                assert_eq!(members.usable, usable);
+                let backups = members.all.iter().enumerate();
+                let backups = backups.filter(|(_, m)| m.backup && m.weight != 0);
+                assert!(
+                    members
+                        .usable_backups
+                        .iter()
+                        .copied()
+                        .eq(backups.map(|(at, _)| at))
+                );
+            }
+        }
+    }
+}

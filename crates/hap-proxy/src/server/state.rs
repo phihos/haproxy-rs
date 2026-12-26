@@ -448,7 +448,7 @@ fn requeue(
         0
     };
     // No active server is left: the backups must now serve the queue.
-    if load.backend_queued() != 0 && totals(proxy, state).active == 0 {
+    if load.backend_queued() != 0 && state.balancer.active_servers() == 0 {
         for server in 0..proxy.servers.len() {
             if proxy.servers[server].settings.backup {
                 queue::dequeue(state, &mut queues, server);
@@ -578,7 +578,9 @@ pub fn apply(
     } else if after.operational != Operational::Running {
         after.warming = None;
     }
-    let had = totals(proxy, state);
+    // Not `totals`, which looks at every server: a change of one server may
+    // be one of thousands.
+    let had = state.balancer.counts();
     // Not the whole: another command may be changing the address.
     run.change(|settings| {
         settings.maint = after.maint;
@@ -613,7 +615,7 @@ pub fn apply(
         state.balancer.reweighed(at, after.weight);
     }
     let requeued = requeue(proxy, state, at, &before, &after);
-    let now = totals(proxy, state);
+    let (active, backups) = state.balancer.counts();
     let mut events = Vec::new();
     let name = format!(
         "{}Server {}/{}",
@@ -628,7 +630,7 @@ pub fn apply(
     let sessions = run.current.load(Ordering::Relaxed);
     let left = state.balancer.load().queued(at);
     let more = |stopped: bool| {
-        let backup = if now.backup != 0 && now.active == 0 {
+        let backup = if backups != 0 && active == 0 {
             " Running on backup."
         } else {
             ""
@@ -637,13 +639,13 @@ pub fn apply(
             format!(
                 ". {} active and {} backup servers left.{backup} {sessions} sessions active, \
                  {requeued} requeued, {left} remaining in queue",
-                now.active, now.backup
+                active, backups
             )
         } else {
             format!(
                 ". {} active and {} backup servers online.{backup} {requeued} sessions \
                  requeued, {left} total in queue",
-                now.active, now.backup
+                active, backups
             )
         }
     };
@@ -824,9 +826,9 @@ fn reweigh(state: &ProxyState, at: usize, settings: &Settings, from_down: bool) 
 }
 
 /// What the backend says when it loses its last server or gets one again.
-fn count_backend(proxy: &Proxy, state: &ProxyState, had: Totals, events: &mut Vec<Event>) {
-    let now = totals(proxy, state);
-    let count = |t: Totals| t.active + t.backup;
+fn count_backend(proxy: &Proxy, state: &ProxyState, had: (u32, u32), events: &mut Vec<Event>) {
+    let now = state.balancer.counts();
+    let count = |(active, backups): (u32, u32)| active + backups;
     if count(had) != 0 && count(now) == 0 {
         let mut backend = state.back.lock();
         backend.last_change = epoch_seconds();
@@ -885,8 +887,8 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, O
     reweigh(state, at, &run.settings(), false);
     let requeued = queue::dequeue(state, &mut state.queues.lock(), at);
     let said = over.then(|| {
-        let now = totals(proxy, state);
-        let backup = if now.backup != 0 && now.active == 0 {
+        let (active, backups) = state.balancer.counts();
+        let backup = if backups != 0 && active == 0 {
             " Running on backup."
         } else {
             ""
@@ -909,8 +911,8 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, O
                  {requeued} sessions requeued, {} total in queue.",
                 String::from_utf8_lossy(&proxy.name),
                 String::from_utf8_lossy(&server.name),
-                now.active,
-                now.backup,
+                active,
+                backups,
                 state.balancer.load().queued(at)
             ),
             logged: None,
