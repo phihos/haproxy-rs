@@ -137,3 +137,4 @@
 {"item": "pattern-cache", "refusals": {}, "lesson": "a load test whose default method never reached the new code looked fine; the report named the method that does, and the random test repeats a few values so that the cache is hit"}
 {"item": "namespaces", "refusals": {}, "lesson": "a lab inside unshare -m -n needed no ip command and left nothing behind; a synchronous closure with a guard made the way back provable"}
 {"item": "stream-details", "refusals": {"protected files were changed": 1}, "lesson": "each new await was asked what is lost when the future is dropped there: a server slot and tunnel data were, which 14,000 requests under load had not shown"}
+{"item": "acme", "refusals": {"VTC fail": 1}, "lesson": "a scripted CA which checks every signature and can answer wrongly gave 67 comparable cases; three that differed in the review differed only by the seconds an RSA key takes to make"}
