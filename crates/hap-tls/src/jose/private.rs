@@ -12,7 +12,7 @@ use sha1::Sha1;
 use sha2::Sha256;
 
 use super::curve::{self, Parameters, Params};
-use super::{EcCurve, fixed};
+use super::EcCurve;
 use crate::store::key::PrivateKey;
 use crate::x509::Algorithm;
 use crate::x509::der::{self, Der, Value, context};
@@ -109,10 +109,10 @@ fn elliptic(parameters: Value, scalar: &[u8]) -> Option<Kind> {
     Some(match named.map(EcCurve::of) {
         Some(curve) if !matches!(curve, EcCurve::Other(_)) => Kind::Ec {
             curve,
-            scalar: fixed(scalar, curve.size())?,
+            scalar: params.reduce(scalar)?,
         },
         _ => Kind::Weierstrass {
-            scalar: fixed(scalar, params.scalar_size())?,
+            scalar: params.reduce(scalar)?,
             curve: Box::new(params),
         },
     })
@@ -173,19 +173,19 @@ impl DecryptKey {
 
     /// The key of a JSON web key of type `EC`. `d` is absent in a public key.
     pub fn from_ec(curve: EcCurve, d: Option<&[u8]>) -> Option<DecryptKey> {
-        let kind = match (curve, d) {
-            (EcCurve::Other(named), Some(d)) => {
-                let params = named.params();
-                Kind::Weierstrass {
-                    scalar: fixed(d, params.scalar_size())?,
-                    curve: Box::new(params),
+        let kind = match d {
+            Some(d) => {
+                let params = curve.params()?;
+                let scalar = params.reduce(d)?;
+                match curve {
+                    EcCurve::Other(_) => Kind::Weierstrass {
+                        curve: Box::new(params),
+                        scalar,
+                    },
+                    _ => Kind::Ec { curve, scalar },
                 }
             }
-            (_, Some(d)) => Kind::Ec {
-                curve,
-                scalar: fixed(d, curve.size())?,
-            },
-            (_, None) => Kind::Other,
+            None => Kind::Other,
         };
         Some(DecryptKey(kind))
     }

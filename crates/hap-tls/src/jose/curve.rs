@@ -96,6 +96,17 @@ pub enum Parameters {
     Sm2(Params),
 }
 
+/// `bytes` of any length modulo `modulus`, whose value only is public.
+fn modulo(bytes: &[u8], modulus: &U704) -> Option<U704> {
+    let modulus = Option::<NonZero<U704>>::from(NonZero::new(*modulus))?;
+    // One byte at a time: the number may be longer than any here.
+    Some(bytes.iter().fold(U704::ZERO, |n, &byte| {
+        n.shl_vartime(8)
+            .wrapping_add(&U704::from(byte))
+            .rem_vartime(&modulus)
+    }))
+}
+
 /// A number of at most [`MAX_BITS`] bits.
 fn number(bytes: &[u8]) -> Option<U704> {
     let bytes = der::magnitude(bytes);
@@ -378,16 +389,7 @@ impl Params {
     /// The point of `coordinates`, which OpenSSL takes modulo the prime, if it
     /// is on the curve.
     pub fn point(&self, x: &[u8], y: &[u8]) -> Option<(U704, U704)> {
-        let modulus = Option::<NonZero<U704>>::from(NonZero::new(self.p))?;
-        let reduce = |coordinate: &[u8]| {
-            // Longer than any number here: one byte at a time.
-            coordinate.iter().fold(U704::ZERO, |n, &byte| {
-                n.shl_vartime(8)
-                    .wrapping_add(&U704::from(byte))
-                    .rem_vartime(&modulus)
-            })
-        };
-        let (x, y) = (reduce(x), reduce(y));
+        let (x, y) = (modulo(x, &self.p)?, modulo(y, &self.p)?);
         self.on_curve(&x, &y).then_some((x, y))
     }
 
@@ -482,6 +484,12 @@ impl Params {
         });
         let modulus = Option::<NonZero<U704>>::from(NonZero::new(self.n))?;
         Some(x.rem_vartime(&modulus) == r)
+    }
+
+    /// A private scalar, which OpenSSL takes at any length and uses modulo
+    /// the order, in [`Params::scalar_size`] bytes.
+    pub fn reduce(&self, scalar: &[u8]) -> Option<Vec<u8>> {
+        super::fixed(&modulo(scalar, &self.n)?.to_be_bytes(), self.scalar_size())
     }
 
     /// The x coordinate of `scalar` times the point of a peer, which has been
