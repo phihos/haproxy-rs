@@ -28,8 +28,6 @@ pub(super) enum Break {
 
 static CLASSES: LazyLock<Vec<(Break, CharSet)>> = LazyLock::new(|| {
     [
-        (Break::Cr, r"\p{gcb=CR}"),
-        (Break::Lf, r"\p{gcb=LF}"),
         (Break::Control, r"\p{gcb=Control}"),
         (Break::Extend, r"\p{gcb=Extend}"),
         (Break::Prepend, r"\p{gcb=Prepend}"),
@@ -40,7 +38,6 @@ static CLASSES: LazyLock<Vec<(Break, CharSet)>> = LazyLock::new(|| {
         (Break::Lv, r"\p{gcb=LV}"),
         (Break::Lvt, r"\p{gcb=LVT}"),
         (Break::RegionalIndicator, r"\p{gcb=Regional_Indicator}"),
-        (Break::Zwj, r"\p{gcb=ZWJ}"),
         (Break::Pictographic, r"\p{Extended_Pictographic}"),
     ]
     .into_iter()
@@ -55,6 +52,13 @@ static CLASSES: LazyLock<Vec<(Break, CharSet)>> = LazyLock::new(|| {
 });
 
 pub(super) fn class(c: u32) -> Break {
+    // The classes of one character.
+    match c {
+        13 => return Break::Cr,
+        10 => return Break::Lf,
+        0x200d => return Break::Zwj,
+        _ => {}
+    }
     CLASSES
         .iter()
         .find(|(_, set)| set.contains(c))

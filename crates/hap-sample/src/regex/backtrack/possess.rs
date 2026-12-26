@@ -2,6 +2,7 @@
 //! follows it can take up gives nothing back. It only saves work, but work is
 //! what the match limit counts.
 
+use super::super::parse::Newline;
 use super::{Atom, Greed, Group, KetKind, Op, Program, PropKind, Single, Type};
 
 /// The repeated item, as the items which follow are compared with it.
@@ -26,6 +27,8 @@ struct Scan<'a> {
     has_recurse: bool,
     /// How many more places may be looked at, for the whole pattern.
     left: u32,
+    /// What follows some repeat can take what it takes.
+    changes: bool,
 }
 
 fn is_vspace(c: u32) -> bool {
@@ -253,6 +256,7 @@ impl<'a> Scan<'a> {
             if !disjoint(base.single, next, can_be_empty, self.program.utf) {
                 return false;
             }
+            self.changes |= changes(base.single, next, self.program.newline);
             if !can_be_empty {
                 return true;
             }
@@ -348,6 +352,31 @@ fn disjoint(base: &Single, next: Next, can_be_empty: bool, utf: bool) -> bool {
     }
 }
 
+/// Whether giving nothing back changes what a repeat matches: the library's
+/// tables take some items for disjoint which are not.
+fn changes(base: &Single, next: Next, newline: Newline) -> bool {
+    let (low, high) = (&base.set.low, &base.set.high);
+    match next {
+        Next::Single(s) => {
+            low.iter().zip(s.set.low).any(|(a, b)| a & b != 0)
+                || high
+                    .iter()
+                    .any(|&(a, b)| s.set.high.iter().any(|&(c, d)| a <= d && c <= b))
+        }
+        Next::LineEnd => {
+            let ends: &[u32] = match newline {
+                Newline::Cr | Newline::CrLf => &[13],
+                Newline::Lf => &[10],
+                Newline::Nul => &[0],
+                Newline::AnyCrLf => &[10, 13],
+                Newline::Any => &[10, 11, 12, 13, 0x85, 0x2028, 0x2029],
+            };
+            ends.iter().any(|&c| base.set.contains(c))
+        }
+        Next::End => false,
+    }
+}
+
 /// Makes the repeats possessive which can be.
 pub(super) fn possessify(program: &mut Program, has_recurse: bool) {
     let mut found = Vec::new();
@@ -355,6 +384,7 @@ pub(super) fn possessify(program: &mut Program, has_recurse: bool) {
         program,
         has_recurse,
         left: 1000,
+        changes: false,
     };
     for (at, op) in program.ops.iter().enumerate() {
         let Op::Repeat(single, repeat) = *op else {
@@ -377,6 +407,7 @@ pub(super) fn possessify(program: &mut Program, has_recurse: bool) {
             found.push(at);
         }
     }
+    program.possessed_more = scan.changes;
     for at in found {
         if let Some(Op::Repeat(_, repeat)) = program.ops.get_mut(at) {
             repeat.greed = Greed::Possessive;

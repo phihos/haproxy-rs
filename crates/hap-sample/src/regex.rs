@@ -235,11 +235,16 @@ impl Regex {
                 e.offset
             )
         })?;
-        let linear = linear(&parsed, source, false);
+        let program = backtrack::compile(source, &parsed);
+        // Where the tables of PCRE2 let a repeat keep what follows it could
+        // take, only its own matcher gives the same.
+        let kept = program
+            .as_ref()
+            .is_some_and(backtrack::Program::possessed_more);
+        let linear = (!kept).then(|| linear(&parsed, source, false)).flatten();
         // Where a repeated group may match nothing, the two libraries stop at
         // different places.
-        let backtracking = backtrack::compile(source, &parsed)
-            .filter(|program| linear.is_none() || program.repeats_nothing());
+        let backtracking = program.filter(|program| linear.is_none() || program.repeats_nothing());
         let circumflex = parsed
             .items
             .iter()

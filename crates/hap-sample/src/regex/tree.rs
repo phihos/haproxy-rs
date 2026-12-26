@@ -43,37 +43,9 @@ pub(super) enum Test {
     Recursion(Option<u32>),
 }
 
-/// How an item was written, where PCRE2 decides by that alone whether a
-/// repeat before it can give anything back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Other,
-    Space,
-    NotSpace,
-    Hspace,
-    Vspace,
-    /// `.` and `\N`.
-    NotNewline,
-    /// `\R`.
-    AnyNewline,
-}
-
-/// Whether PCRE2 takes a repeat of `before` followed by `after` to have nothing
-/// in common (`autoposstab`). The repeat then keeps all it took.
-pub(super) fn taken_as_disjoint(before: Kind, after: Kind) -> bool {
-    use Kind::*;
-    matches!(
-        (before, after),
-        (NotSpace, Hspace | Vspace | AnyNewline)
-            | (Hspace | Vspace, NotSpace)
-            | (AnyNewline, Space | NotNewline)
-            | (NotNewline, AnyNewline)
-    )
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum Node {
-    Char(Set, Kind),
+    Char(Set),
     /// `.` where only CR LF ends a line.
     NotCrLf,
     /// `\R`: CR LF, or one of the set, and no way back into it.
@@ -245,21 +217,13 @@ impl Builder<'_> {
         }
     }
 
-    fn kind(&self, kind: Kind) -> Kind {
-        if self.parsed.settings.no_auto_possess || self.mode.ucp {
-            Kind::Other
-        } else {
-            kind
-        }
-    }
-
     /// `.` without `(?s)`, and `\N`.
     fn not_newline(&self) -> Node {
         if self.parsed.settings.newline == Newline::CrLf {
             Node::NotCrLf
         } else {
             let set = self.mode.negate(self.newlines());
-            Node::Char(set, self.kind(Kind::NotNewline))
+            Node::Char(set)
         }
     }
 
@@ -276,7 +240,7 @@ impl Builder<'_> {
             let caseless = options & CASELESS != 0;
             let multiline = options & MULTILINE != 0;
             let node = match *item {
-                Item::Literal(c) => Node::Char(self.character(c, caseless), Kind::Other),
+                Item::Literal(c) => Node::Char(self.character(c, caseless)),
                 Item::Alt { .. } => {
                     stack.last_mut()?.branches.push(Vec::new());
                     continue;
@@ -347,15 +311,14 @@ impl Builder<'_> {
                 Item::Dollar => Node::Assert(Assert::Dollar { multiline }),
                 Item::Dot => {
                     if options & DOTALL != 0 {
-                        Node::Char(self.mode.negate(set::empty()), Kind::Other)
+                        Node::Char(self.mode.negate(set::empty()))
                     } else {
                         self.not_newline()
                     }
                 }
-                Item::Class { negated } => Node::Char(
-                    class(self.mode, &mut items, negated, caseless)?,
-                    Kind::Other,
-                ),
+                Item::Class { negated } => {
+                    Node::Char(class(self.mode, &mut items, negated, caseless)?)
+                }
                 Item::Escape(escape) => match escape {
                     Esc::StartSubject | Esc::StartMatch => Node::Assert(Assert::Start),
                     Esc::End => Node::Assert(Assert::End),
@@ -366,9 +329,7 @@ impl Builder<'_> {
                     Esc::KeepOut => Node::KeepOut,
                     Esc::NotNewline => self.not_newline(),
                     // One code unit, which in a UTF pattern is not a character.
-                    Esc::CodeUnit if !self.mode.utf => {
-                        Node::Char(self.mode.negate(set::empty()), Kind::Other)
-                    }
+                    Esc::CodeUnit if !self.mode.utf => Node::Char(self.mode.negate(set::empty())),
                     Esc::AnyNewline => {
                         let set = if self.parsed.settings.bsr_anycrlf {
                             let mut set = set::one(10);
@@ -379,21 +340,12 @@ impl Builder<'_> {
                         };
                         Node::AnyNewline(set)
                     }
-                    _ => {
-                        let kind = match escape {
-                            Esc::Space => Kind::Space,
-                            Esc::NotSpace => Kind::NotSpace,
-                            Esc::Hspace => Kind::Hspace,
-                            Esc::Vspace => Kind::Vspace,
-                            _ => Kind::Other,
-                        };
-                        Node::Char(self.mode.escape(escape)?, self.kind(kind))
-                    }
+                    _ => Node::Char(self.mode.escape(escape)?),
                 },
                 Item::Property { negated, property } => {
                     let set = self.mode.property(property)?;
                     let set = if negated { self.mode.negate(set) } else { set };
-                    Node::Char(set, Kind::Other)
+                    Node::Char(set)
                 }
                 Item::Recurse { group, .. } => Node::Call(group),
                 Item::RecurseNamed(name) => {
@@ -430,7 +382,7 @@ impl Builder<'_> {
                     // A name alone only matters to `(*SKIP)`.
                     Verb::Mark => continue,
                     Verb::Accept => Node::Accept,
-                    Verb::Fail => Node::Char(set::empty(), Kind::Other),
+                    Verb::Fail => Node::Char(set::empty()),
                     Verb::Commit | Verb::Prune | Verb::Skip | Verb::Then => return None,
                 },
                 Item::Options(new) => {

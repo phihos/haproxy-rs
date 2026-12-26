@@ -123,6 +123,10 @@ impl Branch {
     }
 }
 
+fn atom_of(singles: &[Single], single: u32) -> Option<&Atom> {
+    singles.get(single as usize).map(|s| &s.atom)
+}
+
 fn length(of: usize) -> u32 {
     u32::try_from(of).unwrap_or(NONE)
 }
@@ -1036,7 +1040,20 @@ impl Compiler<'_> {
                         self.ops.push(Op::Repeat(single, rest));
                     }
                 }
-                if possessive {
+                // An item of a type which is kept before the rest has no
+                // possessive form with it: the two are made atomic.
+                // PCRE2 has types, and characters with more than one case as
+                // a property, which is a type too.
+                let typed = !matches!(
+                    atom_of(&self.singles, single)?,
+                    Atom::Not | Atom::Char { .. }
+                ) || matches!(
+                    atom_of(&self.singles, single)?,
+                    Atom::Char { cases, .. } if cases.len() > 2
+                );
+                if possessive && typed && min == 1 && max != NONE && max > 1 {
+                    self.enclose(previous, Group::Atomic, false, KetKind::Once)?;
+                } else if possessive {
                     // What is exact has nothing to give back.
                     let mut at = previous;
                     match self.ops.get(at)? {
@@ -1348,6 +1365,7 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         newline: settings.newline,
         utf: mode.utf,
         ucp: mode.ucp,
+        possessed_more: false,
         has_cr_or_lf: compiler.has_cr_or_lf,
         has_then: compiler.has_then,
         not_empty: settings.not_empty,

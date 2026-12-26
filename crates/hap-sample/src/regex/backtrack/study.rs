@@ -100,7 +100,9 @@ impl Walk<'_> {
                 {
                     at += 1;
                 }
-                Op::SkipZero => at = self.past(at + 1),
+                // The library skips only the first branch of the group which
+                // is left out.
+                Op::SkipZero => at = self.link(at + 1) + 1,
                 _ => return at,
             }
         }

@@ -8,12 +8,12 @@
 
 mod follow;
 
-use follow::{DOLLAR, Follow, keeps_all, kind_of, narrowed, one_way, possessed};
+use follow::{Follow, keeps_all, one_way};
 use std::fmt::Write;
 
 use super::parse::{Esc, Greed, Item, Newline, Parsed, UCP, UNLIMITED, UTF};
 use super::set::{self, Alphabet, Mode};
-use super::tree::{self, Assert, Group, Kind, Node};
+use super::tree::{self, Assert, Group, Node};
 
 /// What a group of the written pattern is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,6 @@ impl Writer {
     }
 
     fn sequence(&mut self, nodes: &[Node], follow: &Follow) -> Option<()> {
-        let nodes = &narrowed(nodes);
         // What comes after each node, from the last one.
         let mut after = Vec::with_capacity(nodes.len());
         let mut next = follow.clone();
@@ -173,7 +172,7 @@ impl Writer {
 
     fn node(&mut self, node: &Node, follow: &Follow) -> Option<()> {
         match node {
-            Node::Char(set, _) => self.alphabet.set(set, &mut self.out),
+            Node::Char(set) => self.alphabet.set(set, &mut self.out),
             Node::NotCrLf => return None,
             Node::AnyNewline(set) => {
                 // A CR which is given back would let a following item take
@@ -263,19 +262,7 @@ impl Writer {
             }
             return Some(());
         }
-        // Past the end of a group C only does this for a greedy one.
-        let looked_at = greed != Greed::Lazy || !follow.past_group;
-        // C makes a repeat of `\S` before `$` possessive with `(*ANY)`.
-        let past_dollar = self.newline == Newline::Any
-            && follow.kinds == DOLLAR
-            && looked_at
-            && matches!(kind_of(body), Some((Kind::NotSpace, _)));
-        let greed = if Some(min) != max && (past_dollar || looked_at && possessed(body, follow)) {
-            Greed::Possessive
-        } else {
-            greed
-        };
-        if greed == Greed::Possessive && (past_dollar || !keeps_all(whole, follow)) {
+        if greed == Greed::Possessive && !keeps_all(whole, follow) {
             return None;
         }
         // The body may be followed by itself.

@@ -295,6 +295,9 @@ pub(super) struct Program {
     /// A CR or LF is written in the pattern.
     has_cr_or_lf: bool,
     has_then: bool,
+    /// A repeat was made possessive which could have given back what follows
+    /// it takes.
+    possessed_more: bool,
     not_empty: bool,
     not_empty_at_start: bool,
     /// The number of capturing groups, and where each opens; 0 is the whole
@@ -310,6 +313,12 @@ pub(super) struct Program {
 }
 
 impl Program {
+    /// Whether what PCRE2 makes of the repeats changes what the pattern
+    /// matches.
+    pub(super) fn possessed_more(&self) -> bool {
+        self.possessed_more
+    }
+
     /// Whether a group which may match nothing is repeated without bound.
     pub(super) fn repeats_nothing(&self) -> bool {
         self.ops

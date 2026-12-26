@@ -21,18 +21,24 @@ L.pcre2_get_ovector_pointer_8.restype = ctypes.POINTER(ctypes.c_size_t)
 L.pcre2_get_ovector_pointer_8.argtypes = [ctypes.c_void_p]
 L.pcre2_code_free_8.argtypes = [ctypes.c_void_p]
 MD = L.pcre2_match_data_create_8(10, None)
+ERRORS = collections.Counter()
 
 def pcre(code, subject, notbol):
+    global MD
     r = L.pcre2_match_8(code, subject, len(subject), 0, 1 if notbol else 0, MD, None)
-    if r < -1:
-        return 'err%d' % r
     if r < 0:
+        # A limit, a call without end or a subject which is not UTF-8 is no
+        # match, as HAProxy takes it.
+        if r < -1:
+            ERRORS[r] += 1
         return '-'
     if r == 0:
         r = 10
     o = L.pcre2_get_ovector_pointer_8(MD)
     unset = ctypes.c_size_t(-1).value
     return ','.join('u' if i >= r or o[2*i] == unset else '%d:%d' % (o[2*i], max(o[2*i+1], o[2*i])) for i in range(10))
+
+LIMITED = float(os.environ.get('LIMITED', '.15'))
 
 class Gen:
     def __init__(s, r):
@@ -114,9 +120,10 @@ class Gen:
             return '\\K', False
         if s.hard and s.groups and k < .93:
             n = r.randint(1, s.groups)
-            return r.choice(['\\%d' % n, '\\g{%d}' % n, '(?(%d)a|b)' % n, '(?%d)' % n, '(?%d)' % n, '\\g<%d>' % n]), True
-        if s.hard and k < .95:
-            return r.choice(['(*F)', '(*ACCEPT)', '(?(DEFINE)(?<d>a|b))(?&d)', '(?(?=a)ab|c)', '(?(?!a)b)', '(?(VERSION>=10)a|b)', '(?R)']), False
+            return r.choice(['\\%d' % n, '\\%d' % n, '\\g{%d}' % n, '(?(%d)a|b)' % n, '(?(%d)a)' % n, '(?%d)' % n, '(?%d)' % n, '\\g<%d>' % n, '(?(R%d)a|b)' % n]), True
+        if s.hard and k < .96:
+            return r.choice(['(*F)', '(*ACCEPT)', '(?(DEFINE)(?<d>a|b))(?&d)', '(?(?=a)ab|c)', '(?(?!a)b)', '(?(?<=a)b|a)', '(?(VERSION>=10)a|b)', '(?R)', '(?R)?', '(?(R)a|b)',
+                             '(*COMMIT)', '(*PRUNE)', '(*SKIP)', '(*THEN)', '(*SKIP:m)', '(*MARK:m)', '(*PRUNE:m)', '(*THEN:m)', '(*COMMIT:n)', '(*SKIP:n)', '\\X', '\\R', '(?*a|ab)', '(?<*a)']), r.random() < .3
         return s.lit(), True
 
     def seq(s, depth):
@@ -143,6 +150,15 @@ class Gen:
             prefix += r.choice(['(*CR)', '(*CRLF)', '(*ANY)', '(*ANYCRLF)', '(*NUL)', '(*BSR_ANYCRLF)', '(*LF)', '(*NO_START_OPT)'])
         if r.random() < .06:
             prefix += r.choice(['(?m)', '(?s)', '(?x)', '(?i)'])
+        if r.random() < .05:
+            prefix = r.choice(['(*NO_AUTO_POSSESS)', '(*NO_DOTSTAR_ANCHOR)', '(*NOTEMPTY)', '(*NOTEMPTY_ATSTART)']) + prefix
+        # Small limits show whether matches are counted as PCRE2 counts them,
+        # a large one only that the pattern goes to the matcher which goes back.
+        if r.random() < LIMITED:
+            prefix = r.choice(['(*LIMIT_MATCH=%d)' % r.choice([1, 2, 3, 5, 8, 12, 20, 40, 100, 1000]),
+                               '(*LIMIT_DEPTH=%d)' % r.choice([0, 1, 2, 3, 5, 8, 12, 20]),
+                               '(*LIMIT_HEAP=%d)' % r.choice([0, 1, 2, 5]),
+                               '(*LIMIT_MATCH=100000)']) + prefix
         return (prefix + s.alt(0)).encode('utf-8', 'surrogateescape')
 
 def subject(r, utf):
@@ -171,6 +187,7 @@ def build(D):
     return D + '/target/debug/rxh'
 
 def main():
+    global MD
     seed, seconds = int(sys.argv[1]), float(sys.argv[2])
     D = os.path.abspath(sys.argv[3])
     exe = build(D)
@@ -193,6 +210,10 @@ def main():
             stats['invalid'] += 1
             continue
         subjects = []
+        # The library keeps the frames of the last search, so how many a
+        # limit on the heap allows depends on what ran before.
+        if b'LIMIT_HEAP' in pat:
+            MD = L.pcre2_match_data_create_8(10, None)
         for _ in range(12):
             t = subject(r, b'(*UTF)' in pat)
             subjects.append((t, r.random() < .15))
@@ -223,11 +244,11 @@ def main():
                 if time.time() - began > .5:
                     stats['C slow'] += 1
                     break
+                if b'LIMIT_HEAP' in pat:
+                    MD = L.pcre2_match_data_create_8(10, None)
                 theirs = pcre(code, t, nb)
                 stats['subjects'] += 1
-                if theirs.startswith('err'):
-                    stats[theirs] += 1
-                elif theirs != mine:
+                if theirs != mine:
                     key = (mine == '-', theirs == '-')
                     stats['differ'] += 1
                     cur = found.get(key)
@@ -235,8 +256,10 @@ def main():
                         found[key] = (len(pat) + len(t), pat, flags, t, nb, theirs, mine)
                     break
         L.pcre2_code_free_8(code)
+        if b'LIMIT_HEAP' in pat:
+            MD = L.pcre2_match_data_create_8(10, None)
     p.kill()
-    print(dict(stats))
+    print(dict(stats), 'errors of C', dict(ERRORS))
     for k, v in list(found.items())[:30]:
         print(k, v)
 
