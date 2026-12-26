@@ -7,6 +7,7 @@ use super::head::Head;
 use super::options::{Hardening, Violations};
 use super::scan::Context;
 use super::state::{MsgFlags, State};
+use crate::chars::is_token;
 use crate::header::remove_value;
 use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
@@ -259,14 +260,6 @@ pub(super) fn response(
         ctx.flags
             .clear(MsgFlags::CONN_UPG | MsgFlags::UPG_WEBSOCKET);
     }
-    let drop_framing = |ctx: &Context, head: &mut Head| {
-        if ctx.flags.has(MsgFlags::XFER_ENC) {
-            head.fields.retain(|f| !is_name(f, "transfer-encoding"));
-        }
-        if ctx.flags.has(MsgFlags::CLEN) {
-            head.fields.retain(|f| !is_name(f, "content-length"));
-        }
-    };
 
     let mut extra = 0;
     let informational = (100..200).contains(&status);
@@ -314,6 +307,115 @@ pub(super) fn response(
         out.set_eom();
     }
     Ok(Converted::Added)
+}
+
+/// The version of a FastCGI response: the request's, as far as C keeps it.
+pub(super) fn fcgi_version(ctx: &Context) -> &'static [u8] {
+    if ctx.flags.has(MsgFlags::VER_11) {
+        b"HTTP/1.1"
+    } else {
+        b"HTTP/1.0"
+    }
+}
+
+/// The status a `Status` or `Location` header gives, its text and reason.
+/// C: http_parse_status_val
+fn status_value(value: &[u8]) -> (u16, &[u8], &[u8]) {
+    let blank = |c: &u8| matches!(c, b' ' | b'\t');
+    let value = &value[value.iter().take_while(|c| blank(c)).count()..];
+    let len = value.iter().take_while(|&&c| is_token(c)).count();
+    let (status, rest) = value.split_at(len);
+    let reason = &rest[rest.iter().take_while(|c| blank(c)).count()..];
+    let code = status
+        .iter()
+        .map_while(|c| c.is_ascii_digit().then(|| u32::from(c - b'0')))
+        .fold(0u32, |n, d| n.wrapping_mul(10).wrapping_add(d));
+    // C keeps the low 16 bits.
+    (code as u16, status, reason)
+}
+
+/// C: h1_postparse_res_hdrs without a start line
+pub(super) fn fcgi_response(
+    ctx: &mut Context,
+    head: &mut Head,
+    done: &mut bool,
+    _buf: &[u8],
+    version: &[u8],
+    out: &mut Message,
+    room: usize,
+) -> Result<Converted, Refused> {
+    let (mut status, mut code_text, mut reason) = (0, Vec::new(), Vec::new());
+    for field in &head.fields {
+        if is_name(field, "status") {
+            let (code, text, why) = status_value(&field.value);
+            (status, code_text, reason) = (code, text.to_vec(), why.to_vec());
+        } else if is_name(field, "location") && status == 0 {
+            (status, code_text, reason) = (302, b"302".to_vec(), b"Found".to_vec());
+        }
+    }
+    if status == 0 {
+        (status, code_text, reason) = (200, b"200".to_vec(), b"OK".to_vec());
+    }
+    // An interim response cannot be handled.
+    if status < 200 {
+        return Err(Refused(400));
+    }
+    head.line.status = status;
+    if start_line_size([version, &code_text, &reason]) + headers_size(head) > room {
+        if out.is_empty() {
+            return Err(Refused(400));
+        }
+        return Ok(Converted::NoRoom);
+    }
+    ctx.flags
+        .clear(MsgFlags::CONN_UPG | MsgFlags::UPG_WEBSOCKET);
+    let mut extra = 0;
+    let connect = ctx.flags.has(MsgFlags::METH_CONNECT) && status < 300;
+    if connect || ctx.flags.has(MsgFlags::METH_HEAD) || matches!(status, 204 | 304) {
+        if connect || status == 204 {
+            drop_framing(ctx, head);
+            ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
+        }
+        ctx.flags.set(MsgFlags::XFER_LEN);
+        if !connect {
+            extra = LineFlags::BODYLESS_RESP;
+        }
+        no_body(ctx, done);
+    } else {
+        if ctx.flags.has(MsgFlags::CLEN | MsgFlags::CHNK) {
+            ctx.flags.set(MsgFlags::XFER_LEN);
+        }
+        *done |= is_empty_body(ctx);
+    }
+    let mut flags = line_flags(ctx.flags, ctx.body_len);
+    flags.set(extra);
+    // With HTTP/1.1 the end is always known to whoever takes the response.
+    if ctx.flags.has(MsgFlags::VER_11) && !ctx.flags.has(MsgFlags::XFER_LEN) {
+        flags.set(LineFlags::XFER_LEN);
+    }
+    out.push(Block::Response(StatusLine {
+        flags,
+        status,
+        version: version.to_vec(),
+        code: code_text,
+        reason,
+    }))
+    .map_err(|_| Refused(400))?;
+    add_headers(out, &head.fields)?;
+    if *done {
+        out.set_eom();
+    }
+    Ok(Converted::Added)
+}
+
+/// Removes the headers which frame a body, where there is none.
+fn drop_framing(ctx: &Context, head: &mut Head) {
+    if ctx.flags.has(MsgFlags::XFER_ENC) {
+        head.fields.retain(|f| !is_name(f, "transfer-encoding"));
+    }
+    if ctx.flags.has(MsgFlags::CLEN) {
+        head.fields.retain(|f| !is_name(f, "content-length"));
+    }
 }
 
 /// The state after the headers, before the conversion rules apply.

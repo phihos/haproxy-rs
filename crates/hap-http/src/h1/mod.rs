@@ -81,6 +81,8 @@ pub struct Parser {
     trailers: Option<Box<trailers::Progress>>,
     /// The caller keeps bytes of the message outside `out` which count against its room.
     held: bool,
+    /// A FastCGI application's response, which starts with its headers.
+    fcgi: bool,
 }
 
 impl Parser {
@@ -103,6 +105,7 @@ impl Parser {
             size_line: LineScan::default(),
             trailers: None,
             held: false,
+            fcgi: false,
         }
     }
 
@@ -122,6 +125,19 @@ impl Parser {
         let mut parser = Parser::new(options, MsgFlags::RESP | meth, State::RpBefore);
         parser.method = Some(method);
         parser.websocket_key = websocket_key;
+        parser
+    }
+
+    /// A parser for what a FastCGI application writes: headers without a
+    /// status line, then the body. `version_11` is the request's.
+    /// C: fcgi_strm_parse_response
+    pub fn fcgi_response(options: Options, method: Method, version_11: bool) -> Parser {
+        let mut parser = Parser::response(options, method, None);
+        if version_11 {
+            parser.ctx.flags.set(MsgFlags::VER_11);
+        }
+        parser.state = State::HdrFirst;
+        parser.fcgi = true;
         parser
     }
 
@@ -382,7 +398,8 @@ impl Parser {
             return Ok(false);
         }
         let (mut head, len) = loop {
-            let full = matches!(self.state, State::RqBefore | State::RpBefore);
+            let full = matches!(self.state, State::RqBefore | State::RpBefore)
+                || self.fcgi && self.state == State::HdrFirst && self.next == 0;
             let mut head = full.then(Head::default);
             let mut cursor = Cursor::new(self.state, self.next);
             match scan(input, &mut cursor, &mut self.ctx, head.as_mut()) {
@@ -405,14 +422,24 @@ impl Parser {
                     }
                     return Ok(false);
                 }
-                Ok(Scanned::Restart) => self.reset_head(self.ctx.flags.0 & MsgFlags::RESTART_MASK),
+                Ok(Scanned::Restart) => {
+                    // A FastCGI response does not say its version again.
+                    let version = if self.fcgi { MsgFlags::VER_11 } else { 0 };
+                    let kept = MsgFlags::RESTART_MASK | version;
+                    self.reset_head(self.ctx.flags.0 & kept);
+                }
                 Ok(Scanned::Complete(len)) => break (head.unwrap_or_default(), len),
             }
         };
         self.next = len;
         self.state = convert::body_state(self.ctx.flags);
 
-        let Some(version) = convert::version(&mut self.ctx, &head, input) else {
+        let version = if self.fcgi {
+            Some(convert::fcgi_version(&self.ctx))
+        } else {
+            convert::version(&mut self.ctx, &head, input)
+        };
+        let Some(version) = version else {
             let line = &head.line;
             let position = if response {
                 line.first.start
@@ -423,7 +450,9 @@ impl Parser {
             return Err(self.error(400, offset + position));
         };
         let mut done = false;
-        let convert = if response {
+        let convert = if self.fcgi {
+            convert::fcgi_response
+        } else if response {
             convert::response
         } else {
             convert::request
@@ -444,6 +473,8 @@ impl Parser {
             Err(refused) => return Err(self.error(refused.0, self.next)),
             Ok(Converted::NoRoom) => {
                 // the head is parsed again once there is room
+                // The request's version and method, which a FastCGI
+                // response does not say again, stay.
                 let kept = MsgFlags::CONN_CLO | MsgFlags::CONN_KAL | MsgFlags::VER_11;
                 let meth = MsgFlags::METH_HEAD | MsgFlags::METH_CONNECT;
                 let flags = self.ctx.flags.0 & (kept | meth | MsgFlags::RESP)
@@ -482,7 +513,9 @@ impl Parser {
 
     fn reset_head(&mut self, flags: u32) {
         self.ctx.flags = MsgFlags(flags);
-        self.state = if self.ctx.flags.has(MsgFlags::RESP) {
+        self.state = if self.fcgi {
+            State::HdrFirst
+        } else if self.ctx.flags.has(MsgFlags::RESP) {
             State::RpBefore
         } else {
             State::RqBefore

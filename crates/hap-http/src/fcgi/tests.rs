@@ -1,4 +1,5 @@
 use super::*;
+use crate::h1::{Options, Parser};
 use crate::message::{Block, Field, LineFlags, Message, RequestLine};
 use crate::method::Method;
 
@@ -144,4 +145,64 @@ fn path_info_splits_the_script() {
     ] {
         assert!(params.contains(&want.into()), "{want} {params:?}");
     }
+}
+
+/// What the response parser makes of `input` given to it `step` bytes at a
+/// time.
+fn response(input: &[u8], step: usize, version_11: bool) -> Result<(Message, bool), ()> {
+    let mut parser = Parser::fcgi_response(Options::default(), Method::Get, version_11);
+    let mut out = Message::new(16384);
+    let mut buffer = Vec::new();
+    for chunk in input.chunks(step) {
+        buffer.extend_from_slice(chunk);
+        let parsed = parser.parse(&mut buffer, &mut out, 15000).map_err(|_| ())?;
+        buffer.drain(..parsed.consumed);
+    }
+    let done = parser.end_of_input(&mut out);
+    Ok((out, done))
+}
+
+fn status_line(message: &Message) -> (u16, String, bool) {
+    let Some(Block::Response(line)) = message.blocks().next() else {
+        panic!("no status line: {message:?}");
+    };
+    let text = [&line.code[..], b" ", &line.reason].concat();
+    let length = line.flags.has(LineFlags::XFER_LEN);
+    (
+        line.status,
+        String::from_utf8_lossy(&text).into_owned(),
+        length,
+    )
+}
+
+#[test]
+fn responses_without_a_status_line() {
+    let cases: [(&[u8], u16, &str); 6] = [
+        (b"X: y\r\n\r\nbody", 200, "200 OK"),
+        (b"Status: 404 Not Found\r\n\r\n", 404, "404 Not Found"),
+        (b"Location: /x\r\n\r\n", 302, "302 Found"),
+        (b"Status: 201\r\nLocation: /x\r\n\r\n", 201, "201 "),
+        (
+            b"Location: /x\nStatus: 303 See Other\n\n",
+            303,
+            "303 See Other",
+        ),
+        (b"Status: abc\r\n\r\n", 200, "200 OK"),
+    ];
+    for (input, status, text) in cases {
+        for step in [1, 3, 1000] {
+            let (out, done) = response(input, step, true).unwrap();
+            assert_eq!(status_line(&out), (status, text.into(), true), "{input:?}");
+            assert!(done);
+        }
+    }
+    assert!(response(b"Status: 101 Up\r\n\r\n", 1000, true).is_err());
+    assert!(response(b"HTTP/1.1 200 OK\r\n\r\n", 1000, true).is_err());
+}
+
+#[test]
+fn an_unsized_response_of_http_1_0_ends_with_the_application() {
+    let (out, done) = response(b"\r\nabc", 2, false).unwrap();
+    assert_eq!(status_line(&out), (200, "200 OK".into(), false));
+    assert!(done && out.eom());
 }
