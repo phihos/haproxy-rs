@@ -13,7 +13,7 @@ use hap_config::proxy::server::LogProto;
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_config::sections::ring::Ring as Section;
 use hap_core::addr::Address;
-use hap_net::{ConnectOptions, Transcript, Transport, connect as dial};
+use hap_net::{ConnectError, ConnectOptions, Transcript, Transport, connect as dial};
 
 use crate::server::connect;
 use hap_sample::{Context, SmpType, opt};
@@ -52,6 +52,8 @@ struct Peer {
     /// The proxy and server whose address is that of the moment, which
     /// `set server` changes.
     of: Option<(usize, usize)>,
+    /// The name of the `ring` section, which messages give as the backend's.
+    ring: Vec<u8>,
     /// What its `server` line asks of a connection, but for the limit on
     /// descriptors.
     options: ConnectOptions,
@@ -104,6 +106,7 @@ fn peer(
         server: millis(proxy.timeouts.server),
         retries: proxy.retries.max(0) as u32,
         of: None,
+        ring: proxy.name.clone(),
         options: {
             let ports = connect::port_range(&server.settings);
             ConnectOptions {
@@ -119,6 +122,15 @@ fn peer(
             }
         },
     })
+}
+
+/// Says what C says of a connection which could not be begun.
+fn not_begun(shared: &Shared, peer: &Peer, error: ConnectError) {
+    let backend = peer.of.and_then(|(proxy, _)| shared.proxies.get(proxy));
+    match backend {
+        Some(backend) => connect::report(shared, backend, error),
+        None => drop(connect::say(shared, &peer.ring, error)),
+    }
 }
 
 /// Those of the `ring` sections' servers. The error says why one cannot be
@@ -186,6 +198,7 @@ pub(super) fn implicit(
         server: Some(Duration::from_secs(5)),
         retries: 1,
         of: None,
+        ring: Vec::new(),
         options: ConnectOptions::default(),
     };
     Some(Forwarder::new(peer, Reader::attach(ring)?))
@@ -302,7 +315,9 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
             .map(|server| server.settings())
             .map_or((peer.address.clone(), peer.port), |s| (s.address, s.port));
         let connecting = async {
-            let connecting = dial(&address, port, &options).ok()?;
+            let connecting = dial(&address, port, &options)
+                .map_err(|error| not_begun(shared, peer, error))
+                .ok()?;
             connecting.established().await.ok()
         };
         let made = match peer.connect {

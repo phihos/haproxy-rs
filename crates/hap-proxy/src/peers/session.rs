@@ -18,6 +18,7 @@ use super::wire::{self, Framed};
 use super::{AppState, LearnState, Peer, Section, SessionRef, flag, learn};
 use crate::log::receive::Stream;
 use crate::runtime::Shared;
+use crate::server;
 
 /// The timeouts C gives its frontend of peers.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -302,7 +303,13 @@ async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<
     };
     for retries in (0..=RETRIES).rev() {
         let connecting = async {
-            let connecting = connect(&config.address, config.port, &options).ok()?;
+            let connecting = connect(&config.address, config.port, &options)
+                .map_err(|error| {
+                    // C names it after the local peer.
+                    let local = &section.peers[section.local].name;
+                    drop(server::connect::say(shared, local, error));
+                })
+                .ok()?;
             let mut transport = connecting.established().await.ok()?;
             if let Some((client, name)) = &config.tls {
                 let permit = shared.tls.connections.take()?;

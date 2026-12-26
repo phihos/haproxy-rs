@@ -212,6 +212,23 @@ frontend f
 
 
 @case
+def check_fails(b):
+    """What a check says when its socket cannot be made."""
+    open("/run/netns/file", "a").close()
+    out = []
+    for ns, prefix in (("b", ("setpriv", "--bounding-set=-sys_admin")), ("file", ())):
+        cfg = f"backend x\n    server s 127.0.0.1:9000 check inter 200 namespace {ns}\nfrontend f\n    bind 127.0.0.1:8000\n"
+        def act(_):
+            head, row = (l.split(",") for l in cli("show stat x 4 -1").splitlines()[:2])
+            stat = dict(zip(head, row))
+            return [stat["status"], stat["check_status"], stat["last_chk"]]
+        one = run(b, cfg, act, prefix=prefix, wait=0.8)
+        one = one[:-1] + [l for l in one[-1].splitlines() if "is DOWN" in l or "server socket" in l][:3]
+        out += one
+    return out
+
+
+@case
 def local(b):
     cfg = """frontend f
     bind 127.0.0.1:8000

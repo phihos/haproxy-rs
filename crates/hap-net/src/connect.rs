@@ -166,6 +166,8 @@ pub enum ConnectErrorKind {
     Bind {
         transparent: bool,
         range_empty: bool,
+        /// What the last system call left, 0 with no port to try.
+        errno: i32,
     },
     Md5,
     /// `connect()` found no port.
@@ -603,9 +605,14 @@ fn bind_from(socket: &Socket, source: &SourceBind) -> Result<Option<PortLease>, 
             &name,
         );
     }
-    let failure = |transparent, range_empty| ConnectErrorKind::Bind {
+    let failure = |transparent, range_empty: bool| ConnectErrorKind::Bind {
         transparent,
         range_empty,
+        errno: if range_empty {
+            0
+        } else {
+            errno(&io::Error::last_os_error())
+        },
     };
     let Some(range) = &source.port_range else {
         let _ = sys::set_int(

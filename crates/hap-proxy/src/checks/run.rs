@@ -20,7 +20,8 @@ use hap_http::h1::Parser;
 use hap_http::message::Message;
 use hap_http::method::Method;
 use hap_net::{
-    ConnectErrorKind, ConnectOptions, HandshakeError, ProxyV2, SslTlv, Transcript, Transport,
+    ConnectErrorKind, ConnectOptions, ErrorCode, HandshakeError, ProxyV2, SslTlv, Transcript,
+    Transport,
 };
 use hap_sample::{Data, SmpType, opt};
 use hap_tls::client::{Client, Handshake};
@@ -719,19 +720,19 @@ impl<'a, R: Recorder> Run<'a, R> {
             Ok(connecting) => connecting,
             Err(error) => {
                 crate::server::connect::report(shared, proxy, error);
-                let fault = match error.0 {
-                    ConnectErrorKind::Refused(errno) => Fault {
-                        code: Some("General socket error"),
-                        errno: Some(errno),
-                    },
-                    ConnectErrorKind::TimedOut => Fault {
-                        code: Some("General socket error"),
-                        errno: Some(libc::ETIMEDOUT),
-                    },
-                    _ => Fault {
-                        code: Some("General socket error"),
-                        errno: None,
-                    },
+                // `conn_err_code_str()` and what `errno` was left at.
+                let errno = match error.0 {
+                    ConnectErrorKind::Socket(errno)
+                    | ConnectErrorKind::Refused(errno)
+                    | ConnectErrorKind::Bind { errno, .. } => Some(errno).filter(|&e| e != 0),
+                    ConnectErrorKind::TimedOut => Some(libc::ETIMEDOUT),
+                    _ => None,
+                };
+                let fault = Fault {
+                    code: Some(error.code())
+                        .filter(|&c| c != ErrorCode::None)
+                        .map(ErrorCode::text),
+                    errno,
                 };
                 self.failed(fault, false);
                 return Flow::Stop;

@@ -228,7 +228,19 @@ pub(crate) fn of_server(
 /// Says what C says of a connection to a server of `backend` which could not
 /// be begun.
 pub(crate) fn report(shared: &Shared, backend: &Proxy, error: ConnectError) {
-    let name = String::from_utf8_lossy(&backend.name);
+    if let Some((priority, line)) = say(shared, &backend.name, error) {
+        let level = match priority {
+            Priority::Emergency => crate::log::EMERG,
+            Priority::Error => crate::log::ERR,
+        };
+        crate::log::proxy_event(shared, backend, level, &line);
+    }
+}
+
+/// What of it is printed; returned is what goes to the backend's logs, which
+/// the proxy of a `ring` or `peers` section does not have.
+pub(crate) fn say(shared: &Shared, name: &[u8], error: ConnectError) -> Option<(Priority, String)> {
+    let name = String::from_utf8_lossy(name);
     let report = error.report(&name, shared.max_fd.unwrap_or_default());
     if let Some(line) = report.console
         && !shared.quiet
@@ -238,13 +250,7 @@ pub(crate) fn report(shared: &Shared, backend: &Proxy, error: ConnectError) {
     if let Some(alert) = report.alert {
         crate::usermsgs::say("ALERT", b"", alert.as_bytes(), false);
     }
-    if let Some((priority, line)) = report.log {
-        let level = match priority {
-            Priority::Emergency => crate::log::EMERG,
-            Priority::Error => crate::log::ERR,
-        };
-        crate::log::proxy_event(shared, backend, level, &line);
-    }
+    report.log
 }
 
 /// [`taken_over`] for a stream, which `set-src` may have given another

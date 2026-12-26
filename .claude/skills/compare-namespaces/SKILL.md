@@ -17,3 +17,5 @@ description: Run the reference haproxy and ours with `namespace` bind and server
   `/run/netns` which is no namespace) ends in `500 IC` at once in C, in ours in retries and `503 SC` (`not_a_namespace`).
 - In C a connection's own QUIC socket is made in the process's namespace, so a `quic4@` bind line in a namespace
   only answers with `tune.quic.fe.sock-per-conn force-off`. Ours does the same.
+- `check_fails` differs in the first `is DOWN` line only: C's `info` says `(Inappropriate ioctl for device)` there, the
+  `errno` its own printing to something which is no terminal has left. `show stat` and later runs agree.
