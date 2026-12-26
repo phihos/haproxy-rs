@@ -394,6 +394,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         proc_vars: Mutex::new(std::mem::take(&mut setup.vars)),
         tainted: AtomicU32::new(global.experimental_used.into()),
         debug_commands: AtomicU32::new(0),
+        profiling: Mutex::new(cli::debug::Measured::new(global.profiling.tasks)),
         var_limits,
         env: std::mem::take(&mut setup.env),
         hostname: std::mem::take(&mut setup.hostname),

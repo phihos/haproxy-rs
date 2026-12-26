@@ -787,6 +787,13 @@ CASES["vars"] = [
     ("said",),
 ]
 
+CASES["profiling"] = [
+    cli("show profiling status;set profiling;set profiling x;set profiling tasks;set profiling tasks on x\n"),
+    cli("set profiling tasks on;show profiling status;set profiling tasks off;show profiling status\n"),
+    cli("set profiling tasks auto;show profiling status;set profiling memory on;show profiling x\n"),
+    cli("show profiling memory;show profiling status memory;show profiling 3 status\n"),
+]
+
 CASES["maps"] = [
     *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
             "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",

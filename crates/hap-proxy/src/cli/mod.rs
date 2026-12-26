@@ -9,7 +9,7 @@
 mod backends;
 mod cache;
 pub(crate) mod command;
-mod debug;
+pub(crate) mod debug;
 mod dynamic;
 mod events;
 mod filters;

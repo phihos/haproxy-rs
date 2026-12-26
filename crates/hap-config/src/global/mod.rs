@@ -235,7 +235,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("tune.pool-high-fd-ratio", network::pool_fd_ratio),
     keyword("tune.pool-low-fd-ratio", network::pool_fd_ratio),
     keyword("unresolvable-server-fqdn", values::unresolvable_fqdn),
-    unserved("profiling.tasks", services::profiling_tasks),
+    keyword("profiling.tasks", services::profiling_tasks),
     keyword("default-path", values::default_path),
     unserved(
         "tune.peers.max-updates-at-once",

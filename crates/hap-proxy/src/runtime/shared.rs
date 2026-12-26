@@ -308,6 +308,8 @@ pub struct Shared {
     pub proc_vars: Mutex<Vars>,
     /// `Tainted`: what has been used that bug reports should know of.
     pub tainted: AtomicU32,
+    /// `set profiling`
+    pub(crate) profiling: Mutex<crate::cli::debug::Measured>,
     /// `DebugCommandsIssued`
     pub debug_commands: AtomicU32,
     pub var_limits: VarLimits,
