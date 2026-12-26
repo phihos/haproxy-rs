@@ -723,6 +723,26 @@ pub fn die_on_interrupt() {
     }
 }
 
+/// Every string of `environ`. `std::env::vars_os` leaves out those which
+/// `resetenv` stumbles over.
+pub fn environ() -> Vec<Vec<u8>> {
+    unsafe extern "C" {
+        static environ: *const *const libc::c_char;
+    }
+    let mut entries = Vec::new();
+    // SAFETY: called before any thread exists and nothing here changes the
+    // environment: `environ` is null or ends with a null pointer, and each
+    // entry before it is a string.
+    unsafe {
+        let mut next = environ;
+        while !next.is_null() && !(*next).is_null() {
+            entries.push(CStr::from_ptr(*next).to_bytes().to_vec());
+            next = next.add(1);
+        }
+    }
+    entries
+}
+
 #[cfg(test)]
 mod hexadecimal_tests {
     use super::hexadecimal_address;
@@ -744,24 +764,4 @@ mod hexadecimal_tests {
             assert!(!hexadecimal_address(name), "{name}");
         }
     }
-}
-
-/// Every string of `environ`. `std::env::vars_os` leaves out those which
-/// `resetenv` stumbles over.
-pub fn environ() -> Vec<Vec<u8>> {
-    unsafe extern "C" {
-        static environ: *const *const libc::c_char;
-    }
-    let mut entries = Vec::new();
-    // SAFETY: called before any thread exists and nothing here changes the
-    // environment: `environ` is null or ends with a null pointer, and each
-    // entry before it is a string.
-    unsafe {
-        let mut next = environ;
-        while !next.is_null() && !(*next).is_null() {
-            entries.push(CStr::from_ptr(*next).to_bytes().to_vec());
-            next = next.add(1);
-        }
-    }
-    entries
 }
