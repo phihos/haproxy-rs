@@ -33,6 +33,9 @@ pub(super) const HEARTBEAT: u32 = 3000;
 enum End {
     /// Closed without a word.
     Close,
+    /// Also without waiting for the peer to close: a timeout of the stream
+    /// has run out.
+    Expired,
     /// With an error message of the protocol.
     Protocol,
     TooLong,
@@ -68,8 +71,9 @@ impl Input {
         )
     }
 
-    /// The next line, without its end. `Err` if there will be none.
-    async fn line(&mut self, reader: &mut Transport) -> Result<Vec<u8>, ()> {
+    /// The next line, without its end. `Err` if there will be none, true if
+    /// time ran out.
+    async fn line(&mut self, reader: &mut Transport) -> Result<Vec<u8>, bool> {
         loop {
             let seen = &self.buffer[..self.buffer.len().min(self.room)];
             if let Some(end) = seen.iter().position(|&c| c == b'\n') {
@@ -85,10 +89,12 @@ impl Input {
                 return Ok(line);
             }
             if seen.len() >= self.room {
-                return Err(());
+                return Err(false);
             }
-            if !matches!(timeout(IDLE_TIMEOUT, self.read(reader)).await, Ok(true)) {
-                return Err(());
+            match timeout(IDLE_TIMEOUT, self.read(reader)).await {
+                Ok(true) => {}
+                Ok(false) => return Err(false),
+                Err(_) => return Err(true),
             }
         }
     }
@@ -139,7 +145,7 @@ async fn hello(
     section: &Section,
     transport: &mut Transport,
     input: &mut Input,
-) -> Result<Result<(usize, u32), i32>, ()> {
+) -> Result<Result<(usize, u32), i32>, bool> {
     let line = input.line(transport).await?;
     let Some(text) = line.strip_prefix(b"HAProxyS ") else {
         return Ok(Err(wire::BAD_PROTOCOL));
@@ -177,9 +183,14 @@ pub(crate) async fn accepted(
 ) {
     let _stream = Stream::new(&shared);
     let mut input = Input::new(shared.global.tune.bufsize as usize);
-    let Ok(found) = hello(&section, &mut transport, &mut input).await else {
-        close(&mut transport).await;
-        return;
+    let found = match hello(&section, &mut transport, &mut input).await {
+        Ok(found) => found,
+        // A timeout ends the stream at once.
+        Err(true) => return,
+        Err(false) => {
+            close(&mut transport).await;
+            return;
+        }
     };
     let (at, minor) = match found {
         Ok(found) => found,
@@ -679,12 +690,14 @@ async fn messages(
                 }
             }
             () = notify.notified() => {}
-            () = sleep_until(heard + IDLE_TIMEOUT) => break End::Close,
-            () = sleep_until(written + IDLE_TIMEOUT), if !out.bytes.is_empty() => break End::Close,
+            () = sleep_until(heard + IDLE_TIMEOUT) => break End::Expired,
+            () = sleep_until(written + IDLE_TIMEOUT), if !out.bytes.is_empty() => {
+                break End::Expired;
+            }
         }
     };
     let message = match ending {
-        End::Close => None,
+        End::Close | End::Expired => None,
         End::Protocol => Some(wire::PROTOCOL_ERROR),
         End::TooLong => Some(wire::SIZE_LIMIT),
     };
@@ -706,6 +719,9 @@ async fn messages(
             writer.shutdown().await
         };
         let _ = timeout(IDLE_TIMEOUT, last).await;
+    }
+    if matches!(ending, End::Expired) {
+        return;
     }
     let _ = AsyncWriteExt::flush(&mut writer).await;
     close(&mut reader.unsplit(writer)).await;
