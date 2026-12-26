@@ -124,6 +124,11 @@ impl Stream<'_> {
 }
 
 impl hap_sample::Context for Stream<'_> {
+    fn fcgi_app(&self) -> Option<(&[u8], &[u8])> {
+        let app = self.shared.fcgi.get(self.backend)?.as_ref()?;
+        Some((&app.docroot, &app.index))
+    }
+
     fn current_timeout(&self, what: ProxyValue) -> Option<i64> {
         use ProxyValue as V;
         let kind = match what {

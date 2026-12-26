@@ -208,6 +208,11 @@ pub trait Context {
         Names::default()
     }
 
+    /// The `docroot` and `index` of the `fcgi-app` of the stream's backend.
+    fn fcgi_app(&self) -> Option<(&[u8], &[u8])> {
+        None
+    }
+
     /// The addresses of the connection to the server the stream has, if it has
     /// one.
     fn server_connection(&self) -> Option<Addresses> {

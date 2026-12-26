@@ -14,9 +14,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Internal state of the multiplexers and their events (term-events)", &[
         "bs.debug_str", "fc_saved_syn", "fs.debug_str", "term_events",
     ]),
-    ("FastCGI applications", &[
-        "fcgi.docroot", "fcgi.index",
-    ]),
 ];
 
 /// The entry of the list for `keyword`, if it is on it.

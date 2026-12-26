@@ -455,10 +455,10 @@ async fn run(
                 forget(&server, &link, &mut None);
             }
             Event::Wrote(n) => {
-                active = true;
                 written += n;
                 stalled = None;
                 let mut conn = link.borrow_mut();
+                active = !conn.left_over;
                 conn.writing = output.len() - written;
                 if written == output.len() {
                     output.clear();

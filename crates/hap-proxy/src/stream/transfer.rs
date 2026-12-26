@@ -126,6 +126,9 @@ enum UploadError {
     Unwritable {
         short: bool,
     },
+    /// An application is to be told the length of the body, which neither
+    /// the request nor what has arrived of it gives.
+    NotWhole,
     /// A filter ends the stream once the server has the request (`http_request_forward_body`).
     Filter(Failed),
 }
@@ -1561,6 +1564,11 @@ async fn forward<C: Client>(
                 answer(stream, client, Local::Error(status)).await
             }
         }
+        (None, Some(Err(UploadError::NotWhole))) => {
+            server.close(true).await;
+            stream.end(b"PH");
+            answer(stream, client, Local::Error(400)).await
+        }
         (None, Some(Err(UploadError::Client(error)))) => {
             // A multiplexed stream knows that only the client's side is left
             // once the whole response is in.
@@ -1974,6 +1982,15 @@ async fn send_request(
                     .await;
             }
             server_reads = written(result)?;
+            if let server::handle::Handle::Fcgi(request) = &**stream {
+                match request.refusal() {
+                    Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
+                    Some(crate::fcgi::Refusal::Params) => {
+                        return Err(UploadError::Unwritable { short: false });
+                    }
+                    Some(crate::fcgi::Refusal::Gone) | None => {}
+                }
+            }
         }
     }
     let mut message = Message::new(shared.message_capacity());

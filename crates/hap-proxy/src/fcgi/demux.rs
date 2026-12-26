@@ -3,6 +3,8 @@
 
 use hap_http::fcgi::{HEADER, Header, decode_param, end_request_status, kind};
 
+use hap_core::number::str2ui_unchecked;
+
 use super::{Conn, Phase};
 
 /// The record being read, whose header has been taken.
@@ -24,13 +26,6 @@ fn line(bytes: &[u8]) -> Vec<u8> {
         .iter()
         .map(|&c| if c.is_ascii_control() { b'.' } else { c })
         .collect()
-}
-
-/// C: strl2ui
-fn number(text: &[u8]) -> u32 {
-    text.iter()
-        .map_while(|c| c.is_ascii_digit().then(|| u32::from(c - b'0')))
-        .fold(0, |n, d| n.wrapping_mul(10).wrapping_add(d))
 }
 
 impl Conn {
@@ -230,7 +225,7 @@ impl Conn {
             if name.eq_ignore_ascii_case(b"FCGI_MPXS_CONNS") {
                 self.mpxs = value == b"1";
             } else if name.eq_ignore_ascii_case(b"FCGI_MAX_REQS") {
-                self.limit = number(value);
+                self.limit = str2ui_unchecked(value);
             }
         }
         if !self.mpxs {

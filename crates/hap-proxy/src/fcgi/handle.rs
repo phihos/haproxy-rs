@@ -46,10 +46,21 @@ pub struct Handle {
     client: RefCell<Client>,
     /// Told when the head has gone, or will not.
     sent: Notify,
-    /// The request cannot go out any more.
-    refused: Cell<bool>,
+    /// Why the request cannot go out.
+    refused: Cell<Option<Refusal>>,
     /// What came of the response so far.
     seen: Cell<(MsgFlags, u64)>,
+}
+
+/// Why the head of a request has not gone out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Neither the length of the body nor the body itself is at hand.
+    NotWhole,
+    /// The parameters cannot be made of the request.
+    Params,
+    /// The connection takes no more.
+    Gone,
 }
 
 /// The text and port of an end of the client's connection.
@@ -69,7 +80,7 @@ impl Handle {
             sid: Rc::default(),
             client: RefCell::default(),
             sent: Notify::new(),
-            refused: Cell::new(false),
+            refused: Cell::new(None),
             seen: Cell::new((MsgFlags(0), 0)),
         }
     }
@@ -149,8 +160,8 @@ impl Handle {
             Ok(()) => self.head(message, server_name),
             Err(error) => Err(error),
         };
-        if result.is_err() {
-            self.refused.set(true);
+        if result.is_err() && self.refused.get().is_none() {
+            self.refused.set(Some(Refusal::Gone));
         }
         self.sent.notify_waiters();
         result
@@ -167,6 +178,7 @@ impl Handle {
         let line = message.request_line().ok_or(SendError::Unwritable)?;
         // The application is told the length of what it gets.
         if !line.flags.has(LineFlags::CLEN) && !message.eom() {
+            self.refused.set(Some(Refusal::NotWhole));
             return Err(SendError::Unwritable);
         }
         let (method, version_11) = (line.method, line.flags.has(LineFlags::VER_11));
@@ -196,7 +208,15 @@ impl Handle {
             software: &software,
             bufsize: conn.bufsize,
         };
-        let params = request_params(message, &with).map_err(|_| SendError::Unwritable)?;
+        let Ok(params) = request_params(message, &with) else {
+            // The request has been begun by then, and is given up.
+            put_begin_request(&mut conn.out, id, conn.keep_conn);
+            put_record(&mut conn.out, kind::ABORT_REQUEST, id, &[]);
+            conn.max_id = i32::from(id);
+            conn.wake.notify_one();
+            self.refused.set(Some(Refusal::Params));
+            return Err(SendError::Unwritable);
+        };
         put_begin_request(&mut conn.out, id, conn.keep_conn);
         put_record(&mut conn.out, kind::PARAMS, id, &params);
         put_record(&mut conn.out, kind::PARAMS, id, &[]);
@@ -231,6 +251,10 @@ impl Handle {
 
     fn id(&self) -> u16 {
         u16::try_from(self.sid.get()).unwrap_or_default()
+    }
+
+    pub fn refusal(&self) -> Option<Refusal> {
+        self.refused.get()
     }
 
     /// Sends what follows the head as STDIN. Trailers are dropped.
@@ -279,7 +303,7 @@ impl Handle {
     async fn head_sent(&self) {
         loop {
             let sent = self.sent.notified();
-            if self.sid.get() != 0 || self.refused.get() {
+            if self.sid.get() != 0 || self.refused.get().is_some() {
                 return;
             }
             sent.await;
@@ -291,7 +315,8 @@ impl Handle {
     pub fn take(&self, message: &mut Message, limit: usize) -> Taken {
         let id = self.id();
         if id == 0 {
-            return if self.refused.get() {
+            // The side which sends the request says what is wrong with it.
+            return if self.refused.get() == Some(Refusal::Gone) {
                 Taken::Failed
             } else {
                 Taken::Nothing
@@ -440,6 +465,8 @@ impl Drop for Handle {
                 conn.held_up = false;
             }
             conn.attached = conn.attached.saturating_sub(1);
+            // A request which was never begun as a stream was sent for good.
+            conn.left_over = self.refused.get() == Some(Refusal::Params);
             conn.writable.notify_waiters();
             conn.wake.notify_one();
         }

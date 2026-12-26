@@ -31,7 +31,7 @@ use crate::session::MuxFacts;
 
 pub(crate) use filter::attach as attach_filter;
 pub(crate) use handle::probe;
-pub use handle::{Client, Handle};
+pub use handle::{Client, Handle, Refusal};
 pub use task::{Parked, Pending, resume, start_check, start_connecting};
 
 /// An `fcgi-app` section as the connections of a backend use it.
@@ -148,6 +148,8 @@ pub struct Conn {
     record: Option<demux::Record>,
     /// The demultiplexer waits for a stream to make room.
     held_up: bool,
+    /// What waits to be written was queued for a stream which has gone.
+    left_over: bool,
     /// Has the task look at the connection.
     wake: Arc<Notify>,
     /// Told when there may be room to write, or never will be.
@@ -191,6 +193,7 @@ impl Conn {
             failed_write: false,
             record: None,
             held_up: false,
+            left_over: false,
             wake: Arc::default(),
             writable: Arc::default(),
         }
@@ -312,7 +315,12 @@ fn connection(shared: &Shared, place: Place, lease: Option<Lease>, max_reuse: i3
 /// (`fcgi_ctl`, `fcgi_sctl`).
 pub(crate) fn facts(link: &Link, id: u32) -> MuxFacts {
     let conn = link.try_borrow();
-    let (streams, limit) = conn.map_or((0, 0), |c| (c.attached, c.limit));
+    // C counts the streams which are not closed.
+    let (streams, limit) = conn.map_or((0, 0), |c| {
+        let closed = c.streams.values().filter(|s| s.closed).count();
+        let closed = u32::try_from(closed).unwrap_or(u32::MAX);
+        (c.attached.saturating_sub(closed), c.limit)
+    });
     MuxFacts {
         http: Some(1),
         id: id.into(),

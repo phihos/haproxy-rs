@@ -11,6 +11,7 @@ use crate::chars::is_token;
 use crate::header::remove_value;
 use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
+use hap_core::number::str2ui_unchecked;
 
 /// The head cannot be turned into a message; the status is for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,12 +327,8 @@ fn status_value(value: &[u8]) -> (u16, &[u8], &[u8]) {
     let len = value.iter().take_while(|&&c| is_token(c)).count();
     let (status, rest) = value.split_at(len);
     let reason = &rest[rest.iter().take_while(|c| blank(c)).count()..];
-    let code = status
-        .iter()
-        .map_while(|c| c.is_ascii_digit().then(|| u32::from(c - b'0')))
-        .fold(0u32, |n, d| n.wrapping_mul(10).wrapping_add(d));
-    // C keeps the low 16 bits.
-    (code as u16, status, reason)
+    // C counts every byte as a digit and keeps the low 16 bits.
+    (str2ui_unchecked(status) as u16, status, reason)
 }
 
 /// C: h1_postparse_res_hdrs without a start line

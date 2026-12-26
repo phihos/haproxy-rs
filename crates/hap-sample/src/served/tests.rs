@@ -158,6 +158,7 @@ const ANSWERED: &[(&str, &str)] = &[
          map_reg_ip map_int_ip map_ip_ip map_str_key map_beg_key map_sub_key map_dir_key \
          map_dom_key map_end_key map_reg_key map_int_key map_ip_key",
     ),
+    ("the fcgi-app of the backend", "fcgi.docroot fcgi.index"),
     (
         "what has happened to the stream, and the sinks",
         "when debug txn.sess_term_state",
@@ -295,7 +296,7 @@ fn each_use_is_noted() {
 #[test]
 fn acls_log_formats_and_other_conditions() {
     let mut env = env();
-    let words: [&[u8]; 3] = [b"admins", b"fcgi.index", b"1"];
+    let words: [&[u8]; 3] = [b"admins", b"term_events", b"1"];
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"fs.debug_str", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
@@ -303,7 +304,7 @@ fn acls_log_formats_and_other_conditions() {
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        ["fcgi.index", "fs.debug_str", "term_events", "fc_saved_syn"]
+        ["term_events", "fs.debug_str", "term_events", "fc_saved_syn"]
     );
 
     env.unanswered.clear();
