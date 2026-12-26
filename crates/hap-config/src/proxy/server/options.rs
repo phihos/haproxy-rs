@@ -853,7 +853,3 @@ fn weight(t: &mut Target) -> Result<(), Problem> {
     Ok(())
 }
 
-/// `strtoul()` with base 0, as the TLV number and the congestion window use it.
-pub(super) fn number(text: &[u8]) -> (i64, usize) {
-    strtol(text, 0)
-}

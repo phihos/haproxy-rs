@@ -6,6 +6,42 @@ pub fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
+/// `strtoul()` with base 0: the value and the bytes used, `None` if there are
+/// no digits or too many.
+pub fn strtoul(text: &[u8]) -> Option<(u64, usize)> {
+    let at = |i: usize| text.get(i).copied().unwrap_or(0);
+    let mut i = 0;
+    while is_space(at(i)) {
+        i += 1;
+    }
+    let negative = at(i) == b'-';
+    if matches!(at(i), b'+' | b'-') {
+        i += 1;
+    }
+    let mut base = 10;
+    if at(i) == b'0' {
+        base = 8;
+        if at(i + 1).eq_ignore_ascii_case(&b'x') && at(i + 2).is_ascii_hexdigit() {
+            base = 16;
+            i += 2;
+        }
+    }
+    let start = i;
+    let mut value: u64 = 0;
+    while let Some(digit) = char::from(at(i)).to_digit(base) {
+        value = value
+            .checked_mul(u64::from(base))?
+            .checked_add(u64::from(digit))?;
+        i += 1;
+    }
+    let value = if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    };
+    (i != start).then_some((value, i))
+}
+
 /// `strtol()`: the value and how many bytes it consumed, 0 when there were no
 /// digits. Overflow saturates. `base` 0 recognizes `0x` and leading-zero octal.
 pub fn strtol(text: &[u8], base: u32) -> (i64, usize) {

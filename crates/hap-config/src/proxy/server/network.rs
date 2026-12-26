@@ -10,10 +10,10 @@ use std::path::Path;
 
 use hap_core::addr::{AddrOpts, AddrRequest, IpFamily, ParsedAddr, parse_address};
 use hap_core::ip::{parse_net4, parse_net6, prefix_mask6};
-use hap_core::number::strl2ic;
+use hap_core::number::{strl2ic, strtoul};
 use hap_core::units::TimeError;
 
-use super::options::{number, time};
+use super::options::time;
 use super::settings::{ProxyProtocol, Tlv, UseSource};
 use super::target::{Problem, Target, fatal};
 use crate::global::ParserEnv;
@@ -115,14 +115,14 @@ pub(super) fn tlv_format(t: &mut Target) -> Result<(), Problem> {
     let rest = word.get("set-proxy-v2-tlv-fmt".len()..).unwrap_or_default();
     let mut id = 0;
     if let Some(digits) = rest.strip_prefix(b"(") {
-        let (value, end) = number(digits);
-        if end == 0 {
+        // C: an `unsigned int` takes what `strtoul()` gives, so higher bits are lost.
+        let Some((value, end)) = strtoul(digits) else {
             return fatal(msg!("'{}' : could not convert TLV ID", keyword));
-        }
+        };
         if digits.get(end) != Some(&b')') {
             return fatal(msg!("'{}' : expects set-proxy-v2-tlv(<TLV ID>)", keyword));
         }
-        let Ok(value) = u8::try_from(value) else {
+        let Ok(value) = u8::try_from(value as u32) else {
             return fatal(msg!("'{}' : the maximum allowed TLV ID is 255", keyword));
         };
         id = value;
