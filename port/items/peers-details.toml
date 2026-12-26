@@ -1,0 +1,15 @@
+title = "Peers: what show peers counts, larger groups"
+status = "ready"
+priority = 12
+depends_on = ["peers-runtime", "master-worker"]
+touches = ["crates/hap-proxy/src/peers/"]
+subsystems = []
+upstream = ["src/peers.c: peers_dump_peer(), __process_running_peer_sync()", "src/stick_table.c: stktable_add_pend_updates()"]
+vtc = []
+details = """
+From peers-runtime, whose skill compare-peers has the scripts:
+- `show peers` prints `refcnt=1`, `st1=0` and `disabled=0` as constants: find out when C shows something else and compute it.
+- C orders received entries in a task of its own, so that those which arrive in one burst with a resync request may be left out of its lesson; ours always teaches them.
+- Not tried: five peers and four threads under load, damaged input over TLS, a peers frontend at its maxconn, a master-worker reload with peers.
+- Speed: learning 100,000 entries took 1.02 s between two of ours and 0.56 s between two of C, in a debug build. Measure with a release build and look for what is cheap to win.
+"""
