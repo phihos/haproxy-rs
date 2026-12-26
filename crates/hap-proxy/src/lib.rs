@@ -403,7 +403,10 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         },
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
         hardening: std::mem::take(&mut setup.hardening),
-        logs: log::Logs::new(&global, &proxies, &mut setup.log_sections),
+        logs: {
+            log::set_send_buffer(global.tune.backend_sndbuf);
+            log::Logs::new(&global, &proxies, &mut setup.log_sections)
+        },
         spoe: Default::default(),
         fcgi: fcgi::of_backends(proxies.iter(), &setup.fcgi_apps),
         client_parser: parser_options(&global, true),
@@ -443,7 +446,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             max_rewrite,
             setup.seed,
         ),
-        anon_key: AtomicU32::new(0),
+        anon_key: AtomicU32::new(global.anon_key),
         listeners: Vec::new(),
         reverse: Vec::new(),
         threads: threads.len() as u32,

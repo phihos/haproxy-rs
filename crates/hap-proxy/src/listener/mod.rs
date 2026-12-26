@@ -426,6 +426,7 @@ pub async fn run(
         .and_then(|a| a.inet());
     let options = AcceptOptions {
         max_fd: shared.max_fd,
+        reject_privileged_ports: !shared.global.privileged_ports_tcp,
         ..AcceptOptions::default()
     };
     // The `master-socket`, which stays whatever happens to the others.
@@ -601,6 +602,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             transport.apply_client_options(&ClientOptions {
                 sndbuf: size(shared.global.tune.client_sndbuf),
                 rcvbuf: size(shared.global.tune.client_rcvbuf),
+                notsent_lowat: size(shared.global.tune.client_notsent_lowat),
                 ..ClientOptions::default()
             });
             let source = peer.inet().map(|a| a.ip());
@@ -614,6 +616,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             transport.apply_client_options(&ClientOptions {
                 sndbuf: size(shared.global.tune.client_sndbuf),
                 rcvbuf: size(shared.global.tune.client_rcvbuf),
+                notsent_lowat: size(shared.global.tune.client_notsent_lowat),
                 ..ClientOptions::default()
             });
             spawn_local(async move {
@@ -639,6 +642,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
                 sndbuf: size(shared.global.tune.client_sndbuf),
                 rcvbuf: size(shared.global.tune.client_rcvbuf),
+                notsent_lowat: size(shared.global.tune.client_notsent_lowat),
                 keepalive: options::client_keep_alive(&shared.proxies[proxy]),
                 ..ClientOptions::default()
             });

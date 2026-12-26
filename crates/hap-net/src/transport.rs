@@ -42,6 +42,8 @@ pub struct ClientOptions {
     /// `tune.sndbuf.client` and `tune.rcvbuf.client`.
     pub sndbuf: Option<i32>,
     pub rcvbuf: Option<i32>,
+    /// `tune.notsent-lowat.client`, for TCP.
+    pub notsent_lowat: Option<i32>,
 }
 
 /// A connection between two runtimes.
@@ -312,6 +314,9 @@ impl Transport {
             {
                 let lowered = mss.saturating_add(options.mss);
                 let _ = sys::set_int(fd, TCP, libc::TCP_MAXSEG, lowered);
+            }
+            if let Some(lowat) = options.notsent_lowat {
+                let _ = sys::set_int(fd, TCP, libc::TCP_NOTSENT_LOWAT, lowat);
             }
         }
         if let Some(size) = options.sndbuf {

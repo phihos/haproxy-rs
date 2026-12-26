@@ -4,6 +4,9 @@
 use std::cell::RefCell;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use socket2::SockRef;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixDatagram};
@@ -84,6 +87,22 @@ struct Sockets {
     unix: Option<UnixDatagram>,
 }
 
+/// `tune.sndbuf.backend`; 0 leaves the sockets as the system makes them.
+static SEND_BUFFER: AtomicU32 = AtomicU32::new(0);
+
+/// Said at startup, before a thread has made a socket.
+pub(crate) fn set_send_buffer(size: u32) {
+    SEND_BUFFER.store(size, Ordering::Relaxed);
+}
+
+/// Failure to set it is ignored, as C does.
+fn sized<'s>(socket: impl Into<SockRef<'s>>) {
+    let size = SEND_BUFFER.load(Ordering::Relaxed);
+    if size != 0 {
+        let _ = socket.into().set_send_buffer_size(size as usize);
+    }
+}
+
 thread_local! {
     static SOCKETS: RefCell<Sockets> = RefCell::default();
 }
@@ -94,6 +113,7 @@ fn udp(slot: &mut Option<UdpSocket>, any: SocketAddr) -> io::Result<&UdpSocket> 
         None => {
             let socket = UdpSocket::bind(any)?;
             socket.set_nonblocking(true)?;
+            sized(&socket);
             socket
         }
     };
@@ -106,6 +126,7 @@ fn unix(slot: &mut Option<UnixDatagram>) -> io::Result<&UnixDatagram> {
         None => {
             let socket = UnixDatagram::unbound()?;
             socket.set_nonblocking(true)?;
+            sized(&socket);
             socket
         }
     };

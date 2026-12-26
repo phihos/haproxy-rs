@@ -17,6 +17,7 @@ mod sink;
 mod stream;
 mod syslog;
 mod target;
+pub(crate) use target::set_send_buffer;
 
 use hap_core::slots::Slots;
 use std::borrow::Cow;

@@ -65,6 +65,9 @@ impl Runtime {
     ) -> Runtime {
         proxies.list.clear();
         proxies.sample.running = true;
+        if global.tune.purge_defaults.proxies {
+            proxies.purge_defaults();
+        }
         Runtime {
             facts,
             env,

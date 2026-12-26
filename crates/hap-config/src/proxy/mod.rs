@@ -746,6 +746,12 @@ impl Proxies {
         self.guids.retain(|(_, o)| o != owner);
     }
 
+    /// `tune.defaults.purge`: once the configuration has been checked, only
+    /// the `defaults` sections a proxy still refers to stay.
+    pub(crate) fn purge_defaults(&mut self) {
+        self.defaults.retain(|d| d.referenced);
+    }
+
     /// The last `defaults` section of the name.
     pub(crate) fn find_defaults(&self, name: &[u8]) -> Option<&Proxy> {
         let found = self.defaults.iter().rev().find(|d| d.proxy.name == name);

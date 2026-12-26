@@ -332,6 +332,8 @@ pub fn recover(
 }
 
 pub struct Master {
+    /// `harden.reject-privileged-ports.tcp`, for the clients of the master CLI.
+    reject_privileged_ports: bool,
     start: Start,
     diag: RefCell<Diagnostics>,
     pub(super) procs: RefCell<Vec<Proc>>,
@@ -451,6 +453,7 @@ impl Master {
             max_reloads: global.max_reloads.into(),
             no_exit_on_failure: global.master_worker_no_exit_on_failure,
             pid_file: global.pid_file.clone(),
+            reject_privileged_ports: !global.privileged_ports_tcp,
             old: RefCell::new(OldPids::new(&options.old_pids, options.terminate_old)),
             readiness: RefCell::new(settings.readiness),
             daemon: settings.daemon,
@@ -892,6 +895,7 @@ async fn accept(master: Rc<Master>, receiver: Receiver, source: Source) {
     let options = AcceptOptions {
         // The next program is not to have them.
         cloexec: true,
+        reject_privileged_ports: master.reject_privileged_ports,
         ..AcceptOptions::default()
     };
     let (level, stop, preload): (_, _, &[u8]) = match source {
