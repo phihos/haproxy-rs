@@ -1,21 +1,23 @@
 //! TLS to servers: what each `server` line with `ssl` is connected to with,
-//! made before the start, and the handshake of a new connection, ahead of
-//! which nothing of a request is sent. The rustls side is `hap_tls::client`,
-//! the records are `hap_net`'s.
+//! made before the start, and the handshake of a new connection. Nothing of a
+//! request is sent ahead of it, but with early data (`allow-0rtt`), when the
+//! handshake goes on while the stream has the connection. The rustls side is
+//! `hap_tls::client`, the records are `hap_net`'s.
 //! C: ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_init(),
 //! ssl_sock_handshake(); backend.c: connect_server()
 
 use hap_core::slots::Slots;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::checks::{Action, CheckTarget, Connect};
+use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::server::{SslSettings, Verify, Websocket};
 use hap_config::proxy::{Mode, Proxy, Server};
-use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
+use hap_net::{Ended, ErrorCode, HandshakeError, Outcome, Transcript, Transport, Without};
 use hap_sample::{SmpType, opt};
 use hap_tls::client::{Client, Connect as Prepared, Handshake, Reason, ServerSpec};
 use hap_tls::connection::ConnectionData;
@@ -28,6 +30,7 @@ use tokio::time::timeout;
 
 use super::Failure;
 use crate::runtime::Shared;
+use crate::server::idle::Key;
 use crate::stream::Stream;
 
 /// The clients of the `server` lines with `ssl`, by backend and server.
@@ -38,6 +41,23 @@ pub struct Clients {
     websockets: Made<(usize, usize)>,
     /// Those of health checks, which offer protocols of their own.
     checks: Made<(usize, usize, Vec<u8>)>,
+    /// What a server with `allow-0rtt` has agreed to by ALPN, and for which
+    /// connections: the multiplexer of the next one which is alike is chosen
+    /// by it before its handshake (`path_params`).
+    negotiated: RwLock<HashMap<(usize, usize), (Key, Vec<u8>)>>,
+}
+
+/// What a handshake which began with early data has come to, there once it
+/// has ended.
+pub(crate) type Late = Arc<OnceLock<LateOutcome>>;
+
+/// The end of such a handshake.
+#[derive(Debug)]
+pub(crate) struct LateOutcome {
+    pub data: Arc<ConnectionData>,
+    /// `conn->err_code`; [`ErrorCode::SslEarlyFailed`] if the server has not
+    /// taken the early data.
+    pub error: ErrorCode,
 }
 
 /// `default_quic_ciphersuites` and `default_quic_curves`.
@@ -376,6 +396,15 @@ pub struct Attempt {
     reason: Option<Reason>,
     /// `maxsslconn` let it have no TLS.
     refused: bool,
+    /// The first data goes as early data, and the handshake ends with the
+    /// stream's reads and writes.
+    pub(crate) early: Option<Late>,
+    /// The session of this attempt takes early data.
+    offered: bool,
+    /// And what that is with a session which takes none.
+    without: Without,
+    /// Keeps the protocol the server agrees to for connections like this.
+    learn: Option<Key>,
 }
 
 /// What `stream` needs for a connection to `server`, if that has TLS.
@@ -409,6 +438,67 @@ pub fn attempt(
         name.as_deref(),
         header,
     ))
+}
+
+/// Has the first data of `attempt` go as early data if C would
+/// (`connect_server`): the line has `allow-0rtt`, and the client has sent
+/// early data itself or `retry-on 0rtt-rejected` can make up for a refusal on
+/// the first attempt. `key` says which connections are alike. Returns the
+/// protocol of an ALPN list which this one is to speak, as far as it matters.
+pub(crate) fn allow_early(
+    stream: &Stream<'_>,
+    server: usize,
+    key: &Key,
+    attempt: &mut Attempt,
+) -> Option<Vec<u8>> {
+    let backend = &stream.shared.proxies[stream.backend];
+    let settings = &backend.servers[server].settings;
+    if !settings.ssl.early_data {
+        return None;
+    }
+    let http = backend.mode == Mode::Http;
+    let at = (stream.backend, server);
+    let clients = &stream.shared.tls.servers;
+    // What a WebSocket offers in place of the list says nothing of others.
+    if stream.websocket && clients.websockets.read().contains_key(&at) {
+        return None;
+    }
+    let listed = http && settings.ssl.alpn.is_some();
+    if listed {
+        attempt.learn = Some(key.clone());
+    }
+    // A client's connection which has had early data keeps saying so in HTTP
+    // mode, and in TCP mode until the handshake has ended.
+    let early = stream.session.early.as_ref();
+    let client_early = early.is_some_and(|e| http || !e.is_complete());
+    let first_and_retried = stream.record.retries == 0
+        && backend
+            .connections
+            .retry_on
+            .contains(RetryOn::EARLY_DATA_REJECTED);
+    if !client_early && !first_and_retried {
+        return None;
+    }
+    let mut protocol = None;
+    if listed {
+        // Without knowing what the server speaks nothing can be written yet.
+        let negotiated = clients.negotiated.read();
+        let kept = negotiated.get(&at).filter(|(k, _)| k == key)?;
+        protocol = Some(kept.1.clone());
+    }
+    attempt.early = Some(Late::default());
+    // What the multiplexer makes of a failure which it has written nothing
+    // ahead of: that of HTTP/1 does not hear of it.
+    let h2 = settings.mux.map_or_else(
+        || protocol.as_deref() == Some(b"h2"),
+        |mux| mux.name == "h2",
+    );
+    attempt.without = match (http, h2) {
+        (false, _) => Without::Wait,
+        (true, true) => Without::Go,
+        (true, false) => Without::Unheard,
+    };
+    protocol
 }
 
 /// The same for a connection no stream asks for, with TLS as configured and
@@ -445,6 +535,10 @@ impl Attempt {
             error: ErrorCode::None,
             reason: None,
             refused: false,
+            early: None,
+            offered: false,
+            without: Without::Wait,
+            learn: None,
         }
     }
 }
@@ -476,15 +570,48 @@ impl Attempt {
             self.error = ErrorCode::SslTooMany;
             return Err(Failure::Refused);
         };
-        let config = match &self.keys {
+        let mut config = match &self.keys {
             Some(keys) => self.connect.logging(keys.clone()),
             None => self.connect.config.clone(),
         };
         let name = self.connect.name.clone();
         self.connect.offer();
-        let result = transport
-            .connect_tls(config, name, &mut self.transcript)
-            .await;
+        let result = match &self.early {
+            Some(late) => {
+                Arc::make_mut(&mut config).enable_early_data = true;
+                let (mut ending, late) = (self.fork(), late.clone());
+                let done = Box::new(move |ended: Ended<'_>| ending.ended(ended, &late));
+                let started = transport.connect_tls_early(
+                    config,
+                    name,
+                    &mut self.transcript,
+                    self.without,
+                    done,
+                );
+                match started.await {
+                    Ok(Some(offered)) => {
+                        self.offered = offered;
+                        transport.set_tls_guard(Box::new(permit));
+                        return Ok(());
+                    }
+                    // The session takes no early data, and it has been made.
+                    Ok(None) => {
+                        self.early = None;
+                        Ok(())
+                    }
+                    // It was waited for, as any other.
+                    Err(error) => {
+                        self.early = None;
+                        Err(error)
+                    }
+                }
+            }
+            None => {
+                transport
+                    .connect_tls(config, name, &mut self.transcript)
+                    .await
+            }
+        };
         if let Err(error) = result {
             self.connect.failed();
             self.count(None);
@@ -499,7 +626,85 @@ impl Attempt {
             .tls()
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
         self.count(Some(resumed));
+        self.agreed(transport.tls().and_then(|c| c.alpn_protocol()));
         Ok(())
+    }
+
+    /// The same attempt, to be told how its handshake ends.
+    fn fork(&self) -> Attempt {
+        Attempt {
+            shared: self.shared.clone(),
+            backend: self.backend,
+            server: self.server,
+            connect: self.connect.clone(),
+            header: Vec::new(),
+            transcript: Transcript::default(),
+            keys: self.keys.clone(),
+            error: ErrorCode::None,
+            reason: None,
+            refused: false,
+            early: None,
+            offered: self.offered,
+            without: self.without,
+            learn: self.learn.clone(),
+        }
+    }
+
+    /// The handshake which early data has overtaken has ended
+    /// (`ssl_sock_handshake()`).
+    fn ended(&mut self, ended: Ended<'_>, late: &Late) {
+        self.transcript.sent.clone_from(&ended.transcript.sent);
+        self.transcript
+            .received
+            .clone_from(&ended.transcript.received);
+        let mut connection = Some(ended.connection);
+        match ended.outcome {
+            Outcome::Completed => {
+                let resumed = ended.connection.handshake_kind() == Some(HandshakeKind::Resumed);
+                self.count(Some(resumed));
+                self.agreed(ended.connection.alpn_protocol());
+            }
+            // What was agreed stays to be told of it.
+            Outcome::Rejected => {
+                self.connect.failed();
+                self.count(None);
+                self.error = ErrorCode::SslEarlyFailed;
+            }
+            Outcome::Failed(error) => {
+                connection = None;
+                self.connect.failed();
+                self.count(None);
+                self.error = ErrorCode::SslHandshake;
+                if let Some(error) = error {
+                    self.refusal(error);
+                }
+            }
+        }
+        if let Some(data) = self.data_of(connection, false) {
+            // Told once.
+            let _ = late.set(LateOutcome {
+                data: Arc::new(data),
+                error: self.error,
+            });
+        }
+    }
+
+    /// Keeps what the server has agreed to by ALPN.
+    fn agreed(&self, protocol: Option<&[u8]>) {
+        let (Some(key), Some(protocol)) = (&self.learn, protocol) else {
+            return;
+        };
+        let at = (self.backend, self.server);
+        let negotiated = &self.shared.tls.servers.negotiated;
+        let kept = negotiated
+            .read()
+            .get(&at)
+            .is_some_and(|(k, p)| k == key && p == protocol);
+        if !kept {
+            negotiated
+                .write()
+                .insert(at, (key.clone(), protocol.to_vec()));
+        }
     }
 
     /// The TLS side of a QUIC connection, which its transport drives, with
@@ -569,7 +774,11 @@ impl Attempt {
     /// What `ssl_bc_*` and `ssl_s_*` are told of the connection, `transport`
     /// if the handshake has completed. `None` if it never had TLS.
     pub fn data(&self, transport: Option<&Transport>, pending: bool) -> Option<ConnectionData> {
-        self.data_of(transport.and_then(Transport::tls).map(|c| &**c), pending)
+        let tls = transport.and_then(Transport::tls).map(|c| &**c);
+        let tls = tls.filter(|c| !c.is_handshaking());
+        // With early data gone out C counts the connection as made.
+        let waits = self.early.is_some() && !self.offered;
+        self.data_of(tls, pending || waits)
     }
 
     /// [`Attempt::data`] for a connection which is not on a transport.

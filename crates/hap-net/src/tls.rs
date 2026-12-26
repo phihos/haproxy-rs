@@ -16,7 +16,7 @@ use std::task::{Context, Poll, Waker, ready};
 
 use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
-use rustls::{ClientConfig, ClientConnection, Connection, ServerConfig};
+use rustls::{ClientConfig, ClientConnection, CommonState, Connection, ServerConfig};
 use socket2::Socket;
 use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
@@ -152,9 +152,28 @@ impl EarlyData {
     }
 }
 
-/// Told how a handshake ended which was still going on when the connection
-/// was handed over: whether it completed.
-pub type Completion = Box<dyn FnOnce(bool) + Send>;
+/// How a handshake ended which was still going on when the connection was
+/// handed over.
+pub struct Ended<'a> {
+    pub outcome: Outcome<'a>,
+    pub connection: &'a CommonState,
+    /// Of a client which has sent early data: the handshake as it went over
+    /// the wire. Empty on a server's side.
+    pub transcript: &'a Transcript,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Outcome<'a> {
+    Completed,
+    /// It has completed, and the server has not taken the early data: the
+    /// connection is of no use (`CO_ER_SSL_EARLY_FAILED`).
+    Rejected,
+    /// It failed, because of TLS if there is an error of it.
+    Failed(Option<&'a rustls::Error>),
+}
+
+/// Told how such a handshake ended.
+pub type Completion = Box<dyn FnOnce(Ended<'_>) + Send>;
 
 /// What is left of a handshake after its early data has been handed over.
 #[derive(Default)]
@@ -162,6 +181,39 @@ struct Pending {
     done: Option<Completion>,
     read: Option<Waker>,
     write: Option<Waker>,
+    /// A client's, which may send early data.
+    client: Option<Sending>,
+}
+
+/// What a client's handshake with early data does where the session takes
+/// none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Without {
+    /// It is like any other: the caller waits for it.
+    Wait,
+    /// What is written is kept until it has completed, while reads and writes
+    /// go on.
+    Go,
+    /// Likewise, and reads and writes are not told that it has failed: the
+    /// connection stays silent until whoever uses it gives up.
+    Unheard,
+}
+
+/// How much of what is written is kept until a handshake with early data has
+/// completed (`tune.bufsize`, the buffer of a mux).
+const HELD: usize = 16384;
+
+/// The handshake of a client with early data.
+struct Sending {
+    /// Nothing has been written yet: what is, goes as early data, with the
+    /// ClientHello.
+    unsent: bool,
+    /// Early data has gone out.
+    sent: bool,
+    without: Without,
+    /// What is to go after the handshake.
+    held: Vec<u8>,
+    transcript: Transcript,
 }
 
 /// The TLS state of a connection.
@@ -179,6 +231,10 @@ pub(crate) struct Tls {
     taken: Option<Arc<EarlyData>>,
     /// There while the handshake of early data handed over goes on.
     pending: Option<Box<Pending>>,
+    /// The server has refused the early data: nothing more is passed on.
+    refused: bool,
+    /// The handshake has failed and nobody is told ([`Without::Unheard`]).
+    deaf: bool,
     /// Held as long as the connection lives, for the caller's accounting.
     _guard: Option<Box<dyn Any + Send>>,
 }
@@ -192,9 +248,12 @@ impl Tls {
     /// Writes records until nothing is left or the socket is full.
     fn try_flush(&mut self, socket: &Socket) -> io::Result<()> {
         while self.conn.wants_write() {
-            let mut wire = Wire {
-                socket,
-                more: false,
+            let mut wire = Recorded {
+                wire: Wire {
+                    socket,
+                    more: false,
+                },
+                into: Self::record(&mut self.pending).map(|t| &mut t.sent),
             };
             match self.conn.write_tls(&mut wire) {
                 Ok(0) => break,
@@ -205,6 +264,12 @@ impl Tls {
             }
         }
         Ok(())
+    }
+
+    /// Where the handshake of a client with early data is kept.
+    fn record(pending: &mut Option<Box<Pending>>) -> Option<&mut Transcript> {
+        let client = pending.as_mut()?.client.as_mut()?;
+        Some(&mut client.transcript)
     }
 
     pub(crate) fn poll_flush(
@@ -227,13 +292,17 @@ impl Tls {
         while self.conn.wants_write() {
             let mut guard = ready!(io.poll_write_ready(cx))?;
             let conn = &mut self.conn;
+            let into = match sent.as_deref_mut() {
+                Some(sent) => Some(sent),
+                None => Self::record(&mut self.pending).map(|t| &mut t.sent),
+            };
             let written = guard.try_io(|io| {
                 conn.write_tls(&mut Recorded {
                     wire: Wire {
                         socket: io.get_ref(),
                         more,
                     },
-                    into: sent.as_deref_mut(),
+                    into,
                 })
             });
             match written {
@@ -256,9 +325,15 @@ impl Tls {
             }
             return Some(read);
         }
+        if self.refused {
+            return Some(Err(refusal()));
+        }
         // A handshake which cannot complete any more has failed.
         if self.eof && self.pending.is_some() {
-            self.end_handshake(false);
+            self.end_handshake(Outcome::Failed(None));
+            if self.deaf {
+                return None;
+            }
             return Some(Err(io::ErrorKind::ConnectionReset.into()));
         }
         match self.conn.reader().read(buf) {
@@ -280,16 +355,24 @@ impl Tls {
         match self.conn.process_new_packets() {
             Ok(_) => {
                 self.take_early();
+                if !self.conn.is_handshaking() && !self.early_refused() {
+                    self.send_held()?;
+                }
                 let _ = self.try_flush(socket);
                 if !self.conn.is_handshaking() {
-                    self.end_handshake(true);
+                    if self.early_refused() {
+                        self.refused = true;
+                        self.end_handshake(Outcome::Rejected);
+                        return Err(refusal());
+                    }
+                    self.end_handshake(Outcome::Completed);
                 }
                 Ok(())
             }
             Err(e) => {
                 // The alert, if it goes out at once.
                 let _ = self.try_flush(socket);
-                self.end_handshake(false);
+                self.end_handshake(Outcome::Failed(Some(&e)));
                 Err(broken(e))
             }
         }
@@ -310,16 +393,45 @@ impl Tls {
         }
     }
 
+    /// What was written while the handshake went on follows it.
+    fn send_held(&mut self) -> io::Result<()> {
+        let client = self.pending.as_mut().and_then(|p| p.client.as_mut());
+        match client.map(|c| std::mem::take(&mut c.held)) {
+            Some(held) => self.conn.writer().write_all(&held),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether a client's early data has been refused.
+    fn early_refused(&self) -> bool {
+        let sent = self
+            .pending
+            .as_ref()
+            .and_then(|p| p.client.as_ref())
+            .is_some_and(|c| c.sent);
+        matches!(&self.conn, Connection::Client(c) if sent && !c.is_early_data_accepted())
+    }
+
     /// The handshake which was still going on has ended.
-    fn end_handshake(&mut self, completed: bool) {
+    fn end_handshake(&mut self, outcome: Outcome<'_>) {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        self.deaf = matches!(outcome, Outcome::Failed(_))
+            && pending
+                .client
+                .as_ref()
+                .is_some_and(|c| c.without == Without::Unheard && !c.sent);
         if let Some(early) = &self.taken {
             early.finish();
         }
         if let Some(done) = pending.done {
-            done(completed);
+            let empty = Transcript::default();
+            done(Ended {
+                outcome,
+                connection: &self.conn,
+                transcript: pending.client.as_ref().map_or(&empty, |c| &c.transcript),
+            });
         }
         for waker in [pending.read, pending.write].into_iter().flatten() {
             waker.wake();
@@ -333,14 +445,31 @@ impl Tls {
         cx: &mut Context<'_>,
         io: &AsyncFd<Socket>,
     ) -> Poll<io::Result<()>> {
+        match self.exchange_rest(cx, io) {
+            Poll::Ready(Err(e)) => {
+                self.end_handshake(Outcome::Failed(None));
+                Poll::Ready(if self.deaf { Ok(()) } else { Err(e) })
+            }
+            other => other,
+        }
+    }
+
+    fn exchange_rest(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+    ) -> Poll<io::Result<()>> {
         while let Some(pending) = &mut self.pending {
             pending.write = Some(cx.waker().clone());
             ready!(self.poll_flush(cx, io, false))?;
             // What has arrived is taken without asking the runtime, which
             // may not have looked yet.
-            let read = self.conn.read_tls(&mut Wire {
-                socket: io.get_ref(),
-                more: false,
+            let read = self.conn.read_tls(&mut Recorded {
+                wire: Wire {
+                    socket: io.get_ref(),
+                    more: false,
+                },
+                into: Self::record(&mut self.pending).map(|t| &mut t.received),
             });
             match read {
                 Ok(read) => {
@@ -351,7 +480,7 @@ impl Tls {
                             waker.wake();
                         }
                         if read == 0 {
-                            self.end_handshake(false);
+                            self.end_handshake(Outcome::Failed(None));
                             return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
                         }
                     }
@@ -363,7 +492,7 @@ impl Tls {
                     guard.clear_ready();
                 }
                 Err(e) => {
-                    self.end_handshake(false);
+                    self.end_handshake(Outcome::Failed(None));
                     return Poll::Ready(Err(e));
                 }
             }
@@ -377,26 +506,64 @@ impl Tls {
         io: &AsyncFd<Socket>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        match self.read_records(cx, io, buf) {
+            // Nobody is told: it ends when whoever reads gives up.
+            Poll::Ready(Err(_)) if self.deaf => Poll::Pending,
+            other => other,
+        }
+    }
+
+    fn read_records(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         loop {
+            if self.deaf {
+                return Poll::Pending;
+            }
+            if self.pending.is_none() && self.conn.wants_write() {
+                // What followed a handshake with early data.
+                let _ = self.poll_flush(cx, io, false);
+            }
             if let Some(read) = self.buffered(buf.initialize_unfilled()) {
                 buf.advance(read?);
                 return Poll::Ready(Ok(()));
             }
             if let Some(pending) = &mut self.pending {
                 pending.read = Some(cx.waker().clone());
+                if let Some(client) = &pending.client {
+                    // The ClientHello goes with the first data.
+                    if client.unsent {
+                        return Poll::Pending;
+                    }
+                    // What the socket would not take at once.
+                    if let Poll::Ready(Err(e)) = self.poll_flush(cx, io, false) {
+                        self.end_handshake(Outcome::Failed(None));
+                        return Poll::Ready(Err(e));
+                    }
+                }
             }
             let mut guard = ready!(io.poll_read_ready(cx))?;
             let conn = &mut self.conn;
+            let into = Self::record(&mut self.pending).map(|t| &mut t.received);
             let read = guard.try_io(|io| {
-                conn.read_tls(&mut Wire {
-                    socket: io.get_ref(),
-                    more: false,
+                conn.read_tls(&mut Recorded {
+                    wire: Wire {
+                        socket: io.get_ref(),
+                        more: false,
+                    },
+                    into,
                 })
             });
             match read {
                 Ok(Ok(read)) => self.process(read, io.get_ref())?,
                 Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
-                Ok(Err(e)) => return Poll::Ready(Err(e)),
+                Ok(Err(e)) => {
+                    self.end_handshake(Outcome::Failed(None));
+                    return Poll::Ready(Err(e));
+                }
                 Err(_would_block) => {}
             }
         }
@@ -404,14 +571,36 @@ impl Tls {
 
     /// Reads what has arrived: `WouldBlock` if there is nothing.
     pub(crate) fn try_read(&mut self, socket: &Socket, buf: &mut [u8]) -> io::Result<usize> {
+        match self.try_records(socket, buf) {
+            Err(_) if self.deaf => Err(io::ErrorKind::WouldBlock.into()),
+            other => other,
+        }
+    }
+
+    fn try_records(&mut self, socket: &Socket, buf: &mut [u8]) -> io::Result<usize> {
         loop {
+            if self.deaf {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
             if let Some(read) = self.buffered(buf) {
                 return read;
             }
-            let read = self.conn.read_tls(&mut Wire {
-                socket,
-                more: false,
-            })?;
+            if self.unsent() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let read = self.conn.read_tls(&mut Recorded {
+                wire: Wire {
+                    socket,
+                    more: false,
+                },
+                into: Self::record(&mut self.pending).map(|t| &mut t.received),
+            });
+            if let Err(e) = &read
+                && e.kind() != io::ErrorKind::WouldBlock
+            {
+                self.end_handshake(Outcome::Failed(None));
+            }
+            let read = read?;
             self.process(read, socket)?;
         }
     }
@@ -419,6 +608,7 @@ impl Tls {
     /// Whether a read would not need the socket.
     pub(crate) fn readable_now(&mut self) -> bool {
         self.eof
+            || self.refused
             || !self.early.is_empty()
             || self
                 .conn
@@ -434,7 +624,16 @@ impl Tls {
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
+        if self.pending.as_ref().is_some_and(|p| p.client.is_some()) {
+            return self.poll_write_early(cx, io, data, more);
+        }
         ready!(self.poll_handshake(cx, io))?;
+        if self.deaf {
+            return Poll::Ready(Ok(data.len()));
+        }
+        if self.refused {
+            return Poll::Ready(Err(refusal()));
+        }
         ready!(self.poll_flush(cx, io, more))?;
         if self.unreported > 0 {
             let done = std::mem::take(&mut self.unreported);
@@ -456,11 +655,78 @@ impl Tls {
         }
     }
 
+    /// A write while the handshake of a client with early data goes on. The
+    /// first goes as early data, as far as the session takes it; what follows
+    /// is kept for after the handshake, as a mux keeps it in its buffer.
+    fn poll_write_early(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+        data: &[u8],
+        more: bool,
+    ) -> Poll<io::Result<usize>> {
+        let mut taken = self.write_early(data);
+        if taken > 0 {
+            if let Poll::Ready(Err(e)) = self.poll_flush(cx, io, more) {
+                self.end_handshake(Outcome::Failed(None));
+                return Poll::Ready(Err(e));
+            }
+            return Poll::Ready(Ok(taken));
+        }
+        if let Poll::Ready(done) = self.poll_handshake(cx, io) {
+            done?;
+            // It has ended just now: the write is like any other.
+            return self.poll_write(cx, io, data, more);
+        }
+        if let Some(client) = self.pending.as_mut().and_then(|p| p.client.as_mut()) {
+            taken = data.len().min(HELD - client.held.len());
+            client.held.extend_from_slice(&data[..taken]);
+        }
+        // Without room the end of the handshake, which `poll_handshake`
+        // waits for, makes it.
+        match taken {
+            0 if !data.is_empty() => Poll::Pending,
+            _ => Poll::Ready(Ok(taken)),
+        }
+    }
+
+    /// Whether a client's ClientHello still waits for the first data.
+    fn unsent(&self) -> bool {
+        let client = self.pending.as_ref().and_then(|p| p.client.as_ref());
+        client.is_some_and(|c| c.unsent)
+    }
+
+    /// Makes early data of as much of the first write as the session takes;
+    /// 0 if it takes none. C: ssl_sock_from_buf()
+    fn write_early(&mut self, data: &[u8]) -> usize {
+        let Some(pending) = &mut self.pending else {
+            return 0;
+        };
+        let Some(client) = pending.client.as_mut().filter(|c| c.unsent) else {
+            return 0;
+        };
+        client.unsent = false;
+        if let Some(reader) = pending.read.take() {
+            reader.wake();
+        }
+        let Connection::Client(conn) = &mut self.conn else {
+            return 0;
+        };
+        let piece = data.get(..PIECE).unwrap_or(data);
+        let taken = conn
+            .early_data()
+            .and_then(|mut early| early.write(piece).ok())
+            .unwrap_or_default();
+        client.sent = taken > 0;
+        taken
+    }
+
     /// Sends `close_notify`, as far as the socket takes it at once, as C
     /// does.
     pub(crate) fn close_notify(&mut self, socket: &Socket) {
-        // `ssl_sock_shutw()`: not while the handshake goes on.
-        if self.pending.is_some() {
+        // `ssl_sock_shutw()`: not while the handshake goes on, nor on a
+        // connection which has failed with it.
+        if self.pending.is_some() || self.refused || self.deaf {
             return;
         }
         if !std::mem::replace(&mut self.closing, true) {
@@ -659,6 +925,48 @@ pub(crate) async fn connect(
     Ok(tls)
 }
 
+/// The client side of a handshake which begins with what is written first,
+/// as early data as far as the session allows. It ends with the reads and
+/// writes that follow, and `done` is told how. Where the session allows none
+/// and `without` says to wait, it is made here as by [`connect`] and the
+/// answer is none; else whether early data can be sent.
+pub(crate) async fn connect_early(
+    io: &AsyncFd<Socket>,
+    config: Arc<ClientConfig>,
+    name: ServerName<'static>,
+    transcript: &mut Transcript,
+    without: Without,
+    done: Completion,
+) -> Result<(Tls, Option<bool>), HandshakeError> {
+    let mut conn = ClientConnection::new(config, name).map_err(|error| HandshakeError::Tls {
+        error,
+        first: Vec::new(),
+    })?;
+    let early = conn.early_data().is_some();
+    let mut tls = Tls::new(Connection::Client(conn));
+    if !early && without == Without::Wait {
+        finish(io, &mut tls, Vec::new(), transcript, None).await?;
+        return Ok((tls, None));
+    }
+    tls.pending = Some(Box::new(Pending {
+        done: Some(done),
+        client: Some(Sending {
+            unsent: true,
+            sent: false,
+            without,
+            held: Vec::new(),
+            transcript: Transcript::default(),
+        }),
+        ..Pending::default()
+    }));
+    Ok((tls, Some(early)))
+}
+
+/// What reads and writes say once early data has been refused.
+fn refusal() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionReset, "early data refused")
+}
+
 /// Exchanges the rest of the handshake, the tickets included.
 async fn finish(
     io: &AsyncFd<Socket>,
@@ -725,6 +1033,8 @@ impl Tls {
             early: VecDeque::new(),
             taken: None,
             pending: None,
+            refused: false,
+            deaf: false,
             _guard: None,
         }
     }

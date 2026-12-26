@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hap_config::proxy::Mode;
-use hap_net::{Choice, ErrorCode, HandshakeError, Transcript, Transport};
+use hap_net::{Choice, Ended, ErrorCode, HandshakeError, Transcript, Transport};
 use hap_tls::client::Reason;
 use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::finished;
@@ -464,14 +464,15 @@ pub async fn accept(
         .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
     // A handshake which early data overtakes is counted when it ends.
     let counted = shared.clone();
-    let done = Box::new(move |completed: bool| {
+    let done = Box::new(move |ended: Ended<'_>| {
+        let completed = matches!(ended.outcome, hap_net::Outcome::Completed);
         count(&counted, frontend, socket, completed.then_some(resumed));
         if !resumed {
             count_staple(&counted, frontend, socket, stapled);
         }
     });
-    if let Err(done) = transport.on_handshake_completion(done) {
-        done(true);
+    if transport.on_handshake_completion(done).is_err() {
+        count(shared, frontend, socket, Some(resumed));
     }
     let mut data = data(
         shared,

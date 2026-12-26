@@ -215,11 +215,11 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn server_tls(&self) -> Option<&ConnectionData> {
-        self.server_conn.as_ref()?.tls.as_deref()
+        self.server_conn.as_ref()?.tls().map(|tls| &**tls)
     }
 
     fn server_error(&self) -> Option<ConnectionError> {
-        let error = self.server_conn.as_ref()?.error?;
+        let error = self.server_conn.as_ref()?.error_code()?;
         Some(crate::log::connection_error(error))
     }
 

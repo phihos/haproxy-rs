@@ -62,6 +62,15 @@ impl Handle {
         each!(self, h => h.tls())
     }
 
+    /// `ServerConn::late` of the connection; none of QUIC has any.
+    pub(crate) fn late(&self) -> Option<crate::server::tls::Late> {
+        match self {
+            Handle::H2(h) => h.late(),
+            Handle::Fcgi(h) => h.late(),
+            Handle::Quic(_) => None,
+        }
+    }
+
     pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
         each!(self, h => h.log_addresses())
     }

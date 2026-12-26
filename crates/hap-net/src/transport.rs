@@ -187,6 +187,25 @@ impl Transport {
         Ok(())
     }
 
+    /// The client side of a TLS handshake with early data: what is written
+    /// first goes with the ClientHello, and the handshake ends with the reads
+    /// and writes that follow, `done` being told how. See [`tls::Without`]
+    /// for a session which takes none; if the handshake is still to come,
+    /// whether early data can be sent.
+    pub async fn connect_tls_early(
+        &mut self,
+        config: Arc<ClientConfig>,
+        name: ServerName<'static>,
+        transcript: &mut tls::Transcript,
+        without: tls::Without,
+        done: tls::Completion,
+    ) -> Result<Option<bool>, HandshakeError> {
+        let (tls, early) =
+            tls::connect_early(&self.io, config, name, transcript, without, done).await?;
+        self.tls = Some(Box::new(tls));
+        Ok(early)
+    }
+
     /// The TLS connection, if there is one.
     pub fn tls(&self) -> Option<&rustls::Connection> {
         self.tls.as_deref().map(Tls::connection)

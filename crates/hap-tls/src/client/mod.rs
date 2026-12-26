@@ -120,6 +120,7 @@ impl std::fmt::Debug for Client {
 }
 
 /// What one connection is made with.
+#[derive(Clone)]
 pub struct Connect {
     pub config: Arc<ClientConfig>,
     /// What rustls calls the server.

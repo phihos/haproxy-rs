@@ -18,6 +18,8 @@ use hap_core::addr::Address;
 use hap_net::{Detached, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
+
+use crate::server::tls;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::spawn_local;
@@ -86,6 +88,8 @@ pub struct Lease {
     pub log_addresses: (Option<LogAddress>, Option<LogAddress>),
     /// What `ssl_bc_*` and `ssl_s_*` say of it, with `ssl`.
     pub tls: Option<Arc<ConnectionData>>,
+    /// Of one made with early data: `ServerConn::late`.
+    pub(crate) late: Option<tls::Late>,
     /// Requests an HTTP/1 connection has carried (`req_count`).
     pub requests: u32,
     /// To ask the system about it, if its streams are multiplexed.
@@ -116,6 +120,7 @@ impl Lease {
             requests: 0,
             probe: None,
             tls: None,
+            late: None,
             private,
             served: false,
             bound: false,

@@ -69,6 +69,37 @@ pub struct ServerConn {
     pub(crate) mux: ServerMux,
     /// To ask the system about the connection.
     pub(crate) probe: Option<hap_net::Probe>,
+    /// Of a handshake which early data has overtaken: its end takes the
+    /// place of `tls` and `error`.
+    pub(crate) late: Option<tls::Late>,
+}
+
+impl ServerConn {
+    /// What `ssl_bc_*` and `ssl_s_*` read.
+    pub(crate) fn tls(&self) -> Option<&Arc<ConnectionData>> {
+        let ended = self.late.as_ref().and_then(|late| late.get());
+        ended.map(|ended| &ended.data).or(self.tls.as_ref())
+    }
+
+    /// `conn->err_code`
+    pub(crate) fn error_code(&self) -> Option<ErrorCode> {
+        let Some(late) = &self.late else {
+            return self.error;
+        };
+        match late.get() {
+            Some(ended) if ended.error != ErrorCode::None => Some(ended.error),
+            Some(_) => self.error,
+            // It waits for the handshake, with nothing gone ahead.
+            None if self.tls.as_ref().is_some_and(|tls| tls.pending) => None,
+            None => self.error,
+        }
+    }
+
+    /// Whether the server has not taken the early data
+    /// (`CO_ER_SSL_EARLY_FAILED`).
+    pub(crate) fn early_refused(&self) -> bool {
+        self.error_code() == Some(ErrorCode::SslEarlyFailed)
+    }
 }
 
 /// What carries the stream to a server (`bc_*`, `bs.*`).
@@ -197,13 +228,21 @@ impl Opening {
             probe: None,
             tls,
             error: self.error,
+            late: self.tls.as_ref().and_then(|tls| tls.early.clone()),
         })
     }
 }
 
 /// Whether a new connection speaks HTTP/2: by `proto`, by what `ws` says for
 /// a WebSocket, else by what TLS has agreed on.
-pub fn speaks_h2(backend: &Proxy, server: &Server, websocket: bool, transport: &Transport) -> bool {
+/// `agreed` is what early data is sent for, ahead of the handshake.
+pub fn speaks_h2(
+    backend: &Proxy,
+    server: &Server,
+    websocket: bool,
+    transport: &Transport,
+    agreed: Option<&[u8]>,
+) -> bool {
     if backend.mode != Mode::Http {
         return false;
     }
@@ -221,7 +260,10 @@ pub fn speaks_h2(backend: &Proxy, server: &Server, websocket: bool, transport: &
         Some(mux) if !(websocket && tls && settings.websocket != Websocket::Auto) => {
             mux.name == "h2"
         }
-        _ => crate::h2::backend::negotiated(transport),
+        _ => match agreed {
+            Some(protocol) => protocol == b"h2",
+            None => crate::h2::backend::negotiated(transport),
+        },
     }
 }
 

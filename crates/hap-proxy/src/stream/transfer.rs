@@ -529,9 +529,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         None
     };
     if let Some(found) = found {
-        let (upstream, addresses, tls) = match found {
+        let (upstream, addresses, (tls, late)) = match found {
             Found::Single(transport, lease) => {
-                let (addresses, tls) = (lease.log_addresses, lease.tls.clone());
+                let (addresses, tls) =
+                    (lease.log_addresses, (lease.tls.clone(), lease.late.clone()));
                 let upstream = Upstream::Single(Box::new(transport), lease);
                 (upstream, addresses, tls)
             }
@@ -561,7 +562,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
                     }
                     Err(failure) => return connect_failed(stream, client, failure).await,
                 }
-                let (addresses, tls) = (handle.log_addresses(), handle.tls());
+                let (addresses, tls) = (handle.log_addresses(), (handle.tls(), handle.late()));
                 (Upstream::Multiplexed(handle), addresses, tls)
             }
         };
@@ -574,6 +575,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             probe: None,
             tls,
             error: Some(ErrorCode::None),
+            late,
         });
         stream.count_connection(true);
         stream.observe(Observed::Connected);
@@ -589,7 +591,15 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
-    let tls = server::tls::attempt(&shared, stream, server, &proxy_header);
+    let mut tls = server::tls::attempt(&shared, stream, server, &proxy_header);
+    // What the server of a TLS line agreed to for connections like this one,
+    // if the request is to go before the handshake.
+    let agreed = (!backend.servers[server].settings.quic)
+        .then(|| {
+            let attempt = tls.as_mut()?;
+            server::tls::allow_early(stream, server, &key, attempt)
+        })
+        .flatten();
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
@@ -662,6 +672,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             probe: None,
             tls: None,
             error: Some(ErrorCode::None),
+            late: None,
         });
         stream.observe(Observed::Connected);
         return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
@@ -717,6 +728,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     }
     stream.server_conn = opening.connection(opened.as_ref().ok());
     let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+    let late = stream.server_conn.as_ref().and_then(|c| c.late.clone());
     let mut transport = match opened {
         Ok(transport) => {
             stream.server_fd = Some(transport.as_raw_fd());
@@ -754,6 +766,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let learn = |lease: &mut Lease| {
         lease.probe = Some(probe);
         lease.tls = tls_data;
+        lease.late = late;
         lease.log_addresses = addresses;
     };
     stream.observe(Observed::Connected);
@@ -768,7 +781,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
-    if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport) {
+    let agreed = agreed.as_deref();
+    if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport, agreed) {
         learn(&mut lease);
         let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
         return Connected::To(upstream, false);
@@ -781,7 +795,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
-    let negotiated = tls_on && ssl.alpn.is_some();
+    // With early data the multiplexer is there before the handshake.
+    let negotiated = tls_on && ssl.alpn.is_some() && agreed.is_none();
     list(stream, &connection, negotiated);
     opened_stream(stream, client, handle).await
 }
@@ -896,6 +911,7 @@ async fn connected_over_quic<C: Client>(
                 probe: None,
                 tls: tls.data_of(None, true).map(Arc::new),
                 error: Some(refused.error),
+                late: None,
             });
             return connect_failed(stream, client, refused.failure).await;
         }
@@ -912,6 +928,7 @@ async fn connected_over_quic<C: Client>(
         probe: None,
         tls: data.clone(),
         error: Some(error),
+        late: None,
     });
     stream.observe(Observed::Connected);
     let mut lease = lease;
@@ -1505,7 +1522,13 @@ async fn forward<C: Client>(
         && !progress.head_sent.get()
         && !progress.interim_sent.get()
         && attempts_left
-        && retry_on.is_some_and(|on| retries(on, error))
+        && retry_on.is_some_and(|on| match error {
+            // Not an empty response, but a retry of its own.
+            ResponseError::ServerClosed if early_refused(stream) => {
+                on.contains(RetryOn::EARLY_DATA_REJECTED)
+            }
+            _ => retries(on, error),
+        })
     {
         // A connection whose response is through serves again.
         if matches!(error, ResponseError::Status)
@@ -1514,7 +1537,10 @@ async fn forward<C: Client>(
         {
             server.keep(stream);
         } else {
-            server.close(true).await;
+            // A handshake which failed for its early data leaves nothing to
+            // reset.
+            let reset = !early_refused(stream);
+            server.close(reset).await;
         }
         if let Some(kept) = replay {
             stream.request.clone_from(&kept.request);
@@ -1818,6 +1844,14 @@ fn retried_status(on: RetryOn, status: u16) -> bool {
     on.contains(flag)
 }
 
+/// Whether the server has refused the early data the request went as.
+fn early_refused(stream: &Stream<'_>) -> bool {
+    stream
+        .server_conn
+        .as_ref()
+        .is_some_and(server::ServerConn::early_refused)
+}
+
 /// Ends a stream whose response could not be had or finished.
 async fn response_failed<C: Client>(
     stream: &mut Stream<'_>,
@@ -1839,7 +1873,11 @@ async fn response_failed<C: Client>(
         stream.end(b"SD");
         return Outcome::Close;
     }
+    // What the server has not taken it has not seen: the client may send it
+    // again (425), and no failure of the request is counted.
+    let early = matches!(error, ResponseError::ServerClosed) && early_refused(stream);
     let (cause, local) = match error {
+        ResponseError::ServerClosed if early => (b'S', Some(Local::Error(425))),
         ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
         ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
         ResponseError::Invalid | ResponseError::Truncated => (b'P', Some(Local::Error(502))),
@@ -1879,7 +1917,7 @@ async fn response_failed<C: Client>(
     }
     // The server's doing, before the head or inside the response
     // (`stream_inc_http_fail_ctr`).
-    if matches!(cause, b'S' | b's' | b'P') {
+    if matches!(cause, b'S' | b's' | b'P') && !early {
         stream.count_tracked(Event::HttpFail);
     }
     stream.end(&[cause, phase]);

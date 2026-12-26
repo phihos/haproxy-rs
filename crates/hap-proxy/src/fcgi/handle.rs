@@ -117,6 +117,16 @@ impl Handle {
             .and_then(|l| l.tls.clone())
     }
 
+    /// `ServerConn::late` of the connection.
+    pub(crate) fn late(&self) -> Option<crate::server::tls::Late> {
+        self.link
+            .borrow()
+            .listing
+            .as_ref()
+            .and_then(|s| s.lease.as_ref())
+            .and_then(|l| l.late.clone())
+    }
+
     pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
         self.link
             .borrow()

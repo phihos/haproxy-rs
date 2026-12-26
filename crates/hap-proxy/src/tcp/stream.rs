@@ -485,7 +485,14 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         };
         let private = backend.persistence.reuse == Reuse::Never;
         let allowed = state.servers[server].may_connect(line);
-        let tls = server::tls::attempt(shared, stream, server, &key.proxy);
+        let mut tls = server::tls::attempt(shared, stream, server, &key.proxy);
+        // Early data is what of the request is there to be written.
+        let written = pipe(stream).is_some_and(|client| {
+            !client.received(Side::Client).is_empty() || client.output(Side::Client) > 0
+        });
+        if let Some(attempt) = tls.as_mut().filter(|_| written && !line.settings.quic) {
+            server::tls::allow_early(stream, server, &key, attempt);
+        }
         let mut lease = Lease::new(shared, place, key, private);
         let mut opening = server::Opening::new(tls);
         let opened = if !allowed {
@@ -525,7 +532,10 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         if let Some(connection) = &mut stream.server_conn {
             connection.mux = crate::server::ServerMux::Raw;
         }
-        lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+        if let Some(connection) = &stream.server_conn {
+            lease.tls = connection.tls.clone();
+            lease.late = connection.late.clone();
+        }
         if let Some(error) = opening.unmade {
             server::connect::report(shared, backend, error);
         }
