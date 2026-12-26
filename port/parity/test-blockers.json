@@ -1,13 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 6,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/log/log_filtering.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/quic/show_ssl_ocspresponse.vtc"
+   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
+   "reg-tests/server/from_keyword.vtc"
   ],
-  "tests": 10
+  "tests": 6
  },
  {
   "alone": 1,
@@ -43,22 +43,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'do-ocsp-request'",
-  "examples": [
-   "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request do-ocsp-request'",
-  "examples": [
-   "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'server guid'",
   "examples": [
    "reg-tests/stats/stats-file.vtc"
@@ -70,14 +54,6 @@
   "cause": "not served: 'stats-file'",
   "examples": [
    "reg-tests/stats/stats-file.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'tcp-request content do-ocsp-request'",
-  "examples": [
-   "reg-tests/ssl/ocsp_client_check.vtc"
   ],
   "tests": 1
  }
