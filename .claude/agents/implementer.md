@@ -69,7 +69,7 @@ only the CPU it may burn there is not.
 - `main` moves about every half hour. Right before you hand in: `git rebase main`, keep the behaviour of both sides, build, and run your crate's tests once more. Two of
   five merges were refused for a conflict which that would have shown.
 - Every run of the reference in a script has a limit (`timeout 10`): some inputs never return. Temporary files go into a directory of your own, named after the item:
-  the scratchpad is shared by all.
+  the scratchpad is shared by all, and so is the disk: a debug binary is 100 MB and more, so a script copies it once, stripped, not per case, and clears up behind itself. One script took 9 GB in ten minutes.
 - Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
   line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
 - After about an hour and a half hand in what is proven, and name the rest in the report: it becomes the next item.
