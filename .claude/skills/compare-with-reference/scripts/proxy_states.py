@@ -96,6 +96,8 @@ def disable_rhttp(p, d, port):
 def enable_abns_busy(p, d, port):
     """An abstract socket is closed by a pause and has no port to name."""
     ANSWERS.append(cli(d, b"disable frontend a"))
+    # The threads let go of the socket after the answer.
+    time.sleep(0.3)
     with socket.socket(socket.AF_UNIX) as taken:
         try:
             taken.bind(f"\0haproxy-states-{d[-8:]}")
@@ -108,6 +110,8 @@ def enable_abns_busy(p, d, port):
 def enable_mixed_busy(p, d, port):
     """With a TCP socket beside it the abstract one is bound again, and has no port to be named by."""
     ANSWERS.append(cli(d, b"disable frontend a"))
+    # The threads let go of the socket after the answer.
+    time.sleep(0.3)
     with socket.socket(socket.AF_UNIX) as taken:
         taken.bind(f"\0haproxy-states-{d[-8:]}")
         taken.listen()
