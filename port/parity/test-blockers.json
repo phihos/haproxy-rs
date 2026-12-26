@@ -1,13 +1,12 @@
 [
  {
-  "alone": 3,
+  "alone": 2,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/spoe/largeframe.vtc",
    "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
    "reg-tests/ssl/ssl_conn_samples.vtc"
   ],
-  "tests": 3
+  "tests": 2
  },
  {
   "alone": 1,
@@ -22,14 +21,6 @@
   "cause": "not served: 'server ciphers with no suite that rustls has'",
   "examples": [
    "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'term_events'",
-  "examples": [
-   "reg-tests/log/txn_state.vtc"
   ],
   "tests": 1
  }
