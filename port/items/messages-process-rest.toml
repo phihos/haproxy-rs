@@ -1,0 +1,25 @@
+title = "Messages no comparison provokes, second portion: of the start, the master, sockets, logs, the CLI and Lua"
+status = "ready"
+priority = 9
+depends_on = ["messages-process"]
+touches = ["port/configs/start-*"]
+subsystems = ["master-worker", "sockets-protocols", "logging", "sinks-rings", "debug-diagnosis", "trace", "event-hdl", "bench-tools"]
+upstream = ["src/haproxy.c (87)", "src/cli.c (50)", "src/log.c (33)", "src/mworker.c (31)", "src/hlua.c (30)", "src/tools.c (20)", "src/trace.c (18)", "src/sink.c (17)", "src/sock.c (17)", "src/sock_unix.c (16)", "src/debug.c (11)", "src/limits.c (10)", "src/sock_inet.c (10)", "src/proto_sockpair.c (8)", "src/linuxcap.c (7)", "src/hlua_fcn.c (6)", "src/protocol.c (6)", "src/haterm.c (4)", "src/event_hdl.c (3)", "src/wdt.c (3)", "src/cfgparse-tcp.c (2)", "src/proto_tcp.c (2)", "src/namespace.c (1)", "src/sym.c (1)"]
+vtc = []
+details = """
+About 393 messages of these files (the number behind each is of 2026-12-26) are printed by C in places no comparison reaches, so nobody knows whether ours says the same. port/parity/uncompared-messages.json lists them as `file: function: text`.
+The first portion did -dt, set-var-fmt, sinks, rings, loggers, limits and most of the command line. Left of its 16 files are about 163:
+- src/cli.c: runtime commands, the master CLI (pcli_*, mworker_cli_*), _getsocks, _send_status.
+- src/haproxy.c: signals and state dumps, recovery mode, failures of daemon and fork, thread start, chroot and capabilities, "only without memory" lines.
+- src/sock.c: sock_get_old_sockets needs a scripted old process. src/proto_sockpair.c, proto_tcp.c, linuxcap.c, namespace.c, tools.c, the rest of log.c, sock_unix.c, sock_inet.c, limits.c, protocol.c, sink.c.
+Not begun: src/mworker.c, hlua.c, hlua_fcn.c, debug.c, wdt.c, haterm.c, event_hdl.c, sym.c. Not read: `observable_surface`.
+A valid -dt at a start is the item `traces`. Two portions, the command line and the CLI first.
+Take each and do one of three things:
+1. `-c` can print it: write a case in port/configs, several messages in one file where they do not stop the parsing. Both binaries must give the same output and exit code; where ours differs, fix ours. This is what the item is for: the differences found.
+2. Only a start, the CLI or traffic prints it: provoke it on both side by side with the skill for that area, fix what differs, and name the place that compares it (a unit test, a script of a skill) as the reason in port/unreachable-messages.toml.
+3. Nothing prints it in this build (compiled out, a dead branch, a failing library call): read the C code, and give that as the reason in port/unreachable-messages.toml. "Hard to provoke" is no reason. One reason may cover a pattern, but only where it is true for each message the pattern takes in.
+Whether a case reaches a message is seen with the instrumented reference in ../upstream/ref-cov (messages.py in the catch-up scripts, reached()): run its binary with GCOV_PREFIX set to a directory of your own, never write into the tree.
+port/unreachable-messages.toml belongs to the coordinator: write the reasons in its format to a file outside the tree and name it in the report. One pattern never covers a message that was not looked at.
+Then read `observable_surface` of the subsystems above in docs/analysis/subsystems.json, and name in the report what ours lacks and no open item in port/items has.
+Hand in portions: 100 to 200 messages are enough for one, the rest stays in this list.
+"""
