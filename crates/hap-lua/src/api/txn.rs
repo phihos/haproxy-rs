@@ -2,7 +2,7 @@
 
 use hap_sample::Keywords;
 
-use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
+use super::core::{self, Method, Outcome, add, c_string, check_args, nothing};
 use super::proxy::set_tostring;
 use super::{
     Reply, Scalar, Shared, applet, c_bytes, channel, filter, http, lock, run::act, samples,
@@ -585,33 +585,43 @@ fn alert(lua: &mut Lua, data: &Shared) -> Outcome {
     fixed_level(lua, data, "Alert", 1)
 }
 
-/// A method whose effect nothing provides yet: its arguments are checked as C does, then it fails.
-fn unserved(lua: &mut Lua, data: &Shared, checked_as: &str, name: &str) -> Outcome {
-    check_args(lua, 2, checked_as)?;
+/// The integer of a method which sets something of the stream, as C's `int`.
+fn setting(lua: &mut Lua, data: &Shared, method: &str) -> Result<i32, LuaError> {
+    check_args(lua, 2, method)?;
     check_txn(lua, data)?;
-    let value = lua.check_integer(2)? as i32;
-    if checked_as == "set_loglevel" && !(-1..=8).contains(&value) {
+    Ok(lua.check_integer(2)? as i32)
+}
+
+fn set_fc_mark(lua: &mut Lua, data: &Shared) -> Outcome {
+    let mark = setting(lua, data, "set_fc_mark")?;
+    on_txn(move |_, txn| {
+        txn.set_mark(mark as u32);
+        nothing()
+    })
+}
+
+fn set_fc_tos(lua: &mut Lua, data: &Shared) -> Outcome {
+    let tos = setting(lua, data, "set_fc_tos")?;
+    on_txn(move |_, txn| {
+        txn.set_tos(tos);
+        nothing()
+    })
+}
+
+fn set_loglevel(lua: &mut Lua, data: &Shared) -> Outcome {
+    let level = setting(lua, data, "set_loglevel")?;
+    // C takes 8 too, a level no logger takes.
+    if !(-1..=8).contains(&level) {
         let message = "Bad log level. It must be one of the following value: core.silent(-1), \
                        core.emerg(0), core.alert(1), core.crit(2), core.error(3), core.warning(4), \
                        core.notice(5), core.info(6) or core.debug(7)";
         return Err(lua.arg_error(2, message));
     }
-    Err(lua.error_from_host(not_served(name)))
+    on_txn(move |_, txn| {
+        txn.set_log_level(u8::try_from(level).ok());
+        nothing()
+    })
 }
-
-macro_rules! unserved_methods {
-    ($($function:ident => ($checked:literal, $name:literal)),*) => {
-        $(fn $function(lua: &mut Lua, data: &Shared) -> Outcome {
-            unserved(lua, data, $checked, $name)
-        })*
-    };
-}
-
-unserved_methods!(
-    set_fc_mark => ("set_fc_mark", "txn:set_fc_mark"),
-    set_fc_tos => ("set_fc_tos", "txn:set_fc_tos"),
-    set_loglevel => ("set_loglevel", "txn:set_loglevel")
-);
 
 /// `txn:set_priority_class` and `:set_priority_offset`, by which the queues order.
 fn set_priority(lua: &mut Lua, data: &Shared, class: bool, name: &str) -> Outcome {

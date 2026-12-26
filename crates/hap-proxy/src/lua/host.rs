@@ -251,6 +251,18 @@ impl Txn for StreamHost<'_> {
         self.target.is_http()
     }
 
+    fn set_mark(&mut self, mark: u32) {
+        self.target.set_mark(false, mark);
+    }
+
+    fn set_tos(&mut self, tos: i32) {
+        self.target.set_tos(false, tos);
+    }
+
+    fn set_log_level(&mut self, level: Option<u8>) {
+        self.target.set_log_level(level);
+    }
+
     fn sample(&mut self) -> Option<&mut dyn Context> {
         let context: &mut dyn Context = &mut *self.target;
         Some(context)

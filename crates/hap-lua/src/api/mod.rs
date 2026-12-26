@@ -296,6 +296,11 @@ pub trait Txn: Objects {
     /// False when the variable is not set (bad name, no room, `ifexist`).
     fn set_var(&mut self, name: &[u8], value: Scalar, ifexist: bool) -> bool;
     fn unset_var(&mut self, name: &[u8]) -> bool;
+    /// The mark and the type of service of the connection from the client.
+    fn set_mark(&mut self, _mark: u32) {}
+    fn set_tos(&mut self, _tos: i32) {}
+    /// The level of the stream's log line; `None` for none.
+    fn set_log_level(&mut self, _level: Option<u8>) {}
     /// The class, or else the offset, by which the stream is queued.
     fn set_priority(&mut self, _class: bool, _value: i64) {}
     /// `txn:done` of an HTTP stream: sends the reply, or closes without one. False when the reply cannot be
