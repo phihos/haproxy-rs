@@ -11,7 +11,7 @@ use crate::cond::{self, Facts};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
 use crate::filters::spoe;
-use crate::global::{Global, System};
+use crate::global::{Global, ParserEnv, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
 use crate::proxy::{self, Proxies, Proxy};
 use crate::registry;
@@ -176,10 +176,7 @@ pub struct Parser {
     system: Box<dyn System>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Dump {
-    pub line_numbers: bool,
-}
+pub use crate::dump::Dump;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
@@ -814,22 +811,17 @@ impl File<'_, '_> {
     }
 
     fn dump(&mut self, dump: Dump, statement: &Statement) {
-        let mut text = Vec::new();
-        if dump.line_numbers {
-            text.extend(msg!("{}\t", self.context.line));
-        }
-        let opens_section = self
+        let section = self
             .sections()
             .iter()
             .any(|s| s.name.as_bytes() == statement.arg(0));
-        if !opens_section {
-            text.push(b'\t');
-        }
-        for word in &statement.words {
-            text.extend_from_slice(word);
-            text.push(b' ');
-        }
-        text.push(b'\n');
+        let env = ParserEnv {
+            env: self.context.env,
+            system: self.context.system,
+            gai: self.context.global.getaddrinfo,
+        };
+        let number = self.context.line;
+        let text = crate::dump::line(dump, number, &statement.words, section, &env);
         self.context.diag.say(text);
     }
 

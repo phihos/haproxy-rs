@@ -6,6 +6,7 @@ pub mod bind;
 mod certificates;
 pub mod cond;
 pub mod diag;
+mod dump;
 pub mod dynamic;
 pub mod env;
 pub mod filters;

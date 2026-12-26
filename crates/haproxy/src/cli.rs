@@ -164,10 +164,9 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'V', _) => options.verbose = true,
             (b'd', b'C') => {
                 let line_numbers = value.split(|&c| c == b',').any(|k| k == b"line");
-                if strtol(value, 10).0 != 0 {
-                    return Err(unimplemented(diag, "-dC with an anonymizing key"));
-                }
-                options.dump_config = Some(Dump { line_numbers });
+                // C keeps 32 bits of it.
+                let key = atol(value) as u32;
+                options.dump_config = Some(Dump { line_numbers, key });
             }
             (b'd', b'b') => options.foreground = true,
             (b'd', b'D') => options.diag = true,
