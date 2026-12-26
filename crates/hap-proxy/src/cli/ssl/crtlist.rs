@@ -33,6 +33,9 @@ struct Adding {
 }
 
 /// Reads the line, holding the lock, and tells what is wrong with it.
+/// `MAXPATHLEN`
+const MAX_PATH: usize = 4096;
+
 fn read(
     client: &Client,
     state: &mut State,
@@ -77,6 +80,12 @@ fn read(
         && let Some(base) = &global.ssl.crt_base
     {
         path = text(&[base, b"/", &path]);
+        // `char path[MAXPATHLEN+1]`: one byte more than fits is cut off.
+        if path.len() > MAX_PATH + 1 {
+            let written = &path[base.len() + 1..];
+            return Err(text(&[b"'", written, b"' : path too long"]));
+        }
+        path.truncate(MAX_PATH);
     }
     let Some(certificate) = state.certificates.get(&path) else {
         return Err(text(&[b"certificate '", &path, b"' does not exist!"]));

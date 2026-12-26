@@ -114,6 +114,10 @@ fn named(client: &Client, word: &[u8]) -> Result<Option<Key>, Reply> {
 }
 
 fn listing(table: &Table) -> Vec<u8> {
+    // The title only goes out with the first response.
+    if table.keys().is_empty() {
+        return Vec::new();
+    }
     let mut out = b"# Certificate IDs\n".to_vec();
     for key in table.keys() {
         let Some((id, path, _)) = table.get(&key) else {

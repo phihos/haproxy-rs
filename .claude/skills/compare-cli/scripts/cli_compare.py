@@ -315,6 +315,7 @@ class Run:
                 f.write(content)
         if config == SSL_CONFIG:
             for name, content in files().items():
+                os.makedirs(os.path.dirname(f"{self.dir}/{name}"), exist_ok=True)
                 with open(f"{self.dir}/{name}", "w") as f:
                     f.write(content)
         config = config.format(dir=self.dir, bufsize=bufsize, **ports)
