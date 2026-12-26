@@ -1,0 +1,49 @@
+---
+name: compare-resolvers
+description: Compare what the reference haproxy and ours make of the same DNS answers - server addresses, SRV records and server-template, holds, truncation and TCP, do-resolve, show resolvers, the log - with a scripted name server on 127.0.0.1; measure templates and leaks. Use for any work on crates/hap-proxy/src/resolvers, resolvers sections at run time, set server fqdn or do-resolve.
+---
+# Compare name resolution with the reference
+
+```sh
+cargo build
+S=.claude/skills/compare-resolvers
+REF=/home/user/upstream/ref/haproxy   # port.py where says where the reference is
+python3 -B $S/compare.py $REF target/debug/haproxy --seed 3                  # damaged answers, ~1000 cases
+python3 -B $S/compare.py $REF target/debug/haproxy --mode sequence --seed 1  # answers which change
+python3 -B $S/compare.py $REF target/debug/haproxy --mode tcp --seed 1       # truncated, TCP, split and endless
+python3 -B $S/compare.py $REF target/debug/haproxy --seed 9 --only 207       # one case, both sides
+python3 -B $S/compare.py $REF target/debug/haproxy --extra "dns-accept-family ipv4,ipv6"
+python3 -B $S/doresolve.py $REF target/debug/haproxy
+python3 -B $S/leak.py timeout target/debug/haproxy 15                        # then on $REF
+python3 -B $S/templates.py srv target/debug/haproxy 1
+```
+
+`dns.py` is the name server (UDP and TCP on one port): `answer(query, tcp, times)`
+returns `(delay, bytes)` pairs; `reply`, `record`, `a`, `aaaa`, `srv`, `cname`
+build them. `run.py` starts a proxy and asks its stats socket.
+
+## Telling a difference from chance
+
+- A case which differs alone (`--only`) is run reference against reference
+  (`compare.py $REF $REF --only N`), several times. `sequence` mode differs on a
+  few percent of its cases that way: which resolution's answer comes first
+  decides which server takes which address.
+- `--mode tcp` can differ on a tenth of its cases in `sent`, `timeout` and
+  `outdated`, also reference against reference: a session which answers late.
+- `hold obsolete 0` together with records kept from an earlier invalid answer
+  makes the chosen family depend on timing.
+- The first answer of a case is deterministic, later ones depend on how often
+  each proxy has asked: keep what is compared to what the answers settle to.
+
+## Behaviour of C worth knowing
+
+- A resolution which never ran is due at once because C's clock starts 20 s
+  before it wraps; answers do not run the section's task, they only move its
+  timer.
+- A server with no `default-server` line and no `resolve-prefer` prefers no
+  address family: the first record in the order of the records' hashes wins.
+  A copy of a written line prefers IPv6.
+- Without `hold obsolete`, an SRV record is told apart by target and port: a
+  port that changes is a new record and takes another free server.
+- `resolvers default` exists whenever `/etc/resolv.conf` does, so `show
+  resolvers` lists the machine's name servers on both sides.
