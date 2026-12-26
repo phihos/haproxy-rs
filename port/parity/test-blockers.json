@@ -30,16 +30,6 @@
   "tests": 3
  },
  {
-  "alone": 3,
-  "cause": "not served: 'tcp-request session attach-srv'",
-  "examples": [
-   "reg-tests/connection/reverse_connect_full.vtc",
-   "reg-tests/connection/reverse_server.vtc",
-   "reg-tests/connection/reverse_server_name.vtc"
-  ],
-  "tests": 3
- },
- {
   "alone": 2,
   "cause": "refused: Lua applet http '<lua.fakeserv>#tcp#get', #: in function line 165.",
   "examples": [

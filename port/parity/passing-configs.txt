@@ -355,6 +355,9 @@ port/configs/resolvers-lines.cfg
 port/configs/resolvers-srv-fqdn-warn.cfg
 port/configs/resolvers-srv-fqdn.cfg
 port/configs/resolvers-stream.cfg
+port/configs/rhttp-fd-tables.cfg
+port/configs/rhttp-nbconn-mode.cfg
+port/configs/rhttp-server-mode.cfg
 port/configs/rule-action-errors.cfg
 port/configs/sample-fetch-args-bad.cfg
 port/configs/sample-keyword-checks.cfg

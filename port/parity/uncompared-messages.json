@@ -808,8 +808,6 @@
  "src/proxy.c: proxy_finalize: parsing [%s:%d]: %s.\\n",
  "src/proxy.c: proxy_finalize: 'stats' statement ignored for %s '%s' as it requires HTTP mode.\\n",
  "src/proxy.c: proxy_finalize: 'capture' statement ignored for %s '%s' as it requires HTTP mode.\\n",
- "src/proxy.c: proxy_finalize: %s '%s' : server %s uses reverse HTTP addressing which is incompatible with tune.fd.tables per-thread-group.\\n",
- "src/proxy.c: proxy_finalize: %s '%s' : server %s uses reverse HTTP addressing which can only be used with HTTP mode.\\n",
  "src/proxy.c: proxy_finalize: %s '%s' : MUX protocol '%.*s' is incompatible with stream transport used by server '%s' at [%s:%d].\\n",
  "src/proxy.c: proxy_finalize: %s '%s' : MUX protocol '%.*s' is incompatible with framed transport used by server '%s' at [%s:%d].\\n",
  "src/proxy.c: proxy_ref_defaults: backend or defaults sections cannot inherit from a defaults section defining captures (defaults section at %s:%d)",
