@@ -1,0 +1,17 @@
+title = "Settings which are taken and then do nothing"
+status = "ready"
+priority = 4
+depends_on = []
+touches = ["port/configs/silent-*"]
+subsystems = []
+upstream = ["every cfg_kw_list, bind_kw_list, srv_kw_list and proxy option"]
+vtc = []
+details = """
+A review found a keyword that ours parses like C, passes `-c` with, and never reads again at run time; the strictness figures cannot see that. The rule is that what the runtime cannot do refuses the start and is named (not_served). Find all the others.
+1. For every keyword of the configuration (docs/analysis/keywords.json: global and tune.*, proxy keywords and options, bind, server, sections, their arguments) find the field its parser fills and who reads that field outside hap-config and outside tests. A script which lists fields nobody reads is a good start (rename a field and see what stops compiling, or grep by name); a field which is read only to be printed counts as unread. Its result is a table: keyword, field, reader, or none.
+2. For each without a reader look at C: some do nothing there either (deprecated, compiled out, only of use to its memory pools). Write those down with the C function that shows it.
+3. The rest are findings. Where a few lines make it act, do that and prove it with a case which differs on main; where it is more, refuse the start as for other parts that are not served, unless a reference test uses it, and name it for an item.
+Order: what protects (limits, thresholds, timeouts, access, TLS checks) first. Hand in after the first hundred findings or an hour and a half.
+Proof beyond the table: for twenty keywords with a reader, chosen at random, one case each where the setting changes what a client or the log sees, on both.
+What a remote peer could use goes into the private part of the report.
+"""
