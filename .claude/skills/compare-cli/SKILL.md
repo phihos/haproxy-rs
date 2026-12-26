@@ -129,3 +129,13 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
   shows there and nowhere else.
 - When one of our admin sockets stops answering, `gdb -p <pid> -batch -ex 'thread apply all bt'` names the line;
   the debug build keeps them.
+
+## Streams and their listing
+
+- A C stream exists once a request head is complete (HTTP) or with the connection (TCP): an idle or half-sent
+  HTTP connection is not in `show sess`. The command's own connection is.
+- The ids are addresses, so compare the fields: `ask.py` with error forms, or a script which extracts them.
+- `python3 scripts/shutdown_phases.py <binary> <dir>` runs `shutdown session` in each phase of a stream; diff the two
+  outputs. The sandbox answers connects to 10.255.255.1 itself, so its `connecting` case shows nothing.
+- Without `log` settings which need it, C does not keep the request line, and `show-uri` prints no `uri=`.
+- A reference started through a wrapper such as `strace` survives killing the wrapper: end it by its process id.
