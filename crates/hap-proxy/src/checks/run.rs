@@ -879,8 +879,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         let fcgi = mux.is_some_and(|mux| mux.name == "fcgi");
         self.check_over_fcgi = fcgi;
         if fcgi && self.http() {
-            let check = crate::fcgi::start_check(shared, connection, place);
-            self.h2 = check.map(|server| (server, None));
+            // A backend without an application cannot have the multiplexer.
+            let Some(server) = crate::fcgi::start_check(shared, connection, place) else {
+                self.record(Status::SocketError, b"");
+                return Flow::Stop;
+            };
+            self.h2 = Some((server, None));
         } else if h2 && self.http() {
             self.h2 = Some((backend::start_check(shared, connection, place), None));
         } else {
