@@ -5,9 +5,10 @@ depends_on = ["cli-servers"]
 touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/cli/"]
 subsystems = []
 upstream = ["src/guid.c", "src/server.c: guid of added servers"]
-vtc = []
+vtc = ["reg-tests/stats/stats-file.vtc"]
 details = """
 `guid` and `guid-prefix` are read and checked; what they do while running is missing: `add server ... guid`, the lookup by GUID, and the places in the CLI and the statistics which show or take one. `add server` refuses the keyword as not served today.
 reg-tests/server/from_keyword.vtc waits for `show default-server`: take the command and the test in here if they need nothing else.
 Proof: compare-cli with a case for each command which shows or takes a GUID, also for servers added, renamed and deleted.
+Added for stats-file.vtc: the global `stats-file` (src/stats-file.c), which is loaded at the start and matched to proxies, servers and listeners by GUID, with its warnings; `dump stats-file` on the CLI. It refuses the start today.
 """

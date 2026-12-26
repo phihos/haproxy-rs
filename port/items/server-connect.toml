@@ -1,11 +1,11 @@
 title = "Connecting to servers: source addresses, SOCKS4, WebSockets"
 status = "ready"
-priority = 10
+priority = 8
 depends_on = ["server-queues", "tls-backend"]
 touches = ["crates/hap-proxy/src/server/connect.rs"]
 subsystems = []
 upstream = ["src/proto_tcp.c: tcp_connect_server()", "src/connection.c: SOCKS4, conn_hash", "src/backend.c: alloc_bind_address()"]
-vtc = []
+vtc = ["reg-tests/connection/http_reuse_be_transparent.vtc", "reg-tests/connection/tcp_md5_signature.vtc"]
 details = """
 `source` of proxies and servers with port ranges, interface and usesrc, socks4, ws, tcp-ut, tcp-md5sig, cc, mptcp, namespace, set-src-port and marks on server connections, option tcp-smart-connect. An address that belongs to one
 client goes into the Key of idle connections (be_calculate_conn_hash()), or requests cross over; ppreuse.py shows the test. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.

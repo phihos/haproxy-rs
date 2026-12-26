@@ -56,9 +56,11 @@ only the CPU it may burn there is not.
   that stall, half-close and split at every byte (compare-http-exchanges has the scripts), and say what you did not try.
 - For every map, list or buffer that a peer or a script can add to, name the place that removes the entry, for each way it can end (reset, refusal, timeout, close). Then
   let one connection do each of them for 15 seconds and compare the growth of VmRSS with the reference (`runtime/leak.py` of compare-quic-interop shows how).
+  The same for what waits to be written: a peer that accepts and never reads, while others come and go.
 - Changing what runs already: keep a build from before your change, and run your random comparison on it with the same seed. Only what is new is yours to fix;
   the rest goes into the report, by cause.
-- No C file enters the tree, not even in an intermediate commit. End the processes you start.
+- No C file enters the tree, not even in an intermediate commit. End the processes you start: killing a `timeout` or shell around haproxy leaves it running, so keep
+  haproxy's own pid and kill that; look with `pgrep -af` before you hand in.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
   the item's VTCs, and everything that passed before. Logs: `target/vtc-logs/`. The same gates run by themselves when you hand in, and refuse with the
@@ -88,6 +90,7 @@ nothing is needed): the commit, what works now, what in the item is still missin
 that differs from C only because Rust-only dependencies leave no alternative.
 - The configuration check of `port/configs/auth-crypt-methods.cfg` warns about a slow hash only above ten milliseconds, which a busy machine can reach on one side alone. If that
   is the only difference, run `port.py check` again; leave the case and the gate as they are. Every other difference there is real.
+- `proxy/cli_purge_backend.vtc` and `server/cli_purge_server.vtc` are races which the reference loses too, in about 2 of 100 runs under load, ours in 3 to 5. Hand in again if one of them alone fails.
 - This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
   memory, requests or users mixed up), nothing in the repository describes it: ours does the same without a word about it, or, where it cannot (rule 1), says no more than that it differs there. Put the
   trigger and what you saw into your report. Faults that need a broken configuration may be described.

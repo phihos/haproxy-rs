@@ -48,6 +48,7 @@ left (TLS, then QUIC), at least two on what the proxy does, at most two on confi
 `port ready` validates the files.
 
 Before a test goes into `vtc`, read its configuration for what it needs, and its `REGTEST_TYPE`: tests marked `broken` fail on the reference too.
+If it needs something of a library (a key exchange, a frame, an option), find the hook in the library's source first: two tests waited for one that rustls does not have.
 
 Start an implementer from the main checkout (`cd` there first): its worktree begins at the commit of the directory the shell is in, and one that begins
 on another item's branch blocks that item's merge.
