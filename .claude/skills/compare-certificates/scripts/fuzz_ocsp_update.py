@@ -240,6 +240,8 @@ def case(leaf, tag, data):
         differ.setdefault(key, []).append(tag)
         open(f"{work}/diff-{len(differ)}-{len(differ[key])}-{leaf}.der", "wb").write(data) if len(differ[key]) < 3 else None
 
+for leaf in LEAVES:
+    case(leaf, "empty", b"")
 for leaf, tag, data in bases:
     case(leaf, tag, data)
     if time.time() - start > seconds:
