@@ -542,6 +542,11 @@ impl Machine<'_> {
         }
         let start = self.state.pos;
         let mut count = min;
+        // Most of the time of a search is in runs of plain bytes.
+        if let Some(run) = self.bytes_of(single, max - min) {
+            self.state.pos += run;
+            count = max;
+        }
         while count < max {
             match self.take(single, self.state.pos) {
                 Some(next) => self.state.pos = next,
@@ -554,6 +559,29 @@ impl Machine<'_> {
             return Ok(Step::Go);
         }
         self.give_back(single, start)
+    }
+
+    /// How many of at most `most` bytes from here the item takes, if it takes
+    /// each byte by itself and only by what it is.
+    fn bytes_of(&self, single: u32, most: u32) -> Option<usize> {
+        if self.program.utf {
+            return None;
+        }
+        let item = self.program.singles.get(single as usize)?;
+        if matches!(
+            item.atom,
+            Atom::Type(
+                Type::Any | Type::AllAny | Type::AnyByte | Type::Grapheme | Type::AnyNewline
+            )
+        ) {
+            return None;
+        }
+        let rest = self.subject.get(self.state.pos..self.end)?;
+        let taken = rest
+            .iter()
+            .take(usize::try_from(most).unwrap_or(usize::MAX))
+            .take_while(|&&c| item.set.contains(u32::from(c)));
+        Some(taken.count())
     }
 
     /// Tries what follows a greedy repeat at the place it got to.

@@ -296,11 +296,12 @@ impl Regex {
     fn found(&self, text: &[u8], linear: Option<&Linear>, not_bol: bool) -> Option<Captures> {
         match (linear, &self.backtracking) {
             (Some(linear), Some(program)) if !self.own_captures => {
-                let found = linear.captures(text)?;
-                if program.may_give_up(text.len()) {
+                if !program.may_give_up(text.len()) {
+                    linear.captures(text)
+                } else if linear.is_match(text) {
                     backtracked(program, text, not_bol)
                 } else {
-                    Some(found)
+                    None
                 }
             }
             (_, Some(program)) => backtracked(program, text, not_bol),
