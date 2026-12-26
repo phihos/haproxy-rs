@@ -102,7 +102,21 @@ fn an_idle_tunnel_ends() {
 
 #[test]
 fn a_client_which_leaves_during_its_upload_is_not_answered() {
-    let (port, _seen) = server(OK);
+    // The server answers only once it has the whole body, so never before the client has left.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    thread::spawn(move || {
+        for mut connection in listener.incoming().flatten() {
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while let Ok(n @ 1..) = connection.read(&mut buffer) {
+                request.extend_from_slice(&buffer[..n]);
+                if request.ends_with(b"\r\n\r\nabcdefghi") {
+                    let _ = connection.write_all(OK);
+                }
+            }
+        }
+    });
     let (_proxy, fe) = start("", port);
     let mut client = connect(fe);
     client
