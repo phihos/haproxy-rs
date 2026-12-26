@@ -37,4 +37,5 @@ Not tried with splicing: splits at every byte, CONNECT tunnels, unix sockets, an
 From fastcgi: a 502 which follows a response head already received logs 0 bytes, C 56 to 73 (HEAD with a body, a body longer than `content-length`, status 204 or 304). Large request bodies are cut into STDIN records of other sizes than C's.
 Not tried with FastCGI: load over TLS, a QUIC frontend, an application on a unix socket, a client's half close, leaks per way of ending.
 From ocsp-runtime, left by http-client: the internal HTTP client tells the status of a server whose response is cut after the head, C often says 0; `http://[::1]:...` without IPv6 is 500 `IC--` in C, 503 `SC--` after retries in ours.
+From vars-scopes: C skips `http-after-response`, and so keeps the `req` variables, for its constant last-resort 500 answer; ours was not compared there.
 """

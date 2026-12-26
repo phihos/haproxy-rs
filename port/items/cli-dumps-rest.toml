@@ -1,0 +1,17 @@
+title = "show sess in full, set anon in the dumps, and the master's side of the CLI"
+status = "ready"
+priority = 9
+depends_on = ["cli-dumps", "cli-counters"]
+touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/haproxy/src/master/"]
+subsystems = []
+upstream = ["src/stream.c: strm_dump_to_buffer()", "src/cli.c: mcli_debug_mode", "src/debug.c: show dev"]
+vtc = []
+details = """
+Left by cli-dumps.
+`show sess`: the times (rex, wex, ax, exp) exist here as deadlines and can be told; the state of the request and of the response is `MSG_DONE` and `MSG_DATA` whatever they are: say what is so; the full form leaves out server addresses and descriptors; connections of peers, log-forward and internal clients are not listed.
+`set anon` does not hash the names in show sess and the other dumps.
+`mcli-debug-mode on`: the master runs commands on itself. `ssl` on a `-S` line refuses the start. `add backend` is refused where the defaults section has a statistics page. After a soft stop C leaves a client connection open for a while once its response is out, ours closes it at once.
+limits.py "one idle bind of five, maxconn 1": C answers, ours resets. Not tried: the master CLI over TCP and abstract sockets under load, `-x` with QUIC and UDP sockets.
+`show fd` (cli/engine/descriptors.rs) looks at every number up to maxsock: measure with a million, and see QUIC, peers and log-forward sockets in it. `show dev` lacks the CPU clusters and thread bindings, and was not compared under `-W`.
+From fastcgi: `show sess all` and `show fd` say nothing of a FastCGI connection or stream yet (fcgi_show_fd, fcgi_show_sd).
+"""

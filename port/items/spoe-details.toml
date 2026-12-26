@@ -9,4 +9,5 @@ vtc = []
 details = """
 Left by spoe-runtime. An idle connection to an agent is used only by the thread that made it: with several threads ours opens more of them than C, and `connect` and `reuse` differ. C moves it with the takeover of the mux.
 Compare with compare-spoe: TLS, unix sockets, PROXY protocol and socks4 to agents, a reload with exchanges under way, HTTP/2 and QUIC clients, `smax` of the agent's backend, requests a second with an agent which answers at once (release builds, one and four threads).
+From vars-scopes: `psess.`, `ptxn.`, `preq.` and `pres.` read in the stream of an agent give nothing; in C they are the variables of the stream which asks (hap-sample/src/vars.rs, `VarDesc::parent`).
 """
