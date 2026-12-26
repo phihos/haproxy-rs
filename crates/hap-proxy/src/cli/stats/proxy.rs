@@ -77,8 +77,13 @@ impl Line {
             proxy: proxy.uuid,
             id,
         };
-        line.set(px::PXNAME, Field::str(NAME, proxy.name.clone()));
-        line.set(px::MODE, Field::str(SETTING, proxy.mode.name()));
+        // What allocates is not made to be thrown away.
+        if line.wants(px::PXNAME) {
+            line.set(px::PXNAME, Field::str(NAME, proxy.name.clone()));
+        }
+        if line.wants(px::MODE) {
+            line.set(px::MODE, Field::str(SETTING, proxy.mode.name()));
+        }
         line.set(px::PID, Field::u32(KEY, 1));
         line.set(px::IID, Field::u32(KEY_OF_SERVICE, proxy.uuid.into()));
         line.set(px::SID, Field::u32(KEY_OF_SERVICE, id.into()));
@@ -100,6 +105,11 @@ impl Line {
 
     fn wants(&self, at: usize) -> bool {
         self.only.is_none_or(|only| only == at)
+    }
+
+    /// Whether a counter of the protocols is wanted, which follow the proxies' columns.
+    fn wants_extra(&self) -> bool {
+        self.only.is_none_or(|only| only >= PROXY.len())
     }
 
     fn get(&self, at: usize) -> Option<&Field> {
@@ -539,12 +549,7 @@ fn followed_to_the_end(shared: &Shared, mut at: (usize, usize)) -> (usize, usize
 
 /// The columns about the health check of a server.
 fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
-    let checked = [
-        px::CHKFAIL,
-        px::CHKDOWN,
-        px::HANAFAIL,
-        px::DOWNTIME,
-    ];
+    let checked = [px::CHKFAIL, px::CHKDOWN, px::HANAFAIL, px::DOWNTIME];
     let shown = line.only.is_none_or(|only| {
         checked.contains(&only)
             || (px::CHECK_STATUS..=px::CHECK_DURATION).contains(&only)
@@ -636,6 +641,11 @@ fn agent_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
 
 /// The times of requests and their highest, after `samples` of them.
 fn times(line: &mut Line, c: &Backend, samples: u64) {
+    if !line.only.is_none_or(|only| {
+        (px::QTIME..=px::TTIME).contains(&only) || (px::QT_MAX..=px::TT_MAX).contains(&only)
+    }) {
+        return;
+    }
     let averages = c.times.average(samples);
     for (column, value) in [px::QTIME, px::CTIME, px::RTIME, px::TTIME]
         .into_iter()
@@ -684,7 +694,9 @@ fn server_line(
         };
         line.set(px::THROTTLE, Field::u32(AVERAGE, percent));
     }
-    line.set(px::SVNAME, Field::str(NAME, config.name.to_vec()));
+    if line.wants(px::SVNAME) {
+        line.set(px::SVNAME, Field::str(NAME, config.name.to_vec()));
+    }
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
     line.set(
         px::QCUR,
@@ -765,12 +777,14 @@ fn server_line(
             line.set(column, gauge(value));
         }
     }
-    line.protocols(SV);
-    line.handshakes(
-        c.ssl_sessions,
-        c.ssl_reused_sessions,
-        c.ssl_failed_handshakes,
-    );
+    if line.wants_extra() {
+        line.protocols(SV);
+        line.handshakes(
+            c.ssl_sessions,
+            c.ssl_reused_sessions,
+            c.ssl_failed_handshakes,
+        );
+    }
     line
 }
 
@@ -814,7 +828,9 @@ fn backend_line(
     } else {
         state::Totals::default()
     };
-    line.set(px::SVNAME, Field::str(NAME, "BACKEND"));
+    if line.wants(px::SVNAME) {
+        line.set(px::SVNAME, Field::str(NAME, "BACKEND"));
+    }
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
     line.set(px::QCUR, gauge(state.balancer.load().backend_queued()));
     line.set(px::QMAX, Field::u32(MAXIMUM, c.max_queued.into()));
@@ -823,15 +839,17 @@ fn backend_line(
     line.set(px::SLIM, Field::u32(LIMIT, state.full_conn.into()));
     // C keeps an `int`, and the sums of `sticky` can go below none.
     let serving = totals.weight as i32 > 0 || !proxy.servers.any_live();
-    let mut status = if serving { "UP" } else { "DOWN" }.to_string();
-    if state.unpublished.load(Ordering::Relaxed) {
-        status.push_str(" (UNPUB)");
+    if line.wants(px::STATUS) {
+        let mut status = if serving { "UP" } else { "DOWN" }.to_string();
+        if state.unpublished.load(Ordering::Relaxed) {
+            status.push_str(" (UNPUB)");
+        }
+        if selection.hide_maintenance || selection.hide_down {
+            let (up, all) = servers_up(state);
+            status.push_str(&format!(" ({up}/{all})"));
+        }
+        line.set(px::STATUS, Field::str(STATUS, status));
     }
-    if selection.hide_maintenance || selection.hide_down {
-        let (up, all) = servers_up(state);
-        status.push_str(&format!(" ({up}/{all})"));
-    }
-    line.set(px::STATUS, Field::str(STATUS, status));
     // Deprecated, and always nothing.
     for column in [
         px::AGG_SRV_CHECK_STATUS,
@@ -861,14 +879,16 @@ fn backend_line(
     }
     let samples = if http { c.requests } else { c.balanced };
     times(&mut line, &c, samples);
-    line.protocols(BE);
-    line.handshakes(
-        c.ssl_sessions,
-        c.ssl_reused_sessions,
-        c.ssl_failed_handshakes,
-    );
-    line.http2(&c.h2);
-    line.spliced(c.spliced);
+    if line.wants_extra() {
+        line.protocols(BE);
+        line.handshakes(
+            c.ssl_sessions,
+            c.ssl_reused_sessions,
+            c.ssl_failed_handshakes,
+        );
+        line.http2(&c.h2);
+        line.spliced(c.spliced);
+    }
     line
 }
 
@@ -921,7 +941,14 @@ pub(crate) fn next_line(
                 || selection.hide_down && hidden_down(shared, at, number, &settings);
             let gone = proxy.servers.is_removed(number);
             if !gone && picked(proxy.servers[number].id) && !hidden {
-                return Some(server_line(shared, at, number, now, selection.legends, None));
+                return Some(server_line(
+                    shared,
+                    at,
+                    number,
+                    now,
+                    selection.legends,
+                    None,
+                ));
             }
         } else if step == listeners + servers + 1 {
             if proxy.caps.contains(Caps::BE) && wanted(TYPE_BE) {

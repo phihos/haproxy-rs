@@ -227,17 +227,22 @@ fn series(
             "# HELP {prefix}{name} {help}\n# TYPE {prefix}{name} {kind}\n"
         );
     }
-    let _ = write!(out, "{prefix}{name}");
+    // Most of an answer: put together without formatting.
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(name.as_bytes());
     for (at, (label, text)) in labels.iter().enumerate() {
         out.push(if at == 0 { b'{' } else { b',' });
-        let _ = write!(out, "{label}=\"");
+        out.extend_from_slice(label.as_bytes());
+        out.extend_from_slice(b"=\"");
         out.extend_from_slice(text);
         out.push(b'"');
     }
     if !labels.is_empty() {
         out.push(b'}');
     }
-    let _ = writeln!(out, " {value}");
+    out.push(b' ');
+    out.extend_from_slice(value.as_bytes());
+    out.push(b'\n');
     if out.len() - start > output.longest {
         out.truncate(start);
         output.stuck = true;
@@ -409,8 +414,8 @@ impl Dump {
         (self.proxy, self.item) = (0, 0);
         let column = self.metrics.get(self.metric).map(|m| m.column);
         // The codes after the first belong to its metric.
-        self.header = !matches!(column, Some(px::HRSP_2XX..=px::HRSP_OTHER))
-            || self.part == Part::Modules;
+        self.header =
+            !matches!(column, Some(px::HRSP_2XX..=px::HRSP_OTHER)) || self.part == Part::Modules;
     }
 
     /// Appends the next piece. False once there is none.
@@ -594,7 +599,8 @@ impl Dump {
         }
 
         let prefix = self.prefix();
-        let mut labels: Vec<(&str, &[u8])> = vec![("proxy", &proxy.name)];
+        let mut labels: Vec<(&str, &[u8])> = Vec::with_capacity(6);
+        labels.push(("proxy", &proxy.name));
         let description = proxy
             .description
             .as_deref()
@@ -645,7 +651,10 @@ impl Dump {
             self.header = false;
             return;
         }
-        if let Some(code) = column.checked_sub(px::HRSP_1XX).filter(|&c| c < CODES.len()) {
+        if let Some(code) = column
+            .checked_sub(px::HRSP_1XX)
+            .filter(|&c| c < CODES.len())
+        {
             labels.push(("code", CODES[code].as_bytes()));
         }
         let line = Line {
@@ -659,12 +668,14 @@ impl Dump {
         };
         let counts = values.counts;
         for (state, value) in values.series {
-            let mut all = labels.clone();
             if let Some(state) = state {
-                all.push(("state", state.as_bytes()));
+                labels.push(("state", state.as_bytes()));
             }
             let header = self.header.then_some((metric.help, counts));
-            series(out, (prefix, metric.name), header, &all, &value);
+            series(out, (prefix, metric.name), header, &labels, &value);
+            if state.is_some() {
+                labels.pop();
+            }
             self.header = false;
         }
     }
@@ -830,7 +841,9 @@ impl Line<'_> {
             false => run.health.snapshot(),
         };
         match self.column {
-            px::STATUS => Values::states(&SERVER_STATES, server_state(self.shared, self.at, number)),
+            px::STATUS => {
+                Values::states(&SERVER_STATES, server_state(self.shared, self.at, number))
+            }
             px::CHECK_STATUS | px::AGENT_STATUS => {
                 let check = check();
                 if !checking(&check) {
@@ -999,7 +1012,13 @@ mod tests {
             stuck: false,
         };
         let labels: [(&str, &[u8]); 2] = [("proxy", b"a\"b"), ("state", b"UP")];
-        series(&mut output, ("p_", "m"), Some(("Help.", true)), &labels, "1");
+        series(
+            &mut output,
+            ("p_", "m"),
+            Some(("Help.", true)),
+            &labels,
+            "1",
+        );
         series(&mut output, ("p_", "m"), None, &[], "NaN");
         series(&mut output, ("p_", "m"), None, &[("x", &[b'y'; 100])], "1");
         series(&mut output, ("p_", "m"), None, &[], "2");
