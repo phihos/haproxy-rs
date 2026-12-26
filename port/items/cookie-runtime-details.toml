@@ -1,5 +1,5 @@
 title = "Dynamic cookies checked again at run time; retries counted for HTTP/2 clients"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["copy-c-behaviour"]
 touches = ["crates/hap-proxy/src/cli/persistence.rs", "crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/stream/"]
