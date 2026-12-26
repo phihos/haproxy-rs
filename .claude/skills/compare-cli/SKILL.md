@@ -71,6 +71,14 @@ The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written fr
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
 an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
 
+## Counters from a `stats-file`
+
+To compare what every counter column is fed from, run the same traffic on both and diff `dump stats-file` column by
+column. To compare the loader, give both a file with a different number in every column (a counter which goes to
+another place shows), then diff `show stat typed` and `dump stats-file`. What moves with time: rates (a loaded rate
+decays over the second after the start, so compare within a tenth), `lastsess` and `lastchg` (by one, and a huge
+loaded value wraps round at the next second). Bind `unix@{dir}/...` lines, then many pairs can run side by side.
+
 ## Stick tables
 
 `scripts/tables_random.py <reference haproxy> target/debug/haproxy <seed> 60` does random `show`, `set` and `clear
