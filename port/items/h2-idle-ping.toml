@@ -1,0 +1,13 @@
+title = "idle-ping of HTTP/2, on bind and server lines"
+status = "ready"
+priority = 7
+depends_on = ["silent-settings"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-config/src/proxy/server/options.rs", "crates/hap-config/src/bind/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_update_timeout, h2_timeout_task", "include/haproxy/connection.h: conn_idle_ping"]
+vtc = []
+details = """
+`idle-ping` refuses the start where HTTP/2 can be spoken. C sends a PING on a connection which was idle that long and ends it when no answer came until the next expiry; read how the timer goes together with timeout client, http-keep-alive and the idle pools of servers, and what the log and term_events say of a connection ended for it.
+Also: HTTP/2 connections dialled out and turned round (rhttp) are not counted for tune.streams-elasticity, in C they are. `tune.defaults.purge servers` changes nothing.
+Compare with scripted peers which answer, answer late and never answer.
+"""
