@@ -193,6 +193,13 @@ gets a new client connection is chosen as C chooses, but which one accepts it is
 `ppreuse.py BINARY [mode]` is the check that a connection opened with a PROXY header never serves another client: four
 threads, addresses from `accept-proxy` and `set-src`, a TLV per request. Run it after any change to what names a
 connection (`idle::Key`). Note that a TLV format of `%[req.hdr(..)]` is empty in both proxies; go through a variable.
+`srcreuse.py BINARY REFERENCE` is the same for `source ... usesrc` (every form, HTTP/1 and HTTP/2 servers, root
+needed); run it after any change to the key or to when a server connection is closed: a source port is free only once
+the socket of the connection before is closed, and ending a task that waits (also `timeout(Duration::ZERO, ..)`, a
+timer tick) makes the next request fail with `no free ports`. With `usesrc client` a test client on the same host
+must set `SO_REUSEADDR`, or the proxy cannot bind its address at all (in the reference too).
+What a socket was given before `connect()`: `strace -f -e trace=setsockopt,socket,bind,connect -o out BINARY -db`,
+grouped by descriptor, for both.
 
 ## Splicing
 
