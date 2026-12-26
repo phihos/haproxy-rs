@@ -111,6 +111,26 @@ frontend f
       "cli:set http-hardening p zzz on", "cli:set http-hardening p reject-lowercase-metho on", "cli:set http-hardening q zzz on", "cli:show map {d}/m"],
     {"m": "10.0.0.1 5\n", "n": "/a b\n"})
 
+# arg.c and map.c: what only an expression from the CLI reaches
+CASES["cli-set-var-arguments"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200
+""", ["cli:experimental-mode on; set var proc.a str(a),field(1,\"ab)",
+      "cli:experimental-mode on; set var proc.a str(a),field(1,\\'ab)", "cli:experimental-mode on; set var proc.a str(a),field(1,\\\\'ab)",
+      "cli:experimental-mode on; set var proc.a str(a),map({d}/m)", "cli:get var proc.a"], {"m": "a b\n"})
+
+# http_ana.c: option checkcache, which logs
+CASES["checkcache"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    default_backend b
+backend b
+    option checkcache
+    server s 127.0.0.1:{p2}
+frontend g
+    bind 127.0.0.1:{p2}
+    http-request return status 200 hdr set-cookie a=b hdr cache-control max-age=9
+""", ["GET / HTTP/1.0\\r\\n\\r\\n", "GET / HTTP/1.1\\r\\nhost: a\\r\\nconnection: close\\r\\n\\r\\n"])
+
 
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]

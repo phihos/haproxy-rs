@@ -14,6 +14,9 @@ use std::sync::Arc;
 
 pub use crate::late::BadRegex;
 
+/// C's `BUFSIZE`.
+const BUILT_IN_BUFSIZE: usize = 16384;
+
 /// Where arguments are used (`ARGC_*`), which late error messages name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ArgContext {
@@ -165,6 +168,18 @@ pub struct ParseEnv<'a> {
 
 impl<'a> ParseEnv<'a> {
     /// An empty environment. All that touches the system is the caller's.
+    /// How long a decoded argument or binary pattern may get (`make_arg_list`,
+    /// `pat_parse_bin`): `tune.bufsize`
+    /// once the process serves. Before, C's trash buffers still have the size
+    /// built in, whatever the configuration says.
+    fn argument_limit(&self) -> usize {
+        if self.running {
+            self.bufsize
+        } else {
+            BUILT_IN_BUFSIZE
+        }
+    }
+
     pub fn new(resolve: Resolver<'a>, read_file: Reader<'a>) -> ParseEnv<'a> {
         ParseEnv {
             file: Vec::new(),
@@ -173,7 +188,7 @@ impl<'a> ParseEnv<'a> {
             deprecated_allowed: false,
             running: false,
             certificates: None,
-            bufsize: 16384,
+            bufsize: BUILT_IN_BUFSIZE,
             resolve,
             read_file,
             warnings: Vec::new(),
@@ -196,7 +211,7 @@ impl<'a> ParseEnv<'a> {
 
     pub(crate) fn parser(&self) -> Parser<'a> {
         Parser {
-            bufsize: self.bufsize,
+            bufsize: self.argument_limit(),
             resolve: self.resolve,
             deferred: true,
         }
@@ -448,7 +463,7 @@ impl Expr {
         env.note_use(fetch.name);
         env.set_keywords(fetch.name, "");
         let mut warnings = Vec::new();
-        let parsed = args::parse(text, fetch.args, env.bufsize, &mut warnings);
+        let parsed = args::parse(text, fetch.args, env.argument_limit(), &mut warnings);
         warnings.into_iter().for_each(|w| env.warn(w));
         let parsed = parsed.map_err(|mut e| {
             if let Some(late) = env.refused(fetch.args, &e.accepted) {
@@ -547,7 +562,7 @@ impl Expr {
             };
             let mut warnings = Vec::new();
             let given = text.get(pos..).unwrap_or_default();
-            let parsed = args::parse(given, conv.args, env.bufsize, &mut warnings);
+            let parsed = args::parse(given, conv.args, env.argument_limit(), &mut warnings);
             warnings.into_iter().for_each(|w| env.warn(w));
             let parsed = parsed.map_err(|e| {
                 if let Some((at, why)) = env.refused(conv.args, &e.accepted) {
