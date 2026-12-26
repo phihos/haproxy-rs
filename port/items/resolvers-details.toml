@@ -1,5 +1,5 @@
 title = "What is left of name resolution, and the cost of a server's state change"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["resolvers-runtime"]
 touches = ["crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/server/state.rs"]

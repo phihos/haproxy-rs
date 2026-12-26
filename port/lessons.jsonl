@@ -133,3 +133,4 @@
 {"item": "maps-memory", "refusals": {}, "lesson": "measuring lookups against the reference showed a cache of C nobody had planned: a setting which parses and does nothing needs a line in DEVIATIONS when it is parsed"}
 {"item": "cookie-runtime-details", "refusals": {}, "lesson": "both findings were reproduced on the day's main before any cause was looked for, and the size at which each side stops retrying was measured to the byte instead of guessed"}
 {"item": "server-state", "refusals": {}, "lesson": "writing the file with one program and reading it with the other, in all four pairs, checked the format and the use of it in one test"}
+{"item": "resolvers-details", "refusals": {}, "lesson": "a cost which grows with the number of servers was found by a run with 5000 of them; the review raised the share of state changes to half and went through every balancing mode in 20 seconds"}
