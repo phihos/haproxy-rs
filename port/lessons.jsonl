@@ -118,3 +118,4 @@
 {"item": "early-data-servers", "refusals": {"REGRESSION": 1}, "lesson": "A driver which takes the server away and brings it back under load compares more than one that misbehaves in single requests: counts of each status side by side showed at once where ours retried and C did not."}
 {"item": "cli-errors", "refusals": {"REGRESSION": 2}, "lesson": "An item of two unrelated halves (show errors, counters) held back a test for an hour: split an item when only one half unblocks something."}
 {"item": "prometheus", "refusals": {}, "lesson": "A line of statistics written by index broke once another item asked for single columns: give shared tables one way to write (put) before a second reader arrives."}
+{"item": "response-head-timeout", "refusals": {"REGRESSION": 3}, "lesson": "A timer started anew at every read was wrong for every kind of server at once: give a wait one deadline counted from the last activity, in one place, never a timeout per read."}
