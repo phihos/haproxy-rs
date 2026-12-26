@@ -49,7 +49,7 @@ pub fn verify_response(
     let refused = |message: &str, code| Refused::new(message, code);
     let response = Response::parse(bytes)
         .map_err(|_| refused("d2i_OCSP_RESPONSE() failed", code::RESPONSE_INVALID))?;
-    let status = i64::from(response.status());
+    let status = response.status();
     if status != 0 {
         let message = format!(
             "OCSP response not successful ({status}: {})",

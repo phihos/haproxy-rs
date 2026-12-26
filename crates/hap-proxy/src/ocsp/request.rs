@@ -44,7 +44,7 @@ pub(crate) fn to(uri: &[u8], id: &[u8]) -> Request {
 pub(super) fn of(shared: &Shared, job: &Job) -> Option<Request> {
     let mut request = to(&job.source.uri, &job.id);
     let ocsp = &shared.global.ocsp;
-    request.server_timeout = u32::try_from(ocsp.timeout_ms).unwrap_or(0);
+    request.server_timeout = ocsp.timeout_ms;
     if let Some(proxy) = &ocsp.proxy {
         request.destination = Some((proxy.address.clone(), proxy.port as u16));
         request.absolute = true;

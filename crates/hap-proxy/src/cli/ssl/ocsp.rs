@@ -91,7 +91,7 @@ pub(super) fn set(client: &mut Client, args: &Args<'_>) -> Answer {
 /// a certificate.
 fn named(client: &Client, word: &[u8]) -> Result<Option<Key>, Reply> {
     let digits = |c: u8| char::from(c).to_digit(16);
-    if word.len() <= 2 * hap_tls::ocsp::KEY_LENGTH && word.len() % 2 == 0 {
+    if word.len() <= 2 * hap_tls::ocsp::KEY_LENGTH && word.len().is_multiple_of(2) {
         let bytes: Option<Vec<u8>> = word
             .chunks_exact(2)
             .map(|p| Some((digits(p[0])? * 16 + digits(p[1])?) as u8))
