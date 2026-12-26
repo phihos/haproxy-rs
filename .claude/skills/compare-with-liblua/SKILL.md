@@ -155,5 +155,7 @@ What C does that looks like a bug and is kept: `applet.length` is 0; `AppletTCP:
 drops what it had gathered when the time runs out with nothing new; `txn.f:path()` and other fetches of the buffers
 raise in a service; `use-service` ends the rules like `allow`, and a frontend's service gets no backend.
 
+`scripts/tcp_service_end.py` diffs the termination state of TCP services against what the client sends and when.
+
 Kept out of tests: the order of different response header names (table order), a second `start_response`, and a
 task which only ever calls `core.yield()`, with which C does not exit on a soft stop.
