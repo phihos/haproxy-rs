@@ -322,6 +322,11 @@ entry of `CASES` each. What helps to get there:
 - While the configuration is read, `tune.bufsize` does not yet size C's trash buffers: limits taken from `trash.size` are the
   built-in 16384 there.
 - `-c` runs no post check: filter initialization, `errorfile` overruns and fcgi-app checks need a start.
+- `log` lines are resolved by a post check too, and most of what it says is a `-dD` diagnostic besides an alert which does
+  not stop the start: `runtime_messages.py` takes `# args: -dD` as the first line of a case (a file given as `None` is a FIFO).
+- A failing start, limits, privileges and socket errors go into the `STARTS` list of `launch.py`. Give it the instrumented
+  binary for both sides to see what a case reaches: a process which `timeout` ends writes no counts, and `nobody` needs a
+  `GCOV_PREFIX` under `/tmp` which it may write.
 
 ## What the command line does not show
 
