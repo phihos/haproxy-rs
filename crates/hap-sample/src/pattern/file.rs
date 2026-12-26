@@ -3,6 +3,7 @@
 //! C: pattern.c: pat_ref_*
 
 use hap_core::msg;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -90,10 +91,11 @@ struct Generation {
 
 impl Generation {
     fn insert(&mut self, id: u64, line: Line) {
-        match self.by_key.get_mut(&line.key) {
-            Some(ids) => ids.insert(id),
-            None => {
-                self.by_key.insert(line.key.clone(), Ids::One(id));
+        // One hash for each line of a file of a million.
+        match self.by_key.entry(line.key.clone()) {
+            Entry::Occupied(found) => found.into_mut().insert(id),
+            Entry::Vacant(place) => {
+                place.insert(Ids::One(id));
             }
         }
         self.lines.insert(id, line);

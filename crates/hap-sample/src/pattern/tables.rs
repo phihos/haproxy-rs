@@ -1,7 +1,7 @@
 //! The patterns of one generation arranged for one way of matching.
 //! C: pattern.c: pat_idx_*, pat_match_*
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use hap_core::ip;
@@ -47,10 +47,10 @@ impl Tables {
     pub(super) fn insert(&mut self, id: u64, parsed: Parsed) {
         match &parsed.slot.shape {
             Shape::Nothing | Shape::Listed => {}
-            Shape::Key(key) => match self.keys.get_mut(key) {
-                Some(ids) => ids.insert(id),
-                None => {
-                    self.keys.insert(key.clone(), Ids::One(id));
+            Shape::Key(key) => match self.keys.entry(key.clone()) {
+                hash_map::Entry::Occupied(found) => found.into_mut().insert(id),
+                hash_map::Entry::Vacant(place) => {
+                    place.insert(Ids::One(id));
                     *self.prefix_lengths.entry(key.len()).or_default() += 1;
                 }
             },
