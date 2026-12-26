@@ -102,6 +102,17 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - A Lua socket needs a scripted server with a time line (accept and stay silent, never read, close early); count
   `/proc/<pid>/fd` and `CurrStreams` afterwards. `tostring((core.tcp()))` tells sockets apart.
 
+## What is missing, and commands of the CLI
+
+- One script which walks `core`, the classes and one object of each (through `getmetatable(obj).__index` too)
+  and logs name and type of every entry, run on both binaries and diffed, lists what a script cannot call.
+- A function of `core.register_cli` is driven through the stats socket: compare `help`, the answer for too few
+  words, words after the command, a half-close, a reset and `receive`/`getline` with input in pieces. The check
+  of the words is `cli_find_kw()`: the first command whose words all match wins, the proxy's own before a
+  script's.
+- Lines a script logs while the file is read reach no `log` server; those of `register_init` and later do. A UDP
+  socket as `log` target shows which.
+
 ## Where the reference itself fails: do not reproduce, do not build a test on it
 
 - `txn.f:lua_x()` from a function of the same state: "cannot resume non-suspended coroutine", and the calling

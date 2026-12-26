@@ -212,6 +212,7 @@ impl Proxying {
             http_clients: std::mem::take(&mut parser.proxies.http_clients),
             master_id: None,
             startup_log: Default::default(),
+            early_logs: Vec::new(),
             resolvers: Default::default(),
             mailers: Vec::new(),
             tls: Default::default(),
