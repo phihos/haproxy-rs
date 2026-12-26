@@ -86,7 +86,10 @@ The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written fr
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
 an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
 
-`scripts/maps_measure.py <reference haproxy> <our release haproxy> [mem start lookup replace hold]` gives bytes per
+`scripts/pattern_cache.py <reference haproxy> <ours> [seed [seconds]]` asks the same few values again and again around
+  random changes of one map and one ACL file, through every method whose results C keeps. `maps_random.py`
+  asks too many different values to reach the cache.
+- `scripts/maps_measure.py <reference haproxy> <our release haproxy> [mem start lookup replace hold]` gives bytes per
 entry, start time, lookups per second and what replacing and clearing large maps costs. Give it two builds of ours to
 compare before and after. What to know:
 
