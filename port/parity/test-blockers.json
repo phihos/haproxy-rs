@@ -10,16 +10,6 @@
   "tests": 10
  },
  {
-  "alone": 7,
-  "cause": "refused: master-worker mode (-W, -Ws) is not implemented yet",
-  "examples": [
-   "reg-tests/connection/http_reuse_always.vtc",
-   "reg-tests/http-rules/acl_cli_spaces.vtc",
-   "reg-tests/mcli/mcli_debug_dev.vtc"
-  ],
-  "tests": 7
- },
- {
   "alone": 4,
   "cause": "not served: 'bind allow-0rtt'",
   "examples": [
@@ -163,6 +153,14 @@
   "cause": "not served: 'term_events'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
+  ],
+  "tests": 1
+ },
+ {
+  "alone": 1,
+  "cause": "refused: Current worker (3044) exited with code 130 (Interrupt)",
+  "examples": [
+   "reg-tests/mcli/mcli_debug_dev.vtc"
   ],
   "tests": 1
  },

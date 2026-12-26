@@ -261,6 +261,9 @@ port/configs/lua-filters-bad.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
 port/configs/maps-converter-errors.cfg
+port/configs/master-cli-without-master.cfg
+port/configs/master-worker-arguments.cfg
+port/configs/master-worker-daemon-systemd.cfg
 port/configs/missing-lf.cfg
 port/configs/namespace-name-too-long.cfg
 port/configs/no-prefix.cfg

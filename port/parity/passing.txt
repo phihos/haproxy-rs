@@ -333,6 +333,8 @@ reg-tests/sample_fetches/tcpinfo_counters.vtc
 reg-tests/sample_fetches/tcpinfo_rtt.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
+reg-tests/seamless-reload/abns_socket.vtc
+reg-tests/server/abnsz.vtc
 reg-tests/server/cli_add_server.vtc
 reg-tests/server/cli_add_ssl_server.vtc
 reg-tests/server/cli_add_track_server.vtc
