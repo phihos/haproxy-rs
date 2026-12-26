@@ -155,8 +155,11 @@ fn prepare(
     let number_of = |value: u64| value.to_string().into_bytes();
     let set = [
         ("PATH", variable(path.unwrap_or_default())),
-        // There is no master whose id could be told.
-        ("HAPROXY_MASTER_ID", OsString::new()),
+        // Empty without a master.
+        (
+            "HAPROXY_MASTER_ID",
+            variable(shared.master_id.as_deref().unwrap_or_default()),
+        ),
         ("HAPROXY_WORKER_ID", variable(&shared.worker_id)),
         ("HAPROXY_PROXY_NAME", variable(&proxy.name)),
         ("HAPROXY_PROXY_ID", variable(&number_of(proxy.uuid.into()))),
