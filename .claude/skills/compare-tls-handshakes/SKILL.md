@@ -129,6 +129,12 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
   is the cheap load too (no TLS of the client's own), as both serve it. To go over the server's limit, raise
   `max_early_data` in the saved session (`02 02 3c 00` in its DER), or `s_client` refuses to send that much. Run the
   reference twice before believing a difference in `Early-Data` or in the log of a handshake that was not finished.
+- Early data to servers: `scripts/earlyservers.py <binary> <port> <reference dir> seq fail fresh client big load`.
+  What C does depends on the session: with one which takes no early data, or none, the request still counts as sent, so
+  HTTP/1 does not hear of a failed handshake before `timeout server`. Compare `fresh` as well as `fail`.
+- A haproxy left over from a killed script goes on listening beside the next one (`SO_REUSEPORT`) and takes part of its
+  connections and log lines; missing or odd lines mean this first. Start haproxy from the script itself, not under a
+  `timeout` wrapper, and kill it in `atexit`.
 - `generate-certificates` without `tune.ssl.default-dh-param`: the handshake which makes a certificate fails in the
   reference ("dh key too small"), but not every time, so a comparison needs `default-dh-param 2048` or it chases ghosts.
 - Finished messages (`ssl_fc_unique_id`): `s_client -msg` and `s_server -msg` print them, in both versions.
