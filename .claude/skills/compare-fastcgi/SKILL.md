@@ -56,5 +56,16 @@ chosen differs, so compare statuses and log fields with sorted lines then.
 - Health checks have no client: no REMOTE_ADDR, SERVER_PORT is the server's.
 - A stopping proxy sends ABORT_REQUEST at the next event of a connection.
 
+- `%B` counts what `rcv_buf` returned, not what the client was sent: the response's head also when the client gets a 502
+  in its place (data after a `HEAD` response once END_REQUEST has come), and a byte more when the end comes alone.
+- A STDIN record is what the buffer of the connection still takes, and the channel's buffer is filled up before it is
+  sent only if the rest of the body fits.
+
+## The random cases
+
+`random_cases.py SEED COUNT` runs both at once. Run it first with `OURS` set to the reference: those which differ there
+go by timing. It prints three cases; to sort them all, call `one(seed, n)` for every `n` and pickle the pairs
+(`one` returns client answers, the application's lines and the log for each side).
+
 A `shut` or `raw2` case needs `h=<hex>`; without it the application's thread dies
 and only that case is affected.

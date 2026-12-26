@@ -119,7 +119,7 @@ pub enum Refusal {
 /// `queued` bytes: C leaves the header's room twice, and that of the empty
 /// record which ends the body.
 /// C: fcgi_strm_send_stdin
-fn stdin_room(bufsize: usize, queued: usize, ends: bool) -> usize {
+pub(super) fn stdin_room(bufsize: usize, queued: usize, ends: bool) -> usize {
     let kept = 16 + if ends { 8 } else { 0 };
     // Where nothing fits any more C takes another buffer.
     let free = match bufsize.saturating_sub(queued) {
@@ -391,7 +391,11 @@ impl Handle {
             self.room(inactivity).await?;
             let mut conn = self.link.borrow_mut();
             let queued = conn.out.len() + conn.writing;
-            let (part, left) = rest.split_at(rest.len().min(stdin_room(conn.bufsize, queued, ends_in_data)));
+            let (part, left) = rest.split_at(rest.len().min(stdin_room(
+                conn.bufsize,
+                queued,
+                ends_in_data,
+            )));
             put_record(&mut conn.out, kind::STDIN, id, part);
             conn.wake.notify_one();
             rest = left;

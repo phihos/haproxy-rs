@@ -122,3 +122,12 @@ fn a_stream_takes_no_more_than_a_buffer() {
     assert!(conn.held_up);
     assert!(input.len() > 40000 - BUFSIZE);
 }
+
+#[test]
+fn a_stdin_record_takes_what_the_buffer_has_left() {
+    use super::handle::stdin_room;
+    // The parameters wait in the buffer: C's first record of a body which ends with this.
+    assert_eq!(stdin_room(16384, 379, true), 15981);
+    // Where nothing fits any more, another buffer is taken.
+    assert_eq!(stdin_room(16384, 16384, false), 16368);
+}

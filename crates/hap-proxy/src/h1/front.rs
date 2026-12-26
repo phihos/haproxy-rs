@@ -21,7 +21,9 @@ use super::{
 use crate::log::payload;
 use crate::runtime::Shared;
 use crate::runtime::counters::H1Stream;
-use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError};
+use crate::stream::client::{
+    APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
+};
 
 /// The client connection, as sessions and streams use it.
 pub struct Front {
@@ -338,7 +340,10 @@ impl Request for H1Request<'_> {
 
     fn fill_for_application(&mut self) -> u64 {
         self.keep_free(APPLICATION_KEEPS);
-        let most = self.reader.message_room().saturating_sub(2 * APPLICATION_KEEPS);
+        let most = self
+            .reader
+            .message_room()
+            .saturating_sub(2 * APPLICATION_KEEPS);
         self.reader.read_at_most(most);
         self.parser.body_left().unwrap_or_else(|| self.announced())
     }
