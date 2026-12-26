@@ -26,6 +26,10 @@ checks, with their scripts), `cases_socks.py` (checks and traffic through a scri
 `servers` plays), `cases_init.py` (the health and state each server starts with; compare `show servers state`, the logs
 are random there). A case may add `args` (argv), `before` (a callable) and POST `requests` `(at, path, body)`.
 
+`cases_timing.py` has answers which are late, dripping, half-closed or never come, under each combination of
+`inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
+renewed by what is read or written.
+
 ## Server state files
 
 `scripts/statefile_fields.py` and `scripts/statefile_reload.py` (absolute paths in `REF` and `OURS`; about a minute each).

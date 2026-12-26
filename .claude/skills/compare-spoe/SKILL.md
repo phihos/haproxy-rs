@@ -18,6 +18,13 @@ python3 $S/mem.py $R/haproxy                                       # memory per 
 - The proxy of a case has one thread unless it says otherwise: with more, the reference shares idle connections between
   threads and ours does not, so `connect`, `reuse` and the numbers of the connections differ.
 
+## Which time limit runs for an exchange
+
+The `time-*` cases. Before the connection is ready (the agent's `HELLO`) it is `timeout connect` of the agents'
+backend, per attempt, followed by a retry at once. From ready it is `timeout server`, anew from the `NOTIFY`;
+pieces of a frame and unknown frames are no activity. An attempt on a connection kept from before, ready or not,
+runs under `timeout server` at once, and its end is final.
+
 ## Differences which are not faults
 
 Run a differing case again, alone, before looking for a cause. These move from run to run, in the reference too:

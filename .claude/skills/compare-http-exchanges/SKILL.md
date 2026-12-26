@@ -27,6 +27,9 @@ unless `option independent-streams`: give a wait a deadline from that time, neve
 which cases differ. 24 files take 3 minutes instead of 17, with the machine at a load below 2. Give it your build and the one you
 started from in one call: what differs in both is not yours. Repeat a case that differs only there alone, by name: a few race.
 
+`pieces_quic_httpclient.py` does the same for answers from a QUIC server and to the internal HTTP client (Lua's
+`core.httpclient`), with a silent server, pauses over and under `timeout server`, and an early close.
+
 ## Options that change headers
 
 `exchange.py cases_options.py` (address headers, `except`, header name restrictions, `http-send-name-header`,
