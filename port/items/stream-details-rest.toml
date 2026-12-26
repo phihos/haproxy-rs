@@ -1,0 +1,52 @@
+title = "Small differences of streams, second portion"
+status = "ready"
+priority = 9
+depends_on = ["stream-details"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/stream.c, src/http_ana.c, src/tcp_rules.c, src/backend.c, src/stconn.c"]
+vtc = []
+details = """
+stream-details ran each finding again, deleted what was gone and did retries, TCP services, HTTP tunnels, the incomplete HTTP/2 preface and queues. This is what it left.
+
+What a client or server sees:
+When the server resets while `tcp-response content` rules still hold its data (`res.len ge 100` under `inspect-delay`, a
+reset some time after the data), C drops the data and ours forwards it. A reset which comes with the data is a close to C
+(it logs `--` and waits for `timeout client`), where ours logs `SD` at once: ours cannot tell the two apart by what tokio
+says, so a fix needs both.
+With `-dF` C drops the last 1 to 13 KB of a long HTTP/1 response which ends with the connection (12 of 12, `mode http` only),
+ours delivers it whole. See whether it happens with `tune.disable-fast-forward` and other ends of a body.
+`tcp-response content` rules over a TCP service run once, before it has said anything: under `inspect-delay` a rule which
+waits for its bytes should hold them back.
+
+What is logged:
+CONNECT with data and a half-close, the client gone before the server's response, the server closing after it: C logs `----`,
+ours `CD` (30 of 30). C probably writes head and data at once; ours writes twice and the second write fails.
+CONNECT over HTTP/2 with data and trailers in one packet: C logs `CD` and counts the server's cli_abrt twice, ours `CH`, once.
+`tcp-response content reject` in front of `stats`: C logs -1 and 0 bytes (no hrsp_2xx, no bout), ours 200 and the page's size.
+`tcp-response content reject` over a TCP service: C counts no bytes of the client (bin), ours does.
+
+Counters:
+When the constant last-resort 500 is sent after a server's response C does not count eresp, ours does. After
+`http-request return` with failing `http-after-response` rules, ours counts `intercepted`, C does not. When a stream still
+waiting for its head after `switch-mode http` times out, C counts the backend's cli_abrt, ours does not. In `mode tcp`, a
+client which leaves while the server connection is made was not compared.
+
+Not run again:
+When several queued streams wake at once %ac and %fc are higher than C's (queues.py seed 67 shows it). `%ST`, `%U` and `%B`
+with `option contstats` while the stream runs. After a response fails for too much data (ID) C keeps the client connection
+until its timeout. With `http-reuse never`, an HTTP/1 client and an HTTP/2 server, a stream that is ended sends RST_STREAM
+before the reset, C only resets. After a client's half close a write which fails, in HTTP. A 502 which follows a response head
+already received logs 0 bytes, C 56 to 73 (FastCGI: HEAD with a body, a body longer than `content-length`, status 204 or
+304). Large request bodies are cut into FastCGI STDIN records of other sizes than C's. cpu_calls (4 and 4 against 3 and 2 for
+the first requests of a connection), and with -d the order of clicls, srvcls and srvrep and the descriptors of reused and
+HTTP/2 server connections. `shutdown sessions server` also resets the connection of a log server in C.
+
+Not this item's files: a running check shows code 0 where C keeps the last; the internal HTTP client's status of a server
+whose response is cut after the head, and `http://[::1]:...` without IPv6.
+
+About QUIC (not run): dst_conn of a QUIC client, pausing and resuming QUIC listeners.
+The tunnel's `timeout server` with an HTTP/2 server and a slow client was changed but not compared; leaks and memory of the new tunnel and retry paths neither.
+With `retry-on empty-response`, an interim response and then the close of the server: compare when C ends the stream, with `timeout client` and without a client that closes.
+Read every await in stream/ and tcp/ once for something taken and not yet owned when the future is dropped: the review found a lost server slot and lost tunnel data that way.
+"""

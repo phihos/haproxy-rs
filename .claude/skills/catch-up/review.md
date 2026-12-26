@@ -35,6 +35,9 @@ Ask of every collection that a peer can add to who removes the entry when the re
 connection lived, although all gates and the author's tests passed. For changes of the runtime run the same random cases on the build of `main`: it separates what the branch
 brought (send it back) from what was there (an item).
 
+At every new `await` and `select!` ask what is lost if the future is dropped there: a slot, permit or grant already received but owned by nothing, bytes taken from one side and not
+yet handed to the other. One diff had both, a load run of 14,000 requests saw neither; polling the future once and dropping it is the test.
+
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
 Count per kind (each algorithm, method, keyword), not in all: one kind that is off by default never succeeded and hid behind the sum.
 "0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.
