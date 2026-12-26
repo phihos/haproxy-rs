@@ -60,6 +60,28 @@ fn a_full_table_drops_the_two_oldest() {
 }
 
 #[test]
+fn an_entry_takes_its_room_before_it_is_stored() {
+    let table = table(3, 0);
+    let names = same_bucket(&table, 4);
+    drop(table.entry(&key(&table, &names[0]), 1));
+    // Also a key which has an entry takes room until it is stored.
+    let again = table.new_entry(&key(&table, &names[0]), 1).expect("room");
+    let new = table.new_entry(&key(&table, &names[1]), 1).expect("room");
+    assert_eq!(table.used(), 3);
+    assert!(table.lookup(&key(&table, &names[1])).is_none());
+    // The full table drops what it has; what is being made stays counted.
+    let other = table.new_entry(&key(&table, &names[2]), 1).expect("room");
+    assert_eq!(table.used(), 3);
+    assert_eq!(keys(&table), Vec::<String>::new());
+    drop(other);
+    assert_eq!(table.used(), 2);
+    let held = new.store();
+    drop(again.store());
+    assert_eq!(table.used(), 2);
+    assert_eq!(held.holders(), 1);
+}
+
+#[test]
 fn held_entries_stay() {
     let table = table(3, 0);
     let names = same_bucket(&table, 4);

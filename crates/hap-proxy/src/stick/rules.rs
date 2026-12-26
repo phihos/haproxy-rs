@@ -8,7 +8,7 @@ use std::sync::Arc;
 use hap_config::proxy::stick::{StickKind, StickRule};
 use hap_sample::table::key_of;
 use hap_sample::{Context, Sample, opt};
-use hap_stick::{DataType, EntryRef, Key, ServerKeyType, Table};
+use hap_stick::{DataType, EntryRef, Key, NewEntry, ServerKeyType, Table};
 
 use super::now;
 use crate::persistence::stream::{assign, reachable};
@@ -17,21 +17,26 @@ use crate::stream::Stream;
 /// The most entries a stream may have to store (`s->store`).
 const STORES: usize = 8;
 
-/// The keys under which the server of the stream is to be stored once it has
-/// answered.
+/// The entries in which the server of the stream is to be stored once it has
+/// answered. Their tables count them from the moment they are noted; what is
+/// not stored is given back when the stream is dropped (`stream_free`).
 #[derive(Default)]
-pub(crate) struct Stores(Vec<(Arc<Table>, Key<'static>)>);
+pub(crate) struct Stores(Vec<NewEntry>);
 
 impl Stores {
     /// Whether an entry from `first` on is for `table`.
     fn has(&self, table: &Arc<Table>, first: usize) -> bool {
         let entries = self.0.get(first..).unwrap_or_default();
-        entries.iter().any(|(t, _)| Arc::ptr_eq(t, table))
+        entries.iter().any(|new| Arc::ptr_eq(new.table(), table))
     }
 
-    fn push(&mut self, table: Arc<Table>, key: Key<'static>) {
-        if self.0.len() < STORES {
-            self.0.push((table, key));
+    /// Notes a new entry of `key`, if the stream has a place left and the
+    /// table has room.
+    fn push(&mut self, table: &Arc<Table>, key: &Key, now: u32) {
+        if self.0.len() < STORES
+            && let Some(new) = table.new_entry(key, now)
+        {
+            self.0.push(new);
         }
     }
 }
@@ -132,7 +137,7 @@ pub(crate) fn request(stream: &mut Stream<'_>) {
             entry.touch(now(shared.clock));
         }
         if stores {
-            stream.stores.push(table, key);
+            stream.stores.push(&table, &key, now(shared.clock));
         }
     }
 }
@@ -152,7 +157,7 @@ pub(crate) fn response(stream: &mut Stream<'_>) {
             continue;
         }
         if let Some(key) = look(stream, rule, &table, opt::DIR_RES) {
-            stream.stores.push(table, key);
+            stream.stores.push(&table, &key, now(shared.clock));
         }
     }
     let stores = std::mem::take(&mut stream.stores);
@@ -164,11 +169,9 @@ pub(crate) fn response(stream: &mut Stream<'_>) {
     let by_name = backend.servers[server].name.to_vec();
     let by_address = address_key(stream, server);
     let now = now(shared.clock);
-    for (table, key) in stores.0 {
-        let Some(entry) = table.entry(&key, now) else {
-            continue;
-        };
-        let server_key = match table.settings().server_key {
+    for new in stores.0 {
+        let entry = new.store();
+        let server_key = match entry.table().settings().server_key {
             ServerKeyType::Name => Some(&by_name),
             ServerKeyType::Address => by_address.as_ref(),
         };

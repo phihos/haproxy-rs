@@ -209,6 +209,23 @@ impl Table {
         Some(self.insert(at, stored, tick::add(now, self.settings.expire)))
     }
 
+    /// Takes the room of an entry which is to be stored later (`stksess_new`).
+    /// It counts in [`Table::used`] from now on, also if there is an entry of
+    /// the key already, and a full table makes room for it now; `None` if it
+    /// cannot.
+    pub fn new_entry(self: &Arc<Self>, key: &Key, now: u32) -> Option<NewEntry> {
+        if !self.reserve(now) {
+            return None;
+        }
+        Some(NewEntry {
+            table: self.clone(),
+            bucket: self.bucket_of(key.bytes()),
+            key: self.stored(key.bytes()).into(),
+            expire: tick::add(now, self.settings.expire),
+            stored: false,
+        })
+    }
+
     /// What an update from a peer does (`stksess_new`, then
     /// `stktable_set_entry`): a full table makes room before the key is even
     /// read, and takes no update if it cannot. A new entry expires at
@@ -466,6 +483,38 @@ impl Table {
             }
         }
         None
+    }
+}
+
+/// An entry which is not in its table yet, see [`Table::new_entry`]. Dropping
+/// it gives its room back (`stksess_free`).
+#[derive(Debug)]
+pub struct NewEntry {
+    table: Arc<Table>,
+    bucket: usize,
+    key: Box<[u8]>,
+    expire: u32,
+    stored: bool,
+}
+
+impl NewEntry {
+    pub fn table(&self) -> &Arc<Table> {
+        &self.table
+    }
+
+    /// Puts it into the table, unless the key has an entry by now, and holds
+    /// the one there is (`stktable_set_entry`).
+    pub fn store(mut self) -> EntryRef {
+        self.stored = true;
+        self.table.insert(self.bucket, &self.key, self.expire)
+    }
+}
+
+impl Drop for NewEntry {
+    fn drop(&mut self) {
+        if !self.stored {
+            self.table.used.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
