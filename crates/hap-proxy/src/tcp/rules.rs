@@ -192,7 +192,8 @@ pub fn run(
                 Action::SilentDrop { rst_ttl } => {
                     return stream.interrupted(rule, Verdict::Drop(*rst_ttl));
                 }
-                Action::SwitchToHttp { .. } => {
+                Action::SwitchToHttp { proto } => {
+                    stream.forced_mux.clone_from(proto);
                     return stream.interrupted(rule, Verdict::SwitchToHttp);
                 }
                 Action::ExpectProxy => expect.proxy = true,

@@ -215,6 +215,10 @@ pub struct Stream<'a> {
     pub(crate) unlogged: bool,
     /// What is left of the request is the connection's to read once the stream has ended.
     pub(crate) unread: bool,
+    /// The `tcp-request content` rules of a `mode tcp` stream have waited.
+    pub(crate) rules_waited: bool,
+    /// The mux `switch-mode http proto` names.
+    pub(crate) forced_mux: Option<Vec<u8>>,
     /// The descriptor of the server connection once there is one, for `-d`.
     pub(crate) server_fd: Option<i32>,
 }
@@ -323,6 +327,8 @@ impl<'a> Stream<'a> {
             server_cut: false,
             unlogged: false,
             unread: false,
+            rules_waited: false,
+            forced_mux: None,
             server_fd: None,
         }
     }
@@ -391,10 +397,13 @@ impl<'a> Stream<'a> {
 
     /// The backend is chosen and counts the stream from now on.
     pub(crate) fn assign_backend(&mut self) {
-        let state = &self.shared.states[self.backend];
-        state.streams.fetch_add(1, Ordering::Relaxed);
-        state.current.fetch_add(1, Ordering::Relaxed);
-        self.assigned = true;
+        // One which was chosen before the switch to HTTP is counted already.
+        let counted = std::mem::replace(&mut self.assigned, true);
+        if !counted {
+            let state = &self.shared.states[self.backend];
+            state.streams.fetch_add(1, Ordering::Relaxed);
+            state.current.fetch_add(1, Ordering::Relaxed);
+        }
         // Another backend than the frontend brings its own `retries`.
         let another = self.backend != self.session.frontend;
         if another {
@@ -402,7 +411,9 @@ impl<'a> Stream<'a> {
         }
         let timeouts = &self.shared.proxies[self.backend].timeouts;
         self.timeouts.assign(timeouts, another);
-        self.count_backend();
+        if !counted {
+            self.count_backend();
+        }
     }
 
     /// The stream is over for the backend which counted it.
@@ -430,6 +441,7 @@ impl<'a> Stream<'a> {
         let bytes_in = self.record.bytes_in;
         self.record = Record { bytes_in, ..record };
         self.backend = backend.unwrap_or(self.backend);
+        self.assigned = backend.is_some();
         self.upgraded = true;
         self.backend_chosen = backend.is_some();
         self.vars = vars;

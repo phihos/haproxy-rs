@@ -3,6 +3,9 @@
 
     python3 -B logs.py CASES.py [name-substring ...]      # differences
     python3 -B logs.py -v CASES.py [name-substring ...]   # also print the lines
+    python3 -B logs.py -a CASES.py [name-substring ...]   # also what client and server got
+
+JOBS=8 runs that many cases at once (default 2); cases mostly wait.
 
 CASES.py has the form of exchange.py's, and CONFIG may also use {log}: the UDP
 port of the collector. `wait` also delays the end of the log. stdout and stderr
@@ -84,6 +87,7 @@ def run(binary, case, base):
     out = tempfile.TemporaryFile()
     err = tempfile.TemporaryFile()
     proc = subprocess.Popen([binary, "-db", "-f", f.name], stdout=out, stderr=err)
+    got = b""
     try:
         client = None
         for _ in range(200):
@@ -112,10 +116,16 @@ def run(binary, case, base):
                         break
             try:
                 client.settimeout(case.get("wait", 0.3))
-                while client.recv(65536):
-                    pass
-            except OSError:
+                while True:
+                    data = client.recv(65536)
+                    if not data:
+                        got += b" closed"
+                        break
+                    got += data
+            except socket.timeout:
                 pass
+            except OSError:
+                got += b" reset" if client.fileno() >= 0 else b""
             client.close()
         time.sleep(0.15)
         if case.get("signal"):
@@ -128,7 +138,8 @@ def run(binary, case, base):
         os.unlink(f.name)
     out.seek(0)
     err.seek(0)
-    return {"udp": log.finish(), "stdout": out.read().splitlines(), "stderr": err.read().splitlines(),
+    return {"client": got, "server": [b"".join(r) for r in server.seen],
+            "udp": log.finish(), "stdout": out.read().splitlines(), "stderr": err.read().splitlines(),
             "ports": (fe, server.port, dead, log.port)}
 
 
@@ -158,8 +169,12 @@ MASKS = [
 ]
 
 
-def mask(result):
+def mask(result, everything=False):
     masked = {}
+    if everything:
+        date = rb"(?i)\r\ndate: [^\r]*"
+        masked["client"] = [re.sub(date, b"", result["client"])]
+        masked["server"] = result["server"]
     for key in ("udp", "stdout", "stderr"):
         lines = []
         for line in result[key]:
@@ -176,8 +191,11 @@ def mask(result):
 
 def main():
     args = sys.argv[1:]
-    verbose = args[:1] == ["-v"]
-    args = args[verbose:]
+    verbose = everything = False
+    while args[:1] and args[0] in ("-v", "-a"):
+        verbose |= args[0] == "-v"
+        everything |= args[0] == "-a"
+        args = args[1:]
     scope = {"REQ": REQ, "CLOSE": CLOSE, "SHUT": SHUT, "OK": OK, "RESET": "RESET"}
     with open(args[0]) as f:
         exec(compile(f.read(), args[0], "exec"), scope)
@@ -188,16 +206,18 @@ def main():
         return case, run(exchange.REF, case, base), run(exchange.OURS, case, base)
 
     differences = 0
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", "2"))) as pool:
         for case, ref, ours in pool.map(compare, cases):
-            a, b = mask(ref), mask(ours)
+            a, b = mask(ref, everything), mask(ours, everything)
             if a != b:
                 differences += 1
             if a != b or verbose:
                 print("=== " + case["name"])
                 for key in a:
                     if a[key] != b[key] or verbose and ref[key]:
-                        for label, lines in (("ref ", ref[key]), ("ours", ours[key])):
+                        raw = key in ("client", "server")
+                        for label, lines in (("ref ", a[key] if raw else ref[key]),
+                                             ("ours", b[key] if raw else ours[key])):
                             for line in lines:
                                 print(f"  {key} {label}: {line!r}")
     print(f"{len(cases)} cases, {differences} differ")

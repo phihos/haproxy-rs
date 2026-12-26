@@ -159,7 +159,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     // A stream upgraded to HTTP cannot be given to a `mode tcp` proxy
     // (`stream_set_backend`).
     if backend.mode != Mode::Http {
-        return answer(stream, client, Intercept::Error(500, *b"IR")).await;
+        // C: `sw_failed`: the status is only for the log.
+        stream.status = 500;
+        return answer(stream, client, Intercept::Abort(*b"IR")).await;
     }
     stream.assign_backend();
     // A disabled one, which only `force-be-switch` chooses, has no rules and

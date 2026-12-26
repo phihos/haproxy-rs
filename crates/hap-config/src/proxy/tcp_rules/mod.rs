@@ -474,11 +474,11 @@ fn is_served(action: &Action) -> bool {
             | Action::ScSetGpt { .. }
             | Action::SilentDrop { .. }
             | Action::Capture { .. }
-            | Action::SwitchToHttp { proto: None }
+            | Action::SwitchToHttp { .. }
             | Action::Lua { .. }
             | Action::SetBandwidthLimit(_)
             | Action::UseService(Service::Lua(_))
-    )
+    ) && !matches!(action, Action::SwitchToHttp { proto: Some(p) } if p == b"qmux")
 }
 
 /// The condition which may end a rule at word `at`.

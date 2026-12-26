@@ -175,6 +175,9 @@ impl Session {
 /// the others their turn before its next request.
 const LONG_HELD: Duration = Duration::from_millis(1);
 
+/// Deadlines this close count as one: C's clock has milliseconds.
+const TIE: Duration = Duration::from_millis(5);
+
 thread_local! {
     /// When the session being served got the thread.
     static RESUMED: Cell<Instant> = Cell::new(Instant::now());
@@ -210,6 +213,7 @@ async fn read_request(
     session: &mut Session,
     first: bool,
     mux: Mux,
+    give_up: Option<Instant>,
 ) -> Request {
     let frontend = session.frontend;
     let timeouts = shared.proxies[frontend].timeouts;
@@ -307,7 +311,14 @@ async fn read_request(
         } else {
             client
         };
+        // The stream's deadline ends the wait in silence where it comes before
+        // the mux's own; both armed at the same moment, the mux's is first.
+        let own = deadline.into_iter().chain(after(inactivity)).min();
+        let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
         let read = tokio::select! {
+            () = sleep_until(give_up.unwrap_or_else(Instant::now)), if give_up.is_some() => {
+                return Request::Gone;
+            }
             () = sleep_until(leave_by.unwrap_or_else(Instant::now)), if leave_by.is_some() => {
                 return Request::Gone;
             }
@@ -455,19 +466,33 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     count(&shared, &session);
     session.counters.count(Event::Session, shared.clock);
     let mut upgrade = None;
+    // The mux of a connection which was switched to HTTP.
+    let mut switched = None;
     if shared.proxies[session.frontend].mode == Mode::Tcp {
-        let Some(next) = tcp::stream::run(shared.clone(), &mut session, transport).await else {
+        let next = tcp::stream::run(shared.clone(), &mut session, transport, negotiated).await;
+        let Some(next) = next else {
             return;
         };
         transport = next.client;
         // The connection gets a mux now.
-        if negotiated || h2::preface(&next.received) == Some(true) {
+        if next.h2 {
             count_mux(&shared, &session, 2);
-            h2::run(shared, session, transport, next.received).await;
+            // All the stream held is let go before the connection is served.
+            let received = next.received;
+            drop((next.pending, next.counters, next.vars, next.message_vars));
+            drop((next.record, next.captured));
+            h2::run(shared, session, transport, received).await;
             return;
         }
         count_mux(&shared, &session, 1);
+        switched = Some(if next.http1_only {
+            Mux::Http1
+        } else {
+            Mux::Either
+        });
         upgrade = Some((
+            next.pending,
+            next.deadline,
             next.received,
             next.backend,
             next.vars,
@@ -477,14 +502,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             next.counters,
         ));
     }
-    let mux = match upgrade {
-        Some(_) => Mux::Either,
+    let mux = match switched {
+        Some(mux) => mux,
         None if shared.proxies[session.frontend].mode == Mode::Http => {
             mux(&shared, &session, bind, negotiated)
         }
         None => Mux::Either,
     };
-    if upgrade.is_none() {
+    if switched.is_none() {
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
             h2::run(shared, session, transport, Vec::new()).await;
@@ -501,14 +526,15 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         shared.payload_limit(),
     );
     front.corked_by(more);
-    if let Some((received, ..)) = &upgrade {
+    if let Some((_, _, received, ..)) = &upgrade {
         front.reader.buffer.extend_from_slice(received);
     }
     let mut first = true;
     loop {
         front.reset(Parser::request(options));
         front.reader.read_at_most(shared.head_read_limit());
-        let request = read_request(&shared, &mut front, &mut session, first, mux).await;
+        let give_up = upgrade.as_ref().and_then(|(_, deadline, ..)| *deadline);
+        let request = read_request(&shared, &mut front, &mut session, first, mux, give_up).await;
         front.reader.read_at_most(usize::MAX);
         let message = match request {
             Request::Head(message) => message,
@@ -516,6 +542,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             Request::Preface => {
                 let received = std::mem::take(&mut front.reader.buffer);
                 count_mux(&shared, &session, 2);
+                // The stream of the switch makes way.
+                drop(upgrade.take());
                 h2::run(shared, session, front.into_transport(), received).await;
                 return;
             }
@@ -545,6 +573,12 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                     session.glitches.fetch_add(1, Ordering::Relaxed);
                     session.counters.count(Event::Glitches(1), shared.clock);
                 }
+                // A frontend of `mode tcp` asks its mux for no status.
+                let (status, termination) = if shared.proxies[session.frontend].mode == Mode::Tcp {
+                    (0, *b"PR")
+                } else {
+                    (status, termination)
+                };
                 log::session_error(&shared, &mut session, status, termination, received);
                 break;
             }
@@ -581,7 +615,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             None => &shared.logs.requests,
         };
         let mut stream = Stream::numbered(shared.clone(), &mut session, message, first, numbers);
-        if let Some((_, backend, vars, message_vars, record, captured, counters)) = upgrade.take() {
+        if let Some(switch) = upgrade.take() {
+            let (pending, _, _, backend, vars, message_vars, record, captured, counters) = switch;
+            pending.taken_over();
             stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
         let outcome = stream.run(&mut front).await;

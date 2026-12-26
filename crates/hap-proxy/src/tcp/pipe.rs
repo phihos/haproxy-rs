@@ -472,6 +472,11 @@ impl Pipe {
         }
     }
 
+    /// When the client is given up for its silence, if it is being read.
+    pub fn client_expiry(&self) -> Option<Instant> {
+        self.read_deadline(Side::Client)
+    }
+
     fn read_deadline(&self, side: Side) -> Option<Instant> {
         let end = self.end(side);
         let waiting = end.io.is_some() && !end.ended() && end.received.len() < self.limit(side);

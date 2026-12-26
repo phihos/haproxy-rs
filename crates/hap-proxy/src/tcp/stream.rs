@@ -8,6 +8,7 @@ use crate::checks::Observed;
 use crate::filters::analysers as ana;
 use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::options::Flags;
@@ -44,6 +45,15 @@ use crate::stream::{Captured, Stream, connect_options, switching};
 pub(crate) struct Upgrade {
     pub client: Transport,
     pub received: Vec<u8>,
+    /// The connection speaks HTTP/2 from here on.
+    pub h2: bool,
+    /// `switch-mode http proto h1`: no preface turns it into HTTP/2.
+    pub http1_only: bool,
+    /// When the stream gives up a client which sends no request: the
+    /// deadline its last read set, which C leaves armed.
+    pub deadline: Option<Instant>,
+    /// What the stream keeps counted until an HTTP one takes over.
+    pub pending: Pending,
     /// The backend, if it has been chosen.
     pub backend: Option<usize>,
     pub vars: Vars,
@@ -52,6 +62,33 @@ pub(crate) struct Upgrade {
     pub captured: Captured,
     /// What the stream's rules have tracked.
     pub counters: Slots,
+}
+
+/// The stream which is waiting to become an HTTP one, or to make way for
+/// those of HTTP/2. Dropped, it is over without a word.
+pub(crate) struct Pending {
+    shared: Option<Arc<Shared>>,
+    backend: Option<usize>,
+}
+
+impl Pending {
+    /// An HTTP stream goes on in its place.
+    pub fn taken_over(mut self) {
+        self.shared = None;
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let Some(shared) = self.shared.take() else {
+            return;
+        };
+        shared.totals.lock().current_streams -= 1;
+        if let Some(backend) = self.backend {
+            let state = &shared.states[backend];
+            state.current.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// What the server counts of the stream while it lasts.
@@ -84,7 +121,9 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
     let delay = millis(proxy.tcp.request_inspect_delay);
     let mut deadline = None;
     let mut at = Position::default();
+    let mut looked = false;
     loop {
+        stream.rules_waited |= std::mem::replace(&mut looked, true);
         let expired = deadline.is_some_and(|d| d <= Instant::now());
         let last = delay.is_none() || expired;
         prefetch::request(stream);
@@ -606,11 +645,13 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     Next::End
 }
 
-/// Serves a connection of a `mode tcp` frontend. Returns what goes on as HTTP.
+/// Serves a connection of a `mode tcp` frontend, on which HTTP/2 was
+/// `negotiated` or not. Returns what goes on as HTTP.
 pub(crate) async fn run(
     shared: Arc<Shared>,
     session: &mut Session,
     client: Transport,
+    negotiated: bool,
 ) -> Option<Upgrade> {
     let frontend = &shared.proxies[session.frontend];
     let bufsize = shared.global.tune.bufsize as usize;
@@ -667,17 +708,48 @@ pub(crate) async fn run(
         stream.count_stream(false);
         return None;
     }
-    let pipe = stream.pipe.take()?;
-    let counters = std::mem::take(&mut stream.counters);
+    // C: `conn_upgrade_mux_fe` comes before the stream looks at its client.
+    let forced = stream.forced_mux.take();
+    let http1_only = forced.as_deref() == Some(b"h1");
+    let h2 = match forced.as_deref() {
+        Some(mux) => mux == b"h2",
+        None => negotiated,
+    };
+    // A backend which the switching rules chose counts the stream already.
     let chosen = (stream.backend != stream.session.frontend).then_some(stream.backend);
+    if chosen.is_some() {
+        stream.assign_backend();
+    }
+    let pending = Pending {
+        shared: Some(shared.clone()),
+        backend: chosen,
+    };
+    let pipe = stream.pipe.take()?;
+    // C: `http_wait_for_request`: a client which has already ended or failed
+    // leaves a stream which says nothing.
+    // An end which came with the first bytes has not been read yet when the
+    // switch is made at once.
+    let ended = pipe.ended(Side::Client) && (stream.rules_waited || pipe.total(Side::Client) == 0);
+    let gone = ended || pipe.cause().is_some();
+    let deadline = pipe.client_expiry();
+    let counters = std::mem::take(&mut stream.counters);
     let vars = std::mem::take(&mut stream.vars);
     let message_vars = std::mem::take(&mut stream.message_vars);
     let captured = stream.captured;
     let record = stream.record;
     let (client, received) = pipe.into_client();
+    let client = client?;
+    if gone && !h2 {
+        crate::session::count_mux(&shared, session, 1);
+        return None;
+    }
     Some(Upgrade {
-        client: client?,
+        client,
         received,
+        h2,
+        http1_only,
+        deadline,
+        pending,
         backend: chosen,
         vars,
         message_vars,

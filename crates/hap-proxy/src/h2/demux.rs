@@ -137,7 +137,9 @@ impl Demux {
         let mut at = 0;
         if conn.phase == Phase::Preface {
             let have = &self.buffer[..self.buffer.len().min(PREFACE.len())];
-            if have != &PREFACE[..have.len()] || closed && have.len() < PREFACE.len() {
+            // C: `b_isteq` compares nothing until all of it could be there.
+            let whole = have.len() == PREFACE.len();
+            if whole && have != PREFACE || !whole && closed {
                 conn.glitch(1);
                 conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::ProtocolError);
