@@ -149,7 +149,7 @@ impl Ticket {
     pub(crate) async fn wait(
         mut self,
         limit: Option<Duration>,
-        abort: Pin<&mut impl Future<Output = ()>>,
+        mut abort: Pin<&mut impl Future<Output = ()>>,
     ) -> Waited {
         let expired = async {
             match limit {
@@ -163,13 +163,24 @@ impl Ticket {
             biased;
             granted = &mut self.granted => Ok(granted.ok()),
             () = expired => Err(End::TimedOut),
-            () = abort => Err(End::Gone),
+            () = abort.as_mut() => Err(End::Gone),
         };
+        // A slot and the client's end which come together end the stream: C
+        // looks at the client when the grant has woken it.
+        let mut left = false;
+        if matches!(told, Ok(Some(Grant::Slot { .. }))) {
+            tokio::task::yield_now().await;
+            left = tokio::select! {
+                biased;
+                () = abort => true,
+                () = std::future::ready(()) => false,
+            };
+        }
         let in_server_queue = self.server.is_some();
         let (gave_up, grant, mut passed) = match told {
             Ok(grant) => {
                 self.done = true;
-                (None, grant, 0)
+                (left.then_some(End::Gone), grant, 0)
             }
             Err(why) => match self.leave() {
                 Ok(passed) => (Some(why), None, passed),
