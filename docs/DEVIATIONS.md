@@ -28,8 +28,8 @@ Only differences that Rust-only dependencies force, and at the end those still t
 Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only where C 3.6-dev2 crashes, never returns, uses memory that is freed or not initialised, or grows without limit.
 
 - Crashes and aborts: an `http-check` or `tcp-check` line in a frontend that inherits a check from `defaults`, `http-check expect custom`, `set-bandwidth-limit` with `limit` twice, a `default-period` out of range, `option redispatch -N` where N and
-- Two more crashes at `-c`: an `httpclient.ssl.ca-file` which cannot be loaded (ours prints the same alerts and exits with 1), and a `userlist` without groups whose user names one (ours says that there is no such group and exits with 1).
   `retries` add up to a modulo by zero, `txn:done` with a reply inside a Lua filter's payload callback, `core.set_map` on a file of `Map.new` followed by a lookup, nested calls of Lua fetches.
+- Two more crashes at `-c`: an `httpclient.ssl.ca-file` which cannot be loaded (ours prints the same alerts and exits with 1), and a `userlist` without groups whose user names one (ours says that there is no such group and exits with 1).
 - `-c` crashes on a line in an `fcgi-app` section whose header has no name; ours reports the missing name and goes on.
 - `-c` crashes on a `peers` section with a `bind` line after one without an address, and where the local peer has such a `bind` line and no `server` line that can be used; ours goes on with the checks.
 - `-c` never returns for `ssl-dh-param-file`, `ssl-f-use crt` or `load crt` in a `crt-store` with a directory.
@@ -41,6 +41,9 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - A `ring` above 128 TiB is refused with the message C has for what it cannot allocate, which may be less there.
 - Ours differs in which server connections it uses again after rules have set or deleted `content-length` or `transfer-encoding`.
 - A failed index check of `sc*_gpc*`, `src_*` or `table_*` in a log format sometimes prints a second alert from freed memory.
+- A `log` line whose target is a disabled `mode log` backend crashes C with its first message; ours drops the message.
+- The `log` lines that `do-log ... to` copies are never resolved in C: it takes the name of their backend, ring or profile for a pointer to it. Ours writes to the backend or ring and applies the profile.
+- `del server` of a TCP log server between two of its connections leaves C with a pointer to the freed server; ours forgets it.
 - Limits of ours in Lua: a `core.queue` holds 65536 items, then `push` returns false; one `receive` of a socket gathers at most 64 MiB and returns what it has; 65536 event subscriptions, further ones are left out with a warning.
   `Socket:send` with a start position in front of the string begins at its first byte.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.

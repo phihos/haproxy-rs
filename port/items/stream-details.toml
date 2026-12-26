@@ -25,4 +25,5 @@ From log-runtime: in a `do-log` at `tcp-request content`, capture.req.ver gives 
 The CPU per request at two threads is behind C (327,000 against 485,000 requests a second without logging, one thread 127,000 against 105,000): look for what the threads share.
 From process-signals: cpu_calls counts the polls of a stream's task, C the wake-ups of process_stream (4 and 4 against 3 and 2 for the first requests of a connection). With -d, a response in pieces can print clicls and srvcls the other way round, srvrep can come after srvcls, and the descriptors
 of reused and HTTP/2 server connections are 0. Not compared: pausing and resuming QUIC listeners, fd@ and sockpair@ listeners over a pause, a take-over under load. What the counting costs per request: measure with a release build.
+From log-backends: `%ST` in a `mode tcp` proxy whose formats read HTTP is -1 in C and 0 in ours; with `option contstats` rules and log steps see `%U` and `%B` grow during the stream, in ours they are 0 until its end. `shutdown sessions server` also resets the connection of a log server in C. Not compared: TLS to log servers.
 """
