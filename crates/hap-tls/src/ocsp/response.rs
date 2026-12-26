@@ -188,6 +188,9 @@ pub struct Basic {
     pub signature: Vec<u8>,
     /// The certificates that come with it, as DER writes them.
     pub certificates: Vec<Vec<u8>>,
+    /// What each of them signs, as it came: OpenSSL keeps that
+    /// (`X509_CINF`'s cached encoding).
+    pub signed: Vec<Vec<u8>>,
 }
 
 /// A value of the given tag with `content`.
@@ -287,11 +290,14 @@ fn basic(bytes: &[u8]) -> Result<Basic> {
     }
     let signature = fields.primitive(ber::BIT_STRING)?.into_owned();
     let mut certificates = Vec::new();
+    let mut signed = Vec::new();
     if let Some(mut explicit) = fields.explicit(0)? {
         let mut list = explicit.list(ber::SEQUENCE)?;
         explicit.end()?;
         while !list.is_empty() {
-            certificates.push(certificate(&list.element()?)?);
+            let element = list.element()?;
+            certificates.push(certificate(&element)?);
+            signed.push(element.fields()?.element()?.whole.to_vec());
         }
     }
     fields.end()?;
@@ -319,6 +325,7 @@ fn basic(bytes: &[u8]) -> Result<Basic> {
         algorithm: signature_algorithm,
         signature,
         certificates,
+        signed,
     })
 }
 

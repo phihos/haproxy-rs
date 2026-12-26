@@ -102,6 +102,20 @@ pub(crate) fn signed(
     sha1::signed(a, b, c, d, e) || pss::signed(a, b, c, d, e)
 }
 
+/// [`signed`] for the digests which only the signature of an OCSP response
+/// may have here.
+pub(crate) fn signed_response(
+    signature_algorithm: &[u8],
+    key_algorithm: &[u8],
+    key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    let arguments = (signature_algorithm, key_algorithm, key, message, signature);
+    let (a, b, c, d, e) = arguments;
+    signed(a, b, c, d, e) || sha1::signed_old(a, b, c, d, e)
+}
+
 /// The number of a curve as a group.
 pub(crate) fn curve_group(curve: Curve) -> Option<u16> {
     Some(match curve {

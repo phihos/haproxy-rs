@@ -6,8 +6,10 @@
 //! ossl_rsa_verify(), rsa_ossl.c: rsa_ossl_public_decrypt()
 
 use ::sha1::{Digest, Sha1};
+use md5::Md5;
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls_pki_types::alg_id;
+use sha2::Sha224;
 
 use super::rsapublic;
 use crate::x509::der::{self, Der, DerError};
@@ -22,6 +24,16 @@ const ECDSA: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x01";
 const NULL: u8 = 0x05;
 /// What stands before the digest in a `DigestInfo` of SHA-1.
 const DIGEST_INFO: &[u8] = b"\x30\x21\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00\x04\x14";
+
+/// Signatures with MD5 and SHA-224, which OpenSSL also takes on OCSP
+/// responses: the signature algorithm, what stands before the digest in a
+/// `DigestInfo`.
+const RSA_MD5: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x04";
+const RSA_SHA224: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0e";
+const ECDSA_SHA224: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x03\x01";
+const MD5_INFO: &[u8] = b"\x30\x20\x30\x0c\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x05\x05\x00\x04\x10";
+const SHA224_INFO: &[u8] =
+    b"\x30\x2d\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x04\x05\x00\x04\x1c";
 
 /// The algorithm of an `AlgorithmIdentifier`'s content. OpenSSL does not look
 /// at the parameters of these; taken are the usual ones: none, NULL or a
@@ -53,19 +65,43 @@ pub(super) fn signed(
         return false;
     };
     if RSA.contains(&oid) {
-        key_algorithm == alg_id::RSA_ENCRYPTION.as_ref() && rsa(key, message, signature)
+        key_algorithm == alg_id::RSA_ENCRYPTION.as_ref()
+            && rsa(key, DIGEST_INFO, &Sha1::digest(message), signature)
     } else if oid == ECDSA {
-        // The digest as a number of the size of the curve's order.
-        let digest = Sha1::digest(message);
-        if key_algorithm == alg_id::ECDSA_P256.as_ref() {
-            p256(key, &pad::<32>(&digest), signature)
-        } else if key_algorithm == alg_id::ECDSA_P384.as_ref() {
-            p384(key, &pad::<48>(&digest), signature)
-        } else if key_algorithm == alg_id::ECDSA_P521.as_ref() {
-            super::p521::verify_digest(key, &digest, signature)
-        } else {
-            false
-        }
+        ecdsa(key_algorithm, key, &Sha1::digest(message), signature)
+    } else {
+        false
+    }
+}
+
+/// [`signed`] for the other two digests.
+pub(super) fn signed_old(
+    identifier: &[u8],
+    key_algorithm: &[u8],
+    key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    let Ok(oid) = algorithm_of(identifier) else {
+        return false;
+    };
+    let rsa_key = key_algorithm == alg_id::RSA_ENCRYPTION.as_ref();
+    match oid {
+        RSA_MD5 => rsa_key && rsa(key, MD5_INFO, &Md5::digest(message), signature),
+        RSA_SHA224 => rsa_key && rsa(key, SHA224_INFO, &Sha224::digest(message), signature),
+        ECDSA_SHA224 => ecdsa(key_algorithm, key, &Sha224::digest(message), signature),
+        _ => false,
+    }
+}
+
+/// The digest as a number of the size of the curve's order.
+fn ecdsa(key_algorithm: &[u8], key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
+    if key_algorithm == alg_id::ECDSA_P256.as_ref() {
+        p256(key, &pad::<32>(digest), signature)
+    } else if key_algorithm == alg_id::ECDSA_P384.as_ref() {
+        p384(key, &pad::<48>(digest), signature)
+    } else if key_algorithm == alg_id::ECDSA_P521.as_ref() {
+        super::p521::verify_digest(key, digest, signature)
     } else {
         false
     }
@@ -98,21 +134,20 @@ fn p384(key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
 }
 
 /// RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.2).
-fn rsa(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+fn rsa(key: &[u8], info: &[u8], digest: &[u8], signature: &[u8]) -> bool {
     let Some((recovered, _)) = rsapublic::open(key, signature) else {
         return false;
     };
     // The whole block is built and compared: nothing of it is parsed.
-    let digest = Sha1::digest(message);
-    let tail = DIGEST_INFO.len() + digest.len();
+    let tail = info.len() + digest.len();
     let Some(padding) = recovered.len().checked_sub(tail + 3).filter(|&n| n >= 8) else {
         return false;
     };
     let mut expected = vec![0, 1];
     expected.resize(2 + padding, 0xff);
     expected.push(0);
-    expected.extend_from_slice(DIGEST_INFO);
-    expected.extend_from_slice(&digest);
+    expected.extend_from_slice(info);
+    expected.extend_from_slice(digest);
     recovered == expected
 }
 

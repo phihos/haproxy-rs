@@ -8,7 +8,7 @@ use sha2::{Sha224, Sha256, Sha384, Sha512};
 
 use super::response::{Basic, CertIdRead, Responder, Response};
 use super::{Refused, code, extensions};
-use crate::crypto::{provider, signed};
+use crate::crypto::{provider, signed_response};
 use crate::server::chain::{Purpose, Trust, verified_chain};
 use crate::server::info::Info;
 use crate::server::name;
@@ -62,7 +62,12 @@ pub fn verify_response(
     let sent: Vec<Info> = basic
         .certificates
         .iter()
-        .map(|der| crate::server::chain::info(der))
+        .zip(&basic.signed)
+        .map(|(der, signed)| {
+            let mut info = crate::server::chain::info(der)?;
+            info.signature.body.clone_from(signed);
+            Some(info)
+        })
         .collect::<Option<_>>()
         .ok_or_else(undecoded)?;
     verified(&basic, sent, chain, issuer, now)
@@ -97,9 +102,8 @@ fn verified(
     }
     let mut store = chain;
     store.extend(issuer.and_then(|c| Info::new(c.clone()).ok()));
-    let mut untrusted = sent.iter().map(info_again).collect::<Vec<_>>();
-    untrusted.extend(store.iter().map(info_again));
-    let untrusted: Vec<Info> = untrusted.into_iter().flatten().collect();
+    let mut untrusted: Vec<Info> = sent.iter().filter_map(info_again).collect();
+    untrusted.extend(store.iter().filter_map(info_again));
     let trust = Trust {
         certificates: store,
         revocation_lists: None,
@@ -113,8 +117,11 @@ fn verified(
     delegated(basic, &path)
 }
 
+/// A copy: [`Info`] is not to be cloned.
 fn info_again(info: &Info) -> Option<Info> {
-    Info::new(info.certificate.clone()).ok()
+    let mut copy = Info::new(info.certificate.clone()).ok()?;
+    copy.signature.body.clone_from(&info.signature.body);
+    Some(copy)
 }
 
 /// `ocsp_find_signer_sk()`
@@ -153,7 +160,7 @@ fn signature_good(basic: &Basic, signer: &Info) -> bool {
                 && a.public_key_alg_id().as_ref() == key_algorithm
         })
         .any(|a| a.verify_signature(key, &message, signature).is_ok());
-    listed || signed(&algorithm, key_algorithm, key, &message, signature)
+    listed || signed_response(&algorithm, key_algorithm, key, &message, signature)
 }
 
 /// The parameters as they are usually written: OpenSSL does not look at
@@ -266,3 +273,6 @@ fn explicitly_trusted(path: &[&Info]) -> bool {
         !listed(&settings.rejected) && settings.trusted.as_deref().is_some_and(listed)
     })
 }
+
+#[cfg(test)]
+mod tests;
