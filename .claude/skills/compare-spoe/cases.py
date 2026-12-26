@@ -1,0 +1,183 @@
+"""The cases of drive.py: what the agent does, how the proxy is set up, what the client does."""
+import struct
+
+from agent import disconnect, frame, set_var, string, typed, unset_var, varint
+
+CASES = {}
+
+
+def case(name, **kw):
+    CASES[name] = kw
+
+
+def config(c, fe, server, agent, root):
+    spoe = """[e]
+spoe-agent ag
+    messages %(names)s
+    %(groups)s
+    use-backend agents
+    log stdout format raw local0
+    option var-prefix spoe
+    option force-set-var
+    timeout processing %(processing)s
+    %(agent)s
+%(messages)s
+""" % {
+        "names": c.get("names", "m"),
+        "groups": c.get("groups", ""),
+        "processing": c.get("processing", "500ms"),
+        "agent": "\n    ".join(c.get("options", [])),
+        "messages": c.get("messages", "spoe-message m\n    args beh=req.hdr(x-beh) src\n"
+                          "    event on-frontend-http-request"),
+    }
+    show = c.get("show", "http-request set-header x-score %[var(sess.spoe.score)]")
+    cfg = c.get("sections", "") + """global
+    stats socket %(root)s/cli level admin
+    %(nbthread)s
+    %(global)s
+defaults
+    mode %(mode)s
+    timeout connect 1s
+    timeout client %(client)s
+    timeout server 3s
+    log stdout format raw daemon
+    log-format "L %(format)s"
+frontend fe
+    bind 127.0.0.1:%(fe)d
+    filter spoe engine e config %(root)s/spoe.conf
+    %(front)s
+    %(show)s
+    default_backend be
+backend be
+    server s1 127.0.0.1:%(server)d
+    %(back)s
+backend agents
+    mode %(spop_mode)s
+    timeout connect 1s
+    timeout server %(agent_server)s
+    %(spop)s
+    server a 127.0.0.1:%(agent_port)s %(srv)s
+""" % {
+        "nbthread": "" if c.get("sections") else "nbthread 1", "root": root, "fe": fe, "server": server, "agent": agent,
+        "global": "\n    ".join(c.get("global", [])),
+        "mode": c.get("mode", "http"),
+        "client": c.get("client", "3s"),
+        "format": c.get("format", "%ST %ts err=%[var(txn.spoe.err)] score=%[var(sess.spoe.score)]"),
+        "front": "\n    ".join(c.get("front", [])),
+        "back": "\n    ".join(c.get("back", [])),
+        "show": show if c.get("mode", "http") == "http" else "",
+        "spop_mode": c.get("spop_mode", "spop"),
+        "agent_server": c.get("agent_server", "3s"),
+        "spop": "\n    ".join(c.get("spop", [])),
+        "srv": c.get("srv", ""), "agent_port": c.get("agent_port", agent),
+    }
+    return {"haproxy.cfg": cfg, "spoe.conf": spoe}
+
+
+def get(beh="", **opts):
+    return ("get", "x-beh: %s\r\n" % beh if beh else "", opts)
+
+
+GETS2 = [get("one"), get("two")]
+ERRS = ["option set-on-error err", "option set-process-time pt", "option set-total-time tt"]
+
+case("ok", steps=GETS2, options=ERRS,
+     show="http-request set-header x-v %[var(sess.spoe.score)],%[var(txn.spoe.pt),iif(y,n)]")
+
+# HELLO answers
+for name, hello in [
+    ("never", "never"), ("close", "close"), ("late-ok", ("late", 0.2)), ("late", ("late", 1.0)),
+    ("split1", ("split", 1)), ("split7", ("split", 7)),
+    ("vsn", ("kv", {"vsn": "1.0"})), ("vsn-bad", ("kv", {"vsn": "x"})),
+    ("vsn-many", ("kv", {"vsn": " 2.0 "})), ("vsn-minor", ("kv", {"vsn": "2.1"})),
+    ("no-version", ("kv", {"drop": ("version",)})),
+    ("no-size", ("kv", {"drop": ("max-frame-size",)})),
+    ("no-caps", ("kv", {"drop": ("capabilities",)})),
+    ("size-small", ("kv", {"size": 255})), ("size-min", ("kv", {"size": 256})),
+    ("size-big", ("kv", {"size": 16381})),
+    ("nopipe", ("kv", {"caps": "async, fragmentation"})), ("caps-space", ("kv", {"caps": " pipelining"})),
+    ("unknown-key", ("kv", {"extra": string("x") + typed("ipv6", "::1") + string("y") + typed("null")})),
+    ("bad-key", ("kv", {"extra": b"\x00"})), ("truncated-item", ("kv", {"extra": b"\x05ab"})),
+    ("ack-first", ("raw", frame(103, b"", 1, 1))),
+    ("disco", ("raw", disconnect(5))), ("disco0", ("raw", disconnect(0))),
+    ("type9", ("raw", frame(9, b""))), ("no-fin", ("raw", frame(101, b"", flags=0))),
+    ("sid", ("raw", frame(101, b"", sid=1, fid=1))), ("huge", ("raw", struct.pack(">I", 1 << 20) + b"\x65\0\0\0\1\0\0")),
+    ("negative", ("raw", struct.pack(">I", 0xffffffff) + b"\x65\0\0\0\1\0\0")),
+    ("short-len", ("raw", struct.pack(">I", 3) + b"\x65\0\0\0\1\0\0")),
+    ("garbage", ("raw", b"HTTP/1.1 400 Bad Request\r\n\r\n")),
+    ("half", ("raw", b"\0\0\0\x20\x65\0\0")),
+]:
+    case("hello-" + name, agent={"hello": hello}, options=ERRS, steps=GETS2, processing="700ms")
+
+# answers to NOTIFY; the first request gets the odd answer, the second "ok"
+for name, ack in [
+    ("empty", ("act", b"")), ("never", "never"), ("close", "close"),
+    ("late-ok", ("late", 0.2, set_var("sess", "score", typed("int32", 7)))),
+    ("late", ("late", 0.9, set_var("sess", "score", typed("int32", 7)))),
+    ("split1", ("split", 1, set_var("sess", "score", typed("str", "abc")))),
+    ("unset", ("act", set_var("sess", "score", typed("str", "a")) + unset_var("sess", "score"))),
+    ("null", ("act", set_var("sess", "score", typed("str", "a")) + set_var("sess", "score", typed("null")))),
+    ("badact", ("act", set_var("sess", "score", typed("str", "a")) + b"\x07" + set_var("sess", "score", typed("str", "b")))),
+    ("badscope", ("act", set_var(9, "score", typed("str", "b")))),
+    ("nargs", ("act", b"\x01\x02\x01" + string("score") + typed("str", "b"))),
+    ("truncated", ("act", set_var("sess", "score", typed("str", "abcdef"))[:-3])),
+    ("short", ("act", b"\x01\x03")),
+    ("toobig", ("raw", lambda s, f: struct.pack(">I", 20000) + b"\x67\0\0\0\1" + varint(s) + varint(f) + b"x" * 100)),
+    ("negative", ("raw", lambda s, f: struct.pack(">I", 0x80000000) + b"\x67\0\0\0\1\1\1")),
+    ("shortlen", ("raw", lambda s, f: struct.pack(">I", 2) + b"\x67\0\0\0\1\1\1")),
+    ("type9", ("raw", lambda s, f: frame(9, b"abc", s, f))),
+    ("type9-then-ok", ("raw", lambda s, f: frame(9, b"abc", s, f) + frame(103, set_var("sess", "score", typed("str", "t")), s, f))),
+    ("hello-again", ("raw", lambda s, f: frame(101, b"", 0, 0) + frame(103, b"", s, f))),
+    ("nofin", ("raw", lambda s, f: frame(103, b"", s, f, flags=0))),
+    ("sid0", ("raw", lambda s, f: frame(103, b"", 0, 1))),
+    ("fid0", ("raw", lambda s, f: frame(103, b"", s, 0))),
+    ("fid2", ("raw", lambda s, f: frame(103, b"", s, 2))),
+    ("sid-future", ("raw", lambda s, f: frame(103, b"", s + 2, f))),
+    ("sid-even", ("raw", lambda s, f: frame(103, b"", s + 1, f))),
+    ("sid-huge", ("raw", lambda s, f: frame(103, b"", 2**63, f))),
+    ("half", ("raw", lambda s, f: frame(103, b"", s, f)[:6])),
+    ("half-close", ("rawclose", lambda s, f: frame(103, b"abc", s, f)[:9])),
+    ("ack-close", ("rawclose", lambda s, f: frame(103, set_var("sess", "score", typed("str", "c")), s, f))),
+    ("disco0", ("disconnect", 0)), ("disco1", ("disconnect", 1)), ("disco7", ("disconnect", 7)),
+    ("disco99", ("disconnect", 99)), ("disco1000", ("disconnect", 1000)),
+    ("disco-bad", ("raw", lambda s, f: frame(102, b"\x00"))),
+    ("double", ("raw", lambda s, f: frame(103, set_var("sess", "score", typed("str", "d")), s, f) * 2)),
+]:
+    case("ack-" + name, agent={"acks": [ack, "ok"]}, options=ERRS, steps=GETS2)
+    case("cont-" + name, agent={"acks": [ack, "ok"]}, options=ERRS + ["option continue-on-error"], steps=GETS2)
+
+# several streams at once
+def parallel(n, gap=0.05):
+    return [("bg", get("p%d" % i)) for i in range(n)] + [("wait",)]
+
+
+case("par-late-hello", agent={"hello": ("late", 0.4)}, steps=parallel(4), options=ERRS, processing="2s")
+case("par-nopipe", agent={"hello": ("kv", {"caps": ""}), "acks": [("late", 0.4, b"")]},
+     steps=parallel(4), options=ERRS, processing="2s")
+case("par-nopipe-agent", agent={"acks": [("late", 0.4, b"")]}, steps=parallel(4),
+     options=ERRS + ["no option pipelining"], processing="2s")
+case("par-25", agent={"acks": [("late", 0.6, b"")]}, steps=parallel(25), options=ERRS, processing="2s")
+case("par-never", agent={"acks": ["never", "ok"]}, steps=parallel(3) + [get("after")], options=ERRS,
+     processing="300ms")
+case("maxconn", agent={"acks": [("late", 0.3, b"")]}, steps=parallel(3), options=ERRS, processing="2s",
+     srv="maxconn 1")
+case("retry-slow", agent={"hello": [("raw", frame(9, b"")), "ok"]}, steps=[get("one")], processing="3s", options=ERRS)
+case("retry-vsn", agent={"hello": [("kv", {"vsn": "1.0"}), "ok"]}, steps=[get("one")], processing="3s",
+     options=ERRS)
+case("agent-server-timeout", agent={"acks": [("late", 1.0, b"")]}, steps=GETS2, options=ERRS,
+     processing="2s", agent_server="400ms")
+case("idle-timeout", agent={}, steps=[get("one"), ("sleep", 1.0), get("two")], options=ERRS,
+     agent_server="400ms")
+case("down", agent={}, steps=GETS2, options=ERRS, srv="disabled", processing="2s")
+case("refused", agent={}, steps=GETS2, options=ERRS, processing="3s", spop=["retries 1"],
+     agent_port=1)
+case("toobig-msg", agent={"hello": ("kv", {"size": 256})}, steps=[("get", "x-beh: %s\r\n" % ("v" * 300), {})],
+     options=ERRS)
+case("toobig-agent", agent={}, steps=[("get", "x-beh: %s\r\n" % ("v" * 300), {})],
+     options=ERRS + ["max-frame-size 256"])
+case("toobig-ack", agent={"acks": [("act", set_var("sess", "score", typed("str", "v" * 300)))]},
+     steps=GETS2, options=ERRS + ["max-frame-size 256"])
+case("client-abort", agent={"acks": [("late", 0.5, b""), "ok"]},
+     steps=[get(abort=0.1), get("two")], options=ERRS, processing="2s")
+case("client-reset", agent={"acks": [("late", 0.5, b""), "ok"]},
+     steps=[get(abort=0.1, reset=True), get("two")], options=ERRS, processing="2s")

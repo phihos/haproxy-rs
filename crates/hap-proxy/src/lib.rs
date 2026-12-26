@@ -58,6 +58,7 @@ mod server;
 mod service;
 mod services;
 mod session;
+mod spop;
 mod stick;
 mod stream;
 mod tcp;
