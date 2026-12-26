@@ -228,13 +228,10 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::UNSTOPPABLE_JOBS, Field::u32(GAUGE, 0));
     set(inf::LISTENERS, Field::u32(GAUGE, listeners));
     let peers = &shared.peers.counts;
-    set(
-        inf::ACTIVE_PEERS,
-        Field::u32(GAUGE, load(&peers.active).into()),
-    );
+    set(inf::ACTIVE_PEERS, Field::u32(GAUGE, load(&peers.active)));
     set(
         inf::CONNECTED_PEERS,
-        Field::u32(GAUGE, load(&peers.connected).into()),
+        Field::u32(GAUGE, load(&peers.connected)),
     );
     set(
         inf::DROPPED_LOGS,
