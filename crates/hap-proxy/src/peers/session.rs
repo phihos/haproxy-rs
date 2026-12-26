@@ -289,7 +289,9 @@ pub(super) async fn outgoing(
     };
     transport.set_linger_risk(false);
     let mut input = Input::new(shared.global.tune.bufsize as usize);
+    // The hello is under way before anything is asked.
     let greeted = tokio::select! {
+        biased;
         greeted = greet(&shared, &section, at, id, &mut transport, &mut input) => greeted,
         () = gone(&notify, &current) => return,
     };
@@ -637,6 +639,8 @@ async fn messages(
     let mut heard = Instant::now();
     let mut written = Instant::now();
     let mut closed = false;
+    // TLS may keep what a write has taken until it is flushed.
+    let mut unflushed = false;
     let ending = loop {
         match turn(shared, section, at, id, &mut input, &mut out) {
             Turn::End(end) => break end,
@@ -648,7 +652,7 @@ async fn messages(
                     {
                         out.bytes.drain(..n);
                         written = Instant::now();
-                        let _ = timeout(Duration::ZERO, writer.flush()).await;
+                        unflushed = timeout(Duration::ZERO, writer.flush()).await.is_err();
                     }
                     if written.elapsed() < IDLE_TIMEOUT {
                         continue;
@@ -658,12 +662,13 @@ async fn messages(
                 continue;
             }
             // What has arrived has been taken, and no more will come.
-            Turn::Wait if closed && out.bytes.is_empty() => break End::Close,
+            Turn::Wait if closed && out.bytes.is_empty() && !unflushed => break End::Close,
             // The section's task has yet to take note of the session, also
             // of one which has sent all it will.
             Turn::Wait | Turn::Held => {}
         }
-        if out.bytes.is_empty() {
+        let pending = !out.bytes.is_empty() || unflushed;
+        if !pending {
             written = Instant::now();
         }
         let space = input.space();
@@ -675,15 +680,21 @@ async fn messages(
                     closed = true;
                 }
             }
-            sent = writer.write(&out.bytes), if !out.bytes.is_empty() => {
+            // What was written, or nothing for a flush.
+            sent = async {
+                if out.bytes.is_empty() {
+                    writer.flush().await.map(|()| None)
+                } else {
+                    writer.write(&out.bytes).await.map(Some)
+                }
+            }, if pending => {
                 match sent {
-                    Ok(n @ 1..) => {
+                    Ok(None) => unflushed = false,
+                    Ok(Some(n @ 1..)) => {
                         out.bytes.drain(..n);
                         written = Instant::now();
-                        if out.bytes.is_empty()
-                            && !matches!(timeout(IDLE_TIMEOUT, writer.flush()).await, Ok(Ok(())))
-                        {
-                            break End::Close;
+                        if out.bytes.is_empty() {
+                            unflushed = timeout(Duration::ZERO, writer.flush()).await.is_err();
                         }
                     }
                     _ => break End::Close,
@@ -691,7 +702,7 @@ async fn messages(
             }
             () = notify.notified() => {}
             () = sleep_until(heard + IDLE_TIMEOUT) => break End::Expired,
-            () = sleep_until(written + IDLE_TIMEOUT), if !out.bytes.is_empty() => {
+            () = sleep_until(written + IDLE_TIMEOUT), if pending => {
                 break End::Expired;
             }
         }
