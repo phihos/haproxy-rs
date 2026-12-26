@@ -76,6 +76,9 @@ class Run:
             while data := s.recv(65536):
                 out += data
             return out.split(b"\r\n")[0].decode() or "closed"
+        except (ConnectionResetError, BrokenPipeError):
+            # Which of the two comes first, the close or the request, varies.
+            return "closed"
         except OSError as error:
             return type(error).__name__
         finally:
