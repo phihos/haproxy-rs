@@ -692,6 +692,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             transport
         }
         Err(failure) => {
+            if let Some(error) = opening.unmade {
+                server::connect::report(&shared, backend, error);
+            }
             drop((pending, single));
             return connect_failed(stream, client, failure).await;
         }

@@ -11,7 +11,7 @@ use hap_config::proxy::server::{ServerSettings, UseSource};
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::{Address, ParsedAddr};
 use hap_core::ip::parse_ipv4_unchecked;
-use hap_net::{ConnectOptions, PortRange, SourceBind, Transparent};
+use hap_net::{ConnectError, ConnectOptions, PortRange, Priority, SourceBind, Transparent};
 
 use super::state::ServerState;
 use crate::runtime::Shared;
@@ -188,6 +188,28 @@ pub(crate) fn of_server(
         &server.settings,
         state.source_ports.as_ref(),
     )
+}
+
+/// Says what C says of a connection to a server of `backend` which could not
+/// be begun.
+pub(crate) fn report(shared: &Shared, backend: &Proxy, error: ConnectError) {
+    let name = String::from_utf8_lossy(&backend.name);
+    let report = error.report(&name, shared.max_fd.unwrap_or_default());
+    if let Some(line) = report.console
+        && !shared.quiet
+    {
+        eprint!("{line}\n");
+    }
+    if let Some(alert) = report.alert {
+        crate::usermsgs::say("ALERT", b"", alert.as_bytes(), false);
+    }
+    if let Some((priority, line)) = report.log {
+        let level = match priority {
+            Priority::Emergency => crate::log::EMERG,
+            Priority::Error => crate::log::ERR,
+        };
+        crate::log::proxy_event(shared, backend, level, &line);
+    }
 }
 
 /// [`taken_over`] for a stream, which `set-src` may have given another

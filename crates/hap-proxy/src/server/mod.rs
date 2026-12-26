@@ -165,6 +165,8 @@ pub struct Opening {
     /// Whether there is a connection at all.
     made: bool,
     error: Option<ErrorCode>,
+    /// Why no connection could be begun, for the caller to report.
+    pub unmade: Option<ConnectError>,
 }
 
 impl Opening {
@@ -174,6 +176,7 @@ impl Opening {
             http: false,
             made: false,
             error: None,
+            unmade: None,
         }
     }
 
@@ -322,7 +325,10 @@ pub async fn open(
                 opening.error = Some(ErrorCode::None);
                 Ok(transport)
             }
-            Err(_) => Err(Failure::Unreached),
+            Err(error) => {
+                opening.unmade = Some(error);
+                Err(Failure::Unreached)
+            }
         }
     };
     let limited = async {

@@ -53,6 +53,7 @@ use crate::LogSections;
 use crate::runtime::Shared;
 
 /// The levels of syslog the proxy uses.
+pub(crate) const EMERG: u8 = 0;
 pub(crate) const ERR: u8 = 3;
 pub(crate) const WARNING: u8 = 4;
 pub(crate) const NOTICE: u8 = 5;

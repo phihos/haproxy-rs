@@ -518,6 +518,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             connection.mux = crate::server::ServerMux::Raw;
         }
         lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+        if let Some(error) = opening.unmade {
+            server::connect::report(shared, backend, error);
+        }
         let failure = match opened {
             Ok(mut transport) => {
                 if let Some(connection) = &mut stream.server_conn {

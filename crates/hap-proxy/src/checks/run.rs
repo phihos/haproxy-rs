@@ -662,6 +662,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
+                crate::server::connect::report(shared, proxy, error);
                 let fault = match error.0 {
                     ConnectErrorKind::Refused(errno) => Fault {
                         code: Some("General socket error"),

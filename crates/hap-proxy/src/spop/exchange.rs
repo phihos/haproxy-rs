@@ -338,7 +338,7 @@ async fn connect(
     stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
     let limit = stream.timeouts.connect();
-    let mut transport = server::open(
+    let opened = server::open(
         &address,
         None,
         &options,
@@ -347,7 +347,11 @@ async fn connect(
         limit,
         std::future::pending(),
     )
-    .await?;
+    .await;
+    if let Some(error) = opening.unmade {
+        server::connect::report(&shared, backend, error);
+    }
+    let mut transport = opened?;
     if opening.tls.is_none() && !proxy.is_empty() {
         crate::h1::write_all(&mut transport, &proxy, limit)
             .await
