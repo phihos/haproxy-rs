@@ -1,0 +1,17 @@
+title = "What is left of name resolution, and the cost of a server's state change"
+status = "ready"
+priority = 10
+depends_on = ["resolvers-runtime"]
+touches = ["crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/server/state.rs"]
+subsystems = []
+upstream = ["src/resolvers.c", "src/dns.c: the ring of a stream name server", "src/server.c: srv_update_status(), src/lb_*.c: what a change of state recomputes"]
+vtc = []
+details = """
+Speed first: a change of a server's state walks all servers of its backend in ours. With 5,000 servers in a template of which every SRV record changes with each answer, ours takes 2.6 CPU seconds per 8 s, C 0.1 (compare-resolvers, templates.py). Look what each balancing algorithm recomputes in C and do no more; it helps checks and the CLI too.
+Measure with release builds, and compare which server requests reach after many changes (compare-http-exchanges).
+A `tcp@` name server whose sessions are at their limit: ours counts the query as sent and drops it, C keeps it in its ring. A client which closes its side during do-resolve: ours closes the socket when the stream ends, C at once.
+engine.rs and members.rs have no unit tests: give the timers, holds and retries some, they need no I/O. The messages of parse-resolv-conf are not compared (needs another /etc/resolv.conf: a mount namespace, or `unshare -m`).
+Not tried: a name server over IPv6 or an abstract socket, reload with resolvers sections, `tcp-request content do-resolve` under load, one thread and many, the statistics page in HTML for maintenance by resolution.
+`init-addr last` needs the server-state file (item server-state). A client which closes its side during `http-request pause` is logged `-1 CR` by ours, `200 LR` by C.
+Proof: compare-resolvers in all modes.
+"""
