@@ -814,6 +814,10 @@ CASES["sessions"] = [
     cli("shutdown session;shutdown session zz;shutdown session 0x123;kill;kill x;kill unintr;kill unintr x\n"),
 ]
 
+CASES["lists"] = [
+    cli("show backend;show defaults;show default-server;show default-server be;show default-server x\n"),
+]
+
 CASES["maps"] = [
     *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
             "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",

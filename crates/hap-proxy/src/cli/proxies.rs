@@ -42,7 +42,53 @@ pub(super) const COMMANDS: &[Command] = &[
         "set rate-limit <setting> <value>        : change a rate limiting value",
         set_rate_limit,
     ),
+    Command::new(
+        &["show", "backend"],
+        "show backend                            : list backends in the current running config",
+        show_backend,
+    ),
+    Command::new(
+        &["show", "default-server"],
+        "show default-server [<backend>]         : list default-server instances in all or a single backend",
+        show_default_server,
+    ),
 ];
+
+fn show_backend(client: &mut Client, _: &Args<'_>) -> Answer {
+    let mut out = b"# name\n".to_vec();
+    for (_, proxy) in client.shared.proxies.live() {
+        if proxy.caps.contains(Caps::BE) {
+            out.extend_from_slice(&proxy.name);
+            out.push(b'\n');
+        }
+    }
+    Ok(Reply::Output(out))
+}
+
+fn show_default_server(client: &mut Client, args: &Args<'_>) -> Answer {
+    let shared = &client.shared;
+    let asked = args.get(2);
+    let only = match asked {
+        b"" => None,
+        name => Some(find(shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?),
+    };
+    let mut out = Vec::new();
+    for (at, proxy) in shared.proxies.live() {
+        if !proxy.caps.contains(Caps::BE) || only.is_some_and(|only| only != at) {
+            continue;
+        }
+        for (position, instance) in proxy.default_servers().into_iter().enumerate() {
+            out.extend_from_slice(if position == 0 { b"* " } else { b"  " });
+            out.extend_from_slice(&proxy.name);
+            if let Some(name) = instance {
+                out.push(b'/');
+                out.extend_from_slice(name);
+            }
+            out.push(b'\n');
+        }
+    }
+    Ok(Reply::Output(out))
+}
 
 /// The proxy `name` names among those which can do `caps`: by name, or by
 /// number after `#` (`proxy_find_by_name`).

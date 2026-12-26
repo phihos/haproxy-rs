@@ -243,6 +243,9 @@ pub struct Proxy {
     pub server_defaults: ServerSettings,
     /// `default-server name`
     named_defaults: Vec<server::NamedDefaults>,
+    /// A `default-server` line without a name, here or in `defaults`
+    /// (C: `defsrv`).
+    unnamed_defaults: bool,
 
     pub default_backend: Option<Target>,
     pub switching_rules: Vec<SwitchingRule>,
@@ -337,6 +340,18 @@ impl Proxy {
         ((steps.own || restored) && !early).then_some(steps.named)
     }
 
+    /// What `show default-server` lists: `None` for the unnamed instance,
+    /// then the named ones in the order of their names.
+    pub fn default_servers(&self) -> Vec<Option<&[u8]>> {
+        let mut named: Vec<&[u8]> = self.named_defaults.iter().map(|d| &d.name[..]).collect();
+        named.sort_unstable();
+        let unnamed = self.unnamed_defaults.then_some(None);
+        unnamed
+            .into_iter()
+            .chain(named.into_iter().map(Some))
+            .collect()
+    }
+
     /// Whether a `default-server` line declared this name.
     pub fn has_default_server(&self, name: &[u8]) -> bool {
         self.named_defaults.iter().any(|d| d.name == name)
@@ -385,6 +400,7 @@ impl Proxy {
             servers: Slots::new(),
             server_defaults: ServerSettings::default(),
             named_defaults: Vec::new(),
+            unnamed_defaults: false,
             default_backend: None,
             switching_rules: Vec::new(),
             acls: AclSet::default(),
@@ -446,6 +462,7 @@ impl Proxy {
         self.explicit_mode = from.explicit_mode;
         self.mode = from.mode;
         self.server_defaults = from.server_defaults.inherit();
+        self.unnamed_defaults |= from.unnamed_defaults;
         self.options.inherit(&from.options, self.caps);
         self.checks
             .inherit(&from.checks, self.caps.contains(Caps::BE));

@@ -297,7 +297,10 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
             parsed.settings.resolve.written = true;
             match named {
                 Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
-                None => line.proxy.server_defaults = parsed.settings,
+                None => {
+                    line.proxy.unnamed_defaults = true;
+                    line.proxy.server_defaults = parsed.settings;
+                }
             }
             outcome
         }
