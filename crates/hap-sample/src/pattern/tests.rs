@@ -162,6 +162,18 @@ fn a_failed_load_is_kept_only_on_request() {
 }
 
 #[test]
+fn a_directory_cannot_be_read_even_when_the_file_may_be_missing() {
+    let directory: Reader = &|_| Err(std::io::ErrorKind::IsADirectory.into());
+    let mut store = PatternStore::default();
+    for name in [b"d".as_slice(), b"opt@d"] {
+        assert_eq!(
+            store.load(name, false, directory).unwrap_err(),
+            b"error encountered while reading  <d> : Is a directory"
+        );
+    }
+}
+
+#[test]
 fn a_new_generation_is_used_once_committed() {
     let (file, s) = index(Match::Str, false, &["old"]);
     let generation = file.prepare();

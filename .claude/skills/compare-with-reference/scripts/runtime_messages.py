@@ -28,7 +28,7 @@ def run(exe, cfg, reqs, files={}):
     for r in reqs:
         try:
             if r.startswith("cli:"):
-                s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(d+"/s.sock"); s.sendall(r[4:].encode()+b"\n")
+                s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(d+"/s.sock"); s.sendall(r[4:].replace("{d}",d).encode()+b"\n")
             elif r.startswith("sleep:"):
                 time.sleep(float(r[6:])); continue
             else:
@@ -99,6 +99,17 @@ fcgi-app a
 """
 CASES["fcgi-without-docroot"] = (FCGI, [])
 CASES["fcgi-max-reqs-without-mpxs"] = (FCGI + "    docroot /\n", [])
+
+# map.c, pattern.c and http.c: what the CLI answers
+CASES["cli-map-hardening"] = (HEAD + """http-hardening p
+frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200 hdr a "%[src,map_ip_int({d}/m)]" hdr b "%[path,map_str({d}/n)]"
+""", ["cli:prepare map {d}/m", "cli:set map {d}/m 10.0.0.1 x", "cli:set map {d}/m 10.0.0.9 1", "cli:set map {d}/m #0x1 1",
+      "cli:set map {d}/m #zz 1", "cli:add map {d}/m 10.0.0.2 x", "cli:add map {d}/m <<\n10.0.0.3\n",
+      "cli:add map @7 {d}/m 10.0.0.2 1", "cli:set http-hardening p allow-x on", "cli:set http-hardening p abort-on-clos on",
+      "cli:set http-hardening p zzz on", "cli:set http-hardening p reject-lowercase-metho on", "cli:set http-hardening q zzz on", "cli:show map {d}/m"],
+    {"m": "10.0.0.1 5\n", "n": "/a b\n"})
 
 
 def main():

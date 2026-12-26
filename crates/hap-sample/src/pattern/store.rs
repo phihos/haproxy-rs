@@ -4,6 +4,7 @@
 
 use hap_core::msg;
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::sync::Arc;
 
 use hap_core::number::read_i64;
@@ -115,6 +116,15 @@ impl PatternStore {
         } else {
             match read(path) {
                 Ok(content) => parse_file(&content, two_columns),
+                // A directory opens and then cannot be read, which C reports
+                // apart, for a file that may be missing too (`ferror` in
+                // `pat_ref_read_from_file_smp`).
+                Err(e) if e.kind() == io::ErrorKind::IsADirectory => {
+                    return Err(msg!(
+                        "error encountered while reading  <{}> : Is a directory",
+                        path
+                    ));
+                }
                 Err(_) if optional => Vec::new(),
                 Err(_) => {
                     return Err(msg!("failed to open pattern file <{}>", path));
