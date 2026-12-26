@@ -5,7 +5,7 @@ depends_on = ["tls-backend", "checks-agent"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/"]
 subsystems = []
 upstream = ["src/ssl_sock.c: ssl_sock_handshake(), early data; ssl_sock_generate_certificate()", "src/ssl_sample.c: smp_fetch_ssl_fc_unique_id(), smp_fetch_ssl_fc_session_key()"]
-vtc = ["reg-tests/ssl/tls12_0rtt_stateful.vtc", "reg-tests/ssl/tls12_0rtt_stateless.vtc", "reg-tests/ssl/tls13_0rtt_stateful.vtc", "reg-tests/ssl/tls13_0rtt_stateless.vtc", "reg-tests/ssl/ssl_generate_certificate.vtc", "reg-tests/ssl/ssl_conn_samples.vtc"]
+vtc = ["reg-tests/ssl/tls12_0rtt_stateful.vtc", "reg-tests/ssl/tls12_0rtt_stateless.vtc", "reg-tests/ssl/ssl_generate_certificate.vtc"]
 details = """
 Split from tls-details. `allow-0rtt` on bind and server lines, over TCP and then QUIC: what C takes as early data and when, wait-for-handshake and its 425, ssl_fc_has_early, the Early-Data header, replay protection as OpenSSL has it (stateful tickets, which are used once, against stateless ones),
 to servers only what C sends early and what happens when the server refuses it. `add ssl crt-list` takes `allow-0rtt` with a warning and offers no early data: bring it in line.
@@ -13,4 +13,5 @@ generate-certificates with ca-sign-file and ca-sign-pass: which names, the cache
 ssl_fc_unique_id and ssl_bc_unique_id (the Finished messages, recomputed from the transcript and the key log), ssl_fc_session_key and ssl_bc_session_key where no line allows TLS 1.3 (ssl/ssl_conn_samples.vtc needs both).
 Order: early data from clients over TCP with its four tests, generated certificates, the samples, early data to servers, QUIC. Hand in what is proven if QUIC grows large.
 Proof: compare-tls-handshakes, `openssl s_client -early_data`, early data split over records and larger than the limit; replayed first flights; load and memory.
+Early data to servers, QUIC and what else was left: early-data-servers. ssl_conn_samples.vtc needs a ClientHello rustls does not send: tls-static-rsa.
 """

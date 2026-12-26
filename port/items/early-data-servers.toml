@@ -1,0 +1,17 @@
+title = "Early data to servers and over QUIC, and what tls-early-data left"
+status = "ready"
+priority = 6
+depends_on = ["tls-early-data"]
+touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/client/", "crates/hap-tls/src/server/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-proxy/src/tls/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_from_buf(), ssl_sock_handshake() of servers", "src/backend.c: connect_server(), early data", "src/quic_ssl.c: early data"]
+vtc = ["reg-tests/ssl/tls13_0rtt_stateful.vtc", "reg-tests/ssl/tls13_0rtt_stateless.vtc"]
+details = """
+`allow-0rtt` on a server line is accepted and nothing is sent early. Do what C does: when it sends early data to a server, which requests, what happens when the server refuses it (425, `retry-on 0rtt-rejected`), and the counters and samples of it.
+Both tests fail only in their first part with early data on both sides (x-early-rcvd-test).
+Then: a client which never finishes the handshake of its early data is logged `CD`/`cD` with fc_err 0, where C says `CL`/`cL` and a handshake error.
+QUIC bind lines with `allow-0rtt` or `generate-certificates` refuse the start: early data from clients and to servers there. crates/hap-proxy/src/quic/ belongs to other items as well; hand in the TCP part first.
+CA keys of `ca-sign-file` other than RSA, P-256 and P-384 refuse the start. The session_key samples refuse the start where a line allows TLS 1.3.
+Look at `tune.ssl.cachesize 0`: rustls takes early data only for sessions it keeps (read, not run).
+Proof: scripts/earlydata.py of compare-tls-handshakes, extended by a server that takes, refuses, stalls or closes; load and memory.
+"""
