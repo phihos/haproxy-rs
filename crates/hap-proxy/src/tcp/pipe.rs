@@ -127,6 +127,9 @@ struct End {
     /// What it has sent and is in a pipe of the kernel, on its way to the
     /// other. Nothing more is read while there is some.
     spliced: Option<KernelPipe>,
+    /// Writing a pipe to it has failed with nothing left to read from it: as
+    /// in C, that shows only when there is more to send.
+    unnoticed: bool,
     /// Its socket, where it can be spliced.
     handle: Option<SpliceHandle>,
     /// Under which condition what it sends is spliced.
@@ -522,6 +525,10 @@ impl Pipe {
     /// something happened.
     fn poll_drain(&mut self, side: Side, cx: &mut Context<'_>) -> bool {
         let (end, peer) = self.ends(side);
+        if end.unnoticed && !peer.all_gone() {
+            self.error(side);
+            return true;
+        }
         let (Some(pipe), Some(handle)) = (&mut peer.spliced, &end.handle) else {
             return false;
         };
@@ -542,6 +549,12 @@ impl Pipe {
                 if !end.timeouts.independent {
                     end.last_read = Some(Instant::now());
                 }
+                true
+            }
+            Poll::Ready(Err(_)) if end.eos => {
+                end.unnoticed = true;
+                end.blocked = None;
+                peer.spliced = None;
                 true
             }
             Poll::Ready(Err(_)) => {
