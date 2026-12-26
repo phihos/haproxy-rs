@@ -9,6 +9,7 @@ use hap_http::message::{Block, Field, LineFlags, Message, RequestLine};
 use hap_http::method::Method;
 
 use super::context::CheckContext;
+use crate::cli::errors::stream_flags as flag;
 
 /// A request as it is written.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub struct Request {
     pub bytes: Vec<u8>,
     /// Its method is `HEAD`, so the response has no body.
     pub head: bool,
+    /// `H1S_F_*` of the stream which sends it, for `show errors`.
+    pub stream: u32,
     /// What it says, for a protocol which writes it otherwise.
     pub parts: Option<Box<Parts>>,
 }
@@ -132,6 +135,16 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
     // Without a header of the rules the connection is to be closed, which
     // HTTP/1.0 does unsaid.
     let (close, keep_alive) = connection.unwrap_or((true, false));
+    let head_method = parts.method == b"HEAD";
+    let mut stream = flag::EOM_SENT | flag::HAVE_O_CONN | flag::HAVE_CLEN;
+    stream |= if !close && (version_11 || keep_alive) {
+        flag::WANT_KAL
+    } else {
+        flag::WANT_CLO
+    };
+    if head_method {
+        stream |= flag::BODYLESS_RESP;
+    }
     if version_11 && close {
         add(b"connection", b"close");
     } else if !version_11 && keep_alive {
@@ -144,7 +157,8 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
     bytes.extend_from_slice(&parts.body);
     Request {
         bytes,
-        head: parts.method == b"HEAD",
+        head: head_method,
+        stream,
         parts: None,
     }
 }

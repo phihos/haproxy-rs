@@ -316,3 +316,33 @@ fn trailers_wait_while_the_caller_holds_the_body() {
     parser.set_held(false);
     assert!(parser.parse(&mut buffer, &mut msg, 4).is_err());
 }
+
+#[test]
+fn errors_say_what_show_errors_needs() {
+    let error = request(Options::default(), "GET / HTTP/1.1\r\nfo o: 1\r\n\r\n").unwrap_err();
+    assert!(!error.in_body && !error.unmarked && error.overtaken == 0);
+    let chunked = "POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n";
+    assert!(request(Options::default(), chunked).unwrap_err().in_body);
+    let websocket = "GET / HTTP/1.1\r\nconnection: upgrade\r\nupgrade: websocket\r\n\r\n";
+    assert!(request(Options::default(), websocket).unwrap_err().unmarked);
+    // A key let pass is recorded, then the other violation again.
+    let options = Options {
+        accept: Violations(Violations::WEBSOCKET_KEY.0 | Violations::URL_NON_ASCII.0),
+        ..Options::default()
+    };
+    let both = websocket.replace("GET /", "GET /\u{e9}");
+    let (parsed, _) = request(options, &both).expect("accepted");
+    assert_eq!(parsed.overtaken, 1);
+}
+
+#[test]
+fn a_response_below_100_ends_without_another_head() {
+    let options = Options {
+        accept: Violations::STATUS_SHORT,
+        ..Options::default()
+    };
+    let mut parser = Parser::response(options, Method::Get, None);
+    let (_, msg) =
+        run(&mut parser, "HTTP/1.1 1 OK\r\ncontent-length: 0\r\n\r\n").expect("accepted");
+    assert!(parser.is_done() && msg.eom());
+}

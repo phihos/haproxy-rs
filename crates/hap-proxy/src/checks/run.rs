@@ -172,6 +172,10 @@ pub struct Run<'a, R: Recorder> {
     parser: Option<Parser>,
     unparsed: Vec<u8>,
     invalid: bool,
+    /// What the request sent says of its stream, and how much of the answer
+    /// has been taken, both for `show errors`.
+    asked: u32,
+    taken: usize,
     /// Nothing has been read since the last send or connect.
     must_read: bool,
     /// Where an agent check goes.
@@ -267,6 +271,8 @@ impl<'a, R: Recorder> Run<'a, R> {
             must_read: true,
             agent: None,
             broken: None,
+            asked: 0,
+            taken: 0,
         }
     }
 
@@ -937,6 +943,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         let bytes = |bytes| Request {
             bytes,
             head: false,
+            stream: 0,
             parts: None,
         };
         match send {
@@ -999,6 +1006,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         self.ctx.received.clear();
         self.reset_response();
+        self.asked = request.stream;
         self.must_read = true;
         if self.http() {
             let method = if request.head {
@@ -1109,6 +1117,10 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     fn parse(&mut self, got: &[u8]) {
+        // An empty buffer starts over.
+        if self.unparsed.is_empty() {
+            self.taken = 0;
+        }
         self.unparsed.extend_from_slice(got);
         let limit = self.shared.message_capacity();
         let (Some(parser), Some(message)) = (&mut self.parser, &mut self.ctx.response) else {
@@ -1117,9 +1129,42 @@ impl<'a, R: Recorder> Run<'a, R> {
         if self.invalid {
             return;
         }
-        match parser.parse(&mut self.unparsed, message, limit) {
+        let parsed = parser.parse(&mut self.unparsed, message, limit);
+        let (at, error, overtaken) = match &parsed {
+            Ok(parsed) => (parsed.capture, None, parsed.overtaken),
+            Err(error) => (Some(error.at), Some(*error), error.overtaken),
+        };
+        self.shared
+            .error_count
+            .fetch_add(overtaken, Ordering::Relaxed);
+        if let Some(at) = at {
+            use crate::cli::errors::{self, stream_flags as flag};
+            let mut stream = self.asked;
+            if error.is_some_and(|error| !error.unmarked) {
+                stream |= flag::PARSING_ERROR;
+            }
+            let in_body = error.is_some_and(|error| error.in_body);
+            errors::capture(
+                self.shared,
+                &errors::Report {
+                    response: true,
+                    proxy: self.ctx.backend,
+                    other: errors::Other::Checks,
+                    server: Some(self.ctx.server),
+                    source: None,
+                    data: &self.unparsed,
+                    head: crate::h1::BUFFER_HEADER + self.taken,
+                    at,
+                    mux: errors::Mux::H1 {
+                        stream: errors::response_flags(stream, at.flags, in_body),
+                    },
+                },
+            );
+        }
+        match parsed {
             Ok(parsed) => {
                 self.unparsed.drain(..parsed.consumed);
+                self.taken += parsed.consumed;
                 if self.ctx.ended {
                     parser.end_of_input(message);
                 }

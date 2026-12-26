@@ -10,7 +10,7 @@ use hap_core::fingerprint::Fingerprint;
 
 use super::input::{self, Command as Line};
 use super::{
-    backends, cache, debug, dynamic,
+    backends, cache, debug, dynamic, errors,
     events::{self, Follow},
     filters, general, hardening, httpclient, patterns, peers, persistence, proxies, resolvers,
     servers, sessions, ssl, stats, tables, vars, wait,
@@ -155,6 +155,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     vars::COMMANDS,
     debug::COMMANDS,
     hardening::COMMANDS,
+    errors::COMMANDS,
     sessions::COMMANDS,
     httpclient::COMMANDS,
 ];

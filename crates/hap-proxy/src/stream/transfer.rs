@@ -4,6 +4,7 @@
 //! http_{request,response}_forward_body, http_return_srv_error
 
 use crate::checks::Observed;
+use crate::cli::errors as show_errors;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -35,7 +36,7 @@ use super::client::{Client, Request, RequestError, Response, SendError};
 use super::debug;
 use super::phases::{self, Intercept, ResponseRules};
 use super::queue::{self, Refusal, Retry};
-use super::upstream::{Sink, Source};
+use super::upstream::{Captured, Sink, Source};
 use super::{Outcome, Stream, options, tunnel};
 use crate::balance;
 use crate::filters::{Facts, Failed, Filters, Step, Which, analysers as ana};
@@ -165,6 +166,8 @@ struct Progress {
     /// An interim response has gone to the client, after which the request
     /// is not sent again.
     interim_sent: Cell<bool>,
+    /// `H1S_F_*` of what has been written of the request to an HTTP/1 server.
+    request_flags: u32,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
     /// What [`Request::hardening`] says, trailers included.
@@ -1154,6 +1157,7 @@ struct Written {
     upgrade_asked: bool,
     exchange: Exchange,
     server_name_at: Option<usize>,
+    request_flags: u32,
 }
 
 /// Sends the request and passes the response on. `None` if the request is to
@@ -1266,6 +1270,7 @@ async fn forward<C: Client>(
     let sent_method;
     let generated_key;
     let upgrade_asked;
+    let request_flags;
     let (mut head, mut server_name_at) = (Vec::new(), None);
     let written = replay.as_ref().and_then(|r| r.written.clone());
     match &mut server {
@@ -1281,6 +1286,7 @@ async fn forward<C: Client>(
                 generated_key = kept.generated_key;
                 upgrade_asked = kept.upgrade_asked;
                 server_name_at = kept.server_name_at;
+                request_flags = kept.request_flags;
             }
             None => {
                 if request_writer
@@ -1304,6 +1310,7 @@ async fn forward<C: Client>(
                 generated_key = request_writer.generated_key;
                 upgrade_asked = request_writer.upgrades();
                 server_name_at = request_writer.server_name_at;
+                request_flags = request_writer.stream_flags(&exchange);
                 // The method may have been changed by a rule.
                 sent_method = if head.starts_with(b"HEAD ") {
                     Method::Head
@@ -1320,6 +1327,7 @@ async fn forward<C: Client>(
                         upgrade_asked,
                         exchange: exchange.clone(),
                         server_name_at,
+                        request_flags,
                     });
                 }
             }
@@ -1329,6 +1337,7 @@ async fn forward<C: Client>(
             sent_method = line.map_or(method, |line| line.method);
             upgrade_asked = line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
             generated_key = None;
+            request_flags = 0;
         }
     }
     // Named anew for each attempt: a request sent again may go elsewhere.
@@ -1356,6 +1365,12 @@ async fn forward<C: Client>(
     let attempts_left = stream.record.retries < stream.max_retries();
     let progress = Progress {
         upgrade_asked,
+        request_flags: request_flags
+            | if server_name_at.is_some() {
+                show_errors::stream_flags::HAVE_SRV_NAME
+            } else {
+                0
+            },
         body_follows_head: !client.drains(),
         retry_on,
         ..Progress::default()
@@ -1601,6 +1616,12 @@ async fn forward<C: Client>(
                     RequestError::Closed | RequestError::Reset
                 )))
             );
+            // A connection whose request cannot be read further carries no
+            // other one.
+            let client_broken = matches!(
+                upload,
+                Some(Err(UploadError::Client(RequestError::Invalid(_))))
+            );
             match upload {
                 Some(Err(UploadError::Client(error))) => stream.end(match error {
                     RequestError::Closed | RequestError::Reset => b"CL",
@@ -1639,7 +1660,7 @@ async fn forward<C: Client>(
                     || progress.request_done.get() && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
-            if client_closed {
+            if client_closed || client_broken && !client.split().1.multiplexed() {
                 Outcome::Close
             } else {
                 // What the server will not take, or the client is late with,
@@ -2555,6 +2576,58 @@ fn interim_accepted(backend: &Proxy, shared: &Shared) -> bool {
             .allows(Violations::HTTP10_STATUS_1XX)
 }
 
+/// What records, for `show errors`, what is wrong with the server's response.
+fn errors_of_response(
+    stream: &Stream<'_>,
+    progress: &Progress,
+    back: &Exchange,
+) -> impl FnOnce(&Captured<'_>) + use<> {
+    use show_errors::stream_flags as flag;
+    let shared = stream.shared.clone();
+    let (backend, frontend) = (stream.backend, stream.session.frontend);
+    let server = stream.server;
+    let source = stream.session.connection.source;
+    let mut flags = progress.request_flags & !(flag::WANT_KAL | flag::WANT_CLO | flag::WANT_TUN);
+    flags |= match back.want {
+        Want::KeepAlive => flag::WANT_KAL,
+        Want::Close => flag::WANT_CLO,
+        Want::Tunnel => flag::WANT_TUN,
+    };
+    if stream.record.reused {
+        flags |= flag::NOT_FIRST;
+    }
+    if progress.request_sent.get() {
+        flags |= flag::EOM_SENT;
+    }
+    move |captured: &Captured<'_>| {
+        let in_body = captured.refused.is_some_and(|error| error.in_body);
+        let flags = show_errors::response_flags(flags, captured.at.flags, in_body);
+        shared
+            .error_count
+            .fetch_add(captured.overtaken, Ordering::Relaxed);
+        let refused = captured
+            .refused
+            .filter(|error| !error.unmarked)
+            .map_or(0, |_| flag::PARSING_ERROR);
+        show_errors::capture(
+            &shared,
+            &show_errors::Report {
+                response: true,
+                proxy: backend,
+                other: show_errors::Other::Proxy(frontend),
+                server,
+                source,
+                data: captured.data,
+                head: captured.head,
+                at: captured.at,
+                mux: show_errors::Mux::H1 {
+                    stream: flags | refused,
+                },
+            },
+        );
+    }
+}
+
 // Every wait is `parked!`, which drops the borrow of the stream the request's side takes meanwhile.
 #[allow(clippy::await_holding_refcell_ref)]
 async fn receive_response<'r>(
@@ -2683,7 +2756,8 @@ async fn receive_response<'r>(
         let held = log::payload(&stream.response);
         source.set_held(held_back > 0);
         let room = (shared.payload_limit() + stream.response.grown()).saturating_sub(used);
-        let parsed = source.parse(&mut stream.response, room);
+        let record = errors_of_response(stream, progress, back);
+        let parsed = source.parse(&mut stream.response, room, record);
         // What refused a message is what the log is to name.
         stream.hardening[1] = Some(source.hardening_report());
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;

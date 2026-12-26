@@ -259,6 +259,28 @@ impl Writer {
         self.progress == Progress::Done
     }
 
+    /// The flags C's stream has for what it has written (`H1S_F_*`), as
+    /// `show errors` prints them.
+    pub fn stream_flags(&self, ex: &Exchange) -> u32 {
+        use crate::cli::errors::stream_flags as flag;
+        let want = match ex.want {
+            Want::KeepAlive => flag::WANT_KAL,
+            Want::Close => flag::WANT_CLO,
+            Want::Tunnel => flag::WANT_TUN,
+        };
+        [
+            (self.have_connection, flag::HAVE_O_CONN),
+            (self.have_length, flag::HAVE_CLEN),
+            (self.have_chunked, flag::HAVE_CHNK),
+            (self.have_ws_key, flag::HAVE_WS_KEY),
+            (self.progress == Progress::Done, flag::EOM_SENT),
+            (ex.bodyless_response, flag::BODYLESS_RESP),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .fold(want, |flags, (_, bit)| flags | bit)
+    }
+
     pub fn is_tunnel(&self) -> bool {
         self.progress == Progress::Tunnel
     }

@@ -164,6 +164,9 @@ pub trait Client {
 
     fn split(&mut self) -> (Self::Request<'_>, Self::Response<'_>);
 
+    /// The stream is over, with `backend` as the last it had.
+    fn served_by(&mut self, _backend: usize) {}
+
     /// Takes note of what has arrived behind a request which asks for a
     /// tunnel, so that an answer of the proxy's own closes the connection:
     /// those bytes are the tunnel's and not a next request.

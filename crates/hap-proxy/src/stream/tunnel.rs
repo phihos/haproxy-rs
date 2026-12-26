@@ -234,7 +234,7 @@ async fn down(
             let parsed = parser
                 .parse(&mut server.buffer, &mut message, shared.payload_limit())
                 .map_err(|_| Broken::Server)?;
-            server.buffer.drain(..parsed.consumed);
+            server.consume(parsed.consumed);
             bytes.set(bytes.get() + log::payload(&message));
             client
                 .send(&mut message, 0, None)

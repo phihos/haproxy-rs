@@ -304,7 +304,8 @@ pub(super) fn response(
     .map_err(|_| Refused(400))?;
     add_headers(out, &head.fields)?;
     // interim responses do not end the message
-    if *done && (status >= 200 || status == 101) {
+    // Below 100 there is no interim response either: nothing follows.
+    if *done && (status >= 200 || status == 101 || status < 100) {
         out.set_eom();
     }
     Ok(Converted::Added)

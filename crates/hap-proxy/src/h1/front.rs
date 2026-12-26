@@ -2,12 +2,13 @@
 //! the connection mode.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
-use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
@@ -33,8 +34,13 @@ pub struct Front {
     pub parser: Parser,
     pub exchange: Exchange,
     /// The parser has refused the body of a request, which the mux counts as a
-    /// glitch of the client.
-    pub refused_body: bool,
+    /// glitch of the client and `show errors` keeps.
+    pub refused_body: Option<Box<Refused>>,
+    /// The backend of the last stream.
+    pub backend: usize,
+    /// [`Writer::stream_flags`] as last known before a body was refused: the
+    /// answer to that is not to show in them.
+    sent_flags: Cell<u32>,
     /// Of the response being written.
     output: Writer,
     /// What parsing may add to a message.
@@ -58,7 +64,9 @@ impl Front {
             writer,
             splice: None,
             parser,
-            refused_body: false,
+            refused_body: None,
+            backend: 0,
+            sent_flags: Cell::new(0),
             exchange: Exchange::default(),
             output: Writer::new(true),
             limit,
@@ -106,10 +114,19 @@ impl Client for Front {
     type Request<'a> = H1Request<'a>;
     type Response<'a> = H1Response<'a>;
 
+    fn served_by(&mut self, backend: usize) {
+        self.backend = backend;
+    }
+
     fn split(&mut self) -> (H1Request<'_>, H1Response<'_>) {
         if let Some(key) = self.parser.websocket_key() {
             self.output.ws_key = key;
         }
+        if self.refused_body.is_none() {
+            self.sent_flags
+                .set(self.output.stream_flags(&self.exchange));
+        }
+        let refused = Rc::new(Cell::new(self.refused_body.is_some()));
         let request = H1Request {
             read: 0,
             splice: self.splice.as_ref(),
@@ -119,6 +136,8 @@ impl Client for Front {
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
+            sent_flags: &self.sent_flags,
+            refused: refused.clone(),
         };
         let response = H1Response {
             splice: self.splice.as_ref(),
@@ -129,6 +148,8 @@ impl Client for Front {
             buffer: Vec::new(),
             more: self.more.as_deref(),
             no_delay: &mut self.no_delay,
+            sent_flags: &self.sent_flags,
+            refused,
         };
         (request, response)
     }
@@ -174,6 +195,15 @@ fn streams_events(message: &Message) -> bool {
         })
 }
 
+/// A body which the parser has refused, with what it was looking at.
+pub struct Refused {
+    pub error: ParseError,
+    pub data: Vec<u8>,
+    pub head: usize,
+    /// `H1S_F_*` of what had been written to the client.
+    pub stream: u32,
+}
+
 pub struct H1Request<'a> {
     read: usize,
     splice: Option<&'a SpliceHandle>,
@@ -183,7 +213,9 @@ pub struct H1Request<'a> {
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
-    refused_body: &'a mut bool,
+    refused_body: &'a mut Option<Box<Refused>>,
+    sent_flags: &'a Cell<u32>,
+    refused: Rc<Cell<bool>>,
 }
 
 impl H1Request<'_> {
@@ -213,10 +245,21 @@ impl Request for H1Request<'_> {
                         (self.limit + message.grown()).saturating_sub(message.used()),
                     )
                     .map_err(|error| {
-                        *self.refused_body = true;
+                        // A body which is read again is refused again, and is
+                        // recorded once.
+                        self.refused.set(true);
+                        let stream = self.sent_flags.get();
+                        self.refused_body.get_or_insert_with(|| {
+                            Box::new(Refused {
+                                error,
+                                data: self.reader.buffer.clone(),
+                                head: self.reader.head(),
+                                stream,
+                            })
+                        });
                         RequestError::Invalid(error.status)
                     })?;
-                self.reader.buffer.drain(..parsed.consumed);
+                self.reader.consume(parsed.consumed);
                 if parsed.consumed != 0 {
                     return Ok(());
                 }
@@ -313,6 +356,9 @@ pub struct H1Response<'a> {
     buffer: Vec<u8>,
     more: Option<&'a AtomicBool>,
     no_delay: &'a mut bool,
+    sent_flags: &'a Cell<u32>,
+    /// A body has been refused.
+    refused: Rc<Cell<bool>>,
 }
 
 impl Response for H1Response<'_> {
@@ -354,6 +400,9 @@ impl Response for H1Response<'_> {
         if let Some(more) = self.more {
             let wait = !*self.no_delay && self.writer.expects_more(self.exchange);
             more.store(wait, Ordering::Relaxed);
+        }
+        if !self.refused.get() {
+            self.sent_flags.set(self.writer.stream_flags(self.exchange));
         }
         let sent = write_all(self.io, &self.buffer, inactivity).await;
         if let Some(more) = self.more {

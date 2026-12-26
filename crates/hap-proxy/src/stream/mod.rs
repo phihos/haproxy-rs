@@ -552,6 +552,7 @@ impl<'a> Stream<'a> {
                 }
             }
         };
+        client.served_by(self.backend);
         filtering::end(&mut self).await;
         // What came for a tunnel which did not stand was still received.
         let early = client.split().0.early().min(self.request.free_data());

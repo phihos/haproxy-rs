@@ -81,6 +81,8 @@ pub struct ProxyState {
     pub(crate) cookies: persistence::Cookies,
     /// `be-unpublished`, `unpublish backend`: switching rules pass it by.
     pub unpublished: AtomicBool,
+    /// What `show errors` has of it.
+    pub(crate) captures: crate::cli::errors::Captures,
 }
 
 /// Whether a frontend's listeners accept.
@@ -123,6 +125,7 @@ impl ProxyState {
             cookies: persistence::Cookies::new(proxy),
             unpublished: AtomicBool::new(proxy.unpublished),
             to_purge: AtomicBool::new(false),
+            captures: Default::default(),
         }
     }
 
@@ -263,6 +266,9 @@ pub struct Shared {
     pub cli_paused: AtomicBool,
     /// Told when a connection ends.
     pub released: Notify,
+    /// Messages refused or captured so far, which numbers them
+    /// (`error_snapshot_id`).
+    pub error_count: AtomicU32,
     /// Client connections of all proxies (`actconn`).
     pub connections: Arc<AtomicU32>,
     /// Connections of `stats socket` lines.

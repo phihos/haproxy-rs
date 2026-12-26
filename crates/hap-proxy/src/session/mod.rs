@@ -13,16 +13,18 @@ use std::time::Duration;
 
 use hap_config::proxy::Mode;
 use hap_config::proxy::options::Flags;
-use hap_http::h1::{LiveHardening, Options, ParseError, Parser};
+use hap_http::h1::{LiveHardening, MsgFlags, Options, ParseError, Parser, Snapshot};
 use hap_http::message::Message;
+use hap_http::method::Method;
 use hap_net::{Tlv, Transport};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
 use tokio::time::{Instant, sleep_until};
 
+use crate::cli::errors as show_errors;
 use crate::errors;
-use crate::h1::{Front, ReadError, Reader, client_modes, client_violations, write_all};
+use crate::h1::{Front, ReadError, Reader, Refused, client_modes, client_violations, write_all};
 use crate::h2;
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, is_untrusted};
@@ -213,13 +215,93 @@ pub(crate) fn now() -> (i64, u32) {
         .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_micros()))
 }
 
+/// The same for a body which was refused once the stream had its backend.
+fn capture_body(
+    shared: &Shared,
+    session: &Session,
+    (first, backend): (bool, usize),
+    refused: Refused,
+) {
+    use crate::cli::errors::stream_flags as flag;
+    shared
+        .error_count
+        .fetch_add(refused.error.overtaken, Ordering::Relaxed);
+    let mut stream = refused.stream | flag::PARSING_ERROR;
+    if !first {
+        stream |= flag::NOT_FIRST;
+    }
+    show_errors::capture(
+        shared,
+        &show_errors::Report {
+            response: false,
+            proxy: session.frontend,
+            other: show_errors::Other::Proxy(backend),
+            server: None,
+            source: session.connection.source,
+            data: &refused.data,
+            head: refused.head,
+            at: refused.error.at,
+            mux: show_errors::Mux::H1 { stream },
+        },
+    );
+}
+
+/// Keeps for `show errors` what the parser says of a request head which it
+/// refused or accepted in spite of a violation.
+fn capture_request(
+    shared: &Shared,
+    session: &Session,
+    front: &Front,
+    (first, upgraded): (bool, Option<usize>),
+    (at, refused): (Snapshot, Option<ParseError>),
+) {
+    use crate::cli::errors::stream_flags as flag;
+    if let Some(error) = refused {
+        shared
+            .error_count
+            .fetch_add(error.overtaken, Ordering::Relaxed);
+    }
+    // The mode of the connection is set once a head is taken.
+    let framing = refused.is_some_and(|error| error.in_body);
+    let kept = at.flags.has(MsgFlags::VER_11 | MsgFlags::CONN_KAL);
+    let closes = framing && (!kept || at.flags.has(MsgFlags::CONN_CLO));
+    let mut stream = if closes {
+        flag::WANT_CLO
+    } else {
+        flag::WANT_KAL
+    };
+    if !first {
+        stream |= flag::NOT_FIRST;
+    }
+    if refused.is_some_and(|error| !error.unmarked) {
+        stream |= flag::PARSING_ERROR;
+    }
+    if framing && front.parser.method() == Some(Method::Head) {
+        stream |= flag::BODYLESS_RESP;
+    }
+    show_errors::capture(
+        shared,
+        &show_errors::Report {
+            response: false,
+            proxy: session.frontend,
+            other: upgraded.map_or(show_errors::Other::None, show_errors::Other::Proxy),
+            server: None,
+            source: session.connection.source,
+            data: &front.reader.buffer,
+            head: front.reader.head(),
+            at,
+            mux: show_errors::Mux::H1 { stream },
+        },
+    );
+}
+
 /// Waits for a request head, with `timeout http-request`, `http-keep-alive`
 /// and `client` as C arms them.
 async fn read_request(
     shared: &Shared,
     front: &mut Front,
     session: &mut Session,
-    first: bool,
+    (first, upgraded): (bool, Option<usize>),
     mux: Mux,
     give_up: Option<Instant>,
 ) -> Request {
@@ -283,9 +365,22 @@ async fn read_request(
             );
             match parsed {
                 Ok(parsed) => {
-                    front.reader.buffer.drain(..parsed.consumed);
+                    if let Some(at) = parsed.capture {
+                        shared
+                            .error_count
+                            .fetch_add(parsed.overtaken, Ordering::Relaxed);
+                        capture_request(shared, session, front, (first, upgraded), (at, None));
+                    }
+                    front.reader.consume(parsed.consumed);
                 }
-                Err(ParseError { status, .. }) => {
+                Err(error @ ParseError { status, .. }) => {
+                    capture_request(
+                        shared,
+                        session,
+                        front,
+                        (first, upgraded),
+                        (error.at, Some(error)),
+                    );
                     return Request::Refused {
                         status,
                         termination: *b"PR",
@@ -576,7 +671,17 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         front.reset(Parser::request(options));
         front.reader.read_at_most(shared.head_read_limit());
         let give_up = upgrade.as_ref().and_then(|(_, deadline, ..)| *deadline);
-        let request = read_request(&shared, &mut front, &mut session, first, mux, give_up).await;
+        // What a TCP stream turned into this one had chosen already.
+        let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
+        let request = read_request(
+            &shared,
+            &mut front,
+            &mut session,
+            (first, upgraded),
+            mux,
+            give_up,
+        )
+        .await;
         front.reader.read_at_most(usize::MAX);
         let message = match request {
             Request::Head(message) => message,
@@ -675,7 +780,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         }
         let outcome = stream.run(&mut front).await;
         // `h1_report_glitch`
-        if std::mem::take(&mut front.refused_body) {
+        if let Some(refused) = front.refused_body.take() {
+            let backend = front.backend;
+            capture_body(&shared, &session, (first, backend), *refused);
             session.glitches.fetch_add(1, Ordering::Relaxed);
             session.counters.count(Event::Glitches(1), shared.clock);
         }

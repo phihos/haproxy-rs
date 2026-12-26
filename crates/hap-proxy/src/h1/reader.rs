@@ -7,6 +7,11 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{Instant, timeout, timeout_at};
 
+/// `sizeof(struct htx)`
+pub(crate) const BUFFER_HEADER: usize = 40;
+/// C: h1_recv
+const SMALL_REST: usize = 128;
+
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
@@ -23,6 +28,8 @@ pub struct Reader<R> {
     capacity: usize,
     /// The most one read takes.
     most: usize,
+    /// Bytes taken from the front since the buffer was last empty.
+    taken: usize,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
 }
@@ -34,6 +41,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             buffer: Vec::new(),
             capacity,
             most: capacity,
+            taken: 0,
             errno: None,
         }
     }
@@ -58,6 +66,28 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         self.io
     }
 
+    /// Drops the first `n` bytes, which have been parsed.
+    pub fn consume(&mut self, n: usize) {
+        self.buffer.drain(..n);
+        self.taken = if self.buffer.is_empty() {
+            0
+        } else {
+            self.taken + n
+        };
+    }
+
+    /// Where the unparsed bytes start in the buffer C would hold them in,
+    /// which `show errors` tells: behind the header of a message and what has
+    /// been taken since it was last empty.
+    pub fn head(&self) -> usize {
+        BUFFER_HEADER
+            + if self.buffer.is_empty() {
+                0
+            } else {
+                self.taken
+            }
+    }
+
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
@@ -70,11 +100,18 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             // rather than spin.
             std::future::pending::<()>().await;
         }
+        let rest = self.buffer.len();
         self.buffer.reserve(room.min(self.capacity));
         let mut limited = (&mut self.io).take(room as u64);
         match limited.read_buf(&mut self.buffer).await {
             Ok(0) => Err(ReadError::Closed),
-            Ok(n) => Ok(n),
+            Ok(n) => {
+                // C moves a small rest back to the front before it reads.
+                if rest < SMALL_REST {
+                    self.taken = 0;
+                }
+                Ok(n)
+            }
             Err(error) => {
                 self.errno = error.raw_os_error();
                 Err(ReadError::Failed)

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, Snapshot};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{ReadHalf, WriteHalf};
@@ -52,6 +52,17 @@ pub(super) enum Source<'a> {
     },
 }
 
+/// Something of an HTTP/1 response which `show errors` is to have.
+pub(super) struct Captured<'a> {
+    pub at: Snapshot,
+    /// Set where the response is refused.
+    pub refused: Option<ParseError>,
+    /// See [`hap_http::h1::Parsed::overtaken`].
+    pub overtaken: u32,
+    pub data: &'a [u8],
+    pub head: usize,
+}
+
 /// What one look for more of the response took.
 pub(super) struct Parsed {
     /// Something of what was waiting.
@@ -61,13 +72,30 @@ pub(super) struct Parsed {
 impl Source<'_> {
     /// Moves what has arrived into `message`, `limit` bytes of payload at
     /// most. An error is a response which cannot be taken.
-    pub fn parse(&mut self, message: &mut Message, limit: usize) -> Result<Parsed, ()> {
+    pub fn parse(
+        &mut self,
+        message: &mut Message,
+        limit: usize,
+        record: impl FnOnce(&Captured<'_>),
+    ) -> Result<Parsed, ()> {
         match self {
             Source::H1 { reader, parser, .. } => {
-                let parsed = parser
-                    .parse(&mut reader.buffer, message, limit)
-                    .map_err(|_| ())?;
-                reader.buffer.drain(..parsed.consumed);
+                let parsed = parser.parse(&mut reader.buffer, message, limit);
+                let (at, error, overtaken) = match &parsed {
+                    Ok(parsed) => (parsed.capture, None, parsed.overtaken),
+                    Err(error) => (Some(error.at), Some(*error), error.overtaken),
+                };
+                if let Some(at) = at {
+                    record(&Captured {
+                        at,
+                        refused: error,
+                        overtaken,
+                        data: &reader.buffer,
+                        head: reader.head(),
+                    });
+                }
+                let parsed = parsed.map_err(|_| ())?;
+                reader.consume(parsed.consumed);
                 Ok(Parsed {
                     consumed: parsed.consumed,
                 })

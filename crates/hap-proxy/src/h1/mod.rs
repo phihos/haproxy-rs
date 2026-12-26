@@ -8,7 +8,8 @@ mod reader;
 mod tests;
 
 pub use encode::{Exchange, Modes, Want, WriteError, Writer};
-pub use front::Front;
+pub use front::{Front, Refused};
+pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};
 
 use hap_config::global::Global;

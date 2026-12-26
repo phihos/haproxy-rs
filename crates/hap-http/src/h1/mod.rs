@@ -53,6 +53,30 @@ pub struct ParseError {
     /// Status of the error response: what the request earns, 502 for a response.
     pub status: u16,
     pub at: Snapshot,
+    /// Records made in the same call before this one, which takes their
+    /// place.
+    pub overtaken: u32,
+    /// It is in the body or the trailers, so the head was taken.
+    pub in_body: bool,
+    /// C records it before it marks the message as refused: a missing
+    /// websocket key.
+    pub unmarked: bool,
+}
+
+impl Parsed {
+    fn record(&mut self, snapshot: Snapshot) {
+        self.overtaken += u32::from(self.capture.is_some());
+        self.capture = Some(snapshot);
+    }
+}
+
+impl ParseError {
+    fn of_body(self) -> ParseError {
+        ParseError {
+            in_body: true,
+            ..self
+        }
+    }
 }
 
 /// What a call did.
@@ -64,6 +88,8 @@ pub struct Parsed {
     pub congested: bool,
     /// A violation that was accepted, to be recorded.
     pub capture: Option<Snapshot>,
+    /// Records which that one takes the place of.
+    pub overtaken: u32,
 }
 
 /// Parser of one message.
@@ -201,6 +227,9 @@ impl Parser {
         ParseError {
             status,
             at: self.snapshot(position),
+            overtaken: 0,
+            in_body: false,
+            unmarked: false,
         }
     }
 
@@ -274,6 +303,21 @@ impl Parser {
         limit: usize,
     ) -> Result<Parsed, ParseError> {
         let mut parsed = Parsed::default();
+        self.parse_parts(input, out, limit, &mut parsed)
+            .map_err(|error| ParseError {
+                overtaken: parsed.overtaken + u32::from(parsed.capture.is_some()),
+                ..error
+            })?;
+        Ok(parsed)
+    }
+
+    fn parse_parts(
+        &mut self,
+        input: &mut [u8],
+        out: &mut Message,
+        limit: usize,
+        parsed: &mut Parsed,
+    ) -> Result<(), ParseError> {
         let mut room = limit;
         loop {
             let used = out.used();
@@ -281,13 +325,17 @@ impl Parser {
             match self.state {
                 State::Done => break,
                 State::Trailers => {
-                    let done = self.parse_trailers(&mut input[at..], at, out, room, &mut parsed)?;
+                    let done = self
+                        .parse_trailers(&mut input[at..], at, out, room, parsed)
+                        .map_err(ParseError::of_body)?;
                     if !done {
                         break;
                     }
                 }
                 State::Data | State::ChunkSize | State::ChunkCrlf | State::Tunnel => {
-                    let taken = self.parse_body(&input[at..], at, out, room)?;
+                    let taken = self
+                        .parse_body(&input[at..], at, out, room)
+                        .map_err(ParseError::of_body)?;
                     parsed.consumed += taken;
                     if self.state < State::Trailers || taken == 0 && self.state == State::Tunnel {
                         parsed.congested = parsed.consumed < input.len()
@@ -296,14 +344,14 @@ impl Parser {
                     }
                 }
                 _ => {
-                    if !self.parse_head(&mut input[at..], at, out, room, &mut parsed)? {
+                    if !self.parse_head(&mut input[at..], at, out, room, parsed)? {
                         break;
                     }
                 }
             }
             room = room.saturating_sub(out.used().saturating_sub(used));
         }
-        Ok(parsed)
+        Ok(())
     }
 
     fn parse_body(
@@ -498,7 +546,8 @@ impl Parser {
         };
         self.check_head(method, out, parsed)?;
         if let Some(position) = self.ctx.captured {
-            parsed.capture = Some(self.snapshot(position));
+            // a websocket key which is let pass has been recorded already
+            parsed.record(self.snapshot(position));
         }
         parsed.consumed += len;
 
@@ -547,9 +596,12 @@ impl Parser {
         if flags.0 & websocket == websocket && !self.find_websocket_key(out) {
             let position = self.ctx.captured.unwrap_or(self.next);
             if !self.ctx.options.accept.allows(Violations::WEBSOCKET_KEY) {
-                return Err(self.error(400, position));
+                return Err(ParseError {
+                    unmarked: true,
+                    ..self.error(400, position)
+                });
             }
-            parsed.capture = Some(self.snapshot(position));
+            parsed.record(self.snapshot(position));
         }
         Ok(())
     }
