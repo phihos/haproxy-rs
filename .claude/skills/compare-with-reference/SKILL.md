@@ -304,3 +304,8 @@ older build goes into a directory of its own), or nearly every case differs.
 
 `scripts/flaky.py TEST SECONDS WORKERS ref=... main=... new=...` runs it in turn on copies of the binaries under one load. Two faults of ours passed for noise
 until at least 100 runs each were counted. Only a rate like the reference's is a race of the test.
+
+A test which starts a request and at once sends a CLI command (`client -start`, then `shell` with `socat`) races the
+two: its failure rate follows how fast the request is routed, so a debug build fails it more often than the
+reference. Count a release build before looking for a fault. Under several workers, tens of thousands of runs tell
+rates of a few percent apart; give `flaky.py` its time as a background command.

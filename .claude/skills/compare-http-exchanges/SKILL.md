@@ -324,6 +324,15 @@ or keeps a connection; `log` lines with `%ts` tell the rest. What the reference 
 - The `req.bytes_in` family gives 0 while the stream runs, rules included: C adds the counters up at its end.
 - An empty error file (`errorfile 408 /dev/null`) closes the client connection at once, keep-alive or not.
 
+Commands which end running streams (`shutdown sessions server`, `on-marked-down shutdown-sessions`): try every phase
+(queued, connecting, head awaited, body, upload, tunnel, response through with the request not). Compare the byte
+counts of the log line (they are lost if only added at the normal end), what a next request on the same connection
+gets, what the server sees (FIN or reset, a frame first) and the server's slot (`show stat`).
+
+To have a connect which hangs, give the server a listener with `listen(0)` which never accepts and fill it with one
+connection of your own; accept late to let the connect through, which shows whether something waits on time or on an
+event.
+
 ## Log lines
 
 ```sh
