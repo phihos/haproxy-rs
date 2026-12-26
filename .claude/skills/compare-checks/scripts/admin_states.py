@@ -4,7 +4,7 @@ warnings of each step and the final states of both must be equal.
     admin_states.py <reference haproxy> <our haproxy> <empty directory> <seed>
 """
 import subprocess,socket,sys,os,time,re,random,difflib
-D=sys.argv[3]; os.makedirs(D,exist_ok=True); os.chdir(D)
+BIN=[os.path.realpath(b) for b in sys.argv[1:3]]; D=os.path.realpath(sys.argv[3]); os.makedirs(D,exist_ok=True); os.chdir(D)
 CFG=f"""global
  stats socket {D}/s.sock level admin
  log stdout format raw local0
@@ -45,7 +45,7 @@ SV=['b/a','b/c','b/d','b/e','k/k','k/l']
 cmds=[]
 for _ in range(400):
     s=random.choice(SV); cmds.append(random.choice([f'set server {s} state '+random.choice(['ready','drain','maint'])]*6+[f'set server {s} weight '+random.choice(['0','1','50%'])]*2+[f'disable server {s}',f'enable server {s}']+(['set server b/c health '+random.choice(['up','down','stopping'])]*3)+['set server b/d addr 127.0.0.1 port 9']*(random.random()<.1)))
-r=[run(b,cmds) for b in sys.argv[1:3]]
+r=[run(b,cmds) for b in BIN]
 kinds={re.sub(r'[a-z]/[a-z]|\d+','N',l.split(' : ',1)[-1])[:110] for x in r[0] for l in x.split('\n') if 'WARNING' in l}
 bad=[(a,b) for a,b in zip(*r) if a!=b]
 print('seed',seed,'steps',len(cmds),'differ',len(bad),'kinds',len(kinds))
