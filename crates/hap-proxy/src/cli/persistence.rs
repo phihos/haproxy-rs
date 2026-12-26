@@ -94,20 +94,23 @@ pub(super) fn warn_of_equal_cookies(
         return;
     };
     let servers = addresses(shared, backend);
-    let Some(&(_, address, port)) = servers.iter().find(|s| s.0 == server) else {
+    let Some(&(_, address, _)) = servers.iter().find(|s| s.0 == server) else {
         return;
     };
     if address.is_unspecified() {
         return;
     }
-    for (other, their, their_port) in servers {
+    // Whether two addresses are one is asked with the ports of the `server`
+    // lines, which `set server ... port` leaves as they were in there.
+    let line_port = |at: usize| proxy.servers[at].address.port as u16;
+    for (other, their, _) in servers {
         if other == server || state.servers[other].settings().forced_maint {
             continue;
         }
         if their.is_unspecified() {
             return;
         }
-        if (their, their_port) == (address, port)
+        if (their, line_port(other)) == (address, line_port(server))
             || state.cookies.of(other).as_deref() != Some(&*cookie)
         {
             continue;
