@@ -212,6 +212,11 @@ def client(port, case, proc):
 
     def read(quiet):
         nonlocal got, closed
+        # The pause is kept after the end: whether the next write still
+        # succeeds goes by whether the proxy's reset has arrived.
+        if closed:
+            time.sleep(quiet)
+            return
         end = time.time() + 8
         while not closed and time.time() < end:
             conn.settimeout(quiet)
@@ -222,10 +227,12 @@ def client(port, case, proc):
             except OSError as e:
                 events.append("error " + type(e).__name__)
                 closed = True
+                time.sleep(quiet)
                 return
             if not part:
                 events.append("eof")
                 closed = True
+                time.sleep(quiet)
                 return
             got += part
 

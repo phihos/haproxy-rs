@@ -38,7 +38,7 @@ def response():
         body = out + b"0\r\n" + (b"x-t: v\r\n" if kind == "trailer" else b"") + b"\r\n"
     steps = [REQ]
     if status.startswith("1"):
-        steps += [(head + "\r\n").encode(), pick(0.0, 0.1), RESP]
+        steps += [(head + "\r\n").encode(), pick(0.0, 0.05), RESP]
     else:
         # Mostly in one piece: how DATA frames are cut goes by how the answer is read.
         whole = (head + "\r\n").encode() + body
@@ -109,19 +109,22 @@ def case(number):
     for n in range(count):
         frames_ += request(1 + 2 * n)
         if count > 1 and pick(False, True):
-            frames_.append(("wait", 0.1))
+            # Longer than the pause between an interim response and the final one.
+            frames_.append(("wait", 0.2))
     for _ in range(pick(0, 0, 1, 1, 2)):
         frames_.insert(R.randrange(len(frames_) + 1), out_of_place(pick(1, 1, 3)))
     if R.random() < 0.15:
         frames_.insert(R.randrange(1, len(frames_) + 1), rst(1, pick(0, 8, 2)))
     steps += frames_
+    # Whether a request which a reset or a close follows at once still reaches the
+    # server is a matter of timing.
     if window is not None:
         steps += [("wait", 0.2), wu(1, pick(5, 100000)), wu(0, 100000), settings((4, pick(1000, 65535)))]
     end = R.random()
     if end < 0.06:
         steps.append("SHUT")
     elif end < 0.1:
-        steps.append(pick("RESET", "CLOSE"))
+        steps += [("wait", 0.2), pick("RESET", "CLOSE")]
     elif end < 0.14:
         steps += [goaway(), ("wait", 0.2)]
     # Frames which follow each other go out at once: whether a second write still succeeds after
