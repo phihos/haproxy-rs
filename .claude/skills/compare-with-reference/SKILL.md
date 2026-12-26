@@ -309,3 +309,6 @@ A test which starts a request and at once sends a CLI command (`client -start`, 
 two: its failure rate follows how fast the request is routed, so a debug build fails it more often than the
 reference. Count a release build before looking for a fault. Under several workers, tens of thousands of runs tell
 rates of a few percent apart; give `flaky.py` its time as a background command.
+
+A script with many timed cases varies with the load in the same way: run it in turn, three times ours against the reference and three
+times the reference against itself. One clean batch of the reference proves nothing (0 of 1,000 differed once, then 44 to 94).
