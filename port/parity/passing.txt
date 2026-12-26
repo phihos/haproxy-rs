@@ -311,6 +311,8 @@ reg-tests/quic/tls13_resume_stateful.vtc
 reg-tests/quic/tls13_resume_stateless.vtc
 reg-tests/quic/tls13_ssl_crt-list_filters.vtc
 reg-tests/quic/unknown_version_backend.vtc
+reg-tests/resolvers/response_flag.vtc
+reg-tests/resolvers/tcp_fallback.vtc
 reg-tests/sample_fetches/acl.vtc
 reg-tests/sample_fetches/body_unaltered_msg.vtc
 reg-tests/sample_fetches/cond_set_var.vtc
@@ -346,6 +348,7 @@ reg-tests/server/cli_delete_dynamic_server.vtc
 reg-tests/server/cli_delete_server.vtc
 reg-tests/server/cli_purge_all_servers.vtc
 reg-tests/server/cli_purge_server.vtc
+reg-tests/server/cli_set_fqdn.vtc
 reg-tests/server/cli_set_server_name.vtc
 reg-tests/server/cli_set_ssl.vtc
 reg-tests/server/server_settings.vtc
