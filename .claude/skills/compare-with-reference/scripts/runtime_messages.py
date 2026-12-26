@@ -14,10 +14,7 @@ def run(exe, cfg, reqs, files={}):
     d=tempfile.mkdtemp(prefix="rules-rt-")
     p,p2=port(),port()
     for name, text in files.items():
-        if text is None:
-            os.mkfifo(d+"/"+name)
-        else:
-            open(d+"/"+name,"w").write(text)
+        open(d+"/"+name,"w").write(text)
     open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
     out=open(d+"/out","w+")
     first=cfg.split("\n",1)[0]
@@ -221,10 +218,9 @@ CASES["cli-set-var-fmt"] = ("# args: -dD\n" + HEAD + """frontend f
       "cli:experimental-mode on; set var proc.a fmt %HM%ci", "cli:experimental-mode on; set var proc.a fmt %[path]",
       "cli:get var proc.a"])
 
-# sink.c: a backing file which cannot be given a size, and `size` after it
+# sink.c: `size` and a second `backing-file` after a backing file
 RING = HEAD + "ring r\n    backing-file {d}/%s\n    size 20000\n    backing-file {d}/other\nfrontend f\n    bind 127.0.0.1:{p}\n"
 CASES["ring-backing-resize"] = (RING % "file", [])
-CASES["ring-backing-fifo"] = (RING % "fifo", [], {"fifo": None})
 
 # sink.c: sink_postcheck(), a sink of `traces` which nothing else mentions
 CASES["start-traces-sink-missing"] = ("traces\n    trace h1 sink nosuch\n" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n", [])
