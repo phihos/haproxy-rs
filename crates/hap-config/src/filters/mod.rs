@@ -133,25 +133,6 @@ impl FilterClass {
         classes.copied().find(|c| c.name().as_bytes() == name)
     }
 
-    /// Whether `filter-config` can declare one here. The others are only
-    /// anchors for `filter-sequence` until their filters exist.
-    pub(crate) fn is_implemented(self) -> bool {
-        matches!(
-            self,
-            FilterClass::Trace
-                | FilterClass::DecompRequest
-                | FilterClass::DecompResponse
-                | FilterClass::CacheStore
-                | FilterClass::Spoe
-                | FilterClass::Lua
-                | FilterClass::CompRequest
-                | FilterClass::CompResponse
-                | FilterClass::BwlimIn
-                | FilterClass::BwlimOut
-                | FilterClass::Fcgi
-        )
-    }
-
     /// Whether a proxy may have several instances (`FLT_CLS_FL_MULTI`).
     pub(crate) fn has_several(self) -> bool {
         !matches!(

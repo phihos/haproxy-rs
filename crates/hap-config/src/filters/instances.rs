@@ -118,7 +118,8 @@ pub(crate) fn finalize(
         // `filter-api downgrade-to-legacy` is for proxies which say nothing.
         let directives = proxy.filters.has_directives();
         if proxy.filters.legacy || downgraded && !directives {
-            proxy.filters.instances.clear();
+            // The implied instances stay, which `show filter` lists and
+            // nothing runs.
             cache::add_to_filter_lines(proxy);
             compression::add_to_filter_lines(proxy);
             decompression::add_to_filter_lines(proxy);
@@ -245,8 +246,7 @@ fn configure_one(
         }
         FilterClass::BwlimIn => (Direction::In, FilterClass::BwlimOut),
         FilterClass::BwlimOut => (Direction::Out, FilterClass::BwlimIn),
-        // Only `trace` is left of those `is_implemented()` lets through.
-        _ => {
+        FilterClass::Trace => {
             // The id is the name of a `trace` filter.
             let words: Vec<&[u8]> = [b"name", instance.id.as_slice()]
                 .into_iter()

@@ -332,7 +332,7 @@ fn config(line: &mut Line) -> Outcome {
         return Err(missing_argument(line));
     }
     let both = [b"'", keyword, b" ", class_name, b"' : "].concat();
-    let Some(class) = FilterClass::find(class_name).filter(|c| c.is_implemented()) else {
+    let Some(class) = FilterClass::find(class_name) else {
         let parts = [
             b"'",
             keyword,
@@ -409,20 +409,6 @@ fn config(line: &mut Line) -> Outcome {
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    let served = matches!(
-        class,
-        FilterClass::CompRequest
-            | FilterClass::CompResponse
-            | FilterClass::CacheStore
-            | FilterClass::Trace
-            | FilterClass::Lua
-            | FilterClass::BwlimIn
-            | FilterClass::BwlimOut
-    );
-    if !served {
-        let what = [b"filter-config ", class_name].concat();
-        line.context.not_served(&what);
-    }
     Ok(())
 }
 
