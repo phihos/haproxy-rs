@@ -144,3 +144,4 @@
 {"item": "messages-certificates", "refusals": {}, "lesson": "running the fuzzer on the build of main with the same seeds told in a minute that the three differences left were old, and that the branch had removed two"}
 {"item": "messages-rules", "refusals": {}, "lesson": "a check of the CLI said same because neither side had started: look at the reference's own output before believing a match; the second look found two gaps in filter-config"}
 {"item": "acme-dns", "refusals": {}, "lesson": "the item asked for five steps at once and one round did three: an item with a new protocol, key kinds and messages is three items"}
+{"item": "early-answer-rest", "refusals": {}, "lesson": "running the same seeds on the build of main showed within minutes that a difference was old and that the branch had made it rarer"}

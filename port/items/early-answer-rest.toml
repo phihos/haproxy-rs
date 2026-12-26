@@ -1,5 +1,5 @@
 title = "Early answers, second part: timeouts with half a body, a server that closes during an upload"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["early-answer-details", "term-events"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/front.rs"]
