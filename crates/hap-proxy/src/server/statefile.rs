@@ -98,6 +98,27 @@ fn server(run: &ServerState, loaded: &Loaded, slow_start: u32) {
     }
 }
 
+/// `srv_set_admin_flag(SRV_ADMF_RMAINT)` of a server which was applied.
+fn hold_unresolved(run: &ServerState, was_up: bool) {
+    run.change(|s| {
+        s.maint = true;
+        s.resolve_maint = true;
+        s.operational = Operational::Stopped;
+        s.warming = None;
+    });
+    let mut check = run.health.lock();
+    if check.enabled {
+        check.paused = true;
+        check.health = 0;
+    }
+    if was_up {
+        check.health = 0;
+        let mut counters = run.counters.lock();
+        counters.down_transitions += 1;
+        counters.last_change = epoch_seconds();
+    }
+}
+
 /// Before the trackers take over what the followed servers are.
 pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
     for (proxy, state) in proxies.iter().zip(states.iter()) {
@@ -107,8 +128,14 @@ pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
                 continue;
             };
             let run = &state.servers[number];
+            // Its name gives no address: `init-addr none` puts it into
+            // maintenance after the file has been applied.
+            let was = loaded.operational;
             let slow_start = configured.settings.slow_start;
             server(run, loaded, slow_start);
+            if configured.unresolved {
+                hold_unresolved(run, was != loaded::Operational::Stopped);
+            }
             let settings = run.settings();
             let weight = settings.usable().then_some(settings.weight);
             state.balancer.update(number, weight);

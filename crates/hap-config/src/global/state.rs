@@ -564,7 +564,11 @@ impl Servers {
         match (fqdn, configured.as_ref().filter(|n| !n.starts_with(b"_"))) {
             (Some(fqdn), Some(name)) => {
                 if *name != fqdn && fqdn_changed {
-                    server.address.fqdn = Some(fqdn);
+                    // `srv_set_fqdn()` changes nothing without `resolvers`;
+                    // the flag is set all the same.
+                    if server.settings.resolvers.is_some() {
+                        server.address.fqdn = Some(fqdn);
+                    }
                     node.loaded.renamed = true;
                 }
             }
