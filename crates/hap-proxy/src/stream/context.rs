@@ -390,8 +390,10 @@ impl hap_sample::Context for Stream<'_> {
             // got it.
             connection.probe.clone().or_else(|| connection.mux.probe())
         } else {
-            if let ClientMux::Quic(link, _) = &self.session.mux {
-                return crate::quic::info(link, what);
+            if let ClientMux::Quic(link, _) = &self.session.mux
+                && let Some(figure) = crate::quic::info(link, what)
+            {
+                return figure;
             }
             self.session.probe.clone()
         };

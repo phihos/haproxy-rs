@@ -1,14 +1,14 @@
 //! A connection before it is a session: the `tcp-request connection` rules, the
-//! NetScaler and PROXY protocol headers it has to send, its TLS handshake
-//! and the `tcp-request session` rules.
+//! NetScaler and PROXY protocol headers it has to send, its TLS handshake,
+//! the transport parameters of QMux and the `tcp-request session` rules.
 //! C: session.c: session_accept_fd, conn_complete_session,
 //! session_expire_embryonic
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
-use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::HttpRule;
+use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::Message;
 use hap_net::{ErrorCode, Transport, recv_netscaler_cip, recv_proxy};
 use hap_sample::Direction;
@@ -16,6 +16,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
 use crate::log;
+use crate::quic::qmux;
 use crate::runtime::Shared;
 use crate::server::millis;
 use crate::session::Session;
@@ -188,7 +189,7 @@ pub async fn accept(
     session: &mut Session,
     bind: usize,
     mut transport: Transport,
-) -> Option<Transport> {
+) -> Option<(Transport, Option<qmux::Opened>)> {
     let frontend = &shared.proxies[session.frontend];
     let line = &frontend.binds[bind];
     // One limit for all that comes before the session.
@@ -225,7 +226,8 @@ pub async fn accept(
             destination: session.destination,
         };
     }
-    let handshakes = expect.proxy || expect.netscaler_cip || line.tls.enabled;
+    let framed = frontend.mode == Mode::Http && line.mux.is_some_and(|m| m.name == "qmux");
+    let handshakes = expect.proxy || expect.netscaler_cip || line.tls.enabled || framed;
     // With a handshake to do, the process counts a session once the
     // connection rules are passed, whatever becomes of it after them.
     if handshakes {
@@ -267,6 +269,30 @@ pub async fn accept(
             transport.set_tls_guard(Box::new(permit));
         }
     }
+    // `proto qmux`, or a client which ALPN says speaks HTTP/3 and whose line
+    // names no other protocol: the transport parameters are part of the
+    // handshake.
+    let framed = framed
+        || frontend.mode == Mode::Http
+            && line.mux.is_none()
+            && transport
+                .tls()
+                .is_some_and(|c| c.alpn_protocol() == Some(b"h3"));
+    let mut opened = None;
+    if framed {
+        let exchange = qmux::accept(shared, &mut transport);
+        let done = match deadline {
+            Some(at) => timeout_at(at, exchange).await.ok().and_then(Result::ok),
+            None => exchange.await.ok(),
+        };
+        let Some(done) = done else {
+            let name = line.name.as_deref();
+            log::handshake_error(shared, session, ErrorCode::Qmux, None, name);
+            return None;
+        };
+        opened = Some(done);
+    }
+    let handshakes = handshakes || framed;
     if handshakes {
         session.handshake = session.accepted_at.elapsed().as_millis() as i64;
     }
@@ -286,5 +312,5 @@ pub async fn accept(
     if !handshakes {
         count_accepted(shared, false);
     }
-    Some(transport)
+    Some((transport, opened))
 }

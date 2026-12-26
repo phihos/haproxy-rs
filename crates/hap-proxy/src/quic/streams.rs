@@ -244,6 +244,10 @@ impl App {
                 &self.frontend.h3,
             );
             mux.consume(id, received.consumed);
+            // `h3_close()`: the client may not reset what HTTP/3 runs on.
+            if let Some(code) = stream.rx.critical() {
+                mux.set_critical(id, code.0);
+            }
             match received.outcome {
                 Outcome::Head => stream.head = true,
                 Outcome::More => {

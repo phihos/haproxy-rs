@@ -467,7 +467,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = Instant::now();
-    let Some(mut transport) = handshake::accept(&shared, &mut session, bind, transport).await
+    let Some((mut transport, opened)) =
+        handshake::accept(&shared, &mut session, bind, transport).await
     else {
         return;
     };
@@ -476,6 +477,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
     count(&shared, &session);
     session.counters.count(Event::Session, shared.clock);
+    if let Some(opened) = opened {
+        // Only a connection of HTTP/2 can be turned around.
+        if session.attach.is_none() {
+            count_mux(&shared, &session, 3);
+            crate::quic::qmux::serve(shared, session, transport, opened).await;
+        }
+        return;
+    }
     let mut upgrade = None;
     // The mux of a connection which was switched to HTTP.
     let mut switched = None;

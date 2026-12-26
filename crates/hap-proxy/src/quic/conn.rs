@@ -33,6 +33,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until};
 
 use super::host::Host;
+use super::qmux::Wire;
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
 use super::{BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, tx_memory};
@@ -67,7 +68,8 @@ pub(super) struct New {
 
 /// A connection as its task and those of its requests share it.
 pub(crate) struct Conn {
-    pub(super) quic: Connection<Mux, Host>,
+    /// What carries the streams.
+    pub(super) quic: Wire<Host>,
     /// The HTTP/3 side, once the connection is accepted.
     pub(super) app: Option<App>,
     /// Told when a request's task has something for the connection.
@@ -78,6 +80,8 @@ pub(crate) struct Conn {
     pub(super) closing: Option<Code>,
     /// `silent-drop`: nothing more is said.
     pub(super) silent: bool,
+    /// The TTL which `silent-drop` wants a TCP connection left with.
+    pub(super) drop_ttl: u8,
     /// Datagrams which are to leave.
     pub(super) out: Vec<Vec<u8>>,
     /// When the pacer lets more go.
@@ -89,13 +93,26 @@ pub(crate) type Link = Rc<RefCell<Conn>>;
 impl Conn {
     /// Gathers what is to be sent now, as the pacer allows.
     pub(super) fn flush(&mut self, time: Time) {
-        let app = &mut self.app;
-        self.pace = transmit(&mut self.quic, &mut self.out, time, |streams| {
-            if let Some(app) = app.as_mut() {
-                app.forget_freed(streams);
-            }
-        });
+        // Records leave as the socket takes them (`super::qmux`), in the
+        // order the streams have them then.
+        let Wire::Quic(quic) = &mut self.quic else {
+            return;
+        };
+        self.pace = flush(quic, &mut self.app, &mut self.out, time);
     }
+}
+
+fn flush(
+    quic: &mut Connection<Mux, Host>,
+    app: &mut Option<App>,
+    out: &mut Vec<Vec<u8>>,
+    time: Time,
+) -> Option<Instant> {
+    transmit(quic, out, time, |streams| {
+        if let Some(app) = app.as_mut() {
+            app.forget_freed(streams);
+        }
+    })
 }
 
 /// Puts what `quic` has to send now into `out`, as the pacer allows; when it
@@ -205,6 +222,35 @@ fn recovery_settings(global: &Global, line: &hap_config::bind::BindLine) -> Sett
     }
 }
 
+/// `tune.streams-elasticity` for a connection of `thread`.
+pub(super) fn elasticity(shared: &Arc<Shared>, thread: ThreadInfo) -> Option<Elasticity> {
+    let percent = shared.global.tune.streams_elasticity;
+    (percent != 0).then(|| {
+        let counted = shared.clone();
+        Elasticity {
+            percent: u32::try_from(percent).unwrap_or(u32::MAX),
+            thread_groups: shared.thread_groups,
+            committed: shared.quic.committed(thread.group),
+            load: Arc::new(move || Load {
+                hard_max_connections: counted.hard_max_connections,
+                connections: counted.connections.load(Ordering::Relaxed),
+            }),
+        }
+    })
+}
+
+/// What the streams of a client's connection need beside the transport
+/// parameters.
+pub(super) fn mux_settings(global: &Global, elasticity: Option<Elasticity>) -> MuxSettings {
+    MuxSettings {
+        bufsize: global.tune.bufsize,
+        small: global.tune.bufsize_small,
+        max_frame_loss: global.quic.fe.max_frame_loss,
+        max_total_streams: u64::from(global.quic.max_total_streams),
+        elasticity,
+    }
+}
+
 /// The transport of a new connection (`qc_new_conn()`).
 fn connection(new: &New) -> Connection<Mux, Host> {
     let shared = &new.shared;
@@ -236,32 +282,11 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         },
         Side::Server,
     );
-    let elasticity = (global.tune.streams_elasticity != 0).then(|| {
-        let counted = shared.clone();
-        Elasticity {
-            percent: u32::try_from(global.tune.streams_elasticity).unwrap_or(u32::MAX),
-            thread_groups: shared.thread_groups,
-            committed: shared.quic.committed(new.thread.group),
-            load: Arc::new(move || Load {
-                hard_max_connections: counted.hard_max_connections,
-                connections: counted.connections.load(Ordering::Relaxed),
-            }),
-        }
-    });
+    let elasticity = elasticity(shared, new.thread);
     if let Some(elasticity) = &elasticity {
         elasticity.cap(&mut local);
     }
-    let streams = Mux::new(
-        Side::Server,
-        &local,
-        MuxSettings {
-            bufsize,
-            small: global.tune.bufsize_small,
-            max_frame_loss: tune.max_frame_loss,
-            max_total_streams: u64::from(global.quic.max_total_streams),
-            elasticity,
-        },
-    );
+    let streams = Mux::new(Side::Server, &local, mux_settings(global, elasticity));
     let host = Host {
         shared: shared.clone(),
         inbox: new.inbox.clone(),
@@ -310,13 +335,16 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         source: Some(new.peer),
         destination: new.destination,
     };
-    let host = link.quic.host();
+    let Wire::Quic(quic) = &mut link.quic else {
+        return Taken::Refused;
+    };
+    let host = quic.host();
     let chosen = host.chosen.take();
     let transcript = Transcript {
         received: std::mem::take(&mut host.hello),
         sent: std::mem::take(&mut host.answer),
     };
-    let data = crate::tls::data(shared, &transcript, chosen.as_ref(), link.quic.tls(), true);
+    let data = crate::tls::data(shared, &transcript, chosen.as_ref(), quic.tls(), true);
     let mut session = Session {
         early: None,
         frontend: new.proxy,
@@ -355,6 +383,27 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     session.counters.count(Counted::Session, shared.clock);
     session::count_mux(shared, &session, 3);
 
+    let peer_uni = quic.peer_parameters().initial_max_streams_uni;
+    let mux = quic.streams();
+    match http3(shared, session, new.frontend.clone(), mux, peer_uni) {
+        Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
+        Err(code) => {
+            link.closing = Some(code);
+            Taken::Refused
+        }
+    }
+}
+
+/// Starts HTTP/3 on the streams `mux` of a client's connection, whose peer
+/// lets us open `peer_uni` unidirectional ones.
+pub(super) fn http3(
+    shared: &Arc<Shared>,
+    session: Session,
+    frontend: Arc<Frontend>,
+    mux: &mut Mux,
+    peer_uni: u64,
+) -> Result<App, Code> {
+    let proxy = &shared.proxies[session.frontend];
     let mut options = shared.client_parser;
     crate::session::harden(shared, &mut options, &session);
     let relaxed = proxy.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
@@ -368,26 +417,54 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
             relaxed,
         },
     );
-    let peer_uni = link.quic.peer_parameters().initial_max_streams_uni;
-    let mux = link.quic.streams();
-    let started = App::start(
-        mux,
-        h3,
-        session,
-        new.frontend.clone(),
-        shared.message_capacity(),
-        peer_uni,
-    );
-    match started {
-        Ok(mut app) => {
-            app.hardening = Some(profile);
-            Taken::Accepted(Box::new(app), (slot, None))
-        }
-        Err(code) => {
-            link.closing = Some(code);
-            Taken::Refused
-        }
+    let capacity = shared.message_capacity();
+    let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni)?;
+    app.hardening = Some(profile);
+    Ok(app)
+}
+
+/// How the responses of a frontend are sent.
+pub(super) fn sending(shared: &Shared, proxy: usize) -> Sending {
+    Sending {
+        max_headers: shared.client_parser.max_headers,
+        drop_trailers: shared.proxies[proxy]
+            .options
+            .on
+            .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+        room: shared.message_capacity(),
     }
+}
+
+/// The frontend's timeouts.
+pub(super) fn timeouts(shared: &Shared, proxy: usize) -> Timeouts {
+    let timeouts = &shared.proxies[proxy].timeouts;
+    let client = millis(timeouts.client);
+    Timeouts {
+        client,
+        fin: millis(timeouts.client_fin).or(client),
+        request: millis(timeouts.http_request),
+        keep_alive: millis(timeouts.http_keep_alive),
+    }
+}
+
+/// Counts the glitches HTTP/3 has seen since `counted`
+/// (`_qcc_report_glitch()`). The error the connection is closed with for
+/// having too many.
+pub(super) fn glitches(shared: &Shared, app: &App, counted: &mut u32) -> Option<Code> {
+    let glitches = app.h3.glitches();
+    if glitches == *counted {
+        return None;
+    }
+    let more = glitches - *counted;
+    *counted = glitches;
+    app.session.glitches.fetch_add(more, Ordering::Relaxed);
+    app.session
+        .counters
+        .count(Counted::Glitches(more), shared.clock);
+    let global = &shared.global;
+    let most = global.quic.fe.glitches_threshold;
+    (most != 0 && glitches >= most && load::idle_percent() <= global.tune.glitch_kill_max_idle)
+        .then_some(Code::H3_EXCESSIVE_LOAD)
 }
 
 /// The task of one connection.
@@ -447,18 +524,19 @@ impl Task {
         let link = self.link.clone();
         let mut conn = link.borrow_mut();
         let conn = &mut *conn;
-        if conn
-            .quic
+        let Wire::Quic(quic) = &mut conn.quic else {
+            return None;
+        };
+        if quic
             .timeout()
             .is_some_and(|at| tick::is_expired(at, time.ms))
         {
-            conn.quic.on_timeout(time);
+            quic.on_timeout(time);
         }
-        while let Some(event) = conn.quic.poll_event() {
+        while let Some(event) = quic.poll_event() {
             match event {
                 Event::Complete => {
-                    let resumed = conn
-                        .quic
+                    let resumed = quic
                         .tls()
                         .is_some_and(|tls| tls.handshake_kind() == Some(HandshakeKind::Resumed));
                     count(&self.new, Some(resumed));
@@ -475,32 +553,35 @@ impl Task {
             }
         }
         // An alert ends a handshake (`ha_quic_send_alert()`).
-        let error = conn.quic.error();
+        let error = quic.error();
         if !self.complete
             && !self.alerted
-            && conn.quic.phase() != Phase::Open
+            && quic.phase() != Phase::Open
             && !error.application
             && (0x100..0x200).contains(&error.code)
         {
             self.alerted = true;
             count(&self.new, None);
         }
-        if conn.quic.state() != Handshake::Initial {
+        if quic.state() != Handshake::Initial {
             self.half_open.leave();
         }
-        if self.complete && conn.app.is_none() && conn.quic.phase() == Phase::Open {
+        if self.complete && conn.app.is_none() && quic.phase() == Phase::Open {
             // What ends the handshake leaves before the connection is looked
             // at further.
-            conn.flush(time);
+            conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
             self.try_accept(conn);
         }
+        let Wire::Quic(quic) = &mut conn.quic else {
+            return None;
+        };
         if let Some(app) = conn.app.as_mut() {
-            if conn.quic.phase() == Phase::Open {
-                match app.process(conn.quic.streams()) {
+            if quic.phase() == Phase::Open {
+                match app.process(quic.streams()) {
                     // Acknowledgements alone renew nothing; with output
                     // waiting they let it move.
                     Ok(any) => {
-                        if any || conn.quic.streams().wants_to_send() {
+                        if any || quic.streams().wants_to_send() {
                             self.active = self.heard;
                         }
                     }
@@ -512,14 +593,10 @@ impl Task {
                     turn.requests.push((head, app.session.for_stream()));
                 }
                 let expired = app
-                    .deadline(
-                        &self.timeouts,
-                        conn.quic.streams().wants_to_send(),
-                        self.active,
-                    )
+                    .deadline(&self.timeouts, quic.streams().wants_to_send(), self.active)
                     .is_some_and(|at| at <= Instant::now());
                 if expired {
-                    app.shut_down(conn.quic.streams());
+                    app.shut_down(quic.streams());
                     self.over = true;
                 } else if shared.closing(self.new.proxy) {
                     if self.own.is_none() && shared.stopping() {
@@ -527,18 +604,18 @@ impl Task {
                         // listeners: there is nothing to say it on.
                         conn.silent = true;
                     } else if self.own.is_none() {
-                        app.shut_down(conn.quic.streams());
+                        app.shut_down(quic.streams());
                         self.over = true;
                     } else {
                         self.spread_end = shared.close_spread_end.lock().map(Into::into);
                         if shared.closes_now() {
-                            app.shut_down(conn.quic.streams());
+                            app.shut_down(quic.streams());
                         }
                     }
                 }
                 // The connection closes once what was said has arrived
                 // (`qc_check_close_on_released_mux()`).
-                let streams = conn.quic.streams();
+                let streams = quic.streams();
                 if (self.over || app.shutting && app.attached == 0)
                     && !streams.wants_to_send()
                     && !streams.unacked()
@@ -546,36 +623,21 @@ impl Task {
                     conn.closing.get_or_insert(Code::H3_NO_ERROR);
                 }
             }
-            let glitches = app.h3.glitches();
-            if glitches != self.glitches {
-                let more = glitches - self.glitches;
-                self.glitches = glitches;
-                app.session.glitches.fetch_add(more, Ordering::Relaxed);
-                app.session
-                    .counters
-                    .count(Counted::Glitches(more), shared.clock);
-                // `_qcc_report_glitch()`
-                let global = &shared.global;
-                let most = global.quic.fe.glitches_threshold;
-                if most != 0
-                    && glitches >= most
-                    && load::idle_percent() <= global.tune.glitch_kill_max_idle
-                {
-                    conn.closing.get_or_insert(Code::H3_EXCESSIVE_LOAD);
-                }
+            if let Some(code) = glitches(&shared, app, &mut self.glitches) {
+                conn.closing.get_or_insert(code);
             }
         }
         if conn.silent {
             return None;
         }
         // What the streams have said leaves before the connection closes.
-        conn.flush(time);
+        conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         if let Some(code) = conn.closing.take() {
-            conn.quic.close(ConnectionError::application(code.0));
-            conn.flush(time);
+            quic.close(ConnectionError::application(code.0));
+            conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         }
         turn.datagrams = std::mem::take(&mut conn.out);
-        let phase = conn.quic.phase();
+        let phase = quic.phase();
         if phase != Phase::Open
             && !conn.gone
             && let Some(app) = conn.app.as_mut()
@@ -594,8 +656,7 @@ impl Task {
             return (!turn.datagrams.is_empty()).then_some(turn);
         }
         let now_instant = Instant::now();
-        let transport = conn
-            .quic
+        let transport = quic
             .timeout()
             .map(|at| now_instant + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64));
         let mux = conn
@@ -603,7 +664,7 @@ impl Task {
             .as_ref()
             .filter(|_| !conn.gone && !self.over)
             .and_then(|app| {
-                let sending = conn.quic.streams().wants_to_send();
+                let sending = quic.streams().wants_to_send();
                 app.deadline(&self.timeouts, sending, self.active)
             });
         // A connection which waits for a soft stop's window looks again in it.
@@ -616,6 +677,14 @@ impl Task {
             .flatten()
             .min();
         Some(turn)
+    }
+
+    /// The peer's address and how far the connection is.
+    fn transport(&self) -> Option<(SocketAddr, Phase)> {
+        match &self.link.borrow().quic {
+            Wire::Quic(quic) => Some((quic.peer_address(), quic.phase())),
+            Wire::Qmux(_) => None,
+        }
     }
 
     /// Leaves the counts of the process, the listener and the frontend.
@@ -671,8 +740,10 @@ impl Task {
             }
             Taken::Refused => {
                 self.unaccepted.leave();
-                if conn.closing.is_none() {
-                    conn.quic.close(ConnectionError::transport(NO_ERROR));
+                if conn.closing.is_none()
+                    && let Wire::Quic(quic) = &mut conn.quic
+                {
+                    quic.close(ConnectionError::transport(NO_ERROR));
                 }
             }
         }
@@ -706,12 +777,15 @@ impl Task {
     fn receive(&mut self, first: Datagram, inbox: &mut mpsc::Receiver<Datagram>) {
         let time = now(&self.new.shared);
         let mut conn = self.link.borrow_mut();
-        conn.quic.receive(&first.bytes, first.from, time);
+        let Wire::Quic(quic) = &mut conn.quic else {
+            return;
+        };
+        quic.receive(&first.bytes, first.from, time);
         for _ in 1..BURST {
             let Ok(datagram) = inbox.try_recv() else {
                 break;
             };
-            conn.quic.receive(&datagram.bytes, datagram.from, time);
+            quic.receive(&datagram.bytes, datagram.from, time);
         }
         self.heard = Instant::now();
     }
@@ -725,8 +799,10 @@ impl Task {
         }
         let mut table = self.new.shared.quic.table.lock();
         table.remove(&self.new.cid);
-        for (_, issued) in conn.quic.local_cids().iter() {
-            table.remove(&issued.cid);
+        if let Wire::Quic(quic) = &conn.quic {
+            for (_, issued) in quic.local_cids().iter() {
+                table.remove(&issued.cid);
+            }
         }
     }
 }
@@ -739,19 +815,18 @@ pub(super) async fn run(
     mut inbox: mpsc::Receiver<Datagram>,
 ) {
     let shared = new.shared.clone();
-    let proxy = &shared.proxies[new.proxy];
     let wake: Rc<Notify> = Rc::default();
     let link: Link = Rc::new(RefCell::new(Conn {
-        quic: connection(&new),
+        quic: Wire::Quic(Box::new(connection(&new))),
         app: None,
         wake: wake.clone(),
         gone: false,
         closing: None,
         silent: false,
+        drop_ttl: 0,
         out: Vec::new(),
         pace: None,
     }));
-    let client = millis(proxy.timeouts.client);
     let mut half_open = Gauge::new(new.frontend.clone(), |f| &f.half_open);
     if !new.initial.validated {
         half_open.enter();
@@ -770,20 +845,8 @@ pub(super) async fn run(
         handshake,
         unaccepted: Gauge::new(new.listening.clone(), |l| &l.unaccepted),
         half_open,
-        timeouts: Timeouts {
-            client,
-            fin: millis(proxy.timeouts.client_fin).or(client),
-            request: millis(proxy.timeouts.http_request),
-            keep_alive: millis(proxy.timeouts.http_keep_alive),
-        },
-        sending: Sending {
-            max_headers: shared.client_parser.max_headers,
-            drop_trailers: proxy
-                .options
-                .on
-                .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
-            room: shared.message_capacity(),
-        },
+        timeouts: timeouts(&shared, new.proxy),
+        sending: sending(&shared, new.proxy),
         complete: false,
         alerted: false,
         full: false,
@@ -814,7 +877,9 @@ pub(super) async fn run(
                 task.sending,
             ));
         }
-        let peer = task.link.borrow().quic.peer_address();
+        let Some((peer, _)) = task.transport() else {
+            break;
+        };
         task.connect_socket(peer);
         let own = task.own.clone();
         // The listener's socket is gone once it stops, and with it the way out.
@@ -830,7 +895,10 @@ pub(super) async fn run(
                 break;
             }
         }
-        if task.link.borrow().quic.phase() == Phase::Dead {
+        if task
+            .transport()
+            .is_none_or(|(_, phase)| phase == Phase::Dead)
+        {
             break;
         }
         let deadline = turn.deadline;

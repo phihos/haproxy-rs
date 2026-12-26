@@ -581,8 +581,9 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     let mut link = link.borrow_mut();
     let conn = &mut *link;
     conn.wake.notify_one();
-    if let Outcome::Drop(_) = outcome {
+    if let Outcome::Drop(ttl) = outcome {
         conn.silent = true;
+        conn.drop_ttl = ttl;
     }
     let Some(mut app) = conn.app.take() else {
         return;

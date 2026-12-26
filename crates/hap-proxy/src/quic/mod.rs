@@ -32,6 +32,7 @@
 pub(crate) mod backend;
 mod conn;
 mod host;
+pub(crate) mod qmux;
 mod stream;
 mod streams;
 
@@ -420,9 +421,15 @@ pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
 }
 
 /// What `TCP_INFO` would say of a client's QUIC connection (`quic_get_info`).
-pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<i64> {
-    let mut conn = link.try_borrow_mut().ok()?;
-    figure(conn.quic.recovery(), what)
+pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<Option<i64>> {
+    let Ok(mut conn) = link.try_borrow_mut() else {
+        return Some(None);
+    };
+    match &mut conn.quic {
+        qmux::Wire::Quic(quic) => Some(figure(quic.recovery(), what)),
+        // TCP knows the path.
+        qmux::Wire::Qmux(_) => None,
+    }
 }
 
 /// The figures of a path which C has, both times in microseconds.
