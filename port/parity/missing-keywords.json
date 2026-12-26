@@ -51,7 +51,6 @@
  "configuration keywords: ktls +1",
  "configuration keywords: map",
  "configuration keywords: npn +1",
- "configuration keywords: option contstats [ FE ]",
  "configuration keywords: profile",
  "configuration keywords: provider-name",
  "configuration keywords: quic-initial",

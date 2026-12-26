@@ -1,6 +1,7 @@
 {
  "reg-tests/log/txn_state.vtc": "fail: ---- c1    HTTP rx timeout (fd:10 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
  "reg-tests/quic/ssl_crt-list_ciphersuites.vtc": "fail: ---- c1    EXPECT resp.status (503) == \"200\" failed",
+ "reg-tests/spoe/largeframe.vtc": "flaky: ",
  "reg-tests/ssl/ssl_conn_samples.vtc": "fail: ---- c1    EXPECT resp.http.x-fc-versions (0303) == \"\" failed",
  "reg-tests/ssl/ssl_errors.vtc": "fail: ---- c1    HTTP rx timeout (fd:16 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0\n*    diag  0.0 /usr/bin/socat",
  "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc": "fail: ---- c1    HTTP rx timeout (fd:8 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0"

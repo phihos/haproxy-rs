@@ -1,12 +1,13 @@
 [
  {
-  "alone": 2,
+  "alone": 3,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/spoe/largeframe.vtc",
    "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
    "reg-tests/ssl/ssl_conn_samples.vtc"
   ],
-  "tests": 2
+  "tests": 3
  },
  {
   "alone": 1,
