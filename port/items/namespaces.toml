@@ -1,5 +1,5 @@
 title = "Network namespaces, and what server-connect left"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["server-connect"]
 touches = ["crates/hap-net/src/connect.rs", "crates/hap-net/src/sys.rs", "crates/hap-proxy/src/server/connect.rs", "crates/haproxy/src/listeners.rs"]
