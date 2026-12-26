@@ -189,6 +189,13 @@ the library's answers:
 - To tell a rule of the syntax from one of the optimizer, compile the same pattern with `(*NO_AUTO_POSSESS)` or
   `(*NO_START_OPT)` and compare the library with itself. The library's answer counts.
 - A panic of a matching library shows in the harness as `PANIC`: subjects come from the network, so none may be left.
+- `LIMITED=.6` gives most patterns small limits (`(*LIMIT_MATCH=k)`), which shows whether frames are counted as the
+  library counts them; `DEEP=1` makes long subjects over few letters, `WIDE=.7` mostly UTF and UCP patterns.
+- The library keeps the frame memory of the last search, so under a small `(*LIMIT_HEAP)` use new match data for
+  each call, or the answer depends on what ran before.
+- `scripts/regex/ucd.py DIR` rewrites `regex/ucd.rs`: where the library's Unicode tables differ from those of
+  regex-syntax, for every name of `\p`. Run it when either changes. `Set::negate` of regex-syntax turns two ranges
+  which meet at the surrogates into a range of both ends: subtract from the whole instead.
 
 ## Crypto and protocol vectors (`quic_tls.c` and the like)
 
