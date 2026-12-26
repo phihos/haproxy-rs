@@ -41,16 +41,6 @@
  },
  {
   "alone": 2,
-  "cause": "not served: 'server agent-check'",
-  "examples": [
-   "reg-tests/checks/agent-check.vtc",
-   "reg-tests/server/cli_add_check_server.vtc",
-   "reg-tests/server/server_settings.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 2,
   "cause": "refused: Lua applet http '<lua.fakeserv>#tcp#get', #: in function line 165.",
   "examples": [
    "reg-tests/lua/txn_get_priv-thread.vtc",
@@ -126,25 +116,9 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'option external-check'",
-  "examples": [
-   "reg-tests/checks/extcheck.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'server ciphers with no suite that rustls has'",
   "examples": [
    "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'server socks4'",
-  "examples": [
-   "reg-tests/checks/tcp-checks-socks4.vtc"
   ],
   "tests": 1
  },
@@ -158,7 +132,7 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Current worker (3044) exited with code 130 (Interrupt)",
+  "cause": "refused: Current worker (9126) exited with code 130 (Interrupt)",
   "examples": [
    "reg-tests/mcli/mcli_debug_dev.vtc"
   ],
@@ -362,14 +336,6 @@
   "cause": "not served: 'use-fcgi-app'",
   "examples": [
    "reg-tests/http-messaging/fcgi_end_of_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "refused: backend 'be1' has no server available!",
-  "examples": [
-   "reg-tests/server/cli_add_check_server.vtc"
   ],
   "tests": 1
  }

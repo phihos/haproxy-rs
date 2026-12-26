@@ -50,6 +50,7 @@ port/configs/acme-unknown.cfg
 port/configs/acme-vars.cfg
 port/configs/address-hexadecimal.cfg
 port/configs/address-not-a-host-name.cfg
+port/configs/agent-inter-values.cfg
 port/configs/auth-crypt-methods.cfg
 port/configs/auth-stats-accounts.cfg
 port/configs/auth-userlist-resolve.cfg
@@ -172,6 +173,8 @@ port/configs/empty.cfg
 port/configs/env-bad-internal-name.cfg
 port/configs/env-default-first-line.cfg
 port/configs/env-expand.cfg
+port/configs/external-check-arguments.cfg
+port/configs/external-check-without-option.cfg
 port/configs/fc-pp-tlv.cfg
 port/configs/fcgi-app-filters.cfg
 port/configs/fcgi-app-format.cfg
@@ -386,6 +389,7 @@ port/configs/server-template-resolve.cfg
 port/configs/server-transport-bad.cfg
 port/configs/setcap-bad.cfg
 port/configs/shm-stats-file-dir.cfg
+port/configs/socks4-address.cfg
 port/configs/spoe-aborted.cfg
 port/configs/spoe-bad.cfg
 port/configs/spoe-check.cfg
