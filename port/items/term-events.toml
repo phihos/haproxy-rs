@@ -1,6 +1,6 @@
 title = "term_events: which layer ended a connection, and in which order"
 status = "ready"
-priority = 6
+priority = 4
 depends_on = ["samples-connection", "log-runtime", "h2-server-close-wait"]
 touches = ["crates/hap-net/src/", "crates/hap-quic/src/", "crates/hap-proxy/src/", "crates/hap-sample/src/fetch/stream.rs"]
 subsystems = []
