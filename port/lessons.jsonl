@@ -123,3 +123,4 @@
 {"item": "check-result-lock", "refusals": {}, "lesson": "a VTC lost at random in parity was a race of ours: 200 loaded runs per binary tell chance from a fault, and the log order names the lock"}
 {"item": "cli-dumps", "refusals": {}, "lesson": "a dump without a counterpart here: keep C's lines and columns, zero what does not exist, and say so in one line of DEVIATIONS"}
 {"item": "vars-scopes", "refusals": {}, "lesson": "a table of what exists at which place, written before the code, made one list with a scope of its own replace four special cases"}
+{"item": "cli-counters", "refusals": {}, "lesson": "count instructions per request under valgrind where the machine is too loaded to time requests"}
