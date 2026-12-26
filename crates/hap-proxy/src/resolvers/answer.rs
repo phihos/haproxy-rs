@@ -215,7 +215,7 @@ impl Answers {
         self.next = None;
     }
 
-    /// Reads an answer. Records it could read before a mistake are kept.
+    /// Reads an answer.
     pub fn read(&mut self, message: &[u8], asked: &Asked<'_>) -> Outcome {
         match self.parse(message, asked) {
             Ok(()) => Outcome::Valid,
