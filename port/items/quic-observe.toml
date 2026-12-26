@@ -13,4 +13,6 @@ Left by quic-frontend, differences in logs and answers: %B of a download that wa
 Mux::gap_limit() of hap-quic feeds quic_ncbuf_gap_limit.
 Left by quic-backend: `alpn hq-interop` without h3 to servers refuses the start; the NEW_TOKEN kept for a server (TOKENS in quic/backend/mod.rs) stays when `del server` and `add server` put another one into its place, C begins with none; under load with
 tune.quic.fe.stream.max-total C logs 1 to 2% of complete responses as SD--, ours ----. Not tried: loss towards servers, key update by the peer, a change of address, IPv6. A stream refused with H3_REQUEST_REJECTED: is it tried again as in C?
+Left by qmux: the counters h3_headers, h3_data and h3_settings, which nothing fills; `res.ver` at log time is `-` for HTTP/3 where C gives 3.0; `show sess` lines of QMux connections; a server which aborts in the middle of a response over QMux: ours has passed on about 2 KB of 20 less than C.
+Not tried over QMux: websocket and CONNECT, PROXY protocol, other `tune.bufsize`, wrong answers of servers over TLS, reuse of server connections across threads under load.
 """
