@@ -7,10 +7,11 @@ use std::marker::PhantomData;
 use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll, ready};
 
+use hap_core::term_events::{Place, event};
 use nix::errno::Errno;
 use nix::sys::socket::{MsgFlags, recv};
 use rustls::ClientConfig;
@@ -484,6 +485,9 @@ impl Transport {
                 let mut guard = ready!(self.io.poll_write_ready(cx))?;
                 match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
                     Ok(result) => {
+                        if result.is_err() {
+                            self.note(event::SND_ERR);
+                        }
                         let sent = result?;
                         meter::count_sent(sent);
                         break sent;
@@ -501,15 +505,36 @@ impl Transport {
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
     /// is nothing.
     pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = match &mut self.tls {
-            Some(tls) => tls.try_read(self.io.get_ref(), buf)?,
-            None => self.socket().read(buf)?,
+        let result = match &mut self.tls {
+            Some(tls) => tls.try_read(self.io.get_ref(), buf),
+            None => self.socket().read(buf),
         };
+        self.note_read(&result, *result.as_ref().unwrap_or(&1));
+        let read = result?;
         if read == 0 {
             self.linger_risk = false;
         }
         self.count_received(read);
         Ok(read)
+    }
+
+    /// Notes an event of the socket (`raw_sock.c`). The side is that of
+    /// whoever reads the log, which [`Probe::events`] leaves to it.
+    fn note(&self, event: u8) {
+        if let Some(ending) = &self.alive
+            // Nothing is sent once a read has failed (`CO_FL_ERROR`).
+            && !(event == event::SND_ERR && ending.events.get().has(event::RCV_ERR))
+        {
+            ending.events.report(Place::Fd, false, event);
+        }
+    }
+
+    fn note_read<T>(&self, result: &io::Result<T>, read: usize) {
+        match result {
+            Ok(_) if read == 0 => self.note(event::SHUTR),
+            Err(e) if e.kind() != io::ErrorKind::WouldBlock => self.note(event::RCV_ERR),
+            _ => {}
+        }
     }
 
     fn count_received(&self, bytes: usize) {
@@ -554,8 +579,10 @@ impl AsyncRead for Transport {
         let this = &mut *self;
         if let Some(tls) = &mut this.tls {
             let before = buf.filled().len();
-            ready!(tls.poll_read(cx, &this.io, buf))?;
+            let result = ready!(tls.poll_read(cx, &this.io, buf));
             let read = buf.filled().len() - before;
+            this.note_read(&result, read);
+            result?;
             if read == 0 {
                 this.linger_risk = false;
             }
@@ -570,13 +597,17 @@ impl AsyncRead for Transport {
                     if n == 0 {
                         this.linger_risk = false;
                         this.read_all = true;
+                        this.note(event::SHUTR);
                     }
                     buf.advance(n);
                     this.count_received(n);
                     return Poll::Ready(Ok(()));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Poll::Ready(Err(error)),
+                Err(error) => {
+                    this.note(event::RCV_ERR);
+                    return Poll::Ready(Err(error));
+                }
             }
         }
         let read = loop {
@@ -591,6 +622,9 @@ impl AsyncRead for Transport {
                     if result.as_ref().is_ok_and(|&n| n != 0 && n < asked) {
                         guard.clear_ready();
                     }
+                    if result.is_err() {
+                        self.note(event::RCV_ERR);
+                    }
                     break result?;
                 }
                 Err(_would_block) => continue,
@@ -600,6 +634,7 @@ impl AsyncRead for Transport {
             // The peer closed first, so there is no risk in closing normally.
             self.linger_risk = false;
             self.read_all = true;
+            self.note(event::SHUTR);
         }
         buf.advance(read);
         self.count_received(read);
@@ -675,8 +710,7 @@ impl Drop for Transport {
         }
         // The descriptor is closed after this.
         if let Some(ending) = &self.alive {
-            let mut ending = ending.lock().unwrap_or_else(PoisonError::into_inner);
-            *ending = Some(self.options().tcp_info());
+            ending.keep(self.options().tcp_info());
         }
     }
 }

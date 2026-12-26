@@ -20,6 +20,7 @@ pub mod client;
 pub mod context;
 mod count;
 pub(crate) mod debug;
+pub(crate) mod ends;
 mod filtering;
 mod monitor;
 pub(crate) mod options;
@@ -224,6 +225,10 @@ pub struct Stream<'a> {
     /// A rule has closed the server connection inside a response which only
     /// the end of the connection delimits.
     pub(crate) server_cut: bool,
+    /// The server's close is what ends the response.
+    pub(crate) until_close: bool,
+    /// What `term_events` says of the layers above the sockets.
+    pub(crate) ends: ends::Ends,
     /// Nothing is to be said of how it ended: the client is to send the
     /// request again (C: http_wait_for_response, `abort_keep_alive`).
     pub(crate) unlogged: bool,
@@ -343,6 +348,8 @@ impl<'a> Stream<'a> {
             cache: hap_cache::Txn::default(),
             cached: None,
             server_cut: false,
+            until_close: false,
+            ends: Default::default(),
             unlogged: false,
             unread: false,
             rules_waited: false,
@@ -561,6 +568,12 @@ impl<'a> Stream<'a> {
         debug::ended(&self, client_first);
         self.count_end();
         self.release_backend();
+        let closes = !matches!(outcome, Outcome::KeepAlive);
+        let request_complete = {
+            use crate::stream::client::Request as _;
+            client.split().0.complete()
+        };
+        ends::conclude(&mut self, request_complete, closes);
         if !self.unlogged {
             log::stream_ended(&mut self);
         }

@@ -1,0 +1,319 @@
+//! What `term_events` says of a stream. C reports from wherever a layer
+//! notices an end; here the socket notes its own reads and writes, and the
+//! rest is told from how the stream ended, once it has
+//! (`.claude/skills/term-events`).
+
+use hap_core::term_events::{Place, TermLog, event};
+
+use super::Stream;
+
+/// The places above the sockets.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Ends {
+    client_mux: TermLog,
+    client_endpoint: TermLog,
+    stream: TermLog,
+    server_endpoint: TermLog,
+    server_mux: TermLog,
+    /// The server connection was never there (`SC`), but C shows its `F7`.
+    refused: bool,
+    /// The connection whose events C has the other way round: the one which
+    /// was told of the other side's close before it read its own.
+    swapped: Option<bool>,
+}
+
+/// What of the ended stream decides which events there were.
+struct Outline {
+    termination: [u8; 2],
+    /// The client's connection goes with the stream.
+    closes: bool,
+    request_complete: bool,
+    /// A rule ended the response (`s->scb`).
+    response_rule: bool,
+    close_delimited: bool,
+    tcp: bool,
+    /// Of a tunnel.
+    server_first: bool,
+}
+
+/// Fills in what the end of the stream means for each place.
+pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: bool) {
+    let outline = Outline {
+        termination: stream.termination,
+        closes,
+        request_complete,
+        response_rule: stream.response_refused,
+        close_delimited: stream.until_close || stream.server_cut,
+        tcp: stream.pipe.is_some(),
+        server_first: stream.pipe.as_ref().is_some_and(|p| p.server_left_first()),
+    };
+    let socket = stream.session.probe.as_ref();
+    let client_socket = socket.map(|p| p.events()).unwrap_or_default();
+    let server = stream.server_conn.as_ref();
+    let server_probe = server.and_then(|c| c.probe.clone().or_else(|| c.mux.probe()));
+    let server_socket = server_probe
+        .as_ref()
+        .map(|p| p.events())
+        .unwrap_or_default();
+    let unreached = outline.termination == *b"SC";
+    // A client which was gone before the stream was made gives it up before
+    // the server has anything of it.
+    let connected = server.is_some() && !unreached && !stream.client_left;
+
+    let mut ends = stream.ends;
+    ends.refused = unreached;
+    let [cause, state] = outline.termination;
+    let eos = client_socket.has(event::SHUTR);
+    let reset = client_socket.has(event::RCV_ERR);
+    let client = |place: Place, event: u8, ends: &mut Ends| match place {
+        Place::Mux => ends.client_mux.report(place, false, event),
+        Place::Endpoint => ends.client_endpoint.report(place, false, event),
+        _ => ends.stream.report(place, false, event),
+    };
+    let server_eos = server_socket.has(event::SHUTR);
+    let server_reset = server_socket.has(event::RCV_ERR);
+    let timeout = matches!(cause, b'c' | b's');
+    let killed = connected
+        && ((outline.termination != *b"--" && !outline.response_rule)
+            || (outline.close_delimited && (server_eos || server_reset)));
+    // Whether the client's side is shut before the server's.
+    let client_first = matches!(cause, b'-' | b'C');
+
+    if outline.tcp {
+        conclude_tcp(
+            &mut ends,
+            &outline,
+            (eos, reset),
+            (server_eos, server_reset),
+            connected,
+        );
+    } else {
+        // What the client did, if that is what ended the stream.
+        if cause == b'C' && (eos || reset) {
+            let (endpoint, seen, mux) = match (reset, outline.request_complete) {
+                (false, true) => (Some(event::SHUTR), event::SHUTR, Some(event::SHUTR)),
+                (false, false) => (
+                    Some(event::TRUNCATED_SHUTR),
+                    event::TRUNCATED_SHUTR,
+                    Some(event::TRUNCATED_SHUTR),
+                ),
+                (true, true) => (None, event::RCV_ERR, None),
+                (true, false) => (
+                    Some(event::TRUNCATED_RCV_ERR),
+                    event::TRUNCATED_SHUTR,
+                    Some(event::TRUNCATED_RCV_ERR),
+                ),
+            };
+            if let Some(mux) = mux {
+                client(Place::Mux, mux, &mut ends);
+            }
+            if let Some(endpoint) = endpoint {
+                client(Place::Endpoint, endpoint, &mut ends);
+            }
+            client(Place::Stream, seen, &mut ends);
+        }
+        if timeout {
+            ends.stream
+                .report(Place::Stream, cause == b's', event::TIMEOUT);
+        }
+        match cause {
+            b'P' | b'L' if outline.response_rule => {
+                ends.stream.report(Place::Stream, true, event::INTERCEPTED);
+            }
+            b'P' if state != b'R' && connected => {}
+            b'P' | b'L' => client(Place::Stream, event::INTERCEPTED, &mut ends),
+            b'I' => {
+                let response = matches!(state, b'H' | b'D');
+                ends.stream
+                    .report(Place::Stream, response, event::INTERNAL_ERR);
+            }
+            _ => {}
+        }
+        // What the server did.
+        let server_cut_it = cause == b'S' || (cause == b'P' && !outline.response_rule);
+        if connected && (server_eos || server_reset) && (server_cut_it || outline.close_delimited) {
+            let truncated = server_cut_it;
+            let (endpoint, mux) = match (server_reset, truncated) {
+                (false, false) => (event::SHUTR, event::SHUTR),
+                (false, true) => (event::TRUNCATED_SHUTR, event::TRUNCATED_SHUTR),
+                (true, false) => (event::RCV_ERR, event::RCV_ERR),
+                (true, true) => (event::TRUNCATED_RCV_ERR, event::TRUNCATED_RCV_ERR),
+            };
+            let seen = if truncated {
+                event::TRUNCATED_SHUTR
+            } else {
+                event::SHUTR
+            };
+            ends.stream.report(Place::Stream, true, seen);
+            ends.server_endpoint.report(Place::Endpoint, true, endpoint);
+            ends.server_mux.report(Place::Mux, true, mux);
+        }
+        // A response which the parser refused.
+        if cause == b'P' && state != b'R' && connected && !outline.response_rule {
+            if !(server_eos || server_reset) {
+                ends.stream.report(Place::Stream, true, event::SHUTR);
+                ends.server_endpoint
+                    .report(Place::Endpoint, true, event::PROTO_ERR);
+            }
+            ends.stream.report(Place::Stream, true, event::PROTO_ERR);
+        }
+        // The ends of the stream shut both sides.
+        let server_seen = ends.stream.has_of(
+            true,
+            &[event::SHUTR, event::RCV_ERR, event::TRUNCATED_SHUTR],
+        );
+        let shut_server = |ends: &mut Ends| {
+            if !server_seen {
+                ends.stream.report(Place::Stream, true, event::SHUTW);
+            }
+        };
+        if client_first {
+            ends.stream.report(Place::Stream, false, event::SHUTW);
+            shut_server(&mut ends);
+        } else {
+            shut_server(&mut ends);
+            ends.stream.report(Place::Stream, false, event::SHUTW);
+        }
+        ends.client_endpoint
+            .report(Place::Endpoint, false, event::SHUTW);
+        if connected {
+            ends.server_endpoint
+                .report(Place::Endpoint, true, event::SHUTW);
+        }
+        if killed {
+            ends.server_mux.report(Place::Mux, true, event::SHUTW);
+        }
+    }
+    let closes = if outline.tcp {
+        true
+    } else {
+        outline.closes && cause != b'c'
+    };
+    if closes {
+        if !outline.tcp {
+            ends.client_mux.report(Place::Mux, false, event::SHUTW);
+        }
+        if let Some(probe) = socket
+            && !reset
+            && !client_socket.has(event::SND_ERR)
+        {
+            probe.report(Place::Fd, false, event::SHUTW);
+        }
+    }
+    let kills = if outline.tcp { connected } else { killed };
+    if let Some(probe) = &server_probe
+        && kills
+        && !server_reset
+        && !server_socket.has(event::SND_ERR)
+    {
+        probe.report(Place::Fd, false, event::SHUTW);
+    }
+    stream.ends = ends;
+}
+
+/// `mode tcp`, where the pass-through mux forwards each end to the other side.
+fn conclude_tcp(
+    ends: &mut Ends,
+    outline: &Outline,
+    (eos, reset): (bool, bool),
+    (server_eos, server_reset): (bool, bool),
+    connected: bool,
+) {
+    let [cause, _] = outline.termination;
+    let unreached = outline.termination == *b"SC";
+    let timeout = matches!(cause, b'c' | b's');
+    let mut stream = |server: bool, event: u8| ends.stream.report(Place::Stream, server, event);
+    let mut client_mux = TermLog::default();
+    let mut server_mux = TermLog::default();
+    if timeout {
+        stream(false, event::TIMEOUT);
+        stream(true, event::TIMEOUT);
+        stream(true, event::SHUTW);
+        stream(false, event::SHUTW);
+        client_mux.report(Place::Mux, false, event::SHUTW);
+        server_mux.report(Place::Mux, true, event::SHUTW);
+    } else if cause == b'C' && reset {
+        stream(false, event::TRUNCATED_SHUTR);
+        stream(false, event::SHUTW);
+        stream(true, event::SHUTW);
+        client_mux.report(Place::Mux, false, event::RCV_ERR);
+        client_mux.report(Place::Mux, false, event::SHUTW);
+        server_mux.report(Place::Mux, true, event::SHUTW);
+    } else if cause == b'S' && server_reset {
+        stream(true, event::TRUNCATED_SHUTR);
+        stream(true, event::SHUTW);
+        stream(false, event::SHUTW);
+        client_mux.report(Place::Mux, false, event::SHUTW);
+        server_mux.report(Place::Mux, true, event::RCV_ERR);
+        server_mux.report(Place::Mux, true, event::SHUTW);
+    } else if unreached {
+        stream(true, event::SHUTW);
+        stream(false, event::SHUTW);
+        client_mux.report(Place::Mux, false, event::SHUTW);
+    } else {
+        // Both closed: the first one to do so, then the other in answer.
+        let server = outline.server_first;
+        stream(server, event::SHUTR);
+        stream(!server, event::SHUTW);
+        stream(!server, event::SHUTR);
+        stream(server, event::SHUTW);
+        let (first, second) = if server {
+            (&mut server_mux, &mut client_mux)
+        } else {
+            (&mut client_mux, &mut server_mux)
+        };
+        first.report(Place::Mux, server, event::SHUTR);
+        first.report(Place::Mux, server, event::SHUTW);
+        second.report(Place::Mux, !server, event::SHUTW);
+        second.report(Place::Mux, !server, event::SHUTR);
+        second.report(Place::Mux, !server, event::SHUTW);
+        if eos && server_eos {
+            ends.swapped = Some(!server);
+        }
+    }
+    ends.client_mux = client_mux;
+    ends.server_mux = server_mux;
+    ends.client_endpoint
+        .report(Place::Endpoint, false, event::SHUTW);
+    if connected {
+        ends.server_endpoint
+            .report(Place::Endpoint, true, event::SHUTW);
+    }
+}
+
+/// The places as they are now.
+pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
+    let ends = stream.ends;
+    let client = stream.session.probe.as_ref().map(|p| p.events());
+    let client = client.map(|log| match ends.swapped {
+        Some(false) => log.swapped(),
+        _ => log,
+    });
+    let server = stream.server_conn.as_ref();
+    let server_socket = server.and_then(|c| {
+        let probe = c.probe.clone().or_else(|| c.mux.probe());
+        probe.map(|p| p.events().of_server())
+    });
+    let server_socket = server_socket.map(|log| match ends.swapped {
+        Some(true) => log.swapped(),
+        _ => log,
+    });
+    let server_socket = match server_socket {
+        _ if ends.refused => {
+            let mut log = TermLog::default();
+            log.report(Place::Fd, true, event::CONNECT_ERR);
+            Some(log)
+        }
+        None if server.is_some() => Some(TermLog::default()),
+        found => found,
+    };
+    [
+        client,
+        Some(ends.client_mux),
+        Some(ends.client_endpoint),
+        Some(ends.stream),
+        Some(ends.server_endpoint),
+        server_socket.is_some().then_some(ends.server_mux),
+        server_socket,
+    ]
+}

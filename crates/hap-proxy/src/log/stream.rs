@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_core::ip::format_ip;
+use hap_core::term_events::{Place, TermLog, event};
 use hap_core::time::log_date_millis;
 use hap_http::message::{Block, Message, RequestLine};
 use hap_net::ErrorCode;
@@ -453,6 +454,7 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &Do
         close,
         code: ErrorCode::None,
         origin: rule.origin,
+        received: false,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -521,6 +523,7 @@ fn failed_session(
         close,
         code,
         origin,
+        received,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -548,6 +551,18 @@ fn failed_session(
         .send_to(targets, line, shared.local_time, Some(&mut event));
 }
 
+/// The event of the handshake which `code` tells of (`connection.c`).
+fn note_handshake(session: &Session, code: ErrorCode) {
+    let seen = match code {
+        ErrorCode::None => return,
+        ErrorCode::ProxyAbort | ErrorCode::CipAbort => event::TRUNCATED_SHUTR,
+        _ => event::TRUNCATED_RCV_ERR,
+    };
+    if let Some(probe) = &session.probe {
+        probe.report(Place::Handshake, false, seen);
+    }
+}
+
 /// A connection which ends before it is a session: on a header it had to start
 /// with, or refused by a `tcp-request session` rule after one, which C has no
 /// error code for (`sess_log_embryonic`). `listener` is the name of the `bind`
@@ -560,6 +575,7 @@ pub(crate) fn handshake_error(
     detail: Option<&str>,
     listener: Option<&[u8]>,
 ) {
+    note_handshake(session, code);
     let at = session.frontend;
     let proxy = &shared.proxies[at];
     // Nothing was sent, or nothing is wrong: that is what `dontlognull` is
@@ -643,6 +659,7 @@ pub(crate) fn handshake_error(
         close,
         code,
         origin: "sess_killed",
+        received: false,
     };
     let mut event = Event {
         origin: "sess_killed",
@@ -664,6 +681,8 @@ struct Failed<'a> {
     close: i64,
     code: ErrorCode,
     origin: &'static str,
+    /// Something of a request had arrived.
+    received: bool,
 }
 
 impl Context for Failed<'_> {
@@ -689,6 +708,30 @@ impl Context for Failed<'_> {
 
     fn connection_error(&self) -> Option<ConnectionError> {
         Some(connection_error(self.code))
+    }
+
+    /// Without a stream there is the connection, and the mux once a request
+    /// was waited for.
+    fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
+        let socket = self.session.probe.as_ref().map(|p| p.events());
+        let eos = socket.is_some_and(|log| log.has(event::SHUTR));
+        let reset = socket.is_some_and(|log| log.has(event::RCV_ERR));
+        let mux = (self.origin == "sess_error").then(|| {
+            let mut log = TermLog::default();
+            let seen = match self.termination[0] {
+                b'P' => Some(event::PROTO_ERR),
+                b'C' if reset && self.received => Some(event::TRUNCATED_RCV_ERR),
+                b'C' if reset => Some(event::RCV_ERR),
+                b'C' if eos && self.received => Some(event::TRUNCATED_SHUTR),
+                b'C' if eos => Some(event::SHUTR),
+                _ => None,
+            };
+            if let Some(seen) = seen {
+                log.report(Place::Mux, false, seen);
+            }
+            log
+        });
+        Some([socket, mux, None, None, None, None, None])
     }
 
     fn debug_event(&mut self, sink: &[u8], line: &[u8]) {

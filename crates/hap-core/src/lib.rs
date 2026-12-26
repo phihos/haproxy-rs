@@ -20,6 +20,7 @@ pub mod ip;
 pub mod number;
 pub mod slots;
 pub mod slz;
+pub mod term_events;
 pub mod text;
 pub mod time;
 pub mod units;

@@ -829,6 +829,7 @@ pub(crate) async fn run(
             stream.release_backend();
         }
         drop(held);
+        crate::stream::ends::conclude(&mut stream, true, true);
         log::stream_ended(&mut stream);
         stream.count_stream(false);
         return None;

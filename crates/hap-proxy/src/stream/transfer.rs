@@ -2857,6 +2857,7 @@ async fn receive_response<'r>(
                 break;
             };
             let (status, flags) = (line.status, line.flags);
+            stream.until_close = !flags.has(LineFlags::XFER_LEN);
             // Statuses below 200 need HTTP/1.1 on both sides.
             if status < 200
                 && !(flags.has(LineFlags::VER_11) && client.takes_interim())

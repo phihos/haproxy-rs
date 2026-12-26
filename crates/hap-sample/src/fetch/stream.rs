@@ -583,7 +583,13 @@ pub(super) const LATER: &[Fetch] = &[
         smp.flags = flag::VOL_TXN;
         true
     }),
-    later_fetch("term_events", NONE, None, T::Str, U::INTRN),
+    fetch("term_events", NONE, None, T::Str, U::INTRN, |_, smp, ctx| {
+        ctx.term_events().is_some_and(|places| {
+            smp.set_str(hap_core::term_events::format(&places));
+            smp.flags = flag::VOL_TEST | flag::MAY_CHANGE;
+            true
+        })
+    }),
     fetch("txn.id32", NONE, None, T::Sint, U::INTRN, |_, smp, ctx| {
         let Some(number) = ctx.as_log().map(|log| log.counts().request) else {
             return false;

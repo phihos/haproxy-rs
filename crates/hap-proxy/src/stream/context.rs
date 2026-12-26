@@ -1,5 +1,6 @@
 //! What expressions and log-formats ask the stream.
 
+use hap_core::term_events::TermLog;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -383,6 +384,10 @@ impl hap_sample::Context for Stream<'_> {
 
     fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {
         hap_net::is_local(addr)
+    }
+
+    fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
+        Some(super::ends::places(self))
     }
 
     fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {

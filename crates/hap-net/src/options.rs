@@ -1,6 +1,7 @@
 //! The options which rules set on the socket of a connection while it is
 //! served. C: connection.h: conn_set_tos, conn_set_mark; sock.h
 
+use hap_core::term_events::{Place, SharedTermLog, TermLog};
 use std::net::IpAddr;
 use std::os::fd::RawFd;
 use std::sync::{Mutex, PoisonError};
@@ -27,13 +28,39 @@ pub struct Probe {
 }
 
 /// `None` while the connection is open.
-pub(crate) type Ending = Mutex<Option<Option<TcpInfo>>>;
+#[derive(Debug, Default)]
+pub(crate) struct Ending {
+    info: Mutex<Option<Option<TcpInfo>>>,
+    /// What happened to the connection (`conn->term_evts_log`).
+    pub(crate) events: SharedTermLog,
+}
+
+impl Ending {
+    /// Keeps what the system says of the connection, which is about to close.
+    pub(crate) fn keep(&self, info: Option<TcpInfo>) {
+        *self.info.lock().unwrap_or_else(PoisonError::into_inner) = Some(info);
+    }
+}
 
 impl Probe {
+    /// What has happened to the connection, as far as its layers noticed.
+    pub fn events(&self) -> TermLog {
+        self.ending.events.get()
+    }
+
+    /// Notes what a layer above the socket has seen.
+    pub fn report(&self, place: Place, server: bool, event: u8) {
+        self.ending.events.report(place, server, event);
+    }
+
     /// `TCP_INFO`, as of now or of the end of the connection, if it has any.
     pub fn tcp_info(&self) -> Option<TcpInfo> {
         // Held while the descriptor is used.
-        let ending = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
+        let ending = self
+            .ending
+            .info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         ending.unwrap_or_else(|| self.options.tcp_info())
     }
 }

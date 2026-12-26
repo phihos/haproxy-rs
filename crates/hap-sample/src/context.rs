@@ -6,6 +6,7 @@ use crate::args::Arg;
 use crate::logformat::LogContext;
 use crate::sample::{Sample, opt};
 use crate::vars::{VarLimits, VarScopes};
+use hap_core::term_events::TermLog;
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_stick::{EntryRef, Table};
@@ -222,6 +223,11 @@ pub trait Context {
     /// Whether an address is one of this machine (`addr_is_local`); `None`
     /// if the system does not say.
     fn is_local(&self, _addr: std::net::IpAddr) -> Option<bool> {
+        None
+    }
+
+    /// The places of `term_events`; `None` for one which does not exist.
+    fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
         None
     }
 

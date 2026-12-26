@@ -228,6 +228,8 @@ pub struct Pipe {
     /// and `S` for the connection of the client or server failing, `c` and `s`
     /// for a timeout of theirs.
     cause: Option<u8>,
+    /// The server closed its sending side before the client did.
+    server_left_first: bool,
 }
 
 impl Pipe {
@@ -262,6 +264,7 @@ impl Pipe {
             tunnel: None,
             splicing: None,
             cause: None,
+            server_left_first: false,
         }
     }
 
@@ -357,6 +360,10 @@ impl Pipe {
     /// Whether `side` will not send anything more.
     pub fn ended(&self, side: Side) -> bool {
         self.end(side).ended()
+    }
+
+    pub(crate) fn server_left_first(&self) -> bool {
+        self.server_left_first
     }
 
     pub fn closed(&self, side: Side) -> bool {
@@ -652,6 +659,7 @@ impl Pipe {
 
     /// The peer of `side` has closed its sending side.
     fn eos(&mut self, side: Side) {
+        self.server_left_first |= side == Side::Server && !self.client.eos;
         let end = self.end_mut(side);
         if end.ended() {
             return;
