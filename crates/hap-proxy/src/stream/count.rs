@@ -188,7 +188,9 @@ impl Stream<'_> {
             | Verdict::SilentDrop(_) => {
                 if request {
                     self.front(|c| c.denied_requests += 1);
-                    if self.assigned {
+                    // `reject` counts the backend whether the stream has been
+                    // given to it or not, which a `listen` section shows.
+                    if self.assigned || matches!(verdict, Verdict::Reject) {
                         self.back(|c| c.denied_requests += 1);
                     }
                 } else {
