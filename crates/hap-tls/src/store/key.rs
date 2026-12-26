@@ -119,7 +119,7 @@ impl PrivateKey {
     /// configuration with such a key is valid, but it cannot be served.
     pub fn can_sign(&self) -> bool {
         match self.algorithm {
-            Algorithm::Rsa => (2048..=8192).contains(&self.bits),
+            Algorithm::Rsa | Algorithm::RsaPss => (2048..=8192).contains(&self.bits),
             Algorithm::Ec(curve) => matches!(curve, Curve::P256 | Curve::P384 | Curve::P521),
             Algorithm::Ed25519 => true,
             _ => false,

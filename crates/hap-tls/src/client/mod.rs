@@ -18,7 +18,9 @@ use rustls::sign::CertifiedKey;
 use rustls::{CertificateError, SignatureScheme};
 
 use crate::algorithms::{self, support};
-use crate::server::{BuildError, ContextSpec, Keys, Signs, certified, chain, trust, with_eddsa};
+use crate::server::{
+    BuildError, ContextSpec, Keys, Signs, certified, chain, trust, with_more_schemes,
+};
 use crate::store::{CaFile, CertificateData};
 
 pub use data::{Handshake, Reason};
@@ -27,8 +29,9 @@ pub use data::{Handshake, Reason};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its signature algorithms, in its order.
-const DEFAULT_SIGNATURES: [u16; 10] = [
-    0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
+const DEFAULT_SIGNATURES: [u16; 13] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
+    0x0601,
 ];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
 const SMALL_SUITES: [u16; 4] = [0x1301, 0xc02b, 0xc02f, 0x00a8];
@@ -210,7 +213,7 @@ impl Client {
         let ours: Vec<_> = provider
             .cipher_suites
             .iter()
-            .map(|&s| with_eddsa(s))
+            .map(|&s| with_more_schemes(s))
             .collect();
         provider.cipher_suites = tls13
             .iter()

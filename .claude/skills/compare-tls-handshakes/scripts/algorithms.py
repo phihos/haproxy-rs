@@ -34,6 +34,12 @@ CERTS = {
     "rsa": (["rsa:2048"], "rsaca", []),
     "rsaca": (["rsa:2048"], None, []),
     "clientpss": (PSS, "capss", []),
+    # Padding PSS by an ordinary key, with a salt as long as the key allows, or none.
+    "rsa-psssalt": (["rsa:2048"], "rsaca", ["-sha256", "-sigopt", "rsa_padding_mode:pss", "-sigopt",
+                                             "rsa_pss_saltlen:max"]),
+    "client-psssalt": (["rsa:2048"], "rsaca", ["-sha384", "-sigopt", "rsa_padding_mode:pss", "-sigopt",
+                                               "rsa_pss_saltlen:0"]),
+    "client-pssca": (["rsa:2048"], "capss", ["-sha256"]),
 }
 BINDS = {
     "ec521": "crt {d}/ec521.pem",
@@ -53,6 +59,7 @@ BINDS = {
     "pss-rsa": "crt {d}/pss.pem crt {d}/ec256.pem",
     "verifypss": "crt {d}/rsa.pem ca-file {d}/capss.crt verify required",
     "rsa": "crt {d}/rsa.pem",
+    "verifyrsa": "crt {d}/rsa.pem ca-file {d}/rsaca.crt verify required",
 }
 CLIENT = lambda name: " -cert {d}/%s.crt -key {d}/%s.key" % (name, name)
 
@@ -79,9 +86,11 @@ def bind_cases():
             for args in ["-tls1_2", "-tls1_3", "-tls1_2 -curves P-256:P-384:P-521:X25519",
                          "-tls1_2 -curves P-384:P-521"]:
                 add(front, front, args + CLIENT(cert))
-    for args in ["-tls1_2", "-tls1_3", "-tls1_2 -client_sigalgs rsa_pss_pss_sha256",
-                 "-tls1_3 -client_sigalgs rsa_pss_pss_sha256"]:
+    for args in ["-tls1_2", "-tls1_3"]:
         add("verifypss", "verifypss", args + CLIENT("clientpss"))
+        add("verifypss", "verifypss", args + CLIENT("client-pssca"))
+        add("verifyrsa", "verifyrsa", args + CLIENT("client-psssalt"))
+    add("verifypss", "verifypss", "-tls1_3 -client_sigalgs rsa_pss_pss_sha256" + CLIENT("clientpss"))
     return out
 
 
@@ -102,6 +111,7 @@ SERVERS = {
     "pss384": ("-cert {d}/pss384.pem", "verify required ca-file {d}/capss.crt"),
     "rsabypss": ("-cert {d}/rsabypss.pem", "verify required ca-file {d}/capss.crt"),
     "pss-rsae-only": ("-cert {d}/pss.pem", "verify none sigalgs rsa_pss_rsae_sha256"),
+    "psssalt": ("-cert {d}/rsa-psssalt.pem", "verify required ca-file {d}/rsaca.crt"),
     "clientpss": ("-cert {d}/rsa.pem -Verify 3 -CAfile {d}/capss.crt -verify_return_error",
                   "verify none crt {d}/clientpss.pem"),
 }

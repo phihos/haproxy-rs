@@ -15,7 +15,7 @@ use rustls::{
 };
 
 use super::chain;
-use crate::crypto::curve_group;
+use crate::crypto::{curve_group, scheme_fits};
 use crate::x509::{Algorithm, Certificate};
 
 /// What verifying a client's certificate came to.
@@ -152,6 +152,9 @@ impl Verifier {
     ) -> Result<HandshakeSignatureValid, Error> {
         let certificate = Self::parse(certificate)?;
         if !self.schemes.contains(&signed.scheme) {
+            return Err(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
+        }
+        if !scheme_fits(signed.scheme, &certificate.public_key) {
             return Err(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
         }
         let algorithms = self

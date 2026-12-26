@@ -157,6 +157,9 @@ pub struct PublicKey {
     pub bits: u32,
     /// The key itself: the content of the BIT STRING.
     pub key: Vec<u8>,
+    /// The parameters of an `rsassaPss` key which has some: the content of
+    /// their SEQUENCE.
+    pub pss: Option<Vec<u8>>,
 }
 
 /// The kinds of keys OpenSSL takes.
@@ -266,6 +269,9 @@ impl PublicKey {
             algorithm,
             bits,
             key: key.to_vec(),
+            pss: (algorithm == Algorithm::RsaPss)
+                .then(|| parameters.map(|p| p.content.to_vec()))
+                .flatten(),
         })
     }
 }

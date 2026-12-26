@@ -17,7 +17,7 @@ use rustls::{
 };
 
 use super::hostcheck;
-use crate::crypto::curve_group;
+use crate::crypto::{curve_group, scheme_fits};
 use crate::server::chain;
 use crate::server::verify::alert;
 use crate::x509::{Algorithm, Certificate};
@@ -71,6 +71,9 @@ impl Verifier {
         tls13: bool,
     ) -> Result<HandshakeSignatureValid, Error> {
         if !self.schemes.contains(&signed.scheme) {
+            return Err(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
+        }
+        if !scheme_fits(signed.scheme, &certificate.public_key) {
             return Err(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
         }
         let algorithms = self

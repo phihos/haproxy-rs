@@ -41,8 +41,9 @@ pub use verify::{Found, Outcome, Verification};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its order of signature algorithms, which is also the server's preference.
-const DEFAULT_SIGNATURES: [u16; 10] = [
-    0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
+const DEFAULT_SIGNATURES: [u16; 13] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
+    0x0601,
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
@@ -153,6 +154,25 @@ impl SigningKey for Preferred {
             .iter()
             .filter(|s| offered.contains(s))
             .find_map(|&s| self.key.choose_scheme(&[s]))
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        self.key.algorithm()
+    }
+}
+
+/// A key whose scheme is chosen before rustls asks. In TLS 1.2 it drops from
+/// the ClientHello the schemes it has no names for, `rsa_pss_pss_*` among
+/// them, but signs with whatever scheme the key answers.
+#[derive(Debug)]
+struct Decided {
+    key: Arc<dyn SigningKey>,
+    scheme: SignatureScheme,
+}
+
+impl SigningKey for Decided {
+    fn choose_scheme(&self, _: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        self.key.choose_scheme(&[self.scheme])
     }
 
     fn algorithm(&self) -> SignatureAlgorithm {
@@ -280,15 +300,23 @@ pub struct Chosen {
 }
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
-/// ECDSA of TLS 1.2 too, which those of rustls-graviola do not list.
-pub(crate) fn with_eddsa(suite: SupportedCipherSuite) -> SupportedCipherSuite {
+/// ECDSA of TLS 1.2 too, and one with an `rsassaPss` key under those with RSA,
+/// which those of rustls-graviola do not list.
+pub(crate) fn with_more_schemes(suite: SupportedCipherSuite) -> SupportedCipherSuite {
     static MADE: Mutex<Vec<&'static Tls12CipherSuite>> = Mutex::new(Vec::new());
     let SupportedCipherSuite::Tls12(known) = suite else {
         return suite;
     };
-    if !known.sign.contains(&SignatureScheme::ECDSA_NISTP256_SHA256) {
-        return suite;
-    }
+    let added: &[SignatureScheme] = if known.sign.contains(&SignatureScheme::ECDSA_NISTP256_SHA256)
+    {
+        &[SignatureScheme::ED25519]
+    } else {
+        &[
+            SignatureScheme::Unknown(0x0809),
+            SignatureScheme::Unknown(0x080a),
+            SignatureScheme::Unknown(0x080b),
+        ]
+    };
     let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
     let found = made.iter().find(|s| s.common.suite == known.common.suite);
     if let Some(found) = found {
@@ -296,7 +324,7 @@ pub(crate) fn with_eddsa(suite: SupportedCipherSuite) -> SupportedCipherSuite {
     }
     // One of each suite for as long as the process runs.
     let mut sign = known.sign.to_vec();
-    sign.push(SignatureScheme::ED25519);
+    sign.extend_from_slice(added);
     let new: &'static Tls12CipherSuite = Box::leak(Box::new(Tls12CipherSuite {
         common: CipherSuiteCommon {
             suite: known.common.suite,
@@ -409,7 +437,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
                 .iter()
                 .find(|s| s.suite() == id)
                 .copied()
-                .map(with_eddsa)
+                .map(with_more_schemes)
         })
         .collect();
     let mut rest = selected.ids.as_slice();
@@ -525,7 +553,8 @@ pub(crate) fn certified(
         return Err(BuildError::Key);
     }
     let tls13 = matches!(signs, Signs::Tls13 | Signs::Client { tls12: false });
-    let key = signing_key(&data.key, tls13).map_err(|_| BuildError::Key)?;
+    let key =
+        signing_key(&data.key, &data.certificate.public_key, tls13).map_err(|_| BuildError::Key)?;
     let order = spec.sigalgs.map_or_else(
         || DEFAULT_SIGNATURES.to_vec(),
         |l| algorithms::sigalgs(l).unwrap_or_default(),
@@ -758,13 +787,12 @@ impl Server {
                 .iter()
                 .any(|&s| is_tls13_suite(u16::from(s)));
         let older = usize::from(!tls13);
-        if instance.key[older]
+        let Some(signer) = instance.key[older]
             .key
             .choose_scheme(hello.signature_schemes())
-            .is_none()
-        {
+        else {
             return Err(Refusal::Signature);
-        }
+        };
         // A client which offers nothing older gets its alert for the version.
         let spoken = hello.cipher_suites().iter().any(|&s| {
             let id = u16::from(s);
@@ -831,7 +859,16 @@ impl Server {
             Some((until, unstapled)) if *until < unix_time() => &unstapled[older],
             _ => &instance.key[older],
         };
-        let mut config = builder.with_cert_resolver(Arc::new(Fixed(key.clone())));
+        let mut key = key.clone();
+        if !tls13 && instance.certificate.public_key.algorithm == Algorithm::RsaPss {
+            let mut decided = CertifiedKey::clone(&key);
+            decided.key = Arc::new(Decided {
+                key: decided.key,
+                scheme: signer.scheme(),
+            });
+            key = Arc::new(decided);
+        }
+        let mut config = builder.with_cert_resolver(Arc::new(Fixed(key)));
         config.ignore_client_order = !context.prefer_client_ciphers;
         // QUIC has no records.
         config.max_fragment_size = self.max_fragment.filter(|_| !quic);

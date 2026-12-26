@@ -6,12 +6,11 @@
 //! ossl_rsa_verify(), rsa_ossl.c: rsa_ossl_public_decrypt()
 
 use ::sha1::{Digest, Sha1};
-use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
-use crypto_bigint::{BoxedUint, Odd};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls_pki_types::alg_id;
 
-use crate::x509::der::{self, Der, DerError, magnitude};
+use super::rsapublic;
+use crate::x509::der::{self, Der, DerError};
 
 /// `sha1WithRSAEncryption` and the older `sha1WithRSA`.
 const RSA: [&[u8]; 2] = [
@@ -43,7 +42,7 @@ fn algorithm_of(identifier: &[u8]) -> Result<&[u8], DerError> {
 
 /// Whether `key`, of the kind `key_algorithm` names, signed `message` with
 /// SHA-1 and the algorithm of `identifier`; false for any other algorithm.
-pub fn sha1_signed(
+pub(super) fn signed(
     identifier: &[u8],
     key_algorithm: &[u8],
     key: &[u8],
@@ -98,33 +97,15 @@ fn p384(key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
             .is_some_and(|(key, signature)| key.verify_prehash(digest, &signature).is_ok())
 }
 
-/// The modulus and exponent of an `RSAPublicKey`.
-fn rsa_key(key: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
-    let mut fields = Der::new(key).enter(der::SEQUENCE)?;
-    let modulus = magnitude(fields.expect(der::INTEGER)?.content);
-    let exponent = magnitude(fields.expect(der::INTEGER)?.content);
-    Ok((modulus, exponent))
-}
-
-/// RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.2). The keys are those graviola takes
-/// for the other digests, 2048 to 8192 bits.
+/// RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.2).
 fn rsa(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    if graviola::signing::rsa::VerifyingKey::from_pkcs1_der(key).is_err() {
-        return false;
-    }
-    let Ok((modulus, exponent)) = rsa_key(key) else {
-        return false;
-    };
-    if signature.len() != modulus.len() {
-        return false;
-    }
-    let Some(recovered) = public_operation(modulus, exponent, signature) else {
+    let Some((recovered, _)) = rsapublic::open(key, signature) else {
         return false;
     };
     // The whole block is built and compared: nothing of it is parsed.
     let digest = Sha1::digest(message);
     let tail = DIGEST_INFO.len() + digest.len();
-    let Some(padding) = modulus.len().checked_sub(tail + 3).filter(|&n| n >= 8) else {
+    let Some(padding) = recovered.len().checked_sub(tail + 3).filter(|&n| n >= 8) else {
         return false;
     };
     let mut expected = vec![0, 1];
@@ -133,27 +114,6 @@ fn rsa(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     expected.extend_from_slice(DIGEST_INFO);
     expected.extend_from_slice(&digest);
     recovered == expected
-}
-
-/// `signature ^ exponent mod modulus`, of the length of the modulus; `None`
-/// when the signature is not below it. All of it is public.
-fn public_operation(modulus: &[u8], exponent: &[u8], signature: &[u8]) -> Option<Vec<u8>> {
-    let bits = u32::try_from(modulus.len()).ok()?.checked_mul(8)?;
-    let number = |bytes: &[u8]| BoxedUint::from_be_slice(bytes, bits).ok();
-    let n: Odd<BoxedUint> = Option::from(Odd::new(number(modulus)?))?;
-    let base = number(signature)?;
-    if base >= *n.as_ref() {
-        return None;
-    }
-    let exponent = number(exponent)?;
-    let params = BoxedMontyParams::new_vartime(n);
-    let result = BoxedMontyForm::new(base, &params)
-        .pow_bounded_exp(&exponent, exponent.bit_width_vartime())
-        .retrieve()
-        .to_be_bytes();
-    // The limbs may hold more bytes than the modulus.
-    let start = result.len().checked_sub(modulus.len())?;
-    Some(result[start..].to_vec())
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! That the chain accepts and refuses as the reference does is the matter of
 //! the recorded cases in `server/tests.rs`; here, what reaches the functions.
 
+use super::signed as sha1_signed;
 use super::*;
 use crate::pem::Reader;
 use crate::server::info::Info;
@@ -90,15 +91,4 @@ fn the_parameters_of_an_algorithm() {
     for at in 0..identifier(b"").len() {
         assert!(algorithm_of(&identifier(b"")[..at]).is_err());
     }
-}
-
-/// The smallest modulus graviola takes has 2048 bits, so the padding of a
-/// signature is always long enough; a number not below it is refused.
-#[test]
-fn the_public_operation() {
-    // 3^3 mod 35, and numbers at and above the modulus.
-    assert_eq!(public_operation(&[35], &[3], &[3]), Some(vec![27]));
-    assert_eq!(public_operation(&[35], &[3], &[35]), None);
-    assert_eq!(public_operation(&[35], &[3], &[36]), None);
-    assert_eq!(public_operation(&[34], &[3], &[3]), None);
 }

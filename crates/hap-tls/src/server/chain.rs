@@ -10,7 +10,7 @@ use rustls_pki_types::SignatureVerificationAlgorithm;
 
 use super::crl::{self, Crl};
 use super::info::{self, ALL_REASONS, Info, Signature, signature_kind};
-use crate::crypto::sha1_signed;
+use crate::crypto::signed;
 use crate::store::security::weak;
 use crate::x509::{Algorithm, Certificate};
 
@@ -145,7 +145,7 @@ impl Trust {
         // `X509_verify()` wants the same algorithm inside and outside.
         signature.consistent
             && (listed()
-                || sha1_signed(
+                || signed(
                     &signature.algorithm,
                     &issuer.key_algorithm,
                     &issuer.certificate.public_key.key,
