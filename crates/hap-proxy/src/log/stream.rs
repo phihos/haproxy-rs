@@ -688,6 +688,12 @@ struct Failed<'a> {
 }
 
 impl Context for Failed<'_> {
+    fn glitches(&self, server: bool) -> Option<Option<u32>> {
+        // A request which HTTP/1 or HTTP/2 refused had its multiplexer.
+        (!server && self.origin == "sess_error")
+            .then(|| Some(self.session.glitches.load(Ordering::Relaxed)))
+    }
+
     fn table(&self, name: &[u8]) -> Option<Arc<Table>> {
         self.shared.tables.named(name).cloned()
     }

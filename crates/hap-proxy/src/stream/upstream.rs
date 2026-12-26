@@ -59,6 +59,8 @@ pub(super) struct Captured<'a> {
     pub refused: Option<ParseError>,
     /// See [`hap_http::h1::Parsed::overtaken`].
     pub overtaken: u32,
+    /// The glitches the connection counts for it.
+    pub glitches: u32,
     pub data: &'a [u8],
     pub head: usize,
     /// The flags of the connection and of the stream, if FastCGI read it.
@@ -83,15 +85,16 @@ impl Source<'_> {
         match self {
             Source::H1 { reader, parser, .. } => {
                 let parsed = parser.parse(&mut reader.buffer, message, limit);
-                let (at, error, overtaken) = match &parsed {
-                    Ok(parsed) => (parsed.capture, None, parsed.overtaken),
-                    Err(error) => (Some(error.at), Some(*error), error.overtaken),
+                let (at, error, overtaken, glitches) = match &parsed {
+                    Ok(parsed) => (parsed.capture, None, parsed.overtaken, parsed.glitches),
+                    Err(error) => (Some(error.at), Some(*error), error.overtaken, 1),
                 };
                 if let Some(at) = at {
                     record(&Captured {
                         at,
                         refused: error,
                         overtaken,
+                        glitches,
                         data: &reader.buffer,
                         head: reader.head(),
                         fcgi: None,
@@ -120,6 +123,8 @@ impl Source<'_> {
                                 at: invalid.error.at,
                                 refused: Some(invalid.error),
                                 overtaken: invalid.error.overtaken,
+                                // Only HTTP/1 counts them here.
+                                glitches: 0,
                                 data: &invalid.data,
                                 head: invalid.head,
                                 fcgi: Some((invalid.connection, invalid.stream)),

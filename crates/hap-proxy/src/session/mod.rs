@@ -216,7 +216,15 @@ pub(crate) fn now() -> (i64, u32) {
         .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_micros()))
 }
 
-/// The same for a body which was refused once the stream had its backend.
+/// Faults of the client which its multiplexer counts, on the connection and
+/// in what the session tracks (`session_add_glitch_ctr`).
+fn count_glitches(shared: &Shared, session: &Session, count: u32) {
+    session.glitches.fetch_add(count, Ordering::Relaxed);
+    session.counters.count(Event::Glitches(count), shared.clock);
+}
+
+/// Keeps for `show errors` a body which was refused once the stream had its
+/// backend.
 fn capture_body(
     shared: &Shared,
     session: &Session,
@@ -377,6 +385,9 @@ async fn read_request(
                             .error_count
                             .fetch_add(parsed.overtaken, Ordering::Relaxed);
                         capture_request(shared, session, front, (first, upgraded), (at, None));
+                    }
+                    if parsed.glitches != 0 {
+                        count_glitches(shared, session, parsed.glitches);
                     }
                     front.reader.consume(parsed.consumed);
                 }
@@ -736,9 +747,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                     session.counters.count(Event::HttpErr, shared.clock);
                 }
                 // `h1_report_glitch`: the parser has refused something.
-                if termination == *b"PR" {
+                let refused_by_parser = termination == *b"PR";
+                if refused_by_parser {
                     session.glitches.fetch_add(1, Ordering::Relaxed);
-                    session.counters.count(Event::Glitches(1), shared.clock);
                 }
                 // A frontend of `mode tcp` asks its mux for no status.
                 let (status, termination) = if shared.proxies[session.frontend].mode == Mode::Tcp {
@@ -747,6 +758,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                     (status, termination)
                 };
                 log::session_error(&shared, &mut session, status, termination, received);
+                if refused_by_parser {
+                    // Only now: the line above does not see it in the table.
+                    session.counters.count(Event::Glitches(1), shared.clock);
+                }
                 break;
             }
         };
@@ -799,8 +814,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         if let Some(refused) = front.refused_body.take() {
             let backend = front.backend;
             capture_body(&shared, &session, (first, backend), *refused);
-            session.glitches.fetch_add(1, Ordering::Relaxed);
-            session.counters.count(Event::Glitches(1), shared.clock);
+            count_glitches(&shared, &session, 1);
         }
         match outcome {
             Outcome::KeepAlive => {}

@@ -90,6 +90,9 @@ pub struct Parsed {
     pub capture: Option<Snapshot>,
     /// Records which that one takes the place of.
     pub overtaken: u32,
+    /// Violations of the heads which were let pass, each a glitch of the
+    /// connection (C: h1_report_glitch in h1_handle_headers).
+    pub glitches: u32,
 }
 
 /// Parser of one message.
@@ -546,6 +549,7 @@ impl Parser {
         };
         self.check_head(method, out, parsed)?;
         if let Some(position) = self.ctx.captured {
+            parsed.glitches += 1;
             // a websocket key which is let pass has been recorded already
             parsed.record(self.snapshot(position));
         }
@@ -602,6 +606,7 @@ impl Parser {
                 });
             }
             parsed.record(self.snapshot(position));
+            parsed.glitches += 1;
         }
         Ok(())
     }

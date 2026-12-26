@@ -1296,6 +1296,10 @@ async fn forward<C: Client>(
         .options
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
+    if let Some(connection) = &mut stream.server_conn {
+        // Those of HTTP/1; a multiplexed connection brings its own below.
+        connection.glitches.get_or_insert_default();
+    }
     let mut server = match upstream {
         Upstream::Multiplexed(handle) => {
             if let Some(connection) = &mut stream.server_conn {
@@ -2780,7 +2784,11 @@ fn errors_of_response(
     if progress.request_sent.get() {
         flags |= flag::EOM_SENT;
     }
+    let counter = stream.server_conn.as_ref().and_then(|c| c.glitches.clone());
     move |captured: &Captured<'_>| {
+        if let Some(counter) = &counter {
+            counter.fetch_add(captured.glitches, Ordering::Relaxed);
+        }
         let in_body = captured.refused.is_some_and(|error| error.in_body);
         let flags = show_errors::response_flags(flags, captured.at.flags, in_body);
         shared

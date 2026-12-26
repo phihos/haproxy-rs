@@ -333,6 +333,12 @@ fn errors_say_what_show_errors_needs() {
     let both = websocket.replace("GET /", "GET /\u{e9}");
     let (parsed, _) = request(options, &both).expect("accepted");
     assert_eq!(parsed.overtaken, 1);
+    // Each of the two is a glitch, a head which is taken without any none.
+    assert_eq!(parsed.glitches, 2);
+    let (parsed, _) = request(options, websocket).expect("accepted");
+    assert_eq!(parsed.glitches, 1);
+    let (parsed, _) = request(options, "GET / HTTP/1.1\r\n\r\n").expect("accepted");
+    assert_eq!(parsed.glitches, 0);
 }
 
 #[test]
