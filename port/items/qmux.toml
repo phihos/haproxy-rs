@@ -1,5 +1,5 @@
 title = "QMUX: HTTP/3 over TCP, with TLS and in clear"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["quic-frontend", "quic-backend"]
 touches = ["crates/hap-proxy/src/quic/"]
