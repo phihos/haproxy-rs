@@ -30,7 +30,7 @@ fn rate(tags: super::Tags, counter: &FreqCounter, now: u64, floats: bool) -> Fie
 }
 
 /// The fields, in the order of [`INFO`]; `None` for one not shown.
-fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
+pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     let mut line: Vec<Option<Field>> = vec![None; INFO.len()];
     let mut set = |at: usize, field: Field| line[at] = Some(field);
     let global = &shared.global;

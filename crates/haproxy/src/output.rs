@@ -45,6 +45,7 @@ pub fn build_text(detected: &[&str]) -> String {
          Default settings :\n  \
          bufsize = {BUFSIZE}, maxrewrite = {MAXREWRITE}, maxpollevents = {MAXPOLLEVENTS}\n\n\
          Built with Rust compiler version {compiler}\n\
+         Built with the Prometheus exporter as a service\n\
          Built with libslz for stateless compression.\n\
          Compression algorithms supported : identity(\"identity\"), deflate(\"deflate\"), \
          raw-deflate(\"deflate\"), gzip(\"gzip\")\n\
@@ -53,7 +54,7 @@ pub fn build_text(detected: &[&str]) -> String {
          {pollers}\n\
          Available multiplexer protocols :\n\
          (protocols marked as <default> cannot be specified using 'proto' keyword)\n\n\
-         Available services : none\n\n\
+         Available services : prometheus-exporter\n\n\
          Available filter classes :\n\thttp-comp-req, http-comp-res\n\n",
         target(),
         pollers = poller_text(features::has),

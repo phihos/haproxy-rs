@@ -12,6 +12,7 @@ use hap_stick::{DataType, EntryRef, KeyType, Kind, Table};
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use crate::peers::Sharding;
+use crate::runtime::Shared;
 use crate::runtime::counters::Clock;
 use crate::stick;
 
@@ -69,6 +70,11 @@ struct Found {
     disabled: bool,
 }
 
+/// All tables in the order of `stktables_list`, for who walks them besides the CLI.
+pub(crate) fn all(shared: &Shared) -> Vec<Arc<Table>> {
+    every(shared).map(|found| found.table).collect()
+}
+
 /// `stktable_find_by_name`
 fn find(client: &Client, name: &[u8]) -> Option<Found> {
     if let Some(table) = client.shared.tables.named(name) {
@@ -77,21 +83,20 @@ fn find(client: &Client, name: &[u8]) -> Option<Found> {
             disabled: false,
         });
     }
-    every(client).find(|found| found.table.settings().name == name)
+    every(&client.shared).find(|found| found.table.settings().name == name)
 }
 
 /// All tables, the last declared first (`stktables_list`).
-fn every(client: &Client) -> impl Iterator<Item = Found> + '_ {
-    let bufsize = client.shared.global.tune.bufsize;
-    let tables = &client.shared.tables;
+fn every(shared: &Shared) -> impl Iterator<Item = Found> + '_ {
+    let bufsize = shared.global.tune.bufsize;
+    let tables = &shared.tables;
     let of_peers = move |place| {
         tables.of_peers_after(place).map(|table| Found {
             table: table.clone(),
             disabled: false,
         })
     };
-    client
-        .shared
+    shared
         .proxies
         .live()
         .rev()
@@ -137,7 +142,7 @@ fn table_command(client: &mut Client, args: &Args<'_>, action: Action) -> Answer
         if action != Action::Show {
             return Err(refused(action));
         }
-        let tables = every(client).collect();
+        let tables = every(&client.shared).collect();
         return Ok(dump(client, tables, false, action, Vec::new()));
     }
     let Some(found) = find(client, args.get(2)) else {

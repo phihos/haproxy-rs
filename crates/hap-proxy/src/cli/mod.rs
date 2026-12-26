@@ -28,7 +28,7 @@ mod sessions;
 pub(crate) use servers::weight;
 pub(crate) mod ssl;
 pub(crate) mod stats;
-mod tables;
+pub(crate) mod tables;
 mod vars;
 mod wait;
 

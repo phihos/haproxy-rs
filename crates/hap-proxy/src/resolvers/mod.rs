@@ -13,6 +13,7 @@ mod engine;
 mod members;
 mod net;
 mod show;
+pub(crate) use show::Line as Counted;
 mod wire;
 
 use std::collections::HashMap;

@@ -59,6 +59,8 @@ fn name_and_description(at: usize) -> (&'static str, &'static str) {
 /// One line: a value or nothing for each column.
 pub(crate) struct Line {
     fields: Vec<Option<Field>>,
+    /// The one column which is wanted: `fields` has it alone, and nothing else is worked out.
+    only: Option<usize>,
     /// `STATS_TYPE_*`, the proxy's number and the object's.
     pub(crate) kind: i32,
     proxy: u32,
@@ -66,10 +68,11 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    fn new(proxy: &Proxy, kind: i32, id: u32) -> Line {
+    fn new(proxy: &Proxy, kind: i32, id: u32, only: Option<usize>) -> Line {
         let extra: usize = EXTRA.iter().map(|(group, ..)| group.len()).sum();
         let mut line = Line {
-            fields: vec![None; PROXY.len() + extra],
+            fields: vec![None; only.map_or(PROXY.len() + extra, |_| 1)],
+            only,
             kind,
             proxy: proxy.uuid,
             id,
@@ -84,22 +87,36 @@ impl Line {
     }
 
     fn set(&mut self, at: usize, field: Field) {
-        self.fields[at] = Some(field);
+        self.put(at, Some(field));
+    }
+
+    fn put(&mut self, at: usize, field: Option<Field>) {
+        match self.only {
+            None => self.fields[at] = field,
+            Some(only) if only == at => self.fields[0] = field,
+            Some(_) => {}
+        }
+    }
+
+    fn wants(&self, at: usize) -> bool {
+        self.only.is_none_or(|only| only == at)
+    }
+
+    fn get(&self, at: usize) -> Option<&Field> {
+        match self.only {
+            None => self.fields.get(at)?.as_ref(),
+            Some(only) => self.fields[0].as_ref().filter(|_| only == at),
+        }
     }
 
     /// Whether the line has a value in column `at`.
     pub(crate) fn has(&self, at: usize) -> bool {
-        self.fields.get(at).is_some_and(Option::is_some)
+        self.get(at).is_some()
     }
 
     /// The number in column `at`, 0 without one.
     pub(crate) fn number(&self, at: usize) -> u64 {
-        match self
-            .fields
-            .get(at)
-            .and_then(Option::as_ref)
-            .map(|f| &f.value)
-        {
+        match self.get(at).map(|f| &f.value) {
             Some(Value::S32(v)) => *v as u64,
             Some(Value::U32(v)) => u64::from(*v),
             Some(Value::U64(v)) => *v,
@@ -110,12 +127,7 @@ impl Line {
 
     /// The text in column `at`, empty without one.
     pub(crate) fn text(&self, at: usize) -> &[u8] {
-        match self
-            .fields
-            .get(at)
-            .and_then(Option::as_ref)
-            .map(|f| &f.value)
-        {
+        match self.get(at).map(|f| &f.value) {
             Some(Value::Str(v)) => v,
             _ => b"",
         }
@@ -124,9 +136,13 @@ impl Line {
     /// The columns which are counters, where `object` has them and `value`
     /// knows them.
     fn counters(&mut self, object: u8, value: impl Fn(usize) -> Option<Field>) {
-        for (at, column) in PROXY.iter().enumerate() {
-            if column.counted & object != 0 {
-                self.fields[at] = value(at);
+        let range = match self.only {
+            Some(only) => only..(only + 1).min(PROXY.len()),
+            None => 0..PROXY.len(),
+        };
+        for at in range {
+            if PROXY[at].counted & object != 0 {
+                self.put(at, value(at));
             }
         }
     }
@@ -143,7 +159,7 @@ impl Line {
                     _ => None,
                 };
                 if let Some(value) = value {
-                    self.fields[at] = count(value);
+                    self.put(at, count(value));
                 }
                 at += 1;
             }
@@ -170,7 +186,7 @@ impl Line {
         // They are the first group.
         for (at, (value, &(_, _, gauge))) in counted.iter().zip(columns::H2).enumerate() {
             let tags = if gauge { GAUGE } else { COUNTER };
-            self.fields[PROXY.len() + at] = Some(Field::u64(tags, *value));
+            self.put(PROXY.len() + at, Some(Field::u64(tags, *value)));
         }
     }
 
@@ -185,7 +201,7 @@ impl Line {
                     _ => None,
                 };
                 if let Some(value) = value {
-                    self.fields[at] = count(value);
+                    self.put(at, count(value));
                 }
                 at += 1;
             }
@@ -199,7 +215,7 @@ impl Line {
             for &(_, _, gauge) in group {
                 if objects & object != 0 {
                     let tags = if gauge { GAUGE } else { COUNTER };
-                    self.fields[at] = Some(Field::u64(tags, 0));
+                    self.put(at, Some(Field::u64(tags, 0)));
                 }
                 at += 1;
             }
@@ -360,11 +376,11 @@ fn frontend_status(state: &ProxyState) -> &'static str {
     }
 }
 
-fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
+fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> Line {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let c = *state.front.lock();
-    let mut line = Line::new(proxy, TYPE_FE, 0);
+    let mut line = Line::new(proxy, TYPE_FE, 0, only);
     let http = proxy.mode == Mode::Http;
     line.counters(FE, |column| front_counter(column, &c, now, http));
     // The total of requests is shown for a `mode tcp` frontend too, unlike for
@@ -412,11 +428,18 @@ fn address_text(address: &Address, port: u16) -> Option<String> {
     }
 }
 
-fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends: bool) -> Line {
+fn listener_line(
+    shared: &Shared,
+    at: usize,
+    listener: usize,
+    now: u64,
+    legends: bool,
+    only: Option<usize>,
+) -> Line {
     let proxy = &shared.proxies[at];
     let state = &shared.listeners[listener];
     let c = *state.counters.lock();
-    let mut line = Line::new(proxy, TYPE_SO, state.number);
+    let mut line = Line::new(proxy, TYPE_SO, state.number, only);
     let http = proxy.mode == Mode::Http;
     line.counters(LI, |column| front_counter(column, &c, now, http));
     let bind = match state.owner {
@@ -516,16 +539,30 @@ fn followed_to_the_end(shared: &Shared, mut at: (usize, usize)) -> (usize, usize
 
 /// The columns about the health check of a server.
 fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
+    let checked = [
+        px::CHKFAIL,
+        px::CHKDOWN,
+        px::HANAFAIL,
+        px::DOWNTIME,
+    ];
+    let shown = line.only.is_none_or(|only| {
+        checked.contains(&only)
+            || (px::CHECK_STATUS..=px::CHECK_DURATION).contains(&only)
+            || (px::LAST_CHK..=px::AGENT_HEALTH).contains(&only)
+    });
+    if !shown {
+        return;
+    }
     let own = shared.states[at].servers[server].health.snapshot();
     let end = followed_to_the_end(shared, (at, server));
     let reference = shared.states[end.0].servers[end.1].health.snapshot();
     if shared.proxies[end.0].servers[end.1].settings.observe == Observe::None {
-        line.fields[px::HANAFAIL] = None;
+        line.put(px::HANAFAIL, None);
     }
     agent_columns(shared, at, server, line);
     if !own.enabled {
-        line.fields[px::CHKFAIL] = None;
-        line.fields[px::CHKDOWN] = None;
+        line.put(px::CHKFAIL, None);
+        line.put(px::CHKDOWN, None);
         return;
     }
     let run = &shared.states[at].servers[server];
@@ -614,22 +651,31 @@ fn times(line: &mut Line, c: &Backend, samples: u64) {
     }
 }
 
-fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: bool) -> Line {
+fn server_line(
+    shared: &Shared,
+    at: usize,
+    server: usize,
+    now: u64,
+    legends: bool,
+    only: Option<usize>,
+) -> Line {
     let proxy = &shared.proxies[at];
     let config = &proxy.servers[server];
     let run = &shared.states[at].servers[server];
     let c = *run.counters.lock();
     let settings = run.settings();
-    let mut line = Line::new(proxy, TYPE_SV, config.id);
+    let mut line = Line::new(proxy, TYPE_SV, config.id, only);
     let http = proxy.mode == Mode::Http;
     line.counters(SV, |column| back_counter(column, &c, now, http));
     check_columns(shared, at, server, &mut line);
-    if let Some((p, s)) = config.tracked {
+    if let Some((p, s)) = config.tracked
+        && line.wants(px::TRACKED)
+    {
         let followed = &shared.proxies[p];
         let name = [&followed.name[..], b"/", &followed.servers[s].name].concat();
         line.set(px::TRACKED, Field::str(NAME, name));
     }
-    if settings.warming.is_some() && !settings.drain {
+    if settings.warming.is_some() && !settings.drain && line.wants(px::THROTTLE) {
         let part = shared.states[at].balancer.warming_part(server);
         // `server_throttle_rate`
         let percent = match (part, u64::from(settings.weight)) {
@@ -650,22 +696,26 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
     if settings.max_conn != 0 {
         line.set(px::SLIM, Field::u32(LIMIT, settings.max_conn.into()));
     }
-    let via = config.tracked.map(|(p, s)| {
-        let followed = &shared.proxies[p];
-        format!(
-            "{}/{}",
-            String::from_utf8_lossy(&followed.name),
-            String::from_utf8_lossy(&followed.servers[s].name)
-        )
-    });
-    let end = followed_to_the_end(shared, (at, server));
-    let reference = shared.states[end.0].servers[end.1].health.snapshot();
-    let agent = shared.states[end.0].servers[end.1].agent.snapshot();
-    let status = server_status(&settings, &reference, &agent, via.as_deref());
-    line.set(px::STATUS, Field::str(STATUS, status));
-    let balancer = &shared.states[at].balancer;
-    let weight = balancer.weight(server, settings.weight);
-    line.set(px::WEIGHT, Field::u32(AVERAGE, weight.into()));
+    if line.wants(px::STATUS) {
+        let via = config.tracked.map(|(p, s)| {
+            let followed = &shared.proxies[p];
+            format!(
+                "{}/{}",
+                String::from_utf8_lossy(&followed.name),
+                String::from_utf8_lossy(&followed.servers[s].name)
+            )
+        });
+        let end = followed_to_the_end(shared, (at, server));
+        let reference = shared.states[end.0].servers[end.1].health.snapshot();
+        let agent = shared.states[end.0].servers[end.1].agent.snapshot();
+        let status = server_status(&settings, &reference, &agent, via.as_deref());
+        line.set(px::STATUS, Field::str(STATUS, status));
+    }
+    if line.wants(px::WEIGHT) {
+        let balancer = &shared.states[at].balancer;
+        let weight = balancer.weight(server, settings.weight);
+        line.set(px::WEIGHT, Field::u32(AVERAGE, weight.into()));
+    }
     line.set(px::UWEIGHT, Field::u32(AVERAGE, settings.weight.into()));
     let backup = config.settings.backup;
     line.set(px::ACT, Field::u32(STATUS, (!backup).into()));
@@ -693,16 +743,27 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
         let limit = config.settings.pool_max_conn as u64;
         line.set(px::SRV_ILIM, Field::u32(LIMIT, limit));
     }
-    let connections = run.idle.counts();
-    for (column, value) in [
-        (px::SRV_ICUR, connections.shared()),
-        (px::IDLE_CONN_CUR, connections.idle),
-        (px::SAFE_CONN_CUR, connections.safe),
-        (px::USED_CONN_CUR, connections.used),
-        (px::NEED_CONN_EST, connections.need),
-        (px::PRIV_IDLE_CUR, connections.private),
-    ] {
-        line.set(column, gauge(value));
+    let idle = [
+        px::SRV_ICUR,
+        px::IDLE_CONN_CUR,
+        px::SAFE_CONN_CUR,
+        px::USED_CONN_CUR,
+        px::NEED_CONN_EST,
+        px::PRIV_IDLE_CUR,
+    ];
+    if line.only.is_none_or(|only| idle.contains(&only)) {
+        let connections = run.idle.counts();
+        let values = [
+            connections.shared(),
+            connections.idle,
+            connections.safe,
+            connections.used,
+            connections.need,
+            connections.private,
+        ];
+        for (column, value) in idle.into_iter().zip(values) {
+            line.set(column, gauge(value));
+        }
     }
     line.protocols(SV);
     line.handshakes(
@@ -723,14 +784,36 @@ fn servers_up(state: &ProxyState) -> (usize, usize) {
     (up, all)
 }
 
-fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> Line {
+fn backend_line(
+    shared: &Shared,
+    at: usize,
+    now: u64,
+    selection: &Selection,
+    only: Option<usize>,
+) -> Line {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let c = *state.back.lock();
-    let mut line = Line::new(proxy, TYPE_BE, 0);
+    let mut line = Line::new(proxy, TYPE_BE, 0, only);
     let http = proxy.mode == Mode::Http;
     line.counters(BE, |column| back_counter(column, &c, now, http));
-    let totals = state::totals(proxy, state);
+    // Counting the servers is left to the columns which say what of them.
+    let counted = only.is_none_or(|only| {
+        [
+            px::STATUS,
+            px::WEIGHT,
+            px::UWEIGHT,
+            px::ACT,
+            px::BCK,
+            px::DOWNTIME,
+        ]
+        .contains(&only)
+    });
+    let totals = if counted {
+        state::totals(proxy, state)
+    } else {
+        state::Totals::default()
+    };
     line.set(px::SVNAME, Field::str(NAME, "BACKEND"));
     let gauge = |value: u32| Field::u32(GAUGE, value.into());
     line.set(px::QCUR, gauge(state.balancer.load().backend_queued()));
@@ -822,14 +905,14 @@ pub(crate) fn next_line(
         *cursor += 1;
         if step == 0 {
             if proxy.caps.contains(Caps::FE) && wanted(TYPE_FE) {
-                return Some(frontend_line(shared, at, now));
+                return Some(frontend_line(shared, at, now, None));
             }
         } else if step <= listeners {
             let listener = &shared.listeners[step - 1];
             let own = matches!(listener.owner, Owner::Frontend { proxy, .. } if proxy == at);
             if own && picked(listener.number) {
                 let legends = selection.legends;
-                return Some(listener_line(shared, at, step - 1, now, legends));
+                return Some(listener_line(shared, at, step - 1, now, legends, None));
             }
         } else if step <= listeners + servers {
             let number = step - 1 - listeners;
@@ -838,11 +921,11 @@ pub(crate) fn next_line(
                 || selection.hide_down && hidden_down(shared, at, number, &settings);
             let gone = proxy.servers.is_removed(number);
             if !gone && picked(proxy.servers[number].id) && !hidden {
-                return Some(server_line(shared, at, number, now, selection.legends));
+                return Some(server_line(shared, at, number, now, selection.legends, None));
             }
         } else if step == listeners + servers + 1 {
             if proxy.caps.contains(Caps::BE) && wanted(TYPE_BE) {
-                return Some(backend_line(shared, at, now, selection));
+                return Some(backend_line(shared, at, now, selection, None));
             }
         } else {
             return None;
@@ -923,12 +1006,42 @@ pub(crate) fn line_of(shared: &Shared, at: usize, object: Object) -> Line {
                 hide_down: false,
                 legends: true,
             };
-            backend_line(shared, at, now, &selection)
+            backend_line(shared, at, now, &selection, None)
         }
-        Object::Proxy => frontend_line(shared, at, now),
-        Object::Server(number) => server_line(shared, at, number, now, true),
-        Object::Listener(number) => listener_line(shared, at, number, now, true),
+        Object::Proxy => frontend_line(shared, at, now, None),
+        Object::Server(number) => server_line(shared, at, number, now, true, None),
+        Object::Listener(number) => listener_line(shared, at, number, now, true, None),
     }
+}
+
+/// What one column of a line says, worked out alone: the exporter asks column by column
+/// (`stats_fill_*_line` with an index).
+pub(crate) fn column(shared: &Shared, at: usize, object: Side, column: usize) -> Option<Field> {
+    let now = shared.clock.now();
+    let selection = Selection {
+        bound: None,
+        hide_maintenance: false,
+        hide_down: false,
+        legends: false,
+    };
+    let only = Some(column);
+    let mut line = match object {
+        Side::Frontend => frontend_line(shared, at, now, only),
+        Side::Backend => backend_line(shared, at, now, &selection, only),
+        Side::Server(number) => server_line(shared, at, number, now, false, only),
+        Side::Listener(number) => listener_line(shared, at, number, now, false, only),
+    };
+    line.fields.pop().flatten()
+}
+
+/// Which line of a proxy.
+#[derive(Clone, Copy)]
+pub(crate) enum Side {
+    Frontend,
+    Backend,
+    Server(usize),
+    /// Its place among the listeners.
+    Listener(usize),
 }
 
 #[derive(Clone, Copy)]

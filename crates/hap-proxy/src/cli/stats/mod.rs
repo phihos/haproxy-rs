@@ -3,7 +3,7 @@
 //! C: stats.c, stats-json.c
 
 pub(crate) mod columns;
-mod info;
+pub(crate) mod info;
 pub(crate) mod proxy;
 
 use hap_config::bind::AccessLevel;
@@ -44,7 +44,7 @@ pub(super) const COMMANDS: &[Command] = &[
 type Tags = [u8; 3];
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Value {
+pub(crate) enum Value {
     S32(i32),
     U32(u32),
     U64(u64),
@@ -53,7 +53,7 @@ pub(super) enum Value {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Field {
+pub(crate) struct Field {
     tags: Tags,
     value: Value,
 }
@@ -69,6 +69,15 @@ const DURATION: Tags = *b"MDP";
 const OUTPUT: Tags = *b"MOP";
 
 impl Field {
+    pub(crate) fn value(&self) -> &Value {
+        &self.value
+    }
+
+    /// Whether it counts (`FN_COUNTER`).
+    pub(crate) fn counts(&self) -> bool {
+        self.tags[1] == b'C'
+    }
+
     /// The values of C's `mkf_u32`, which cuts to 32 bits.
     fn u32(tags: Tags, value: u64) -> Field {
         Field {

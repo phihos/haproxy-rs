@@ -721,7 +721,7 @@ pub(crate) mod px {
 }
 
 /// The fields of `show info`.
-pub(super) const INFO: &[(&str, &str)] = &[
+pub(crate) const INFO: &[(&str, &str)] = &[
     ("Name", "Product name"),
     ("Version", "Product version"),
     ("Release_date", "Date of latest source code update"),
@@ -1024,7 +1024,7 @@ pub(super) const INFO: &[(&str, &str)] = &[
 
 /// The place of each field in [`INFO`].
 #[allow(dead_code)]
-pub(super) mod inf {
+pub(crate) mod inf {
     pub const NAME: usize = 0;
     pub const VERSION: usize = 1;
     pub const RELEASE_DATE: usize = 2;

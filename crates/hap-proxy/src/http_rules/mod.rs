@@ -425,6 +425,14 @@ fn apply<'a>(
                 }
             }
         }
+        Action::UseService(Service::PrometheusExporter) => {
+            if target.answered() {
+                return Err(Error::Internal);
+            }
+            let service = crate::services::prometheus::service(target);
+            target.use_service(service);
+            return Ok(Some(Verdict::Stop));
+        }
         Action::UseService(Service::Lua(name)) => {
             // Where the cache answers already, C cannot attach another (`sc_applet_create`).
             if target.answered() {
