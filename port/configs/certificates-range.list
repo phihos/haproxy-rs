@@ -1,0 +1,1 @@
+certificates-k.pem [ssl-min-ver TLSv1.3 ssl-max-ver TLSv1.2]
