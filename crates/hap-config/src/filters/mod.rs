@@ -225,7 +225,8 @@ pub struct Filters {
     /// A `filter` line said so (`PR_FL_FILTER_LEGACY`).
     pub(crate) legacy: bool,
     /// What `filter-config`, `filter-enable`, `filter-disable` and
-    /// `filter-sequence` declare, until [`finalize`].
+    /// `filter-sequence` declare, until [`finalize`]. Those other lines imply
+    /// stay in a proxy with `filter` lines, to be listed only.
     pub(crate) instances: Vec<Instance>,
     pub(crate) toggles: Vec<Toggle>,
     pub(crate) sequences: Vec<Sequence>,
