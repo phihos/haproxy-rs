@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hap_config::proxy::server::ProxyProtocol;
 use hap_core::addr::Address;
-use hap_http::h2::{FRAME_HEADER_SIZE, PREFACE};
+use hap_http::h2::{FRAME_HEADER_SIZE, FrameHeader, PREFACE, frame_type};
 use hap_http::message::Message;
 use hap_net::{ConnectOptions, ProxyV2, SslTlv, Transport};
 use hap_sample::{SmpType, opt};
@@ -267,6 +267,9 @@ async fn exchange(
         }
         () = std::future::ready(()) => {}
     }
+    if told_to_go(&demux.buffer) {
+        return Err(Failed::Connection);
+    }
     // C counts the first SETTINGS twice.
     conn.count(h2::SETTINGS_RECEIVED);
     flush_counts(shared, place.backend, &mut conn);
@@ -283,11 +286,52 @@ async fn exchange(
     Ok((conn, demux, output))
 }
 
+/// Whether what has arrived after the SETTINGS has a GOAWAY which lets no
+/// stream through: C gives such a connection up before it is accepted.
+fn told_to_go(mut received: &[u8]) -> bool {
+    while let Some(header) = FrameHeader::parse(received) {
+        let payload = &received[FRAME_HEADER_SIZE..];
+        let Some(payload) = payload.get(..header.len as usize) else {
+            break;
+        };
+        match header.ft {
+            frame_type::HEADERS => break,
+            frame_type::GOAWAY => {
+                return payload.get(..4).is_some_and(|last| {
+                    u32::from_be_bytes([last[0], last[1], last[2], last[3]]) & 0x7fff_ffff == 0
+                });
+            }
+            _ => received = &received[FRAME_HEADER_SIZE + payload.len()..],
+        }
+    }
+    false
+}
+
 /// What the connection counts before it changes sides is the backend's.
 fn flush_counts(shared: &Shared, backend: usize, conn: &mut Conn) {
     let counts = std::mem::take(&mut conn.counts);
     let mut counters = shared.states[backend].back.lock();
     for (total, n) in counters.h2.iter_mut().zip(counts) {
         *total = total.saturating_add_signed(n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::told_to_go;
+
+    #[test]
+    fn a_goaway_without_streams_is_the_end() {
+        let ack = b"\0\0\0\x04\x01\0\0\0\0";
+        let goaway = |last: u8| {
+            let mut frame = b"\0\0\x08\x07\0\0\0\0\0\0\0\0".to_vec();
+            frame.extend_from_slice(&[last, 0, 0, 0, 0]);
+            [&ack[..], &frame].concat()
+        };
+        assert!(told_to_go(&goaway(0)));
+        assert!(!told_to_go(&goaway(1)));
+        assert!(!told_to_go(ack));
+        // One which is not all there yet is left to the frontend.
+        assert!(!told_to_go(&goaway(0)[..20]));
     }
 }
