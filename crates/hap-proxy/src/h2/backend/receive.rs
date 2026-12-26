@@ -37,7 +37,8 @@ pub(in super::super) fn headers(
         return;
     }
     let seen = stream.flags;
-    let mut checks = Checks::new(&parsing.options);
+    let options = parsing.current();
+    let mut checks = Checks::new(&options);
     let mut message = Message::new(parsing.capacity);
     if seen.headers_received {
         let tunnel = seen.tunnel;

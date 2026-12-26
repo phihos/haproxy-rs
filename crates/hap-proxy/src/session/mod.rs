@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use hap_config::proxy::Mode;
 use hap_config::proxy::options::Flags;
-use hap_http::h1::{Hardening, Options, ParseError, Parser};
+use hap_http::h1::{LiveHardening, Options, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{Tlv, Transport};
 use hap_sample::Addresses;
@@ -38,7 +38,7 @@ use hap_stick::Event;
 pub struct Session {
     pub frontend: usize,
     /// `http-hardening` of the `bind` line.
-    pub hardening: Option<Hardening>,
+    pub hardening: Option<LiveHardening>,
     pub thread: ThreadInfo,
     pub source: Option<SocketAddr>,
     pub destination: Option<SocketAddr>,
@@ -363,10 +363,17 @@ async fn read_request(
 
 /// The line's profile, or the one for where the client comes from.
 pub(crate) fn harden(shared: &Shared, options: &mut Options, session: &Session) {
-    if let Some(hardening) = session.hardening {
-        options.hardening = hardening;
-    } else if session.source.is_some_and(|a| is_untrusted(a.ip())) {
-        options.hardening = shared.global.hardening_untrusted;
+    options.hardening = profile(shared, session).get();
+}
+
+/// The `http-hardening` profile of the session's connection.
+pub(crate) fn profile<'a>(shared: &'a Shared, session: &'a Session) -> &'a LiveHardening {
+    match &session.hardening {
+        Some(hardening) => hardening,
+        None if session.source.is_some_and(|a| is_untrusted(a.ip())) => {
+            &shared.global.hardening_untrusted
+        }
+        None => &shared.global.hardening_trusted,
     }
 }
 
@@ -535,6 +542,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     }
     let mut first = true;
     loop {
+        // Each request is read with the checks as they are when it is.
+        harden(&shared, &mut options, &session);
         front.reset(Parser::request(options));
         front.reader.read_at_most(shared.head_read_limit());
         let give_up = upgrade.as_ref().and_then(|(_, deadline, ..)| *deadline);

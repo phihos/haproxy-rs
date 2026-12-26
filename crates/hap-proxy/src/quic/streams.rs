@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_http::h1::Hardening;
+use hap_http::h1::{Hardening, LiveHardening};
 use hap_http::h3::{self, Code, Outcome, StreamKind};
 use hap_http::message::Message;
 use hap_quic::streams::{Event, Mux};
@@ -95,6 +95,8 @@ pub(super) struct App {
     control: Option<u64>,
     /// [`Mux::freed`] when the streams were last looked at.
     freed: u64,
+    /// The `http-hardening` profile, whose checks may change.
+    pub(super) hardening: Option<LiveHardening>,
 }
 
 impl App {
@@ -122,6 +124,7 @@ impl App {
             shutting: false,
             control: None,
             freed: 0,
+            hardening: None,
         };
         let settings = app.h3.start(peer_uni)?;
         let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
@@ -221,6 +224,9 @@ impl App {
             }
             return Ok(());
         };
+        if let Some(profile) = &self.hardening {
+            self.h3.set_hardening(profile.get());
+        }
         let mut given_up = None;
         while !stream.ended {
             let Some((data, fin)) = mux.read(id) else {

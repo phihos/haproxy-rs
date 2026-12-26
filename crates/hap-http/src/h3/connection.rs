@@ -243,6 +243,11 @@ impl Step {
 }
 
 impl Connection {
+    /// The `http-hardening` checks which messages are read with from here on.
+    pub fn set_hardening(&mut self, checks: Hardening) {
+        self.settings.options.hardening = checks;
+    }
+
     pub fn new(client: bool, settings: Settings) -> Connection {
         Connection {
             client,

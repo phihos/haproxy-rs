@@ -834,7 +834,9 @@ impl Target for Stream<'_> {
     fn rejects_ctl(&self) -> bool {
         let mut options = self.shared.client_parser;
         if self.session.source.is_some_and(|a| is_untrusted(a.ip())) {
-            options.hardening = self.shared.global.hardening_untrusted;
+            options.hardening = self.shared.global.hardening_untrusted.get();
+        } else {
+            options.hardening = self.shared.global.hardening_trusted.get();
         }
         options
             .hardening

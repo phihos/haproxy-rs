@@ -633,7 +633,7 @@ pub(crate) async fn shake(
             options: crate::h1::response_options(
                 shared.server_parser,
                 &shared.proxies[place.backend],
-                server.settings.hardening,
+                server.settings.hardening.as_ref(),
                 global,
             ),
             max_rewrite: global.tune.max_rewrite.max(0) as usize,

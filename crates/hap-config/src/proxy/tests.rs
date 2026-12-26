@@ -188,7 +188,8 @@ fn a_backend_added_at_run_time() {
     let facts = Facts::of_this_build(Switches::default());
     let system = Box::new(FakeSystem::default());
     let env = Environment::default();
-    let mut runtime = Runtime::new(parser.proxies, parser.global, env, facts, system);
+    let profiles = parser.sections.hardening.clone();
+    let mut runtime = Runtime::new(parser.proxies, parser.global, env, facts, system, profiles);
     let mut make = |name: &[u8], from: &[u8], guid| {
         let wanted = Backend {
             name,

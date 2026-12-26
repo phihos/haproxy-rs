@@ -171,6 +171,8 @@ pub struct Setup {
     pub http_errors: HttpErrors,
     /// The `userlist` sections.
     pub userlists: hap_config::sections::userlist::Userlists,
+    /// The `http-hardening` profiles.
+    pub hardening: hap_config::sections::hardening::Profiles,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
     /// The Lua states, the shared one first and then one per thread; empty without Lua.
@@ -213,7 +215,7 @@ pub struct LogSections {
 fn parser_options(global: &Global, request: bool) -> Options {
     Options {
         accept: Violations::NONE,
-        hardening: global.hardening_trusted,
+        hardening: global.hardening_trusted.get(),
         payload_with_any_method: global.h1.payload_with_any_method && request,
         keep_alive_on_te_with_cl: global.h1.keep_alive_on_te_with_cl,
         max_headers: global.tune.max_http_headers.into(),
@@ -338,6 +340,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             }
         },
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
+        hardening: std::mem::take(&mut setup.hardening),
         logs: log::Logs::new(&global, &proxies, &mut setup.log_sections),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),

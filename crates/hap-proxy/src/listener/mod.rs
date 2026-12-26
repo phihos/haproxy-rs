@@ -645,7 +645,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             };
             let session = Session {
                 frontend: proxy,
-                hardening: shared.proxies[proxy].binds[bind].hardening,
+                hardening: shared.proxies[proxy].binds[bind].hardening.clone(),
                 thread,
                 source: addresses.source,
                 destination: addresses.destination,

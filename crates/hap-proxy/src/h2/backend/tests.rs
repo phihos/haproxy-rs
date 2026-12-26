@@ -78,6 +78,7 @@ fn head(sid: u32, flags: u8, fields: &[(&str, &str)]) -> Vec<u8> {
 
 fn feed(conn: &mut Conn, demux: &mut Demux, bytes: &[u8]) {
     let parsing = Parsing {
+        hardening: hap_http::h1::LiveHardening::default(),
         options: Options::default(),
         relaxed: false,
         max_rewrite: 1024,
@@ -318,6 +319,7 @@ fn a_head_after_a_refused_one_goes_unheard() {
         let all = [refused.clone(), between, next.clone()].concat();
         // All in one read: what has arrived later, C is done with.
         let parsing = Parsing {
+            hardening: hap_http::h1::LiveHardening::default(),
             options: Options::default(),
             relaxed: false,
             max_rewrite: 1024,

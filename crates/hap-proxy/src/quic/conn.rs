@@ -319,7 +319,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     let data = crate::tls::data(shared, &transcript, chosen.as_ref(), link.quic.tls(), true);
     let mut session = Session {
         frontend: new.proxy,
-        hardening: line.hardening,
+        hardening: line.hardening.clone(),
         thread: new.thread,
         source: addresses.source,
         destination: addresses.destination,
@@ -356,6 +356,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     crate::session::harden(shared, &mut options, &session);
     let relaxed = proxy.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
     options.accept = crate::h1::client_violations(proxy, &shared.global);
+    let profile = crate::session::profile(shared, &session).clone();
     let h3 = h3::Connection::new(
         false,
         h3::Settings {
@@ -375,7 +376,10 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         peer_uni,
     );
     match started {
-        Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
+        Ok(mut app) => {
+            app.hardening = Some(profile);
+            Taken::Accepted(Box::new(app), (slot, None))
+        }
         Err(code) => {
             link.closing = Some(code);
             Taken::Refused

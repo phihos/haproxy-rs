@@ -31,6 +31,7 @@ fn config() -> Config {
 
 fn parsing() -> Parsing {
     Parsing {
+        hardening: hap_http::h1::LiveHardening::default(),
         options: Options::default(),
         relaxed: false,
         max_rewrite: 1024,

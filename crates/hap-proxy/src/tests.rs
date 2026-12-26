@@ -233,6 +233,7 @@ impl Proxying {
             patterns: Vec::new(),
             http_errors: std::mem::take(&mut parser.sections.http_errors),
             userlists: std::mem::take(&mut parser.sections.userlists),
+            hardening: std::mem::take(&mut parser.sections.hardening),
             caches: std::mem::take(&mut parser.sections.caches.list),
             seed: 1,
         };

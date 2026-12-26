@@ -58,18 +58,19 @@ fn hardening_profiles() {
          http-hardening untrusted\n",
     );
     let profiles = &parser.sections.hardening;
-    let a = profiles.lookup(b"a").unwrap();
+    let checks = |name: &[u8]| profiles.lookup(name).map(|p| p.get());
+    let a = checks(b"a").unwrap();
     assert_eq!(
         a.0,
         Hardening::REJ_LCASE_METHOD.0 | (Hardening::ALL_DELETE.0 & !Hardening::DEL_ALL_TLR.0)
     );
-    assert_eq!(profiles.lookup(b"b"), Some(Hardening::NONE));
-    assert_eq!(profiles.lookup(b"c"), Some(Hardening::BASIC_WEB));
+    assert_eq!(checks(b"b"), Some(Hardening::NONE));
+    assert_eq!(checks(b"c"), Some(Hardening::BASIC_WEB));
     // Declaring `basic-web` does not start from its preset.
-    assert_eq!(profiles.lookup(b"basic-web"), Some(Hardening::NONE));
-    assert_eq!(profiles.lookup(b"untrusted"), Some(Hardening::UNTRUSTED));
-    assert_eq!(profiles.lookup(b"trusted"), Some(Hardening::TRUSTED));
-    assert_eq!(profiles.lookup(b"nope"), None);
+    assert_eq!(checks(b"basic-web"), Some(Hardening::NONE));
+    assert_eq!(checks(b"untrusted"), Some(Hardening::UNTRUSTED));
+    assert_eq!(checks(b"trusted"), Some(Hardening::TRUSTED));
+    assert_eq!(checks(b"nope"), None);
     assert!(parser.unserved.settings().is_empty());
 }
 
@@ -77,8 +78,11 @@ fn hardening_profiles() {
 fn changed_presets_reach_the_runtime() {
     let mut parser = accepted("http-hardening trusted\n all on\n");
     parser.check_validity(&mut Diagnostics::captured().0);
-    assert_eq!(parser.global.hardening_trusted, Hardening::ALL);
-    assert_eq!(parser.global.hardening_untrusted, Hardening::UNTRUSTED);
+    assert_eq!(parser.global.hardening_trusted.get(), Hardening::ALL);
+    assert_eq!(
+        parser.global.hardening_untrusted.get(),
+        Hardening::UNTRUSTED
+    );
 }
 
 #[test]

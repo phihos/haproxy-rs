@@ -14,6 +14,7 @@ mod dynamic;
 mod events;
 mod filters;
 mod general;
+mod hardening;
 pub(crate) mod input;
 mod patterns;
 mod peers;

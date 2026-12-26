@@ -19,7 +19,7 @@ pub mod websocket;
 pub use raw::parse_raw_response;
 
 pub use framing::{BadEncoding, parse_connection, parse_transfer_encoding, parse_upgrade};
-pub use options::{Hardening, Options, Violations};
+pub use options::{Direction, Hardening, LiveHardening, Options, Violations};
 pub use state::{MsgFlags, State};
 
 use crate::message::{BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, Message};

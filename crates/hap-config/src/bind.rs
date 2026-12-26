@@ -14,7 +14,7 @@ mod threads;
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, parse_address};
 use hap_core::fingerprint::best_match;
 
-use hap_http::h1::Hardening;
+use hap_http::h1::LiveHardening;
 use hap_tls::store::Report;
 
 use crate::certificates::{self as loaded, Certificates};
@@ -125,7 +125,7 @@ pub struct BindLine {
     pub mss: i32,
     pub tcp_user_timeout: u32,
     /// `http-hardening`; `None` chooses by the client's address.
-    pub hardening: Option<Hardening>,
+    pub hardening: Option<LiveHardening>,
     pub idle_ping: u32,
     pub label: Option<Vec<u8>>,
     pub guid_prefix: Option<Vec<u8>>,

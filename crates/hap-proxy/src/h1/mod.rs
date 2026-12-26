@@ -14,7 +14,7 @@ pub use reader::{ReadError, Reader, write_all};
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::options::{Flags, HttpMode};
-use hap_http::h1::{Hardening, MsgFlags, Options, Parser, State, Violations};
+use hap_http::h1::{LiveHardening, MsgFlags, Options, Parser, State, Violations};
 
 /// What `proxy`, the frontend, says of the client connection.
 pub fn client_modes(proxy: &Proxy, global: &Global) -> Modes {
@@ -52,13 +52,13 @@ pub fn client_violations(proxy: &Proxy, global: &Global) -> Violations {
 pub fn response_options(
     mut options: Options,
     backend: &Proxy,
-    hardening: Option<Hardening>,
+    hardening: Option<&LiveHardening>,
     global: &Global,
 ) -> Options {
     if backend.options.on.contains(Flags::ACCEPT_UNSAFE_RESPONSE) {
         options.accept = global.accept_response_violations;
     }
-    options.hardening = hardening.unwrap_or(global.hardening_trusted);
+    options.hardening = hardening.unwrap_or(&global.hardening_trusted).get();
     options
 }
 

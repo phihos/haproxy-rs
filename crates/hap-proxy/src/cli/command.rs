@@ -12,7 +12,7 @@ use super::input::{self, Command as Line};
 use super::{
     backends, cache, debug, dynamic,
     events::{self, Follow},
-    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars,
+    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars, hardening,
 };
 use crate::runtime::Shared;
 
@@ -150,6 +150,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     wait::COMMANDS,
     vars::COMMANDS,
     debug::COMMANDS,
+    hardening::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {

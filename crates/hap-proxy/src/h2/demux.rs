@@ -2,7 +2,7 @@
 //! C: mux_h2.c: h2_process_demux, h2_frame_check_vs_state and the h2c_handle_*
 //! functions
 
-use hap_http::h1::{Hardening, Options};
+use hap_http::h1::{Hardening, LiveHardening, Options};
 use hap_http::h2::{
     Direction, FrameHeader, MsgFlags, PREFACE, check_frame, check_setting, flag, frame_type,
     padding_length, setting, settings,
@@ -44,6 +44,9 @@ pub struct Events {
 /// The settings requests are converted with.
 pub struct Parsing {
     pub options: Options,
+    /// The `http-hardening` profile, whose checks each head is read with as
+    /// they are then.
+    pub hardening: LiveHardening,
     /// `option accept-unsafe-violations-in-http-request`
     pub relaxed: bool,
     /// `tune.maxrewrite`
@@ -53,13 +56,23 @@ pub struct Parsing {
 
 impl Parsing {
     /// Those of the responses of the server at `place`.
+    /// The options with the checks of the profile as it is now.
+    pub(super) fn current(&self) -> Options {
+        Options {
+            hardening: self.hardening.get(),
+            ..self.options
+        }
+    }
+
     pub fn server(shared: &Shared, place: Place) -> Parsing {
         let backend = &shared.proxies[place.backend];
+        let profile = backend.servers[place.server].settings.hardening.as_ref();
         Parsing {
+            hardening: profile.unwrap_or(&shared.global.hardening_trusted).clone(),
             options: crate::h1::response_options(
                 shared.server_parser,
                 backend,
-                backend.servers[place.server].settings.hardening,
+                backend.servers[place.server].settings.hardening.as_ref(),
                 &shared.global,
             ),
             relaxed: false,
@@ -841,7 +854,8 @@ impl Demux {
         };
         self.frame = None;
         let end = current.flags & flag::END_STREAM != 0;
-        let mut checks = Checks::new(&parsing.options);
+        let options = parsing.current();
+        let mut checks = Checks::new(&options);
         if back {
             receive::headers(conn, parsing, sid, &list, current.flags);
         } else if exists {

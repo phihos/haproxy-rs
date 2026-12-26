@@ -794,6 +794,17 @@ CASES["profiling"] = [
     cli("show profiling memory;show profiling status memory;show profiling 3 status\n"),
 ]
 
+CASES["hardening"] = [
+    cli("show http-hardening;show http-hardening trusted;show http-hardening untrusted;show http-hardening basic-web\n"),
+    cli("show http-hardening x;set http-hardening;set http-hardening x all on;set http-hardening trusted nope on\n"),
+    cli("set http-hardening trusted reject-lowercase-meth on;set http-hardening trusted delete on;set http-hardening trusted all yes;set http-hardening trusted 40 on\n"),
+    cli("set http-hardening trusted 2 on;set http-hardening trusted all-delete on;set http-hardening trusted 0 on;set http-hardening trusted 2x off\n"),
+    cli("show http-hardening trusted\n"),
+    ("http", "fe", [GET, b"get / HTTP/1.1\r\nHost: a\r\n\r\n"]),
+    cli("set http-hardening trusted all off;show http-hardening trusted\n"),
+    ("http", "fe", [b"get / HTTP/1.1\r\nHost: a\r\n\r\n"]),
+]
+
 CASES["maps"] = [
     *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
             "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",

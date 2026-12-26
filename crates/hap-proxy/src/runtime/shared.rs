@@ -227,6 +227,8 @@ pub struct Shared {
     /// `-d` has each stream written about.
     pub traces: bool,
     pub accounts: crate::auth::Accounts,
+    /// The `http-hardening` profiles, which `set http-hardening` changes.
+    pub hardening: hap_config::sections::hardening::Profiles,
     pub logs: Logs,
     pub proxies: Slots<Proxy>,
     pub states: Slots<ProxyState>,

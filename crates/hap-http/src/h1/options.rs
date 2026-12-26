@@ -3,6 +3,9 @@
 //! `acceptable-http-*-violations`), `http-hardening` checks and size limits.
 //! C: http.c, http-t.h
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 /// Which side of a transaction an option applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -168,3 +171,36 @@ impl Default for Options {
         }
     }
 }
+
+/// The checks of an `http-hardening` profile, which `set http-hardening` may
+/// change under those who read with them. Clones are the same profile.
+#[derive(Debug, Clone, Default)]
+pub struct LiveHardening(Arc<AtomicU32>);
+
+impl LiveHardening {
+    pub fn new(checks: Hardening) -> LiveHardening {
+        LiveHardening(Arc::new(AtomicU32::new(checks.0)))
+    }
+
+    /// The checks as they are now.
+    pub fn get(&self) -> Hardening {
+        Hardening(self.0.load(Ordering::Relaxed))
+    }
+
+    /// Turns `checks` on or off, for all who hold the profile.
+    pub fn set(&self, checks: Hardening, on: bool) {
+        if on {
+            self.0.fetch_or(checks.0, Ordering::Relaxed);
+        } else {
+            self.0.fetch_and(!checks.0, Ordering::Relaxed);
+        }
+    }
+}
+
+impl PartialEq for LiveHardening {
+    fn eq(&self, other: &LiveHardening) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Eq for LiveHardening {}

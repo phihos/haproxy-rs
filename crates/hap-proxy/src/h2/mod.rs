@@ -151,6 +151,7 @@ pub(crate) async fn run(
     options.accept = crate::h1::client_violations(frontend, &shared.global);
     let parsing = Parsing {
         options,
+        hardening: crate::session::profile(&shared, &session).clone(),
         relaxed,
         max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
         capacity: shared.message_capacity(),

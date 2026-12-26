@@ -8,7 +8,7 @@
 use hap_core::fingerprint::best_match;
 use hap_core::msg;
 use hap_core::text::invalid_name_char;
-use hap_http::h1::Hardening;
+use hap_http::h1::{Hardening, LiveHardening};
 
 use super::too_many_args;
 use crate::diag::ErrorCode;
@@ -24,17 +24,29 @@ pub const SECTION: Section = Section {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     pub name: Vec<u8>,
-    pub checks: Hardening,
+    pub checks: LiveHardening,
     pub file: Vec<u8>,
     pub line: u32,
 }
 
 /// The declared profiles.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone)]
 pub struct Profiles {
     pub declared: Vec<Profile>,
+    /// `untrusted`, `trusted` and `basic-web`, for where they are not declared.
+    implicit: [LiveHardening; 3],
     /// The one whose section is being read.
     current: Option<usize>,
+}
+
+impl Default for Profiles {
+    fn default() -> Profiles {
+        Profiles {
+            declared: Vec::new(),
+            implicit: IMPLICIT.map(|(_, checks)| LiveHardening::new(checks)),
+            current: None,
+        }
+    }
 }
 
 /// The sets that may be named besides the single checks.
@@ -60,15 +72,12 @@ pub fn keyword_names() -> impl Iterator<Item = String> {
     })
 }
 
-/// The preset of a profile that need not be declared.
-fn implicit(name: &[u8]) -> Option<Hardening> {
-    match name {
-        b"untrusted" => Some(Hardening::UNTRUSTED),
-        b"trusted" => Some(Hardening::TRUSTED),
-        b"basic-web" => Some(Hardening::BASIC_WEB),
-        _ => None,
-    }
-}
+/// The profiles that need not be declared, in the order C lists them in.
+const IMPLICIT: [(&str, Hardening); 3] = [
+    ("untrusted", Hardening::UNTRUSTED),
+    ("trusted", Hardening::TRUSTED),
+    ("basic-web", Hardening::BASIC_WEB),
+];
 
 impl Profiles {
     fn declared(&self, name: &[u8]) -> Option<&Profile> {
@@ -76,10 +85,28 @@ impl Profiles {
     }
 
     /// The checks of the profile called `name` (`http_hardening_lookup()`).
-    pub fn lookup(&self, name: &[u8]) -> Option<Hardening> {
+    pub fn lookup(&self, name: &[u8]) -> Option<LiveHardening> {
         self.declared(name)
-            .map(|p| p.checks)
-            .or_else(|| implicit(name))
+            .map(|p| p.checks.clone())
+            .or_else(|| self.implicit(name))
+    }
+
+    fn implicit(&self, name: &[u8]) -> Option<LiveHardening> {
+        let at = IMPLICIT.iter().position(|(n, _)| n.as_bytes() == name)?;
+        Some(self.implicit[at].clone())
+    }
+
+    /// The names `show http-hardening` lists: the implicit ones which are not
+    /// declared, then the declared ones by name.
+    pub fn listed(&self) -> (Vec<&'static str>, Vec<&[u8]>) {
+        let implicit = IMPLICIT
+            .iter()
+            .filter(|(name, _)| self.declared(name.as_bytes()).is_none())
+            .map(|&(name, _)| name)
+            .collect();
+        let mut declared: Vec<&[u8]> = self.declared.iter().map(|p| &p.name[..]).collect();
+        declared.sort_unstable();
+        (implicit, declared)
     }
 }
 
@@ -132,12 +159,9 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     if let Some(status) = too_many_args(context, statement, 1, 0) {
         return status;
     }
-    let checks = &mut context.sections.hardening.declared[current].checks;
-    checks.0 = if on {
-        checks.0 | mask.0
-    } else {
-        checks.0 & !mask.0
-    };
+    context.sections.hardening.declared[current]
+        .checks
+        .set(mask, on);
     ErrorCode::empty()
 }
 
@@ -193,7 +217,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
             ]);
             return fail;
         };
-        base = Some(checks);
+        base = Some(checks.get());
     }
     let profiles = &context.sections.hardening;
     if let Some(other) = profiles.declared(name) {
@@ -229,7 +253,7 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     });
     let profile = Profile {
         name: name.to_vec(),
-        checks,
+        checks: LiveHardening::new(checks),
         file: context.file.to_vec(),
         line: context.line,
     };
@@ -247,11 +271,8 @@ fn close(context: &mut Context) -> ErrorCode {
 impl Profiles {
     /// What connections without a named profile take, by their source
     /// address: `trusted` and `untrusted` as they ended up.
-    pub(crate) fn presets(&self) -> (Hardening, Hardening) {
-        let checks = |name: &[u8], preset| self.lookup(name).unwrap_or(preset);
-        (
-            checks(b"trusted", Hardening::TRUSTED),
-            checks(b"untrusted", Hardening::UNTRUSTED),
-        )
+    pub(crate) fn presets(&self) -> (LiveHardening, LiveHardening) {
+        let checks = |name: &[u8]| self.lookup(name).unwrap_or_default();
+        (checks(b"trusted"), checks(b"untrusted"))
     }
 }

@@ -404,6 +404,7 @@ fn finish(
         facts: parser.facts.clone(),
         http_errors: std::mem::take(&mut parser.sections.http_errors),
         userlists: std::mem::take(&mut parser.sections.userlists),
+        hardening: std::mem::take(&mut parser.sections.hardening),
         caches: std::mem::take(&mut parser.sections.caches.list),
         rings: std::mem::take(&mut parser.sections.rings.list),
         forwards: std::mem::take(&mut parser.sections.log_forwards.list),

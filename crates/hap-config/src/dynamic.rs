@@ -17,6 +17,7 @@ pub use crate::proxy::dynamic::{Backend, Failure};
 use crate::proxy::keywords::Line;
 use crate::proxy::{Proxies, Proxy, Server};
 use crate::sections::Sections;
+use crate::sections::hardening::Profiles;
 use crate::unserved::Unserved;
 
 pub(crate) fn said(diag: &Diagnostics) -> Vec<Said> {
@@ -55,6 +56,7 @@ impl Runtime {
         env: Environment,
         facts: Facts,
         system: Box<dyn System + Send>,
+        hardening: Profiles,
     ) -> Runtime {
         proxies.list.clear();
         proxies.sample.running = true;
@@ -64,7 +66,10 @@ impl Runtime {
             global,
             system,
             proxies,
-            sections: Sections::default(),
+            sections: Sections {
+                hardening,
+                ..Sections::default()
+            },
             unserved: Unserved::default(),
         }
     }

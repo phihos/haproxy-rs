@@ -46,6 +46,8 @@ pub struct Start<'a> {
     pub http_errors: HttpErrors,
     /// The `userlist` sections.
     pub userlists: hap_config::sections::userlist::Userlists,
+    /// The `http-hardening` profiles.
+    pub hardening: hap_config::sections::hardening::Profiles,
     /// The `cache` sections.
     pub caches: Vec<CacheSection>,
     /// The `ring` sections.
@@ -86,6 +88,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         facts,
         http_errors,
         userlists,
+        hardening,
         caches,
         rings,
         forwards,
@@ -435,6 +438,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         env.clone(),
         facts,
         Box::new(process::Host),
+        hardening.clone(),
     );
     let master_id = worker.as_ref().map(|w| w.master_id.clone());
     let startup_log = Arc::new(OnceLock::new());
@@ -465,6 +469,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         patterns,
         http_errors,
         userlists,
+        hardening,
         caches,
         default_filters,
         proxies: list,

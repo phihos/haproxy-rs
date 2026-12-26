@@ -1101,7 +1101,7 @@ async fn forward<C: Client>(
             backend,
             stream
                 .server
-                .and_then(|at| backend.servers[at].settings.hardening),
+                .and_then(|at| backend.servers[at].settings.hardening.as_ref()),
             &shared.global,
         ),
         sent_method,
