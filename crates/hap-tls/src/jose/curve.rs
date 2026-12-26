@@ -9,7 +9,7 @@
 mod table;
 
 use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
-use crypto_bigint::{Choice, CtAssign, NonZero, Odd, U256, U576, U704, Uint};
+use crypto_bigint::{Choice, CtAssign, NonZero, Odd, U256, U384, U512, U576, U704, Uint};
 
 use crate::x509::der::{self, Der, Value};
 
@@ -278,6 +278,22 @@ impl<const L: usize> Field<L> {
         sum
     }
 
+    /// `u * g + v * q` of public numbers, with one row of doublings.
+    fn combine(&self, g: &Point<L>, u: &U704, q: &Point<L>, v: &U704, bits: u32) -> Point<L> {
+        let both = self.add(g, q);
+        let mut sum = self.infinity();
+        for at in (0..bits).rev() {
+            sum = self.add(&sum, &sum);
+            sum = match (u.bit(at).to_bool(), v.bit(at).to_bool()) {
+                (true, true) => self.add(&sum, &both),
+                (true, false) => self.add(&sum, g),
+                (false, true) => self.add(&sum, q),
+                (false, false) => sum,
+            };
+        }
+        sum
+    }
+
     /// The coordinates of a point which is not the one at infinity.
     fn affine(&self, point: &Point<L>) -> Option<(Uint<L>, Uint<L>)> {
         let inverse = Option::from(point.z.invert())?;
@@ -352,6 +368,12 @@ macro_rules! with_field {
             .max($curve.n.bit_width_vartime());
         if bits <= U256::BITS {
             let $field = Field::<{ U256::LIMBS }>::new($curve)?;
+            $body
+        } else if bits <= U384::BITS {
+            let $field = Field::<{ U384::LIMBS }>::new($curve)?;
+            $body
+        } else if bits <= U512::BITS {
+            let $field = Field::<{ U512::LIMBS }>::new($curve)?;
             $body
         } else if bits <= U576::BITS {
             let $field = Field::<{ U576::LIMBS }>::new($curve)?;
@@ -476,10 +498,7 @@ impl Params {
         let x = with_field!(self, field => {
             let base = field.point(&self.gx, &self.gy);
             let point = field.point(&key.0, &key.1);
-            let sum = field.add(
-                &field.multiply(&base, &first, bits),
-                &field.multiply(&point, &second, bits),
-            );
+            let sum = field.combine(&base, &first, &point, &second, bits);
             field.affine(&sum)?.0.resize::<{ U704::LIMBS }>()
         });
         let modulus = Option::<NonZero<U704>>::from(NonZero::new(self.n))?;

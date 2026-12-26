@@ -263,7 +263,19 @@ impl VerifyKey {
             }
             .is_ok(),
             (Kind::Rsa { n, e, .. }, Scheme::Pkcs1) => pkcs1(n, e, hash, &digest, signature),
-            (Kind::Rsa { n, e, .. }, Scheme::Pss) => pss(n, e, hash, &digest, signature, None),
+            (Kind::Rsa { n, e, fast }, Scheme::Pss) => {
+                // graviola takes only a salt as long as the hash, which is
+                // what signers choose; any other is looked at again.
+                let usual = fast.as_ref().is_some_and(|fast| {
+                    match hash {
+                        Hash::Sha256 => fast.verify_pss_sha256(signature, message),
+                        Hash::Sha384 => fast.verify_pss_sha384(signature, message),
+                        Hash::Sha512 => fast.verify_pss_sha512(signature, message),
+                    }
+                    .is_ok()
+                });
+                usual || pss(n, e, hash, &digest, signature, None)
+            }
             // No padding is asked for with `ES*`, which leaves the key's own.
             (Kind::Rsa { n, e, .. }, Scheme::Ecdsa) => {
                 pkcs1(n, e, hash, &digest, &der_signature(signature))
