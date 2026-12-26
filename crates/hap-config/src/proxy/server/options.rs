@@ -127,7 +127,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("ws", 1, websocket).served(),
     keyword("hash-key", 1, hash_key).served(),
     keyword("id", 1, id).served().not_in_default_server(),
-    keyword("idle-ping", 1, idle_ping).served(),
+    keyword("idle-ping", 1, idle_ping),
     keyword("init-addr", 1, init_addr).served(),
     keyword("init-state", 1, init_state).served(),
     keyword("log-bufsize", 1, log_bufsize).served(),

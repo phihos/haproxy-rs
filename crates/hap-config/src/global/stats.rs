@@ -71,6 +71,7 @@ pub(super) fn stats(context: &mut Context, statement: &Statement) -> KeywordResu
                 // `on` does not undo an earlier `off`.
                 context.global.stats.calculate_max_counters
             } else if value.eq_ignore_ascii_case(b"off") {
+                context.not_served(b"stats calculate-max-counters off");
                 false
             } else {
                 return Err(alert(&[
