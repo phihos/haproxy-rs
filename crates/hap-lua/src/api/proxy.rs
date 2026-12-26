@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::c_bytes;
 use super::core::{Outcome, add, not_served, nothing};
+use super::stktable;
 use super::{
     Forced, MailersInfo, Object, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, Shared, Stat,
     World, events, lock, trace,
@@ -54,12 +55,12 @@ impl World for Empty {
     }
 }
 
-fn world(data: &Shared) -> Arc<dyn World> {
+pub(super) fn world(data: &Shared) -> Arc<dyn World> {
     lock(data).world.clone().unwrap_or_else(|| Arc::new(Empty))
 }
 
 /// The class registered as `name`, made with `fill` on first use.
-fn class(
+pub(super) fn class(
     lua: &mut Lua,
     name: &str,
     fill: impl FnOnce(&mut Lua, TableRef) -> Result<(), LuaError>,
@@ -82,7 +83,7 @@ fn class(
 }
 
 /// A table of the class `class` with `held` at 0.
-fn object<T: std::any::Any + Send>(
+pub(super) fn object<T: std::any::Any + Send>(
     lua: &mut Lua,
     class: TableRef,
     held: T,
@@ -95,7 +96,7 @@ fn object<T: std::any::Any + Send>(
 }
 
 /// `hlua_checkudata`: what the object in argument 1, of the class `name`, holds.
-fn held<T: std::any::Any + Copy>(lua: &mut Lua, name: &str) -> Result<T, LuaError> {
+pub(super) fn held<T: std::any::Any + Copy>(lua: &mut Lua, name: &str) -> Result<T, LuaError> {
     let object = lua.arg(1);
     let registry = lua.registry;
     let class = lua.get_field(registry, name)?;
@@ -110,7 +111,7 @@ fn held<T: std::any::Any + Copy>(lua: &mut Lua, name: &str) -> Result<T, LuaErro
     Err(lua.arg_error(1, "(null)"))
 }
 
-fn returns(lua: &mut Lua, value: Value) -> Outcome {
+pub(super) fn returns(lua: &mut Lua, value: Value) -> Outcome {
     lua.push(value)?;
     Ok(Action::Return(1))
 }
@@ -480,6 +481,10 @@ pub(super) fn new_proxy(lua: &mut Lua, data: &Shared, proxy: usize) -> Result<Va
         lua.raw_set(listeners, name, listener)?;
     }
     lua.set_field(object, "listeners", Value::Table(listeners))?;
+    if world(data).stick_table(proxy).is_some() {
+        let table = stktable::new(lua, data, proxy)?;
+        lua.set_field(object, "stktable", table)?;
+    }
     Ok(Value::Table(object))
 }
 

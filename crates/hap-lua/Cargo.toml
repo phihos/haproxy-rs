@@ -11,3 +11,4 @@ workspace = true
 hap-core = { path = "../hap-core" }
 hap-http = { path = "../hap-http" }
 hap-sample = { path = "../hap-sample" }
+hap-stick = { path = "../hap-stick" }

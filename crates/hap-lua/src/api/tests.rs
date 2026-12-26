@@ -1206,3 +1206,61 @@ fn servers_answer_commands_with_stripped_messages_and_removed_ones_with_nil() {
         ]
     );
 }
+
+/// One proxy with a table of integers, of which 300 is one.
+struct Tabled(Arc<hap_stick::Table>);
+
+impl World for Tabled {
+    fn proxies(&self) -> Vec<usize> {
+        vec![0]
+    }
+    fn proxy(&self, _: usize) -> Option<ProxyInfo> {
+        OneServer.proxy(0)
+    }
+    fn servers(&self, _: usize) -> Vec<usize> {
+        Vec::new()
+    }
+    fn server(&self, _: usize, _: usize) -> Option<ServerInfo> {
+        None
+    }
+    fn mailers(&self, _: usize) -> Option<Arc<MailersInfo>> {
+        None
+    }
+    fn stick_table(&self, _: usize) -> Option<(Arc<hap_stick::Table>, u32)> {
+        Some((self.0.clone(), 1))
+    }
+}
+
+#[test]
+fn stick_tables_are_dumped_by_the_first_byte_of_an_integer_key_and_filtered() {
+    let script = "
+        core.register_init(function()
+            local t = core.backends.be.stktable
+            core.Info(t:info().type .. ' ' .. t:info().data.gpc0)
+            local key, held = next(t:dump())
+            core.Info(key .. ' ' .. held.gpc0 .. ' ' .. t:lookup(300).use)
+            core.Info(tostring(next(t:dump({{'gpc0', 'gt', 5}}))))
+            core.Info(select(2, t:dump({{'gpc0', 'near', 5}})))
+        end)
+    ";
+    let mut settings = hap_stick::Settings::new(b"be".to_vec(), hap_stick::KeyType::Integer, 4);
+    settings.stores = vec![hap_stick::Store::one(hap_stick::DataType::Gpc0)];
+    let table = hap_stick::Table::new(settings);
+    let key = table.key(hap_stick::KeyValue::Integer(300)).expect("a key");
+    let entry = table.entry(&key, 1).expect("room");
+    entry.values_mut().set_uint(hap_stick::DataType::Gpc0, 0, 5);
+    drop(entry);
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut states = states.expect("loads");
+    states.set_world(Arc::new(Tabled(table)));
+    states.post_init(1, &mut stream).expect("starts");
+    assert_eq!(
+        stream.logs,
+        [
+            "false 6 integer -1",
+            "false 6 44 5 0",
+            "false 6 nil",
+            "false 6 Unknown operator in filter table (entry #1)"
+        ]
+    );
+}

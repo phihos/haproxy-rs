@@ -26,6 +26,10 @@ pub trait World: Send + Sync {
     fn listeners(&self, _proxy: usize) -> Vec<(Vec<u8>, usize)> {
         Vec::new()
     }
+    /// The stick table of a proxy which has one of its own, and the tick it is now.
+    fn stick_table(&self, _proxy: usize) -> Option<(Arc<hap_stick::Table>, u32)> {
+        None
+    }
     /// Pauses, resumes or stops a proxy, or ends the streams of its backup servers; `false` if this world
     /// cannot.
     fn proxy_command(&self, _proxy: usize, _command: ProxyCommand) -> bool {

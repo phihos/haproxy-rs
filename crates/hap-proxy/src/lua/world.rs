@@ -22,6 +22,7 @@ use crate::cli::stats::columns::PROXY;
 use crate::cli::stats::proxy as stats;
 use crate::runtime::{Shared, Status};
 use crate::server::state::{self, Change, Operational, ServerState};
+use crate::stick;
 
 /// What `get_mailers` says of each proxy.
 pub type Mailers = Vec<Option<Arc<MailersInfo>>>;
@@ -258,6 +259,17 @@ impl World for Running {
             (name, number)
         });
         named.collect()
+    }
+
+    fn stick_table(&self, at: usize) -> Option<(Arc<hap_stick::Table>, u32)> {
+        let shared = self.shared.upgrade()?;
+        let own = shared.proxies.get(at)?.table.as_ref()?;
+        let table = match shared.tables.named(&own.name) {
+            Some(table) if !shared.proxies[at].disabled => table.clone(),
+            // A disabled proxy has a table without entries.
+            _ => hap_stick::Table::new(own.settings(shared.global.tune.bufsize)),
+        };
+        Some((table, stick::now(shared.clock)))
     }
 
     fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {

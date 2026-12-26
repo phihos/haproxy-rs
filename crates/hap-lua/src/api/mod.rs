@@ -21,6 +21,7 @@ mod run;
 mod samples;
 mod socket;
 mod states;
+mod stktable;
 mod trace;
 mod txn;
 mod world;

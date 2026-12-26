@@ -493,6 +493,7 @@ dependencies = [
  "hap-core",
  "hap-http",
  "hap-sample",
+ "hap-stick",
 ]
 
 [[package]]
