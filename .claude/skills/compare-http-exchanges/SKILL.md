@@ -167,8 +167,9 @@ server states. It found that C serves no queue when a server leaves drain or get
 - Left to expect: when several queued streams are woken at once (a server going into maintenance), ours logs them before
   the sessions before have gone, so `%ac`/`%fc` of their lines are higher.
 - `retries.py`: the reference dies of `SIGFPE` (`broken ... -8`) where `option redispatch -N` and `retries` add up to a
-  modulo by zero. `interim` servers differ in `%ST` (0 and -1) under `retry-on empty-response`; leave them out with
-  `KINDS=dead,ok,s503,s404,close,cut,partial,junk,silent`.
+  modulo by zero. `interim` servers send and close at once: whether C then sees the close with the interim response
+  (`0 SD`, no retry) or after it (retried, else `502 SH`) is chance, about 2 in 3 the former; ours always takes the former
+  then. Pause between the two to make both sides do the same.
 - Counters which are easy to get wrong: a server which closes before its response is whole counts `eresp` twice; a
   layer 7 retry on the same server counts `wretr` twice.
 

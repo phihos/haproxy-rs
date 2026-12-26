@@ -165,9 +165,10 @@ struct Progress {
     client_sent: Cell<bool>,
     /// Part of the request was not passed on, or not as announced.
     request_cut: Cell<bool>,
-    /// An interim response has gone to the client, after which the request
-    /// is not sent again.
-    interim_sent: Cell<bool>,
+    /// The server had closed when an interim response of it went on to the
+    /// client: with `empty-response` C then neither sends the request again
+    /// nor answers.
+    closed_with_interim: Cell<bool>,
     /// `H1S_F_*` of what has been written of the request to an HTTP/1 server.
     request_flags: u32,
     /// The bytes of the request read after its head.
@@ -1436,6 +1437,7 @@ async fn forward<C: Client>(
         generated_key,
     );
 
+    let sent_before = stream.sent.res_out;
     let retry_on = replay
         .is_some()
         .then(|| shared.proxies[stream.backend].connections.retry_on);
@@ -1642,7 +1644,7 @@ async fn forward<C: Client>(
     }
     if let Some(Err(error)) = &response_result
         && !progress.head_sent.get()
-        && !progress.interim_sent.get()
+        && !(matches!(error, ResponseError::ServerClosed) && progress.closed_with_interim.get())
         && attempts_left
         && retry_on.is_some_and(|on| match error {
             // Not an empty response, but a retry of its own.
@@ -1673,6 +1675,8 @@ async fn forward<C: Client>(
         stream.server_conn = None;
         stream.record.data = -1;
         stream.record.bytes_out = 0;
+        // Nor are the interim responses which the client has had of it.
+        stream.sent.res_out = sent_before;
         stream.response = Message::new(shared.message_capacity());
         return None;
     }
@@ -1993,14 +1997,15 @@ async fn response_failed<C: Client>(
     let started = progress.head_sent.get();
     let phase = if started { b'D' } else { b'H' };
     // With `empty-response` C leaves it to the end of the stream, which has
-    // no status to send after an interim response.
+    // no status after an interim response: it logs 0.
     if !started
         && matches!(error, ResponseError::ServerClosed)
-        && progress.interim_sent.get()
+        && progress.closed_with_interim.get()
         && progress
             .retry_on
             .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
     {
+        stream.close_without_status();
         stream.end(b"SD");
         return Outcome::Close;
     }
@@ -2907,8 +2912,33 @@ async fn receive_response<'r>(
                         break;
                     }
                 }
+                stream.observe(Observed::of_status(status));
+                stream.count_answer(status);
+                // One which came with a status to send the request again
+                // for goes with that response.
+                if stream.response.status_line().is_some_and(|next| {
+                    progress
+                        .retry_on
+                        .is_some_and(|on| retried_status(on, next.status))
+                        && stream.record.retries < stream.max_retries()
+                }) {
+                    continue;
+                }
+                if progress
+                    .retry_on
+                    .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
+                    && stream.response.status_line().is_none()
+                {
+                    // Whether the close is there already, as far as one more
+                    // look at the server tells.
+                    parked!(yield_now().await);
+                    if !closed && source.buffered() == 0 {
+                        let read = parked!(source.fill_before(None, Some(Instant::now())).await);
+                        closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
+                    }
+                    progress.closed_with_interim.set(closed);
+                }
                 stream.sent.res_out += log::payload(&interim);
-                progress.interim_sent.set(true);
                 parked!(client.send(&mut interim, 0, client_timeout).await)?;
                 progress.client_took.set(Some(Instant::now()));
                 continue;
@@ -2924,10 +2954,9 @@ async fn receive_response<'r>(
             {
                 return Err(ResponseError::Invalid);
             }
-            if !progress.interim_sent.get()
-                && progress
-                    .retry_on
-                    .is_some_and(|on| retried_status(on, status))
+            if progress
+                .retry_on
+                .is_some_and(|on| retried_status(on, status))
                 && stream.record.retries < stream.max_retries()
             {
                 return Err(ResponseError::Status);

@@ -13,8 +13,6 @@ scripts of compare-http-exchanges with new seeds.
 Still there, what a client or server sees:
 When the server resets or closes while `tcp-response content` rules still hold its data, C drops the data and ours forwards it.
 `tcp-response content` rules run for TCP services (`use-service`) in C (`reject`: nothing reaches the client, `PD`), not in ours.
-After an interim response C retries under `retry-on`, the client gets the interim response of each attempt; ours does not retry
-and, for empty-response, closes without an answer (log -1 `SD` where C has 502 `SH`).
 With `-dF` C drops the last 1 to 13 KB of a long HTTP/1 response which ends with the connection (12 of 12, `mode http` only),
 ours delivers it whole. See whether it happens with `tune.disable-fast-forward` and other ends of a body.
 With `proto h2` and an incomplete or wrong preface ours closes after `timeout client`, C after twice that.
@@ -35,7 +33,7 @@ and `CD` in ours.
 
 Still there, counters:
 A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C.
-A response which fails before its head without a retry: req_tot of the server is 1 in C, 0 in ours. When the constant last-resort
+When the constant last-resort
 500 is sent after a server's response C does not count eresp, ours does. After `http-request return` with failing
 `http-after-response` rules, ours counts `intercepted`, C does not. When a stream still waiting for its head after `switch-mode
 http` times out, C counts the backend's cli_abrt, ours does not.
