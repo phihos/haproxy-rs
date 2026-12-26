@@ -62,7 +62,7 @@ def main():
                 pages.append(masked(subprocess.run(["curl", "-s", "-i", "-m", "10", *options, url],
                                                    capture_output=True).stdout))
             if pages[0] == pages[1]:
-                print("same", path, len(pages[0]), "bytes")
+                print("same" if pages[0] else "NO ANSWER from either (does the configuration bind 127.0.0.1:$PORT?)", path, len(pages[0]), "bytes")
                 continue
             print("DIFF", path)
             for number, page in enumerate(pages):

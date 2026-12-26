@@ -1285,7 +1285,7 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
         let other = selection
             .bound
             .is_some_and(|(id, _, _)| id != -1 && proxy.uuid as i32 != id);
-        if proxy.disabled || proxy.uuid == 0 || other {
+        if proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT) || other {
             continue;
         }
         let mut cursor = 0;

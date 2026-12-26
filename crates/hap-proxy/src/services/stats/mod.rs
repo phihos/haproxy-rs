@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use tokio::time::Instant;
 
+use hap_config::proxy::Caps;
 use hap_config::proxy::stats::{DEFAULT_REALM, Show, StatsPage};
 use hap_http::message::{Block, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
@@ -230,7 +231,7 @@ impl Page {
     /// Whether the page shows the proxy at `at`.
     fn shows(&self, at: usize) -> bool {
         let proxy = &self.shared.proxies[at];
-        if proxy.disabled || proxy.uuid == 0 {
+        if proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT) {
             return false;
         }
         let scope = self.view.scope.as_slice();
