@@ -21,6 +21,7 @@ pub mod context;
 mod count;
 pub(crate) mod debug;
 mod filtering;
+mod monitor;
 pub(crate) mod options;
 mod phases;
 pub(crate) mod queue;

@@ -25,6 +25,7 @@ use super::analyse;
 use super::client::{Client, Request, RequestError, Response};
 use super::debug;
 use super::filtering;
+use super::monitor;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
@@ -450,7 +451,7 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
             after = Some(pos);
         }
     }
-    Ok(())
+    monitor::check(stream)
 }
 
 fn buffers_requests(proxy: &Proxy) -> bool {

@@ -248,6 +248,10 @@ pub(super) async fn answer<C: Client>(
     if stream.client_left || message.status_line().is_none() {
         return Outcome::Close;
     }
+    // C: `http_forward_proxy_resp()`: nothing of the payload goes to a `HEAD`.
+    if stream.request_method.as_deref() == Some(b"HEAD") {
+        skip_payload(&mut message);
+    }
     client.notice_early().await;
     let shared = stream.shared.clone();
     let timeout = stream.timeouts.client();
@@ -269,6 +273,22 @@ pub(super) async fn answer<C: Client>(
     } else {
         Outcome::Close
     }
+}
+
+/// Drops the data blocks of a message (`htx_skip_msg_payload`).
+fn skip_payload(message: &mut Message) {
+    let ends = message.eom();
+    let mut kept = Message::new(message.capacity());
+    while let Some(block) = message.pop_front() {
+        if !matches!(block, Block::Data(_)) {
+            // What has fitted before fits again.
+            let _ = kept.push(block);
+        }
+    }
+    if ends {
+        kept.set_eom();
+    }
+    *message = kept;
 }
 
 /// Takes what a stream of HTTP/2 has of its request, which the stream has

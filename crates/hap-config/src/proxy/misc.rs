@@ -221,7 +221,6 @@ fn monitor_uri(line: &mut Line) -> Outcome {
         return Err(alert(&[b"'", keyword, b"' expects an URI."]));
     }
     line.proxy.monitor.uri = Some(uri.to_vec());
-    line.context.not_served(keyword);
     Ok(())
 }
 
@@ -272,7 +271,6 @@ fn monitor(line: &mut Line) -> Outcome {
         ])
     })?;
     line.proxy.monitor.fail.push(parsed);
-    line.context.not_served(b"monitor fail");
     Ok(())
 }
 
