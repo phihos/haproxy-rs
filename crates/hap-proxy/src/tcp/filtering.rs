@@ -1,6 +1,8 @@
 //! The filters of a `mode tcp` stream: what they are told and the bytes they let through.
 //! C: filters.c: flt_start_analyze, flt_xfer_data, flt_end_analyze
 
+use std::time::Duration;
+
 use hap_sample::Direction;
 use tokio::time::Instant;
 
@@ -9,6 +11,8 @@ use crate::filters::analysers as ana;
 use crate::filters::{self, Failed, Filters, Step, Which};
 use crate::lua::pipe_side;
 use crate::stream::Stream;
+
+const TICK: Duration = Duration::from_millis(1);
 
 /// What a direction had when its filters were last called.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,7 +124,24 @@ pub(super) async fn start(stream: &mut Stream<'_>) -> bool {
             return false;
         }
     }
+    receive_first(stream).await;
     analyse(stream, Which::Frontend).await
+}
+
+/// C receives before the analysers, a moment after the connection was taken.
+/// Where a filter looks at what has come by then and nothing has, one tick of
+/// the clock is waited for it.
+async fn receive_first(stream: &mut Stream<'_>) {
+    if !stream.filters.as_ref().is_some_and(|f| f.receives_first()) {
+        return;
+    }
+    let Some(pipe) = stream.pipe.as_deref_mut() else {
+        return;
+    };
+    if pipe.total(Side::Client) == 0 {
+        pipe.step(Some(Instant::now() + TICK)).await;
+        pipe.sync_receive(Side::Client);
+    }
 }
 
 /// The backend is chosen: its filters join (`flt_set_stream_backend`).

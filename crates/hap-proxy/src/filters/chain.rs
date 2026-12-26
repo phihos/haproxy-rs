@@ -492,6 +492,14 @@ impl Chain {
         Ok(step)
     }
 
+    /// Whether a filter may look at the client's first bytes at once.
+    pub fn receives_first(&self) -> bool {
+        self.filters
+            .borrow()
+            .iter()
+            .any(|f| f.borrow().receives_first())
+    }
+
     /// `flt_pre_analyze`: what the filters do before the analyser `bit`.
     pub fn pre_analyze(&self, bit: u32, target: &mut dyn Target) -> Result<Step, Failed> {
         if !self.hooked.get() {

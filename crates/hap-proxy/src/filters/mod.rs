@@ -210,6 +210,12 @@ pub(crate) trait Filter {
         0
     }
 
+    /// Whether it may look at what the client sends as soon as a stream
+    /// starts.
+    fn receives_first(&self) -> bool {
+        false
+    }
+
     /// Before the analyser `bit` runs (`channel_pre_analyze`).
     fn pre_analyze(&mut self, _bit: u32, _: &mut dyn Target) -> Result<Step, Failed> {
         Ok(Step::Done)

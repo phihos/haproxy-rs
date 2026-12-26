@@ -486,6 +486,13 @@ impl Filter for SpoeContext {
             .fold(0, |bits, (bit, _)| bits | bit)
     }
 
+    fn receives_first(&self) -> bool {
+        let sent_on = |event| !self.messages(Which::Event(event)).is_empty();
+        sent_on(On::ClientSession)
+            || sent_on(On::FrontendTcpRequest)
+            || !self.agent.config.groups.is_empty()
+    }
+
     fn start(&mut self, direction: Direction, target: &mut dyn Target) -> Result<Step, Failed> {
         let (event, mark) = match direction {
             Direction::Request => (On::ClientSession, PASSED_CLIENT),
