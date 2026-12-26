@@ -22,31 +22,24 @@ use tokio::process::Child;
 use tokio::task::spawn_local;
 use tokio::time::timeout;
 
-use super::Kind;
-use super::schedule::record;
-use super::status::{Outcome, Status};
+use super::schedule::Found;
+use super::status::Status;
 use crate::runtime::Shared;
 
-/// Runs the command of a server once and records what came of it.
+/// Runs the command of a server once and says what came of it.
 pub(super) async fn check(
     shared: &Arc<Shared>,
     server: (usize, usize),
     command: Option<&[u8]>,
     path: Option<&[u8]>,
-) -> Option<Outcome> {
+) -> Found {
     let (at, number) = server;
     let proxy = &shared.proxies[at];
     let run = &shared.states[at].servers[number];
-    let say = |status: Status, description: &str, code: i32| {
-        record(
-            shared,
-            server,
-            Kind::Health,
-            status,
-            description.as_bytes(),
-            code,
-        );
-        status.outcome()
+    let say = |status: Status, description: &str, code: i32| Found {
+        status,
+        description: description.as_bytes().to_vec(),
+        code,
     };
     let mut command = prepare(shared, server, command.unwrap_or_default(), path);
     (shared.child_setup)(&mut command);

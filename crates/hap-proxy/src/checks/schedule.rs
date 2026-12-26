@@ -168,15 +168,33 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
     pass_on(shared, server, Change::Health(to), &reason, kind);
 }
 
-/// What records the results of a run of one server's check.
+/// The result of a check which has ended, not recorded yet.
+pub(super) struct Found {
+    pub status: Status,
+    pub description: Vec<u8>,
+    pub code: i32,
+}
+
+/// What takes the results of a run of one server's check. Those which end it
+/// wait for the change they make to the server: C holds the server's lock over
+/// both, so that no command sees the one without the other.
 struct Records {
     shared: Arc<Shared>,
     server: (usize, usize),
     kind: Kind,
+    found: Vec<Found>,
 }
 
 impl Recorder for Records {
     fn record(&mut self, status: Status, description: &[u8], code: i32) {
+        if status.outcome().is_some() {
+            self.found.push(Found {
+                status,
+                description: description.to_vec(),
+                code,
+            });
+            return;
+        }
         record(
             &self.shared,
             self.server,
@@ -209,7 +227,7 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
     };
     health.lock().start();
     health.lock().in_progress = true;
-    let outcome = match &check.target {
+    let (outcome, found) = match &check.target {
         CheckTarget::Rules(rules) => {
             let mut ctx = CheckContext::new(shared, at, number, thread);
             ctx.preset(&check.vars);
@@ -217,23 +235,43 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
                 shared: shared.clone(),
                 server,
                 kind,
+                found: Vec::new(),
             };
             let mut run = Run::new(check, rules, ctx, recorder);
             if let Some(to) = to {
                 run = run.for_agent(to);
             }
-            run.run().await.0
+            let (outcome, records) = run.run().await;
+            (outcome, records.found)
         }
         CheckTarget::External { command, path } => {
-            external::check(shared, server, command.as_deref(), path.as_deref()).await
+            let found = external::check(shared, server, command.as_deref(), path.as_deref()).await;
+            (found.status.outcome(), vec![found])
+        }
+    };
+    let say = || {
+        for found in &found {
+            record(
+                shared,
+                server,
+                kind,
+                found.status,
+                &found.description,
+                found.code,
+            );
         }
     };
     // C changes the server's state in a later turn of the check, so a handler of its events runs first.
-    if shared.lua.events.wanted() {
+    let handlers = shared.lua.events.wanted();
+    if handlers {
+        say();
         tokio::task::yield_now().await;
     }
     {
         let _one_at_a_time = shared.changes.lock();
+        if !handlers {
+            say();
+        }
         notify(shared, server, kind, outcome);
     }
     health.lock().in_progress = false;
