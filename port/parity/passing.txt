@@ -161,6 +161,7 @@ reg-tests/http-messaging/authority_pct_encoding.vtc
 reg-tests/http-messaging/connect_aborted_inflight.vtc
 reg-tests/http-messaging/connect_tunnels.vtc
 reg-tests/http-messaging/drop_trailers.vtc
+reg-tests/http-messaging/fcgi_end_of_request.vtc
 reg-tests/http-messaging/h1_absolute_uri_empty_host.vtc
 reg-tests/http-messaging/h1_absolute_uri_no_host.vtc
 reg-tests/http-messaging/h1_authority_fragment_char.vtc
@@ -244,6 +245,7 @@ reg-tests/http-rules/replace_crlf_injection.vtc
 reg-tests/http-rules/replace_header_host_authority.vtc
 reg-tests/http-rules/replace_header_limits.vtc
 reg-tests/http-rules/replace_uri.vtc
+reg-tests/http-rules/restrict_req_hdr_names.vtc
 reg-tests/http-rules/set_timeout.vtc
 reg-tests/http-rules/set_vars_from_map.vtc
 reg-tests/http-rules/strict_rw_mode.vtc

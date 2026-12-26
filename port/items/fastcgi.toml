@@ -1,5 +1,5 @@
 title = "FastCGI applications"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["config-tcp-rules", "server-connections", "h1-connections", "config-app-sections"]
 touches = ["crates/hap-config/src/fcgi.rs", "crates/hap-http/src/fcgi/", "crates/hap-proxy/src/fcgi/"]
