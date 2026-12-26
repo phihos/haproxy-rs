@@ -353,3 +353,28 @@ times the reference against itself. One clean batch of the reference proves noth
 the reference's order, and compares `-dC` with several keys over the files. A keyword that becomes served must appear in
 `-dK` with it: the lists are read from the parsers' tables, and `crates/hap-config/src/registry/tests.rs` fails where one
 says otherwise than the parser.
+
+## The runtime sample: what running proxies do, as a number
+
+```sh
+cargo build -p haproxy && cargo build -p hap-lua --example lua-run
+python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py runtime.jsonl          # about 12 minutes
+cargo build --release -p haproxy
+python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py runtime.jsonl --cpu target/release/haproxy
+```
+
+It runs the random comparisons of the other skills, each on a new seed, C against C and ours against C, and prints by
+area: cases, those which reached the point, equal ones of ours and of C, the figure, and up to three cases where only
+ours differs. `--seed` repeats a run, `--areas a,b --keep DIR` shows one area's whole output. One case can be repeated
+with its script alone: the printed name and seed are its arguments (`sample_runtime.py` shows the command of each area).
+
+A new random comparison joins by ending with one line
+`SAMPLE {"cases": [...], "reached": [...], "differ": [...], "crashed": [...]}` and an entry in `areas()`. It takes a seed
+and a number of cases, lets `OURS` (or an argument) name the binary, and can be given the reference in that place.
+`reached` says that the case got to what it is about, judged on the reference's side; without it two proxies which both
+refuse a configuration would count as equal. `crashed` are cases where the reference ended by a signal: they are not
+counted.
+
+A generator is only of use when C agrees with itself, so run it that way first. What made cases go by timing: writes
+split into several steps without a reason, health checks queried while one is under way, more than one stream of a
+connection compared in order, and the order in which a test server's threads note the end of connections.
