@@ -2,7 +2,7 @@
 //! C: server.c: srv_kws, the list of all modules in registration order
 
 use hap_core::msg;
-use hap_core::number::{atol, strtol};
+use hap_core::number::atol;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
 use super::settings::{
