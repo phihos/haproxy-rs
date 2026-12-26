@@ -1,0 +1,14 @@
+title = "JWT keys: binary curve points at -c, dp/dq/qi of RSA keys, speed of RSA1_5"
+status = "ready"
+priority = 14
+depends_on = ["jwt-curves"]
+touches = ["crates/hap-tls/src/jose/", "crates/hap-sample/src/conv/crypto/"]
+subsystems = []
+upstream = ["src/jwt.c, src/jwe.c"]
+vtc = []
+details = """
+Left by jwt-curves. The point of a literal JSON web key on a binary curve is not checked by `-c`: checking needs only public values, so our own arithmetic may do it.
+A certificate on a binary curve with `jwt on` from a crt-list, `ssl-f-use` or a bind line refuses at configuration:0 instead of its line.
+dp, dq and qi of an RSA JSON web key are not looked at, so some inconsistent keys which OpenSSL fails with decrypt. RSA1_5 decryption takes about four times as long as in C.
+Private keys are computed with by published crates only (docs/ARCHITECTURE.md).
+"""

@@ -1,0 +1,14 @@
+title = "term_events of shared connections, the fetches of debug strings, TCP_INFO of QUIC clients"
+status = "ready"
+priority = 8
+depends_on = ["term-events"]
+touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/connection.c, src/mux_h2.c, src/mux_quic.c, src/ssl_sock.c: report_term_evt", "docs/DEVIATIONS.md"]
+vtc = []
+details = """
+Left by term-events (skill .claude/skills/term-events): connection events of HTTP/2 and QUIC (GOAWAY m8, protocol errors, timeouts, send errors), x1, x2 and x4 of TLS, h4, f9, M1/F1 of servers whose connection is shared, events of a stream still running (do-log), `show sess`.
+`bs.debug_str`, `fs.debug_str`, `fc_saved_syn` (needs tcp-ss on the bind line), and the TCP_INFO values of a QUIC client in connection and session rules.
+Compare what was not: servers over TLS, HTTP/2, FastCGI and QUIC, QUIC clients, connect timeouts, internal errors, `option abortonclose`; several threads under load.
+The events above the socket are told from how the stream ended (stream/ends.rs). Where that stops matching C, note the event where it happens instead of adding another special case.
+"""
