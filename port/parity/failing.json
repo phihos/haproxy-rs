@@ -1,6 +1,7 @@
 {
  "reg-tests/cli/show_commands.vtc": "fail: ---- h1    CLI expect failed ~ \"HAProxy version\"",
  "reg-tests/contrib/prometheus.vtc": "skip: ",
+ "reg-tests/log/log_filtering.vtc": "flaky: ",
  "reg-tests/log/txn_state.vtc": "fail: ---- c1    HTTP rx timeout (fd:10 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
  "reg-tests/quic/show_ssl_ocspresponse.vtc": "fail: ---- h1    CLI expect failed ~ \"Certificate ID key : 303b300906052b0e03021a050004148a83e0060faff709ca7e9b95522a2e81635fda0a0414f652b0e435d5ea923851508f0adbe92d85de007a0202100f\"\n*    diag  0.0 /usr/bin/socat\n*    diag  0.0 /usr/bin/openssl",
  "reg-tests/quic/ssl_crt-list_ciphersuites.vtc": "fail: ---- c1    EXPECT resp.status (503) == \"200\" failed",

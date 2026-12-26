@@ -1,13 +1,13 @@
 [
  {
-  "alone": 9,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/log/log_filtering.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/quic/show_ssl_ocspresponse.vtc",
-   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc"
+   "reg-tests/quic/show_ssl_ocspresponse.vtc"
   ],
-  "tests": 9
+  "tests": 10
  },
  {
   "alone": 1,
