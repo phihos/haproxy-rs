@@ -252,6 +252,18 @@ impl Compiler<'_> {
         }
     }
 
+    /// The scripts have no character in common by `sc:`, so the first one
+    /// tells them apart, whichever of its names was written.
+    fn script(name: &'static str) -> PropKind {
+        let mode = Mode {
+            utf: true,
+            ucp: false,
+        };
+        let set = mode.property(Property::ScriptOnly(name));
+        let first = set.and_then(|s| s.ranges().first().map(|r| u32::from(r.start())));
+        PropKind::Script(first.unwrap_or_default())
+    }
+
     fn property_kind(property: Property) -> PropKind {
         let two = |a: u8, b: u8| PropKind::Particular([a, b]);
         match property {
@@ -263,7 +275,7 @@ impl Compiler<'_> {
             Property::Lower => two(b'l', b'l'),
             Property::Upper => two(b'l', b'u'),
             Property::Control => two(b'c', b'c'),
-            Property::ScriptOnly(_) => PropKind::Script,
+            Property::ScriptOnly(name) => Self::script(name),
             Property::Named(name) => match name.as_bytes() {
                 b"any" => PropKind::Any,
                 b"l&" | b"lc" => PropKind::Lamp,
@@ -280,7 +292,7 @@ impl Compiler<'_> {
                 _ => {
                     let listed = |list: &str| list.split(' ').any(|n| n == name);
                     if listed(ucp::SCRIPTS) || listed(ucp::SCRIPTS_WITH_EXTENSIONS) {
-                        PropKind::Script
+                        Self::script(name)
                     } else {
                         PropKind::Boolean
                     }

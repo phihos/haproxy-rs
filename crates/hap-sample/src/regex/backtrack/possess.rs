@@ -95,10 +95,10 @@ fn members(kind: PropKind) -> ([u8; 3], [u8; 2]) {
 }
 
 /// `propposstab`: two properties which have nothing in common.
-fn properties_disjoint(left: (&Single, PropKind, bool), right: (&Single, PropKind, bool)) -> bool {
+fn properties_disjoint(left: (PropKind, bool), right: (PropKind, bool)) -> bool {
     use PropKind::*;
-    let (a, a_kind, a_negated) = left;
-    let (b, b_kind, b_negated) = right;
+    let (a_kind, a_negated) = left;
+    let (b_kind, b_negated) = right;
     let same = a_negated == b_negated;
     let (a_prop, b_prop) = (!a_negated, !b_negated);
     // Whether a general category is none of the ones which `kind` is of.
@@ -120,8 +120,9 @@ fn properties_disjoint(left: (&Single, PropKind, bool), right: (&Single, PropKin
         (Space | PerlSpace, Word) | (Word, Space | PerlSpace) => a_prop && b_prop,
         (General(x), General(y)) => (x != y) == same,
         (Particular(x), Particular(y)) => (x != y) == same,
-        // The same name or the same set, whichever way it was written.
-        (Script, Script) => (a.set.low != b.set.low || a.set.high != b.set.high) == same,
+        // Only the script counts, also where `sc:` and `scx:` take other
+        // characters.
+        (Script(x), Script(y)) => (x != y) == same,
         (General(x), Particular(y)) => b_prop && outside(x, y) == same,
         (Particular(x), General(y)) => a_prop && outside(y, x) == same,
         (k, General(y)) if special(k) => b_prop && a_prop == general(y, k, a_prop),
@@ -343,17 +344,15 @@ fn disjoint(base: &Single, next: Next, can_be_empty: bool, utf: bool) -> bool {
     match (&base.atom, next) {
         (
             &Atom::Prop { negated, kind },
-            Next::Single(
-                s @ Single {
-                    atom:
-                        Atom::Prop {
-                            negated: n,
-                            kind: k,
-                        },
-                    ..
-                },
-            ),
-        ) => properties_disjoint((base, kind, negated), (s, *k, *n)),
+            Next::Single(Single {
+                atom:
+                    Atom::Prop {
+                        negated: n,
+                        kind: k,
+                    },
+                ..
+            }),
+        ) => properties_disjoint((kind, negated), (*k, *n)),
         (Atom::Prop { .. }, Next::End) => true,
         (&Atom::Type(t), next) => types_disjoint(t, next),
         _ => false,

@@ -72,7 +72,9 @@ enum PropKind {
     General(u8),
     /// A particular category, by its two letters.
     Particular([u8; 2]),
-    Script,
+    /// A script, whether written for `sc:` or `scx:`, by its first
+    /// character.
+    Script(u32),
     Alnum,
     Space,
     PerlSpace,

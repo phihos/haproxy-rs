@@ -47,6 +47,9 @@ CASES = [
  (r'a(*MARK:m)b(*SKIP:m)x|abz', '', ['abz']), (r'(?:a(*THEN)b|ac)', '', ['ac']), (r'(a(*THEN)b|(*F))c|ac', '', ['ac']),
  (r'(?=a(*COMMIT)b)ab|ac', '', ['ac']), (r'(?:x|a(?(R)b|c))(?R)?', '', ['acac']), (r'\G\X', '', ['\r\n', 'ab']),
  (r'(*UTF)\X+', '', ['e\u0301\U0001F1E9\U0001F1EA\U0001F1EB']), (r'(?*a|ab)\w*\z', '', ['ab']), (r'(a)?+b\1', '', ['aba', 'b']),
+ # A script is one and the same after `sc:` and `scx:` to what decides whether a repeat gives back.
+ (r'(*UTF)\p{Latin}+\p{sc:Latin}', '', ['a\u00c9']), (r'(*UTF)\p{sc:Greek}+\P{scx:Greek}', '', ['\u03b1\u0342']),
+ (r'(*UTF)\p{Greek}+\p{sc:Latin}', '', ['\u0342a']),
  # A group which may match nothing.
  (r'(a*)*', '', ['aaab', 'b']), (r'(a|b|)+x', '', ['abx']), (r'(?:|(a))+b', '', ['aab']), (r'(a*?)+?b', '', ['aab']),
  (r'((a)|b|)*c', '', ['abc']), (r'(?:(?=(a))|x){2,}', '', ['a']),
