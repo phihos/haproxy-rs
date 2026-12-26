@@ -469,28 +469,52 @@ fn address_part(
         parsed.settings.check.reuse_pool = true;
     }
     if let Some(host) = &address.fqdn
-        && !host.starts_with(b"_")
         && !is_domain_name(host)
     {
-        if !line.context.global.unresolvable_server_warns {
-            let shown = parsed.name.as_deref().unwrap_or(b"(null)");
-            let message = [
-                b"Can't create DNS resolution for server '",
-                shown,
-                b"' ('",
-                host,
-                b"'). If you have no control over the server's syntax and wish to start \
-                  regardless of this error, please consider setting 'unresolvable-server-fqdn' \
-                  to 'warn'.",
-            ]
-            .concat();
-            return Err(reject(line, prefix, &message));
-        }
         let object: &[u8] = if template {
             b"server-template"
         } else {
             b"server"
         };
+        // A name of an SRV record has its own complaint
+        // (`new_resolv_srvrq()`), which is said also where the server is
+        // only skipped.
+        let srvrq = host.starts_with(b"_").then(|| {
+            [
+                line.proxy.caps.type_name().as_bytes(),
+                b" '",
+                &line.proxy.name,
+                if template {
+                    b"', server template '"
+                } else {
+                    b"', server '"
+                },
+                statement.arg(1),
+                b"': failed to parse FQDN '",
+                host,
+                b"'.",
+            ]
+            .concat()
+        });
+        if !line.context.global.unresolvable_server_warns {
+            let message = srvrq.unwrap_or_else(|| {
+                let shown = parsed.name.as_deref().unwrap_or(b"(null)");
+                [
+                    b"Can't create DNS resolution for server '",
+                    shown,
+                    b"' ('",
+                    host,
+                    b"'). If you have no control over the server's syntax and wish to start \
+                      regardless of this error, please consider setting 'unresolvable-server-fqdn' \
+                      to 'warn'.",
+                ]
+                .concat()
+            });
+            return Err(reject(line, prefix, &message));
+        }
+        if let Some(message) = srvrq {
+            prefix.alert(line.context.diag, &message);
+        }
         let message = [
             object,
             b" ",
