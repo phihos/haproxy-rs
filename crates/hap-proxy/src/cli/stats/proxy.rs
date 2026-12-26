@@ -112,16 +112,26 @@ pub(crate) struct Line {
     pub(crate) kind: i32,
     proxy: u32,
     id: u32,
+    /// `stats calculate-max-counters`.
+    maxima: bool,
+}
+
+/// The columns which stay 0 with `calculate-max-counters off`: those which C
+/// raises with `COUNTERS_UPDATE_MAX`. `qmax` goes on.
+pub(crate) fn is_maximum(column: usize) -> bool {
+    let peaks = [px::SMAX, px::RATE_MAX, px::REQ_RATE_MAX, px::CONN_RATE_MAX];
+    peaks.contains(&column) || (px::QT_MAX..=px::TT_MAX).contains(&column)
 }
 
 impl Line {
-    fn new(proxy: &Proxy, kind: i32, id: u32, only: Option<usize>) -> Line {
+    fn new(shared: &Shared, proxy: &Proxy, kind: i32, id: u32, only: Option<usize>) -> Line {
         let extra: usize = EXTRA.iter().map(|(group, ..)| group.len()).sum();
         let mut line = Line {
             fields: cells::Cells::new(PROXY.len() + extra, only),
             kind,
             proxy: proxy.uuid,
             id,
+            maxima: shared.global.stats.calculate_max_counters,
         };
         // What allocates is not made to be thrown away.
         if line.wants(px::PXNAME) {
@@ -141,7 +151,13 @@ impl Line {
         self.put(at, Some(field));
     }
 
-    fn put(&mut self, at: usize, field: Option<Field>) {
+    fn put(&mut self, at: usize, mut field: Option<Field>) {
+        if !self.maxima
+            && is_maximum(at)
+            && let Some(field) = &mut field
+        {
+            field.value = Value::U32(0);
+        }
         self.fields.put(at, field);
     }
 
@@ -476,7 +492,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let c = *state.front.lock();
-    let mut line = Line::new(proxy, TYPE_FE, 0, only);
+    let mut line = Line::new(shared, proxy, TYPE_FE, 0, only);
     let http = proxy.mode == Mode::Http;
     line.counters(FE, |column| front_counter(column, &c, now, http));
     // The total of requests is shown for a `mode tcp` frontend too, unlike for
@@ -536,7 +552,7 @@ fn listener_line(
     let proxy = &shared.proxies[at];
     let state = &shared.listeners[listener];
     let c = *state.counters.lock();
-    let mut line = Line::new(proxy, TYPE_SO, state.number, only);
+    let mut line = Line::new(shared, proxy, TYPE_SO, state.number, only);
     let http = proxy.mode == Mode::Http;
     line.counters(LI, |column| front_counter(column, &c, now, http));
     let bind = match state.owner {
@@ -761,7 +777,7 @@ fn server_line(
     let run = &shared.states[at].servers[server];
     let c = *run.counters.lock();
     let settings = run.settings();
-    let mut line = Line::new(proxy, TYPE_SV, config.id, only);
+    let mut line = Line::new(shared, proxy, TYPE_SV, config.id, only);
     let http = proxy.mode == Mode::Http;
     line.counters(SV, |column| back_counter(column, &c, now, http));
     check_columns(shared, at, server, &mut line);
@@ -895,7 +911,7 @@ fn backend_line(
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let c = *state.back.lock();
-    let mut line = Line::new(proxy, TYPE_BE, 0, only);
+    let mut line = Line::new(shared, proxy, TYPE_BE, 0, only);
     let http = proxy.mode == Mode::Http;
     line.counters(BE, |column| back_counter(column, &c, now, http));
     // Counting the servers is left to the columns which say what of them.

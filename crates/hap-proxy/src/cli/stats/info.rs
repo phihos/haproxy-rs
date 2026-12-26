@@ -127,6 +127,9 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         Field::u32(COUNTER, sessions.misses.load(Ordering::Relaxed)),
     );
     set(inf::MAXPIPES, Field::u32(LIMIT, pipes.max().into()));
+    // `stats calculate-max-counters off` leaves these at 0.
+    let counted = shared.global.stats.calculate_max_counters;
+    let peak = |max: u64| if counted { max } else { 0 };
     let Rate {
         now: conns,
         max: max_conns,
@@ -136,7 +139,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::CONN_RATE_LIMIT,
         Field::u32(LIMIT, load(&shared.conn_rate_limit)),
     );
-    set(inf::MAX_CONN_RATE, Field::u32(*b"MMP", max_conns));
+    set(inf::MAX_CONN_RATE, Field::u32(*b"MMP", peak(max_conns)));
     let Rate {
         now: sessions,
         max: max_sessions,
@@ -146,7 +149,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::SESS_RATE_LIMIT,
         Field::u32(LIMIT, load(&shared.session_rate_limit)),
     );
-    set(inf::MAX_SESS_RATE, Field::u32(RATE, max_sessions));
+    set(inf::MAX_SESS_RATE, Field::u32(RATE, peak(max_sessions)));
     let Rate {
         now: handshakes,
         max: max_handshakes,
@@ -160,7 +163,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::SSL_RATE_LIMIT,
         Field::u32(LIMIT, load(&shared.ssl_rate_limit)),
     );
-    set(inf::MAX_SSL_RATE, Field::u32(*b"MMP", max_handshakes));
+    set(inf::MAX_SSL_RATE, Field::u32(*b"MMP", peak(max_handshakes)));
     set(
         inf::SSL_FRONTEND_KEY_RATE,
         rate(if floats { RATE } else { GAUGE }, &keys, now, floats),

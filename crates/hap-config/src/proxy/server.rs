@@ -873,6 +873,29 @@ pub(super) fn auto_sni(servers: &mut Slots<Server>, env: &mut ParseEnv) {
 
 /// What `_srv_parse_finalize()` says about the protocols chosen, and what a
 /// server over QUIC gets without asking.
+/// Whether an HTTP server can be spoken to in HTTP/2: `proto h2`, or TLS which offers it, always
+/// or for WebSocket (`ws h2`).
+fn may_speak_h2(settings: &ServerSettings) -> bool {
+    if let Some(mux) = settings.mux {
+        return mux.name == "h2";
+    }
+    let ssl = &settings.ssl;
+    let Some(mut alpn) = ssl.alpn.as_deref().filter(|_| ssl.enabled > 0) else {
+        return false;
+    };
+    if settings.websocket == Websocket::H2 {
+        return true;
+    }
+    while let Some((&length, rest)) = alpn.split_first() {
+        let (name, rest) = rest.split_at(rest.len().min(length.into()));
+        if name == b"h2" {
+            return true;
+        }
+        alpn = rest;
+    }
+    false
+}
+
 fn check_protocols(
     line: &mut Line,
     prefix: &mut Prefix,
@@ -981,6 +1004,14 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
     if quic && kind != Kind::Default && only_hq_interop(parsed.settings.ssl.alpn.as_deref()) {
         line.context
             .not_served(b"server 'alpn hq-interop' over QUIC");
+    }
+    // Only the HTTP/2 mux pings, so a server which never gets one loses nothing.
+    if kind != Kind::Default
+        && parsed.settings.idle_ping > 0
+        && line.proxy.mode == Mode::Http
+        && may_speak_h2(&parsed.settings)
+    {
+        line.context.not_served(b"server idle-ping");
     }
     if kind != Kind::Default {
         for what in ssl::unusable(&parsed.settings) {

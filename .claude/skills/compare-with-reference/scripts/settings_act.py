@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 DEFAULTS = "defaults\n mode http\n timeout client 2s\n timeout server 2s\n timeout connect 2s\n"
@@ -63,7 +64,7 @@ class Run:
             out += data
         return out.decode(errors="replace").strip()
 
-    def request(self, port, source=0, path="/"):
+    def request(self, port, source=0, path="/", body=False):
         s = socket.socket()
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.settimeout(3)
@@ -75,6 +76,8 @@ class Run:
             out = b""
             while data := s.recv(65536):
                 out += data
+            if body:
+                return out.decode(errors="replace")
             return out.split(b"\r\n")[0].decode() or "closed"
         except (ConnectionResetError, BrokenPipeError):
             # Which of the two comes first, the close or the request, varies.
@@ -175,6 +178,57 @@ def streams_elasticity(exe):
         for s in held:
             s.close()
         run.stop()
+
+
+@case
+def max_counters(exe):
+    """Every maximum of the statistics, after concurrent, queued and slow requests."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            connection, _ = listener.accept()
+
+            def answer(c=connection):
+                with c:
+                    c.recv(65536)
+                    time.sleep(0.3)
+                    c.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+
+            threading.Thread(target=answer, daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    target = listener.getsockname()[1]
+    for value in ("on", "off"):
+        head = f"global\n stats calculate-max-counters {value}\n stats socket unix@adm level admin\n"
+        front = "frontend f\n bind 127.0.0.1:{f}\n default_backend b\n"
+        front += "frontend web\n bind 127.0.0.1:{w}\n stats uri /\n http-request use-service prometheus-exporter if { path /metrics }\n"
+        back = f"backend b\n server s 127.0.0.1:{target} maxconn 1\n"
+        run = Run(exe, head + DEFAULTS + front + back)
+        askers = [threading.Thread(target=run.request, args=("f",)) for _ in range(4)]
+        for asker in askers:
+            asker.start()
+            time.sleep(0.03)
+        for asker in askers:
+            asker.join()
+        page = run.request("w", path="/metrics", body=True)
+        shown = [l for l in page.splitlines() if "_max" in l and not l.startswith("#") and ('proxy="b"' in l or "max_conn_rate" in l or "max_sess_rate" in l)]
+        yield sorted(re.sub(r"(_time_seconds\{.*\}) (?!0\.000000$)\S+$", r"\1 T", line) for line in shown if "connect_time" not in line)
+        for after in ("traffic", "clear counters all"):
+            if after != "traffic":
+                run.cli(after)
+            rows = [line.split(",") for line in run.cli("show stat").lstrip("# ").splitlines()]
+            names = rows[0]
+            wanted = ("smax", "rate_max", "req_rate_max", "conn_rate_max", "qmax", "qtime_max", "ctime_max", "rtime_max", "ttime_max")
+            for row in rows[1:]:
+                if row[0] in ("f", "b"):
+                    # Times vary: only whether there is one.
+                    seen = [row[names.index(n)] for n in wanted]
+                    seen[5:] = [str(int(v) > 0) if v and value == "off" else "-" for v in seen[5:]]
+                    yield value, after, row[0], row[1], seen
+            info = dict(line.split(": ", 1) for line in run.cli("show info").splitlines() if ": " in line)
+            yield [info[n] for n in ("MaxConnRate", "MaxSessRate", "MaxSslRate")]
+        yield run.stop()[0]
 
 
 def main():

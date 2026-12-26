@@ -834,6 +834,8 @@ impl Line<'_> {
         };
         let value = match (average, max) {
             (Some(at), _) => times.average(0)[at],
+            // C: COUNTERS_UPDATE_MAX
+            (None, _) if !self.shared.global.stats.calculate_max_counters => 0,
             (None, at) => times.max[at.unwrap_or_default()],
         };
         Some(seconds(value as f64))

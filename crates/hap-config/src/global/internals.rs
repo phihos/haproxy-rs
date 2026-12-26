@@ -82,9 +82,6 @@ pub(super) fn epoll_mask(context: &mut Context, statement: &Statement) -> Keywor
         }
         rest = next;
     }
-    if *mask != EpollEvents::default() {
-        context.not_served(statement.arg(0));
-    }
     Ok(())
 }
 

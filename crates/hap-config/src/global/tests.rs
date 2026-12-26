@@ -1,6 +1,5 @@
 //! Messages and values as the reference gives them.
 
-use crate::unserved::Unserved;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
@@ -107,7 +106,6 @@ struct Run {
     /// The messages without labels, process ids and location.
     messages: Vec<String>,
     global: Global,
-    unserved: Unserved,
     env: Environment,
     changes: Vec<PathBuf>,
 }
@@ -144,7 +142,6 @@ fn run(lines: &str) -> Run {
         status,
         messages,
         global: parser.global,
-        unserved: parser.unserved,
         env,
         changes,
     }
@@ -732,26 +729,6 @@ fn checks_after_parsing() {
     let mut global = ok("tune.bufsize 300m");
     let (mut diag, _, _) = Diagnostics::captured();
     assert!(global.check_validity(&mut diag).contains(ErrorCode::FATAL));
-}
-
-#[test]
-fn what_nothing_serves_refuses_a_start() {
-    let named = |lines: &str| {
-        let run = run(lines);
-        assert_eq!(run.messages, Vec::<String>::new(), "{lines}");
-        let settings = run.unserved.settings().iter();
-        settings
-            .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        named("tune.epoll.mask-events rdhup\nstats calculate-max-counters off"),
-        ["tune.epoll.mask-events", "stats calculate-max-counters off"]
-    );
-    assert_eq!(
-        named("stats calculate-max-counters on"),
-        Vec::<String>::new()
-    );
 }
 
 #[test]

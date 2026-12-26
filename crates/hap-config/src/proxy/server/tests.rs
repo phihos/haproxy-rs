@@ -161,6 +161,33 @@ fn settings_nobody_serves() {
 }
 
 #[test]
+fn idle_ping_of_a_server_that_may_speak_h2() {
+    let unserved = |server: &str| {
+        let config = format!("defaults\n mode http\nbackend b\n server a 127.0.0.1:80 {server}\n");
+        !load(&config).0.unserved.settings().is_empty()
+    };
+    for server in [
+        "proto h2",
+        "ssl verify none alpn h2,http/1.1",
+        "ssl verify none ws h2 alpn http/1.1",
+    ] {
+        assert!(unserved(&format!("{server} idle-ping 1s")), "{server}");
+    }
+    for server in [
+        "",
+        "ssl verify none",
+        "ssl verify none alpn http/1.1",
+        "alpn h2",
+        "proto h2 idle-ping 0",
+    ] {
+        assert!(
+            !unserved(&format!("{server} idle-ping 1s").replace("ping 0 idle-ping 1s", "ping 0")),
+            "{server}"
+        );
+    }
+}
+
+#[test]
 fn init_addr_methods() {
     let (mut parser, _) = load(
         "backend b\n server a nowhere.invalid:1 init-addr libc,10.0.0.1\n \
