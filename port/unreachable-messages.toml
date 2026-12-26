@@ -320,3 +320,142 @@
 "src/ssl_ocsp.c: cli_parse_set_ocspresponse: %s.\\n" = "Command line: compare-cli `cli_compare.py <ref> <ours> -k ssl` (groups of scripts/ssl_cases.py)."
 "src/ssl_sock.c: ssl_sock_put_srv_ckch_into_ctx: %sunable to load SSL private key into SSL Context '%s'.\\n" = "Command line: compare-cli `cli_compare.py <ref> <ours> -k ssl` (groups of scripts/ssl_cases.py)."
 "src/ssl_sock.c: ssl_sock_load_srv_cert: %sunable to stat SSL certificate '%s'.\\n" = "Command line: compare-cli `cli_compare.py <ref> <ours> -k ssl` (groups of scripts/ssl_cases.py)."
+
+# rules, filters, samples
+# stick_table.c
+"src/stick_table.c: parse_stick_table: *ID not provided*" = "dead branch: a proxy section needs a name, and a table of a peers section is called <section>/<name>, so the id is never empty"
+"src/stick_table.c: parse_set_gpt: internal error*" = "dead branch: the action is in the lists of tcp-request connection, session and content, tcp-response content, http-request, http-response and http-after-response, whose rules have one of the six values of rule->from the switch knows"
+"src/stick_table.c: parse_add_gpc: internal error*" = "dead branch: as parse_set_gpt, for sc-add-gpc"
+"src/stick_table.c: action_set_gpt: *internal error while executing*" = "dead branch: rule->from is one of the six values of the switch, as at parse time"
+"src/stick_table.c: action_set_gpt0: *internal error while executing*" = "dead branch: rule->from is one of the six values of the switch, as at parse time"
+"src/stick_table.c: action_add_gpc: *internal error while executing*" = "dead branch: rule->from is one of the six values of the switch, as at parse time"
+"src/stick_table.c: action_set_gpt: *invalid expression or data type*" = "only traffic says it: scripts/runtime_messages.py of compare-with-reference, case sc-expression-without-value"
+"src/stick_table.c: action_set_gpt0: *invalid expression or data type*" = "only traffic says it: scripts/runtime_messages.py of compare-with-reference, case sc-expression-without-value"
+"src/stick_table.c: action_add_gpc: *invalid expression or data type*" = "only traffic says it: scripts/runtime_messages.py of compare-with-reference, case sc-expression-without-value"
+"src/stick_table.c: table_prepare_data_request: *" = "answers of show table and clear table with a data filter: scripts/tables_random.py of compare-cli"
+# sample.c
+"src/sample.c: sample_parse_expr_cnv: return type of converter * is unknown" = "dead branch: every registered converter has its types below SMP_TYPES"
+"src/sample.c: sample_parse_expr: returns type of fetch method * is unknown" = "dead branch: every registered fetch has its out_type below SMP_TYPES"
+"src/sample.c: sample_parse_expr_cnv: converter * does not support any args" = "dead branch: make_arg_list goes to its end with no argument counted when the mask allows none"
+"src/sample.c: smp_resolve_args: *error in identifier*" = "dead branch: nothing sets resolve_ptr to a function; the one assignment, in check_when_cond, is NULL"
+"src/sample.c: smp_resolve_args: *no table in proxy*" = "dead branch: stktable_find_by_name knows only tables whose line was accepted, which has a size other than 0"
+"src/sample.c: sample_conv_field_check: Unexpected arg type" = "dead branch: make_arg_list gives the types of ARG3(2,SINT,STR,SINT) or fails"
+"src/sample.c: smp_check_date_unit: Unexpected arg type" = "dead branch: the argument is a STR of the mask or absent (ARGT_STOP)"
+"src/sample.c: check_when_cond: not enough memory*" = "calloc() fails only without memory"
+# filters.c
+"src/filters.c: parse_filter: *is not implemented in this version*" = "dead branch: every filter keyword registered in this build has a parse function"
+"src/filters.c: parse_filter: *no callbacks defined*" = "dead branch: each parser which returns 0 has set fconf->ops"
+"src/filters.c: flt_init_all: *" = "of the init callbacks only spoe_init returns a failure, where generate_pseudo_uuid() has no memory"
+"src/filters.c: flt_init_all_per_thread: *" = "no filter has an init_per_thread which fails but for lack of memory"
+"src/filters.c: flt_add_implicit_instance: *without id ignored*" = "dead branch: the implicit declarations of classes with FLT_CLS_FL_MULTI (cache-store, fcgi) pass the name of the cache or application as id"
+"src/filters.c: parse_filter_config: *filter class reference not found*" = "dead branch: setup_new_proxy gives every proxy but the internal ones a reference per class, and no configuration line goes to an internal one"
+"src/filters.c: flt_enable_filters: *unknown filter class*" = "dead branch: the parser of filter-enable has refused a class which filter_find_class does not know"
+"src/filters.c: flt_preinit_instance: *does not support 'filter-config'*" = "dead branch: every class of filter_init_classes has a parse function"
+"src/filters.c: flt_preinit_instance: *defined no callbacks*" = "dead branch: each class's parse function which succeeds has set fconf->ops"
+"src/filters.c: flt_warn_ignored_conf: *" = "dead branch: whatever adds a filter configuration without a filter line (cache-use, use-fcgi-app, compression, decompression) declares an instance of the same filter"
+"src/filters.c: flt_apply_default_mode: *" = "dead branch: as flt_warn_ignored_conf, a proxy with filter configurations has instances"
+"src/filters.c: flt_twork_init_per_thread: *" = "only dynamic backends initialize filters per thread, and no init_per_thread fails but for lack of memory"
+"src/filters.c: flt_init_new_proxy: *" = "for add backend alone: flt_init and the deferred calls fail only without memory"
+"src/filters.c: flt_deinit_new_proxy: *" = "twork_call_on() fails only without memory"
+"src/filters.c: flt_precheck_classes: *" = "dead branch: filter_init_classes places every class on a side"
+"src/filters.c: flt_parse_instance_legacy: *unknown keyword*" = "dead branch: of the two users, parse_spoe_flt refuses a word it does not know itself and hlua's parser takes all words"
+"src/filters.c: filter_register_class: *" = "dead code: nothing calls filter_register_class, the built-in classes are set up by filter_init_classes"
+"src/filters.c: filter_place_class: *" = "dead code: nothing calls filter_place_class but filter_register_class_full, which has no caller"
+# http_htx.c
+"src/http_htx.c: http_htx_init: *" = "the default messages are constants of the program, which parse without a warning"
+"src/http_htx.c: post_check_errors: *" = "a post check, which -c does not run: scripts/runtime_messages.py of compare-with-reference, case errorfile-overruns"
+"src/http_htx.c: cfg_parse_http_errors: parsing [[]%s:%d] : %s: %s\\n" = "dead branch: http_parse_errorfile leaves no message when it returns one"
+# acl.c
+"src/acl.c: parse_acl_expr: internal error" = "dead branch: the case STD_OP_EQ of the range switch, which is left out of it before (the comment says so)"
+"src/acl.c: build_acl_cond: conditions must start with*" = "dead branch: every caller tests for if or unless before it calls"
+"src/acl.c: acl_find_targets: Internal bug*" = "dead branch: proxy_finalize calls acl_find_targets only when smp_resolve_args found nothing to report"
+"src/acl.c: acl_find_targets: proxy %s: acl %s %s(): no groups specified.\\n" = "one text at two places: port/configs/rules-acl-groups.cfg reaches the empty pattern list; the other, an ACL without a pattern expression, is dead because parse_acl_expr always makes one"
+"src/acl.c: init_acl: *" = "every ACL keyword of this build has its sample fetch"
+"src/acl.c: parse_acl: invalid character in ACL name*" = "dead branch: the proxy, fcgi-app and spoe-message parsers refuse the name before they call parse_acl, and anonymous ACLs have an empty one"
+# tcp_rules.c
+"src/tcp_rules.c: tcp_parse_request_rule: *missing length value*" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+"src/tcp_rules.c: tcp_parse_request_rule: *missing table name*" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+"src/tcp_rules.c: tcp_parse_tcp_re?: anonymous acl involves keyword*" = "dead branch: an anonymous ACL has one expression, so where its keyword does not fit acl_cond_conflicts has spoken before"
+# http_act.c
+"src/http_act.c: parse_set_req_line: internal error*" = "dead branch: the parser is registered under the four names it tests for"
+"src/http_act.c: parse_replace_uri: internal error*" = "dead branch: the parser is registered under the names it tests for"
+"src/http_act.c: parse_http_set_map: internal error*" = "dead branch: the parser is registered under the names it tests for"
+"src/http_act.c: parse_http_req_capture: missing length value" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+"src/http_act.c: parse_http_req_capture: missing id value" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+"src/http_act.c: parse_http_res_capture: missing id value" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+# http_rules.c
+"src/http_rules.c: parse_http_res_cond: *action is experimental*" = "dead branch: the one experimental action, normalize-uri, is in the list of http-request alone"
+# fcgi-app.c
+"src/fcgi-app.c: post_check_fcgi_app: *" = "start only: .claude/skills/compare-with-reference/scripts/runtime_messages.py (fcgi-without-docroot, fcgi-max-reqs-without-mpxs)"
+"src/fcgi-app.c: cfg_parse_fcgi_app: parsing [[]%s:%d] : '%s' : %s.\\n" = "the sites with a parser's text are compared (rules-fcgi-app.cfg: path-info, pass-header, set-param, acl); the others report a failed allocation of fcgi_app_add_rule()"
+# flt_http_comp.c
+"src/flt_http_comp.c: parse_compression_options: *Can't init*" = "only when the compressor cannot allocate its state"
+"src/flt_http_comp.c: parse_http_comp_re?_flt: memory failure*" = "only a failed allocation"
+# flt_decomp.c
+"src/flt_decomp.c: parse_decompression_options: *Can't init*" = "only when the decompressor cannot allocate its state"
+"src/flt_decomp.c: parse_decomp_re?_flt: memory failure*" = "only a failed allocation"
+# cache.c
+"src/cache.c: post_check_cache: Unable to initialize the lock*" = "only when a lock cannot be made"
+"src/cache.c: cache_store_flt_parse_instance: *missing filter instance id*" = "dead branch: without an id the filter class, which allows several instances, is refused first by flt_parse_filter_config() (rules-filter-config-ids.cfg)"
+# flt_bwlim.c
+"src/flt_bwlim.c: parse_bandwidth_limit: missing * value or expression" = "dead branch: the entries of args past the last word are empty strings, never NULL"
+# regex.c
+"src/regex.c: check_replace_string: *" = "dead code: check_replace_string() has no caller"
+"src/regex.c: regex_comp: not enough memory*" = "only a failed allocation"
+# auth.c
+"src/auth.c: userlist_postinit: *no such group*specified in user*" = "both binaries print the same line; the reference then ends by a signal on the input, so no case file"
+"src/auth.c: userlist_postinit: *no more memory*" = "only a failed allocation"
+# flt_http_comp.c
+"src/flt_http_comp.c: parse_compression_options: '%s' expects 'request', 'response', or 'both'." = "both sites say the same; rules-compression.cfg reaches the second, the first is a dead branch: the entries of args past the last word are never NULL"
+# pattern.c, map.c
+"src/pattern.c: pat_ref_set_elt: unable to parse*" = "CLI only: .claude/skills/compare-with-reference/scripts/runtime_messages.py (cli-map-hardening)"
+"src/pattern.c: pat_ref_set_by_id: key or pattern not found" = "CLI only: runtime_messages.py (cli-map-hardening)"
+"src/pattern.c: pat_ref_set_from_elt: entry not found" = "CLI only: runtime_messages.py (cli-map-hardening)"
+"src/pattern.c: pat_idx_tree_*: internal error*" = "dead branch: these indexers are reached only from the matching methods whose parser gives a string"
+"src/map.c: cli_parse_prepare_map: New version created*" = "CLI only: runtime_messages.py (cli-map-hardening)"
+"src/map.c: cli_parse_set_map: %s.\\n" = "CLI only: runtime_messages.py (cli-map-hardening)"
+"src/map.c: cli_parse_add_map: *" = "CLI only: runtime_messages.py (cli-map-hardening)"
+# http.c
+"src/http.c: cli_parse_set_http_hardening: Unknown http-hardening option. Maybe*" = "CLI only: runtime_messages.py (cli-map-hardening)"
+"src/http.c: http_hardening_resolve: http-hardening profile name 'auto' is reserved" = "dead branch: both callers, bind and server lines, keep 'auto' for themselves"
+"src/http.c: cfg_parse_http_hardening: *found outside of an http-hardening section*" = "dead branch: every header line that fails aborts the parsing (ERR_ABORT), so no keyword line comes without a profile"
+# mux_h1.c
+"src/mux_h1.c: cfg_parse_h1_headers_case_adjust_file: failed to retrieve cur path" = "only when getcwd() fails"
+# http_fetch.c
+"src/http_fetch.c: val_query: first argument must be a string" = "dead branch: make_arg_list() gives an argument the type the keyword declares, a string"
+"src/mux_h1.c: cfg_h1_headers_case_adjust_postparser: h1-headers-case-adjust-file*at line*" = "the alert is compared (rules-h1-case-adjust-file.cfg); the warning needs add_hdr_case_adjust() to return more than 0, which it never does"
+# flt_spoe.c
+"src/flt_spoe.c: cfg_parse_spoe_message: *unknown keyword*in spoe-message section*" = "dead branch: the test is !*args[0], and parse_cfg() passes no line whose first word is empty to a section parser"
+"src/flt_spoe.c: parse_spoe_flt: Could not open configuration file*" = "only when parse_cfg() fails as a whole (allocation, chdir)"
+"src/flt_spoe.c: parse_spoe_flt: SPOE agent '%s': failed to register variable*" = "rules-spoe-var-names.cfg compares the site of register-var-names; the sites of set-on-error, set-process-time and set-total-time are dead: the option parsers refuse every character vars_check_arg() would"
+"src/flt_spoe.c: parse_spoe_flt: SPOE agent '%s': %s" = "only a failed allocation"
+"src/flt_spoe.c: check_send_spoe_group: internal error*" = "dead branch: the rule's parser is registered for the rule sets the switch names"
+# arg.c
+"src/arg.c: make_arg_list: parsing for type*not implemented*" = "dead branch: no keyword declares an argument of a type without a case"
+"src/arg.c: make_arg_list: failed to parse '%s' after '%s' as type*" = "dead branch: unquote_err needs a NUL byte after a backslash inside the argument, which no C string holds"
+# http_ana.c, map.c
+"src/http_ana.c: http_process_res_common: Blocking cacheable cookie*" = "traffic only: .claude/skills/compare-with-reference/scripts/runtime_messages.py (checkcache)"
+"src/map.c: sample_load_map: map: cannot load map at runtime" = "CLI only: runtime_messages.py (cli-set-var-arguments)"
+"src/map.c: sample_load_map: map: internal haproxy error*" = "dead branch: the output type of every map keyword has a case"
+# tcp_sample.c, compression.c, stream.c
+"src/tcp_sample.c: val_fc_time_value: Unexpected arg type" = "dead branch: the argument is declared a string, which make_arg_list() gives"
+"src/tcp_sample.c: smp_check_accept_date_unit: Unexpected arg type" = "dead branch: the argument is declared a string or absent"
+"src/compression.c: comp_register_build_opts: %s none" = "build option text of a binary without any compression algorithm, which this build is not"
+"src/stream.c: stream_dump_and_crash: *" = "only when a stream spins, which aborts the process"
+"src/stream.c: check_tcp_switch_stream_mode: Unable to find compatible MUX*" = "dead branch: a default frontend multiplexer is registered for both modes"
+# flt_trace.c, stats-file.c, httpclient_cli.c, http_client.c
+"src/flt_trace.c: trace_init: *" = "start only: .claude/skills/compare-with-reference/scripts/runtime_messages.py (trace-filter-init)"
+"src/stats-file.c: apply_stats_file: config: Invalid stats-file format*" = "start only: runtime_messages.py (stats-file-no-header, stats-file-bad-header)"
+"src/stats-file.c: apply_stats_file: *not enough memory*" = "only a failed allocation"
+"src/stats-file.c: apply_stats_file: *line alloc error*" = "only a failed allocation"
+"src/httpclient_cli.c: hc_cli_parse: *" = "CLI only: runtime_messages.py (cli-httpclient)"
+"src/http_client.c: httpclient_start: httpclient: Failed to initialize appctx*" = "CLI only: runtime_messages.py (cli-httpclient, with a URL it cannot take)"
+"src/http_client.c: httpclient_applet_init: httpclient: Failed to initialize appctx*" = "only a failed allocation or a server address that cannot be set"
+"src/http_client.c: httpclient_applet_init: httpclient: SSL was disabled*" = "needs an https request while the https server could not be set up, which only a start with verify none and a broken TLS library gives: create_proxy() fails the start otherwise"
+"src/http_client.c: httpclient_set_dst: *Failed to parse destination address*" = "the caller, a Lua script, passes dst to it; a bad one is logged and ignored"
+"src/http_client.c: httpclient_resolve_init: *" = "only a failed allocation"
+"src/http_client.c: httpclient_create_proxy: cannot initialize SSL verify*" = "start only: both binaries print the same lines; the reference then ends by a signal on the input, so no case"
+"src/http_client.c: httpclient_create_proxy: cannot initialize resolvers." = "only a failed allocation"
+"src/http_client.c: httpclient_create_proxy: httpclient: cannot initialize: %s\\n" = "start only: comes with the line above"
+"src/http_client.c: httpclient_postcheck_proxy: *" = "only a failed allocation"
+"src/http_client.c: httpclient_parse_global_timeout_connect: *unexpected extra argument*" = "dead branch: too_many_args(1) refuses a second argument before"

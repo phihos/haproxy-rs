@@ -1,0 +1,13 @@
+title = "The rest of filter-config, and what show filter says"
+status = "ready"
+priority = 7
+depends_on = ["messages-rules"]
+touches = ["crates/hap-config/src/filters/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/cli/filters.rs"]
+subsystems = ["filters"]
+upstream = ["src/filters.c", "src/flt_decomp.c", "src/flt_http_comp.c"]
+vtc = []
+details = """
+`filter-config decomp-req` and `filter-config decomp-res` refuse the start; the runtime of decompression is there since the item `decompression`, the declaration by class is not joined to it. The other classes start.
+`show filter instances <px>` of a proxy with `compression algo gzip` (no filter line): C lists http-comp-res under global, request and response, ours says <none>. Look at every implicit declaration: compression in all directions, decompression, cache-use, use-fcgi-app.
+Then compare `show filter classes`, `show filter instances` and `show filter instance <px> <class[/id]>` with every class, direction, filter-sequence, filter-enable and filter-disable, inheritance from defaults, and wrong arguments, with cli_compare of compare-cli.
+"""
