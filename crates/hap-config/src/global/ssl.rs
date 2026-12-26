@@ -22,7 +22,7 @@ use crate::tls;
 
 /// What `ssl-default-bind-*` or `ssl-default-server-*` give the lines with
 /// TLS that do not say otherwise.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TlsDefaults {
     pub ciphers: Option<Vec<u8>>,
     pub ciphersuites: Option<Vec<u8>>,

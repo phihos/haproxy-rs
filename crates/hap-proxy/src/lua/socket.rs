@@ -2,12 +2,14 @@
 //! the script sees. C: hlua.c: hlua_socket_handler, in a stream of the `LUA-SOCKET` proxy.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hap_core::addr::Address;
 use hap_lua::api::{Phase, Socket};
-use hap_net::{ConnectErrorKind, ConnectOptions, Transport};
+use hap_net::{ConnectErrorKind, ConnectOptions, Transcript, Transport};
+use hap_tls::client::{Client, ServerSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep, sleep_until};
@@ -21,14 +23,103 @@ const ATTEMPTS: u32 = 4;
 /// What one read or write moves at most.
 const PIECE: usize = 16 * 1024;
 
+#[derive(Default)]
+pub(crate) struct Sockets {
+    /// `timeout connect` of the `LUA-SOCKET` proxy, in milliseconds, which `settimeout` writes; 0 is none.
+    connect_timeout: AtomicU32,
+    /// The `ssl` server of that proxy, made when first needed. `None` if it cannot be made.
+    tls: OnceLock<Option<Client>>,
+}
+
+impl Sockets {
+    /// What a socket with `timeout` leaves in the proxy.
+    fn takes(&self, timeout: Option<u32>) {
+        if let Some(millis) = timeout {
+            self.connect_timeout.store(millis, Ordering::Relaxed);
+        }
+    }
+
+    /// The pause before the next attempt.
+    fn turn(&self) -> Duration {
+        let second = Duration::from_secs(1);
+        match self.connect_timeout.load(Ordering::Relaxed) {
+            0 => second,
+            millis => second.min(Duration::from_millis(millis.into())),
+        }
+    }
+}
+
+/// `ssl verify none` and what `ssl-default-server-*` said: no name, no protocols.
+fn tls_client(shared: &Shared) -> Option<&Client> {
+    let made = shared.lua.sockets.tls.get_or_init(|| {
+        let global = &shared.global;
+        let defaults = global.lua.socket_ssl.clone().unwrap_or_default();
+        let (tls12, tls13) = defaults.versions.served();
+        let max_record = [global.ssl.hard_max_record, global.ssl.max_record]
+            .into_iter()
+            .filter(|&n| n > 0)
+            .min()
+            .unwrap_or(0);
+        Client::new(ServerSpec {
+            tls12,
+            tls13,
+            ciphers: defaults.ciphers.as_deref(),
+            ciphersuites: defaults.ciphersuites.as_deref(),
+            groups: None,
+            sigalgs: defaults.sigalgs.as_deref(),
+            client_sigalgs: defaults.client_sigalgs.as_deref(),
+            alpn: &[],
+            verify: false,
+            verify_host: None,
+            ca_file: None,
+            crl_file: None,
+            certificate: None,
+            security_level: global.tls.store.options.security_level,
+            skip_self_issued_ca: global.ssl.skip_self_issued_ca,
+            max_record,
+            reuse: true,
+            tickets: !defaults.no_tickets,
+            quic: false,
+        })
+        .ok()
+    });
+    made.as_ref()
+}
+
+/// The handshake, which counts against `maxsslconn`. `false` if the connection has no TLS.
+async fn handshake(shared: &Shared, transport: &mut Transport) -> bool {
+    let Some(client) = tls_client(shared) else {
+        return false;
+    };
+    let Some(permit) = shared.tls.connections.take() else {
+        return false;
+    };
+    let mut connect = client.connect(None);
+    connect.offer();
+    let mut transcript = Transcript::default();
+    let result = transport
+        .connect_tls(
+            connect.config.clone(),
+            connect.name.clone(),
+            &mut transcript,
+        )
+        .await;
+    if result.is_err() {
+        connect.failed();
+        return false;
+    }
+    transport.set_tls_guard(Box::new(permit));
+    true
+}
+
 pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr) {
     let waker = Arc::new(Waker::default());
     socket.attend(waker.clone());
     socket.lock().room = shared.global.tune.bufsize as usize;
-    let max_fd = shared.max_fd;
+    let shared = shared.clone();
     spawn_local(async move {
-        if let Some(transport) = established(&socket, &waker, to, max_fd).await {
-            drive(&socket, &waker, transport, to).await;
+        if let Some(transport) = established(&shared, &socket, &waker, to).await {
+            drive(&shared, &socket, &waker, transport, to).await;
         }
         let mut state = socket.lock();
         state.phase = Phase::Gone;
@@ -40,11 +131,6 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
     });
 }
 
-fn timeout_of(socket: &Socket) -> Option<Duration> {
-    let millis = socket.lock().timeout;
-    millis.map(|millis| Duration::from_millis(millis.into()))
-}
-
 /// Sleeps until `deadline`, for ever without one.
 async fn until(deadline: Option<Instant>) {
     match deadline {
@@ -53,67 +139,74 @@ async fn until(deadline: Option<Instant>) {
     }
 }
 
-/// Connects, trying again as a stream does. `None` when it failed or the script let go.
-async fn established(
+/// One connection, with TLS if the script asks for it.
+async fn attempt(
+    shared: &Shared,
     socket: &Socket,
-    waker: &Waker,
     to: SocketAddr,
-    max_fd: Option<i32>,
-) -> Option<Transport> {
+) -> Result<Transport, ConnectErrorKind> {
     let address = match to {
         SocketAddr::V4(to) => Address::V4(*to.ip()),
         SocketAddr::V6(to) => Address::V6(*to.ip()),
     };
     let options = ConnectOptions {
-        max_fd,
+        max_fd: shared.max_fd,
         ..ConnectOptions::default()
     };
-    for attempt in 1..=ATTEMPTS {
+    let connecting = hap_net::connect(&address, to.port(), &options).map_err(|e| e.0)?;
+    let mut transport = connecting.established().await.map_err(|e| e.0)?;
+    let tls = socket.lock().tls;
+    if tls && !handshake(shared, &mut transport).await {
+        return Err(ConnectErrorKind::Refused(Default::default()));
+    }
+    Ok(transport)
+}
+
+/// Connects, trying again as a stream does. `None` when it failed or the script let go.
+async fn established(
+    shared: &Shared,
+    socket: &Socket,
+    waker: &Waker,
+    to: SocketAddr,
+) -> Option<Transport> {
+    let sockets = &shared.lua.sockets;
+    sockets.takes(socket.lock().timeout);
+    let connecting = async {
+        for turn in 1..=ATTEMPTS {
+            match attempt(shared, socket, to).await {
+                Ok(transport) => return Some(transport),
+                // One which has timed out is tried again at once, a refused one after a moment.
+                Err(ConnectErrorKind::TimedOut) => {}
+                Err(ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_))
+                    if turn < ATTEMPTS =>
+                {
+                    sleep(sockets.turn()).await;
+                }
+                // Without a socket to try with there is no next time.
+                Err(_) => return None,
+            }
+        }
+        None
+    };
+    tokio::pin!(connecting);
+    loop {
         if socket.lock().closed {
             return None;
         }
-        let started = Instant::now();
-        let connecting = hap_net::connect(&address, to.port(), &options);
-        let result = match connecting {
-            Ok(connecting) => {
-                let established = connecting.established();
-                tokio::pin!(established);
-                loop {
-                    let deadline = timeout_of(socket).map(|timeout| started + timeout);
-                    tokio::select! {
-                        result = &mut established => break result,
-                        () = until(deadline) => break Err(hap_net::ConnectError(ConnectErrorKind::TimedOut)),
-                        () = waker.raised() => {
-                            if socket.lock().closed {
-                                return None;
-                            }
-                        }
-                    }
-                }
-            }
-            Err(error) => Err(error),
-        };
-        match result {
-            Ok(transport) => return Some(transport),
-            // One which has timed out is tried again at once, a refused one after a moment.
-            Err(error) => match error.0 {
-                ConnectErrorKind::TimedOut => {}
-                ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_)
-                    if attempt < ATTEMPTS =>
-                {
-                    let turn = Duration::from_secs(1);
-                    let turn = timeout_of(socket).map_or(turn, |timeout| timeout.min(turn));
-                    sleep(turn).await;
-                }
-                // Without a socket to try with there is no next time.
-                _ => return None,
-            },
+        tokio::select! {
+            transport = &mut connecting => return transport,
+            () = waker.raised() => {}
         }
     }
-    None
 }
 
-async fn drive(socket: &Socket, waker: &Waker, transport: Transport, to: SocketAddr) {
+async fn drive(
+    shared: &Shared,
+    socket: &Socket,
+    waker: &Waker,
+    transport: Transport,
+    to: SocketAddr,
+) {
     {
         let local = transport.local_address().ok();
         let mut state = socket.lock();
@@ -142,6 +235,7 @@ async fn drive(socket: &Socket, waker: &Waker, transport: Transport, to: SocketA
             (over.0, room, over.1, over.2, state.timeout)
         };
         if now != timeout {
+            shared.lua.sockets.takes(now);
             timeout = now;
             moved = Instant::now();
         }

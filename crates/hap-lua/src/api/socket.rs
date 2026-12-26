@@ -12,7 +12,7 @@ use std::thread::ThreadId;
 
 use hap_core::addr::{AddrEnv, AddrOpts, AddrRequest, Address, IpFamily, SocketInfo};
 
-use super::core::{Outcome, add, c_string, check_args, not_served, nothing};
+use super::core::{Outcome, add, c_string, check_args, nothing};
 use super::{Shared, Signal, lock};
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
@@ -48,8 +48,10 @@ pub struct SocketState {
     pub output_over: bool,
     /// The room of each direction.
     pub room: usize,
-    /// `settimeout`, in milliseconds: for connecting and for silence of either side.
+    /// `settimeout`, in milliseconds.
     pub timeout: Option<u32>,
+    /// `connect_ssl` was called: the connection, when there is one, is one of TLS.
+    pub tls: bool,
     /// The ends, as `getpeername` and `getsockname` give them.
     pub peer: Option<String>,
     pub local: Option<String>,
@@ -378,10 +380,18 @@ fn connect(lua: &mut Lua, data: &Shared) -> Outcome {
     })))
 }
 
-fn connect_ssl(lua: &mut Lua, _: &Shared) -> Outcome {
+fn connect_ssl(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 3, "connect_ssl")?;
-    own(lua)?;
-    Err(lua.error_from_host(not_served("Socket:connect_ssl")))
+    let (socket, _) = check(lua)?;
+    {
+        let mut state = socket.lock();
+        if state.is_gone() {
+            drop(state);
+            return returns(lua, Value::Nil);
+        }
+        state.tls = true;
+    }
+    connect(lua, data)
 }
 
 /// What `receive` is to gather.

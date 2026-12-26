@@ -13,6 +13,7 @@ use hap_sample::SmpType;
 use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage};
 
 use super::internals::switch;
+use super::ssl::TlsDefaults;
 use super::tune::time;
 use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
 use crate::diag::Diagnostics;
@@ -61,6 +62,9 @@ pub struct LuaTune {
     pub bool_conversion: Option<LuaBoolConversion>,
     /// One bit for each of [`LUA_LIBRARIES`].
     pub libraries: u8,
+    /// What `ssl-default-server-*` said when the first script was met: the TLS settings of the server which
+    /// `Socket:connect_ssl` connects with (`hlua_init`).
+    pub socket_ssl: Option<TlsDefaults>,
 }
 
 impl Default for LuaTune {
@@ -76,6 +80,7 @@ impl Default for LuaTune {
             log_to_stderr: LuaStderr::default(),
             bool_conversion: None,
             libraries: u8::MAX,
+            socket_ssl: None,
         }
     }
 }
@@ -317,8 +322,11 @@ fn states<'a>(context: &'a mut Context) -> Result<&'a mut States, KeywordError> 
             states.set_settings(settings);
             states
         }
-        None => States::new(settings, context.system.lua_platform())
-            .map_err(|e| alert(&[e.message()]))?,
+        None => {
+            context.global.lua.socket_ssl = Some(context.global.ssl.server.clone());
+            States::new(settings, context.system.lua_platform())
+                .map_err(|e| alert(&[e.message()]))?
+        }
     };
     Ok(context.lua.insert(states))
 }

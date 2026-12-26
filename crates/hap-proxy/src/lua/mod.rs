@@ -105,6 +105,8 @@ pub(crate) struct Engine {
     /// filters.
     confs: parking_lot::RwLock<HashMap<(usize, usize, usize), Arc<FilterConf>>>,
     pub(crate) events: events::Events,
+    /// What the sockets of the scripts share.
+    pub(crate) sockets: socket::Sockets,
     /// Subscriptions made before the threads ran, whose tasks they start.
     pending: Mutex<Vec<Subscribed>>,
 }
@@ -130,6 +132,7 @@ impl Engine {
             states: states.into_iter().map(slot).collect(),
             confs: Default::default(),
             events,
+            sockets: Default::default(),
             pending: Mutex::new(pending),
         }
     }
