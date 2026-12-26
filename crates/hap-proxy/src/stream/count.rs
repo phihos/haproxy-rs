@@ -24,6 +24,12 @@ pub(crate) fn class(status: u16) -> usize {
 }
 
 impl Stream<'_> {
+    /// What only the frontend counts, not its listeners: responses, rates
+    /// and what is intercepted.
+    pub(crate) fn frontend(&self, change: impl FnOnce(&mut counters::Frontend)) {
+        change(&mut self.shared.states[self.session.frontend].front.lock());
+    }
+
     pub(crate) fn front(&self, change: impl Fn(&mut counters::Frontend)) {
         let shared = &self.shared;
         change(&mut shared.states[self.session.frontend].front.lock());
@@ -52,6 +58,13 @@ impl Stream<'_> {
     pub(crate) fn both(&self, change: impl Fn(&mut counters::Backend)) {
         self.back(&change);
         self.server_counters(&change);
+    }
+
+    /// Counts `srv_abrt`, which C also keeps for the frontend and the
+    /// listener: no column shows theirs, but a `stats-file` does.
+    pub(crate) fn server_abort(&self) {
+        self.front(|c| c.server_aborts += 1);
+        self.both(|c| c.server_aborts += 1);
     }
 
     /// Takes a place in the lists of streams.
@@ -104,10 +117,8 @@ impl Stream<'_> {
             None if self.bad_head => 2,
             _ => 1,
         };
-        self.front(|counters| {
-            counters.requests[version] += 1;
-            counters.request_rate.count(now);
-        });
+        self.front(|counters| counters.requests[version] += 1);
+        self.frontend(|counters| counters.request_rate.count(now));
         // `stream_inc_http_req_ctr`, and for a head which cannot be.
         self.count_tracked(Event::HttpReq);
         if self.bad_head {
@@ -187,13 +198,13 @@ impl Stream<'_> {
             Verdict::Answer(_) | Verdict::Quit => {
                 self.no_status |= matches!(verdict, Verdict::Quit);
                 if request && self.backend == self.session.frontend {
-                    self.front(|c| c.intercepted += 1);
+                    self.frontend(|c| c.intercepted += 1);
                 }
             }
             // `return` intercepts, as a redirection does; other answers of
             // rules do not.
             Verdict::Return(_) if request && self.backend == self.session.frontend => {
-                self.front(|c| c.intercepted += 1);
+                self.frontend(|c| c.intercepted += 1);
             }
             Verdict::Respond(message)
                 if request
@@ -201,7 +212,7 @@ impl Stream<'_> {
                         .status_line()
                         .is_some_and(|line| matches!(line.status, 301..=303 | 307 | 308)) =>
             {
-                self.front(|c| c.intercepted += 1);
+                self.frontend(|c| c.intercepted += 1);
             }
             Verdict::Invalid if request => self.front(|c| c.failed_requests += 1),
             Verdict::RewriteFailed => {
@@ -383,7 +394,7 @@ impl Stream<'_> {
         if self.status != 0 {
             let at = class(self.status);
             if http(self.session.frontend) {
-                self.front(|c| c.responses[at] += 1);
+                self.frontend(|c| c.responses[at] += 1);
             }
             if assigned && http(self.backend) {
                 self.back(|c| {
@@ -448,7 +459,7 @@ impl Stream<'_> {
                 self.both(|c| c.client_aborts += 1);
             }
             b'C' | b'c' => self.front(|c| c.failed_requests += 1),
-            b'S' | b's' if state == b'D' => self.both(|c| c.server_aborts += 1),
+            b'S' | b's' if state == b'D' => self.server_abort(),
             // One which failed to connect has been counted.
             b'S' | b's'
                 if state == b'C' && self.server.is_some() && self.record.failure.is_none() =>

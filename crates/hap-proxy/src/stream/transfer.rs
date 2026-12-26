@@ -1666,10 +1666,8 @@ async fn forward<C: Client>(
                 }),
                 Some(Err(UploadError::ServerStalled)) => stream.end(b"sD"),
                 Some(Err(UploadError::ServerGone)) => {
-                    stream.both(|c| {
-                        c.failed_responses += 1;
-                        c.server_aborts += 1;
-                    });
+                    stream.both(|c| c.failed_responses += 1);
+                    stream.server_abort();
                     stream.end(b"SL");
                 }
                 _ => {}

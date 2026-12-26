@@ -333,7 +333,7 @@ impl Parser {
 
     /// What C does with the state files once everything has been checked,
     /// `-c` included. False ends the start.
-    pub fn check_state_files(&self, diag: &mut Diagnostics) -> bool {
+    pub fn check_state_files(&mut self, diag: &mut Diagnostics) -> bool {
         use crate::global::state_load;
 
         let system = self.system.as_ref();
@@ -344,9 +344,11 @@ impl Parser {
             return false;
         }
         state_load::server_state(system, &self.global, &self.proxies.list, diag);
-        if let Some(name) = &files.stats_file {
-            state_load::stats_file(system, name, self.proxies.guids(), diag);
-        }
+        let preload = match &files.stats_file {
+            Some(name) => state_load::stats_file(system, name, self.proxies.guids(), diag),
+            None => Vec::new(),
+        };
+        self.global.state_files.preload = preload;
         true
     }
 

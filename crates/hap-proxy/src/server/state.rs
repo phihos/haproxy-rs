@@ -789,6 +789,7 @@ pub fn apply(
             counters.down_transitions += 1;
         }
         counters.last_change = now_seconds;
+        counters.loaded_change = None;
     }
     count_backend(proxy, state, had, &mut events);
     // Trackers follow a change of state, or one of the flags which hold them.
@@ -829,6 +830,7 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: Totals, events: &mut Ve
     if count(had) != 0 && count(now) == 0 {
         let mut backend = state.back.lock();
         backend.last_change = epoch_seconds();
+        backend.loaded_change = None;
         backend.down_transitions += 1;
         drop(backend);
         events.push(Event {
@@ -850,6 +852,7 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: Totals, events: &mut Ve
         let mut backend = state.back.lock();
         let down = now_seconds.saturating_sub(backend.last_change);
         backend.last_change = now_seconds;
+        backend.loaded_change = None;
         drop(backend);
         *state.down_time.lock() += down;
     }
@@ -873,7 +876,11 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, O
     let over = epoch_seconds() >= warming.since + u64::from(warming.length);
     if over {
         run.change(|s| s.warming = None);
-        run.counters.lock().last_change = epoch_seconds();
+        {
+            let mut counters = run.counters.lock();
+            counters.last_change = epoch_seconds();
+            counters.loaded_change = None;
+        }
     }
     reweigh(state, at, &run.settings(), false);
     let requeued = queue::dequeue(state, &mut state.queues.lock(), at);

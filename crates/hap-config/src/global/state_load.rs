@@ -14,7 +14,7 @@ use hap_core::addr::parse_ip;
 use hap_core::number::{atol, parse_i32, strtol};
 use hap_core::text::{invalid_name_char, invalid_prefix_char};
 
-use super::{Global, System};
+use super::{Global, StatsSection, System};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::proxy::misc::StateSource;
 use crate::proxy::server::Server;
@@ -132,20 +132,22 @@ fn header(line: &[u8], domain: &mut Domain) -> bool {
     true
 }
 
-/// `apply_stats_file()`: only what it warns about.
+/// `apply_stats_file()`: what it warns about, and what it reads for the
+/// runtime to put into the counters of those which have the GUIDs.
 pub(crate) fn stats_file(
     system: &dyn System,
     name: &[u8],
     guids: &[(Vec<u8>, Vec<u8>)],
     diag: &mut Diagnostics,
-) {
+) -> Vec<StatsSection> {
+    let mut sections: Vec<StatsSection> = Vec::new();
     let about = |head: &[u8], tail: &str| cat(&[head, name, tail.as_bytes()]);
     let Ok(mut lines) = Lines::open(system, name, STATS_LINE) else {
         diag.warning(about(
             b"config: Can't load stats-file '",
             "': cannot open file.",
         ));
-        return;
+        return sections;
     };
     let guids: HashMap<&[u8], &[u8]> = guids
         .iter()
@@ -163,6 +165,9 @@ pub(crate) fn stats_file(
             continue;
         }
         if line[0] == b'#' {
+            // `parse_header_line()` strips the line end once more.
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
             if !header(line, &mut domain) {
                 if !valid {
                     diag.warning(&invalid);
@@ -173,6 +178,12 @@ pub(crate) fn stats_file(
                     number
                 );
                 diag.warning(about(&head, "'."));
+            } else if let Some(columns) = columns_of(line) {
+                sections.push(StatsSection {
+                    backend: domain == Domain::Backend,
+                    columns,
+                    lines: Vec::new(),
+                });
             }
             valid = true;
         } else if domain != Domain::Unset {
@@ -187,12 +198,29 @@ pub(crate) fn stats_file(
             if !fits {
                 let head = msg!("config: Ignored stats-file line {} in file '", number);
                 diag.warning(about(&head, "'."));
+            } else if let Some(section) = sections.last_mut()
+                && guids.contains_key(guid)
+            {
+                section.lines.push(line.to_vec());
             }
         } else if !valid {
             diag.warning(&invalid);
             break;
         }
     }
+    sections
+}
+
+/// The columns a header names which starts a section of its own: one of an
+/// unknown section leaves what was there.
+fn columns_of(line: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let (token, rest) = line.split_at(line.iter().position(|&c| c == b' ')?);
+    if token != b"#fe" && token != b"#be" {
+        return None;
+    }
+    let mut names = rest.get(1..)?.split(|&c| c == b',').map(<[u8]>::to_vec);
+    names.next();
+    Some(names.collect())
 }
 
 /// `srv_state_get_filepath()`

@@ -17,6 +17,11 @@ use hap_config::proxy::Caps;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
+        &["dump", "stats-file"],
+        "dump stats-file                         : dump stats for restore",
+        dump_stats_file,
+    ),
+    Command::new(
         &["clear", "counters"],
         "clear counters [all|server <bk>/<srv> [force]] : clear max statistics counters (or all, \
          or one server's)",
@@ -335,6 +340,10 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
     } else {
         proxy::dump(shared, &selection, form)
     }))
+}
+
+fn dump_stats_file(client: &mut Client, _: &Args<'_>) -> Answer {
+    Ok(Reply::Output(crate::stats_file::dump(&client.shared)))
 }
 
 /// `show schema json`

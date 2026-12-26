@@ -62,7 +62,7 @@ pub use settings::{
     Shards, Startup, Takeover, Tune, UnixBind, UnreliableRules,
 };
 pub use ssl::{SslGlobal, TlsDefaults};
-pub use state_files::StateFiles;
+pub use state_files::{StateFiles, StatsSection};
 pub(crate) use suggestions::SECTIONS as ALL_SECTIONS;
 pub(crate) use system::ParserEnv;
 pub use system::{Datagram, System};
@@ -424,7 +424,7 @@ pub const KEYWORDS: &[Keyword] = &[
     unserved("setcap", capabilities::set_capabilities),
     keyword("server-state-base", state_files::state_file),
     unserved("server-state-file", state_files::state_file),
-    unserved("stats-file", state_files::state_file),
+    keyword("stats-file", state_files::state_file),
     unserved("shm-stats-file", state_files::shm_stats_file),
     keyword(
         "shm-stats-file-max-objects",

@@ -301,6 +301,49 @@ fn about_http(at: usize) -> bool {
     )
 }
 
+/// The sum as C's, which wraps: a `stats-file` can say anything.
+fn wrapping_sum(values: &[u64]) -> u64 {
+    values.iter().fold(0, |sum, &value| sum.wrapping_add(value))
+}
+
+/// Whether column `at` is a counter of the frontend or of the backend side.
+pub(crate) fn in_file(at: usize, backend: bool) -> bool {
+    let side = if backend { BE | SV } else { LI | FE };
+    PROXY.get(at).is_some_and(|c| c.counted & side != 0)
+}
+
+/// The values of a `stats-file` line of a frontend or a listener, each with
+/// its comma (`me_generate_field` with `stat_file`).
+pub(crate) fn file_front(out: &mut Vec<u8>, c: &Frontend, now: u64) {
+    for at in (0..PROXY.len()).filter(|&at| in_file(at, false)) {
+        let field = match at {
+            // `req_tot` has no place of its own on this side in C, which reads
+            // the first counter there.
+            px::REQ_TOT => count(c.server_aborts),
+            _ => front_counter(at, c, now, true),
+        };
+        if let Some(field) = field {
+            field.raw(out);
+            out.push(b',');
+        }
+    }
+}
+
+/// The same of a backend or a server.
+pub(crate) fn file_back(out: &mut Vec<u8>, c: &Backend, now: u64) {
+    for at in (0..PROXY.len()).filter(|&at| in_file(at, true)) {
+        let field = match at {
+            // Never is 0 here, and -1 in `show stat`.
+            px::LASTSESS if c.last_session == 0 => Some(Field::u32(COUNTER, 0)),
+            _ => back_counter(at, c, now, true),
+        };
+        if let Some(field) = field {
+            field.raw(out);
+            out.push(b',');
+        }
+    }
+}
+
 /// The counter columns of a frontend or a listener.
 fn front_counter(at: usize, c: &Frontend, now: u64, http: bool) -> Option<Field> {
     if !http && about_http(at) {
@@ -327,7 +370,7 @@ fn front_counter(at: usize, c: &Frontend, now: u64, http: bool) -> Option<Field>
         px::CACHE_HINT_HITS => count(c.cache_hint_hits),
         px::HRSP_1XX..=px::HRSP_5XX => count(c.responses[at - px::HRSP_1XX + 1]),
         px::HRSP_OTHER => count(c.responses[0]),
-        px::REQ_TOT => count(c.requests.iter().sum()),
+        px::REQ_TOT => count(wrapping_sum(&c.requests)),
         px::WREW => count(c.failed_rewrites),
         px::EINT => count(c.internal_errors),
         px::H1SESS => count(c.h1_sessions),
@@ -351,11 +394,12 @@ fn back_counter(at: usize, c: &Backend, now: u64, http: bool) -> Option<Field> {
     if !http && about_http(at) {
         return None;
     }
+    // C subtracts 32 bits from 32, which a `stats-file` shows.
     let age = |since: u64| {
         if since == 0 {
             0
         } else {
-            epoch_seconds().saturating_sub(since)
+            u64::from((epoch_seconds() as u32).wrapping_sub(since as u32))
         }
     };
     match at {
@@ -371,7 +415,10 @@ fn back_counter(at: usize, c: &Backend, now: u64, http: bool) -> Option<Field> {
         px::WRETR => count(c.retries),
         px::WREDIS => count(c.redispatches),
         px::CHKDOWN => count(c.down_transitions),
-        px::LASTCHG => Some(Field::u32(*b"MAP", age(c.last_change))),
+        px::LASTCHG => {
+            let since = c.loaded_change.unwrap_or(c.last_change);
+            Some(Field::u32(*b"MAP", age(since)))
+        }
         px::LBTOT => count(c.balanced),
         px::RATE => current_rate(c.session_rate.now.read(now)),
         px::HRSP_1XX..=px::HRSP_5XX => count(c.responses[at - px::HRSP_1XX + 1]),
@@ -437,7 +484,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
     line.counters(FE, |column| front_counter(column, &c, now, http));
     // The total of requests is shown for a `mode tcp` frontend too, unlike for
     // its listeners (`me_generate_field`).
-    if !http && let Some(total) = count(c.requests.iter().sum()) {
+    if !http && let Some(total) = count(wrapping_sum(&c.requests)) {
         line.set(px::REQ_TOT, total);
     }
     let current = state.connections.load(Ordering::Relaxed);

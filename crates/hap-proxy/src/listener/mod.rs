@@ -333,13 +333,13 @@ fn count(shared: &Shared, socket: &Socket) {
     drop(totals);
     let frontend = u64::from(shared.states[proxy].connections.load(Ordering::Relaxed));
     let own = u64::from(socket.connections.load(Ordering::Relaxed));
+    shared.states[proxy].front.lock().conn_rate.count(now);
     for (counters, held) in [
         (&shared.states[proxy].front, frontend),
         (&shared.listeners[socket.at].counters, own),
     ] {
         let mut counters = counters.lock();
         counters.connections += 1;
-        counters.conn_rate.count(now);
         counters.max_connections = counters.max_connections.max(held);
     }
 }

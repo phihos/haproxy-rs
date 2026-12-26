@@ -15,6 +15,19 @@ pub struct StateFiles {
     pub shm_stats_file: Option<Vec<u8>>,
     /// `shm-stats-file-max-objects`, -1 while not given.
     pub shm_max_objects: i32,
+    /// What `stats-file` has said, read once everything is checked.
+    pub preload: Vec<StatsSection>,
+}
+
+/// The lines of a `stats-file` under one header line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatsSection {
+    /// `#be` rather than `#fe`.
+    pub backend: bool,
+    /// The names of the header after `guid`.
+    pub columns: Vec<Vec<u8>>,
+    /// The lines as they are: a GUID and the values, separated by commas.
+    pub lines: Vec<Vec<u8>>,
 }
 
 impl Default for StateFiles {
@@ -25,6 +38,7 @@ impl Default for StateFiles {
             stats_file: None,
             shm_stats_file: None,
             shm_max_objects: -1,
+            preload: Vec::new(),
         }
     }
 }

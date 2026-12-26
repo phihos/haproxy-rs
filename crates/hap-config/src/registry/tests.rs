@@ -170,7 +170,6 @@ fn keywords_left_out_are_noted() {
         "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n";
     for line in [
         "server-state-file f",
-        "stats-file f",
         "shm-stats-file f",
         "setcap cap_net_raw",
         "tune.quic.interop fe",

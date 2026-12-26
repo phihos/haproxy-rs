@@ -736,7 +736,7 @@ impl Target for Stream<'_> {
         self.service_name = Some(service.name().to_vec());
         // A rule of a `tcp-request` set intercepts where it stands (`process_use_service`).
         if self.pipe.is_some() && self.backend == self.session.frontend {
-            self.front(|c| c.intercepted += 1);
+            self.frontend(|c| c.intercepted += 1);
         }
         self.service = Some(service);
     }

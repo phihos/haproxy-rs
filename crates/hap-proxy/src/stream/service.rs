@@ -613,10 +613,8 @@ pub(super) async fn run<C: Client>(
             match request.receive(&mut sink, timeout).await {
                 Ok(()) => {
                     stream.record.bytes_in += log::payload(&sink);
-                    stream.both(|c| {
-                        c.failed_responses += 1;
-                        c.server_aborts += 1;
-                    });
+                    stream.both(|c| c.failed_responses += 1);
+                    stream.server_abort();
                 }
                 // A client which leaves instead of sending the rest has aborted, however complete the
                 // answer.

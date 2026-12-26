@@ -63,6 +63,7 @@ mod services;
 mod session;
 mod splicing;
 mod spop;
+mod stats_file;
 mod stick;
 mod stream;
 mod tcp;
@@ -506,6 +507,23 @@ fn reverse_of(shared: &Shared, owner: Owner) -> Option<(Place, Vec<u8>, u32)> {
     Some((place, name, line.nbconn.max(1)))
 }
 
+/// The GUID `guid-prefix` gives the next listener of a `bind` line
+/// (`bind_generate_guid`).
+fn guid_of(
+    shared: &Shared,
+    owner: Owner,
+    of_line: &mut std::collections::HashMap<(usize, usize), usize>,
+) -> Option<Vec<u8>> {
+    let Owner::Frontend { proxy, bind } = owner else {
+        return None;
+    };
+    let prefix = shared.proxies[proxy].binds[bind].guid_prefix.as_ref()?;
+    let next = of_line.entry((proxy, bind)).or_insert(0);
+    let guid = [&prefix[..], format!("-{next}").as_bytes()].concat();
+    *next += 1;
+    Some(guid)
+}
+
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String> {
     let mut global = std::mem::take(&mut setup.global);
@@ -517,6 +535,8 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
     let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
+    // How many listeners each `bind` line has had (`guid_idx`).
+    let mut of_line = std::collections::HashMap::new();
     for (owner, receiver) in std::mem::take(&mut setup.sockets) {
         let accepting = accepting_threads(&shared, owner, threads);
         let (limit, number) = match owner {
@@ -572,7 +592,9 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
             shared.reverse.push(Arc::new(listener));
         }
+        let guid = guid_of(&shared, owner, &mut of_line);
         shared.listeners.push(ListenerState {
+            guid,
             owner,
             endpoint,
             number,
@@ -587,6 +609,8 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     let mut servers = log::forward::of_rings(&shared, &setup.log_sections.rings)?;
     servers.extend(log::forward::of_backends(&shared)?);
     shared.logs.forwarders.extend(servers);
+    let preload = std::mem::take(&mut shared.global.state_files.preload);
+    stats_file::load(&shared, &preload);
     let shared = Arc::new(shared);
     shared.logs.attach(&shared);
     Ok((shared, sockets))

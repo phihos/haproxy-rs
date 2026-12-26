@@ -23,10 +23,22 @@ pub struct FreqCounter {
     start: u64,
     current: u64,
     previous: u64,
+    /// What a `stats-file` has put beside `previous`, which is shown and
+    /// limits nothing: C limits by a counter of its own.
+    loaded: u32,
 }
 
 impl FreqCounter {
     const PERIOD: u64 = 1000;
+
+    /// `preload_freq_ctr`
+    pub fn preload(&mut self, now: u64, value: u32) {
+        *self = FreqCounter {
+            start: now,
+            loaded: value,
+            ..FreqCounter::default()
+        };
+    }
 
     /// Counts `n` events at `now` and returns those of the current second.
     pub fn add(&mut self, now: u64, n: u64) -> u64 {
@@ -44,23 +56,25 @@ impl FreqCounter {
                 now
             };
             self.current = 0;
+            self.loaded = 0;
         }
         self.current += n;
         self.current
     }
 
     /// The events of the last second, in thousandths (`freq_ctr_total`).
-    fn total(&self, now: u64, correct: bool) -> u64 {
+    fn total(&self, now: u64, shown: bool) -> u64 {
         let end = self.start + Self::PERIOD;
+        let loaded = if shown { u64::from(self.loaded) } else { 0 };
         let (remain, past, current) = if end >= now {
-            (end - now, self.previous, self.current)
+            (end - now, self.previous + loaded, self.current)
         } else if end + Self::PERIOD >= now {
             (end + Self::PERIOD - now, self.current, 0)
         } else {
             (0, 0, 0)
         };
         // Very low rates would flap between 0 and 1.
-        if correct && current == 0 && past <= 1 {
+        if shown && current == 0 && past <= 1 {
             return past * Self::PERIOD;
         }
         past * remain + current * Self::PERIOD
@@ -208,6 +222,8 @@ pub struct Frontend {
     pub denied_connections: u64,
     pub denied_sessions: u64,
     pub failed_requests: u64,
+    /// Answers the server has left unfinished.
+    pub server_aborts: u64,
     pub intercepted: u64,
     pub failed_rewrites: u64,
     pub internal_errors: u64,
@@ -305,6 +321,9 @@ pub struct Backend {
     /// Seconds since the epoch, 0 for never.
     pub last_session: u64,
     pub last_change: u64,
+    /// What a `stats-file` has `lastchg` count from instead, until the state
+    /// changes: C keeps it apart from what the down time is counted from.
+    pub loaded_change: Option<u64>,
     pub times: Times,
     pub down_transitions: u64,
     /// Health checks which failed (`chkfail`) and errors `observe` acted on

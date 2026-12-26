@@ -485,14 +485,11 @@ pub(crate) fn profile<'a>(shared: &'a Shared, session: &'a Session) -> &'a LiveH
 /// Counts a new session (`session_new`).
 pub(crate) fn count(shared: &Shared, session: &Session) {
     let now = shared.clock.now();
-    for counters in [
-        &shared.states[session.frontend].front,
-        &shared.listeners[session.socket].counters,
-    ] {
-        let mut counters = counters.lock();
-        counters.sessions += 1;
-        counters.session_rate.count(now);
-    }
+    let mut front = shared.states[session.frontend].front.lock();
+    front.sessions += 1;
+    front.session_rate.count(now);
+    drop(front);
+    shared.listeners[session.socket].counters.lock().sessions += 1;
 }
 
 /// A connection gets the mux of its version of HTTP (`h1_init`, `h2_init`,
@@ -542,11 +539,13 @@ fn count_refused(shared: &Shared, session: &Session, status: u16) {
     ] {
         let mut counters = counters.lock();
         counters.failed_requests += 1;
-        counters.responses[crate::stream::class(status)] += 1;
         // A connection which closes without a word has made a request too.
         counters.requests[1] += 1;
-        counters.request_rate.count(now);
     }
+    // Listeners count no responses and no rates.
+    let mut front = shared.states[session.frontend].front.lock();
+    front.responses[crate::stream::class(status)] += 1;
+    front.request_rate.count(now);
 }
 
 /// Serves a connection accepted on the `bind` line `bind` of the frontend of

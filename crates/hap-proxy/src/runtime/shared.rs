@@ -154,6 +154,9 @@ pub struct ListenerState {
     pub endpoint: Endpoint,
     /// Its number within its frontend (`luid`).
     pub number: u32,
+    /// The `guid-prefix` of its `bind` line, `-` and its place among the
+    /// line's listeners.
+    pub guid: Option<Vec<u8>>,
     /// Another descriptor of the socket, to stop it with; gone once the
     /// frontend is.
     pub socket: Mutex<Option<Receiver>>,

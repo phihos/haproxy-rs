@@ -24,7 +24,7 @@ pub(super) fn check<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     if !asked {
         return Ok(());
     }
-    stream.front(|c| c.intercepted += 1);
+    stream.frontend(|c| c.intercepted += 1);
     let fails = frontend.monitor.fail.iter().any(|condition| {
         let context: &mut dyn Context = stream;
         condition.holds(opt::DIR_REQ | opt::FINAL, context) == Some(true)

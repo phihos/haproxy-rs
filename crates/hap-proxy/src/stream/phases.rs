@@ -272,7 +272,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
 /// The service takes over once the rules are done (`http_process_req_common`, `back_handle_st_req`).
 async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
     if stream.backend == stream.session.frontend {
-        stream.front(|c| c.intercepted += 1);
+        stream.frontend(|c| c.intercepted += 1);
     }
     let timeout = stream.timeouts.client();
     if let Err(intercept) = expect_continue(stream, client, timeout).await {
@@ -394,7 +394,7 @@ async fn content_rules<'a, C: Client>(
             client.kill();
             stream.count_content_refusal(false);
             // No status was decided, which counts as one of no class.
-            stream.front(|c| c.responses[0] += 1);
+            stream.frontend(|c| c.responses[0] += 1);
             Err(Intercept::Abort(*b"PR"))
         }
         Decision::Drop(ttl) => {
@@ -409,7 +409,7 @@ async fn content_rules<'a, C: Client>(
         }
         Decision::Scripted => {
             if stream.backend == stream.session.frontend {
-                stream.front(|c| c.intercepted += 1);
+                stream.frontend(|c| c.intercepted += 1);
             }
             Err(match stream.script_reply.take() {
                 Some(message) => Intercept::Made(message, *b"LR"),
@@ -735,7 +735,7 @@ async fn http_process<'a, C: Client>(
         match http_rules::redirect(redirect, stream) {
             Ok(Some(message)) => {
                 if stream.backend == stream.session.frontend {
-                    stream.front(|c| c.intercepted += 1);
+                    stream.frontend(|c| c.intercepted += 1);
                 }
                 return Err(Intercept::Made(Box::new(message), *b"LR"));
             }
