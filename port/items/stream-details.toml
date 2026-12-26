@@ -30,4 +30,8 @@ From connect-abort: a CONNECT over HTTP/2 with data and trailers in one packet t
 maintenance with HTTP/2 on either side, many streams ended at once. Every stream now takes the lock of its server's list of streams, C has a list per thread: measure requests a second at two and four threads with release builds.
 From frontend-modes: while a connection switched from TCP to HTTP/1 waits for its request head, C lists a stream in `show sess`, which `shutdown session` can end; ours has none then. With `proto h2` and a preface that is incomplete or wrong, ours closes after `timeout client`, C after twice that.
 For TRACE and `PRI` requests C logs `<BADREQ>`, ours the request line. A request followed at once by the client's end after a switch: C varies there, count 20 runs per pattern before changing anything.
+From splicing: with `-dF` or `tune.disable-fast-forward`, C drops the last 3 to 15 KB of a long HTTP/1 response which ends with the connection (20 MB, 12 of 12 times, nbthread 1), ours delivers it whole. Find the cause in the code
+(mux_h1, sc_conn_recv at the end of the input) and do the same under the same condition. See whether it happens with other ends of a body and in `mode tcp`.
+A server that never reads an upload is `SH` in the log of C and `sH` in ours; a client that stalls in a download is `cD` in C and `CD` in ours where the bytes are copied. After a client's half close, a write which fails: in `mode tcp` ours follows C, HTTP was not looked at.
+Not tried with splicing: splits at every byte, CONNECT tunnels, unix sockets, an HTTP/2 server, memory per way of ending (leak.py).
 """

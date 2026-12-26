@@ -87,3 +87,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - `show profiling` prints empty tables of tasks, and `show info` gives 0 for what counts memory pools and C's tasks: neither exists here.
 - `filter spoe` in `mode tcp` (`spoe-details`): where nothing has come from the client when an agent is first to be asked, ours waits up to a tick (1 ms) for it, as often as C happens to be later than the client. Idle connections to agents are not shared between threads, so that
   with several of them there are more connections than in C, and one closed by a bad frame is closed at once where `timeout server` is not set, which C never does.
+- Splicing (`splicing`): the pipes are kept for the process, not for each thread, so `PipesFree` can differ. Where the system refuses to splice a socket (`EINVAL`), ours copies; C tries for ever.
