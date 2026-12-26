@@ -1287,9 +1287,12 @@ async fn forward<C: Client>(
 
     if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
         let end = match server {
-            Server::H1 { reader, writer, .. } => {
-                tunnel::Server::H1(reader, Box::new(parser), writer)
-            }
+            Server::H1 {
+                reader,
+                writer,
+                splice,
+                ..
+            } => tunnel::Server::H1(reader, Box::new(parser), writer, splice),
             Server::H2(handle) => tunnel::Server::H2(handle),
         };
         return Some(tunnel::run(stream, client_request, client_response, end).await);

@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use hap_http::h1::Parser;
 use hap_http::message::{Block, Message};
-use hap_net::Transport;
+use hap_net::{SpliceHandle, Transport};
+use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
@@ -20,6 +21,7 @@ use crate::log;
 use crate::runtime::Shared;
 use crate::server::handle::Handle;
 use crate::server::millis;
+use crate::splicing::{self, Lane, Taken as Spliced};
 
 /// The server's end of a tunnel.
 pub(super) enum Server {
@@ -27,6 +29,7 @@ pub(super) enum Server {
         Reader<ReadHalf<Transport>>,
         Box<Parser>,
         WriteHalf<Transport>,
+        Option<SpliceHandle>,
     ),
     H2(Box<Handle>),
 }
@@ -96,6 +99,25 @@ impl Activity {
     }
 }
 
+/// What one direction needs to pass its bytes through pipes.
+struct Splice<'a> {
+    lane: Lane,
+    /// The HTTP/1 server's socket.
+    server: Option<&'a SpliceHandle>,
+    /// The frontend's and the backend's place among the proxies.
+    proxies: (usize, usize),
+}
+
+impl Splice<'_> {
+    fn received(&mut self, shared: &Shared, n: usize) {
+        let size = shared.global.tune.bufsize as usize;
+        let reserve = shared.global.tune.max_rewrite.max(0) as usize;
+        self.lane
+            .streamer
+            .received(n, size, size.saturating_sub(reserve));
+    }
+}
+
 /// Where the client's bytes of a tunnel go.
 enum To<'a> {
     H1(&'a mut WriteHalf<Transport>),
@@ -143,11 +165,39 @@ async fn up(
     shared: &Shared,
     client: &mut impl Request,
     mut server: To<'_>,
+    mut splice: Splice<'_>,
     activity: &Activity,
     bytes: &Cell<u64>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
+        if splice.lane.wants()
+            && let Some(to) = splice.server
+            && let Some((from, count)) = client.splice_from()
+        {
+            match shared.splicing.take(&from, count).await {
+                Spliced::Data(pipe) => {
+                    let n = pipe.len();
+                    client.pass_body(n as u64);
+                    bytes.set(bytes.get() + n as u64);
+                    splice.received(shared, n);
+                    activity.touch();
+                    shared.states[splice.proxies.0].front.lock().spliced[0] += n as u64;
+                    let back = &shared.states[splice.proxies.1].back;
+                    let sent = |n| {
+                        back.lock().spliced[1] += n as u64;
+                        activity.touch();
+                    };
+                    splicing::give(pipe, to, || None, sent)
+                        .await
+                        .map_err(|_| Broken::Server)?;
+                }
+                Spliced::Failed(_) => return Err(Broken::Client),
+                // Reading tells what has become of the client.
+                Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => splice.lane.give_up(),
+            }
+            continue;
+        }
         match client.receive(&mut message, None).await {
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
@@ -160,6 +210,7 @@ async fn up(
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
                 bytes.set(bytes.get() + data.len() as u64);
+                splice.received(shared, data.len());
                 server.send(shared, data).await?;
                 activity.touch();
             }
@@ -172,6 +223,7 @@ async fn down(
     shared: &Shared,
     (server, parser): (&mut Reader<ReadHalf<Transport>>, &mut Parser),
     client: &mut impl Response,
+    mut splice: Splice<'_>,
     activity: &Activity,
     bytes: &Cell<u64>,
 ) -> Result<(), Broken> {
@@ -189,8 +241,36 @@ async fn down(
                 .map_err(|_| Broken::Client)?;
             activity.touch();
         }
+        if splice.lane.wants()
+            && let Some(from) = splice.server
+            && let Some((to, count)) = client.splice_to()
+        {
+            match shared.splicing.take(from, count).await {
+                Spliced::Data(pipe) => {
+                    let n = pipe.len();
+                    client.pass_body(n as u64);
+                    bytes.set(bytes.get() + n as u64);
+                    splice.received(shared, n);
+                    activity.arrived();
+                    shared.states[splice.proxies.1].back.lock().spliced[0] += n as u64;
+                    let front = &shared.states[splice.proxies.0].front;
+                    let sent = |n| {
+                        front.lock().spliced[1] += n as u64;
+                        activity.touch();
+                    };
+                    splicing::give(pipe, &to, || None, sent)
+                        .await
+                        .map_err(|_| Broken::Client)?;
+                }
+                Spliced::Failed(_) => return Err(Broken::Server),
+                // Reading tells what has become of the server.
+                Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => splice.lane.give_up(),
+            }
+            continue;
+        }
         match server.fill().await {
-            Ok(_) => {
+            Ok(n) => {
+                splice.received(shared, n);
                 activity.arrived();
             }
             Err(ReadError::Closed) => {
@@ -266,7 +346,17 @@ pub(super) async fn run(
     });
     let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
     client_request.tunnel();
-    if let Server::H1(_, parser, _) = &mut server {
+    let proxies = (stream.session.frontend, stream.backend);
+    let lane = |from| {
+        Lane::new(shared.splicing.when(
+            &shared.proxies[proxies.0],
+            &shared.proxies[proxies.1],
+            from,
+            true,
+        ))
+    };
+    let (lane_up, lane_down) = (lane(Direction::Request), lane(Direction::Response));
+    if let Server::H1(_, parser, ..) = &mut server {
         parser.set_tunnel();
     }
     let (sent, received) = (Cell::new(0), Cell::new(0));
@@ -278,11 +368,16 @@ pub(super) async fn run(
     let activity = Activity::new();
     let both = async {
         match &mut server {
-            Server::H1(reader, parser, writer) => tokio::try_join!(
+            Server::H1(reader, parser, writer, socket) => tokio::try_join!(
                 up(
                     &shared,
                     &mut client_request,
                     To::H1(writer),
+                    Splice {
+                        lane: lane_up,
+                        server: socket.as_ref(),
+                        proxies,
+                    },
                     &activity,
                     &sent
                 ),
@@ -290,6 +385,11 @@ pub(super) async fn run(
                     &shared,
                     (reader, parser),
                     &mut client_response,
+                    Splice {
+                        lane: lane_down,
+                        server: socket.as_ref(),
+                        proxies,
+                    },
                     &activity,
                     &received
                 ),
@@ -300,6 +400,11 @@ pub(super) async fn run(
                     &shared,
                     &mut client_request,
                     To::H2(stream),
+                    Splice {
+                        lane: lane_up,
+                        server: None,
+                        proxies,
+                    },
                     &activity,
                     &sent
                 ),
