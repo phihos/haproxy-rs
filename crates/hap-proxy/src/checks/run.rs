@@ -788,6 +788,16 @@ impl<'a, R: Recorder> Run<'a, R> {
             let default = connect.default || connect.implicit;
             connect.mux.or(self.check.mux.filter(|_| default))
         };
+        // HTTP over QMux never gets a check through in C, which reports
+        // the connection broken (and in clear does not survive it).
+        let qmux = match mux {
+            Some(mux) => mux.name == "qmux",
+            None => offered && connection.tls().and_then(|tls| tls.alpn_protocol()) == Some(b"h3"),
+        };
+        if qmux && self.http() {
+            self.failed(Fault::default(), false);
+            return Flow::Stop;
+        }
         let h2 = match mux {
             Some(mux) => mux.name == "h2",
             None => offered && backend::negotiated(&connection),
