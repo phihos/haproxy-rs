@@ -1,13 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 11,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/server/cli_purge_all_servers.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 10
+  "tests": 11
  },
  {
   "alone": 7,
@@ -280,38 +280,6 @@
   "cause": "not served: 'http-request send-spoe-group'",
   "examples": [
    "reg-tests/spoe/groupframe.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'log backend@'",
-  "examples": [
-   "reg-tests/log/log_backend.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'log profile'",
-  "examples": [
-   "reg-tests/log/log_profiles.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'log-steps'",
-  "examples": [
-   "reg-tests/log/log_profiles.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'mode log'",
-  "examples": [
-   "reg-tests/log/log_backend.vtc"
   ],
   "tests": 1
  },

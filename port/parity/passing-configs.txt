@@ -223,13 +223,16 @@ port/configs/jwt-global-bad.cfg
 port/configs/jwt-jwk-curves.cfg
 port/configs/keyword-out-of-section.cfg
 port/configs/log-backend-balance.cfg
+port/configs/log-backend-bufsize.cfg
 port/configs/log-backend-converter.cfg
 port/configs/log-backend-family.cfg
 port/configs/log-backend-hash-type.cfg
 port/configs/log-backend-ignored.cfg
 port/configs/log-backend-late.cfg
+port/configs/log-backend-mixed-servers.cfg
 port/configs/log-backend-mixed.cfg
 port/configs/log-backend-mode.cfg
+port/configs/log-backend-unix-server.cfg
 port/configs/log-do-log.cfg
 port/configs/log-format-failed-partway.cfg
 port/configs/log-forward-bad-host.cfg
@@ -246,6 +249,7 @@ port/configs/log-loggers-lines.cfg
 port/configs/log-profile-bad-keyword.cfg
 port/configs/log-profile-bad-name.cfg
 port/configs/log-profile-lines.cfg
+port/configs/log-profile-response-fetch.cfg
 port/configs/log-ring-checks.cfg
 port/configs/log-ring-lines.cfg
 port/configs/log-ring-servers.cfg
