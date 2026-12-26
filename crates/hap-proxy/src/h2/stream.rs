@@ -775,7 +775,11 @@ pub async fn serve(
             }
         }
     }
-    let waits = link.borrow().streams.get(&sid).is_some_and(|s| !s.rx.data.is_empty());
+    let waits = link
+        .borrow()
+        .streams
+        .get(&sid)
+        .is_some_and(|s| !s.rx.data.is_empty());
     if waits {
         client.early = Early::Head(head.message.used());
     }

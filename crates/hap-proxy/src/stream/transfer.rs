@@ -2018,6 +2018,7 @@ impl Server {
                     && reader.buffer.is_empty()
                     && reader.glitched == Glitched::Tolerated
                     && want == Want::KeepAlive
+                    && !parser.interim_close()
             }
             Server::H2(handle) => handle.complete(),
         }

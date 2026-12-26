@@ -352,3 +352,15 @@ fn a_response_below_100_ends_without_another_head() {
         run(&mut parser, "HTTP/1.1 1 OK\r\ncontent-length: 0\r\n\r\n").expect("accepted");
     assert!(parser.is_done() && msg.eom());
 }
+
+#[test]
+fn a_close_asked_by_an_interim_response_holds() {
+    let mut parser = Parser::response(Options::default(), Method::Get, None);
+    let buffer = b"HTTP/1.1 100 Continue\r\nConnection: close\r\n\r\n\
+                   HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let mut msg = Message::new(CAPACITY);
+    parser
+        .parse(&mut buffer.to_vec(), &mut msg, LIMIT)
+        .expect("accepted");
+    assert!(parser.interim_close());
+}

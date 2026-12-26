@@ -112,6 +112,9 @@ pub struct Parser {
     held: bool,
     /// A FastCGI application's response, which starts with its headers.
     fcgi: bool,
+    /// An interim response said `close`. It holds for the connection, though
+    /// the final response does not repeat it (`h1s_set_srv_conn_mode`).
+    interim_close: bool,
 }
 
 impl Parser {
@@ -135,6 +138,7 @@ impl Parser {
             trailers: None,
             held: false,
             fcgi: false,
+            interim_close: false,
         }
     }
 
@@ -181,6 +185,11 @@ impl Parser {
 
     pub fn flags(&self) -> MsgFlags {
         self.ctx.flags
+    }
+
+    /// Whether an interim response has asked for the connection to be closed.
+    pub fn interim_close(&self) -> bool {
+        self.interim_close
     }
 
     pub fn curr_len(&self) -> u64 {
@@ -557,6 +566,7 @@ impl Parser {
 
         // an interim response is followed by another one
         if response && self.status < 200 && (self.status == 100 || self.status >= 102) {
+            self.interim_close |= self.ctx.flags.has(MsgFlags::CONN_CLO);
             let flags = self.ctx.flags.0 & (MsgFlags::METH_HEAD | MsgFlags::METH_CONNECT);
             self.reset_head(flags | MsgFlags::RESP | MsgFlags::NO_PHDR | MsgFlags::CLEAN_CONN_HDR);
             self.ctx.captured = None;
