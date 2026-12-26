@@ -6,6 +6,7 @@
 use hap_core::term_events::{Place, TermLog, event};
 
 use super::Stream;
+use crate::server::ServerMux;
 use crate::session::ClientMux;
 
 /// The places above the sockets.
@@ -86,7 +87,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let server_eos = server_socket.has(event::SHUTR);
     let server_reset = server_socket.has(event::RCV_ERR);
     let timeout = matches!(cause, b'c' | b's');
+    // A connection which other streams share stays.
+    let shared = server.is_some_and(|c| matches!(c.mux, ServerMux::H2(..) | ServerMux::Quic(..)));
     let killed = connected
+        && !shared
         && ((outline.termination != *b"--" && !outline.response_rule)
             || (outline.close_delimited && (server_eos || server_reset)));
     // Whether the client's side is shut before the server's.
@@ -318,7 +322,10 @@ fn conclude_tcp(
 /// The places as they are now.
 pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
     let ends = stream.ends;
+    // A connection of QUIC has no socket of its own to tell of.
     let client = stream.session.probe.as_ref().map(|p| p.events());
+    let client =
+        client.or_else(|| matches!(stream.session.mux, ClientMux::Quic(..)).then(TermLog::default));
     let client = client.map(|log| match ends.swapped {
         Some(false) => log.swapped(),
         _ => log,
