@@ -325,3 +325,5 @@ case("two-engines", more=SECOND, steps=GETS2, options=ERRS,
      filter="filter spoe engine e config ROOT/spoe.conf\n    filter spoe engine f config ROOT/spoe.conf",
      sort=True)
 case("threads", global_=None, nbthread=4, steps=parallel(20), options=ERRS, processing="3s", sort=True)
+case("vars-registered", agent={"acks": [("act", ACTS)]}, steps=GETS2[:1], options=ERRS + ["register-var-names score new ip"],
+     force="", show="http-request set-header x-v " + VARS)
