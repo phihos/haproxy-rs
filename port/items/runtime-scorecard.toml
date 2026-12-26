@@ -1,5 +1,5 @@
 title = "A fresh random sample of what running proxies do, as a number"
-status = "active"
+status = "done"
 priority = 5
 depends_on = []
 touches = [".claude/skills/compare-with-reference/scripts/sample_runtime.py"]
