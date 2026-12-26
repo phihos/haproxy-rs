@@ -222,11 +222,12 @@ pub fn filter_keywords(lua: Option<&States>) -> Vec<(&'static str, String)> {
     filters
 }
 
-/// The names `use-service` takes (`list_services`). The Prometheus exporter is not served.
+/// The names `use-service` takes (`list_services`).
 pub fn service_names(lua: Option<&States>) -> Vec<String> {
     let scripts = lua.map(States::service_names).unwrap_or_default();
     let lua_name = |name: Vec<u8>| format!("lua.{}", String::from_utf8_lossy(&name));
-    sorted(scripts.into_iter().map(lua_name).collect())
+    let built_in = std::iter::once("prometheus-exporter".to_string());
+    sorted(built_in.chain(scripts.into_iter().map(lua_name)).collect())
 }
 
 #[cfg(test)]
