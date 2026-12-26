@@ -597,6 +597,38 @@ fn streams_and_failed_sessions_are_logged() {
     assert!(refused.ends_with("/0/0/0 \"<BADREQ>\"\n"), "{refused}");
 }
 
+/// `timeout server` ends what a tunnel's client is sent, not what has already
+/// been taken from the server for a client which reads it late.
+#[test]
+fn a_silent_server_of_a_tunnel_loses_nothing_it_sent() {
+    const SENT: usize = 16 << 20;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let server = listener.local_addr().expect("address").port();
+    thread::spawn(move || {
+        let (mut peer, _) = listener.accept().expect("accept");
+        let mut head = [0; 1024];
+        assert!(peer.read(&mut head).expect("request") > 0);
+        peer.write_all(b"HTTP/1.1 200 OK\r\n\r\n").expect("answer");
+        // What the client has not made room for stays unsent.
+        let _ = peer.write_all(&vec![b'x'; SENT]);
+        thread::sleep(Duration::from_secs(8));
+    });
+    let port = free_port();
+    let _proxying = Proxying::start(&format!(
+        "defaults\n mode http\n timeout client 10s\n timeout server 500ms\n timeout connect 5s\n\
+         listen li\n bind 127.0.0.1:{port}\n server s1 127.0.0.1:{server}\n"
+    ));
+    let mut client = connect(port);
+    client
+        .write_all(b"CONNECT a:80 HTTP/1.1\r\nHost: a:80\r\n\r\n")
+        .expect("request");
+    thread::sleep(Duration::from_millis(1500));
+    let mut got = Vec::new();
+    client.read_to_end(&mut got).expect("the tunnel");
+    let head = got.windows(4).position(|w| w == b"\r\n\r\n").expect("head") + 4;
+    assert_eq!(got.len() - head, SENT);
+}
+
 #[test]
 fn a_stream_answered_early_ends_before_its_request_does() {
     let syslog = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");

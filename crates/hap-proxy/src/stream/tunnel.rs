@@ -54,6 +54,11 @@ struct Activity {
     /// `timeout server-fin`.
     fin_running: Cell<bool>,
     changed: Notify,
+    /// `timeout server` where it is shorter than the client's and no tunnel
+    /// timeout rules.
+    server_limit: Option<Duration>,
+    /// It has run out.
+    server_silent: Cell<bool>,
 }
 
 impl Activity {
@@ -63,6 +68,8 @@ impl Activity {
             client_closed: Cell::new(false),
             fin_running: Cell::new(false),
             changed: Notify::new(),
+            server_limit: None,
+            server_silent: Cell::new(false),
         }
     }
 
@@ -78,14 +85,25 @@ impl Activity {
         }
     }
 
-    /// Ends when nothing has passed for `limit`: the server's own timeout,
-    /// where it is the shorter and no tunnel timeout rules.
-    async fn silent_for(&self, limit: Option<Duration>) {
-        let Some(limit) = limit else {
-            return std::future::pending().await;
+    /// What `read` gives of the server, or `None` if nothing passes for
+    /// `server_limit` first. Only a read is given up so: what has been taken
+    /// from the server goes out however long the client needs for it.
+    async fn hear<T>(&self, read: impl Future<Output = T>) -> Option<T> {
+        let silence = async {
+            let Some(limit) = self.server_limit else {
+                return std::future::pending().await;
+            };
+            while self.last.get() + limit > Instant::now() {
+                sleep_until(self.last.get() + limit).await;
+            }
         };
-        while self.last.get() + limit > Instant::now() {
-            sleep_until(self.last.get() + limit).await;
+        tokio::select! {
+            biased;
+            heard = read => Some(heard),
+            () = silence => {
+                self.server_silent.set(true);
+                None
+            }
         }
     }
 
@@ -272,7 +290,11 @@ async fn down(
             && let Some(from) = splice.server
             && let Some((to, count)) = client.splice_to()
         {
-            match shared.splicing.take(from, count).await {
+            let Some(taken) = activity.hear(shared.splicing.take(from, count)).await else {
+                client.finish().await;
+                return Ok(());
+            };
+            match taken {
                 Spliced::Data(pipe) => {
                     let n = pipe.len();
                     client.pass_body(n as u64);
@@ -297,7 +319,11 @@ async fn down(
             }
             continue;
         }
-        match server.fill().await {
+        let Some(filled) = activity.hear(server.fill()).await else {
+            client.finish().await;
+            return Ok(());
+        };
+        match filled {
             Ok(n) => {
                 splice.received(shared, n);
                 activity.arrived();
@@ -331,7 +357,12 @@ async fn down_stream(
                 activity.arrived();
                 // The next look takes what follows, or waits.
             }
-            Taken::Nothing => stream.readable().await,
+            Taken::Nothing => {
+                if activity.hear(stream.readable()).await.is_none() {
+                    client.finish().await;
+                    return Ok(());
+                }
+            }
             Taken::Failed if stream.ended() => {
                 client.finish().await;
                 return Ok(());
@@ -404,8 +435,8 @@ pub(super) async fn run(
         sent: &sent,
         received: &received,
     };
-    let activity = Activity::new();
-    let server_silent = Cell::new(false);
+    let mut activity = Activity::new();
+    activity.server_limit = server_first;
     let both = async {
         match &mut server {
             Server::H1(reader, parser, writer, socket) => tokio::try_join!(
@@ -421,27 +452,18 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                async {
-                    tokio::select! {
-                        ended = down(
-                            &shared,
-                            (reader, parser),
-                            &mut client_response,
-                            Splice {
-                                lane: lane_down,
-                                server: socket.as_ref(),
-                                proxies,
-                            },
-                            &activity,
-                            &received
-                        ) => ended,
-                        () = activity.silent_for(server_first) => {
-                            server_silent.set(true);
-                            client_response.finish().await;
-                            Ok(())
-                        }
-                    }
-                },
+                down(
+                    &shared,
+                    (reader, parser),
+                    &mut client_response,
+                    Splice {
+                        lane: lane_down,
+                        server: socket.as_ref(),
+                        proxies,
+                    },
+                    &activity,
+                    &received
+                ),
             )
             .map(|_| ()),
             Server::H2(stream) => tokio::try_join!(
@@ -457,22 +479,7 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                async {
-                    tokio::select! {
-                        ended = down_stream(
-                            &shared,
-                            stream,
-                            &mut client_response,
-                            &activity,
-                            &received
-                        ) => ended,
-                        () = activity.silent_for(server_first) => {
-                            server_silent.set(true);
-                            client_response.finish().await;
-                            Ok(())
-                        }
-                    }
-                },
+                down_stream(&shared, stream, &mut client_response, &activity, &received),
             )
             .map(|_| ()),
         }
@@ -500,7 +507,7 @@ pub(super) async fn run(
         let _ = writer.shutdown().await;
     }
     match ended {
-        Ok(()) | Err(Broken::Idle) if server_silent.get() => stream.end(b"sD"),
+        Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
         Ok(()) => {}
         Err(Broken::Client) => stream.end(b"CD"),
         Err(Broken::Server) => stream.end(b"SD"),
