@@ -1,6 +1,8 @@
 //! Reads one configuration file line by line: scopes, conditional blocks,
 //! directives, and dispatch to the section parsers (C's `parse_cfg()`).
 
+use crate::bind::BindLine;
+use crate::global::parse_master_cli;
 use hap_core::msg;
 use hap_core::number::is_space;
 use hap_lua::api::States;
@@ -349,6 +351,33 @@ impl Parser {
     /// Forgets the section order before the configuration is read again.
     pub fn restart(&mut self) {
         self.non_global_section_seen = false;
+    }
+
+    /// Reads a `-S` argument as a `bind` line of the master CLI. `None` after
+    /// its alerts.
+    pub fn master_cli_line(
+        &mut self,
+        spec: &[u8],
+        env: &mut Environment,
+        diag: &mut Diagnostics,
+    ) -> Option<BindLine> {
+        let mut context = Context {
+            env,
+            diag,
+            discovery: false,
+            file: b"master-socket",
+            line: 0,
+            global: &mut self.global,
+            facts: &mut self.facts,
+            system: self.system.as_ref(),
+            proxies: &mut self.proxies,
+            sections: &mut self.sections,
+            unserved: &mut self.unserved,
+            after_other_section: false,
+            lua: &mut self.lua,
+            state: &mut self.state,
+        };
+        parse_master_cli(&mut context, spec)
     }
 
     /// Parses the content of the file called `name`. `None` if the file could

@@ -31,6 +31,12 @@ mod auth;
 mod balance;
 mod checks;
 mod cli;
+/// How the command line of the `stats socket` lines reads and lists commands,
+/// for the master's, which has its own commands.
+pub mod command_line {
+    pub use crate::cli::command::usage;
+    pub use crate::cli::input::{Command, Input, Line, MAX_ARGS, Parsed, words};
+}
 mod errors;
 mod filters;
 mod h1;
@@ -58,11 +64,12 @@ pub mod tls;
 mod usermsgs;
 
 use hap_core::slots::Slots;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use hap_config::bind::ThreadGroup;
+use hap_config::diag::StartupLog;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::{Caps, Proxy, Target};
@@ -165,6 +172,10 @@ pub struct Setup {
     pub mailers: lua::Mailers,
     /// The filters of the named `defaults` sections, which the CLI shows.
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
+    /// The master's `HAPROXY_MASTER_ID`, in master-worker mode.
+    pub master_id: Option<Vec<u8>>,
+    /// What `show startup-logs` answers, known once the threads run.
+    pub startup_log: Arc<OnceLock<StartupLog>>,
     /// `-q`, or running in the background.
     pub quiet: bool,
     /// `-d` without `-q`, or with `-V`.
@@ -300,6 +311,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         default_filters: std::mem::take(&mut setup.default_filters),
+        startup_log: std::mem::take(&mut setup.startup_log),
+        master_id: setup.master_id.take(),
         quiet: setup.quiet,
         traces: setup.traces,
         idle: threads

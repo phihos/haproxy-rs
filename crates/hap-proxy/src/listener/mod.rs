@@ -428,11 +428,14 @@ pub async fn run(
         max_fd: shared.max_fd,
         ..AcceptOptions::default()
     };
+    // The `master-socket`, which stays whatever happens to the others.
+    let unstoppable = matches!(socket.owner, Owner::Cli { bind }
+        if shared.global.stats.sockets[bind].unstoppable);
     let mut state = shared.state.subscribe();
     let mut burst = 0;
     loop {
         state.borrow_and_update();
-        if shared.stops_proxies() {
+        if shared.stops_proxies() && !unstoppable {
             return;
         }
         if shared.listeners[socket.at]
@@ -510,6 +513,8 @@ pub async fn run(
                 }
                 continue;
             }
+            // The master is gone: C's worker ends at once.
+            Taken::Failed(AcceptError::Closed) if unstoppable => std::process::exit(1),
             Taken::Failed(error) => {
                 match error.action() {
                     AcceptAction::Retry => {}

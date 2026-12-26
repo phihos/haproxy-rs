@@ -28,7 +28,7 @@ use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, setsockopt, socket, sockopt};
 use nix::sys::utsname::uname;
 use nix::sys::wait::{WaitStatus, waitpid};
-use nix::unistd::{ForkResult, Group, Pid, SysconfVar, User, fork, pipe, setsid, sysconf};
+use nix::unistd::{ForkResult, Group, Pid, SysconfVar, User, pipe, setsid, sysconf};
 
 use crate::limits::Descriptors;
 
@@ -348,11 +348,20 @@ impl Readiness {
 }
 
 /// The name of a signal as C prints it.
-fn signal_name(signal: i32) -> String {
+pub fn signal_name(signal: i32) -> String {
     // SAFETY: strsignal() takes any number and returns a NUL-terminated
     // string that stays valid until the next call on this only thread.
     let name = unsafe { CStr::from_ptr(libc::strsignal(signal)) };
     name.to_string_lossy().into_owned()
+}
+
+/// `fork()`, for a process which has one thread.
+pub fn fork() -> nix::Result<ForkResult> {
+    // Nothing buffered may be written by both processes.
+    let _ = io::stdout().flush();
+    // SAFETY: the process has a single thread, so the child may go on as any
+    // process.
+    unsafe { nix::unistd::fork() }
 }
 
 /// `apply_daemon_mode()`. Returns in the new daemon with its `Readiness`; the
@@ -366,11 +375,7 @@ pub fn daemonize(program: &str, diag: &mut Diagnostics) -> Result<Readiness, u8>
         ));
         return Err(1);
     };
-    // Nothing buffered may be written by both processes.
-    let _ = io::stdout().flush();
-    // SAFETY: the process has a single thread, so the child may go on as any
-    // process.
-    match unsafe { fork() } {
+    match fork() {
         Err(_) => {
             diag.alert(format!("[{program}.main()] Cannot fork."));
             Err(1)

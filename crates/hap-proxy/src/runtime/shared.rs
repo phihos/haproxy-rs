@@ -3,10 +3,12 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::filters::load;
+use hap_config::diag::StartupLog;
 use hap_config::env::Environment;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
@@ -212,6 +214,9 @@ pub struct Shared {
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// Nothing but logs goes to standard error (`-q`, or in the background).
     pub quiet: bool,
+    pub master_id: Option<Vec<u8>>,
+    /// `show startup-logs`
+    pub startup_log: Arc<OnceLock<StartupLog>>,
     /// The group of each thread and the percentage of its time it slept.
     pub idle: Box<[(usize, AtomicU8)]>,
     /// `worker_id`

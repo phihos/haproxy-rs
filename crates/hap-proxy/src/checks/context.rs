@@ -246,7 +246,10 @@ impl Context for CheckContext<'_> {
     }
 
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
-        (!master).then_some(&self.shared.worker_id[..])
+        if master {
+            return self.shared.master_id.as_deref();
+        }
+        Some(&self.shared.worker_id[..])
     }
 
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {

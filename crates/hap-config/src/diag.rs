@@ -56,6 +56,18 @@ impl StartupLog {
     pub fn messages(&self) -> impl Iterator<Item = &[u8]> {
         self.messages.iter().map(Vec::as_slice)
     }
+
+    /// The log of the messages `records`, each ended by a NUL, which is what
+    /// [`Diagnostics::share`] writes.
+    pub fn from_records(records: &[u8]) -> StartupLog {
+        let mut log = StartupLog::default();
+        for record in records.split_inclusive(|&c| c == 0) {
+            if let Some(message) = record.strip_suffix(&[0]) {
+                log.push(message.to_vec());
+            }
+        }
+        log
+    }
 }
 
 /// A buffer to write diagnostics to in place of a terminal.
@@ -103,6 +115,8 @@ pub struct Diagnostics {
     warned: bool,
     warnings: u32,
     log: StartupLog,
+    /// Where messages are copied for other processes to read.
+    shared: Option<Box<dyn Write>>,
 }
 
 impl Diagnostics {
@@ -122,6 +136,7 @@ impl Diagnostics {
             warned: false,
             warnings: 0,
             log: StartupLog::default(),
+            shared: None,
         }
     }
 
@@ -139,6 +154,18 @@ impl Diagnostics {
 
     pub fn startup_log(&self) -> &StartupLog {
         &self.log
+    }
+
+    /// Writes every message from now on to `sink` too, ended by a NUL, in one
+    /// call each so that processes appending to the same file do not mix.
+    pub fn share(&mut self, sink: Box<dyn Write>) {
+        self.shared = Some(sink);
+    }
+
+    /// Ends [`Diagnostics::share`], and takes `log` as what has been said.
+    pub fn unshare(&mut self, log: StartupLog) {
+        self.shared = None;
+        self.log = log;
     }
 
     /// Puts `context` in front of the next message, whatever it is about. C
@@ -263,6 +290,11 @@ impl Diagnostics {
         let text = message.split(|&c| c == 0).next().unwrap_or_default();
         line.extend_from_slice(text);
         self.log.push(line.clone());
+        if let Some(sink) = &mut self.shared {
+            let record = [&line[..], b"\0"].concat();
+            // A log which cannot be kept is no reason to stop.
+            let _ = sink.write_all(&record);
+        }
         let unterminated = std::mem::take(&mut self.unterminated) || text.len() < message.len();
         if !self.silent() {
             if !unterminated {

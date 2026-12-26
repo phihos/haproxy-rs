@@ -5,6 +5,7 @@ mod keywords;
 mod limits;
 mod listeners;
 mod lua;
+mod master;
 mod memdebug;
 mod output;
 mod privileges;
@@ -103,13 +104,14 @@ fn run(invoked: &[u8], args: &[OsString], diag: &mut Diagnostics) -> u8 {
         diag.alert(message);
         return 1;
     }
-    start(invoked, &options, facts, &mut env, diag)
+    start(invoked, args, &options, facts, &mut env, diag)
 }
 
 /// Reads the configuration twice, as C does: first what decides how to start,
 /// then everything.
 fn start(
     invoked: &[u8],
+    args: &[OsString],
     options: &Options,
     facts: Facts,
     env: &mut Environment,
@@ -148,14 +150,30 @@ fn start(
         global.strict_limits = false;
     }
 
+    // Neither mode which only reads starts a worker.
+    let mut master = None;
+    if options.master_worker && !options.check && options.dump_config.is_none() {
+        master = master::Start::new(invoked, args, env, diag);
+        if master.is_none() {
+            return 1;
+        }
+    }
     diag.prefix = Some("config");
     let files = match load_files(options, diag) {
         Ok(Some(files)) => files,
         Ok(None) => return usage(invoked, options.maxpconn, diag),
-        Err(load::Reported) => return 1,
+        Err(load::Reported) => {
+            return match master.filter(|m| m.reexec) {
+                Some(master) => keep_workers(master, "load", options, &mut parser, env, diag),
+                None => 1,
+            };
+        }
     };
     if read::read(&files, &mut parser, env, diag, true).is_err() {
-        return 1;
+        return match master.filter(|m| m.reexec) {
+            Some(master) => keep_workers(master, "parse", options, &mut parser, env, diag),
+            None => 1,
+        };
     }
     diag.prefix = None;
 
@@ -166,7 +184,8 @@ fn start(
 
     // Debug and foreground modes undo what the configuration says about
     // going into the background and keeping quiet.
-    if options.debug || options.foreground {
+    // `-Ws` keeps to the foreground too.
+    if options.debug || options.foreground || options.systemd {
         parser.global.daemon = false;
         parser.global.quiet = false;
         diag.quiet = options.quiet;
@@ -182,7 +201,8 @@ fn start(
     let daemon = options.daemon || parser.global.daemon;
     // Before the second reading, whose errors the launcher then reports, and
     // before any thread exists.
-    let readiness = if daemon && !options.check && !options.master_worker {
+    let reloaded = master.as_ref().is_some_and(|m| m.reexec);
+    let mut readiness = if daemon && !options.check && !reloaded {
         match process::daemonize(&program(invoked), diag) {
             Ok(readiness) => Some(readiness),
             Err(code) => return code,
@@ -190,6 +210,25 @@ fn start(
     } else {
         None
     };
+
+    let mut worker = None;
+    if let Some(master) = master {
+        let settings = master::Settings {
+            options,
+            master_id: master::master_id(env, worker_id),
+            daemon,
+            readiness: readiness.take(),
+        };
+        match master::fork(master, settings, &mut parser, env, diag) {
+            master::Side::Exit(code) => return code,
+            master::Side::Worker(forked) => {
+                if !forked.add_master_socket(&mut parser, env, diag) {
+                    return 1;
+                }
+                worker = Some(*forked);
+            }
+        }
+    }
 
     diag.prefix = Some("config");
     let _ = env.set(b"HAPROXY_LOCALPEER", &parser.global.local_peer, true);
@@ -200,7 +239,44 @@ fn start(
     }
     diag.prefix = None;
 
-    finish(invoked, options, &mut parser, env, readiness, diag)
+    finish(
+        invoked,
+        options,
+        &mut parser,
+        env,
+        (readiness, worker),
+        diag,
+    )
+}
+
+/// A reloaded master which cannot `what` its configuration stays with the
+/// workers it has.
+fn keep_workers(
+    master: master::Start,
+    what: &str,
+    options: &Options,
+    parser: &mut Parser,
+    env: &mut Environment,
+    diag: &mut Diagnostics,
+) -> u8 {
+    let check = match what {
+        "load" => "configuration file path",
+        _ => "global section settings",
+    };
+    let program = program(&master.invoked);
+    diag.warning(format!(
+        "Master failed to {what} new configuration and can't start a new worker. Already \
+         running worker will be kept. Please, check {check} and memory limits and reload \
+         {program}."
+    ));
+    diag.prefix = None;
+    let settings = master::Settings {
+        options,
+        master_id: master::master_id(env, worker_id),
+        daemon: options.daemon || parser.global.daemon,
+        readiness: None,
+    };
+    master::recover(master, settings, parser, env, diag)
 }
 
 /// The name of the program without its directory.
@@ -231,7 +307,7 @@ fn finish(
     options: &Options,
     parser: &mut Parser,
     env: &Environment,
-    readiness: Option<process::Readiness>,
+    (readiness, worker): (Option<process::Readiness>, Option<master::Worker>),
     diag: &mut Diagnostics,
 ) -> u8 {
     if !parser.pre_check(diag) {
@@ -331,6 +407,7 @@ fn finish(
         layout,
         cpus,
         readiness,
+        worker,
     };
     startup::run(start, diag)
 }

@@ -276,6 +276,9 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::NBTGROUPS,
         Field::u32(CONFIG, shared.thread_groups.into()),
     );
+    if let Some(id) = &shared.master_id {
+        set(inf::MASTER_ID, Field::str(*b"COS", id.clone()));
+    }
     if let Some(id) = shared.env.get(b"HAPROXY_WORKER_ID") {
         set(inf::WORKER_ID, Field::str(*b"COS", id));
     }

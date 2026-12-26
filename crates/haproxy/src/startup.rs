@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
@@ -18,12 +18,13 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_core::features;
-use hap_proxy::{ProcessInfo, Setup, ThreadInfo};
+use hap_proxy::{Owner, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
 use crate::limits::{self, Input};
 use crate::listeners::{self, OldProcesses};
+use crate::master::Worker;
 use crate::output;
 use crate::privileges::{self, OldPids, Root};
 use crate::process::{self, OpenFiles, Readiness, Restrictions};
@@ -66,6 +67,8 @@ pub struct Start<'a> {
     pub cpus: Vec<Option<BTreeSet<u16>>>,
     /// In daemon mode.
     pub readiness: Option<Readiness>,
+    /// In the worker of master-worker mode.
+    pub worker: Option<Worker>,
 }
 
 /// Starts, in C's order, and serves. Returns the exit code.
@@ -93,14 +96,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         layout,
         cpus,
         readiness,
+        mut worker,
     } = start;
     let threads = layout.len();
     let main = |text: &str| [&b"["[..], invoked, b".main()] ", text.as_bytes()].concat();
-    if options.master_worker {
-        diag.alert("master-worker mode (-W, -Ws) is not implemented yet");
-        return 1;
-    }
-
     // Before anything outside this process is touched.
     if unserved.refuse(diag) || refuse_modes(&proxies, diag) {
         return 1;
@@ -180,6 +179,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         .old_socket
         .as_ref()
         .is_some_and(|s| s != "/dev/null")
+        && worker.is_none()
     {
         diag.alert("taking over listeners (-x) is not implemented yet");
         return 1;
@@ -217,7 +217,11 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     ) else {
         return 1;
     };
-    if listening == 0 {
+    if let Some(worker) = &mut worker {
+        worker.forget_old();
+    }
+    // A worker always has its `master-socket`.
+    if listening == 0 && worker.is_none() {
         diag.alert(main(
             "No enabled listener found (check for 'bind' directives) ! Exiting.",
         ));
@@ -288,7 +292,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let capable = !Uid::current().is_root()
         && uid.is_none_or(|u| u == 0)
         && privileges::may_administer_network();
-    old.finish();
+    // The master tells them once the worker serves.
+    if worker.is_none() {
+        old.finish();
+    }
     // A parent may have left these ignored.
     process::die_on_interrupt();
     if privileges::set_identity(uid, gid, invoked, diag).is_none() {
@@ -323,7 +330,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
              'setcap' in the configurationmanual).",
         ));
     }
-    if readiness.is_some() && (!diag.quiet || diag.verbose) {
+    let daemon = readiness.is_some() || worker.as_ref().is_some_and(|w| w.daemon);
+    if daemon && (!diag.quiet || diag.verbose) {
         privileges::detach_stdio();
         diag.verbose = false;
         diag.quiet = true;
@@ -353,7 +361,19 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         new_privileges: global.insecure_setuid,
         forks: global.insecure_fork,
     };
-    let env = env.clone();
+    let mut env = env.clone();
+    let mut command_sockets: Vec<_> = bound
+        .iter()
+        .filter_map(|(owner, receiver)| match owner {
+            Owner::Cli { bind } => Some((*bind, receiver)),
+            _ => None,
+        })
+        .collect();
+    command_sockets.sort_by_key(|&(bind, _)| bind);
+    if global.stats.frontend {
+        let names = listeners::environment_list(command_sockets.into_iter().map(|(_, r)| r));
+        let _ = env.set(b"HAPROXY_CLI", &names, true);
+    }
     let restrict = Arc::new(restrict);
     let on_thread = restrict.clone();
     let after = restrict.clone();
@@ -395,7 +415,28 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         facts,
         Box::new(process::Host),
     );
+    let master_id = worker.as_ref().map(|w| w.master_id.clone());
+    let startup_log = Arc::new(OnceLock::new());
+    let shown_log = startup_log.clone();
+    let invoked = String::from_utf8_lossy(invoked).into_owned();
+    let on_threads_started: Box<dyn FnOnce()> = match worker {
+        Some(worker) => Box::new(move || {
+            after.seal_process();
+            let _ = shown_log.set(worker.ready(&invoked));
+        }),
+        None => {
+            let records: Vec<u8> = diag
+                .startup_log()
+                .messages()
+                .flat_map(|m| [m, b"\0"].concat())
+                .collect();
+            let _ = shown_log.set(hap_config::diag::StartupLog::from_records(&records));
+            Box::new(move || after.seal_process())
+        }
+    };
     let setup = Setup {
+        master_id,
+        startup_log,
         process: info,
         tls,
         global,
@@ -422,7 +463,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         peers,
         old_processes: options.old_pids.len(),
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
-        on_threads_started: Box::new(move || after.seal_process()),
+        on_threads_started,
         seed: process::random_seed(),
     };
     hap_proxy::serve(setup, &mut |message| diag.warning(message))

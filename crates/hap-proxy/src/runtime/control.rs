@@ -129,6 +129,12 @@ fn is_suspended(shared: &Shared, at: usize) -> bool {
     shared.listeners[at].suspended.load(Ordering::Acquire)
 }
 
+/// The `master-socket` of a worker, which is neither paused nor stopped.
+fn is_unstoppable(shared: &Shared, at: usize) -> bool {
+    matches!(shared.listeners[at].owner, Owner::Cli { bind }
+        if shared.global.stats.sockets[bind].unstoppable)
+}
+
 /// `shutdown frontend` and the soft stop delete the listeners.
 fn is_deleted(shared: &Shared, at: usize) -> bool {
     match member_of(shared.listeners[at].owner) {
@@ -180,7 +186,7 @@ fn say_of_listening(shared: &Shared, member: Member, what: &str) {
 /// be stopped, which leaves it as it was.
 pub(crate) fn suspend_listener(shared: &Shared, at: usize) -> bool {
     let listener = &shared.listeners[at];
-    if is_deleted(shared, at) || is_suspended(shared, at) {
+    if is_deleted(shared, at) || is_suspended(shared, at) || is_unstoppable(shared, at) {
         return true;
     }
     // Before the socket is stopped, so that no thread takes the error it
@@ -399,8 +405,10 @@ pub(crate) fn stop_now(shared: &Shared) {
     crate::peers::unlisten(shared);
     shared.state.send_replace(State::Stopping);
     // The threads drop their descriptors, and with these the sockets go.
-    for listener in &shared.listeners {
-        listener.socket.lock().take();
+    for (at, listener) in shared.listeners.iter().enumerate() {
+        if !is_unstoppable(shared, at) {
+            listener.socket.lock().take();
+        }
     }
     wake(shared);
     for member in order {

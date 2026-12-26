@@ -518,7 +518,10 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn process_uuid(&self, master: bool) -> Option<&[u8]> {
-        (!master).then_some(&self.shared.worker_id[..])
+        if master {
+            return self.shared.master_id.as_deref();
+        }
+        Some(&self.shared.worker_id[..])
     }
 
     fn body_size(&self, direction: Direction) -> u64 {

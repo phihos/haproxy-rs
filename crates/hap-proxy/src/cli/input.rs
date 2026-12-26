@@ -5,7 +5,7 @@
 const MAX_PATTERN: usize = 64;
 
 /// The most words a command has (`MAX_CLI_ARGS`).
-pub(super) const MAX_ARGS: usize = 64;
+pub const MAX_ARGS: usize = 64;
 
 const TOO_BIG_COMMAND: &str = "The command line is too big for the buffer size. Please change \
      'tune.bufsize' in the configuration to use a bigger command.\n";
@@ -14,7 +14,7 @@ const TOO_BIG_PAYLOAD: &str = "The payload is too big. Please change \
 
 /// A complete command line with its payload, if it has one.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Line {
+pub struct Line {
     /// The commands, each ended by a NUL.
     commands: Vec<u8>,
     payload: Option<Vec<u8>>,
@@ -40,7 +40,7 @@ impl Line {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Command<'a> {
+pub struct Command<'a> {
     pub text: &'a [u8],
     pub payload: Option<&'a [u8]>,
     /// Nothing else of the line follows (`APPCTX_CLI_ST1_LASTCMD`).
@@ -48,7 +48,7 @@ pub(super) struct Command<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Parsed {
+pub enum Parsed {
     /// Nothing complete yet.
     More,
     Line(Line),
@@ -70,7 +70,7 @@ struct Payload {
 
 /// The state of reading one connection's commands.
 #[derive(Debug)]
-pub(super) struct Input {
+pub struct Input {
     /// `tune.bufsize`
     bufsize: usize,
     /// `tune.cli.max-payload-size`, 0 for none bigger than the buffer.
@@ -243,7 +243,7 @@ impl Input {
 
 /// The words of a command, backslashes taken out. `None` if it has more than
 /// [`MAX_ARGS`].
-pub(super) fn words(text: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub fn words(text: &[u8]) -> Option<Vec<Vec<u8>>> {
     let blank = |c: u8| c == b' ' || c == b'\t';
     let mut words = Vec::new();
     let mut at = 0;

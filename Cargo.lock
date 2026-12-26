@@ -613,6 +613,7 @@ dependencies = [
  "hap-sample",
  "libc",
  "nix",
+ "tokio",
 ]
 
 [[package]]

@@ -51,6 +51,58 @@ pub fn count(global: &Global) -> usize {
     listeners(global, &[], &[], &[], 0).len()
 }
 
+/// The sockets of one `bind` line.
+fn add<'a>(
+    all: &mut Vec<Listener<'a>>,
+    global: &Global,
+    line: &'a BindLine,
+    owner: Owner,
+    frontend: (&'a str, &'a [u8]),
+    backlog: u32,
+) {
+    // `tune.quic.listen off` leaves them unbound.
+    if line.quic_transport && !global.quic.listen {
+        return;
+    }
+    for listen in &line.listen {
+        let parsed = &listen.address;
+        let Some(protocol) = parsed.protocol else {
+            continue;
+        };
+        let low = parsed.port_low;
+        for port in low..=parsed.port_high.max(low) {
+            let inherited = match parsed.address {
+                Address::Sockpair(fd) | Address::Fd(fd) => Some(fd),
+                _ => parsed.fd,
+            };
+            all.push(Listener {
+                line,
+                owner,
+                frontend,
+                backlog,
+                protocol,
+                endpoint: Endpoint {
+                    address: parsed.address.clone(),
+                    port: port as u16,
+                    mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
+                    datagram: matches!(
+                        protocol,
+                        Protocol::Quic4
+                            | Protocol::Quic6
+                            | Protocol::Udp4
+                            | Protocol::Udp6
+                            | Protocol::UnixDgram
+                            | Protocol::AbnsDgram
+                            | Protocol::AbnszDgram
+                    ),
+                },
+                inherited,
+                bound: None,
+            });
+        }
+    }
+}
+
 /// Every socket to bind, `max_conn` being what a proxy without `maxconn` gets.
 fn listeners<'a>(
     global: &'a Global,
@@ -60,54 +112,18 @@ fn listeners<'a>(
     max_conn: u32,
 ) -> Vec<Listener<'a>> {
     let mut all = Vec::new();
-    let mut add = |line: &'a BindLine, owner, frontend, backlog| {
-        // `tune.quic.listen off` leaves them unbound.
-        if line.quic_transport && !global.quic.listen {
-            return;
-        }
-        for listen in &line.listen {
-            let parsed = &listen.address;
-            let Some(protocol) = parsed.protocol else {
-                continue;
-            };
-            let low = parsed.port_low;
-            for port in low..=parsed.port_high.max(low) {
-                let inherited = match parsed.address {
-                    Address::Sockpair(fd) | Address::Fd(fd) => Some(fd),
-                    _ => parsed.fd,
-                };
-                all.push(Listener {
-                    line,
-                    owner,
-                    frontend,
-                    backlog,
-                    protocol,
-                    endpoint: Endpoint {
-                        address: parsed.address.clone(),
-                        port: port as u16,
-                        mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
-                        datagram: matches!(
-                            protocol,
-                            Protocol::Quic4
-                                | Protocol::Quic6
-                                | Protocol::Udp4
-                                | Protocol::Udp6
-                                | Protocol::UnixDgram
-                                | Protocol::AbnsDgram
-                                | Protocol::AbnszDgram
-                        ),
-                    },
-                    inherited,
-                    bound: None,
-                });
-            }
-        }
-    };
     for (bind, line) in global.stats.sockets.iter().enumerate() {
         // The CLI frontend's `maxconn`.
         let backlog = global.stats.max_conn.max(0) as u32;
         let frontend = ("frontend", &b"GLOBAL"[..]);
-        add(line, Owner::Cli { bind }, frontend, backlog);
+        add(
+            &mut all,
+            global,
+            line,
+            Owner::Cli { bind },
+            frontend,
+            backlog,
+        );
     }
     for (proxy, p) in proxies.iter().enumerate().filter(|(_, p)| !p.disabled) {
         let own = if p.max_conn == 0 {
@@ -118,7 +134,14 @@ fn listeners<'a>(
         for (bind, line) in p.binds.iter().enumerate() {
             let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, own);
             let frontend = (p.type_name(), p.name.as_slice());
-            add(line, Owner::Frontend { proxy, bind }, frontend, backlog);
+            add(
+                &mut all,
+                global,
+                line,
+                Owner::Frontend { proxy, bind },
+                frontend,
+                backlog,
+            );
         }
     }
     for (section, f) in forwards.iter().enumerate() {
@@ -126,7 +149,14 @@ fn listeners<'a>(
         for (bind, line) in p.binds.iter().enumerate() {
             let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, p.max_conn);
             let frontend = ("frontend", p.name.as_slice());
-            add(line, Owner::Forward { section, bind }, frontend, backlog);
+            add(
+                &mut all,
+                global,
+                line,
+                Owner::Forward { section, bind },
+                frontend,
+                backlog,
+            );
         }
     }
     for (section, peers) in peers.iter().enumerate() {
@@ -138,7 +168,8 @@ fn listeners<'a>(
         for (bind, line) in peers.bind.iter().enumerate() {
             let backlog = listener_backlog(line.backlog, p.backlog, line.max_conn, own);
             let frontend = ("frontend", p.name.as_slice());
-            add(line, Owner::Peers { section, bind }, frontend, backlog);
+            let owner = Owner::Peers { section, bind };
+            add(&mut all, global, line, owner, frontend, backlog);
         }
     }
     // C binds protocol by protocol, in this order.
@@ -236,6 +267,75 @@ fn bind_once(
     flags
 }
 
+fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> BindOptions {
+    let line = listener.line;
+    BindOptions {
+        backlog: listener.backlog,
+        no_reuseport: !global.reuseport,
+        uid: line.uid,
+        gid: line.gid,
+        mode: line.mode,
+        v4v6: line.v4v6,
+        v6only: line.v6only,
+        transparent: line.transparent,
+        interface: line.interface.clone(),
+        mss: line.mss,
+        rcvbuf: global.tune.frontend_rcvbuf,
+        sndbuf: global.tune.frontend_sndbuf,
+        defer_accept: line.defer_accept,
+        tfo: line.tfo,
+        tcp_user_timeout: line.tcp_user_timeout,
+        max_fd,
+        ..BindOptions::default()
+    }
+}
+
+/// Binds the `-S` sockets of a master, which keep in the order of the lines.
+/// `None` after the alerts of a failure.
+pub fn bind_master(
+    lines: &[BindLine],
+    global: &Global,
+    diag: &mut Diagnostics,
+) -> Option<Vec<Receiver>> {
+    let mut all = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        // The master proxy's `maxconn`.
+        let owner = Owner::Cli { bind: at };
+        add(&mut all, global, line, owner, ("proxy", b"MASTER"), 10);
+    }
+    let options = |listener: &Listener| bind_options(global, listener, None);
+    let mut inherited = InheritedFds::default();
+    let flags = bind_once(&mut all, &options, &mut inherited, diag.verbose, diag);
+    if flags.intersects(ErrorFlags::all() - ErrorFlags::WARN) {
+        return None;
+    }
+    all.sort_by_key(|l| match l.owner {
+        Owner::Cli { bind } => bind,
+        _ => 0,
+    });
+    Some(all.into_iter().filter_map(|l| l.bound).collect())
+}
+
+/// What `HAPROXY_CLI` and `HAPROXY_MASTER_CLI` say of the sockets `receivers`
+/// (`listeners_setenv`): the socket pairs are left out.
+pub fn environment_list<'a>(receivers: impl IntoIterator<Item = &'a Receiver>) -> Vec<u8> {
+    let names = receivers.into_iter().filter_map(|receiver| {
+        let endpoint = receiver.endpoint();
+        let port = endpoint.port;
+        match &endpoint.address {
+            Address::V4(ip) => Some(format!("ipv4@{ip}:{port}").into_bytes()),
+            Address::V6(ip) => Some(format!("ipv6@[{ip}]:{port}").into_bytes()),
+            Address::Unix(path) => Some([b"unix@", &path[..]].concat()),
+            Address::Abns(name) | Address::Abnsz(name) => {
+                let name = name.split(|&c| c == 0).next().unwrap_or_default();
+                Some([b"abns@", name].concat())
+            }
+            _ => None,
+        }
+    });
+    names.collect::<Vec<_>>().join(&b';')
+}
+
 /// Binds every listener, asking old processes to make room. `None` after the
 /// alerts of a failure.
 pub fn bind_all(
@@ -247,28 +347,7 @@ pub fn bind_all(
     program: &str,
     diag: &mut Diagnostics,
 ) -> Option<Bound> {
-    let options = |listener: &Listener| {
-        let line = listener.line;
-        BindOptions {
-            backlog: listener.backlog,
-            no_reuseport: !global.reuseport,
-            uid: line.uid,
-            gid: line.gid,
-            mode: line.mode,
-            v4v6: line.v4v6,
-            v6only: line.v6only,
-            transparent: line.transparent,
-            interface: line.interface.clone(),
-            mss: line.mss,
-            rcvbuf: global.tune.frontend_rcvbuf,
-            sndbuf: global.tune.frontend_sndbuf,
-            defer_accept: line.defer_accept,
-            tfo: line.tfo,
-            tcp_user_timeout: line.tcp_user_timeout,
-            max_fd: i32::try_from(max_fd).ok(),
-            ..BindOptions::default()
-        }
-    };
+    let options = |listener: &Listener| bind_options(global, listener, i32::try_from(max_fd).ok());
     let mut all = listeners(global, proxies, forwards, peers, max_conn);
     let mut inherited = InheritedFds::default();
     let mut retry = RETRIES;

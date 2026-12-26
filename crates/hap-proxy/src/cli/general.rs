@@ -72,6 +72,11 @@ pub(super) const COMMANDS: &[Command] = &[
         show_level,
     ),
     Command::new(
+        &["show", "startup-logs"],
+        "show startup-logs                       : report logs emitted during HAProxy startup",
+        show_startup_logs,
+    ),
+    Command::new(
         &["show", "version"],
         "show version                            : show version of the current process",
         show_version,
@@ -310,6 +315,17 @@ fn show_level(client: &mut Client, _: &Args<'_>) -> Answer {
         AccessLevel::Operator => "operator\n",
         AccessLevel::User => "user\n",
     }))
+}
+
+fn show_startup_logs(client: &mut Client, _: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Operator)?;
+    let mut out = Vec::new();
+    if let Some(log) = client.shared.startup_log.get() {
+        for message in log.messages() {
+            out.extend([message, b"\n"].concat());
+        }
+    }
+    Ok(Reply::Output(out))
 }
 
 fn show_version(_: &mut Client, _: &Args<'_>) -> Answer {

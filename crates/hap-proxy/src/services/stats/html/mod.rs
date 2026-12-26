@@ -190,8 +190,8 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     if show.contains(Show::NODE)
         && let Some(worker) = shared.env.get(b"HAPROXY_WORKER_ID")
     {
-        if let Some(master) = shared.env.get(b"HAPROXY_MASTER_ID") {
-            put!(out, "<b>master-id = </b> ", master, "; ");
+        if let Some(master) = &shared.master_id {
+            put!(out, "<b>master-id = </b> ", master.as_slice(), "; ");
         }
         put!(out, "<b>worker-id = </b> ", worker, "<br>\n");
     }

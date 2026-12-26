@@ -8,12 +8,12 @@
 
 mod backends;
 mod cache;
-mod command;
+pub(crate) mod command;
 mod dynamic;
 mod events;
 mod filters;
 mod general;
-mod input;
+pub(crate) mod input;
 mod patterns;
 mod peers;
 mod persistence;

@@ -297,26 +297,31 @@ impl Client {
 
     /// The list of commands for `help`, or for a command that does not exist.
     pub fn usage(&self, args: &Args<'_>) -> Vec<u8> {
-        usage(all().filter(|c| self.sees(c)), args)
+        let visible = all().filter(|c| self.sees(c));
+        usage(visible.map(|c| (c.words, c.usage)), &args.words)
     }
 }
 
 /// `CLI_MAX_MATCHES`
 const MAX_MATCHES: usize = 5;
 
-fn usage<'c>(visible: impl Iterator<Item = &'c Command> + Clone, args: &Args<'_>) -> Vec<u8> {
-    let help = args.get(0) == b"help";
-    let word = |at: usize| args.get(at + usize::from(help));
+/// The words which name a command, and its line in `help`.
+type Listed<'c> = (&'c [&'c str], &'c str);
+
+/// `cli_gen_usage_msg()` over the commands `visible` to whom `words` come from.
+pub fn usage<'c>(visible: impl Iterator<Item = Listed<'c>> + Clone, words: &[Vec<u8>]) -> Vec<u8> {
+    let given = |at: usize| words.get(at).map_or(&[][..], Vec::as_slice);
+    let help = given(0) == b"help";
+    let word = |at: usize| given(at + usize::from(help));
     // How many words of the command line some command begins with.
-    let matching = |command: &Command| {
+    let matching = |command: &[&str]| {
         command
-            .words
             .iter()
             .enumerate()
             .take_while(|&(at, w)| !word(at).is_empty() && word(at) == w.as_bytes())
             .count()
     };
-    let length = visible.clone().map(matching).max().unwrap_or(0);
+    let length = visible.clone().map(|(w, _)| matching(w)).max().unwrap_or(0);
     let mut out = Vec::new();
     if help {
         out.extend_from_slice(b"The following commands are valid at this level:\n");
@@ -331,10 +336,10 @@ fn usage<'c>(visible: impl Iterator<Item = &'c Command> + Clone, args: &Args<'_>
         });
     }
     // Those whose other words look most like the other words of the line.
-    let mut close: Vec<(usize, &Command)> = Vec::new();
+    let mut close: Vec<(usize, &str)> = Vec::new();
     if !word(length).is_empty() {
-        for command in visible.clone() {
-            if command.usage.is_empty() || matching(command) < length {
+        for (names, text) in visible.clone() {
+            if text.is_empty() || matching(names) < length {
                 continue;
             }
             let mut wanted = Fingerprint::empty();
@@ -344,13 +349,13 @@ fn usage<'c>(visible: impl Iterator<Item = &'c Command> + Clone, args: &Args<'_>
                 wanted.add(word(at));
                 total += word(at).len();
             }
-            for w in command.words.iter().skip(length) {
+            for w in names.iter().skip(length) {
                 had.add(w.as_bytes());
                 total += w.len();
             }
             let distance = wanted.distance(&had);
             if distance < 5 * total / 2 {
-                close.push((distance, command));
+                close.push((distance, text));
             }
         }
         close.sort_by_key(|&(distance, _)| distance);
@@ -360,11 +365,11 @@ fn usage<'c>(visible: impl Iterator<Item = &'c Command> + Clone, args: &Args<'_>
         Some(&(best, _)) => close
             .iter()
             .take_while(|&&(distance, _)| distance <= 5 * best / 2)
-            .map(|&(_, command)| command.usage)
+            .map(|&(_, text)| text)
             .collect(),
         None => visible
-            .filter(|c| !c.usage.is_empty() && matching(c) >= length)
-            .map(|c| c.usage)
+            .filter(|&(names, text)| !text.is_empty() && matching(names) >= length)
+            .map(|(_, text)| text)
             .collect(),
     };
     listed.sort_unstable();
@@ -399,7 +404,8 @@ mod tests {
             words: line.iter().map(|w| w.as_bytes().to_vec()).collect(),
             payload: None,
         };
-        String::from_utf8(usage(TABLE.iter(), &args)).expect("text")
+        let listed = TABLE.iter().map(|c| (c.words, c.usage));
+        String::from_utf8(usage(listed, &args.words)).expect("text")
     }
 
     #[test]

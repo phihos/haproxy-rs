@@ -203,6 +203,8 @@ impl Proxying {
             states.post_init(threads, &mut host).expect("Lua post-init")
         });
         let mut setup = Setup {
+            master_id: None,
+            startup_log: Default::default(),
             mailers: Vec::new(),
             tls: Default::default(),
             lua,

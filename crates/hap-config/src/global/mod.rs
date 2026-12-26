@@ -42,6 +42,7 @@ use hap_core::fingerprint::best_match;
 
 pub use crate::bind::{AccessLevel, BindLine, Listen, SeverityOutput, ThreadGroup};
 pub use bind::Stats;
+pub(crate) use bind::parse_master_cli;
 pub use cpu::{Affinity, CpuConfig, POLICIES, Resource, Selection};
 pub use h2::{H2LogErrors, H2Side, H2Tune, RqLoad};
 pub use http::StatusCodes;

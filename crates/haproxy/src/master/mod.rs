@@ -1,0 +1,973 @@
+//! Master-worker mode (`-W`, `-Ws`): a master which keeps one worker serving,
+//! replaces it on reload, and has a command line of its own.
+//! C: mworker.c, cli.c: the master proxy, haproxy.c
+//!
+//! # How the processes come about
+//!
+//! The master is the process that was started (or the daemon it became). It
+//! reads what decides how to start and then forks the worker **while it has one
+//! thread**, which makes the fork safe; the worker goes on like a standalone
+//! process, reads the whole configuration and starts its threads. The master
+//! never forks again. It runs a single-threaded event loop on its main thread,
+//! with its signals taken through a `signalfd`.
+//!
+//! A reload does not fork from that loop either: the master **executes itself
+//! anew** (`execvpe` of `argv[0]`, so the program may have been replaced), with
+//! the arguments of the start plus `-sf`/`-st` and `-x`, and with the list of
+//! its workers in `HAPROXY_PROCESSES`. The new program forks a worker in the
+//! same way. What survives the exec are descriptors without close-on-exec: the
+//! socket pair to each worker, and the pair on which the client that asked for
+//! the reload is passed on to be answered. Signals which the old program has
+//! taken stay blocked until the new one can handle them.
+//!
+//! # Between a master and a worker
+//!
+//! Each worker has a socket pair to the master. The worker accepts command line
+//! connections on its end (the `master-socket` `stats socket` line), whose
+//! descriptors the master passes to it, and exits when that end reads as
+//! closed. A new worker passes the master one connection on which it says
+//! `_send_status READY`; only then are old workers told to stop.
+
+mod applet;
+mod logs;
+mod notify;
+mod procs;
+mod request;
+mod session;
+mod worker;
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::io::{self, Write};
+use std::os::fd::{IntoRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hap_config::bind::{AccessLevel, BindLine};
+use hap_config::diag::Diagnostics;
+use hap_config::env::Environment;
+use hap_config::parse::Parser;
+use hap_core::addr::Address;
+use hap_net::{
+    AcceptAction, AcceptError, AcceptOptions, BindOptions, Endpoint, InheritedFds, Listener,
+    Receiver, bind_receiver,
+};
+use nix::errno::Errno;
+use nix::sys::signal::{SigSet, SigmaskHow, Signal, kill, pthread_sigmask};
+use nix::sys::signalfd::{SfdFlags, SignalFd};
+use nix::sys::socket::{AddressFamily, SockFlag, SockType, socketpair};
+use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+use nix::unistd::{ForkResult, Pid, execvpe};
+use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::task::{LocalSet, spawn_local, yield_now};
+use tokio::time::sleep;
+
+use crate::cli::Options;
+use crate::privileges::{self, OldPids};
+use crate::process::{self, Readiness};
+pub use worker::Worker;
+
+use logs::SharedLog;
+use procs::{Kind, Proc};
+
+/// `maxconn` of the master's command line.
+const MAX_CLIENTS: usize = 10;
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// What every program that is or becomes the master starts from.
+pub struct Start {
+    /// `argv[0]`
+    pub invoked: Vec<u8>,
+    /// The arguments after it, without those of a reload.
+    pub arguments: Vec<Vec<u8>>,
+    /// The environment as the process got it, without the list of processes.
+    pub initial_env: Environment,
+    /// Executed by a master which reloads (`HAPROXY_MWORKER_REEXEC`).
+    pub reexec: bool,
+    procs: Vec<Proc>,
+}
+
+impl Start {
+    /// Takes the list of processes out of the environment of a reloaded
+    /// master. `None` after the alerts of one that cannot be read.
+    pub fn new(
+        invoked: &[u8],
+        args: &[std::ffi::OsString],
+        env: &mut Environment,
+        diag: &mut Diagnostics,
+    ) -> Option<Start> {
+        use std::os::unix::ffi::OsStrExt;
+        let arguments: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
+        let reexec = env.get(b"HAPROXY_MWORKER_REEXEC").is_some();
+        let mut procs = Vec::new();
+        if reexec {
+            let list = env.get(b"HAPROXY_PROCESSES").map(procs::deserialize);
+            let Some(Some(list)) = list else {
+                diag.alert(
+                    "Failed to deserialize data for the master process. Unrecoverable error, \
+                     exiting.",
+                );
+                diag.alert(
+                    "Master failed to deserialize monitored processes list, it's a \
+                     non-recoverable error, exiting.",
+                );
+                return None;
+            };
+            procs = list;
+            let _ = env.unset(b"HAPROXY_PROCESSES");
+        }
+        Some(Start {
+            invoked: invoked.to_vec(),
+            arguments: procs::lasting_arguments(&arguments),
+            initial_env: env.clone(),
+            reexec,
+            procs,
+        })
+    }
+}
+
+/// The signals the master takes.
+fn signals() -> SigSet {
+    let mut set = SigSet::empty();
+    for signal in [
+        Signal::SIGTERM,
+        Signal::SIGINT,
+        Signal::SIGUSR1,
+        Signal::SIGUSR2,
+        Signal::SIGHUP,
+        Signal::SIGTTIN,
+        Signal::SIGTTOU,
+        Signal::SIGCHLD,
+        Signal::SIGQUIT,
+    ] {
+        set.add(signal);
+    }
+    set
+}
+
+/// A socket pair which the next program inherits, and the worker too.
+fn lasting_pair() -> io::Result<[RawFd; 2]> {
+    use std::os::fd::IntoRawFd;
+    let (a, b) = socketpair(
+        AddressFamily::Unix,
+        SockType::Stream,
+        None,
+        SockFlag::SOCK_NONBLOCK,
+    )?;
+    Ok([a.into_raw_fd(), b.into_raw_fd()])
+}
+
+fn close(fd: RawFd) {
+    if fd >= 0 {
+        let _ = nix::unistd::close(fd);
+    }
+}
+
+/// What a fork leaves the caller to do.
+pub enum Side {
+    /// The master is done.
+    Exit(u8),
+    /// This is the new worker, to go on starting.
+    Worker(Box<Worker>),
+}
+
+/// What the master has beyond [`Start`] once the discovery reading is done.
+pub struct Settings<'a> {
+    pub options: &'a Options,
+    /// Set in the master and the worker.
+    pub master_id: Vec<u8>,
+    /// In daemon mode.
+    pub daemon: bool,
+    /// The launcher of a new daemon.
+    pub readiness: Option<Readiness>,
+}
+
+/// `HAPROXY_MASTER_ID`: the one given if it is a valid GUID, else a new one.
+pub fn master_id(env: &Environment, new: impl FnOnce() -> String) -> Vec<u8> {
+    let valid = |id: &&[u8]| {
+        !id.is_empty()
+            && id.len() <= 127
+            && id
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || b".:_-".contains(c))
+    };
+    match env.get(b"HAPROXY_MASTER_ID").filter(valid) {
+        Some(id) => id.to_vec(),
+        None => new().into_bytes(),
+    }
+}
+
+/// Forks the worker and, in the parent, runs the master to its end
+/// (`mworker_apply_master_worker_mode`, `mworker_run_master`). `env` is what
+/// the discovery reading has left.
+pub fn fork(
+    mut start: Start,
+    settings: Settings,
+    parser: &mut Parser,
+    env: &mut Environment,
+    diag: &mut Diagnostics,
+) -> Side {
+    if !start.reexec {
+        start
+            .procs
+            .push(Proc::new(Kind::Master, std::process::id() as i32, now()));
+    }
+    let Ok(pair) = lasting_pair() else {
+        diag.alert("Cannot create worker master CLI socketpair.");
+        return Side::Exit(1);
+    };
+    let log = match SharedLog::new() {
+        Ok(log) => log,
+        Err(error) => {
+            diag.alert(format!("Cannot keep the startup logs: {error}"));
+            return Side::Exit(1);
+        }
+    };
+    let mut records = Vec::new();
+    for message in diag.startup_log().messages() {
+        records.extend_from_slice(message);
+        records.push(0);
+    }
+    let _ = log.writer().write_all(&records);
+    diag.share(log.writer());
+
+    // Before the fork, so that nothing is lost to a default action.
+    let _ = pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&signals()), None);
+    let _ = io::stdout().flush();
+    match process::fork() {
+        Err(_) => {
+            let program = String::from_utf8_lossy(&start.invoked);
+            diag.alert(format!("[{program}.main()] Cannot fork."));
+            Side::Exit(1)
+        }
+        Ok(ForkResult::Child) => {
+            // What the worker must not keep open.
+            drop(settings.readiness);
+            close(pair[0]);
+            let mut old_ipc = Vec::new();
+            for proc in &start.procs {
+                match proc.kind {
+                    Kind::Master => proc.ipc.into_iter().for_each(close),
+                    Kind::Worker => old_ipc.push(proc.ipc[0]),
+                }
+            }
+            // These two end a process which has no handler for them yet.
+            let mut unblock = SigSet::empty();
+            unblock.add(Signal::SIGTERM);
+            unblock.add(Signal::SIGINT);
+            unblock.add(Signal::SIGCHLD);
+            let _ = pthread_sigmask(SigmaskHow::SIG_UNBLOCK, Some(&unblock), None);
+            let mut worker_env = start.initial_env.clone();
+            let _ = worker_env.set(b"HAPROXY_MWORKER", b"1", true);
+            let _ = worker_env.set(b"HAPROXY_MASTER_ID", &settings.master_id, true);
+            *env = worker_env;
+            let Ok(sender) = duplicate(pair[1]) else {
+                diag.alert("Cannot create worker master CLI socketpair.");
+                return Side::Exit(1);
+            };
+            Side::Worker(Box::new(Worker::new(
+                pair[1],
+                sender,
+                old_ipc,
+                log,
+                settings.daemon,
+                settings.master_id,
+            )))
+        }
+        Ok(ForkResult::Parent { child }) => {
+            close(pair[1]);
+            diag.notice(format!("Initializing new worker ({child})"));
+            let mut worker = Proc::new(Kind::Worker, child.as_raw(), now());
+            worker.init = true;
+            worker.ipc[0] = pair[0];
+            worker.version = hap_core::version::version().into();
+            start.procs.push(worker);
+            let _ = env.set(b"HAPROXY_MWORKER", b"1", true);
+            let _ = env.set(b"HAPROXY_MASTER_ID", &settings.master_id, true);
+            let code = Master::run(start, settings, parser, env, Some(log), diag);
+            Side::Exit(code)
+        }
+    }
+}
+
+/// Keeps the workers of the previous program after its successor failed to
+/// read the configuration (`run_master_in_recovery_mode`). `env` is what the
+/// failed reading has left.
+pub fn recover(
+    mut start: Start,
+    settings: Settings,
+    parser: &mut Parser,
+    env: &mut Environment,
+    diag: &mut Diagnostics,
+) -> u8 {
+    for proc in &mut start.procs {
+        proc.failed_reloads += 1;
+    }
+    let _ = pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&signals()), None);
+    notify::notify(
+        env.get(b"NOTIFY_SOCKET"),
+        "READY=1\nSTATUS=Reload failed (master failed to load or to parse new \
+         configuration)!\n",
+    );
+    let _ = env.set(b"HAPROXY_MWORKER", b"1", true);
+    let _ = env.set(b"HAPROXY_MASTER_ID", &settings.master_id, true);
+    Master::run(start, settings, parser, env, None, diag)
+}
+
+pub struct Master {
+    start: Start,
+    diag: RefCell<Diagnostics>,
+    pub(super) procs: RefCell<Vec<Proc>>,
+    pub(super) env: Environment,
+    /// While a worker starts, the log it writes to too.
+    log: RefCell<Option<SharedLog>>,
+    /// The last worker to start did become ready (`load_status`).
+    loaded: Cell<bool>,
+    /// Signals are handled (`mworker_unblock_signals`).
+    armed: Cell<bool>,
+    /// Stop listening on the socket pair of a new worker, by its process.
+    ipc_listeners: RefCell<BTreeMap<i32, Rc<Notify>>>,
+    master_id: Vec<u8>,
+    max_reloads: i64,
+    no_exit_on_failure: bool,
+    pid_file: Option<Vec<u8>>,
+    old: RefCell<OldPids>,
+    readiness: RefCell<Option<Readiness>>,
+    daemon: bool,
+    /// `-Ws`
+    systemd: bool,
+    /// The first failure of a worker, -1 while there is none.
+    exit_code: Cell<i32>,
+    /// The workers of the last program which could not be replaced.
+    recovery: bool,
+    /// `-x /dev/null`
+    no_takeover: bool,
+    started: Instant,
+    pub(super) bufsize: usize,
+    pub(super) max_payload: usize,
+    max_rewrite: usize,
+    clients: Arc<Semaphore>,
+}
+
+impl Master {
+    fn run(
+        mut start: Start,
+        settings: Settings,
+        parser: &mut Parser,
+        env: &mut Environment,
+        log: Option<SharedLog>,
+        diag: &mut Diagnostics,
+    ) -> u8 {
+        let options = settings.options;
+        let mut lines = Vec::new();
+        for spec in &options.master_cli {
+            let Some(line) = parser.master_cli_line(spec.as_bytes(), env, diag) else {
+                diag.alert("Can't create the master's CLI.");
+                return 1;
+            };
+            if line.tls.enabled {
+                diag.alert("'ssl' on the master CLI is not implemented yet");
+                return 1;
+            }
+            lines.push(line);
+        }
+        let recovery = log.is_none();
+        // The pair on which the next program finds the client that reloads.
+        if !lines.is_empty()
+            && let Some(own) = start.procs.iter_mut().find(|p| !p.is_worker())
+            && own.ipc[1] == -1
+        {
+            let Ok(pair) = lasting_pair() else {
+                diag.alert("Can't create the mcli_reload socketpair.");
+                return 1;
+            };
+            own.ipc = pair;
+        }
+        let options = settings.options;
+        let global = &parser.global;
+        let program = String::from_utf8_lossy(&start.invoked).into_owned();
+        let listeners = match crate::listeners::bind_master(&lines, global, diag) {
+            Some(listeners) => listeners,
+            None => {
+                let message = if recovery {
+                    "Master failed to bind master CLI socket.".to_owned()
+                } else {
+                    let program = program.rsplit('/').next().unwrap_or_default();
+                    format!(
+                        "[{program}.main()] Some protocols failed to start their listeners! \
+                         Exiting."
+                    )
+                };
+                diag.alert(message);
+                if recovery {
+                    diag.alert("Master encountered an error in recovery mode, exiting.");
+                }
+                return 1;
+            }
+        };
+        let names = crate::listeners::environment_list(&listeners);
+        let _ = env.set(b"HAPROXY_MASTER_CLI", &names, true);
+        if let Some(master) = start.procs.iter_mut().find(|p| !p.is_worker()) {
+            master.version = hap_core::version::version().into();
+            // C forgets the failures as it enters its loop, also the one
+            // which made a recovery.
+            master.failed_reloads = 0;
+        }
+        let tune = &global.tune;
+        let bufsize = tune.bufsize as usize;
+        let max_rewrite = usize::try_from(tune.max_rewrite).map_or(1024, |n| n.min(bufsize / 2));
+        let master = Master {
+            diag: RefCell::new(std::mem::replace(diag, Diagnostics::captured().0)),
+            procs: RefCell::new(std::mem::take(&mut start.procs)),
+            env: env.clone(),
+            log: RefCell::new(log),
+            loaded: Cell::new(false),
+            armed: Cell::new(false),
+            ipc_listeners: RefCell::default(),
+            master_id: settings.master_id,
+            max_reloads: global.max_reloads.into(),
+            no_exit_on_failure: global.master_worker_no_exit_on_failure,
+            pid_file: global.pid_file.clone(),
+            old: RefCell::new(OldPids::new(&options.old_pids, options.terminate_old)),
+            readiness: RefCell::new(settings.readiness),
+            daemon: settings.daemon,
+            systemd: options.systemd,
+            exit_code: Cell::new(-1),
+            recovery,
+            no_takeover: options
+                .old_socket
+                .as_ref()
+                .is_some_and(|s| s == "/dev/null"),
+            started: Instant::now(),
+            bufsize,
+            max_payload: tune.cli_max_payload_size.map_or(128 * 1024, |n| n as usize),
+            max_rewrite,
+            clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
+            start,
+        };
+        process::die_on_broken_pipe(false);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let runtime = match runtime {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                master.alert(format!("Cannot start the master's event loop: {error}"));
+                return 1;
+            }
+        };
+        let master = Rc::new(master);
+        LocalSet::new().block_on(&runtime, run_loop(master, lines, listeners))
+    }
+
+    fn alert(&self, message: impl AsRef<[u8]>) {
+        self.diag.borrow_mut().alert(message);
+    }
+
+    fn warning(&self, message: impl AsRef<[u8]>) {
+        self.diag.borrow_mut().warning(message);
+    }
+
+    fn notice(&self, message: impl AsRef<[u8]>) {
+        self.diag.borrow_mut().notice(message);
+    }
+
+    fn sd_notify(&self, message: &str) {
+        if self.systemd {
+            notify::notify(self.env.get(b"NOTIFY_SOCKET"), message);
+        }
+    }
+
+    /// `exit()` of the master.
+    fn exit(&self, code: i32) -> ! {
+        if self.recovery {
+            self.alert("Master encountered an error in recovery mode, exiting.");
+        }
+        std::process::exit(code);
+    }
+
+    /// The room for a command: a buffer less what is kept for rewriting.
+    pub(super) fn request_room(&self) -> usize {
+        self.bufsize - self.max_rewrite
+    }
+
+    /// Whether a worker is starting.
+    pub(super) fn starting(&self) -> bool {
+        self.procs.borrow().iter().any(|p| p.init)
+    }
+
+    pub(super) fn loaded(&self) -> bool {
+        self.loaded.get()
+    }
+
+    /// The master's end of the socket pair of the worker `pid`.
+    pub(super) fn worker_ipc(&self, pid: i32) -> Option<RawFd> {
+        let procs = self.procs.borrow();
+        let worker = procs.iter().find(|p| p.is_worker() && p.pid == pid)?;
+        Some(worker.ipc[0])
+    }
+
+    /// What the master's prompt shows: how long it has run, and whether a
+    /// reload has failed.
+    pub(super) fn prompt_state(&self) -> (u64, bool) {
+        let procs = self.procs.borrow();
+        let failed = procs.iter().any(|p| !p.is_worker() && p.failed_reloads > 0);
+        (self.started.elapsed().as_secs(), failed)
+    }
+
+    pub(super) fn worker_uptime(&self, pid: i32) -> Option<u64> {
+        let procs = self.procs.borrow();
+        let worker = procs.iter().find(|p| p.is_worker() && p.pid == pid)?;
+        Some((now() - worker.started).max(0) as u64)
+    }
+
+    /// Appends the startup messages, each on its own line.
+    pub(super) fn startup_logs(&self, out: &mut Vec<u8>) {
+        let shared = self.log.borrow().as_ref().map(SharedLog::read);
+        let diag = self.diag.borrow();
+        for message in shared.as_ref().unwrap_or(diag.startup_log()).messages() {
+            out.extend_from_slice(message);
+            out.push(b'\n');
+        }
+    }
+
+    /// Only the master writes to its log from now on.
+    fn keep_log(&self) {
+        if let Some(log) = self.log.borrow_mut().take() {
+            self.diag.borrow_mut().unshare(log.read());
+        }
+    }
+
+    /// `_send_status()`: the worker `pid` serves.
+    pub(super) fn worker_ready(&self, pid: i32) {
+        for p in self.procs.borrow_mut().iter_mut() {
+            if p.pid == pid {
+                p.init = false;
+            }
+            if p.is_worker() && p.leaving && i64::from(p.reloads) > self.max_reloads && p.pid > 0 {
+                let _ = kill(Pid::from_raw(p.pid), Signal::SIGTERM);
+            }
+        }
+        if let Some(path) = &self.pid_file
+            && privileges::write_pid_file(path).is_err()
+        {
+            let program = String::from_utf8_lossy(&self.start.invoked);
+            let program = program.rsplit('/').next().unwrap_or_default();
+            let path = String::from_utf8_lossy(path);
+            self.alert(format!("[{program}.main()] Cannot create pidfile {path}"));
+            self.alert("Fatal error(s) found, exiting.");
+            self.exit(1);
+        }
+        self.old.borrow().finish();
+        if let Some(readiness) = self.readiness.take()
+            && let Err(error) = readiness.ready()
+        {
+            self.alert(format!(
+                "Failed to write into pipe with parent process: {error}"
+            ));
+            self.exit(1);
+        }
+        self.loaded.set(true);
+        self.notice("Loading success.");
+        // The worker reads the log once it has the answer to this.
+        self.keep_log();
+        self.sd_notify(&format!(
+            "READY=1\nMAINPID={}\nSTATUS=Ready.\n",
+            std::process::id()
+        ));
+        self.armed.set(true);
+        if self.daemon && !self.start.reexec {
+            let mut diag = self.diag.borrow_mut();
+            if !diag.quiet || diag.verbose {
+                privileges::detach_stdio();
+                diag.verbose = false;
+                diag.quiet = true;
+            }
+        }
+    }
+
+    fn broadcast(&self, signal: Signal) {
+        for p in self.procs.borrow().iter() {
+            if p.is_worker() && p.pid > 0 {
+                let _ = kill(Pid::from_raw(p.pid), signal);
+            }
+        }
+    }
+
+    /// `mworker_reload()`, `mworker_reexec()`: executes the program anew.
+    /// `client` is to be answered by it. Returns only if that fails.
+    pub(super) fn reload(&self, hard: bool, client: Option<RawFd>) {
+        if let Some(client) = client {
+            let reload = self
+                .procs
+                .borrow()
+                .iter()
+                .find(|p| !p.is_worker())
+                .map(|p| p.ipc[0]);
+            if let Some(reload) = reload {
+                let _ = hap_net::send_fd(reload, &client);
+            }
+        }
+        self.notice(if hard {
+            "Reloading HAProxy (hard-reload)"
+        } else {
+            "Reloading HAProxy"
+        });
+        for p in self.procs.borrow_mut().iter_mut() {
+            p.reloads += 1;
+        }
+        self.sd_notify(&format!(
+            "RELOADING=1\nSTATUS=Reloading Configuration.\nMONOTONIC_USEC={}\n",
+            notify::monotonic_usec()
+        ));
+        let procs = self.procs.borrow();
+        let mut env = self.start.initial_env.clone();
+        let _ = env.set(b"HAPROXY_MWORKER_REEXEC", b"1", true);
+        let _ = env.set(b"HAPROXY_MASTER_ID", &self.master_id, true);
+        let _ = env.set(b"HAPROXY_PROCESSES", &procs::serialize(&procs), true);
+        let mut argv = vec![self.start.invoked.clone()];
+        argv.extend(procs::reload_arguments(
+            &procs,
+            &self.start.arguments,
+            hard,
+            !self.no_takeover,
+        ));
+        drop(procs);
+        let text = |bytes: Vec<u8>| CString::new(bytes).unwrap_or_default();
+        let argv: Vec<CString> = argv.into_iter().map(text).collect();
+        let env: Vec<CString> = env
+            .entries()
+            .map(|(name, value)| text([name, b"=", value].concat()))
+            .collect();
+        let mut blocked = signals();
+        blocked.remove(Signal::SIGTERM);
+        blocked.remove(Signal::SIGINT);
+        let _ = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&blocked), None);
+        let _ = io::stdout().flush();
+        if let Some(program) = argv.first() {
+            let Err(error) = execvpe(program, &argv, &env);
+            let error = hap_config::text::os_error(&error.into());
+            self.warning(format!(
+                "Failed to reexecute the master process [{}]: {error}",
+                std::process::id()
+            ));
+        }
+        let _ = pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&signals()), None);
+    }
+
+    /// `mworker_catch_sigchld()`
+    fn reap(&self) {
+        loop {
+            let (pid, status) = match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+                Ok(WaitStatus::Exited(pid, code)) => (pid.as_raw(), code),
+                Ok(WaitStatus::Signaled(pid, signal, _)) => (pid.as_raw(), 128 + signal as i32),
+                Ok(WaitStatus::StillAlive) => return,
+                Ok(_) | Err(Errno::EINTR) => continue,
+                Err(Errno::ECHILD) => {
+                    let code = self.exit_code.get().max(0);
+                    self.warning(format!("All workers exited. Exiting... ({code})"));
+                    // C does not call its handlers any more here.
+                    std::process::exit(code);
+                }
+                Err(_) => return,
+            };
+            self.child_exited(pid, status);
+        }
+    }
+
+    fn child_exited(&self, pid: i32, status: i32) {
+        let name = if status >= 128 {
+            process::signal_name(status - 128)
+        } else {
+            "Exit".into()
+        };
+        let found = {
+            let mut procs = self.procs.borrow_mut();
+            let at = procs.iter().position(|p| p.pid == pid);
+            at.map(|at| procs.remove(at))
+        };
+        let Some(child) = found else {
+            self.warning(format!("Process {pid} exited with code {status} ({name})"));
+            return;
+        };
+        if child.init {
+            self.new_worker_failed(pid, status, &name);
+            if let Some(stop) = self.ipc_listeners.borrow_mut().remove(&pid) {
+                stop.notify_one();
+            }
+            close(child.ipc[0]);
+            let first = self
+                .procs
+                .borrow()
+                .iter()
+                .any(|p| !p.is_worker() && p.reloads == 0);
+            if first {
+                self.exit(status);
+            }
+            return;
+        }
+        if !child.is_worker() {
+            return;
+        }
+        close(child.ipc[0]);
+        if !child.leaving {
+            let message = format!("Current worker ({pid}) exited with code {status} ({name})");
+            if status < 128 {
+                self.warning(message);
+            } else {
+                self.alert(message);
+            }
+            if ![0, 130, 143].contains(&status) {
+                self.warning(
+                    "A worker process unexpectedly died and this can only be explained by a bug \
+                     in haproxy or its dependencies.\nPlease check that you are running an up to \
+                     date and maintained version of haproxy and open a bug report.",
+                );
+                if !self.no_exit_on_failure {
+                    self.alert("exit-on-failure: killing every processes with SIGTERM");
+                    self.broadcast(Signal::SIGTERM);
+                }
+            }
+            if self.exit_code.get() < 0 && status != 0 && status != 143 {
+                self.exit_code.set(status);
+            }
+        } else {
+            let mut message = format!("Former worker ({pid}) exited with code {status} ({name})");
+            if i64::from(child.reloads) > self.max_reloads {
+                message += &format!(", as it exceeds max reloads ({})", self.max_reloads);
+            }
+            self.warning(message);
+        }
+    }
+
+    /// `mworker_on_new_child_failure()`
+    fn new_worker_failed(&self, pid: i32, status: i32, name: &str) {
+        for p in self.procs.borrow_mut().iter_mut() {
+            p.failed_reloads += 1;
+        }
+        self.loaded.set(false);
+        self.warning(format!(
+            "Failed to load worker ({pid}) exited with code {status} ({name})"
+        ));
+        self.keep_log();
+        self.sd_notify("READY=1\nSTATUS=Reload failed!\n");
+        self.armed.set(true);
+    }
+
+    fn signal(&self, signal: Signal) {
+        if signal == Signal::SIGCHLD {
+            return self.reap();
+        }
+        match signal {
+            Signal::SIGTERM | Signal::SIGINT if !self.armed.get() => die_by(signal),
+            Signal::SIGTERM | Signal::SIGINT | Signal::SIGUSR1 => {
+                self.sd_notify("STOPPING=1");
+                self.warning("Exiting Master process...");
+                self.broadcast(signal);
+            }
+            Signal::SIGHUP | Signal::SIGUSR2 => self.reload(false, None),
+            Signal::SIGTTIN | Signal::SIGTTOU => self.broadcast(signal),
+            _ => {}
+        }
+    }
+}
+
+/// The default action of a signal which is blocked and not yet handled.
+fn die_by(signal: Signal) {
+    let mut set = SigSet::empty();
+    set.add(signal);
+    let _ = pthread_sigmask(SigmaskHow::SIG_UNBLOCK, Some(&set), None);
+    let _ = nix::sys::signal::raise(signal);
+}
+
+/// Takes the signals in a thread of its own, which the next program or the end
+/// of this one takes with it.
+fn take_signals() -> io::Result<mpsc::Receiver<Signal>> {
+    let taken = SignalFd::with_flags(&signals(), SfdFlags::SFD_CLOEXEC)?;
+    let (send, receive) = mpsc::channel(32);
+    std::thread::Builder::new()
+        .name("signals".into())
+        .spawn(move || {
+            loop {
+                let Ok(Some(info)) = taken.read_signal() else {
+                    continue;
+                };
+                let Ok(signal) = Signal::try_from(info.ssi_signo as i32) else {
+                    continue;
+                };
+                if send.blocking_send(signal).is_err() {
+                    return;
+                }
+            }
+        })?;
+    Ok(receive)
+}
+
+/// `mworker_loop()`
+async fn run_loop(master: Rc<Master>, lines: Vec<BindLine>, listeners: Vec<Receiver>) -> u8 {
+    let mut signals = match take_signals() {
+        Ok(signals) => signals,
+        Err(error) => {
+            master.alert(format!("Cannot take signals: {error}"));
+            return 1;
+        }
+    };
+    for (line, receiver) in lines.iter().zip(listeners) {
+        spawn_local(accept(master.clone(), receiver, Source::Cli(line.level)));
+    }
+    listen_ipc(&master);
+    listen_reload(&master);
+    master.reap();
+    // What arrives before a worker is ready waits, after a reload, and is
+    // else ignored, as C has it.
+    let mut held: Vec<Signal> = Vec::new();
+    loop {
+        while master.armed.get() && !held.is_empty() {
+            master.signal(held.remove(0));
+        }
+        let signal = tokio::select! {
+            signal = signals.recv() => signal,
+            () = sleep(Duration::from_millis(50)), if !held.is_empty() => continue,
+        };
+        let Some(signal) = signal else {
+            return 1;
+        };
+        let early = !master.armed.get()
+            && !matches!(signal, Signal::SIGCHLD | Signal::SIGTERM | Signal::SIGINT);
+        if !early {
+            master.signal(signal);
+        } else if master.start.reexec && !held.contains(&signal) {
+            held.push(signal);
+        }
+    }
+}
+
+/// What a listening socket of the master is for.
+enum Source {
+    /// A `-S` line of the level.
+    Cli(AccessLevel),
+    /// The socket pair of a worker which is starting, until it is told to
+    /// stop.
+    Worker(Rc<Notify>),
+    /// The pair on which the previous program passed the clients which asked
+    /// it to reload.
+    Reload,
+}
+
+/// Accepts the clients of one listening socket of the master.
+async fn accept(master: Rc<Master>, receiver: Receiver, source: Source) {
+    let listener = match Listener::new(receiver) {
+        Ok(listener) => listener,
+        Err(error) => {
+            master.alert(format!("Cannot register a listener: {error}"));
+            return;
+        }
+    };
+    let options = AcceptOptions {
+        // The next program is not to have them.
+        cloexec: true,
+        ..AcceptOptions::default()
+    };
+    let (level, stop, preload): (_, _, &[u8]) = match source {
+        Source::Cli(level) => (level, Rc::new(Notify::new()), b""),
+        Source::Worker(stop) => (AccessLevel::Admin, stop, b""),
+        Source::Reload => (
+            AccessLevel::Admin,
+            Rc::new(Notify::new()),
+            b"_loadstatus;quit\n",
+        ),
+    };
+    let counted = preload.is_empty();
+    loop {
+        let permit = match counted {
+            true => master.clients.clone().acquire_owned().await.ok(),
+            false => None,
+        };
+        let pending = tokio::select! {
+            pending = listener.pending() => pending,
+            () = stop.notified() => return,
+        };
+        let Ok(pending) = pending else {
+            return;
+        };
+        match pending.accept_detached(&options) {
+            Some(Ok((connection, _))) => {
+                let Ok(stream) = connection.attach() else {
+                    continue;
+                };
+                let master = master.clone();
+                let origin = Some(stop.clone());
+                spawn_local(async move {
+                    session::run(master, stream, level, origin, preload).await;
+                    drop(permit);
+                });
+            }
+            // The other end of a socket pair is gone.
+            Some(Err(AcceptError::Closed)) => return,
+            Some(Err(error)) => match error.action() {
+                AcceptAction::Retry => {}
+                AcceptAction::Yield => yield_now().await,
+                AcceptAction::Pause => sleep(Duration::from_millis(100)).await,
+            },
+            None => {}
+        }
+    }
+}
+
+/// Another descriptor for what the inherited `fd` is. The number itself stays
+/// as it is.
+fn duplicate(fd: RawFd) -> io::Result<OwnedFd> {
+    let original = InheritedFds::default().claim(fd)?;
+    let copy = original.try_clone();
+    let _ = original.into_raw_fd();
+    copy
+}
+
+/// The receiving end of the inherited socket pair end `fd`. The number stays
+/// open for sending when the listener ends.
+fn pair_listener(fd: RawFd) -> Option<Receiver> {
+    let copy = duplicate(fd).ok()?;
+    let endpoint = Endpoint {
+        address: Address::Sockpair(fd),
+        port: 0,
+        mptcp: false,
+        datagram: false,
+    };
+    bind_receiver(&endpoint, Some(copy), &BindOptions::default()).1
+}
+
+/// Listens on the socket pairs of the workers which are starting.
+fn listen_ipc(master: &Rc<Master>) {
+    for p in master.procs.borrow().iter().filter(|p| p.init) {
+        let Some(receiver) = pair_listener(p.ipc[0]) else {
+            continue;
+        };
+        let stop = Rc::new(Notify::new());
+        master
+            .ipc_listeners
+            .borrow_mut()
+            .insert(p.pid, stop.clone());
+        spawn_local(accept(master.clone(), receiver, Source::Worker(stop)));
+    }
+}
+
+/// Listens for the clients that have asked the previous program to reload.
+fn listen_reload(master: &Rc<Master>) {
+    let channel = master
+        .procs
+        .borrow()
+        .iter()
+        .find(|p| !p.is_worker())
+        .map_or(-1, |p| p.ipc[1]);
+    if let Some(receiver) = pair_listener(channel) {
+        spawn_local(accept(master.clone(), receiver, Source::Reload));
+    }
+}

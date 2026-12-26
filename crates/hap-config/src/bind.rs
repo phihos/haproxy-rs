@@ -99,6 +99,9 @@ pub struct BindLine {
     pub level: AccessLevel,
     /// `expose-fd listeners`
     pub expose_listeners: bool,
+    /// The `master-socket` of a worker: no stop or pause closes it, and the
+    /// end of what it receives is the end of the master (`BC_O_NOSTOP`).
+    pub unstoppable: bool,
     pub severity_output: SeverityOutput,
     /// Of a UNIX socket; 0 leaves it alone.
     pub mode: u32,
