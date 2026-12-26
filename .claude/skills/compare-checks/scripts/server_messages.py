@@ -89,7 +89,10 @@ open("noversion", "w").write("")
 open("oldversion", "w").write("7\n")
 open("corrupted", "w").write("1\nnot a line\n")
 line = "3 other 1 a 127.0.0.1 2 0 1 1 9 1 0 0 0 0 0 0 - 1 - 0 0 - - 0\n"
-open("mismatch", "w").write("1\n" + line)
+# A local file's line is taken by backend id or by name, and says so when only
+# one of the two fits.
+open("mismatch", "w").write("1\n" + line.replace("3 other", "99 b") + "".join(
+    line.replace("3 other", f"{n} other") for n in range(1, 9)))
 for name, path in [("missing", "nothing"), ("empty", "noversion"), ("version", "oldversion"),
                    ("corrupted", "corrupted"), ("mismatch", "mismatch"), ("long", "x/" * 2100)]:
     server = "\tload-server-state-from-file {}\n\tserver a 127.0.0.1:1\n"
