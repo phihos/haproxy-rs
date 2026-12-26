@@ -395,6 +395,67 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
     }
 }
 
+/// The `tcp-response content` rules over a service which has not said anything
+/// yet, as C runs them once it is there; false if they end the stream. What
+/// waits for bytes of the service (`inspect-delay`) lets it go on.
+pub(super) fn judge_service(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let proxy = &shared.proxies[stream.backend];
+    let response = lists(proxy, |p| &p.tcp.response);
+    if response.iter().all(|rules| rules.is_empty()) {
+        return true;
+    }
+    stream.enter_response_scope();
+    let last = millis(proxy.tcp.response_inspect_delay).is_none();
+    let verdict = rules::run(
+        response,
+        &proxy.name,
+        Direction::Response,
+        Finality {
+            conditions: last,
+            actions: last,
+        },
+        stream,
+        &mut Expect::default(),
+        &mut Position::default(),
+    );
+    let Some(client) = pipe(stream) else {
+        return false;
+    };
+    let cause = match verdict {
+        Verdict::Reject => {
+            client.abort();
+            stream.count_response_refusal(false);
+            b'P'
+        }
+        // C logs this one as refused at the request.
+        Verdict::Drop(ttl) => {
+            stream.count_response_refusal(true);
+            silent_drop(stream, ttl);
+            end(stream, b'P', b'R');
+            return false;
+        }
+        // What is closed is the service, which has not said anything.
+        Verdict::CloseServer => {
+            client.abort();
+            return false;
+        }
+        Verdict::Scripted => {
+            client.flush_to_client();
+            client.abort();
+            stream.close_without_status();
+            b'L'
+        }
+        Verdict::Broken { internal } => {
+            client.abort();
+            if internal { b'I' } else { b'P' }
+        }
+        _ => return true,
+    };
+    end(stream, cause, b'D');
+    false
+}
+
 /// Completes once the client has failed, or has closed with nothing left to
 /// send.
 async fn client_gone(pipe: Option<&mut Pipe>) {

@@ -42,6 +42,9 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
     stream.count_service();
     log::connect_step(stream);
     log::server_connected(stream);
+    if !super::stream::judge_service(stream) {
+        return;
+    }
     let done = loop {
         let Some(pipe) = &mut stream.pipe else {
             return;
