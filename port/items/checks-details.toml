@@ -1,0 +1,20 @@
+title = "What health checks still do differently"
+status = "ready"
+priority = 11
+depends_on = ["checks-agent", "peers-runtime"]
+touches = ["crates/hap-proxy/src/checks/"]
+subsystems = []
+upstream = ["src/check.c", "src/tcpcheck.c", "src/extcheck.c: connect_proc_chk()", "src/connection.c: conn_recv_socks4_proxy_response()"]
+vtc = []
+details = """
+Left by checks-runtime and checks-agent: check-reuse-pool; set-var-from-map in check rules; observe layer7 does not count responses rejected by rules or filters, errors after the head and attempts that retry-on retries;
+tune.max-checks-per-thread queues checks without moving them between threads; check connections are missing in need_conn_est; the text of a failed TLS handshake of a check has no error number; the second check of a server resumes the
+TLS session of the first in ours (ssl_bc_is_resumed 1), not in C (0): find out when C offers a session in a check. Not tested: spread-checks, max-spread-checks, failed verification of a check's TLS. Checks over FastCGI belong to the item fastcgi.
+The environment of an external check is in sorted order in ours: C passes the kept variables and then its own in a fixed order. `Command` sorts them, but the `pre_exec` closure can call execve() itself with a prepared list, so no deviation is needed.
+Lua: Server:agent_enable, agent_disable, agent_force_up, agent_force_down. A server-state file does not restore the state of an agent. Connections of peers ignore `socks4` of the peer's server line (`ServerSettings::socks4_proxy()`);
+`socks4` on a QUIC server was not tried.
+Ends of connections: an HTTP check whose SOCKS4 proxy closes its side ends with a FIN in C, a reset in ours; a timeout of the TLS handshake with a server in HTTP mode too. A `proto h2` server which refuses gives bc_err 47 in C, 0 in ours.
+Where the machine has no IPv6, C says `Address family not supported` for a check, ours `General socket error`.
+Memory over many runs of each outcome of a check, not only of a mixture.
+Proof: compare-checks with its case files, and a random comparison of agent answers.
+"""
