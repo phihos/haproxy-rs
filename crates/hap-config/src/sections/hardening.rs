@@ -9,6 +9,7 @@ use hap_core::fingerprint::best_match;
 use hap_core::msg;
 use hap_core::text::invalid_name_char;
 use hap_http::h1::{Hardening, LiveHardening};
+use std::fmt::Write as _;
 
 use super::too_many_args;
 use crate::diag::ErrorCode;
@@ -61,6 +62,55 @@ fn keywords() -> impl Iterator<Item = (&'static str, Hardening)> {
         .iter()
         .map(|&(name, bit, _)| (name, bit));
     single.chain(GROUPS)
+}
+
+/// What `-dH` prints for the comma-separated `classes`, all of them without any (`http_dump_settings`). C never
+/// gets past a comma; here each class is taken in turn.
+pub fn dump_settings(classes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let everything: &[u8] = b"*";
+    let mut all = classes.is_empty();
+    let classes = if all { everything } else { classes };
+    for class in classes.split(|&c| c == b',').filter(|c| !c.is_empty()) {
+        // C compares as much as the class is long, so any beginning of a name will do.
+        let is = |name: &[u8]| name.starts_with(class);
+        if is(b"help") {
+            out.extend_from_slice(b"# List of supported HTTP classes:\n");
+            out.extend_from_slice(b"harden: list all hardening profiles\n");
+            continue;
+        }
+        all |= is(b"all");
+        if all || is(b"harden") {
+            out.extend_from_slice(default_profiles().as_bytes());
+        }
+    }
+    out
+}
+
+/// The checks of the profiles which need no declaration.
+fn default_profiles() -> String {
+    let width = keywords().map(|(name, _)| name.len()).max().unwrap_or(0) + 2;
+    let mut text = String::from("# List of HTTP hardening profiles, and default settings:\n");
+    let profiles = [
+        ("trusted", Hardening::TRUSTED),
+        ("untrusted", Hardening::UNTRUSTED),
+        ("basic-web", Hardening::BASIC_WEB),
+    ];
+    for (at, (profile, checks)) in profiles.into_iter().enumerate() {
+        if at > 0 {
+            text.push('\n');
+        }
+        let _ = writeln!(text, "http-hardening {profile}");
+        if checks.0 == 0 {
+            text.push_str("\tall off\n");
+            continue;
+        }
+        for &(name, bit, _) in Hardening::KEYWORDS {
+            let state = if checks.0 & bit.0 != 0 { "on" } else { "off" };
+            let _ = writeln!(text, "\t{name:<width$} {state}");
+        }
+    }
+    text
 }
 
 /// The keywords as `-dKcfg` lists them: in this order, and a single check with
@@ -274,5 +324,28 @@ impl Profiles {
     pub(crate) fn presets(&self) -> (LiveHardening, LiveHardening) {
         let checks = |name: &[u8]| self.lookup(name).unwrap_or_default();
         (checks(b"trusted"), checks(b"untrusted"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classes_are_matched_by_their_beginning() {
+        let dumped = |classes: &str| String::from_utf8(dump_settings(classes.as_bytes())).unwrap();
+        for classes in ["", "a", "har", "harden", "all", "x,harden"] {
+            let text = dumped(classes);
+            assert!(
+                text.starts_with("# List of HTTP hardening profiles"),
+                "{classes}"
+            );
+            assert!(text.contains("\tall off\n"), "{classes}");
+            assert!(text.contains("\treject-lowercase-method              on\n"));
+        }
+        assert!(dumped("h").starts_with("# List of supported HTTP classes:\n"));
+        for classes in ["x", "hardenx", "allx"] {
+            assert_eq!(dumped(classes), "", "{classes}");
+        }
     }
 }

@@ -6,6 +6,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use hap_config::cond::Switches;
 use hap_config::diag::Diagnostics;
 use hap_config::parse::Dump;
+use hap_config::sections::hardening;
 use hap_core::number::{atol, is_space, strtol};
 
 use crate::memdebug::{self, Outcome};
@@ -192,7 +193,8 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'A') => return Err(unimplemented(diag, "-dA")),
             (b'd', b'L') => return Err(unimplemented(diag, "-dL")),
             (b'd', b'c') => return Err(unimplemented(diag, "-dc")),
-            (b'd', b'H') => return Err(unimplemented(diag, "-dH")),
+            // Printed at once, before anything is read.
+            (b'd', b'H') => diag.print_out(hardening::dump_settings(value)),
             (b'd', b't') => return Err(unimplemented(diag, "-dt")),
             (b'd', b'K') => options.dump_keywords = Some(value.to_vec()),
             (b'd', b'r') => options.resolve_dontfail = true,
