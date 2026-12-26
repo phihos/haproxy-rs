@@ -86,6 +86,9 @@ reg-tests/connection/proxy_protocol_send_generic_bin.vtc
 reg-tests/connection/proxy_protocol_send_unique_id.vtc
 reg-tests/connection/proxy_protocol_send_unique_id_alpn.vtc
 reg-tests/connection/proxy_protocol_tlv_validation.vtc
+reg-tests/connection/reverse_connect_full.vtc
+reg-tests/connection/reverse_server.vtc
+reg-tests/connection/reverse_server_name.vtc
 reg-tests/connection/tcp_to_http_upgrade.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/aes_cbc.vtc

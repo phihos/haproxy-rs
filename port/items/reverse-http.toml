@@ -1,5 +1,5 @@
 title = "Reverse HTTP"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["h2-backend", "actions-rest"]
 touches = ["crates/hap-proxy/src/rhttp/"]
