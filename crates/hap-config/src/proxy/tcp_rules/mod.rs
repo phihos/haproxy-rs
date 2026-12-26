@@ -478,6 +478,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SwitchToHttp { .. }
             | Action::Lua { .. }
             | Action::SetBandwidthLimit(_)
+            | Action::SendSpoeGroup { .. }
             | Action::UseService(Service::Lua(_))
     ) && !matches!(action, Action::SwitchToHttp { proto: Some(p) } if p == b"qmux")
 }

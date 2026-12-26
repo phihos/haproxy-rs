@@ -18,12 +18,13 @@ spoe-agent ag
     use-backend agents
     log stdout format raw local0
     option var-prefix spoe
-    option force-set-var
+    %(force)s
     timeout processing %(processing)s
     %(agent)s
 %(messages)s
 """ % {
         "names": c.get("names", "m"),
+        "force": c.get("force", "option force-set-var"),
         "groups": c.get("groups", ""),
         "processing": c.get("processing", "500ms"),
         "agent": "\n    ".join(c.get("options", [])),
@@ -199,3 +200,94 @@ for event in ["client-session", "frontend-tcp-request", "switching-rules", "back
               "frontend-http-request", "backend-http-request", "server-session", "tcp-response",
               "http-response"]:
     case("ev-" + event, messages=TCPMSG % event, steps=GETS2[:1], options=ERRS)
+
+# send-spoe-group
+GMSG = """spoe-message m
+    args beh=req.hdr(x-beh) src
+spoe-message r
+    args st=status
+spoe-group g
+    messages m
+spoe-group gr
+    messages r
+spoe-group empty
+"""
+
+
+def group(name, rules, **kw):
+    kw.setdefault("options", ERRS)
+    kw.setdefault("steps", GETS2)
+    case("group-" + name, messages=GMSG, names="", groups="groups g gr empty", front=rules, **kw)
+
+
+group("req", ["http-request send-spoe-group e g", "http-request set-header x-after %[var(sess.spoe.score)]"])
+group("twice", ["http-request send-spoe-group e g", "http-request send-spoe-group e empty",
+                "http-request send-spoe-group e g"])
+group("cond", ["http-request send-spoe-group e g if { req.hdr(x-beh) two }"])
+group("res", ["http-response send-spoe-group e gr", "http-response set-header x-r %[var(sess.spoe.score)]"])
+group("after-res", ["http-response send-spoe-group e g"])
+group("slow", ["http-request send-spoe-group e g"], agent={"acks": [("late", 0.9, b""), "ok"]})
+group("never-cont", ["http-request send-spoe-group e g", "http-request send-spoe-group e g"],
+      agent={"acks": ["never", "ok"]}, options=ERRS + ["option continue-on-error"], processing="300ms")
+group("abort", ["http-request send-spoe-group e g"], agent={"acks": [("late", 0.5, b""), "ok"]},
+      steps=[get(abort=0.1), get("two")], processing="2s")
+group("late-client", ["timeout http-request 10s", "http-request send-spoe-group e g"],
+      agent={"acks": [("late", 1.0, b""), "ok"]}, client="400ms", processing="3s",
+      steps=[("raw", b"POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 5\r\nconnection: close\r\n\r\nab", {})])
+for name, rules in [
+    ("tcp-nodelay", ["tcp-request content send-spoe-group e g"]),
+    ("tcp-delay", ["tcp-request inspect-delay 2s", "tcp-request content send-spoe-group e g",
+                   "tcp-request content accept"]),
+    ("tcp-short", ["tcp-request inspect-delay 300ms", "tcp-request content send-spoe-group e g"]),
+    ("tcp-res-nodelay", ["tcp-response content send-spoe-group e gr"]),
+    ("tcp-res-delay", ["tcp-response inspect-delay 2s", "tcp-response content send-spoe-group e gr",
+                       "tcp-response content accept"]),
+]:
+    late = {"acks": [("late", 0.6 if name == "tcp-short" else 0.2, set_var("sess", "score", typed("uint32", 9)))]}
+    side = "back" if "-res-" in name else "front"
+    group(name, rules if side == "front" else [], agent=late, processing="2s",
+          back=rules if side == "back" else [],
+          show="http-request set-header x-score %[var(sess.spoe.score)]")
+    group("m" + name, rules if side == "front" else [], mode="tcp", agent=late, processing="2s",
+          back=rules if side == "back" else [],
+          steps=[("raw", b"GET / HTTP/1.1\r\nhost: a\r\nx-beh: t\r\nconnection: close\r\n\r\n", {})],
+          format="%ts err=%[var(txn.spoe.err)]")
+
+# conditions, variables, logs
+COND = """spoe-message m
+    args beh=req.hdr(x-beh)
+    event on-frontend-http-request if { req.hdr(x-beh) yes }
+spoe-message n
+    args n=int(5) b=bool(1) s=str(abc) e=str() ip=ipv4(1.2.3.4) ip6=ipv6(::1) m=method bin=bin(00ff) none=req.hdr(nope) neg=int(-1) big=int(9223372036854775807)
+    event on-frontend-http-request if { req.hdr(x-beh) types }
+"""
+case("cond", messages=COND, names="m n", steps=[get("no"), get("yes"), get("types")], options=ERRS)
+case("dontlog", steps=GETS2, options=ERRS + ["option dontlog-normal"], agent={"acks": ["ok", "never"]},
+     processing="300ms")
+ACTS = (set_var("sess", "score", typed("str", "a")) + set_var("txn", "new", typed("str", "b"))
+        + set_var("proc", "glob", typed("str", "c")) + set_var("req", "rq", typed("bool", 1))
+        + set_var("res", "rs", typed("str", "d")) + set_var("sess", "x" * 60, typed("str", "e"))
+        + set_var("sess", "a b", typed("str", "f")) + set_var("sess", "ip", typed("ipv6", "::2"))
+        + set_var("sess", "bin", typed("bin", "xyz")) + set_var("sess", "n", typed("int64", 2**64 - 1)))
+VARS = ("%[var(sess.spoe.score)],%[var(txn.spoe.new)],%[var(proc.spoe.glob)],%[var(req.spoe.rq)],"
+        "%[var(res.spoe.rs)],%[var(sess.spoe.ip)],%[var(sess.spoe.bin)],%[var(sess.spoe.n)]")
+case("vars-force", agent={"acks": [("act", ACTS)]}, steps=GETS2[:1], options=ERRS,
+     show="http-request set-header x-v " + VARS)
+# Without force-set-var only known variables are set.
+for name, front in [("noforce", []), ("noforce-known", ["http-request set-var(proc.spoe.glob) str(z)"])]:
+    case("vars-" + name, agent={"acks": [("act", ACTS)]}, steps=GETS2[:1], options=ERRS, force="",
+         front=front, show="http-request set-header x-v " + VARS)
+
+# several requests on one connection, a body, a filter in the backend
+case("keepalive", steps=[("raw", [b"GET / HTTP/1.1\r\nhost: a\r\nx-beh: k1\r\n\r\n",
+                                  b"GET / HTTP/1.1\r\nhost: a\r\nx-beh: k2\r\nconnection: close\r\n\r\n"], {})],
+     options=ERRS)
+case("post", steps=[("raw", [b"POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\nconnection: close\r\n\r\nab", b"cd"], {})],
+     options=ERRS, agent={"acks": [("late", 0.4, b"")]}, processing="2s")
+case("two-events", messages="""spoe-message m
+    args src
+    event on-client-session
+spoe-message n
+    args st=status
+    event on-http-response
+""", names="m n", steps=GETS2, options=ERRS + ["option set-total-time tt"])

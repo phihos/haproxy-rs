@@ -133,6 +133,7 @@ def rounded(seconds):
 
 
 def normalise(line):
+    line = re.sub(r"^(\[\w+\]\s+)\(\d+\)", r"\1(PID)", line)
     line = re.sub(r"^(SPOE: \[\S+\] <\S+> sid=\d+ st=\d+) (-?\d+)",
                   lambda m: "%s %s" % (m[1], rounded(int(m[2]) / 1000)), line)
     line = re.sub(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "UUID", line)

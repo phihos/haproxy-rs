@@ -4,13 +4,16 @@
 //! C: flt_spoe.c: spoe_create_appctx, spoe_release_appctx; the applet's stream
 //! goes through stream.c, backend.c and mux_spop.c
 
+use std::cell::Cell;
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hap_http::message::Message;
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{Notify, oneshot};
-use tokio::task::spawn_local;
+use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::conn::{self, Event, Settings, Timeouts};
@@ -124,7 +127,7 @@ async fn run(
     stream.backend = backend;
     stream.assign_backend();
     let kill = stream.kill.clone();
-    let mut reached = false;
+    let progress = Progress::default();
     // `timeout processing`
     let expired = async {
         match deadline {
@@ -132,13 +135,37 @@ async fn run(
             None => std::future::pending().await,
         }
     };
-    let result = tokio::select! {
-        result = attempts(&mut stream, &settings, &messages, &mut reached) => Some(result),
-        _ = cancelled => None,
-        () = expired => Some(Err(PROCESSING_TIMEOUT)),
-        _ = kill.told() => Some(Err(status(error::IO))),
+    let mut cancelled = cancelled;
+    // The stream of the connection, which is let go of once the filter has had
+    // the answer and gone on: what it sends then finds the connection taken.
+    let mut held = None;
+    // One given up before it has begun connects all the same, and sends
+    // nothing: C's stream has its backend from the start.
+    let gone = matches!(cancelled.try_recv(), Err(TryRecvError::Closed));
+    progress.stopped.set(gone);
+    let (result, given_up) = {
+        let mut attempts = pin!(attempts(
+            &mut stream,
+            &settings,
+            &messages,
+            &progress,
+            &mut held
+        ));
+        let (result, given_up) = tokio::select! {
+            biased;
+            result = &mut attempts => ((!gone).then_some(result), gone),
+            _ = &mut cancelled, if !gone => (None, true),
+            () = expired => (Some(Err(PROCESSING_TIMEOUT)), true),
+            _ = kill.told() => (Some(Err(status(error::IO))), true),
+        };
+        // A connection under way is made all the same, and kept.
+        if given_up && !gone && progress.connecting.get() {
+            progress.stopped.set(true);
+            let _ = attempts.await;
+        }
+        (result, given_up)
     };
-    if reached {
+    if progress.reached.get() {
         let mut bytes = stream.sent;
         // C counts the frame's type with what it sends.
         bytes.req_in = messages.len() as u64 + 1;
@@ -149,14 +176,29 @@ async fn run(
         };
         stream.both(|c| c.bytes += bytes);
     }
-    stream.release_server();
-    stream.release_backend();
-    stream.count_stream(false);
-    drop(stream);
+    let gone_already = given_up && result.is_none();
     if let Some(result) = result {
         let _ = answer.send(result);
         poke.notify_one();
     }
+    if !gone_already && !gone {
+        let _ = cancelled.await;
+    }
+    yield_now().await;
+    drop(held);
+    stream.release_server();
+    stream.release_backend();
+    stream.count_stream(false);
+}
+
+/// How far the attempts of an exchange have got.
+#[derive(Default)]
+struct Progress {
+    /// A server has been tried.
+    reached: Cell<bool>,
+    connecting: Cell<bool>,
+    /// Nobody waits any more.
+    stopped: Cell<bool>,
 }
 
 /// Connects, retrying as the backend says, until the `NOTIFY` is on its way,
@@ -165,7 +207,9 @@ async fn attempts(
     stream: &mut Stream<'_>,
     settings: &Settings,
     messages: &[u8],
-    reached: &mut bool,
+    progress: &Progress,
+    // The stream of the connection, which outlives this.
+    held: &mut Option<conn::Stream>,
 ) -> Answer {
     let shared = stream.shared.clone();
     let mut server = match queue::obtain(stream, None, std::future::pending()).await {
@@ -179,14 +223,26 @@ async fn attempts(
     // over the attempts which follow.
     let mut limit = None;
     let mut timed_out = false;
-    // The stream of an attempt which has failed stays on its connection until
-    // the next one begins, after the turnaround.
-    let mut last: Option<conn::Stream> = None;
     loop {
-        *reached = true;
-        drop(last.take());
-        let failure = match connect(stream, server, settings, messages).await {
-            Ok(mut call) => {
+        progress.reached.set(true);
+        // The stream of an attempt which has failed stays on its connection
+        // until the next one begins, after the turnaround.
+        drop(held.take());
+        progress.connecting.set(true);
+        let sent = if progress.stopped.get() {
+            &[]
+        } else {
+            messages
+        };
+        let attempt = connect(stream, server, settings, sent).await;
+        progress.connecting.set(false);
+        if progress.stopped.get() {
+            *held = attempt.ok();
+            return Err(status(error::IO));
+        }
+        let failure = match attempt {
+            Ok(call) => {
+                let call = held.insert(call);
                 let timeouts = &shared.proxies[stream.backend].timeouts;
                 let end = *limit.get_or_insert_with(|| {
                     millis(timeouts.server).map(|limit| Instant::now() + limit)
@@ -223,7 +279,6 @@ async fn attempts(
                         }
                     }
                 };
-                last = Some(call);
                 failure
             }
             Err(failure) => failure,

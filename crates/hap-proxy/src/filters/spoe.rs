@@ -214,7 +214,21 @@ impl SpoeContext {
 
     /// Sets `<scope>.<prefix>.<name>`, or unsets it for no value
     /// (`spoe_set_var`, `spoe_unset_var`).
-    fn set_var(&self, scope: &str, name: &[u8], value: Option<Data>, target: &mut dyn Target) {
+    fn set_var(
+        &self,
+        scope: &str,
+        name: &[u8],
+        value: Option<Data>,
+        (direction, target): (Direction, &mut dyn Target),
+    ) {
+        // A stream has the variables of one of its two messages only.
+        let other = match direction {
+            Direction::Request => "res",
+            Direction::Response => "req",
+        };
+        if scope == other {
+            return;
+        }
         let agent = &self.agent.config.agent;
         let prefix = agent.var_prefix.as_deref().unwrap_or_default();
         let full = [scope.as_bytes(), b".", prefix, b".", name].concat();
@@ -245,13 +259,13 @@ impl SpoeContext {
 
     /// The variable and the state which an error leaves
     /// (`spoe_handle_processing_error`).
-    fn fail(&mut self, target: &mut dyn Target) {
+    fn fail(&mut self, direction: Direction, target: &mut dyn Target) {
         self.agent.errors.fetch_add(1, Ordering::Relaxed);
         let agent = self.agent.clone();
         let agent = &agent.config.agent;
         if let Some(name) = &agent.var_on_error {
             let status = Data::Bool(self.status.into());
-            self.set_var("txn", name, Some(status), target);
+            self.set_var("txn", name, Some(status), (direction, target));
         }
         if !agent.continue_on_error {
             self.state = State::Over;
@@ -266,7 +280,7 @@ impl SpoeContext {
     }
 
     /// The times and the error of a processing which is over.
-    fn end(&mut self, target: &mut dyn Target) {
+    fn end(&mut self, direction: Direction, target: &mut dyn Target) {
         if let Some(started) = self.started.take() {
             self.time = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             self.total = self.total.saturating_add(self.time);
@@ -274,14 +288,24 @@ impl SpoeContext {
         let agent = self.agent.clone();
         let agent = &agent.config.agent;
         if let Some(name) = &agent.var_process_time {
-            self.set_var("txn", name, Some(Data::Sint(self.time)), target);
+            self.set_var(
+                "txn",
+                name,
+                Some(Data::Sint(self.time)),
+                (direction, target),
+            );
         }
         if let Some(name) = &agent.var_total_time {
-            self.set_var("txn", name, Some(Data::Sint(self.total)), target);
+            self.set_var(
+                "txn",
+                name,
+                Some(Data::Sint(self.total)),
+                (direction, target),
+            );
         }
         self.stop();
         if self.status != 0 {
-            self.fail(target);
+            self.fail(direction, target);
         }
     }
 
@@ -330,7 +354,7 @@ impl SpoeContext {
             match call.answer.try_recv() {
                 Ok(Ok(actions)) => {
                     for action in frame::actions(&actions) {
-                        self.set_var(action.scope, action.name, action.value, target);
+                        self.set_var(action.scope, action.name, action.value, (direction, target));
                     }
                 }
                 Ok(Err(status)) => self.status = status,
@@ -343,7 +367,7 @@ impl SpoeContext {
                 }
             }
         }
-        self.end(target);
+        self.end(direction, target);
         Some(())
     }
 
@@ -505,7 +529,8 @@ impl Filter for SpoeContext {
             self.aborted = true;
             self.status = INTERRUPT;
             self.stop();
-            self.fail(target);
+            // Only `txn` variables are set.
+            self.fail(Direction::Request, target);
         }
     }
 

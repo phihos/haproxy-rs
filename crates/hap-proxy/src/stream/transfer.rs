@@ -2215,6 +2215,8 @@ async fn receive_response<'r>(
         if let Some(filters) = &filters
             && !started
         {
+            // The request's variables are gone once a server is looked for.
+            stream.enter_response_scope();
             match filters.start(Which::Response, stream) {
                 Ok(Step::Done) => {
                     started = true;
