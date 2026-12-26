@@ -260,6 +260,10 @@ reg-tests/lua/lua_socket.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/mailers/healthcheckmail.vtc
+reg-tests/peers/basic_sync.vtc
+reg-tests/peers/basic_sync_wo_stkt_backend.vtc
+reg-tests/peers/tls_basic_sync.vtc
+reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc
 reg-tests/protobuf/grpc.vtc
 reg-tests/protobuf/nested_and_flat.vtc
 reg-tests/protobuf/ungrpc_realign.vtc
@@ -385,6 +389,8 @@ reg-tests/stick-table/sc_counters.vtc
 reg-tests/stick-table/sc_gpc_gpt.vtc
 reg-tests/stick-table/src_conn_rate.vtc
 reg-tests/stick-table/unknown_key.vtc
+reg-tests/stickiness/lb-services.vtc
+reg-tests/stickiness/srvkey-addr.vtc
 reg-tests/stream/set-retries.vtc
 reg-tests/stream/test_content_switching.vtc
 reg-tests/stream/unique-id-from-proxy.vtc
