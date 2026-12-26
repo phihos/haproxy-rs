@@ -19,6 +19,8 @@ use crate::proxy::{
     prepare_peer_tls,
 };
 
+const TRASH_SIZE: usize = 16384;
+
 pub const SECTION: Section = Section {
     name: "peers",
     parse,
@@ -569,6 +571,18 @@ fn shards(context: &mut Context, section: &mut PeersSection, statement: &Stateme
 fn table(context: &mut Context, section: &mut PeersSection, statement: &Statement) -> ErrorCode {
     section.frontend(context.file, None, None);
     let name = [&section.name[..], b"/", statement.arg(1)].concat();
+    // C: the name is put together in a trash buffer, which still has its
+    // default size while the configuration is read, whatever `tune.bufsize` says.
+    if name.len() >= TRASH_SIZE {
+        context.alert(&[
+            b": '",
+            statement.arg(0),
+            b" ",
+            statement.arg(1),
+            b"' : stick-table name too long.",
+        ]);
+        return ErrorCode::ALERT_FATAL;
+    }
     let tables = &context.sections.peers.tables;
     if let Some(other) = tables.iter().find(|t| t.name == name) {
         let holder = other.name.split(|&c| c == b'/').next().unwrap_or_default();
