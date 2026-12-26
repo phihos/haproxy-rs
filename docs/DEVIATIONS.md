@@ -93,3 +93,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - QMux (`qmux`): a transport parameter the peer does not send has the default of the protocol. `option httpchk` to a `proto qmux` server in clear fails the check with `Socket error`; the reference ends there.
 - In TLS towards servers rustls always sends `supported_versions`; OpenSSL leaves it out on a line that allows only TLS 1.2. A server that evaluates `ssl_fc_supported_versions_bin` sees `0303` instead of nothing there.
 - Three tests of the reference fail for good because rustls is used as it is released, and the project counts as matched without them (`accepted_failures` in `port/config.toml`): `ssl/tls12_ssl_crt-list_filters.vtc` and `ssl/ssl_errors.vtc` (static RSA) and `ssl/ssl_conn_samples.vtc` (`supported_versions`).
+- The internal HTTP client (`http-client`) sends no server name for a URL with an IP address, where C sends the address; it is verified all the same.

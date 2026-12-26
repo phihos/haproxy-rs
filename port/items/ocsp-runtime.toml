@@ -13,4 +13,7 @@ From cli-ssl: set, show and update ssl ocsp-response, show ssl ocsp-updates; the
 From config-ocsp: C keeps one response per certificate ID, shared by all stores (cert_ocsp_tree); ours decides per loaded file (hap_tls::ocsp::staple()), so of two files with the same certificate only the one with a good response has it stapled. Make the
 shared table here. Settings are in hap_config::global::OcspUpdate; Context::not_served() holds back `ocsp-update` and `do-ocsp-request`. Not yet run: handshakes in single bytes or stalled, and resumption, together with stapling.
 `show ssl ocsp-response` is what quic/show_ssl_ocspresponse.vtc lacks.
+From http-client: crates/hap-proxy/src/httpclient/mod.rs has the interface (Request, Client::start, Exchange::next, dropping it cancels). `<OCSP-UPDATE>` exists with its settings, but shared.http_client is bound to `<HTTPCLIENT>`: make a Client for it.
+Left there, do it with this: `httpclient --htx` is refused as an unknown option; a server which sends the head and a part of the body and closes at once is often status 0 in C, ours tells the status of the server. `http://[::1]:...` without IPv6: C gives 500 `IC--`, ours 503 `SC--` after retries.
+Not tried: IPv6, hostile TLS and HTTP/2 servers, a reload or hard-stop-after with requests under way, speed.
 """
