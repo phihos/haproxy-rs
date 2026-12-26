@@ -1,0 +1,15 @@
+title = "Early answers, second part: timeouts with half a body, a server that closes during an upload"
+status = "ready"
+priority = 7
+depends_on = ["early-answer-details", "term-events"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/front.rs"]
+subsystems = []
+upstream = ["src/http_ana.c", "src/mux_h1.c", "src/stream.c"]
+vtc = []
+details = """
+Left by early-answer-details; cases_timeline_random.py of compare-http-exchanges (SEED=11 and 12, N=250, STAT=1) shows 11 of 250, mostly timing.
+A client's timeout during queue or connect with a half-sent body answers `400 cQ--` or `400 cC--` in C when it expires (only a time of zero is done; needs an idle form of Request::gone in h1/front.rs). A server which answers 413 and closes during a large upload logs mostly SD-- in C, SL-- or ---- here. Of two queued stalled heads C counts req_tot 2, ours 1.
+From decompression: where a filter refuses an upload right after its head, the server of C has got the head and then the end; ours is reset before the head was written, or not connected at all. The same with a wrong chunk size right behind the head and no filter.
+Case 76: a broken chunk in the same read as good ones: C does not count the good ones in `bin`.
+Not compared: the random timeline for HTTP/2 clients. Differ on main: `large`, `large-window-closed`, `unread-body` of cases_h2_services.py, `ext-connect`, `stats` of cases_h2_rules.py, the `large` and `res-gz` cases of cases_waitbody.py (15), `name-retry` of cases_options.py.
+"""
