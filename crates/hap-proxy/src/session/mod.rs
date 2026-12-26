@@ -537,6 +537,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         count_mux(&shared, &session, 1);
     }
     let more = transport.more_flag();
+    let splice = transport.splice_handle();
     let (read, writer) = tokio::io::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
@@ -545,6 +546,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         shared.payload_limit(),
     );
     front.corked_by(more);
+    front.splice = splice;
     if let Some((_, _, received, ..)) = &upgrade {
         front.reader.buffer.extend_from_slice(received);
     }

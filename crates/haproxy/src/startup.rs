@@ -164,9 +164,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     for proxy in proxies.list.iter() {
         if proxy.options.on.intersects(splicing) {
             let full_conn = proxy.connections.full_conn;
-            input
-                .pipe_needs
-                .add(proxy.caps, proxy.max_conn, full_conn);
+            input.pipe_needs.add(proxy.caps, proxy.max_conn, full_conn);
         }
     }
     let enabled = || proxies.list.iter().filter(|p| !p.disabled);

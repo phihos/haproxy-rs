@@ -48,6 +48,11 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         self.errno
     }
 
+    /// An error of the socket found without reading through here.
+    pub fn failed(&mut self, error: &io::Error) {
+        self.errno = error.raw_os_error();
+    }
+
     /// The source of the bytes, dropping what is not parsed yet.
     pub fn into_inner(self) -> R {
         self.io

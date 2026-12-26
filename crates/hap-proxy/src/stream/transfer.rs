@@ -20,6 +20,7 @@ use hap_core::addr::Address;
 use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
+use hap_net::SpliceHandle;
 use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_sample::{Direction, SmpType, opt};
@@ -49,6 +50,7 @@ use crate::server::idle::{Key, Lease, Place};
 use crate::server::mux;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::{self, millis};
+use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::tcp::content::{Look, ResponseContent};
 use crate::tcp::header;
@@ -955,6 +957,7 @@ async fn forward<C: Client>(
             Server::H2(handle)
         }
         Upstream::Single(transport, lease) => {
+            let splice = transport.splice_handle();
             let (read, writer) = tokio::io::split(*transport);
             let mut request_writer = Writer::new(false);
             request_writer.drop_trailers = drop_trailers;
@@ -973,6 +976,7 @@ async fn forward<C: Client>(
             Server::H1 {
                 reader: Reader::new(read, shared.global.tune.bufsize as usize),
                 writer,
+                splice,
                 request_writer: Box::new(request_writer),
                 lease,
             }
@@ -1175,6 +1179,7 @@ async fn forward<C: Client>(
             Server::H1 {
                 reader,
                 writer,
+                splice,
                 request_writer,
                 ..
             } => (
@@ -1183,10 +1188,12 @@ async fn forward<C: Client>(
                     writer: request_writer,
                     exchange: exchange.clone(),
                     head,
+                    splice: splice.as_ref(),
                 },
                 Source::H1 {
                     reader,
                     parser: &mut parser,
+                    splice: splice.as_ref(),
                 },
             ),
             Server::H2(handle) => (
@@ -1506,6 +1513,8 @@ enum Server {
     H1 {
         reader: Reader<ReadHalf<Transport>>,
         writer: WriteHalf<Transport>,
+        /// The socket of both, where it can be spliced.
+        splice: Option<SpliceHandle>,
         request_writer: Box<Writer>,
         lease: Box<Lease>,
     },
@@ -1871,6 +1880,23 @@ async fn send_request(
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
     // What the filters held back before the server was connected goes first.
     let mut due = filtered.is_some_and(|f| !f.sent_end(Direction::Request));
+    let tune = &shared.global.tune;
+    let (size, filled) = (
+        tune.bufsize as usize,
+        shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity()),
+    );
+    let mut lane = {
+        let stream = stream.borrow();
+        let proxies = (
+            &shared.proxies[stream.session.frontend],
+            &shared.proxies[backend],
+        );
+        Lane::new(
+            shared
+                .splicing
+                .when(proxies.0, proxies.1, Direction::Request, true),
+        )
+    };
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
@@ -1973,7 +1999,57 @@ async fn send_request(
         if complete && !progress.request_held.replace(true) {
             progress.changed.notify_one();
         }
-        let received = if reads {
+        // Where the body passes to an HTTP/1 server with nothing to look at it.
+        let spliced = match &server {
+            Sink::H1 {
+                writer,
+                exchange,
+                splice,
+                ..
+            } if reads && filtered.is_none() && server_reads && lane.wants() => splice
+                .zip(writer.body_room(exchange))
+                .zip(client.splice_from())
+                .map(|((to, room), (from, left))| (to, from, left.min(room))),
+            _ => None,
+        };
+        let received = if let Some((to, from, count)) = spliced {
+            let taken = take_request(shared, &from, count, client_timeout, progress).await;
+            match taken {
+                Ok(Taken::Data(pipe)) => {
+                    let n = pipe.len();
+                    client.pass_body(n as u64);
+                    let Sink::H1 { writer, .. } = &mut server else {
+                        unreachable!("only an HTTP/1 server is spliced to");
+                    };
+                    writer.pass_body(n as u64);
+                    progress.received.set(progress.received.get() + n as u64);
+                    lane.streamer.received(n, size, filled);
+                    let through = progress.response_done.get();
+                    let at = stream.borrow().session.frontend;
+                    shared.states[at].front.lock().spliced[0] += n as u64;
+                    give_server(shared, backend, pipe, to, progress, &mut server_reads).await?;
+                    if !server_reads && !progress.response_done.get() {
+                        progress.server_failed.set(true);
+                    }
+                    if !server_reads && through {
+                        return Err(UploadError::ServerGone);
+                    }
+                    if let Sink::H1 { writer, .. } = &server
+                        && writer.is_done()
+                    {
+                        progress.request_sent.set(true);
+                    }
+                    continue;
+                }
+                // Reading tells what has become of the client.
+                Ok(Taken::NoPipe | Taken::Unsupported | Taken::Closed) => {
+                    lane.give_up();
+                    continue;
+                }
+                Ok(Taken::Failed(_)) => Err(RequestError::Reset),
+                Err(error) => Err(error),
+            }
+        } else if reads {
             tokio::select! {
                 biased;
                 received = receive(client, &mut message, client_timeout, progress) => received,
@@ -1994,6 +2070,7 @@ async fn send_request(
         received?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
+        lane.streamer.received(got as usize, size, filled);
         due = true;
     }
     if let Some(filters) = filtered {
@@ -2136,6 +2213,51 @@ async fn receive(
     }
 }
 
+/// [`receive`] of a part of the body which goes into a pipe.
+async fn take_request(
+    shared: &Shared,
+    from: &SpliceHandle,
+    count: u64,
+    limit: Option<Duration>,
+    progress: &Progress,
+) -> Result<Taken, RequestError> {
+    let Some(limit) = limit else {
+        return Ok(shared.splicing.take(from, count).await);
+    };
+    let mut since = Instant::now();
+    let taken = shared.splicing.take(from, count);
+    tokio::pin!(taken);
+    loop {
+        tokio::select! {
+            taken = &mut taken => return Ok(taken),
+            () = sleep_until(since + limit) => match progress.client_took.get() {
+                Some(took) if took > since => since = took,
+                _ => return Err(RequestError::TimedOut),
+            },
+        }
+    }
+}
+
+/// [`forward_to`] of what is in a pipe.
+async fn give_server(
+    shared: &Shared,
+    backend: usize,
+    pipe: hap_net::Pipe,
+    server: &SpliceHandle,
+    progress: &Progress,
+    reads: &mut bool,
+) -> Result<(), UploadError> {
+    let sent = |n| shared.states[backend].back.lock().spliced[1] += n as u64;
+    match splicing::give(pipe, server, || progress.server_timeout.get(), sent).await {
+        Ok(()) => Ok(()),
+        Err(Stuck::TimedOut) => Err(UploadError::ServerStalled),
+        Err(Stuck::Failed) => {
+            *reads = false;
+            Ok(())
+        }
+    }
+}
+
 /// Whether the response asks for an authentication which belongs to the
 /// connection, `NTLM` or `Negotiate`. C: http_ana.c: http_process_res_common
 fn ties_connection(status: u16, response: &Message) -> bool {
@@ -2205,6 +2327,14 @@ async fn receive_response<'r>(
     let mut server_since = Instant::now();
     let mut request_sent = false;
     let mut content = ResponseContent::new(backend);
+    let mut lane = Lane::new(shared.splicing.when(
+        &shared.proxies[stream.session.frontend],
+        backend,
+        Direction::Response,
+        true,
+    ));
+    let size = shared.global.tune.bufsize as usize;
+    let filled = size.saturating_sub(shared.global.tune.max_rewrite.max(0) as usize);
     let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
     if !content.done() {
         stream.enter_response_scope();
@@ -2711,15 +2841,74 @@ async fn receive_response<'r>(
         // One which has expired before the wait (`set-timeout` with a value
         // past 31 bits) does not look for what may still come.
         let expired = timeout == Some(Duration::ZERO);
+        // Where the body passes to an HTTP/1 client with nothing to look at it.
+        let spliced = (head_done
+            && rules.done
+            && filters
+                .as_ref()
+                .is_none_or(|f| filtered_head && !f.filters_data(Direction::Response))
+            && !expired
+            && lane.wants()
+            && stream.response.is_empty())
+        .then(|| source.splice_from().zip(client.splice_to()))
+        .flatten();
+        let mut timed_out = false;
+        if let Some(((from, left), (to, room))) = spliced {
+            let count = left.min(room);
+            let taken = parked!(tokio::select! {
+                biased;
+                taken = shared.splicing.take_before(&from, count, timeout, deadline) => Some(taken),
+                () = progress.changed.notified(), if waiting => None,
+            });
+            match taken {
+                None => continue,
+                Some(Some(Taken::Data(pipe))) => {
+                    server_since = Instant::now();
+                    let n = pipe.len();
+                    source.pass_body(n as u64);
+                    client.pass_body(n as u64);
+                    stream.record.bytes_out += n as u64;
+                    stream.sent.res_out += n as u64;
+                    stream.body_sizes[1] = source.body_len();
+                    lane.streamer.received(n, size, filled);
+                    shared.states[stream.backend].back.lock().spliced[0] += n as u64;
+                    let front = &shared.states[stream.session.frontend].front;
+                    let sent = |n| {
+                        front.lock().spliced[1] += n as u64;
+                        progress.client_took.set(Some(Instant::now()));
+                    };
+                    let done = source.is_done();
+                    let given = parked!(splicing::give(pipe, &to, || client_timeout, sent).await);
+                    given.map_err(|stuck| match stuck {
+                        Stuck::TimedOut => ResponseError::ClientTimeout(done),
+                        Stuck::Failed => ResponseError::ClientGone,
+                    })?;
+                    continue;
+                }
+                // Reading tells what has become of the server.
+                Some(Some(Taken::NoPipe | Taken::Unsupported | Taken::Closed)) => {
+                    lane.give_up();
+                    continue;
+                }
+                Some(Some(Taken::Failed(error))) => {
+                    source.failed(&error);
+                    return Err(ResponseError::ServerClosed);
+                }
+                Some(None) => timed_out = true,
+            }
+        }
         let read = parked!(tokio::select! {
             biased;
-            () = std::future::ready(()), if expired => Some(Err(ReadError::TimedOut)),
+            () = std::future::ready(()), if expired || timed_out => Some(Err(ReadError::TimedOut)),
             read = source.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
             () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,
         });
         match read {
-            Some(Ok(_)) => server_since = Instant::now(),
+            Some(Ok(n)) => {
+                server_since = Instant::now();
+                lane.streamer.received(n, size, filled);
+            }
             None => {}
             Some(Err(ReadError::TimedOut))
                 if content.expired() || content.wake().is_some_and(|at| at <= Instant::now()) => {}

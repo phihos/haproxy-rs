@@ -5,8 +5,8 @@
 use std::io;
 
 use hap_config::diag::Diagnostics;
-use hap_config::proxy::Caps;
 use hap_config::global::Global;
+use hap_config::proxy::Caps;
 
 /// The `maxconn` C always accepts to run with.
 const MIN_MAXCONN: i64 = 100;

@@ -570,11 +570,8 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     };
     let tunnel = stream.timeouts.tunnel(&backend.timeouts);
     let frontend = &shared.proxies[stream.session.frontend];
-    let when = [Direction::Request, Direction::Response].map(|from| {
-        shared
-            .splicing
-            .when(frontend, backend, from, false)
-    });
+    let when = [Direction::Request, Direction::Response]
+        .map(|from| shared.splicing.when(frontend, backend, from, false));
     let Some(pipe) = pipe(stream) else {
         return Next::End;
     };

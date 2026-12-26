@@ -188,6 +188,38 @@ impl Parser {
         }
     }
 
+    /// How many of the bytes which come next are all body, so that they may
+    /// pass without being read here; `u64::MAX` for as many as there are.
+    /// `None` where something of the framing is due.
+    pub fn body_left(&self) -> Option<u64> {
+        let flags = self.ctx.flags;
+        match self.state {
+            State::Data if flags.has(MsgFlags::CLEN) || flags.has(MsgFlags::CHNK) => {
+                Some(self.ctx.curr_len).filter(|&n| n != 0)
+            }
+            State::Data if !flags.has(MsgFlags::XFER_LEN) => Some(u64::MAX),
+            State::Tunnel => Some(u64::MAX),
+            _ => None,
+        }
+    }
+
+    /// `n` bytes of the body, no more than [`Parser::body_left`], have passed.
+    pub fn pass_body(&mut self, n: u64) {
+        let flags = self.ctx.flags;
+        if self.state != State::Data || !flags.has(MsgFlags::CLEN) && !flags.has(MsgFlags::CHNK) {
+            self.ctx.body_len += n;
+            return;
+        }
+        self.ctx.curr_len = self.ctx.curr_len.saturating_sub(n);
+        if self.ctx.curr_len == 0 {
+            self.state = if flags.has(MsgFlags::CLEN) {
+                State::Done
+            } else {
+                State::ChunkCrlf
+            };
+        }
+    }
+
     /// Switches to copying bytes as tunnel data, after an upgrade or a CONNECT.
     pub fn set_tunnel(&mut self) {
         self.state = State::Tunnel;

@@ -228,7 +228,8 @@ impl Pipe {
                 Poll::Pending => break,
             };
             let count = self.data;
-            match guard.try_io(|io| Ok(splice(&fds.read, None, io.get_ref(), None, count, flags)?)) {
+            match guard.try_io(|io| Ok(splice(&fds.read, None, io.get_ref(), None, count, flags)?))
+            {
                 Ok(Ok(0)) => guard.clear_ready(),
                 Ok(Ok(n)) => {
                     sent += n;
@@ -253,7 +254,11 @@ impl Drop for Pipe {
             return;
         };
         if self.data == 0 {
-            let mut free = self.pool.free.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut free = self
+                .pool
+                .free
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             free.push(fds);
             self.pool.kept.fetch_add(1, Ordering::Relaxed);
         }

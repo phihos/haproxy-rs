@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use hap_http::h1::{Hardening, MsgFlags, Parser};
 use hap_http::message::Message;
-use hap_net::Transport;
+use hap_net::{SpliceHandle, Transport};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::time::{Instant, timeout_at};
 
@@ -21,6 +21,8 @@ pub(super) enum Sink<'a> {
         exchange: Exchange,
         /// The head, written out already.
         head: Vec<u8>,
+        /// The server's socket, where it can be spliced.
+        splice: Option<&'a SpliceHandle>,
     },
     H2 {
         stream: &'a Handle,
@@ -38,6 +40,8 @@ pub(super) enum Source<'a> {
     H1 {
         reader: &'a mut Reader<ReadHalf<Transport>>,
         parser: &'a mut Parser,
+        /// The server's socket, where it can be spliced.
+        splice: Option<&'a SpliceHandle>,
     },
     H2 {
         stream: &'a Handle,
@@ -59,7 +63,7 @@ impl Source<'_> {
     /// most. An error is a response which cannot be taken.
     pub fn parse(&mut self, message: &mut Message, limit: usize) -> Result<Parsed, ()> {
         match self {
-            Source::H1 { reader, parser } => {
+            Source::H1 { reader, parser, .. } => {
                 let parsed = parser
                     .parse(&mut reader.buffer, message, limit)
                     .map_err(|_| ())?;
@@ -172,6 +176,35 @@ impl Source<'_> {
         match self {
             Source::H1 { parser, .. } => announced(parser),
             Source::H2 { .. } => 0,
+        }
+    }
+
+    /// The server's socket and how much of the body may be taken there past
+    /// the parser, which has nothing left to look at.
+    pub fn splice_from(&self) -> Option<(SpliceHandle, u64)> {
+        let Source::H1 {
+            reader,
+            parser,
+            splice,
+        } = self
+        else {
+            return None;
+        };
+        let left = parser.body_left()?;
+        Some((splice.filter(|_| reader.buffer.is_empty())?.clone(), left))
+    }
+
+    /// That many have been.
+    pub fn pass_body(&mut self, n: u64) {
+        if let Source::H1 { parser, .. } = self {
+            parser.pass_body(n);
+        }
+    }
+
+    /// The socket has failed a `splice()`.
+    pub fn failed(&mut self, error: &std::io::Error) {
+        if let Source::H1 { reader, .. } = self {
+            reader.failed(error);
         }
     }
 

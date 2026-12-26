@@ -14,7 +14,7 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::options::Flags;
 use hap_net::{Filled, Pipe, Pipes, SpliceHandle};
 use hap_sample::Direction;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// `MIN_RECV_AT_ONCE_ENOUGH`, without `tune.recv_enough`.
 const RECV_ENOUGH: usize = 7 * 1448;
@@ -35,8 +35,7 @@ impl Splicing {
     pub fn new(global: &Global, max_pipes: u32) -> Splicing {
         // `nosplice`, `tune.disable-fast-forward` and
         // `tune.disable-zero-copy-forwarding`.
-        let allowed =
-            global.splice && global.tune.fast_forward && global.tune.zero_copy_forwarding;
+        let allowed = global.splice && global.tune.fast_forward && global.tune.zero_copy_forwarding;
         let tune = &global.no_effect;
         Splicing {
             pipes: Pipes::new(max_pipes, global.tune.pipe_size),
@@ -101,6 +100,22 @@ impl Splicing {
         })
     }
 
+    /// [`Splicing::take`] with a limit of inactivity and a deadline; `None`
+    /// once either is past.
+    pub async fn take_before(
+        &self,
+        from: &SpliceHandle,
+        count: u64,
+        inactivity: Option<Duration>,
+        deadline: Option<Instant>,
+    ) -> Option<Taken> {
+        let idle = inactivity.map(|limit| Instant::now() + limit);
+        match deadline.into_iter().chain(idle).min() {
+            Some(at) => timeout_at(at, self.take(from, count)).await.ok(),
+            None => Some(self.take(from, count).await),
+        }
+    }
+
     pub fn idle_timer(&self) -> Duration {
         self.idle_timer
     }
@@ -120,7 +135,7 @@ pub(crate) async fn give(
             Some(limit) => timeout(limit, some).await.map_err(|_| Stuck::TimedOut)?,
             None => some.await,
         };
-        sent(taken.map_err(Stuck::Failed)?);
+        sent(taken.map_err(|_| Stuck::Failed)?);
     }
     Ok(())
 }
@@ -142,7 +157,37 @@ pub(crate) enum Taken {
 #[derive(Debug)]
 pub(crate) enum Stuck {
     TimedOut,
-    Failed(std::io::Error),
+    Failed,
+}
+
+/// One direction of an HTTP exchange.
+#[derive(Debug)]
+pub(crate) struct Lane {
+    when: When,
+    pub streamer: Streamer,
+}
+
+impl Lane {
+    pub fn new(when: When) -> Lane {
+        Lane {
+            when,
+            streamer: Streamer::default(),
+        }
+    }
+
+    /// Whether what comes next is to go through a pipe.
+    pub fn wants(&self) -> bool {
+        match self.when {
+            When::Never => false,
+            When::Always => true,
+            When::Streamer => self.streamer.fast(),
+        }
+    }
+
+    /// Splicing is not tried again for it.
+    pub fn give_up(&mut self) {
+        self.when = When::Never;
+    }
 }
 
 /// Under which condition one direction splices.

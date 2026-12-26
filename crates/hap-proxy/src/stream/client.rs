@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use hap_http::h1::Hardening;
 use hap_http::message::Message;
+use hap_net::SpliceHandle;
 
 /// What stops the request from being read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,10 +84,28 @@ pub trait Request {
     /// The `http-hardening` conditions met in the request so far, and the
     /// rules applied to it.
     fn hardening(&self) -> (Hardening, Hardening);
+
+    /// Where the body comes from and how many bytes of it may be taken there
+    /// past this reader, which holds none of them. Only HTTP/1 has any.
+    fn splice_from(&self) -> Option<(SpliceHandle, u64)> {
+        None
+    }
+
+    /// That many have been.
+    fn pass_body(&mut self, _n: u64) {}
 }
 
 /// The sending half of one exchange.
 pub trait Response {
+    /// Where the body goes and how many bytes of it may be written there past
+    /// this writer, which has none left to send. Only HTTP/1 has any.
+    fn splice_to(&self) -> Option<(SpliceHandle, u64)> {
+        None
+    }
+
+    /// That many are on their way.
+    fn pass_body(&mut self, _n: u64) {}
+
     /// Writes what `message` holds, which is left empty. `announced` is as
     /// [`Request::announced`], for the sender of the response.
     async fn send(

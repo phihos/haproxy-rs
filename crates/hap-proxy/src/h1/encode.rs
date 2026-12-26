@@ -166,6 +166,9 @@ pub struct Writer {
     pub server_name_at: Option<usize>,
     /// Bytes still to come of the chunk whose size has gone out.
     chunk_left: u64,
+    /// The data of a chunk has gone out past the writer, and the line end
+    /// which closes it goes with what follows.
+    crlf_due: bool,
     /// Data which follows the head may go straight from one connection to the
     /// other (C's fast-forwarding), which changes how a body shorter than
     /// announced fails.
@@ -200,6 +203,7 @@ impl Writer {
             server_name: None,
             server_name_at: None,
             chunk_left: 0,
+            crlf_due: false,
             fast_forward: true,
             cut: false,
             exhausted: false,
@@ -212,6 +216,42 @@ impl Writer {
         self.progress == Progress::Body
             && !self.skips_payload(ex)
             && (self.chunked() || has(self.flags, MsgFlags::CLEN) && self.remaining != 0)
+    }
+
+    /// How many bytes of the body may go out next without passing through
+    /// the writer; `None` where it has something to add first, or drops them.
+    pub fn body_room(&self, ex: &Exchange) -> Option<u64> {
+        match self.progress {
+            Progress::Tunnel => Some(u64::MAX),
+            Progress::Body if !self.skips_payload(ex) && !self.exhausted => {
+                if self.chunked() {
+                    Some(self.chunk_left).filter(|&n| n != 0)
+                } else if has(self.flags, MsgFlags::CLEN) {
+                    Some(self.remaining).filter(|&n| n != 0)
+                } else {
+                    Some(u64::MAX)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `n` bytes of the body, no more than [`Writer::body_room`], have gone
+    /// out past it.
+    pub fn pass_body(&mut self, n: u64) {
+        if self.progress != Progress::Body {
+            return;
+        }
+        if has(self.flags, MsgFlags::CLEN) {
+            self.remaining = self.remaining.saturating_sub(n);
+            if self.remaining == 0 {
+                self.progress = Progress::Done;
+            }
+        }
+        if self.chunked() {
+            self.chunk_left = self.chunk_left.saturating_sub(n);
+            self.crlf_due |= self.chunk_left == 0;
+        }
     }
 
     /// Whether the whole message has been written.
@@ -263,6 +303,9 @@ impl Writer {
         out: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
         let ended = message.eom();
+        if (ended || !message.is_empty()) && std::mem::take(&mut self.crlf_due) {
+            out.extend_from_slice(b"\r\n");
+        }
         // Whether an earlier call has written the head.
         let later = self.progress == Progress::Body;
         // Where the headers and the data of this call began: C gives up all

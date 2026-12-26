@@ -9,7 +9,7 @@ use std::time::Duration;
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, MsgFlags, Parser};
 use hap_http::message::Message;
-use hap_net::Transport;
+use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
 use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
@@ -27,6 +27,8 @@ pub struct Front {
     pub ignore_close: bool,
     pub reader: Reader<ReadHalf<Transport>>,
     pub writer: WriteHalf<Transport>,
+    /// The socket of both, where it can be spliced.
+    pub splice: Option<SpliceHandle>,
     /// Of the request being read.
     pub parser: Parser,
     pub exchange: Exchange,
@@ -54,6 +56,7 @@ impl Front {
             no_delay: false,
             reader,
             writer,
+            splice: None,
             parser,
             refused_body: false,
             exchange: Exchange::default(),
@@ -108,6 +111,7 @@ impl Client for Front {
             self.output.ws_key = key;
         }
         let request = H1Request {
+            splice: self.splice.as_ref(),
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
@@ -116,6 +120,7 @@ impl Client for Front {
             refused_body: &mut self.refused_body,
         };
         let response = H1Response {
+            splice: self.splice.as_ref(),
             io: &mut self.writer,
             exchange: &mut self.exchange,
             writer: &mut self.output,
@@ -165,6 +170,7 @@ fn streams_events(message: &Message) -> bool {
 }
 
 pub struct H1Request<'a> {
+    splice: Option<&'a SpliceHandle>,
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
@@ -273,12 +279,23 @@ impl Request for H1Request<'_> {
         self.parser.set_tunnel();
     }
 
+    fn splice_from(&self) -> Option<(SpliceHandle, u64)> {
+        let left = self.parser.body_left()?;
+        let from = self.splice.filter(|_| self.reader.buffer.is_empty())?;
+        Some((from.clone(), left))
+    }
+
+    fn pass_body(&mut self, n: u64) {
+        self.parser.pass_body(n);
+    }
+
     fn hardening(&self) -> (Hardening, Hardening) {
         self.parser.hardening_report()
     }
 }
 
 pub struct H1Response<'a> {
+    splice: Option<&'a SpliceHandle>,
     io: &'a mut WriteHalf<Transport>,
     exchange: &'a mut Exchange,
     writer: &'a mut Writer,
@@ -289,6 +306,15 @@ pub struct H1Response<'a> {
 }
 
 impl Response for H1Response<'_> {
+    fn splice_to(&self) -> Option<(SpliceHandle, u64)> {
+        let room = self.writer.body_room(self.exchange)?;
+        Some((self.splice?.clone(), room))
+    }
+
+    fn pass_body(&mut self, n: u64) {
+        self.writer.pass_body(n);
+    }
+
     async fn send(
         &mut self,
         message: &mut Message,
