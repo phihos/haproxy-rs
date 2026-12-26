@@ -84,6 +84,8 @@ pub struct Session {
     pub(crate) probe: Option<hap_net::Probe>,
     /// A PROXY protocol header has come (`CO_FL_RCVD_PROXY`).
     pub(crate) rcvd_proxy: bool,
+    /// What `attach-srv` asked for: the connection is to be a server's.
+    pub(crate) attach: Option<Box<crate::rhttp::Attach>>,
 }
 
 /// What carries the streams of a client (`fc_*`, `fs.*`). Those of `mode tcp`
@@ -522,6 +524,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         None => Mux::Either,
     };
     if switched.is_none() {
+        // Only a connection of HTTP/2 can be turned around (`MX_FL_REVERSABLE`):
+        // any other is closed without a word.
+        if mux != Mux::Http2 && session.attach.is_some() {
+            return;
+        }
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
             h2::run(shared, session, transport, Vec::new()).await;

@@ -12,11 +12,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::super::conn::{Config, Conn, Link, Phase};
+use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::State;
-use crate::runtime::Shared;
 use crate::runtime::counters::h2;
+use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::Server;
@@ -291,6 +291,48 @@ pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> 
     conn.server = Some(Box::new(State::new(&config, -1, place, None)));
     greet(&mut conn);
     spawn(shared, transport, conn, Demux::new(Vec::new()), Vec::new())
+}
+
+/// Makes a connection which a frontend had into one to a server, which waits
+/// for the first request among the idle ones ([`crate::rhttp`]). One which
+/// is not wanted there is told so and closed. What the peer was told as to a
+/// client stays: the streams it may have at once and their buffers.
+#[allow(clippy::too_many_arguments)]
+pub fn reversed(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    transport: Transport,
+    mut conn: Conn,
+    demux: Demux,
+    output: Vec<u8>,
+    lease: Lease,
+    max_reuse: i32,
+) {
+    let frontend = conn.config;
+    conn.config = Config {
+        streams: frontend.streams,
+        rx_buffers: frontend.rx_buffers,
+        ..Config::backend(shared)
+    };
+    // Our stream ids start over.
+    conn.max_id = 0;
+    let place = lease.place;
+    let state = State::new(&conn.config, max_reuse, place, Some(lease));
+    conn.server = Some(Box::new(state));
+    conn.count(h2::OPEN_CONNECTIONS);
+    conn.count(h2::CONNECTIONS);
+    let link: Link = Rc::new(RefCell::new(conn));
+    let server = Server::h2(shared, link.clone());
+    // It has not been used yet: `detached()` parks it or closes it.
+    server.detached(thread);
+    {
+        let mut conn = link.borrow_mut();
+        if conn.server.as_ref().is_none_or(|s| s.closing) {
+            conn.fail(ErrorCode::InternalError);
+            conn.goaway();
+        }
+    }
+    launch(&server, &link, transport, demux, output);
 }
 
 /// Takes up a connection which was waiting; `None` if it cannot be.

@@ -30,9 +30,10 @@ use crate::runtime::counters::h2;
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
 
-pub(crate) use conn::Link;
-use conn::{Config, Conn, ErrorCode, Phase};
-use demux::{Demux, Events, Parsing};
+use conn::{Config, ErrorCode, Phase};
+pub(crate) use conn::{Conn, Link, Turn};
+pub(crate) use demux::Demux;
+use demux::{Events, Parsing};
 use stream::Sending;
 
 pub use hap_http::h2::PREFACE;
@@ -179,10 +180,16 @@ pub(crate) async fn run(
     // `session_add_glitch_ctr`: what has been counted of them.
     let mut glitches_counted = 0;
     session.glitches = link.borrow().glitches.clone();
+    let attach = session.attach.take();
     {
         let mut conn = link.borrow_mut();
-        conn.count(h2::OPEN_CONNECTIONS);
-        conn.count(h2::CONNECTIONS);
+        // One which is to turn around is counted by the side it ends up on.
+        if attach.is_some() {
+            conn.turn = Turn::Asked;
+        } else {
+            conn.count(h2::OPEN_CONNECTIONS);
+            conn.count(h2::CONNECTIONS);
+        }
     }
     let wake = link.borrow().wake.clone();
     let (mut reader, mut writer) = tokio::io::split(transport);
@@ -198,7 +205,7 @@ pub(crate) async fn run(
     // C looks at a soft stop when it wakes the connection for it, and at each
     // event of the connection.
     let mut looks = true;
-    loop {
+    let turned = loop {
         let mut events = Events::default();
         {
             let mut conn = link.borrow_mut();
@@ -222,6 +229,9 @@ pub(crate) async fn run(
                 conn.goaway();
                 conn.phase = Phase::Failed;
             }
+        }
+        if link.borrow().turn == Turn::Now {
+            break true;
         }
         let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
         let mut lines = 0;
@@ -273,14 +283,14 @@ pub(crate) async fn run(
                 conn.abort_streams(conn.phase == Phase::Failed);
             }
             if conn.silent_drop.is_some() {
-                break;
+                break false;
             }
             let over = closed
                 || conn.phase == Phase::Failed
                 || conn.goaway_failed
                 || conn.streams.is_empty() && conn.reached_last_stream();
             if over && conn.attached == 0 && conn.pending() == 0 {
-                break;
+                break false;
             }
             if written == output.len() && !conn.out.is_empty() {
                 output = std::mem::take(&mut conn.out);
@@ -359,11 +369,23 @@ pub(crate) async fn run(
             }
             Event::TimedOut => {
                 time_out(&link, &mut demux, &mut reader, &mut writer, &timers).await;
-                break;
+                break false;
             }
         }
+    };
+    if turned && let Some(attach) = attach {
+        flush_counts(&shared, session.frontend, &link);
+        let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
+        conn.turn = Turn::No;
+        conn.writing = 0;
+        output.drain(..written);
+        output.append(&mut conn.out);
+        conn.writing = output.len();
+        let transport = reader.unsplit(writer);
+        crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
+        return;
     }
-    {
+    if attach.is_none() {
         let mut conn = link.borrow_mut();
         conn.counts[h2::OPEN_CONNECTIONS] -= 1;
     }

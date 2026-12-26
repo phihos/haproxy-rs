@@ -462,7 +462,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         .pool_conn_name
         .as_ref()
         .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
-        .map(|sample| sample.data.bytes().to_vec());
+        .map(|sample| sample.data.bytes().to_vec())
+        .filter(|name| !name.is_empty());
     let key = Key {
         address,
         port,
@@ -541,6 +542,13 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.count_connection(true);
         stream.observe(Observed::Connected);
         return Connected::To(upstream, true);
+    }
+    // The connections of a server of reverse HTTP come from its side only.
+    if key.address == Address::Rhttp {
+        stream.end(b"SC");
+        stream.count_redirected();
+        stream.slot = None;
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     }
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;

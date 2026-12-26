@@ -342,10 +342,11 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         mux: ClientMux::H1(0),
         probe: None,
         rcvd_proxy: false,
+        attach: None,
     };
     drop(arriving);
     // `silent-drop` closes as `reject` does: the connection says so.
-    if crate::tcp::handshake::admit(shared, &mut session).is_err() {
+    if crate::tcp::handshake::admit(shared, &mut session).is_err() || session.attach.is_some() {
         return Taken::Refused;
     }
     session::count(shared, &session);

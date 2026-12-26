@@ -11,7 +11,7 @@ use hap_http::header_list::{Checks, trailers_to_message};
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 
 use super::backend::receive;
-use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, Phase, Received, State};
+use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, Phase, Received, State, Turn};
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::idle::Place;
@@ -185,6 +185,10 @@ impl Demux {
             match step {
                 Step::Done => {}
                 Step::Wait | Step::Stop => break,
+            }
+            // What follows is for the other side of a reversed connection.
+            if conn.turn == Turn::Now {
+                break;
             }
             if self.frame.is_none() && at < self.buffer.len() {
                 if conn.current_type == frame_type::RST_STREAM && resets != 0 {
@@ -423,6 +427,9 @@ impl Demux {
                 }
                 conn.phase = Phase::Open;
                 conn.settings_ack();
+                if conn.turn == Turn::Asked {
+                    conn.turn = Turn::Now;
+                }
                 self.drop_frame(at, current)
             }
             frame_type::PING => {

@@ -96,6 +96,9 @@ pub struct Lease {
     /// Its task cannot leave its thread, as that of a QUIC connection cannot
     /// (`.takeover` of its mux).
     pub bound: bool,
+    /// The server's side has made it ([`crate::rhttp`]): it is kept beyond
+    /// those which may be needed (`conn_is_reverse`).
+    pub reversed: bool,
     _open: Open,
     used: Option<Used>,
 }
@@ -114,6 +117,7 @@ impl Lease {
             private,
             served: false,
             bound: false,
+            reversed: false,
             _open: Open::new(shared),
             used: None,
         };
@@ -434,13 +438,15 @@ impl Pool {
         };
         let mut found = of(&lists, thread.index).map(|at| (thread.index, at));
         // `pool-low-conn` keeps the few there are for their own threads while
-        // new ones can be had.
-        let kept = lists.idle + lists.safe < low && below_low(shared);
+        // new ones can be had, which those of reverse HTTP cannot.
+        let connects = key.address != Address::Rhttp;
+        let kept = connects && lists.idle + lists.safe < low && below_low(shared);
         if found.is_none() && shared.global.tune.idle_pool_shared && !kept {
-            let everyone = matches!(
-                shared.global.tune.idle_takeover,
-                Some(hap_config::global::Takeover::Full)
-            );
+            let everyone = !connects
+                || matches!(
+                    shared.global.tune.idle_takeover,
+                    Some(hap_config::global::Takeover::Full)
+                );
             let count = lists.threads.len();
             let next = lists.next_takeover.get(thread.group).copied().unwrap_or(0);
             let others = (0..count).map(|at| (next + at) % count.max(1));
@@ -781,7 +787,8 @@ fn list(
         // needed.
         let first = !entries.iter().any(|e| e.kind == Kind::Safe)
             && (safe || !entries.iter().any(|e| e.kind == Kind::Idle));
-        let needed = room && used + idle <= used.max(need) + settings.pool_low_conn;
+        let needed =
+            room && (lease.reversed || used + idle <= used.max(need) + settings.pool_low_conn);
         if !first && !needed {
             return None;
         }

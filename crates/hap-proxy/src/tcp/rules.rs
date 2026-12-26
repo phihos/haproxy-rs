@@ -187,6 +187,9 @@ pub fn run(
                     crate::filters::set_bandwidth_limit(proxy, rule, options, stream);
                 }
                 Action::Allow => return stream.interrupted(rule, Verdict::Accept),
+                Action::AttachSrv { server, name } => {
+                    crate::rhttp::attach_srv(stream, server, name.as_deref());
+                }
                 Action::Reject => return stream.interrupted(rule, Verdict::Reject),
                 Action::Close => return stream.interrupted(rule, Verdict::CloseServer),
                 Action::SilentDrop { rst_ttl } => {

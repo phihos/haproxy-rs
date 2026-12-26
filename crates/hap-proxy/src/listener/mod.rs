@@ -668,6 +668,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 mux: ClientMux::H1(0),
                 probe: Some(transport.probe()),
                 rcvd_proxy: false,
+                attach: None,
             };
             spawn_local(async move {
                 let mut run = pin!(session::run(shared, session, bind, transport));

@@ -27,7 +27,7 @@ use crate::server::mux::{Listing, Multiplexed, Server};
 pub use super::conn::Link;
 pub(crate) use handle::probe;
 pub use handle::{Handle, Taken};
-pub use task::{Parked, Pending, resume, start_check, start_connecting};
+pub use task::{Parked, Pending, resume, reversed, start_check, start_connecting};
 
 /// What only a connection to a server has.
 pub struct State {

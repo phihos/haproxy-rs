@@ -323,6 +323,9 @@ pub struct Conn {
     pub counts: [i64; H2_COUNTERS],
     /// What only a connection to a server has.
     pub server: Option<Box<super::backend::State>>,
+    /// Whether the peer's SETTINGS turn the connection around
+    /// ([`crate::rhttp`]).
+    pub turn: Turn,
 }
 
 impl Conn {
@@ -367,6 +370,7 @@ impl Conn {
             stream_output: false,
             counts: [0; H2_COUNTERS],
             server: None,
+            turn: Turn::No,
             config,
         }
     }
@@ -734,3 +738,14 @@ impl Conn {
 
 /// What the demultiplexer and the streams of a connection share.
 pub type Link = Rc<RefCell<Conn>>;
+
+/// The reversal of a connection (`conn->reverse`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Turn {
+    #[default]
+    No,
+    /// At the peer's next SETTINGS.
+    Asked,
+    /// Its SETTINGS are in: no further frame is looked at before.
+    Now,
+}

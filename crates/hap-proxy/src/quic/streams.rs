@@ -429,6 +429,7 @@ mod tests {
             mux: ClientMux::H1(0),
             probe: None,
             rcvd_proxy: false,
+            attach: None,
         };
         let h3 = h3::Connection::new(
             false,

@@ -453,6 +453,7 @@ fn is_served(action: &Action) -> bool {
         Action::Allow
             | Action::Reject
             | Action::Close
+            | Action::AttachSrv { .. }
             | Action::ExpectProxy
             | Action::ExpectNetscalerCip
             | Action::SetVar { .. }

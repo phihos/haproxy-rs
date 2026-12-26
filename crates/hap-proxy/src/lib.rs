@@ -50,6 +50,7 @@ pub use lua::{Mailers, config_world, mailers};
 mod persistence;
 mod quic;
 mod resolvers;
+mod rhttp;
 mod ring;
 mod runtime;
 mod server;

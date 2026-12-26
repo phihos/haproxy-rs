@@ -344,7 +344,8 @@ impl Stream<'_> {
         });
     }
 
-    /// The server has redirected the request (`http_perform_server_redirect`).
+    /// The server has redirected the request (`http_perform_server_redirect`),
+    /// or is one which nothing can connect to.
     pub(crate) fn count_redirected(&self) {
         let now = self.shared.clock.now();
         self.server_counters(|counters| {

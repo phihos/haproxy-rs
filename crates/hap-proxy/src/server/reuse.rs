@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::persistence::Reuse;
+use hap_core::addr::Address;
 use hap_net::Transport;
 
 use super::idle::{self, Key, Lease, Place, Private, Taken, Wanted};
@@ -82,7 +83,12 @@ async fn shared_one(
     } = demand;
     let proxy = &shared.proxies[place.backend];
     let settings = &proxy.servers[place.server].settings;
-    let reuse = proxy.persistence.reuse;
+    // Nothing but reuse reaches a server of reverse HTTP (`be_reuse_mode`).
+    let reuse = if key.address == Address::Rhttp {
+        Reuse::Always
+    } else {
+        proxy.persistence.reuse
+    };
     if reuse == Reuse::Never {
         return None;
     }
