@@ -112,6 +112,12 @@ reg-tests/converter/url_dec.vtc
 reg-tests/converter/url_enc.vtc
 reg-tests/converter/when_debug.vtc
 reg-tests/converter/word.vtc
+reg-tests/decompression/basic.vtc
+reg-tests/decompression/headers.vtc
+reg-tests/decompression/http.vtc
+reg-tests/decompression/http_large_cl.vtc
+reg-tests/decompression/http_recompression.vtc
+reg-tests/decompression/tcp.vtc
 reg-tests/filters/bwlim-trailers.vtc
 reg-tests/filters/config-mode.vtc
 reg-tests/filters/defaults-inheritance.vtc
