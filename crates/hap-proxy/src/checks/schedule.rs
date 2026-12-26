@@ -3,6 +3,8 @@
 //! C: check.c: process_chk_conn(), start_checks(), set_server_check_status(),
 //! check_notify_failure(), check_notify_success(), check_notify_stopping()
 
+use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -257,7 +259,7 @@ async fn task(
     kind: Kind,
     thread: ThreadInfo,
     first: Instant,
-    running: Option<std::rc::Rc<Semaphore>>,
+    running: Option<Rc<Semaphore>>,
 ) {
     let health = shared.states[server.0].servers[server.1].check(kind);
     let mut due = first;
@@ -328,8 +330,7 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         .filter(|&i| i >= 1000)
         .min()
         .unwrap_or(0);
-    let limit = shared.global.tune.max_checks_per_thread;
-    let running = (limit != 0).then(|| std::rc::Rc::new(Semaphore::new(limit as usize)));
+    let running = running(shared);
     let now = Instant::now();
     let threads = u64::from(shared.threads.max(1));
     for (position, &(server, kind)) in servers.iter().enumerate() {
@@ -349,6 +350,20 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         let task = task(shared.clone(), server, kind, thread, first, running.clone());
         spawn_local(task);
     }
+}
+
+/// What `tune.max-checks-per-thread` leaves this thread to run at once, the
+/// same for every check it has.
+fn running(shared: &Shared) -> Option<Rc<Semaphore>> {
+    thread_local! {
+        static RUNNING: OnceCell<Option<Rc<Semaphore>>> = const { OnceCell::new() };
+    }
+    let limit = shared.global.tune.max_checks_per_thread;
+    RUNNING.with(|running| {
+        running
+            .get_or_init(|| (limit != 0).then(|| Rc::new(Semaphore::new(limit as usize))))
+            .clone()
+    })
 }
 
 /// Asks for the task of a server added at run time.
@@ -372,7 +387,8 @@ pub async fn added(shared: Arc<Shared>, thread: ThreadInfo) {
             for (_, kind) in kinds.into_iter().filter(|&(has, _)| has) {
                 let wait = Duration::from_millis(interval(&shared, server, kind).into());
                 let first = Instant::now() + wait;
-                spawn_local(task(shared.clone(), server, kind, thread, first, None));
+                let limit = running(&shared);
+                spawn_local(task(shared.clone(), server, kind, thread, first, limit));
             }
         }
     }

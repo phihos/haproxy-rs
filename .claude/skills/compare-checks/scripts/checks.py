@@ -12,7 +12,7 @@ A case file defines CASES, a list of dicts:
              function (number, seconds since start) -> list of steps
     seconds  how long the proxy runs
     cli      [(seconds, command)], answers are compared
-    requests [(seconds, path)] sent to {fe}, the address of a frontend the config binds; what
+    requests [(seconds, path)], or with a body to POST a third item, sent to {fe}, the address of a frontend the config binds; what
              the client gets is compared
     options  extra lines of `defaults` (default: log-health-checks)
     global   extra lines of `global`
@@ -155,12 +155,15 @@ def command(path, text):
             out += data
 
 
-def get(address, path):
-    """The status line of one request."""
+def get(address, path, body=None):
+    """The status line of one request: a GET, or a POST of `body`."""
     host, port = address.split(':')
     try:
         with socket.create_connection((host, int(port)), 3) as s:
-            s.sendall(('GET %s HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n' % path).encode())
+            head = 'GET %s' if body is None else 'POST %s'
+            more = '' if body is None else 'content-length: %d\r\n' % len(body)
+            s.sendall(((head + ' HTTP/1.1\r\nhost: x\r\nconnection: close\r\n%s\r\n%s') % (
+                path, more, body or '')).encode())
             return s.recv(4096).split(b'\r\n')[0].decode()
     except OSError as e:
         return type(e).__name__
@@ -186,7 +189,7 @@ def run(case, binary):
         proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'], stdout=log, stderr=log)
         answers = []
         acts = [(at, 'cli', text) for at, text in case.get('cli', [])]
-        acts += [(at, 'get', path) for at, path in case.get('requests', [])]
+        acts += [(at, 'get', request) for at, *request in case.get('requests', [])]
         try:
             for at, kind, text in sorted(acts, key=lambda c: c[0]):
                 time.sleep(max(0, start + at - time.monotonic()))
@@ -194,7 +197,7 @@ def run(case, binary):
                     if kind == 'cli':
                         answers.append((text, command(tmp + '/sock', text)))
                     else:
-                        answers.append(('GET ' + text, get(fields['fe'], text)))
+                        answers.append(('request ' + ' '.join(text), get(fields['fe'], *text)))
             time.sleep(max(0, start + case.get('seconds', 1.0) - time.monotonic()))
         finally:
             proc.send_signal(signal.SIGKILL)

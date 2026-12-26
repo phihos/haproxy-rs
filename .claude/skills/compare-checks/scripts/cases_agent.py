@@ -86,3 +86,110 @@ for name, plans in [
         name=name, seconds=1.75, servers={'s1': plan},
         config='backend b\n  server s {s1} agent-check agent-port {s1port} agent-inter 400ms\n',
         cli=[(t, STAT) for t in (0.2, 0.6, 1.0, 1.4)] + [(1.45, STATE)]))
+
+
+# The commands of the CLI.
+def lines(line):
+    def plan(n, at):
+        return [('send', line), ('close',)]
+    return plan
+
+
+def commands(*list_):
+    """The commands 0.1s apart from 0.3s on, each followed by nothing."""
+    return [(0.3 + i * 0.1, c) for i, c in enumerate(list_)]
+
+
+def cli_case(name, cli, seconds=None, line=b'up\n', server='', config=None, more='', **extra):
+    seconds = seconds or cli[-1][0] + 0.3
+    text = config or ('backend b\n%s  server s {s1} agent-check agent-port {s1port} '
+                      'agent-inter 400ms %s\n' % (more, server))
+    CASES.append(dict(name=name, config=text, servers={'s1': lines(line)}, seconds=seconds,
+                      cli=cli, **extra))
+
+
+SRV = 'set server b/s '
+cli_case('cli-agent', commands(
+    SRV + 'agent', SRV + 'agent sideways', SRV + 'agent UP', SRV + 'agent down', STAT, STATE,
+    SRV + 'agent up', STAT, 'disable agent b/s', STAT, STATE, SRV + 'agent up',
+    SRV + 'agent-send x', SRV + 'agent-port 1', SRV + 'agent-addr 127.0.0.1', 'enable agent b/s',
+    STAT), server='agent-inter 30s')
+cli_case('cli-agent-usage', commands(
+    'disable agent', 'disable agent b', 'disable agent b/x', 'disable agent x/s',
+    'enable agent', 'enable agent b/x', 'help', SRV + 'agent-addr', SRV + 'agent-port',
+    SRV + 'agent-send', STATE))
+cli_case('cli-no-agent', commands(
+    SRV + 'agent up', SRV + 'agent-send x', SRV + 'agent-port 1', SRV + 'agent-addr 127.0.0.1',
+    'enable agent b/s', 'disable agent b/s', STAT, STATE), config='backend b\n  server s {s1}\n')
+cli_case('cli-agent-send', commands(
+    SRV + 'agent-send hello\\n', SRV + 'agent-send', STATE, SRV + 'agent-send bye'),
+    seconds=2.2)
+cli_case('cli-agent-send-added', commands(SRV + 'agent-send hello\\n'), seconds=1.2)
+cli_case('cli-agent-addr', commands(
+    SRV + 'agent-port x', SRV + 'agent-port -1', SRV + 'agent-port 65536', SRV + 'agent-port 1x',
+    SRV + 'agent-addr nowhere.invalid', SRV + 'agent-addr 127.0.0.2 port x',
+    SRV + 'agent-addr 127.0.0.2 port', SRV + 'agent-addr 127.0.0.2 prot 5', STATE,
+    SRV + 'agent-addr localhost port 9', STATE, SRV + 'agent-port 7', STATE), line=b'down\n')
+cli_case('cli-agent-moved', commands(SRV + 'agent-port 1', STAT) + [(1.3, STAT), (1.35, STATE)])
+cli_case('cli-maint-up', commands(
+    SRV + 'state maint', STAT, SRV + 'state ready', STAT, STATE), line=b'down\n',
+    seconds=1.6)
+cli_case('cli-maint-down-agent', commands(
+    SRV + 'agent down', SRV + 'state maint', STAT, SRV + 'state ready', STAT, SRV + 'agent up',
+    STAT, STATE), server='agent-inter 30s')
+cli_case('cli-drain', commands(
+    SRV + 'state drain', STAT, SRV + 'agent down', STAT, SRV + 'agent up', STAT,
+    SRV + 'state ready', STAT), server='agent-inter 30s')
+cli_case('cli-health-on-agent-only', commands(
+    SRV + 'health down', STAT, STATE, SRV + 'health up', STAT, 'disable health b/s',
+    'enable health b/s', STAT), server='agent-inter 30s')
+
+# A health check next to the agent check.
+BOTH = ('backend b\n  server s {s1} check inter 400ms fall 2 rise 2 agent-check '
+        'agent-port {s1port} agent-inter 400ms\n')
+ALL = 'show stat b 4 -1 typed'
+cli_case('both-agent-down', commands(STAT, STATE, SRV + 'agent up', STAT) + [(1.2, STAT)],
+         config=BOTH, line=b'down\n')
+cli_case('both-health-forced', commands(
+    SRV + 'health down', STAT, STATE, SRV + 'agent down', STAT, SRV + 'health up', STAT,
+    SRV + 'agent up', STAT, STATE), config=BOTH.replace('400ms', '30s'))
+cli_case('both-health-stopping', commands(
+    SRV + 'health stopping', STAT, SRV + 'agent up', STAT, SRV + 'agent down', STAT,
+    SRV + 'agent up', STAT), config=BOTH.replace('400ms', '30s'))
+cli_case('both-disable', commands(
+    SRV + 'agent down', 'disable agent b/s', STAT, SRV + 'health up', STAT, STATE,
+    'enable agent b/s', STAT, 'disable health b/s', STAT, STATE),
+    config=BOTH.replace('400ms', '30s'))
+cli_case('tracked-agent', commands(
+    SRV + 'agent down', STAT, 'show stat b 4 -1', STATE, SRV + 'agent up', STAT),
+    config='backend b\n  server s {s1} agent-check agent-port {s1port} agent-inter 30s\n'
+           '  server t {s1} track b/s\n')
+
+# Servers added at run time.
+ADD = 'experimental-mode on; add server b/n {s1} '
+cli_case('added-agent', commands(
+    ADD + 'agent-check agent-port {s1port} agent-inter 400ms agent-send hi\\n',
+    'show stat b 4 -1', STATE, 'enable agent b/n', 'set server b/n state ready') +
+    [(1.3, 'show stat b 4 -1'), (1.35, STATE), (1.4, 'set server b/n agent down'),
+     (1.45, 'show stat b 4 -1'), (1.5, 'set server b/n state maint'),
+     (1.55, 'del server b/n'), (1.65, 'show stat b 4 -1')],
+    config='backend b\n  server s {s1}\n', line=b'up\n')
+cli_case('added-agent-usage', commands(
+    ADD + 'agent-check', ADD + 'agent-check agent-port x', ADD + 'agent-inter 1s',
+    ADD + 'agent-port 1', 'show stat b 4 -1', ADD.replace('/n', '/m') + 'agent-send x',
+    'show stat b 4 -1', STATE), config='backend b\n  server s {s1}\n')
+
+# The buttons of the statistics page.
+PAGE = ('frontend st\n  bind {fe}\n  stats enable\n  stats uri /\n  stats admin if TRUE\n'
+        'backend b\n  server s {s1} agent-check agent-port {s1port} agent-inter 30s\n'
+        '  server t {s1}\n')
+for name, actions in [('page-disable', ['dagent', 'eagent']), ('page-force', ['adown', 'arunn']),
+                      ('page-disabled-force', ['dagent', 'adown', 'eagent', 'arunn'])]:
+    requests, cli = [], []
+    for i, action in enumerate(actions):
+        # To the server with an agent, to the one without, and to both.
+        for j, servers in enumerate(['s=s', 's=t', 's=s&s=t']):
+            at = 0.3 + i * 0.3 + j * 0.1
+            requests.append((at, '/', '%s&action=%s&b=b' % (servers, action)))
+            cli += [(at + 0.03, STAT), (at + 0.05, STATE)]
+    cli_case(name, cli, config=PAGE, requests=requests)
