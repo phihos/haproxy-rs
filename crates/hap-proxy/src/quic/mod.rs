@@ -412,7 +412,7 @@ pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
     let conn = link.try_borrow().ok()?;
     let app = conn.app.as_ref();
     Some(MuxFacts {
-        http: Some(3),
+        http: Some(conn.quic.http_major()),
         id: i64::try_from(id).unwrap_or(i64::MAX),
         abort: app.and_then(|a| a.streams.get(&id)).and_then(|s| s.abort),
         streams: app.map_or(0, |a| a.attached as u32),

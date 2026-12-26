@@ -982,12 +982,12 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
 pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
     let conn = link.try_borrow().ok()?;
     Some(MuxFacts {
-        http: Some(3),
+        http: Some(conn.quic.http_major()),
         id: i64::try_from(id).unwrap_or(i64::MAX),
         abort: conn.streams.get(&id).and_then(|s| s.abort),
         streams: u32::try_from(conn.streams.len()).unwrap_or(u32::MAX),
-        // The server may open none towards us.
-        limit: 0,
+        // None over QUIC, but QMux lets the server open some.
+        limit: u32::try_from(conn.quic.streams_ref().bidi_window()).unwrap_or(u32::MAX),
     })
 }
 
