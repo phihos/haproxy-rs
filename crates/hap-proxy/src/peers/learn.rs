@@ -240,18 +240,25 @@ fn learn_data(
                         return Err(Malformed);
                     }
                     let slot = &mut peer_dictionary[number as usize - 1];
+                    let mut back = 0;
                     if content.left() != 0 {
                         let length = int(&mut content)?;
-                        if length > content.left() as u64 || length + 1 >= bufsize {
+                        // A length of all ones names nothing and steps back
+                        // by one byte.
+                        let text = if length == u64::MAX {
+                            back = 1;
+                            &[]
+                        } else if length > content.left() as u64 || length + 1 >= bufsize {
                             return Err(Malformed);
-                        }
-                        let text = content.bytes(length as usize).ok_or(Malformed)?;
+                        } else {
+                            content.bytes(length as usize).ok_or(Malformed)?
+                        };
                         // A C string.
                         let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
                         *slot = Some(text[..end].into());
                     }
                     // What the value does not use is read as what follows.
-                    cursor.seek(start + content.position());
+                    cursor.seek(start + content.position() - back);
                     if let Some(found) = slot
                         && !ignore
                     {
