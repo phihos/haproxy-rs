@@ -298,10 +298,13 @@ async fn drive(
             // The stream of C stays until the server says something or closes, or the timeout of the
             // script has passed.
             if !ended {
+                // There may be many of these, for a long time.
+                drop((buffer, piece));
+                let mut one = [0];
                 let deadline =
                     now.map(|millis| Instant::now() + Duration::from_millis(millis.into()));
                 tokio::select! {
-                    _ = reader.read(&mut buffer) => {}
+                    _ = reader.read(&mut one) => {}
                     () = until(deadline) => {}
                 }
             }
