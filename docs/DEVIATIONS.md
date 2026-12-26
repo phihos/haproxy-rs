@@ -69,7 +69,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   handshake although `crt-ignore-err` ignores its size (`tls-algorithms-rest`).
 - Samples of connections to servers (`tls-details`): `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`; `bc_err` does not
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
-- Statistics page (`samples-connection`): the process part always says `maxpipes = 0`, `current pipes = 0/0`, `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
+- Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
 - Health checks (`checks-details`): `check-reuse-pool` and `set-var-from-map` in check rules refuse the start, checks over FastCGI (`fastcgi`) too. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
