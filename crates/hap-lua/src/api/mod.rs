@@ -16,6 +16,7 @@ mod http;
 mod httpclient;
 mod load;
 mod map;
+mod patref;
 mod proxy;
 mod queue;
 mod run;
@@ -25,6 +26,7 @@ mod states;
 mod stktable;
 mod trace;
 mod txn;
+mod util;
 mod world;
 
 #[cfg(test)]
@@ -332,6 +334,14 @@ pub trait Host {
     }
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         None
+    }
+    /// The pattern file `core.get_patref` names, among those loaded (`pat_ref_lookup`).
+    fn pattern_file(&mut self, _name: &[u8]) -> Option<Arc<hap_sample::pattern::File>> {
+        None
+    }
+    /// `tune.bufsize`, which bounds what a regex of a script looks at.
+    fn bufsize(&mut self) -> usize {
+        16384
     }
     /// Runs the task a function has registered, on the calling thread.
     fn spawn(&mut self, _task: Coroutine) {}

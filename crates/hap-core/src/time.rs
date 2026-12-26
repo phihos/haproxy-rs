@@ -231,6 +231,19 @@ fn asctime_date(mut text: Cursor<'_>) -> Option<Tm> {
     Some(tm)
 }
 
+/// `parse_imf_date()`, `parse_rfc850_date()` and `parse_asctime_date()`: one form only.
+pub fn parse_imf_date(text: &[u8]) -> Option<Tm> {
+    imf_date(Cursor(text))
+}
+
+pub fn parse_rfc850_date(text: &[u8]) -> Option<Tm> {
+    rfc850_date(Cursor(text))
+}
+
+pub fn parse_asctime_date(text: &[u8]) -> Option<Tm> {
+    asctime_date(Cursor(text))
+}
+
 /// `parse_http_date()`: any of the three forms of RFC 7231, in UTC. Anything
 /// may follow. Numbers are not checked against the calendar.
 pub fn parse_http_date(text: &[u8]) -> Option<Tm> {

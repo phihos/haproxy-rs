@@ -18,6 +18,10 @@ pub trait World: Send + Sync {
     fn server_address(&self, _proxy: usize, _server: usize) -> Option<Vec<u8>> {
         None
     }
+    /// The fields of `show info` which have a value, by name; `None` if this world cannot say.
+    fn info(&self) -> Option<Vec<(&'static str, Stat)>> {
+        None
+    }
     /// The statistics of a proxy or of what belongs to it, by column; `None` if this world cannot say.
     fn stats(&self, _proxy: usize, _object: Object) -> Option<Vec<(&'static str, Stat)>> {
         None

@@ -71,15 +71,20 @@ pub(super) fn class(
     }
     let class = lua.create_table(0, 4)?;
     fill(lua, class)?;
+    set_tostring(lua, class, name)?;
+    lua.set_field(registry, name, Value::Table(class))?;
+    Ok(class)
+}
+
+/// `hlua_register_metatable`: what `tostring` says of an object of the class.
+pub(super) fn set_tostring(lua: &mut Lua, class: TableRef, name: &str) -> Result<(), LuaError> {
     let text = format!("HAProxy class {name}");
     let tostring = lua.create_function(Vec::new(), move |lua| {
         let text = lua.new_string(&text)?;
         lua.push(text)?;
         Ok(Action::Return(1))
     })?;
-    lua.set_field(class, "__tostring", tostring)?;
-    lua.set_field(registry, name, Value::Table(class))?;
-    Ok(class)
+    lua.set_field(class, "__tostring", tostring)
 }
 
 /// A table of the class `class` with `held` at 0.
@@ -270,6 +275,17 @@ fn stats(lua: &mut Lua, data: &Shared, proxy: usize, object: Object, name: &str)
     let Some(columns) = world(data).stats(proxy, object) else {
         return Err(lua.error_from_host(not_served(name)));
     };
+    let table = stat_table(lua, columns)?;
+    // The script gives way to others at once.
+    lua.yield_soon();
+    returns(lua, Value::Table(table))
+}
+
+/// A table of statistics by the names of their columns (`hlua_fcn_pushfield`).
+pub(super) fn stat_table(
+    lua: &mut Lua,
+    columns: Vec<(&'static str, Stat)>,
+) -> Result<TableRef, LuaError> {
     let table = lua.create_table(0, 0)?;
     for (name, value) in columns {
         let value = match value {
@@ -282,9 +298,7 @@ fn stats(lua: &mut Lua, data: &Shared, proxy: usize, object: Object, name: &str)
         };
         lua.set_field(table, name, value)?;
     }
-    // The script gives way to others at once.
-    lua.yield_soon();
-    returns(lua, Value::Table(table))
+    Ok(table)
 }
 
 fn server_stats(lua: &mut Lua, data: &Shared) -> Outcome {

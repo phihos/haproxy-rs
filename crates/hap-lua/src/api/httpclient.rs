@@ -128,6 +128,7 @@ fn class(lua: &mut Lua, data: &Shared) -> Result<TableRef, LuaError> {
     let class = lua.create_table(0, 1)?;
     let index = lua.create_table(0, 5)?;
     lua.set_field(class, "__index", Value::Table(index))?;
+    super::proxy::set_tostring(lua, class, "HTTPClient")?;
     let methods: [(&str, Method); 5] = [
         ("get", get),
         ("head", head),

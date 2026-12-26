@@ -3,6 +3,7 @@
 use hap_sample::Keywords;
 
 use super::core::{self, Method, Outcome, add, c_string, check_args, not_served, nothing};
+use super::proxy::set_tostring;
 use super::{
     Reply, Scalar, Shared, applet, c_bytes, channel, filter, http, lock, run::act, samples,
 };
@@ -665,6 +666,7 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
         ("Alert", alert),
     ];
     let txn = class(lua, data, &methods)?;
+    set_tostring(lua, txn, "TXN")?;
     let txn = lua.create_ref(Value::Table(txn))?;
     let reply_methods: [(&str, Method); 4] = [
         ("set_status", set_status),
@@ -675,15 +677,22 @@ pub(crate) fn open(lua: &mut Lua, data: &Shared, keywords: &Keywords) -> Result<
     let reply = class(lua, data, &reply_methods)?;
     let reply = lua.create_ref(Value::Table(reply))?;
     let http = class(lua, data, &http::METHODS)?;
+    set_tostring(lua, http, "HTTP")?;
     let http = lua.create_ref(Value::Table(http))?;
     let (fetches, converters) = samples::classes(lua, data, keywords)?;
+    set_tostring(lua, fetches, "Fetches")?;
     let fetches = lua.create_ref(Value::Table(fetches))?;
+    set_tostring(lua, converters, "Converters")?;
     let converters = lua.create_ref(Value::Table(converters))?;
     let channel = class(lua, data, &channel::METHODS)?;
+    set_tostring(lua, channel, "Channel")?;
     let channel = lua.create_ref(Value::Table(channel))?;
     let message = class(lua, data, &filter::METHODS)?;
+    set_tostring(lua, message, "HTTPMessage")?;
     let message = lua.create_ref(Value::Table(message))?;
     let applets = applet::classes(lua, data)?;
+    set_tostring(lua, applets.tcp, "AppletTCP")?;
+    set_tostring(lua, applets.http, "AppletHTTP")?;
     let applet_tcp = lua.create_ref(Value::Table(applets.tcp))?;
     let applet_http = lua.create_ref(Value::Table(applets.http))?;
     Ok(Classes {

@@ -312,16 +312,6 @@ fn now(_: &mut Lua, _: &Shared) -> Outcome {
     })))
 }
 
-fn http_date(lua: &mut Lua, _: &Shared) -> Outcome {
-    let text = lua.check_string(1)?;
-    let time = hap_core::time::parse_http_date(&text).map(|tm| hap_core::time::timegm(&tm));
-    match time {
-        // C's `(int)time`
-        Some(time) if time != -1 => returns(lua, Value::Int(i64::from(time as i32))),
-        _ => returns(lua, Value::Nil),
-    }
-}
-
 fn tokenize(lua: &mut Lua, _: &Shared) -> Outcome {
     let text = c_string(lua, 1)?;
     let separators = c_string(lua, 2)?;
@@ -651,7 +641,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     for (level, name) in LEVELS.iter().enumerate() {
         constant(lua, core, name, level as i64)?;
     }
-    let functions: [(&str, Method); 33] = [
+    let functions: [(&str, Method); 32] = [
         ("register_init", register_init),
         ("register_task", register_task),
         ("register_fetches", register_fetches),
@@ -678,7 +668,6 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         ("Alert", alert),
         ("done", done),
         ("now", now),
-        ("http_date", http_date),
         ("tokenize", tokenize),
         ("concat", concat::new),
         ("queue", queue::new),
@@ -690,6 +679,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         add(lua, data, core, name, function)?;
     }
     proxy::open(lua, data, core)?;
+    super::util::open(lua, data, core)?;
 
     let table = lua.create_table(0, 9)?;
     lua.set_global("act", Value::Table(table))?;

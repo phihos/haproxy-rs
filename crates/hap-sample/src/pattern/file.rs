@@ -577,8 +577,13 @@ impl File {
 
     /// Gives every entry with this key the value (`set map`).
     pub fn set_value(&self, key: &[u8], value: &[u8]) -> Result<(), SetError> {
+        let current = self.lock().current;
+        self.set_value_in(current, key, value)
+    }
+
+    /// [`File::set_value`] in the generation `generation` (`pat_ref_gen_set`).
+    pub fn set_value_in(&self, current: u32, key: &[u8], value: &[u8]) -> Result<(), SetError> {
         let mut contents = self.lock();
-        let current = contents.current;
         let found = contents.generations.get(&current);
         let ids = found
             .and_then(|g| g.by_key.get(key))
@@ -626,8 +631,13 @@ impl File {
     /// Removes the first entry with this key (`del map`, `del-acl`). False if
     /// there is none.
     pub fn delete_key(&self, key: &[u8]) -> bool {
+        let current = self.lock().current;
+        self.delete_key_in(current, key)
+    }
+
+    /// [`File::delete_key`] in the generation `generation` (`pat_ref_gen_delete`).
+    pub fn delete_key_in(&self, current: u32, key: &[u8]) -> bool {
         let mut contents = self.lock();
-        let current = contents.current;
         let found = contents.generations.get(&current);
         match found.and_then(|g| g.by_key.get(key)?.first()) {
             Some(id) => contents.remove(current, id),
@@ -668,6 +678,36 @@ impl File {
         }
         contents.current = generation;
         Some(contents.purge(first, last))
+    }
+
+    /// The value of the first entry of `generation` with this key (`pat_ref_gen_find_elt`); `Some(None)`
+    /// for an entry without one.
+    pub fn find_in(&self, generation: u32, key: &[u8]) -> Option<Option<Text>> {
+        let contents = self.lock();
+        let found = contents.generations.get(&generation)?;
+        let id = found.by_key.get(key)?.first()?;
+        found.lines.get(id).map(|line| line.value.clone())
+    }
+
+    /// Whether `generation` is newer than the one in use (`pat_ref_may_commit`).
+    pub fn may_commit(&self, generation: u32) -> bool {
+        generation.wrapping_sub(self.lock().current) as i32 > 0
+    }
+
+    /// Removes what was put into `generation` and hands its number out again if it is the last one
+    /// (`pat_ref_giveup`).
+    pub fn give_up(&self, generation: u32) -> Retired {
+        let mut contents = self.lock();
+        let retired = contents.purge(generation, generation);
+        if contents.next == generation {
+            contents.next = generation.wrapping_sub(1);
+        }
+        retired
+    }
+
+    /// Removes every generation (`Patref:purge`).
+    pub fn purge_all(&self) -> Retired {
+        self.lock().purge(0, u32::MAX)
     }
 
     /// Removes the entries of one generation (`clear map`).

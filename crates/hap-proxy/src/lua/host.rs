@@ -12,6 +12,7 @@ use hap_lua::api::{
     HttpRequest, MessageState, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar, Signal,
     Socket, Subscribed, Txn,
 };
+use hap_sample::pattern::{File, lookup_name};
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
 
@@ -193,6 +194,14 @@ impl Host for StreamHost<'_> {
 
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
+    }
+
+    fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
+        lookup_name(&self.target.shared().patterns, name).cloned()
+    }
+
+    fn bufsize(&mut self) -> usize {
+        self.target.shared().global.tune.bufsize as usize
     }
 
     fn max_headers(&mut self) -> usize {

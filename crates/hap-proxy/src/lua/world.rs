@@ -245,6 +245,24 @@ impl World for Running {
         self.mailers.get(proxy)?.clone()
     }
 
+    fn info(&self) -> Option<Vec<(&'static str, Stat)>> {
+        use crate::cli::stats::{Value, columns::INFO, info};
+        let shared = self.shared.upgrade()?;
+        let fields = info::fields(&shared, false).into_iter().zip(INFO);
+        let held = fields.filter_map(|(field, (name, _))| {
+            let value = match field?.value().clone() {
+                Value::S32(v) => Stat::Signed(v.into()),
+                Value::U32(v) => Stat::Signed(v.into()),
+                Value::U64(v) => Stat::Unsigned(v),
+                // Only asked for with `show info float`.
+                Value::Float(v) => Stat::Signed(v as i64),
+                Value::Str(text) => Stat::Text(text),
+            };
+            Some((*name, value))
+        });
+        Some(held.collect())
+    }
+
     fn stats(&self, at: usize, object: Object) -> Option<Vec<(&'static str, Stat)>> {
         let shared = self.shared.upgrade()?;
         shared.proxies.get(at)?;

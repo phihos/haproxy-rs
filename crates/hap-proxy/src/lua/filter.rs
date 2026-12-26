@@ -15,6 +15,7 @@ use super::host::{FilterView, StreamHost, change_pattern, proc_var, warning};
 use super::{Engine, send_line, task};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
+use hap_sample::pattern::{File, lookup_name};
 
 /// What a filter's parsing function asks of the process, which has no stream yet.
 struct StartHost<'a> {
@@ -35,6 +36,14 @@ impl Host for StartHost<'_> {
         if super::events::register(self.shared, &subscribed) {
             self.shared.lua.pending.lock().push(subscribed);
         }
+    }
+
+    fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
+        lookup_name(&self.shared.patterns, name).cloned()
+    }
+
+    fn bufsize(&mut self) -> usize {
+        self.shared.global.tune.bufsize as usize
     }
 
     fn now(&mut self) -> (i64, u32) {

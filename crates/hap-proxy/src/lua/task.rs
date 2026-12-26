@@ -14,6 +14,7 @@ use tokio::time::sleep;
 use super::events::{self, Waker};
 use super::{host, send_error, send_line};
 use crate::runtime::Shared;
+use hap_sample::pattern::{File, lookup_name};
 
 /// What a task asks of the process.
 pub(super) struct TaskHost<'a> {
@@ -33,6 +34,14 @@ impl Host for TaskHost<'_> {
 
     fn alert(&mut self, message: &[u8]) {
         send_error(self.shared, None, &[message]);
+    }
+
+    fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
+        lookup_name(&self.shared.patterns, name).cloned()
+    }
+
+    fn bufsize(&mut self) -> usize {
+        self.shared.global.tune.bufsize as usize
     }
 
     fn now(&mut self) -> (i64, u32) {

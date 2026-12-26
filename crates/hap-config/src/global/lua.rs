@@ -10,7 +10,9 @@ use hap_core::number::strtol;
 use hap_core::units::TimeError;
 use hap_lua::api::{Host, LoadError, PatternError, PatternOp, Settings, States};
 use hap_sample::SmpType;
-use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage};
+use hap_sample::pattern::{
+    File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage, lookup_name,
+};
 
 use super::internals::switch;
 use super::lua_world::Parsed;
@@ -191,6 +193,14 @@ impl<'a> Loader<'a> {
 }
 
 impl Host for Loader<'_> {
+    fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
+        lookup_name(self.patterns.files(), name).cloned()
+    }
+
+    fn bufsize(&mut self) -> usize {
+        self.buffer_size
+    }
+
     fn pattern(
         &mut self,
         op: PatternOp,

@@ -115,6 +115,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared) -> Result<(), LuaError> {
         lua.set_field(map, &format!("_{name}"), Value::Int(at as i64))?;
     }
     let class = lua.create_table(0, 1)?;
+    super::proxy::set_tostring(lua, class, "Map")?;
     lua.set_metatable(Value::Table(map), Some(class));
     let index = lua.create_table(0, 2)?;
     lua.set_field(class, "__index", Value::Table(index))?;
