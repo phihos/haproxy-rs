@@ -805,6 +805,15 @@ CASES["hardening"] = [
     ("http", "fe", [b"get / HTTP/1.1\r\nHost: a\r\n\r\n"]),
 ]
 
+CASES["sessions"] = [
+    cli("show sess help\n"),
+    cli("show sess 0x1;show sess zz;show sess 5 all;show sess older;show sess older x;show sess older 999999999999\n"),
+    cli("show sess server;show sess server be;show sess server nope/s1;show sess server be/nope\n"),
+    cli("show sess backend;show sess backend nope;show sess frontend nope;show sess frontend fe backend be\n"),
+    cli("show sess susp;show sess all susp;show sess older 100\n"),
+    cli("shutdown session;shutdown session zz;shutdown session 0x123;kill;kill x;kill unintr;kill unintr x\n"),
+]
+
 CASES["maps"] = [
     *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
             "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",

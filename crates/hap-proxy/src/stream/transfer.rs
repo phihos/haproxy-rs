@@ -2307,6 +2307,7 @@ async fn receive_response<'r>(
                 stream.session.prefer_last.set(true);
             }
             stream.record.server_status = Some(status);
+            stream.publish(None);
             debug::response(stream);
             stream.cache.response_status(status);
             back.server_response(status, source.flags(), shared.closes(stream.backend));

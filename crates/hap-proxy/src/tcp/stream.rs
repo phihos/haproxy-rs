@@ -62,6 +62,8 @@ pub(crate) struct Upgrade {
     pub captured: Captured,
     /// What the stream's rules have tracked.
     pub counters: Slots,
+    /// Its place in the lists of streams.
+    pub listing: Option<crate::stream::registry::Listing>,
 }
 
 /// The stream which is waiting to become an HTTP one, or to make way for
@@ -793,6 +795,7 @@ pub(crate) async fn run(
     let message_vars = std::mem::take(&mut stream.message_vars);
     let captured = stream.captured;
     let record = stream.record;
+    let listing = stream.listing;
     let (client, received) = pipe.into_client();
     let client = client?;
     pending.ended = gone;
@@ -813,5 +816,6 @@ pub(crate) async fn run(
         record,
         captured,
         counters,
+        listing,
     })
 }

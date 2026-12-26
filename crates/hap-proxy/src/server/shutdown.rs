@@ -28,6 +28,12 @@ impl Kill {
         self.calls.load(Ordering::Relaxed)
     }
 
+    /// Has the stream end with this cause.
+    pub fn end(&self, cause: u8) {
+        self.cause.store(cause, Ordering::Release);
+        self.told.notify_one();
+    }
+
     /// Completes with the cause of the termination state: `D` or `U`, and `K`
     /// for a command and for the hard stop, which ends every stream.
     pub async fn told(&self) -> u8 {
@@ -76,8 +82,7 @@ impl Holders {
 
     pub fn end_all(&self, cause: u8) {
         for stream in self.0.lock().streams.values().filter_map(Weak::upgrade) {
-            stream.cause.store(cause, Ordering::Release);
-            stream.told.notify_one();
+            stream.end(cause);
         }
     }
 }

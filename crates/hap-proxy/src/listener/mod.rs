@@ -618,7 +618,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 // A command line connection is a stream, which a hard stop
                 // ends.
                 tokio::select! {
-                    () = cli::run(shared, bind, transport) => {}
+                    () = cli::run(shared, bind, socket.at, peer.inet(), transport) => {}
                     () = hard_stopped() => {}
                 }
                 drop(slot);

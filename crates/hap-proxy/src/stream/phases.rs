@@ -300,8 +300,10 @@ pub(super) async fn answer<C: Client>(
         Intercept::Made(message, termination) => (Local::Made(message), termination),
         Intercept::Error(status, termination) => (Local::Error(status), termination),
         Intercept::Tarpit(reply) => {
-            stream.end(b"PT");
+            // Not before the end of the wait: a stream which is shut down
+            // meanwhile ends as any other.
             let held = tarpit(stream, client).await;
+            stream.end(b"PT");
             stream.record.queue = stream.elapsed();
             if !held {
                 stream.status = 500;

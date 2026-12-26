@@ -22,6 +22,7 @@ mod persistence;
 pub(crate) mod proxies;
 mod resolvers;
 mod servers;
+mod sessions;
 pub(crate) use servers::weight;
 pub(crate) mod ssl;
 pub(crate) mod stats;
@@ -30,6 +31,8 @@ mod vars;
 mod wait;
 
 pub(crate) use proxies::announce;
+use std::net::SocketAddr;
+use std::os::fd::AsRawFd;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,8 +44,10 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::h1::write_all;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, current_thread};
 use crate::server::millis;
+use crate::server::shutdown::Kill;
+use crate::stream::registry::{Doing, Entry, Identity};
 use command::{Client, Reply, Severity};
 use input::{Input, Parsed};
 
@@ -61,8 +66,55 @@ fn message(client: &Client, severity: Severity, text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Serves a connection to the `stats socket` line at `bind`.
-pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
+/// The connection among the streams, which it leaves however it ends.
+struct Counted(Arc<Shared>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.totals.lock().current_streams -= 1;
+    }
+}
+
+/// Serves a connection to the `stats socket` line at `bind`, on the listener
+/// at `socket`, until it ends or `shutdown session` ends it.
+pub async fn run(
+    shared: Arc<Shared>,
+    bind: usize,
+    socket: usize,
+    source: Option<SocketAddr>,
+    transport: Transport,
+) {
+    // The listener has counted the connection as a stream.
+    let counted = Counted(shared.clone());
+    let identity = Identity {
+        number: shared.logs.requests.load(Ordering::Relaxed).wrapping_sub(1),
+        thread: current_thread().index,
+        accepted: crate::session::now(),
+        begun: Instant::now(),
+        source,
+        destination: None,
+        socket,
+        frontend: 0,
+        client_fd: Some(transport.as_raw_fd()),
+        cli: true,
+    };
+    let kill = Arc::<Kill>::default();
+    let listing = shared.streams.add(identity, kill.clone(), Doing::default());
+    kill.ran();
+    let entry = listing.entry.clone();
+    tokio::select! {
+        () = serve(shared, bind, transport, entry, counted) => {}
+        _ = kill.told() => {}
+    }
+}
+
+async fn serve(
+    shared: Arc<Shared>,
+    bind: usize,
+    transport: Transport,
+    entry: Arc<Entry>,
+    counted: Counted,
+) {
     let bufsize = shared.global.tune.bufsize as usize;
     let max_payload = shared
         .global
@@ -70,7 +122,7 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
         .cli_max_payload_size
         .map_or(DEFAULT_MAX_PAYLOAD, |n| n as usize);
     let mut client = Client::new(shared, bind);
-    // The listener counts the connection as a stream.
+    client.stream = Some(entry);
     let mut input = Input::new(bufsize, max_payload);
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut buffer = Vec::new();
@@ -215,7 +267,7 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
             }
         }
     }
-    client.shared.totals.lock().current_streams -= 1;
+    drop(counted);
     if hand_over {
         if client.shared.global.stats.sockets[bind].expose_listeners {
             send_listeners(&client.shared, reader.unsplit(writer).as_fd());

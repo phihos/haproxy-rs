@@ -25,6 +25,7 @@ mod monitor;
 pub(crate) mod options;
 mod phases;
 pub(crate) mod queue;
+pub(crate) mod registry;
 mod service;
 mod timeouts;
 mod transfer;
@@ -221,6 +222,8 @@ pub struct Stream<'a> {
     pub(crate) forced_mux: Option<Vec<u8>>,
     /// The descriptor of the server connection once there is one, for `-d`.
     pub(crate) server_fd: Option<i32>,
+    /// Its place in the lists of streams.
+    pub(crate) listing: Option<registry::Listing>,
 }
 
 impl<'a> Stream<'a> {
@@ -330,6 +333,7 @@ impl<'a> Stream<'a> {
             rules_waited: false,
             forced_mux: None,
             server_fd: None,
+            listing: None,
         }
     }
 
@@ -392,6 +396,7 @@ impl<'a> Stream<'a> {
         self.record.connect = self.elapsed();
         let timeouts = &self.shared.proxies[self.backend].timeouts;
         self.timeouts.connected(timeouts);
+        self.publish(Some(registry::ServerSide::Established));
         log::connect_step(self);
     }
 
@@ -414,6 +419,7 @@ impl<'a> Stream<'a> {
         if !counted {
             self.count_backend();
         }
+        self.publish(None);
     }
 
     /// The stream is over for the backend which counted it.
@@ -455,6 +461,33 @@ impl<'a> Stream<'a> {
             Measure::CpuCalls => Some(self.kill.calls().into()),
             Measure::CpuTime | Measure::Latency => Some(0),
             _ => self.shared.measure(what),
+        }
+    }
+
+    /// Says what the stream is doing, for `show sess`.
+    pub(crate) fn publish(&self, server_side: Option<registry::ServerSide>) {
+        let Some(listing) = &self.listing else {
+            return;
+        };
+        let mut doing = listing.entry.doing.lock();
+        doing.backend = self.assigned.then_some(self.backend);
+        doing.server = self.server;
+        doing.server_fd = self.server_fd;
+        doing.retries = self.record.retries;
+        doing.http = self.shared.proxies[self.backend].mode == hap_config::proxy::Mode::Http;
+        doing.method = self.request_method.as_deref().map_or(8, method_number);
+        doing.status = (self.status != 0).then_some(self.status);
+        if doing.uri.as_deref() != self.uri.as_deref() {
+            doing.uri.clone_from(&self.uri);
+        }
+        let Some(side) = server_side else {
+            return;
+        };
+        doing.server_side = side;
+        doing.connect_by = None;
+        if side == registry::ServerSide::Connecting {
+            let limit = self.shared.proxies[self.backend].timeouts.connect;
+            doing.connect_by = millis(limit).map(|limit| tokio::time::Instant::now() + limit);
         }
     }
 
@@ -537,6 +570,14 @@ impl<'a> Stream<'a> {
             outcome
         }
     }
+}
+
+/// `enum http_meth_t`
+fn method_number(method: &[u8]) -> u8 {
+    const KNOWN: [&[u8]; 8] = [
+        b"OPTIONS", b"GET", b"HEAD", b"POST", b"PUT", b"DELETE", b"TRACE", b"CONNECT",
+    ];
+    KNOWN.iter().position(|&known| known == method).unwrap_or(8) as u8
 }
 
 /// Runs `task`, counting how often it is run.

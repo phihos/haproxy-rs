@@ -1,0 +1,208 @@
+//! The streams there are, which `show sess` lists and `shutdown session`
+//! ends. A stream says what it is doing at a few points of its life, so that
+//! listing it asks nothing of its task.
+//! C: stream.c: the `streams` list of each thread, `back_refs`
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use tokio::time::Instant;
+
+use parking_lot::Mutex;
+
+use crate::server::shutdown::Kill;
+
+/// `SC_ST_*` of the side which faces the server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ServerSide {
+    #[default]
+    Initial = 0,
+    Queued = 2,
+    Connecting = 5,
+    Established = 8,
+}
+
+/// What says who a stream is, which does not change.
+#[derive(Debug)]
+pub(crate) struct Identity {
+    /// `%rt`
+    pub number: u32,
+    pub thread: usize,
+    /// Seconds and microseconds.
+    pub accepted: (i64, u32),
+    /// When the request it is about began.
+    pub begun: Instant,
+    pub source: Option<SocketAddr>,
+    pub destination: Option<SocketAddr>,
+    /// Its place in the listeners.
+    pub socket: usize,
+    pub frontend: usize,
+    pub client_fd: Option<i32>,
+    /// A connection of the command line, which has no proxy.
+    pub cli: bool,
+}
+
+/// What a stream is doing.
+#[derive(Debug, Default)]
+pub(crate) struct Doing {
+    pub backend: Option<usize>,
+    pub server: Option<usize>,
+    pub server_side: ServerSide,
+    pub server_fd: Option<i32>,
+    pub retries: u32,
+    /// There is a transaction.
+    pub http: bool,
+    /// `enum http_meth_t`
+    pub method: u8,
+    /// The status of the response, once there is one.
+    pub status: Option<u16>,
+    pub uri: Option<Vec<u8>>,
+    /// When the connection to the server has to be there.
+    pub connect_by: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Entry {
+    pub identity: Identity,
+    pub kill: Arc<Kill>,
+    /// Which `show sess` was the last before it.
+    epoch: AtomicU32,
+    pub doing: Mutex<Doing>,
+}
+
+impl Entry {
+    /// What `show sess` calls it, and `shutdown session` takes.
+    pub fn id(self: &Arc<Self>) -> usize {
+        Arc::as_ptr(self) as usize
+    }
+
+    pub fn epoch(&self) -> u32 {
+        self.epoch.load(Ordering::Relaxed)
+    }
+}
+
+type Listed = Mutex<BTreeMap<u64, Arc<Entry>>>;
+
+#[derive(Debug)]
+pub(crate) struct Registry {
+    /// One list per thread, in the order the streams came.
+    threads: Box<[Listed]>,
+    next: AtomicU64,
+    epoch: AtomicU32,
+}
+
+/// The place of a stream in the lists, given up when dropped.
+#[derive(Debug)]
+pub(crate) struct Listing {
+    registry: Arc<Registry>,
+    key: u64,
+    pub entry: Arc<Entry>,
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        self.registry.threads[self.entry.identity.thread]
+            .lock()
+            .remove(&self.key);
+    }
+}
+
+impl Registry {
+    pub fn new(threads: usize) -> Arc<Registry> {
+        Arc::new(Registry {
+            threads: (0..threads.max(1)).map(|_| Mutex::default()).collect(),
+            next: AtomicU64::new(0),
+            epoch: AtomicU32::new(0),
+        })
+    }
+
+    pub fn add(self: &Arc<Self>, mut identity: Identity, kill: Arc<Kill>, doing: Doing) -> Listing {
+        identity.thread %= self.threads.len();
+        let entry = Arc::new(Entry {
+            identity,
+            kill,
+            epoch: AtomicU32::new(self.epoch.load(Ordering::Relaxed)),
+            doing: Mutex::new(doing),
+        });
+        let key = self.next.fetch_add(1, Ordering::Relaxed);
+        self.threads[entry.identity.thread]
+            .lock()
+            .insert(key, entry.clone());
+        Listing {
+            registry: self.clone(),
+            key,
+            entry,
+        }
+    }
+
+    /// The streams which were there when `asking` asked, itself included.
+    /// Those which end before they are reached are gone by then.
+    pub fn snapshot(&self, asking: Option<&Entry>) -> Vec<Weak<Entry>> {
+        let epoch = self.epoch.fetch_add(1, Ordering::Relaxed);
+        if let Some(asking) = asking {
+            asking.epoch.store(epoch, Ordering::Relaxed);
+        }
+        let mut all = Vec::new();
+        for thread in &self.threads {
+            let listed = thread.lock();
+            let older = listed
+                .values()
+                .filter(|e| e.epoch().wrapping_sub(epoch).cast_signed() <= 0);
+            all.extend(older.map(Arc::downgrade));
+        }
+        all
+    }
+
+    /// The stream `show sess` called `id`.
+    pub fn find(&self, id: usize) -> Option<Arc<Entry>> {
+        self.threads.iter().find_map(|thread| {
+            let listed = thread.lock();
+            listed.values().find(|e| e.id() == id).cloned()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(registry: &Arc<Registry>, thread: usize) -> Listing {
+        let identity = Identity {
+            number: 0,
+            thread,
+            accepted: (0, 0),
+            begun: Instant::now(),
+            source: None,
+            destination: None,
+            socket: 0,
+            frontend: 0,
+            client_fd: None,
+            cli: false,
+        };
+        registry.add(identity, Arc::default(), Doing::default())
+    }
+
+    #[test]
+    fn lists_by_thread_what_was_there() {
+        let registry = Registry::new(2);
+        let second = add(&registry, 1);
+        let first = add(&registry, 0);
+        let asking = add(&registry, 1);
+        let listed = registry.snapshot(Some(&asking.entry));
+        let later = add(&registry, 0);
+        let ids: Vec<usize> = listed
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(
+            ids,
+            [first.entry.id(), second.entry.id(), asking.entry.id()]
+        );
+        assert!(registry.find(later.entry.id()).is_some());
+        let gone = later.entry.id();
+        drop(later);
+        assert!(registry.find(gone).is_none());
+    }
+}

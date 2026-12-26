@@ -12,9 +12,10 @@ use super::input::{self, Command as Line};
 use super::{
     backends, cache, debug, dynamic,
     events::{self, Follow},
-    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars, hardening,
+    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars, hardening, sessions,
 };
 use crate::runtime::Shared;
+use crate::stream::registry::Entry;
 
 /// The levels of syslog messages have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +152,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     vars::COMMANDS,
     debug::COMMANDS,
     hardening::COMMANDS,
+    sessions::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {
@@ -177,6 +179,8 @@ pub(super) struct Client {
     pub timeout: Option<Duration>,
     /// `set anon on`, 0 for off.
     pub anon_key: u32,
+    /// The connection among the streams.
+    pub stream: Option<Arc<Entry>>,
 }
 
 impl Client {
@@ -194,6 +198,7 @@ impl Client {
             quit: false,
             timeout: super::client_timeout(&shared),
             anon_key: 0,
+            stream: None,
             shared,
             bind,
         }

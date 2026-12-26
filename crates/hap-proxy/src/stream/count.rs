@@ -4,11 +4,13 @@
 //! of process_stream; http_ana.c; backend.c: connect_server
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use hap_config::proxy::{Caps, Mode};
 use hap_stick::Event;
 
 use super::Stream;
+use super::registry::{Doing, Identity, Listing, ServerSide};
 use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
 use crate::runtime::counters::{self, epoch_seconds};
@@ -49,8 +51,38 @@ impl Stream<'_> {
         self.server_counters(&change);
     }
 
+    /// Takes a place in the lists of streams.
+    fn list(&self) -> Listing {
+        let session = &*self.session;
+        let begun = self.record.handshake + self.record.idle.max(0);
+        let identity = Identity {
+            number: self.record.number,
+            thread: session.thread.index,
+            accepted: self.record.accept,
+            begun: session.accepted_at + Duration::from_millis(begun.max(0) as u64),
+            source: session.connection.source,
+            destination: session.connection.destination,
+            socket: session.socket,
+            frontend: session.frontend,
+            client_fd: session.client_fd,
+            cli: false,
+        };
+        let doing = Doing {
+            backend: self.assigned.then_some(self.backend),
+            http: self.shared.proxies[self.backend].mode == Mode::Http,
+            method: self
+                .request_method
+                .as_deref()
+                .map_or(8, super::method_number),
+            uri: self.uri.clone(),
+            ..Doing::default()
+        };
+        self.shared.streams.add(identity, self.kill.clone(), doing)
+    }
+
     /// A stream starts and ends (`stream_new`, `stream_free`).
-    pub(crate) fn count_stream(&self, begins: bool) {
+    pub(crate) fn count_stream(&mut self, begins: bool) {
+        self.listing = if begins { Some(self.list()) } else { None };
         let mut totals = self.shared.totals.lock();
         if begins {
             totals.current_streams += 1;
@@ -249,6 +281,8 @@ impl Stream<'_> {
             None => state.back.lock(),
         };
         counters.max_queued = counters.max_queued.max(length);
+        drop(counters);
+        self.publish(Some(ServerSide::Queued));
     }
 
     /// A server is chosen anew for a stream which had `previous`
@@ -287,6 +321,7 @@ impl Stream<'_> {
 
     /// A connection to the server is about to be used (`connect_server`).
     pub(crate) fn count_connection(&mut self, reused: bool) {
+        self.publish(Some(ServerSide::Connecting));
         self.both(|c| {
             if reused {
                 c.reuses += 1;

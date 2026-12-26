@@ -491,7 +491,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             let received = next.received;
             next.pending.replaced();
             drop((next.counters, next.vars, next.message_vars));
-            drop((next.record, next.captured));
+            drop((next.record, next.captured, next.listing));
             h2::run(shared, session, transport, received).await;
             return;
         }
@@ -511,6 +511,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             next.record,
             next.captured,
             next.counters,
+            next.listing,
         ));
     }
     let mux = match switched {
@@ -637,8 +638,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         };
         let mut stream = Stream::numbered(shared.clone(), &mut session, message, first, numbers);
         if let Some(switch) = upgrade.take() {
-            let (pending, _, _, backend, vars, message_vars, record, captured, counters) = switch;
+            let (pending, _, _, backend, vars, message_vars, record, captured, counters, listing) =
+                switch;
             pending.taken_over();
+            // The same stream, which `show sess` knows already.
+            stream.listing = listing;
             stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
         let outcome = stream.run(&mut front).await;
