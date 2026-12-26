@@ -1,0 +1,12 @@
+title = "The result of a check and the server's state change in one hold"
+status = "ready"
+priority = 2
+depends_on = ["cli-servers"]
+touches = ["crates/hap-proxy/src/checks/schedule.rs", "crates/hap-proxy/src/checks/external.rs"]
+subsystems = []
+upstream = ["src/check.c: process_chk_conn(), which holds the server's lock"]
+vtc = ["reg-tests/server/cli_add_check_server.vtc"]
+details = """
+A failed check was logged before `Shared::changes` was taken for the change of the server's state: a `disable server` in between found the server still up and said so (cli_add_check_server.vtc, 11 of 220 runs under load, none of C's).
+What a check found is recorded in the same hold as the change it makes.
+"""
