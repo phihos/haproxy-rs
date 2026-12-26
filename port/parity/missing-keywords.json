@@ -74,6 +74,5 @@
  "sample fetch functions: [ . . . . . . . . . . . Y Y Y Y Y Y Y Y Y . . ] bs.debug_str([integer]): str",
  "sample fetch functions: [ . Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . . . ] fs.debug_str([integer]): str",
  "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . . ] fc_saved_syn: bin",
- "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . Y ] term_events: str",
- "service names: prometheus-exporter"
+ "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . Y ] term_events: str"
 ]

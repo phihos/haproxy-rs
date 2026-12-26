@@ -1,21 +1,13 @@
 [
  {
-  "alone": 5,
+  "alone": 4,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc"
+   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
+   "reg-tests/server/from_keyword.vtc"
   ],
-  "tests": 5
- },
- {
-  "alone": 1,
-  "cause": "feature PROMEX",
-  "examples": [
-   "reg-tests/contrib/prometheus.vtc"
-  ],
-  "tests": 1
+  "tests": 4
  },
  {
   "alone": 1,

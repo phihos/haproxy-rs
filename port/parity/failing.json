@@ -1,9 +1,6 @@
 {
- "port/configs/auth-crypt-methods.cfg": "--- reference\nexit=1\n[NOTICE]   (PID) : haproxy version is 3.6-dev2\n[NOTICE]   (PID) : path to executable is HAPROXY\n[WARNING]  (PID) : config : parsing [auth-crypt-methods.cfg:21]: the hash algorithm used for this password takes N milliseconds to verify, which can have devastating performance and stability impacts. Please hash this password using a lighter algorithm (one that is compatible with web usage).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:22]: the encrypted password used for user 'no1' is not supported by crypt(3).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:23]: the encrypted password used for user 'no2' is not supported by crypt(3).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:24]: argument number 3 at position 21 is empty and marks the end of the argument list:\n  user no3 password ''\n                     ^\nAborting to prevent all subsequent arguments from being silently ignored. If this is caused by an environment variable expansion, please have a look at section 2.3 of the configuration manual to find solutions to address this.\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:25]: the encrypted password used ",
  "reg-tests/cli/show_commands.vtc": "fail: ---- h1    CLI expect failed ~ \"HAProxy version\"",
- "reg-tests/contrib/prometheus.vtc": "skip: ",
  "reg-tests/log/txn_state.vtc": "fail: ---- c1    HTTP rx timeout (fd:10 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
- "reg-tests/proxy/cli_purge_backend.vtc": "flaky: ",
  "reg-tests/quic/ssl_crt-list_ciphersuites.vtc": "fail: ---- c1    EXPECT resp.status (503) == \"200\" failed",
  "reg-tests/server/from_keyword.vtc": "fail: ---- h1    CLI expect failed !~ \"be_defempty\"",
  "reg-tests/ssl/ssl_conn_samples.vtc": "fail: ---- c1    EXPECT resp.http.x-fc-versions (0303) == \"\" failed",

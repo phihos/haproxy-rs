@@ -296,6 +296,7 @@ port/configs/peers-lookups.cfg
 port/configs/peers-missing.cfg
 port/configs/persistence-cookie-overflow.cfg
 port/configs/persistence-cookies.cfg
+port/configs/prometheus-exporter-rules.cfg
 port/configs/proxy-balance-bad.cfg
 port/configs/proxy-balance-hash-args.cfg
 port/configs/proxy-balance-hash-bad.cfg
