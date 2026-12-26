@@ -165,17 +165,16 @@ async fn run(
         }
         (result, given_up)
     };
-    if progress.reached.get() {
-        let mut bytes = stream.sent;
-        // C counts the frame's type with what it sends.
-        bytes.req_in = messages.len() as u64 + 1;
-        // An `ACK` with nothing in it is handed on as one `NOOP`.
-        bytes.res_in = match &result {
-            Some(Ok(actions)) => actions.len().max(1) as u64,
-            _ => 0,
-        };
-        stream.both(|c| c.bytes += bytes);
-    }
+    let mut bytes = stream.sent;
+    // C counts the frame's type with what it sends, whether or not there is a
+    // server to take it.
+    bytes.req_in = messages.len() as u64 + 1;
+    // An `ACK` with nothing in it is handed on as one `NOOP`.
+    bytes.res_in = match &result {
+        Some(Ok(actions)) => actions.len().max(1) as u64,
+        _ => 0,
+    };
+    stream.both(|c| c.bytes += bytes);
     let gone_already = given_up && result.is_none();
     if let Some(result) = result {
         let _ = answer.send(result);
@@ -194,8 +193,6 @@ async fn run(
 /// How far the attempts of an exchange have got.
 #[derive(Default)]
 struct Progress {
-    /// A server has been tried.
-    reached: Cell<bool>,
     connecting: Cell<bool>,
     /// Nobody waits any more.
     stopped: Cell<bool>,
@@ -224,7 +221,6 @@ async fn attempts(
     let mut limit = None;
     let mut timed_out = false;
     loop {
-        progress.reached.set(true);
         // The stream of an attempt which has failed stays on its connection
         // until the next one begins, after the turnaround.
         drop(held.take());
