@@ -194,6 +194,21 @@ gets a new client connection is chosen as C chooses, but which one accepts it is
 threads, addresses from `accept-proxy` and `set-src`, a TLV per request. Run it after any change to what names a
 connection (`idle::Key`). Note that a TLV format of `%[req.hdr(..)]` is empty in both proxies; go through a variable.
 
+## Splicing
+
+```sh
+S=.claude/skills/compare-http-exchanges/scripts
+python3 -B $S/splice_random.py target/debug/haproxy 1 45      # every body of random exchanges
+python3 -B $S/splice_stall.py target/debug/haproxy 8          # once per proxy
+python3 -B $S/splice_speed.py target/release/haproxy REF/haproxy 1024,65536,1048576 1,4   # [tcp]
+```
+
+- That bytes came through a pipe shows in `TotalSplicedBytesOut` of `show info` and in `h1_spliced_bytes_in/out` of
+  `show stat typed`; a test which only checks the bodies passes without any splicing.
+- The reference splices only where both sides are raw and nothing wants to see the data. Head and first body bytes of
+  one read are copied, so exact counts differ from run to run; compare which direction has any.
+- A vtest run of an upstream file: `HAPROXY_PROGRAM=target/debug/haproxy vtest REF/reg-tests/...vtc`.
+
 ## Connections which never end
 
 ```sh
