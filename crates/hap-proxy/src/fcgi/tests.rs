@@ -32,6 +32,7 @@ fn conn(get_values: bool) -> Conn {
         taken: 0,
         rx: Vec::new(),
         news: false,
+        refill: false,
         parser: Parser::fcgi_response(Options::default(), Method::Get, true),
         sent_end: true,
         received_end: false,

@@ -108,6 +108,8 @@ struct Stream {
     /// Something has happened since the stream last looked, or it has more
     /// than it could take.
     news: bool,
+    /// The stream has made room and waits for the demultiplexer.
+    refill: bool,
     parser: Parser,
     /// The empty STDIN record has been queued.
     sent_end: bool,
@@ -249,6 +251,20 @@ impl Conn {
     /// Whether nothing more will come from the application.
     fn over(&self) -> bool {
         self.phase == Phase::Closed || self.ended && !self.held_up
+    }
+
+    fn wants_refill(&self) -> bool {
+        self.streams.values().any(|s| s.refill)
+    }
+
+    /// Tells the streams which wait for their buffers to be filled up again.
+    fn refilled(&mut self) {
+        for stream in self.streams.values_mut() {
+            if std::mem::take(&mut stream.refill) {
+                stream.news = true;
+                stream.readable.notify_one();
+            }
+        }
     }
 
     fn wake_streams(&mut self) {

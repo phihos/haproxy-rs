@@ -76,11 +76,13 @@ def respond(c,i,params,body):
     elif b=='close':
         c.close(); return False
     elif b=='partial':
-        out(c,i,hdr+b'\r\nhel'); flush(c,i); c.close(); return False
+        # close() alone waits for the thread which reads, so whether an end arrives at once went by timing.
+        out(c,i,hdr+b'\r\nhel'); flush(c,i); c.shutdown(socket.SHUT_WR); return False
     elif b=='endonly':
         c.sendall(end); return True
     elif b=='endfirst':
-        out(c,i,hdr+b'\r\nhel'); flush(c,i); c.sendall(end); return True
+        # In one write: with two, what the proxy reads at once went by timing.
+        out(c,i,hdr+b'\r\nhel'); c.sendall(pending.pop((c,i),b'')+end); return True
     elif b=='other':
         c.sendall(rec(6,i+5,b'junk')+rec(3,i+7,b'\0'*8)+rec(12,i,b'zz'))
         out(c,i,hdr+b'\r\nhello')

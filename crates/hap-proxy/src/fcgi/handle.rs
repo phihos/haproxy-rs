@@ -339,6 +339,7 @@ impl Handle {
             taken: 0,
             rx: Vec::new(),
             news: false,
+            refill: false,
             parser: Parser::fcgi_response(options, method, version_11),
             sent_end: ended,
             received_end: false,
@@ -441,9 +442,14 @@ impl Handle {
         let mut conn = self.link.borrow_mut();
         let conn = &mut *conn;
         let (over, connection, bufsize) = (conn.over(), conn.show_flags(), conn.bufsize);
+        let held_up = conn.held_up;
         let Some(stream) = conn.streams.get_mut(&id) else {
             return Taken::Failed;
         };
+        // The buffer is being filled up first.
+        if stream.refill {
+            return Taken::Nothing;
+        }
         let held = message.used();
         stream.news = false;
         if !stream.parser.is_done() && !stream.rx.is_empty() {
@@ -471,6 +477,12 @@ impl Handle {
             stream.news = !stuck && !stream.rx.is_empty();
             if parsed.consumed != 0 {
                 conn.wake.notify_one();
+                // As in C the buffer is filled up again, from what has been
+                // read, before the stream looks at it the next time.
+                if held_up && !stream.parser.is_done() {
+                    stream.refill = true;
+                    stream.news = false;
+                }
             }
         }
         let done = stream.parser.is_done();

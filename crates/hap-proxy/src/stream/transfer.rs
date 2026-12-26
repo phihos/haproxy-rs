@@ -3012,7 +3012,14 @@ async fn receive_response<'r>(
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
         source.set_held(held_back > 0);
-        let room = (shared.payload_limit() + stream.response.grown()).saturating_sub(used);
+        // Once a response of a FastCGI application is on its way nothing is
+        // kept free for rules any more.
+        let limit = if source.is_application() && source.body_len() > 0 && used == 0 {
+            shared.message_capacity().saturating_sub(APPLICATION_KEEPS)
+        } else {
+            shared.payload_limit()
+        };
+        let room = (limit + stream.response.grown()).saturating_sub(used);
         let record = errors_of_response(stream, progress, back);
         let (before, was_done) = (stream.response.used(), source.is_done());
         let parsed = source.parse(&mut stream.response, room, record);

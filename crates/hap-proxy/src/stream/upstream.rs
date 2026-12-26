@@ -145,6 +145,11 @@ impl Source<'_> {
         }
     }
 
+    /// Whether the response comes from a FastCGI application.
+    pub fn is_application(&self) -> bool {
+        matches!(self, Source::H2 { stream, .. } if matches!(stream, Handle::Fcgi(_)))
+    }
+
     /// What counts as received and is no part of the message.
     pub fn take_uncounted(&self) -> u64 {
         match self {

@@ -266,9 +266,24 @@ async fn run(
     let mut active = false;
     loop {
         let mut errors = Vec::new();
+        // A stream which has made room gets what the socket has, too, before
+        // it looks again (`fcgi_io_cb` receives first).
+        if link.borrow().wants_refill() {
+            link.borrow_mut().demux(&mut input, &mut errors);
+            if input.len() < bufsize && !link.borrow().ended {
+                input.reserve(bufsize - input.len());
+                let mut limited = (&mut reader).take((bufsize - input.len()) as u64);
+                tokio::select! {
+                    biased;
+                    read = limited.read_buf(&mut input) => active |= read.is_ok_and(|n| n > 0),
+                    () = std::future::ready(()) => {}
+                }
+            }
+        }
         let mut parked = {
             let mut conn = link.borrow_mut();
             conn.demux(&mut input, &mut errors);
+            conn.refilled();
             if conn.max_id > 0 && shared.closing(place.backend) {
                 conn.abort_all();
             }
