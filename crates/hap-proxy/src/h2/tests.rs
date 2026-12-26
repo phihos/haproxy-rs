@@ -377,3 +377,33 @@ fn a_request_may_fill_all_but_the_rewrite_room() {
         .unwrap();
     assert_eq!(largest.message.free(), 1024);
 }
+
+#[test]
+fn a_refused_payload_is_refused_again_with_each_piece() {
+    let (mut conn, mut demux) = open(config());
+    let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+    feed(&mut conn, &mut demux, &head);
+    super::demux::reset(&mut conn, 1, frame_type::HEADERS, ErrorCode::Cancel);
+    conn.streams.remove(&1);
+    conn.out.clear();
+    let data = frame(frame_type::DATA, 0, 1, &[b'x'; 12]);
+    let resets = |conn: &mut Conn| {
+        let sent = frames(&conn.out)
+            .iter()
+            .filter(|f| f.0 == frame_type::RST_STREAM)
+            .count();
+        conn.out.clear();
+        sent
+    };
+    // The header, then the payload in two pieces; nothing without bytes.
+    for (piece, expected) in [
+        (&data[..9], 1),
+        (&data[9..12], 1),
+        (&[][..], 0),
+        (&data[12..], 1),
+    ] {
+        feed(&mut conn, &mut demux, piece);
+        assert_eq!(resets(&mut conn), expected);
+        assert!(!demux.in_frame());
+    }
+}

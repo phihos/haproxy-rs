@@ -93,6 +93,9 @@ struct Current {
     pad: usize,
     /// The frame has been looked at; only its bytes remain to be dropped.
     skip: bool,
+    /// It was refused with a stream error, which is said again each time
+    /// more of it arrives (`H2_CS_FRAME_E`).
+    refused: Option<ErrorCode>,
 }
 
 /// The bytes read from the client and what is left of them to do.
@@ -134,9 +137,10 @@ impl Demux {
         }
     }
 
-    /// Whether a frame is half read.
+    /// Whether bytes wait to be made sense of. Those of a payload which is
+    /// being dropped do not.
     pub fn in_frame(&self) -> bool {
-        self.frame.is_some() || !self.buffer.is_empty()
+        self.joining || !self.buffer.is_empty()
     }
 
     /// Takes in all complete frames of the buffer. `closed` is whether the
@@ -312,6 +316,7 @@ impl Demux {
             left: length as usize,
             pad,
             skip: false,
+            refused: None,
         });
         let checked = FrameHeader {
             len: length,
@@ -358,6 +363,13 @@ impl Demux {
         events: &mut Events,
     ) -> Step {
         if current.skip {
+            if let Some(code) = current.refused
+                && *at < self.buffer.len()
+            {
+                let still = conn.streams.contains_key(&current.sid);
+                let code = if still { code } else { ErrorCode::StreamClosed };
+                conn.rst(current.sid, code);
+            }
             return self.drop_frame(at, current);
         }
         let sid = current.sid;
@@ -528,8 +540,9 @@ impl Demux {
         current: Current,
         code: ErrorCode,
     ) -> Step {
-        reset(conn, current.sid, current.ft, code);
-        self.drop_frame(at, current)
+        let code = reset(conn, current.sid, current.ft, code);
+        let refused = (current.ft != frame_type::RST_STREAM).then_some(code);
+        self.drop_frame(at, Current { refused, ..current })
     }
 
     /// Whether the frame may come in the state of its stream. The error is
@@ -1081,7 +1094,8 @@ pub fn stream_error(conn: &mut Conn, sid: u32, code: ErrorCode) {
 
 /// Sends RST_STREAM for the stream of the frame at hand, whose type is `ft`,
 /// never in answer to one.
-pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) {
+/// Returns the code which was said.
+pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) -> ErrorCode {
     let code = conn
         .streams
         .get(&sid)
@@ -1095,6 +1109,7 @@ pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) {
         stream.gone = true;
         conn.close(sid);
     }
+    code
 }
 
 /// A WINDOW_UPDATE. An error of the stream is `Ok`, one of the connection
