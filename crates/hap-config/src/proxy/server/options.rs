@@ -201,6 +201,21 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("tcp-ut", 1, network::tcp_user_timeout).served(),
 ];
 
+/// The keywords `-dK` lists, with the number of words C says each takes. `from` is refused as C refuses it.
+pub(crate) fn listed() -> impl Iterator<Item = (&'static str, usize)> {
+    OPTIONS
+        .iter()
+        .filter(|k| k.served || k.name == "from")
+        .map(|k| {
+            let skip = match k.name {
+                // It takes its value on its own.
+                "set-proxy-v2-tlv-fmt" => 0,
+                _ => k.values,
+            };
+            (k.name, skip)
+        })
+}
+
 /// Words the reference suggests that are not keywords.
 pub(super) const EXTRA: &[&str] = &[
     "ipv4",

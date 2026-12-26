@@ -9,7 +9,7 @@ use crate::parse::Parser;
 
 /// Reads and checks a configuration; the messages come without labels and
 /// process ids.
-pub(super) fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
+pub(crate) fn load(config: &str) -> (Parser, ErrorCode, Vec<String>) {
     let (mut diag, _, err) = Diagnostics::captured();
     let facts = Facts::of_this_build(Switches::default());
     let mut parser = Parser::new(facts, Box::new(FakeSystem::default()));

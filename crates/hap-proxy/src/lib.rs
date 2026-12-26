@@ -34,7 +34,7 @@ mod cli;
 /// How the command line of the `stats socket` lines reads and lists commands,
 /// for the master's, which has its own commands.
 pub mod command_line {
-    pub use crate::cli::command::usage;
+    pub use crate::cli::command::{Listed, listed, usage};
     pub use crate::cli::input::{Command, Input, Line, MAX_ARGS, Parsed, words};
 }
 mod errors;

@@ -7,7 +7,7 @@ use super::http::message;
 use crate::args::{Arg, ArgType, Args, NONE, Spec};
 use crate::context::{Context, Direction};
 use crate::expr::ParseEnv;
-use crate::place::use_;
+use crate::place::{use_, val};
 use crate::registry::{Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Sample, SmpType as T, flag};
 use hap_core::number::str2ui_unchecked;
@@ -42,8 +42,8 @@ pub(super) const TABLE: &[Fetch] = &[
     capture("capture.res.hdr", use_::HRSHP, response_capture),
     // C declares it as reading the request
     plain("capture.res.ver", T::Str, use_::HRQHP, response_version),
-    plain("res.cache_hit", T::Bool, use_::HRSHP, cache_hit),
-    plain("res.cache_name", T::Str, use_::HRSHP, cache_name),
+    plain("res.cache_hit", T::Bool, use_::HRSHP, cache_hit).also_at(val::RESPONSE),
+    plain("res.cache_name", T::Str, use_::HRSHP, cache_name).also_at(val::RESPONSE),
     plain("res.comp", T::Bool, use_::HRSHP, response_compressed),
     plain("res.comp_algo", T::Str, use_::HRSHP, response_algorithm),
     plain("server_status", T::Sint, use_::HRSHP, server_status),

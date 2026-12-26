@@ -28,22 +28,41 @@ pub(crate) const KEYWORDS: Table = &[
     ("filter-sequence", sequence),
 ];
 
-/// What the reference lists for an unknown filter (`flt_dump_kws()`).
-const REGISTERED: &str = "\n    [BWLIM] bwlim-in\n    [BWLIM] bwlim-out\n    [CACHE] cache\n    \
-     [COMP] comp-req\n    [COMP] comp-res\n    [COMP] compression\n    [DECOMP] decomp-req\n    \
-     [DECOMP] decomp-res\n    [FCGI] fcgi-app\n    [SPOE] spoe\n    [TRACE] trace";
+/// The filters of the reference with their scopes, in the order it lists them.
+const FILTERS: &[(&str, &str)] = &[
+    ("BWLIM", "bwlim-in"),
+    ("BWLIM", "bwlim-out"),
+    ("CACHE", "cache"),
+    ("COMP", "comp-req"),
+    ("COMP", "comp-res"),
+    ("COMP", "compression"),
+    ("DECOMP", "decomp-req"),
+    ("DECOMP", "decomp-res"),
+    ("FCGI", "fcgi-app"),
+    ("SPOE", "spoe"),
+    ("TRACE", "trace"),
+];
+
+/// Those `-dK` lists: nothing starts with `filter fcgi-app`.
+pub(crate) fn listed() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let served = FILTERS.iter().filter(|(_, name)| *name != "fcgi-app");
+    served.copied()
+}
 
 /// The keywords of `filter`, with those of the scripts in their place (`flt_dump_kws`).
 fn registered(scripts: &[(Vec<u8>, FilterClassInfo)]) -> Vec<u8> {
-    let mut names: Vec<&[u8]> = scripts.iter().map(|(name, _)| name.as_slice()).collect();
-    names.sort_unstable();
-    let split = REGISTERED.find("\n    [SPOE]").unwrap_or(REGISTERED.len());
-    let (before, after) = REGISTERED.split_at(split);
-    let mut list = before.as_bytes().to_vec();
-    for name in names {
-        list.extend([b"\n    [HLUA] lua.", name].concat());
+    let built_in = FILTERS
+        .iter()
+        .map(|&(scope, name)| (scope, name.as_bytes().to_vec()));
+    let mut names: Vec<(&str, Vec<u8>)> = built_in.collect();
+    let scripts = scripts.iter();
+    names.extend(scripts.map(|(name, _)| ("HLUA", [b"lua.", &name[..]].concat())));
+    names.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    let mut list = Vec::new();
+    for (scope, name) in names {
+        list.extend_from_slice(format!("\n    [{scope:>4}] ").as_bytes());
+        list.extend(name);
     }
-    list.extend_from_slice(after.as_bytes());
     list
 }
 

@@ -307,8 +307,9 @@ const FOR_REVERSE: &[&str] = &[
     "thread",
 ];
 
-/// In C's registration order, which decides between equally good suggestions.
-const KEYWORDS: &[Keyword] = &[
+/// The keywords of TLS, which `-dK` marks. With [`OTHER_KEYWORDS`] they are in C's registration order, which
+/// decides between equally good suggestions.
+const TLS_KEYWORDS: &[Keyword] = &[
     Keyword("allow-0rtt", 0, ssl::switch),
     Keyword("alpn", 1, ssl::alpn),
     Keyword("ca-file", 1, certificates::store),
@@ -352,6 +353,10 @@ const KEYWORDS: &[Keyword] = &[
     Keyword("verify", 1, ssl::verify),
     Keyword("npn", 1, ssl::npn),
     Keyword("prefer-client-ciphers", 0, ssl::switch),
+];
+
+/// Those which C does not register for TLS.
+const OTHER_KEYWORDS: &[Keyword] = &[
     Keyword("quic-force-retry", 0, ssl::switch),
     Keyword("quic-cc-algo", 1, ssl::quic_cc_algo),
     Keyword("quic-socket", 1, ssl::quic_socket),
@@ -393,6 +398,31 @@ const KEYWORDS: &[Keyword] = &[
     Keyword("user", 1, options::user),
 ];
 
+/// Keywords which are read as C reads them, but with which nothing starts, so `-dK` does not list them.
+const UNSERVED: &[&str] = &[
+    "cc",
+    "idle-ping",
+    "ktls",
+    "namespace",
+    "nice",
+    "npn",
+    "tcp-md5sig",
+    "tcp-ss",
+];
+
+fn keywords() -> impl Iterator<Item = &'static Keyword> {
+    TLS_KEYWORDS.iter().chain(OTHER_KEYWORDS)
+}
+
+/// The keywords `-dK` lists, those of TLS or the others, with the words each takes.
+pub(crate) fn listed(tls: bool) -> impl Iterator<Item = (&'static str, usize)> {
+    let table = if tls { TLS_KEYWORDS } else { OTHER_KEYWORDS };
+    table
+        .iter()
+        .filter(|k| !UNSERVED.contains(&k.0))
+        .map(|k| (k.0, k.1))
+}
+
 /// An option that was found.
 pub(crate) struct Found {
     name: &'static str,
@@ -421,8 +451,7 @@ impl Found {
 pub(crate) fn find_option(word: &[u8]) -> Result<Found, Option<&'static [u8]>> {
     // `name(...)` is looked up by its name.
     let name = word.split(|&c| c == b'(').next().unwrap_or_default();
-    KEYWORDS
-        .iter()
+    keywords()
         .find(|k| k.0.as_bytes() == name)
         .map(|&Keyword(name, values, parse)| Found {
             name,
@@ -430,7 +459,7 @@ pub(crate) fn find_option(word: &[u8]) -> Result<Found, Option<&'static [u8]>> {
             values,
         })
         .ok_or_else(|| {
-            let known = KEYWORDS.iter().map(|k| k.0.as_bytes());
+            let known = keywords().map(|k| k.0.as_bytes());
             best_match(word, known.filter(|&k| k != word))
         })
 }
@@ -442,6 +471,11 @@ impl BindLine {
             .iter()
             .any(|l| l.address.address == Address::Rhttp)
     }
+}
+
+/// The keywords `-dK` lists for `crt-list` lines.
+pub(crate) fn listed_brackets() -> impl Iterator<Item = (&'static str, usize)> {
+    certificates::listed()
 }
 
 /// `str2listener()`: the comma-separated addresses of a bind line. `prefix` is

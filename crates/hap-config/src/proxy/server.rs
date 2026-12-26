@@ -13,6 +13,7 @@ mod target;
 mod tests;
 mod validate;
 
+pub(crate) use options::listed as listed_options;
 use std::net::IpAddr;
 
 pub use name::Name;

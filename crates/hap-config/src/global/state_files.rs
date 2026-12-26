@@ -57,10 +57,6 @@ pub(super) fn state_file(context: &mut Context, statement: &Statement) -> Keywor
         ]));
     }
     *slot = Some(path.to_vec());
-    // The base directory alone does nothing.
-    if keyword != b"server-state-base" {
-        context.not_served(keyword);
-    }
     Ok(())
 }
 
@@ -79,7 +75,6 @@ pub(super) fn shm_stats_file(context: &mut Context, statement: &Statement) -> Ke
         ]));
     }
     files.shm_stats_file = Some(path.to_vec());
-    context.not_served(keyword);
     Ok(())
 }
 

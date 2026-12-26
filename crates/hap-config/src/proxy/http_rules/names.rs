@@ -15,7 +15,7 @@ fn split(entry: &'static str) -> (&'static str, bool) {
         .map_or((entry, false), |name| (name, true))
 }
 
-pub(super) const REQUEST: Names = &[
+pub(crate) const REQUEST: Names = &[
     "send-spoe-group",
     "wait-for-handshake",
     "do-ocsp-request",
@@ -88,7 +88,7 @@ pub(super) const REQUEST: Names = &[
     "set-priority-offset",
 ];
 
-pub(super) const RESPONSE: Names = &[
+pub(crate) const RESPONSE: Names = &[
     "send-spoe-group",
     "set-log-level",
     "set-nice",
@@ -135,7 +135,7 @@ pub(super) const RESPONSE: Names = &[
     "set-bandwidth-limit",
 ];
 
-pub(super) const AFTER_RESPONSE: Names = &[
+pub(crate) const AFTER_RESPONSE: Names = &[
     "set-log-level",
     "sc-add-gpc*",
     "sc-inc-gpc*",

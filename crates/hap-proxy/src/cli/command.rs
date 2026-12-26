@@ -163,6 +163,24 @@ fn all() -> impl Iterator<Item = &'static Command> + Clone {
     TABLES.iter().copied().flatten()
 }
 
+/// A command of the worker, as `-dK` lists it.
+pub struct Listed {
+    pub words: &'static [&'static str],
+    pub usage: &'static str,
+    pub expert: bool,
+    pub experimental: bool,
+}
+
+/// Every command of the worker.
+pub fn listed() -> impl Iterator<Item = Listed> {
+    all().map(|command| Listed {
+        words: command.words,
+        usage: command.usage,
+        expert: command.restriction == Restriction::Expert,
+        experimental: command.restriction == Restriction::Experimental,
+    })
+}
+
 /// The state of one command line connection.
 pub(super) struct Client {
     pub shared: Arc<Shared>,
@@ -329,10 +347,10 @@ impl Client {
 const MAX_MATCHES: usize = 5;
 
 /// The words which name a command, and its line in `help`.
-type Listed<'c> = (&'c [&'c str], &'c str);
+type Shown<'c> = (&'c [&'c str], &'c str);
 
 /// `cli_gen_usage_msg()` over the commands `visible` to whom `words` come from.
-pub fn usage<'c>(visible: impl Iterator<Item = Listed<'c>> + Clone, words: &[Vec<u8>]) -> Vec<u8> {
+pub fn usage<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u8>]) -> Vec<u8> {
     let given = |at: usize| words.get(at).map_or(&[][..], Vec::as_slice);
     let help = given(0) == b"help";
     let word = |at: usize| given(at + usize::from(help));

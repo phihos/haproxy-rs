@@ -28,7 +28,7 @@
 //! closed. A new worker passes the master one connection on which it says
 //! `_send_status READY`; only then are old workers told to stop.
 
-mod applet;
+pub(crate) mod applet;
 mod logs;
 mod notify;
 mod procs;

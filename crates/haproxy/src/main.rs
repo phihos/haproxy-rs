@@ -372,7 +372,7 @@ fn finish(
         return 1;
     }
     if let Some(classes) = &options.dump_keywords {
-        keywords::dump(classes, diag);
+        keywords::dump(classes, parser.lua.as_ref(), diag);
     }
     parser.proxies.diagnose_servers(diag);
     if options.check {

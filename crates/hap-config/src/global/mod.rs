@@ -423,9 +423,9 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("jwt.decrypt_enc_list", jwt::decrypt_list),
     unserved("setcap", capabilities::set_capabilities),
     keyword("server-state-base", state_files::state_file),
-    keyword("server-state-file", state_files::state_file),
-    keyword("stats-file", state_files::state_file),
-    keyword("shm-stats-file", state_files::shm_stats_file),
+    unserved("server-state-file", state_files::state_file),
+    unserved("stats-file", state_files::state_file),
+    unserved("shm-stats-file", state_files::shm_stats_file),
     keyword(
         "shm-stats-file-max-objects",
         state_files::shm_stats_file_max_objects,
@@ -441,6 +441,11 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("tune.sndbuf.frontend", network::datagram_buffer),
 ];
 
+/// The keywords of the section, those of its modules with tables of their own among them.
+pub(crate) fn keywords() -> impl Iterator<Item = &'static Keyword> {
+    KEYWORDS.iter().chain(ssl::KEYWORDS).chain(ocsp::KEYWORDS)
+}
+
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     let name = statement.arg(0);
     if name == b"global" {
@@ -455,8 +460,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
         return ErrorCode::ALERT_FATAL;
     }
 
-    let mut keywords = KEYWORDS.iter().chain(ssl::KEYWORDS).chain(ocsp::KEYWORDS);
-    if let Some(keyword) = keywords.find(|k| k.name.as_bytes() == name) {
+    if let Some(keyword) = keywords().find(|k| k.name.as_bytes() == name) {
         if context.discovery && !keyword.discovery {
             return ErrorCode::empty();
         }

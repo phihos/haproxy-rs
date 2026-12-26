@@ -214,6 +214,21 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::LOG_SEPARATE_ERRORS)
     .union(Flags::LOGASAP);
 
+/// The options `-dK` lists: those of the tables which something serves, and the removed one.
+pub(crate) fn listed() -> impl Iterator<Item = (&'static str, Caps, bool)> {
+    OPTIONS
+        .iter()
+        .chain(OPTIONS2)
+        .filter(|e| NOTHING_TO_SERVE.contains(e.flag))
+        .map(|e| (e.name, e.caps, e.http))
+}
+
+/// The names of the tables `-dK` lists.
+#[cfg(test)]
+pub(crate) fn all_names() -> impl Iterator<Item = &'static str> {
+    OPTIONS.iter().chain(OPTIONS2).map(|e| e.name)
+}
+
 /// `common_options`, the options with code of their own, for suggestions.
 const OTHERS: &[&str] = &[
     "accept-invalid-http-request",

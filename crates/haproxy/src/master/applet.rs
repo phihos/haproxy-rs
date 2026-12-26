@@ -15,7 +15,7 @@ use super::procs::Proc;
 const LOAD_WAIT: Duration = Duration::from_millis(50);
 
 /// The commands in the order C registers them in, with their lines in `help`.
-const COMMANDS: &[(&[&str], &str)] = &[
+pub(crate) const COMMANDS: &[(&[&str], &str)] = &[
     (&["help"], ""),
     (
         &["echo"],

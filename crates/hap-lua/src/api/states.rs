@@ -206,6 +206,19 @@ impl States {
         })
     }
 
+    /// The names `register_service` has been called with.
+    pub fn service_names(&self) -> Vec<Vec<u8>> {
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        for state in [&self.shared, &self.first] {
+            for service in &lock(&state.data).services {
+                if !names.contains(&service.name) {
+                    names.push(service.name.clone());
+                }
+            }
+        }
+        names
+    }
+
     /// The class of the filter `name` (without `lua.`), if a script has registered it.
     pub fn filter(&mut self, name: &[u8]) -> Option<FilterClassInfo> {
         let shared = self.shared.filter_class(name);

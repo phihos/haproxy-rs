@@ -132,6 +132,10 @@ fn handler(name: &[u8]) -> Option<Handler> {
         .map(|&(_, handler)| handler)
 }
 
+/// Keywords which are read as C reads them, but with which nothing starts: each use is noted as not served,
+/// so `-dK` does not list them.
+const UNSERVED: &[&str] = &["quic-initial", "source", "use-fcgi-app"];
+
 /// Every keyword of the reference in its registration order, which decides
 /// between equally good suggestions. Those no family handles are unknown.
 const ORDER: &[&str] = &[
@@ -291,6 +295,7 @@ pub(super) fn implemented() -> impl Iterator<Item = &'static str> {
         .iter()
         .copied()
         .filter(|name| handler(name.as_bytes()).is_some())
+        .filter(|name| !UNSERVED.contains(name))
 }
 
 /// A line inside a section.

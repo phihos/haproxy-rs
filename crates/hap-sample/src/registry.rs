@@ -27,13 +27,20 @@ pub struct Fetch {
     pub output: SmpType,
     /// The sources read (`SMP_USE_*`).
     pub use_bits: u32,
+    /// Places it may be used at besides those of its sources (a `val` of its own).
+    also_at: u32,
     pub run: FetchFn,
 }
 
 impl Fetch {
     /// The places it may be used at (`SMP_VAL_*`).
     pub fn places(&self) -> u32 {
-        valid_places(self.use_bits)
+        valid_places(self.use_bits) | self.also_at
+    }
+
+    pub(crate) const fn also_at(mut self, places: u32) -> Fetch {
+        self.also_at = places;
+        self
     }
 }
 
@@ -60,6 +67,7 @@ pub(crate) const fn new_fetch(
         check,
         output,
         use_bits,
+        also_at: 0,
         run,
     }
 }

@@ -313,20 +313,39 @@ struct Brackets<'a, 'o> {
 
 type Parser = fn(&mut Options, &mut BindLine, &[u8], &[u8]) -> Outcome;
 
+/// Name, words it takes, parser.
+const BRACKETS: &[(&str, usize, Parser)] = &[
+    ("allow-0rtt", 0, ssl::switch),
+    ("alpn", 1, ssl::alpn),
+    ("ca-file", 1, store),
+    ("ca-verify-file", 1, store),
+    ("ciphers", 1, ssl::text),
+    ("ciphersuites", 1, ssl::text),
+    ("client-sigalgs", 1, ssl::text),
+    ("crl-file", 1, store),
+    ("curves", 1, ssl::text),
+    ("ecdhe", 1, ssl::text),
+    ("ktls", 1, ssl::ktls),
+    ("no-alpn", 0, ssl::switch),
+    ("no-ca-names", 0, ssl::switch),
+    ("npn", 1, ssl::npn),
+    ("sigalgs", 1, ssl::text),
+    ("ssl-max-ver", 1, ssl::version_limit),
+    ("ssl-min-ver", 1, ssl::version_limit),
+    ("verify", 1, ssl::verify),
+];
+
 pub(super) fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
-    Some(match word {
-        b"allow-0rtt" | b"no-alpn" | b"no-ca-names" => (0, ssl::switch),
-        b"alpn" => (1, ssl::alpn),
-        b"ca-file" | b"ca-verify-file" | b"crl-file" => (1, store),
-        b"ciphers" | b"ciphersuites" | b"client-sigalgs" | b"curves" | b"ecdhe" | b"sigalgs" => {
-            (1, ssl::text)
-        }
-        b"ktls" => (1, ssl::ktls),
-        b"npn" => (1, ssl::npn),
-        b"ssl-min-ver" | b"ssl-max-ver" => (1, ssl::version_limit),
-        b"verify" => (1, ssl::verify),
-        _ => return None,
-    })
+    let found = BRACKETS.iter().find(|(name, ..)| name.as_bytes() == word);
+    found.map(|&(_, values, parse)| (values, parse))
+}
+
+/// The keywords `-dK` lists for `crt-list` lines.
+pub(super) fn listed() -> impl Iterator<Item = (&'static str, usize)> {
+    BRACKETS
+        .iter()
+        .filter(|(name, ..)| !matches!(*name, "ktls" | "npn"))
+        .map(|&(name, values, _)| (name, values))
 }
 
 impl BindOptions for Brackets<'_, '_> {
