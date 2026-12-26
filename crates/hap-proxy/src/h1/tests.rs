@@ -197,3 +197,37 @@ fn a_header_which_cannot_be_written_takes_the_others_with_it() {
     assert!(written.is_err());
     assert_eq!(out, b"GET / HTTP/1.1\r\n");
 }
+
+/// Data which passes through a pipe: the writer counts it, and the line end of
+/// a chunk goes with what comes next.
+#[test]
+fn what_passes_the_writer_is_counted() {
+    let mut parser = Parser::response(Options::default(), Method::Get, None);
+    let mut input = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nab".to_vec();
+    let mut message = Message::new(16_000);
+    let read = parser.parse(&mut input, &mut message, 15_000).unwrap();
+    input.drain(..read.consumed);
+    assert_eq!(parser.body_left(), Some(3));
+    let mut exchange = Exchange::default();
+    exchange.request_flags = MsgFlags::VER_11 | MsgFlags::CONN_KAL;
+    let mut writer = Writer::new(false);
+    let mut out = Vec::new();
+    writer
+        .write(&mut exchange, &mut message, 3, false, &mut out)
+        .unwrap();
+    assert!(out.ends_with(b"5\r\nab"));
+    assert_eq!(writer.body_room(&exchange), Some(3));
+    parser.pass_body(3);
+    writer.pass_body(3);
+    assert_eq!(
+        (parser.body_left(), writer.body_room(&exchange)),
+        (None, None)
+    );
+    input.extend_from_slice(b"\r\n0\r\n\r\n");
+    parser.parse(&mut input, &mut message, 15_000).unwrap();
+    out.clear();
+    writer
+        .write(&mut exchange, &mut message, 0, false, &mut out)
+        .unwrap();
+    assert_eq!(out, b"\r\n0\r\n\r\n");
+}
