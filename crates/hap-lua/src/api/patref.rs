@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hap_sample::pattern::{File, Listing, Parser, SetError, Text};
 
 use super::Shared;
-use super::core::{Outcome, c_string, check_args, not_served, nothing};
+use super::core::{Outcome, c_string, check_args, nothing};
 use super::proxy::{class, returns};
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
@@ -205,9 +205,9 @@ fn set(lua: &mut Lua) -> Outcome {
     }
 }
 
-fn event_sub(lua: &mut Lua) -> Outcome {
-    object(lua)?;
-    Err(lua.error_from_host(not_served("Patref:event_sub")))
+fn event_sub(lua: &mut Lua, data: &Shared) -> Outcome {
+    let (_, patref) = object(lua)?;
+    super::events::subscribe_patref(lua, data, patref.file)
 }
 
 fn index(lua: &mut Lua) -> Outcome {
@@ -268,7 +268,7 @@ fn set_function(
 }
 
 /// A new object for `file`, whose methods are fields of its own, as C makes it.
-fn make(lua: &mut Lua, file: Arc<File>, bufsize: usize) -> Outcome {
+fn make(lua: &mut Lua, data: &Shared, file: Arc<File>, bufsize: usize) -> Outcome {
     let class = class(lua, CLASS, |lua, class| {
         set_function(lua, class, "__index", index)?;
         set_function(lua, class, "__newindex", |_| nothing())?;
@@ -283,7 +283,7 @@ fn make(lua: &mut Lua, file: Arc<File>, bufsize: usize) -> Outcome {
     };
     let held = lua.create_userdata(held, 0)?;
     lua.raw_set(object, Value::Int(0), held)?;
-    let methods: [(&str, Plain); 11] = [
+    let methods: [(&str, Plain); 10] = [
         ("get_name", get_name),
         ("is_map", is_map),
         ("prepare", prepare),
@@ -294,7 +294,6 @@ fn make(lua: &mut Lua, file: Arc<File>, bufsize: usize) -> Outcome {
         ("add_bulk", add_bulk),
         ("del", del),
         ("set", set),
-        ("event_sub", event_sub),
     ];
     for (name, method) in methods {
         let value = lua.create_function(Vec::new(), method)?;
@@ -302,12 +301,17 @@ fn make(lua: &mut Lua, file: Arc<File>, bufsize: usize) -> Outcome {
         let name = lua.new_string(name)?;
         lua.raw_set(object, name, value)?;
     }
+    let shared = data.clone();
+    let value = lua.create_function(Vec::new(), move |lua| event_sub(lua, &shared))?;
+    let name = lua.new_string("event_sub")?;
+    lua.raw_set(object, name, value)?;
     returns(lua, Value::Table(object))
 }
 
-pub(super) fn get_patref(lua: &mut Lua, _: &Shared) -> Outcome {
+pub(super) fn get_patref(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 1, "get_patref")?;
     let name = c_string(lua, 1)?;
+    let data = data.clone();
     Ok(Action::Host(Box::new(move |lua, host| {
         let Some(file) = host.pattern_file(&name) else {
             let message = [
@@ -318,6 +322,6 @@ pub(super) fn get_patref(lua: &mut Lua, _: &Shared) -> Outcome {
             .concat();
             return Err(lua.error_from_host(message));
         };
-        make(lua, file, host.bufsize())
+        make(lua, &data, file, host.bufsize())
     })))
 }

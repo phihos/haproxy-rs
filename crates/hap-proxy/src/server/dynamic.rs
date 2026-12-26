@@ -301,8 +301,10 @@ pub fn remove_backend(shared: &Shared, at: usize) {
         remove(shared, (at, server));
     }
     crate::server::backend::removed(shared, at);
+    let deleted = crate::lua::events::removing(shared, at);
     shared.proxies.remove(at);
     shared.states.remove(at);
+    deleted();
 }
 
 /// What `ha_notice` prints for a change.

@@ -7,6 +7,7 @@ use hap_config::bind::AccessLevel;
 use hap_config::dynamic::{Backend, Failure};
 use hap_config::proxy::{Caps, Mode};
 use hap_core::text::invalid_name_char;
+use hap_lua::api::proxy_kind;
 
 use super::command::{Answer, Args, Client, Command, Reply, error, info};
 use super::proxies::find;
@@ -122,6 +123,10 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
                 }
                 None => "New backend registered".to_string(),
             };
+            let at = find(&shared, name, Caps::BE);
+            if let Some(at) = at {
+                crate::lua::events::proxy(&shared, at, proxy_kind::ADD);
+            }
             notice(&shared, &format!("{text}."));
             Ok(info(usermsgs::take()))
         }
@@ -141,6 +146,12 @@ fn set_published(client: &mut Client, args: &Args<'_>, published: bool) -> Answe
         .unpublished
         .store(!published, Ordering::Relaxed);
     dynamic::cancel_backend_purge(&shared, at);
+    let kind = if published {
+        proxy_kind::PUB
+    } else {
+        proxy_kind::UNPUB
+    };
+    crate::lua::events::proxy(&shared, at, kind);
     let said = if published {
         "Backend published."
     } else {

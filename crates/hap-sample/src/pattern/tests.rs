@@ -416,3 +416,25 @@ fn threads_never_see_the_result_of_a_file_that_has_changed() {
         done.store(true, Ordering::Release);
     });
 }
+
+#[test]
+fn a_watcher_hears_what_c_publishes() {
+    use super::file::change::{ADD, CLEAR, COMMIT, DEL, SET};
+    let file = PatternStore::default().inline();
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = told.clone();
+    file.watch(move |kind| seen.lock().unwrap().push(kind));
+    let id = file.add(b"a", Some(b"1"), PARSER).expect("stored");
+    file.set_value(b"a", b"2").expect("set");
+    // By its id nothing is told.
+    file.set_value_of(id, b"3").expect("set");
+    assert!(file.delete(id));
+    assert!(!file.delete_key(b"a"));
+    let next = file.prepare();
+    file.add_to(next, b"b", None, PARSER).expect("stored");
+    drop(file.commit(next).expect("committed"));
+    drop(file.purge_all());
+    let empty = file.prepare();
+    drop(file.give_up(empty));
+    assert_eq!(*told.lock().unwrap(), [ADD, SET, DEL, COMMIT, CLEAR]);
+}

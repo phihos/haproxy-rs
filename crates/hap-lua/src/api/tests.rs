@@ -997,7 +997,7 @@ fn events_reach_the_functions_which_asked_for_them() {
     let mut left = 0;
     loop {
         match one.subscription.next() {
-            Some(Queued::Event(_)) => left += 1,
+            Some(Queued::Event(_) | Queued::Proxy(_) | Queued::Patref { .. }) => left += 1,
             Some(Queued::End) => break,
             Some(Queued::Acme(_)) => panic!("not subscribed"),
             None => panic!("no end"),

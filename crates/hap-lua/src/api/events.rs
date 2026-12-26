@@ -9,7 +9,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::core::{Outcome, not_served, nothing};
+use hap_sample::pattern::File;
+
+use super::core::{Outcome, nothing};
 use super::{Shared, Signal, lock, proxy};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -37,7 +39,7 @@ const ACME: u8 = 3;
 const PROXY: u8 = 4;
 
 /// `event_hdl_sub_type_map`
-const TYPES: [(&str, u8, u32); 23] = [
+const TYPES: [(&str, u8, u32); 24] = [
     ("SERVER", SERVER, u32::MAX),
     ("SERVER_ADD", SERVER, kind::SERVER_ADD),
     ("SERVER_DEL", SERVER, kind::SERVER_DEL),
@@ -61,6 +63,7 @@ const TYPES: [(&str, u8, u32); 23] = [
     ("PROXY_ADD", PROXY, 1),
     ("PROXY_DEL", PROXY, 2),
     ("PROXY_PUB", PROXY, 4),
+    ("PROXY_UNPUB", PROXY, 8),
 ];
 
 /// Whose events a subscription is for.
@@ -69,6 +72,33 @@ pub enum Target {
     Global,
     Proxy(usize),
     Server(usize, usize),
+    /// A pattern reference, by the address of its file.
+    Patref(usize),
+}
+
+/// The bits of the types of `PROXY`.
+pub mod proxy_kind {
+    pub const ADD: u32 = 1;
+    pub const DEL: u32 = 2;
+    pub const PUB: u32 = 4;
+    pub const UNPUB: u32 = 8;
+}
+
+/// Something which has happened to a backend added at run time (`event_hdl_cb_data_proxy`).
+#[derive(Debug, Clone)]
+pub struct ProxyEvent {
+    /// One of [`proxy_kind`].
+    pub kind: u32,
+    /// The number of the proxy.
+    pub proxy: usize,
+    pub name: Vec<u8>,
+    pub uuid: u32,
+    /// `proxy_cap_str`
+    pub cap: &'static str,
+    /// `(null)` where there is none.
+    pub guid: Vec<u8>,
+    /// Seconds since the epoch.
+    pub when: i64,
 }
 
 /// The result of a check (`event_hdl_cb_data_server_checkres`).
@@ -138,10 +168,7 @@ pub struct ServerEvent {
 
 impl ServerEvent {
     fn name_of_kind(&self) -> &'static str {
-        TYPES
-            .iter()
-            .find(|t| t.1 == SERVER && t.2 == self.kind)
-            .map_or("SERVER", |t| t.0)
+        name_of(SERVER, self.kind)
     }
 }
 
@@ -175,11 +202,23 @@ impl AcmeEvent {
     }
 }
 
+/// The name of one type of a family.
+fn name_of(family: u8, bits: u32) -> &'static str {
+    let found = TYPES.iter().find(|t| t.1 == family && t.2 == bits);
+    found.map_or("", |t| t.0)
+}
+
 /// What the runtime takes from the queue of a subscription.
 #[derive(Debug)]
 pub enum Queued {
     Event(Arc<ServerEvent>),
     Acme(Arc<AcmeEvent>),
+    Proxy(Arc<ProxyEvent>),
+    /// An event of a pattern reference, which carries nothing but its name.
+    Patref {
+        kind: u32,
+        when: i64,
+    },
     /// No more will come: the subscription is over.
     End,
 }
@@ -232,6 +271,19 @@ impl Subscription {
         let kind = event.kind().0;
         if self.family == ACME && self.target == Target::Global && self.mask & kind == kind {
             self.queue(Queued::Acme(event.clone()));
+        }
+    }
+
+    pub fn publish_proxy(&self, event: &Arc<ProxyEvent>) {
+        if self.family == PROXY && self.mask & event.kind == event.kind {
+            self.queue(Queued::Proxy(event.clone()));
+        }
+    }
+
+    /// One of `hap_sample::pattern::change`, which only a list of that reference hears of.
+    pub fn publish_patref(&self, kind: u32, when: i64) {
+        if self.family == PAT_REF && self.mask & kind == kind {
+            self.queue(Queued::Patref { kind, when });
         }
     }
 
@@ -295,6 +347,8 @@ pub struct Subscribed {
     pub(super) function: Ref,
     /// The `core.thread` of that state.
     pub(super) state: u32,
+    /// The file whose list it is, for [`Target::Patref`].
+    pub file: Option<Arc<File>>,
 }
 
 impl Subscribed {
@@ -340,6 +394,22 @@ fn types(lua: &mut Lua, at: usize) -> Result<(u8, u32), LuaError> {
 /// `hlua_event_sub`: the types and the function, of `target`. `method` calls have the object before them,
 /// which C takes off the stack first, so that its errors count from the types.
 pub(super) fn subscribe(lua: &mut Lua, data: &Shared, target: Target, method: bool) -> Outcome {
+    subscribe_to(lua, data, target, None, method)
+}
+
+/// The same of the list of a pattern reference.
+pub(super) fn subscribe_patref(lua: &mut Lua, data: &Shared, file: Arc<File>) -> Outcome {
+    let target = Target::Patref(Arc::as_ptr(&file) as usize);
+    subscribe_to(lua, data, target, Some(file), true)
+}
+
+fn subscribe_to(
+    lua: &mut Lua,
+    data: &Shared,
+    target: Target,
+    file: Option<Arc<File>>,
+    method: bool,
+) -> Outcome {
     let skip = usize::from(method);
     if lua.top() != skip + 2 {
         return Err(lua.error_from_host("'event_sub' needs 2 arguments"));
@@ -362,26 +432,12 @@ pub(super) fn subscribe(lua: &mut Lua, data: &Shared, target: Target, method: bo
         return Err(lua.arg_error(2, &message));
     }
     let function = lua.create_ref(function)?;
-    // What C would publish to this list and nothing here does. A server's list hears of servers alone, a
-    // proxy's of proxies, and the lists of patterns tell their own only.
-    let never = match target {
-        Target::Global => family == PROXY,
-        Target::Proxy(_) => family == PROXY,
-        Target::Server(..) => false,
-    };
-    if never {
-        let what = "core.event_sub to PROXY events";
-        if running {
-            lua.release(function);
-            return Err(lua.error_from_host(not_served(what)));
-        }
-        lock(data).unserved.push("core.event_sub to PROXY events");
-    }
     let subscription = Arc::new(Subscription::new(family, mask, target));
     let subscribed = Subscribed {
         subscription: subscription.clone(),
         function,
         state,
+        file,
     };
     let object = object(lua, &subscription)?;
     if !running {
@@ -615,6 +671,26 @@ fn acme_table(lua: &mut Lua, event: &AcmeEvent) -> Result<Value, LuaError> {
     Ok(Value::Table(table))
 }
 
+/// The table of a proxy event, with the object of the proxy while it is there.
+fn proxy_table(lua: &mut Lua, data: &Shared, event: &ProxyEvent) -> Result<Value, LuaError> {
+    let table = lua.create_table(0, 0)?;
+    set_text(lua, table, "name", &event.name)?;
+    set_int(lua, table, "uuid", event.uuid.into())?;
+    set_text(lua, table, "cap", event.cap.as_bytes())?;
+    set_text(lua, table, "guid", &event.guid)?;
+    let world = lock(data).world.clone();
+    let there = |w: Arc<dyn super::World>| {
+        // Not one which has been deleted.
+        w.proxies().contains(&event.proxy)
+            && w.proxy(event.proxy).is_some_and(|p| p.uuid == event.uuid)
+    };
+    if world.is_some_and(there) {
+        let proxy = proxy::new_proxy(lua, data, event.proxy)?;
+        lua.set_field(table, "reference", proxy)?;
+    }
+    Ok(Value::Table(table))
+}
+
 /// The arguments of the function for one event of the ACME client.
 pub(super) fn acme_arguments(
     lua: &mut Lua,
@@ -624,6 +700,22 @@ pub(super) fn acme_arguments(
     Ok(vec![
         lua.new_string(event.kind().1)?,
         acme_table(lua, event)?,
+        object(lua, &subscribed.subscription)?,
+        Value::Int(event.when),
+    ])
+}
+
+/// The arguments of the function for one event of a proxy.
+pub(super) fn proxy_arguments(
+    lua: &mut Lua,
+    data: &Shared,
+    subscribed: &Subscribed,
+    event: &ProxyEvent,
+) -> Result<Vec<Value>, LuaError> {
+    let name = name_of(PROXY, event.kind);
+    Ok(vec![
+        lua.new_string(name)?,
+        proxy_table(lua, data, event)?,
         object(lua, &subscribed.subscription)?,
         Value::Int(event.when),
     ])
@@ -672,4 +764,18 @@ pub(super) fn open(lua: &mut Lua, data: &Shared) -> Result<(), LuaError> {
     let table = lua.create_table(0, 1)?;
     lua.set_global("ACME", Value::Table(table))?;
     super::core::add(lua, data, table, "challenge_ready", challenge_ready)
+}
+
+/// The arguments of the function for one event of a pattern reference.
+pub(super) fn patref_arguments(
+    lua: &mut Lua,
+    subscribed: &Subscribed,
+    kind: u32,
+    when: i64,
+) -> Result<Vec<Value>, LuaError> {
+    Ok(vec![
+        lua.new_string(name_of(PAT_REF, kind))?,
+        object(lua, &subscribed.subscription)?,
+        Value::Int(when),
+    ])
 }

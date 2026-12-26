@@ -116,6 +116,27 @@ impl Generation {
     }
 }
 
+/// What happens to the entries of a file, as bits (`EVENT_HDL_SUB_PAT_REF_*`).
+pub mod change {
+    pub const ADD: u32 = 1;
+    pub const DEL: u32 = 2;
+    pub const SET: u32 = 4;
+    pub const COMMIT: u32 = 8;
+    pub const CLEAR: u32 = 16;
+}
+
+/// Who is told of changes. It must not call back into the file.
+type Watcher = Box<dyn Fn(u32) + Send + Sync>;
+
+#[derive(Default)]
+struct Watch(Option<Watcher>);
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Watch")
+    }
+}
+
 #[derive(Debug, Default)]
 struct Contents {
     /// Where it was loaded from, for `show map`.
@@ -136,9 +157,16 @@ struct Contents {
     /// Entries ever added and removed (`PatternsAdded`, `PatternsFreed`).
     added: u64,
     freed: u64,
+    watch: Watch,
 }
 
 impl Contents {
+    fn tell(&self, change: u32) {
+        if let Some(watch) = &self.watch.0 {
+            watch(change);
+        }
+    }
+
     /// Where the indexes keep a generation: `None` for the one in use.
     fn place(&self, generation: u32) -> Option<u32> {
         (generation != self.current).then_some(generation)
@@ -253,6 +281,9 @@ impl Contents {
             .entry(generation)
             .or_default()
             .insert(id, line);
+        if generation == self.current {
+            self.tell(change::ADD);
+        }
         Ok(id)
     }
 
@@ -269,6 +300,7 @@ impl Contents {
         }
         self.count(u64::MAX);
         self.freed += 1;
+        self.tell(change::DEL);
         true
     }
 
@@ -295,6 +327,10 @@ impl Contents {
             }
             retired.keep(generation.lines.into_values().map(drop));
             retired.keep(generation.by_key.into_values().map(drop));
+        }
+        // Also where there was nothing to remove.
+        if self.current.wrapping_sub(from) <= to.wrapping_sub(from) {
+            self.tell(change::CLEAR);
         }
         retired
     }
@@ -336,6 +372,11 @@ impl File {
 
     fn lock(&self) -> MutexGuard<'_, Contents> {
         self.contents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has `watcher` told of every change from now on; the first one stays.
+    pub fn watch(&self, watcher: impl Fn(u32) + Send + Sync + 'static) {
+        self.lock().watch.0.get_or_insert_with(|| Box::new(watcher));
     }
 
     pub fn id(&self) -> i32 {
@@ -592,6 +633,9 @@ impl File {
         for id in ids {
             contents.assign(current, id, value)?;
         }
+        if current == contents.current {
+            contents.tell(change::SET);
+        }
         Ok(())
     }
 
@@ -616,6 +660,7 @@ impl File {
                 return Err(message);
             }
         }
+        contents.tell(change::SET);
         Ok(())
     }
 
@@ -694,6 +739,7 @@ impl File {
             index.swap(previous, generation, removes);
         }
         contents.current = generation;
+        contents.tell(change::COMMIT);
         Some(contents.purge(first, last))
     }
 

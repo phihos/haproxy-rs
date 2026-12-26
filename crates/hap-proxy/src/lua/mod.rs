@@ -108,7 +108,7 @@ pub(crate) struct Engine {
     /// The copy of its class each `filter` line has, by state, proxy and the line's place among the proxy's
     /// filters.
     confs: parking_lot::RwLock<HashMap<(usize, usize, usize), Arc<FilterConf>>>,
-    pub(crate) events: events::Events,
+    pub(crate) events: Arc<events::Events>,
     /// What the sockets of the scripts share.
     pub(crate) sockets: socket::Sockets,
     /// Subscriptions made before the threads ran, whose tasks they start.
@@ -117,12 +117,12 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(mut states: Vec<State>) -> Engine {
-        let events = events::Events::default();
+        let events = Arc::new(events::Events::default());
         let mut pending = Vec::new();
         for state in &mut states {
             for subscribed in state.take_subscriptions() {
                 // Whatever happens from now on is queued for them.
-                events.add(subscribed.subscription.clone());
+                events.add(&subscribed);
                 pending.push(subscribed);
             }
         }

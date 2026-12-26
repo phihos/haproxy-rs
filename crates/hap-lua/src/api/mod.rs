@@ -45,8 +45,8 @@ use crate::vm::{Lua, Ref};
 
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
 pub use events::{
-    AcmeDeploy, AcmeEvent, CheckResult, Detail, QUEUE_LIMIT, Queued, ServerEvent, Subscribed,
-    Subscription, Target, admin, kind,
+    AcmeDeploy, AcmeEvent, CheckResult, Detail, ProxyEvent, QUEUE_LIMIT, Queued, ServerEvent,
+    Subscribed, Subscription, Target, admin, kind, proxy_kind,
 };
 pub use filter::{
     BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,

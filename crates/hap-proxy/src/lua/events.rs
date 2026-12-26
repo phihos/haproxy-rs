@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use hap_config::proxy::Caps;
 use hap_lua::api::{
-    AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, Queued, ServerEvent, Signal,
-    StreamContext, Subscribed, Subscription, Target, Wake, admin, kind,
+    AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, ProxyEvent, Queued,
+    ServerEvent, Signal, StreamContext, Subscribed, Subscription, Target, Wake, admin, kind,
+    proxy_kind,
 };
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
@@ -64,7 +66,17 @@ impl Events {
     }
 
     /// Whether the list takes it.
-    pub(super) fn add(&self, subscription: Arc<Subscription>) -> bool {
+    pub(super) fn add(self: &Arc<Self>, subscribed: &Subscribed) -> bool {
+        // Before the lock of the list: a change holds the file's while it takes that one.
+        if let Some(file) = &subscribed.file {
+            let (events, target) = (Arc::downgrade(self), subscribed.subscription.target);
+            file.watch(move |kind| {
+                if let Some(events) = events.upgrade() {
+                    events.publish_patref(target, kind);
+                }
+            });
+        }
+        let subscription = subscribed.subscription.clone();
         let mut list = self.list.write();
         if list.len() >= SUBSCRIPTIONS {
             return false;
@@ -96,14 +108,13 @@ impl Events {
         self.revisions.lock().count |= 1;
     }
 
-    /// The subscriptions of the server first, then the global ones.
-    fn publish(&self, event: ServerEvent) {
-        let server = event.server;
-        let event = Arc::new(event);
+    /// Offers an event to the list of `own` and then to the global one, in each the newest first, as C
+    /// inserts them.
+    fn offer(&self, own: Target, offer: impl Fn(&Subscription)) {
         let list = self.list.read();
-        for target in [Target::Server(server.0, server.1), Target::Global] {
-            for one in list.iter().filter(|s| s.target == target) {
-                one.publish(&event);
+        for target in [own, Target::Global] {
+            for one in list.iter().rev().filter(|s| s.target == target) {
+                offer(one);
             }
         }
     }
@@ -116,9 +127,29 @@ impl Events {
         }
     }
 
-    /// The subscriptions to one server end with it.
-    fn end_of(&self, server: (usize, usize)) {
-        let target = Target::Server(server.0, server.1);
+    fn publish(&self, event: ServerEvent) {
+        let own = Target::Server(event.server.0, event.server.1);
+        let event = Arc::new(event);
+        self.offer(own, |one| one.publish(&event));
+    }
+
+    fn publish_proxy(&self, event: ProxyEvent) {
+        let own = Target::Proxy(event.proxy);
+        let event = Arc::new(event);
+        self.offer(own, |one| one.publish_proxy(&event));
+    }
+
+    /// C tells the list of the reference alone.
+    fn publish_patref(&self, own: Target, kind: u32) {
+        let when = now();
+        let list = self.list.read();
+        for one in list.iter().rev().filter(|s| s.target == own) {
+            one.publish_patref(kind, when);
+        }
+    }
+
+    /// The subscriptions to what is gone end with it.
+    fn end_of_target(&self, target: Target) {
         for one in self.list.read().iter().filter(|s| s.target == target) {
             one.unsubscribe();
         }
@@ -282,7 +313,10 @@ pub(crate) fn added(shared: &Shared, server: (usize, usize)) {
 pub(crate) fn removed(shared: &Shared, server: (usize, usize)) {
     if shared.lua.events.wanted() {
         publish(shared, kind::SERVER_DEL, server, Detail::None);
-        shared.lua.events.end_of(server);
+        shared
+            .lua
+            .events
+            .end_of_target(Target::Server(server.0, server.1));
     }
     shared.lua.events.server_removed();
 }
@@ -309,6 +343,45 @@ pub(crate) fn acme(
     }
 }
 
+/// What one change of a backend publishes (`_proxy_event_hdl_publish`), while the backend is there.
+pub(crate) fn proxy(shared: &Shared, at: usize, kind: u32) {
+    if let Some(event) = proxy_event(shared, at, kind) {
+        shared.lua.events.publish_proxy(event);
+    }
+}
+
+fn proxy_event(shared: &Shared, at: usize, kind: u32) -> Option<ProxyEvent> {
+    if !shared.lua.events.wanted() {
+        return None;
+    }
+    let proxy = &shared.proxies[at];
+    Some(ProxyEvent {
+        kind,
+        proxy: at,
+        name: proxy.name.clone(),
+        uuid: proxy.uuid,
+        cap: match (proxy.caps.contains(Caps::FE), proxy.caps.contains(Caps::BE)) {
+            (true, false) => "frontend",
+            (false, true) => "backend",
+            _ => "proxy",
+        },
+        // C prints the pointer of a proxy without a guid as `(null)`.
+        guid: proxy.guid.clone().unwrap_or_else(|| b"(null)".to_vec()),
+        when: now(),
+    })
+}
+
+/// The `PROXY_DEL` of a backend, to be told once it is gone, so that no function finds it.
+pub(crate) fn removing(shared: &Shared, at: usize) -> impl FnOnce() + '_ {
+    let event = proxy_event(shared, at, proxy_kind::DEL);
+    move || {
+        if let Some(event) = event {
+            shared.lua.events.publish_proxy(event);
+        }
+        shared.lua.events.end_of_target(Target::Proxy(at));
+    }
+}
+
 /// Takes what a function has subscribed to and handles its events on the calling thread.
 pub(super) fn subscribe(shared: &Arc<Shared>, subscribed: Subscribed) {
     if register(shared, &subscribed) {
@@ -317,7 +390,7 @@ pub(super) fn subscribe(shared: &Arc<Shared>, subscribed: Subscribed) {
 }
 
 pub(super) fn register(shared: &Shared, subscribed: &Subscribed) -> bool {
-    let taken = shared.lua.events.add(subscribed.subscription.clone());
+    let taken = shared.lua.events.add(subscribed);
     if !taken {
         host::warning(b"Lua event_hdl: too many subscriptions, the new one is left out.");
     }
@@ -360,6 +433,10 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
                     let started = match &event {
                         Queued::Acme(event) => state.start_acme_event(&subscribed, event),
                         Queued::Event(event) => state.start_event(&subscribed, event),
+                        Queued::Proxy(event) => state.start_proxy_event(&subscribed, event),
+                        &Queued::Patref { kind, when } => {
+                            state.start_patref_event(&subscribed, kind, when)
+                        }
                         Queued::End => break,
                     };
                     match started {

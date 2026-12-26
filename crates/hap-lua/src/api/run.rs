@@ -8,8 +8,9 @@ use super::txn;
 use hap_sample::Data;
 use hap_sample::args::Arg;
 
+use super::Shared;
 use super::applet::{self, ServiceCall};
-use super::events::{self, AcmeEvent, ServerEvent, Subscribed};
+use super::events::{self, AcmeEvent, ProxyEvent, ServerEvent, Subscribed};
 use super::httpclient::Cancel;
 use super::samples;
 use super::{Host, Platform, RuleKind, Signal, State, World, lock};
@@ -385,7 +386,7 @@ impl State {
         subscribed: &Subscribed,
         event: &ServerEvent,
     ) -> Result<Coroutine, Outcome> {
-        self.start_call(subscribed, |lua, data| {
+        self.start_handler(subscribed, |lua, data| {
             events::arguments(lua, data, subscribed, event)
         })
     }
@@ -396,15 +397,38 @@ impl State {
         subscribed: &Subscribed,
         event: &AcmeEvent,
     ) -> Result<Coroutine, Outcome> {
-        self.start_call(subscribed, |lua, _| {
+        self.start_handler(subscribed, |lua, _| {
             events::acme_arguments(lua, subscribed, event)
         })
     }
 
-    fn start_call(
+    /// The same for an event of a proxy.
+    pub fn start_proxy_event(
         &mut self,
         subscribed: &Subscribed,
-        arguments: impl FnOnce(&mut Lua, &super::Shared) -> Result<Vec<Value>, LuaError>,
+        event: &ProxyEvent,
+    ) -> Result<Coroutine, Outcome> {
+        self.start_handler(subscribed, |lua, data| {
+            events::proxy_arguments(lua, data, subscribed, event)
+        })
+    }
+
+    /// The same for an event of a pattern reference.
+    pub fn start_patref_event(
+        &mut self,
+        subscribed: &Subscribed,
+        kind: u32,
+        when: i64,
+    ) -> Result<Coroutine, Outcome> {
+        self.start_handler(subscribed, |lua, _| {
+            events::patref_arguments(lua, subscribed, kind, when)
+        })
+    }
+
+    fn start_handler(
+        &mut self,
+        subscribed: &Subscribed,
+        arguments: impl FnOnce(&mut Lua, &Shared) -> Result<Vec<Value>, LuaError>,
     ) -> Result<Coroutine, Outcome> {
         self.with_memory(|state| {
             let data = state.data.clone();
