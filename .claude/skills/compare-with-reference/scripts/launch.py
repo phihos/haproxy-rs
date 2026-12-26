@@ -27,6 +27,8 @@ CASES = [
     ("renice", "tune.renice.startup -5", ["-c"], None, True),
     ("chroot-denied", "chroot @DIR@/locked/x", ["-c", "-dD", "-dq"], None, True),
     ("master-worker-without-W", "master-worker no-exit-on-failure", [], None, False),
+    ("no-poller-for-own-tables", "expose-experimental-directives\n nbthread 4\n tune.fd.tables per-thread-group",
+     ["-de", "-db"], None, False),
 ]
 
 # The same, started in `hidden/in`, which nobody may stay in but not come back to: `hidden` cannot be searched.

@@ -294,6 +294,12 @@ those it refuses. Use it when planning: each line needs a work item. `option for
 `strict.py` compares complete output, the program's path included: give it a binary named `haproxy` (a copy of an
 older build goes into a directory of its own), or nearly every case differs.
 
+## Messages of pausing, resuming and stopping
+
+`scripts/proxy_states.py <reference> <ours>` starts both in the foreground, disables and enables frontends, takes their
+addresses away in between and stops them softly, and compares standard error and the CLI's answers. Add a scenario there
+for a message which only a running process says.
+
 ## Messages that depend on how it was started
 
 `scripts/launch.py <reference binary> <our binary>` compares what a case file cannot provoke: environment entries without

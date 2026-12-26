@@ -211,6 +211,22 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             "{}\nAvailable filter classes :\n\t<none>\n\n",
             output::poller_text(features::has)
         ));
+    }
+    // `init_pollers()`: only epoll may have tables of its own per thread group,
+    // so without it no poller is left.
+    let disabled = &options.switches.disabled;
+    if global.no_effect.fd_tables_per_thread_group && disabled.contains(&"EPOLL") {
+        for (switch, name) in [("POLL", "poll"), ("SELECT", "select")] {
+            if !disabled.contains(&switch) {
+                diag.alert(format!(
+                    "Can't use poller '{name}' with per-thread-group FD tables"
+                ));
+            }
+        }
+        diag.alert(no_poller(limits.maxconn, limits.maxsock));
+        return 1;
+    }
+    if diag.verbose || options.debug {
         diag.print_err("Using epoll() as the polling mechanism.\n");
     }
     // `hlua_post_init()`
@@ -558,6 +574,23 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         seed: process::random_seed(),
     };
     hap_proxy::serve(setup, &mut |message| diag.warning(message))
+}
+
+/// What C says when no poller could be used. Its figures are those of
+/// `select()`, whose `FD_SETSIZE` is 1024 here.
+fn no_poller(maxconn: i32, maxsock: i64) -> String {
+    format!(
+        "No polling mechanism available.\n  This may happen when using thread-groups with old \
+         pollers (poll/select), or\n  it is possible that haproxy was built with TARGET=generic \
+         and that FD_SETSIZE\n  is too low on this platform to support maxconn and the number of \
+         listeners\n  and servers. You should rebuild haproxy specifying your system using \
+         TARGET=\n  in order to support other polling systems (poll, epoll, kqueue) or reduce \
+         the\n  global maxconn setting to accommodate the system's limitation. For reference,\n  \
+         FD_SETSIZE=1024 on this system, global.maxconn={maxconn} resulting in a maximum of\n  \
+         {maxsock} file descriptors. You should thus reduce global.maxconn by {}. Also,\n  check \
+         build settings using 'haproxy -vv'.\n",
+        (maxsock + 1 - 1024) / 2
+    )
 }
 
 /// Loads the scripts of the other threads and runs the `register_init` functions. `None` ends the start.
