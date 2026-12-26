@@ -185,6 +185,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let servers = enabled().any(|p| p.servers.iter().any(|s| s.settings.ssl.enabled == 1));
     input.tls_sides = u8::from(binds) + u8::from(servers);
     let verbose = options.verbose || options.debug && !options.daemon;
+    hap_proxy::filters_initialized(&proxies.list);
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
     };

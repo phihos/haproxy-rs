@@ -102,6 +102,12 @@ pub fn filters_checked(proxies: &[Proxy]) {
     filters::trace::checked(proxies);
 }
 
+/// What filters have to say at start, once the configuration is checked and
+/// before the limits are computed (`trace_init`).
+pub fn filters_initialized(proxies: &[Proxy]) {
+    filters::trace::initialized(proxies);
+}
+
 pub use runtime::ThreadInfo;
 pub use stream::context::utc;
 
@@ -678,7 +684,6 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
     if shared.lua.init_filters(&shared, threads.len()).is_err() {
         return 1;
     }
-    filters::trace::initialized(&shared.proxies);
     // Before the restrictions of `on_threads_started`.
     let signals = match runtime::Signals::new() {
         Ok(signals) => signals,

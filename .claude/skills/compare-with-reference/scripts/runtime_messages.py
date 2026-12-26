@@ -28,7 +28,7 @@ def run(exe, cfg, reqs, files={}):
     for r in reqs:
         try:
             if r.startswith("cli:"):
-                s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(d+"/s.sock"); s.sendall(r[4:].replace("{d}",d).encode()+b"\n")
+                s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(d+"/s.sock"); s.sendall(r[4:].replace("{d}",d).replace("{p}",str(p)).encode()+b"\n")
             elif r.startswith("sleep:"):
                 time.sleep(float(r[6:])); continue
             else:
@@ -50,10 +50,15 @@ def run(exe, cfg, reqs, files={}):
     out.seek(0); log=out.read()
     text="\n".join(res)+"\n--- log\n"+log
     text=text.replace(d,"{d}").replace(str(p),"{p}").replace(str(p2),"{p2}")
-    for a,b in [(r"\(\d+\)","(PID)"),(r"0x[0-9a-f]{6,}","P"),(r"127\.0\.0\.1:\d+","ADDR"),(r"/\S*/haproxy\b","HAPROXY"),(r"\d\d/\w{3}/\d{4}:[\d:.]+","DATE"),(r"date: .*","date: D"),(r"\b\d+/\d+/\d+/\d+/\d+\b","T")]:
+    for a,b in [(r"\(\d+\)","(PID)"),(r"0x[0-9a-f]{6,}","P"),(r"127\.0\.0\.1:\d+","ADDR"),(r"/\S*/haproxy\b","HAPROXY"),(r"\d\d/\w{3}/\d{4}:[\d:.]+","DATE"),(r"\d{10}\.\d{6}","TIME"),(r"for thread tid \d","for thread tid N"),(r"date: .*","date: D"),(r"\b\d+/\d+/\d+/\d+/\d+\b","T")]:
         text=re.sub(a,b,text)
+    # Threads say their lines in any order.
+    lines=text.split("\n")
+    at=[i for i,l in enumerate(lines) if "for thread tid N" in l]
+    for i,l in zip(at, sorted(lines[i] for i in at)):
+        lines[i]=l
     import shutil; shutil.rmtree(d)
-    return text
+    return "\n".join(lines)
 
 
 HEAD = """global
@@ -130,6 +135,22 @@ frontend g
     bind 127.0.0.1:{p2}
     http-request return status 200 hdr set-cookie a=b hdr cache-control max-age=9
 """, ["GET / HTTP/1.0\\r\\n\\r\\n", "GET / HTTP/1.1\\r\\nhost: a\\r\\nconnection: close\\r\\n\\r\\n"])
+
+# stats-file.c: what is read at start; flt_trace.c: what the trace filter says at start; httpclient_cli.c
+STATS = "global\n    stats-file {d}/st\n" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n"
+CASES["stats-file-no-header"] = (STATS, [], {"st": "garbage\n"})
+CASES["stats-file-bad-header"] = (STATS, [], {"st": "#garbage\n"})
+CASES["trace-filter-init"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    filter trace
+    filter trace name x
+    http-request return status 200
+""", [])
+CASES["cli-httpclient"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200
+""", ["cli:expert-mode on; httpclient --zzz GET http://127.0.0.1:{p}/", "cli:expert-mode on; httpclient GET",
+      "cli:expert-mode on; httpclient GET nourl", "cli:expert-mode on; httpclient WAT http://127.0.0.1:{p}/"])
 
 
 def main():
