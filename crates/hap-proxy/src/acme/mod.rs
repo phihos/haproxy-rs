@@ -34,10 +34,10 @@ use std::collections::btree_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_config::sections::acme::{AcmeSection, key_kind};
+use hap_config::sections::acme::{AcmeSection, new_key};
 use hap_tls::jose::{SigningKey, certificate_request};
 use hap_tls::store::key::{self, PassPhrases};
-use hap_tls::store::{Parts, Stored, generate_private_key};
+use hap_tls::store::{Parts, Stored};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
@@ -51,8 +51,8 @@ const NOTICE: u8 = 5;
 /// How often the certificates are looked at.
 const PERIOD: Duration = Duration::from_secs(12 * 60 * 60);
 
-use progress::{Progress, Registry, Section};
 pub(crate) use progress::NotReady;
+use progress::{Progress, Registry, Section};
 
 /// A certificate's place in the registry, given up when its task ends.
 struct Running {
@@ -224,9 +224,12 @@ pub(crate) fn start_task(
     let mut parts = parts.clone();
     let config = &section.config;
     if !config.reuse_key {
-        let key = key_kind(config.key)
-            .and_then(generate_private_key)
-            .and_then(|pem| key::read(&pem, &mut NoPhrase).ok());
+        let pem = new_key(config.key).map_err(|why| [why.as_bytes(), b"\n"].concat());
+        let pem = match pem {
+            Ok(pem) => pem,
+            Err(why) => return failed(&why),
+        };
+        let key = pem.and_then(|pem| key::read(&pem, &mut NoPhrase).ok());
         let Some(key) = key else {
             return failed(b"Can't generate a private key.\n");
         };
@@ -250,15 +253,7 @@ pub(crate) fn start_task(
         NOTICE,
         &[b"acme: ", name, b": Starting update of the certificate."],
     );
-    let task = task::Task::new(
-        running,
-        progress,
-        account,
-        parts,
-        request,
-        domains,
-        ips,
-    );
+    let task = task::Task::new(running, progress, account, parts, request, domains, ips);
     let _ = shared.acme.start.send(task);
     Ok(())
 }

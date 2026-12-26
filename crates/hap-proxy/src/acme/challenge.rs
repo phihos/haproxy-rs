@@ -75,12 +75,7 @@ impl Task {
     }
 
     /// Says which `TXT` record a `dns-persist-01` challenge accepts.
-    fn say_persistent(
-        &self,
-        shared: &Shared,
-        challenge: &[u8],
-        size: usize,
-    ) -> Result<(), Step> {
+    fn say_persistent(&self, shared: &Shared, challenge: &[u8], size: usize) -> Result<(), Step> {
         let fail = |why: &str| Step::Retry(why.as_bytes().to_vec());
         let (domain, wildcard) = {
             let state = self.progress.state.lock();

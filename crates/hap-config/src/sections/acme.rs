@@ -689,14 +689,17 @@ fn external_account(context: &mut Context, section: &mut AcmeSection) -> Result<
     Ok(())
 }
 
-/// `ssl_gen_EVP_PKEY()` for a new account key: the file, `None` where there is
-/// no code for the kind of key, or what OpenSSL cannot do.
-fn new_key(key: KeySettings) -> Result<Option<Vec<u8>>, &'static str> {
+/// `ssl_gen_EVP_PKEY()`: the file of a new key, `None` where there is no code
+/// for the kind of key, or what OpenSSL says it cannot do.
+pub fn new_key(key: KeySettings) -> Result<Option<Vec<u8>>, &'static str> {
     const NO_KEY: &str = "Can't generate a private key.";
+    // The longest number OpenSSL makes room for.
+    const MAX_BITS: u32 = i32::MAX as u32 / (4 * 64) * 64;
     let kind = if key.rsa {
         match u32::try_from(key.bits) {
             Err(_) => return Err(NO_KEY),
             Ok(..512) => return Err("Can't set the bits on the new private key."),
+            Ok(bits) if bits > MAX_BITS => return Err(NO_KEY),
             Ok(bits) => KeyKind::Rsa(bits),
         }
     } else {
@@ -717,15 +720,13 @@ impl PassPhrases for NoPhrase {
     }
 }
 
-/// The key a certificate of the section gets, where there is code to make it.
-pub fn key_kind(key: KeySettings) -> Option<KeyKind> {
+/// Whether the keys of the section's certificates can be served, where
+/// OpenSSL does not refuse them itself.
+fn key_supported(key: KeySettings) -> bool {
     if key.rsa {
-        let bits = u32::try_from(key.bits).ok()?;
-        [2048, 3072, 4096, 6144, 8192]
-            .contains(&bits)
-            .then_some(KeyKind::Rsa(bits))
+        !matches!(key.bits, 512..2048 | 8193..=16384)
     } else {
-        matches!(key.curve, 23 | 24).then_some(KeyKind::Ec(key.curve))
+        !matches!(key.curve, 1..=22 | 26..=28)
     }
 }
 
@@ -825,7 +826,7 @@ fn close(context: &mut Context) -> ErrorCode {
 
 /// What the runtime cannot do for this section, which refuses the start.
 fn unserved(context: &mut Context, section: &AcmeSection) {
-    if !section.reuse_key && key_kind(section.key).is_none() {
+    if !section.reuse_key && !key_supported(section.key) {
         context.not_served(b"acme keytype, bits or curves");
     }
     if section.account.is_none() {

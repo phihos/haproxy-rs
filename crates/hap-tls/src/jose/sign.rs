@@ -37,8 +37,8 @@ fn magnitude(number: &[u8]) -> &[u8] {
 }
 
 macro_rules! point {
-    ($curve:ident, $scalar:expr) => {{
-        let secret = $curve::SecretKey::from_slice($scalar).ok()?;
+    ($secret:ty, $scalar:expr) => {{
+        let secret = <$secret>::from_slice($scalar).ok()?;
         let point = secret.public_key().to_sec1_bytes();
         let (x, y) = point.get(1..)?.split_at(point.len() / 2);
         (x.to_vec(), y.to_vec())
@@ -56,12 +56,13 @@ macro_rules! ecdsa {
 /// ECDSA over SHA-256 as DER, whatever the curve. A digest shorter than the
 /// order stands for the same number with zeros in front.
 macro_rules! ecdsa_sha256 {
-    ($curve:ident, $size:expr, $scalar:expr, $data:expr) => {{
-        let key = $curve::ecdsa::SigningKey::from_slice($scalar).ok()?;
+    ($key:ty, $size:expr, $scalar:expr, $data:expr) => {{
+        let key = <$key>::from_slice($scalar).ok()?;
         let mut digest = [0_u8; 66];
         let size: usize = $size.max(32);
         digest[size - 32..size].copy_from_slice(&Sha256::digest($data));
-        let signature: $curve::ecdsa::Signature = key.sign_prehash(&digest[..size]).ok()?;
+        let signature = key.sign_prehash(&digest[..size]).ok()?;
+        let signature: ecdsa::Signature<_> = signature;
         signature.to_der().as_bytes().to_vec()
     }};
 }
@@ -86,24 +87,63 @@ impl SigningKey {
                     EcCurve::P256 => (
                         "P-256",
                         &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
-                        point!(p256, scalar),
+                        point!(p256::SecretKey, scalar),
                     ),
                     EcCurve::P384 => (
                         "P-384",
                         &[0x2b, 0x81, 0x04, 0x00, 0x22],
-                        point!(p384, scalar),
+                        point!(p384::SecretKey, scalar),
                     ),
                     EcCurve::P521 => (
                         "P-521",
                         &[0x2b, 0x81, 0x04, 0x00, 0x23],
-                        point!(p521, scalar),
+                        point!(p521::SecretKey, scalar),
                     ),
-                    _ => return None,
+                    EcCurve::Secp256k1 => (
+                        "secp256k1",
+                        &[0x2b, 0x81, 0x04, 0x00, 0x0a],
+                        point!(k256::SecretKey, scalar),
+                    ),
+                    EcCurve::BrainpoolP256 => (
+                        "brainpoolP256r1",
+                        &[0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x07],
+                        point!(bp256::r1::SecretKey, scalar),
+                    ),
+                    EcCurve::BrainpoolP384 => (
+                        "brainpoolP384r1",
+                        &[0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x0b],
+                        point!(bp384::r1::SecretKey, scalar),
+                    ),
+                    EcCurve::Other(_) => return None,
                 };
                 Some(Public::Ec(name, oid, x, y))
             }
             _ => None,
         }
+    }
+
+    /// The `SubjectPublicKeyInfo` of the key.
+    pub(crate) fn public_key_info(&self) -> Option<Vec<u8>> {
+        Some(match self.public()? {
+            Public::Rsa(n, e) => {
+                let integer = |number: &[u8]| {
+                    let zero: &[u8] = match number.first() {
+                        Some(&c) if c >= 0x80 => &[0],
+                        _ => &[],
+                    };
+                    tlv(0x02, &[zero, number])
+                };
+                let oid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+                let algorithm = tlv(0x30, &[&tlv(0x06, &[&oid]), &tlv(0x05, &[])]);
+                let numbers = tlv(0x30, &[&integer(&n), &integer(&e)]);
+                tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0], &numbers])])
+            }
+            Public::Ec(_, curve, x, y) => {
+                let oid = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+                let algorithm = tlv(0x30, &[&tlv(0x06, &[&oid]), &tlv(0x06, &[curve])]);
+                tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0, 4], &x, &y])])
+            }
+        })
     }
 
     /// The public key as a JSON web key, `EVP_PKEY_to_pub_jwk()`; empty for a
@@ -182,7 +222,7 @@ impl SigningKey {
     }
 
     /// `X509_REQ_sign()` with SHA-256: the signature and its algorithm.
-    fn sign_sha256(&self, data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    pub(crate) fn sign_sha256(&self, data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         match &self.key.0 {
             Kind::Rsa(_) => {
                 let oid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
@@ -194,10 +234,27 @@ impl SigningKey {
                 let oid = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
                 let algorithm = tlv(0x30, &[&tlv(0x06, &[&oid])]);
                 let signature = match curve {
-                    EcCurve::P256 => ecdsa_sha256!(p256, 32, scalar, data),
-                    EcCurve::P384 => ecdsa_sha256!(p384, 48, scalar, data),
-                    EcCurve::P521 => ecdsa_sha256!(p521, 66, scalar, data),
-                    _ => return None,
+                    EcCurve::P256 => ecdsa_sha256!(p256::ecdsa::SigningKey, 32, scalar, data),
+                    EcCurve::P384 => ecdsa_sha256!(p384::ecdsa::SigningKey, 48, scalar, data),
+                    // 65 bytes and not 66: of a longer digest than the 521
+                    // bits of the order the first bits are taken.
+                    EcCurve::P521 => ecdsa_sha256!(p521::ecdsa::SigningKey, 65, scalar, data),
+                    EcCurve::Secp256k1 => {
+                        ecdsa_sha256!(k256::ecdsa::SigningKey, 32, scalar, data)
+                    }
+                    EcCurve::BrainpoolP256 => ecdsa_sha256!(
+                        ecdsa::SigningKey::<bp256::BrainpoolP256r1>,
+                        32,
+                        scalar,
+                        data
+                    ),
+                    EcCurve::BrainpoolP384 => ecdsa_sha256!(
+                        ecdsa::SigningKey::<bp384::BrainpoolP384r1>,
+                        48,
+                        scalar,
+                        data
+                    ),
+                    EcCurve::Other(_) => return None,
                 };
                 Some((signature, algorithm))
             }
@@ -296,26 +353,7 @@ pub fn certificate_request(key: &SigningKey, domains: &[&[u8]], ips: &[&[u8]]) -
             &tlv(0x31, &[&tlv(0x30, &[&extension])]),
         ],
     );
-    let public = match key.public()? {
-        Public::Rsa(n, e) => {
-            let integer = |number: &[u8]| {
-                let zero: &[u8] = match number.first() {
-                    Some(&c) if c >= 0x80 => &[0],
-                    _ => &[],
-                };
-                tlv(0x02, &[zero, number])
-            };
-            let oid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
-            let algorithm = tlv(0x30, &[&tlv(0x06, &[&oid]), &tlv(0x05, &[])]);
-            let numbers = tlv(0x30, &[&integer(&n), &integer(&e)]);
-            tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0], &numbers])])
-        }
-        Public::Ec(_, curve, x, y) => {
-            let oid = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
-            let algorithm = tlv(0x30, &[&tlv(0x06, &[&oid]), &tlv(0x06, &[curve])]);
-            tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0, 4], &x, &y])])
-        }
-    };
+    let public = key.public_key_info()?;
     let info = tlv(
         0x30,
         &[
@@ -383,5 +421,22 @@ mod tests {
     fn hmac_has_the_size_of_its_hash() {
         assert_eq!(hmac(256, b"k", b"d").len(), 32);
         assert_eq!(hmac(512, b"k", b"d").len(), 64);
+    }
+
+    #[test]
+    fn a_p521_key_signs_the_sha256_of_a_request() {
+        use p256::ecdsa::signature::hazmat::PrehashVerifier;
+        let pem = generate_private_key(KeyKind::Ec(25)).expect("key");
+        let private = key::read(&pem, &mut NoPhrase).expect("read");
+        let (signature, _) = SigningKey::new(&private)
+            .sign_sha256(b"data")
+            .expect("sign");
+        let scalar = private.scalar().expect("scalar");
+        let secret = p521::SecretKey::from_slice(scalar).expect("secret");
+        let point = secret.public_key().to_sec1_bytes();
+        let public = p521::ecdsa::VerifyingKey::from_sec1_bytes(&point).expect("public");
+        let signature = p521::ecdsa::Signature::from_der(&signature).expect("DER");
+        let digest = Sha256::digest(b"data");
+        public.verify_prehash(&digest, &signature).expect("verify");
     }
 }

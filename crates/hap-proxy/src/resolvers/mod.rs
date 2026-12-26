@@ -33,8 +33,8 @@ pub use answer::Families;
 use answer::{Preference, ServerId};
 use apply::Servers;
 pub use apply::{change_address, differences};
-pub use engine::{Target, Text};
 use engine::{Config, Counters, Engine, Nameserver, Poll, Requester};
+pub use engine::{Target, Text};
 use members::Member;
 use net::{Deliver, Endpoints, Net, Peer};
 

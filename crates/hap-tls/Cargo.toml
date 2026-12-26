@@ -17,8 +17,8 @@ hap-core = { path = "../hap-core" }
 md-5 = "0.11"
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 p384 = { version = "0.14", features = ["ecdsa", "ecdh"] }
-bp256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
-bp384 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+bp256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
+bp384 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha384"] }
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"

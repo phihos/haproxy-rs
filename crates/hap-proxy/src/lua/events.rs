@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, Queued, ServerEvent, Signal, StreamContext,
-    Subscribed, Subscription, Target, Wake, admin, kind,
+    AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, Queued, ServerEvent, Signal,
+    StreamContext, Subscribed, Subscription, Target, Wake, admin, kind,
 };
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
@@ -295,7 +295,11 @@ pub(crate) fn altered(shared: &Shared, server: (usize, usize), what: u32) {
 }
 
 /// The ACME client wants a record deployed, or has installed a certificate.
-pub(crate) fn acme(shared: &Shared, certificate: &[u8], deploy: impl FnOnce() -> Option<AcmeDeploy>) {
+pub(crate) fn acme(
+    shared: &Shared,
+    certificate: &[u8],
+    deploy: impl FnOnce() -> Option<AcmeDeploy>,
+) {
     if shared.lua.events.wanted() {
         shared.lua.events.publish_acme(AcmeEvent {
             certificate: certificate.to_vec(),

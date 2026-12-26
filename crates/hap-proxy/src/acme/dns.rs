@@ -93,9 +93,7 @@ impl Task {
             }
             let lookup = Lookup::new(shared, b"default", &name, found.clone());
             let lookup = lookup.map_err(|error| match error {
-                NoLookup::Section => {
-                    why(&[b"couldn't find the \"default\" resolvers section!\n"])
-                }
+                NoLookup::Section => why(&[b"couldn't find the \"default\" resolvers section!\n"]),
                 NoLookup::Name => why(&[
                     b"couldn't convert hostname \"",
                     &name,
@@ -220,11 +218,7 @@ impl Task {
             ": dns-01: retrying the resolution in {}s",
             config.dns_delay as i32
         );
-        log(
-            shared,
-            NOTICE,
-            &[b"acme: ", self.name(), delay.as_bytes()],
-        );
+        log(shared, NOTICE, &[b"acme: ", self.name(), delay.as_bytes()]);
         tokio::time::sleep(self.delay()).await;
         Ok(Step::Next(State::Lookup))
     }

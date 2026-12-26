@@ -532,7 +532,12 @@ impl Task {
         } else {
             self.choose_challenge(shared, body, &url, size)?;
         }
-        let after = match self.section.config.challenge.eq_ignore_ascii_case(b"http-01") {
+        let after = match self
+            .section
+            .config
+            .challenge
+            .eq_ignore_ascii_case(b"http-01")
+        {
             false if self.section.cond() != 0 => State::InitialCheck,
             _ => State::Challenge,
         };

@@ -375,9 +375,7 @@ pub(super) fn subscribe(lua: &mut Lua, data: &Shared, target: Target, method: bo
             lua.release(function);
             return Err(lua.error_from_host(not_served(what)));
         }
-        lock(data)
-            .unserved
-            .push("core.event_sub to PROXY events");
+        lock(data).unserved.push("core.event_sub to PROXY events");
     }
     let subscription = Arc::new(Subscription::new(family, mask, target));
     let subscribed = Subscribed {

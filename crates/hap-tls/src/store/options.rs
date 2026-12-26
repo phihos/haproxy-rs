@@ -132,8 +132,9 @@ impl CertificateOptions {
     /// Whether there is code to make the key `generate-dummy` asks for.
     fn can_generate(&self) -> bool {
         match check_generation(self) {
-            Ok(Some(KeyKind::Rsa(bits))) => [2048, 3072, 4096, 6144, 8192].contains(&bits),
-            Ok(Some(KeyKind::Ec(curve))) => [23, 24].contains(&curve),
+            // What a `bind` line can serve.
+            Ok(Some(KeyKind::Rsa(bits))) => (2048..=8192).contains(&bits),
+            Ok(Some(KeyKind::Ec(curve))) => (23..=25).contains(&curve),
             _ => false,
         }
     }

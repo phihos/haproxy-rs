@@ -51,6 +51,14 @@ def other_pem(d):
                     d + "/other.pem", "-subj", "/CN=other", "-days", "30"], capture_output=True)
 
 
+def account_key(algorithm, option):
+    def make(d):
+        import subprocess
+        subprocess.run(["openssl", "genpkey", "-algorithm", algorithm, "-pkeyopt", option,
+                        "-out", d + "/own.key"], capture_output=True, check=True)
+    return make
+
+
 def config(case, d, acme, http, https, srv, ns=0):
     glob = case.get("global", "acme.scheduler off")
     section = case.get("section", "")
@@ -183,6 +191,16 @@ CASES = [
     {"name": "profile", "section": "profile shortlived"},
     {"name": "p256", "section": "curves P-256"},
     {"name": "rsa", "section": "keytype RSA\n  bits 2048"},
+    {"name": "p521", "section": "curves P-521"},
+] + [
+    # An account key of a kind, which the file holds already.
+    {"name": "account-" + name, "setup": account_key(*how), "section": "account-key own.key"}
+    for name, how in (("p521", ("EC", "ec_paramgen_curve:P-521")),
+                      ("secp256k1", ("EC", "ec_paramgen_curve:secp256k1")),
+                      ("brainpool", ("EC", "ec_paramgen_curve:brainpoolP256r1")),
+                      ("rsa-1024", ("RSA", "rsa_keygen_bits:1024")),
+                      ("rsa-513", ("RSA", "rsa_keygen_bits:513")))
+] + [
     {"name": "reuse-key", "section": "reuse-key on", "script": twice},
     {"name": "ips", "store": 'domains "a.example.com" ips "127.0.0.1,::1"'},
     {"name": "only-ips", "store": 'ips "127.0.0.1"'},

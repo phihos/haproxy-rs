@@ -1,16 +1,19 @@
 //! New private keys, as PEM files: `ssl_gen_EVP_PKEY()`.
 
-use graviola::hashing::Sha256;
+use ::rsa::pkcs1::EncodeRsaPrivateKey;
 use graviola::signing::{ecdsa, rsa};
+use p256::elliptic_curve::sec1::{FromSec1Point, ModulusSize, ToSec1Point};
+use p256::elliptic_curve::{CurveArithmetic, FieldBytesSize, SecretKey};
 
 use super::key::{self, PrivateKey};
-use crate::pem::Reader;
+use crate::jose::SigningKey;
 use crate::x509::Certificate;
 
 /// The kinds of key there is code to make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyKind {
-    /// By the group number of the curve: 23 (P-256) or 24 (P-384).
+    /// By the group number of the curve: 22 (secp256k1) to 27
+    /// (brainpoolP384r1).
     Ec(u16),
     /// The size of the modulus in bits.
     Rsa(u32),
@@ -22,39 +25,10 @@ pub enum KeyKind {
 pub(super) fn dummy_certificate(kind: KeyKind, now: i64) -> Option<(Certificate, PrivateKey)> {
     let pem = private_key(kind)?;
     let key = key::read(&pem, &mut NoPhrase).ok()?;
-    let block = Reader::new(&pem).next_block().ok()?;
-    let mut spki = vec![0; 2048];
-    let mut signature = vec![0; 2048];
-    // The OID of the signature, with the parameters RSA wants.
-    let (algorithm, spki): (&[u8], &[u8]) = match kind {
-        KeyKind::Rsa(_) => (
-            &[
-                0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00,
-            ],
-            rsa::SigningKey::from_pkcs8_der(&block.data)
-                .ok()?
-                .public_key()
-                .to_spki_der(&mut spki)
-                .ok()?,
-        ),
-        KeyKind::Ec(curve) => {
-            let out = &mut spki;
-            let encoded = if curve == 23 {
-                ecdsa::SigningKey::<ecdsa::P256>::from_pkcs8_der(&block.data)
-                    .ok()?
-                    .to_spki_der(out)
-            } else {
-                ecdsa::SigningKey::<ecdsa::P384>::from_pkcs8_der(&block.data)
-                    .ok()?
-                    .to_spki_der(out)
-            };
-            (
-                &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02],
-                encoded.ok()?,
-            )
-        }
-    };
-    let algorithm = tlv(0x30, &[algorithm]);
+    let signer = SigningKey::new(&key);
+    let spki = signer.public_key_info()?;
+    // Only for the `AlgorithmIdentifier`, which is part of what is signed.
+    let (_, algorithm) = signer.sign_sha256(b"")?;
     let common_name = tlv(
         0x30,
         &[
@@ -73,24 +47,11 @@ pub(super) fn dummy_certificate(kind: KeyKind, now: i64) -> Option<(Certificate,
             &name,
             &validity,
             &name,
-            spki,
+            &spki,
         ],
     );
-    let signature: &[u8] = match kind {
-        KeyKind::Rsa(_) => rsa::SigningKey::from_pkcs8_der(&block.data)
-            .ok()?
-            .sign_pkcs1_sha256(&mut signature, &tbs)
-            .ok()?,
-        KeyKind::Ec(23) => ecdsa::SigningKey::<ecdsa::P256>::from_pkcs8_der(&block.data)
-            .ok()?
-            .sign_asn1::<Sha256>(&[&tbs], &mut signature)
-            .ok()?,
-        KeyKind::Ec(_) => ecdsa::SigningKey::<ecdsa::P384>::from_pkcs8_der(&block.data)
-            .ok()?
-            .sign_asn1::<Sha256>(&[&tbs], &mut signature)
-            .ok()?,
-    };
-    let der = tlv(0x30, &[&tbs, &algorithm, &tlv(0x03, &[&[0], signature])]);
+    let (signature, _) = signer.sign_sha256(&tbs)?;
+    let der = tlv(0x30, &[&tbs, &algorithm, &tlv(0x03, &[&[0], &signature])]);
     Some((Certificate::parse(&der).ok()?, key))
 }
 
@@ -134,6 +95,25 @@ impl key::PassPhrases for NoPhrase {
 /// A new key as `PEM_write_bio_PrivateKey()` writes it (PKCS#8), or `None`
 /// for a kind there is no code for.
 pub fn private_key(kind: KeyKind) -> Option<Vec<u8>> {
+    match kind {
+        // Curves graviola has not.
+        KeyKind::Ec(22) => {
+            return curve_key::<k256::Secp256k1>(&[0x2b, 0x81, 0x04, 0x00, 0x0a], 32);
+        }
+        KeyKind::Ec(25) => return curve_key::<p521::NistP521>(&[0x2b, 0x81, 0x04, 0x00, 0x23], 66),
+        KeyKind::Ec(26) => {
+            let oid = [0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x07];
+            return curve_key::<bp256::BrainpoolP256r1>(&oid, 32);
+        }
+        KeyKind::Ec(27) => {
+            let oid = [0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x0b];
+            return curve_key::<bp384::BrainpoolP384r1>(&oid, 48);
+        }
+        KeyKind::Rsa(bits) if ![2048, 3072, 4096, 6144, 8192].contains(&bits) => {
+            return odd_rsa_key(bits);
+        }
+        _ => {}
+    }
     if !graviola::util::is_cpu_supported() {
         return None;
     }
@@ -155,6 +135,7 @@ pub fn private_key(kind: KeyKind) -> Option<Vec<u8>> {
                 4096 => rsa::KeySize::Rsa4096,
                 6144 => rsa::KeySize::Rsa6144,
                 8192 => rsa::KeySize::Rsa8192,
+                // Returned above.
                 _ => return None,
             };
             rsa::SigningKey::generate(size)
@@ -166,13 +147,78 @@ pub fn private_key(kind: KeyKind) -> Option<Vec<u8>> {
     Some(super::pem(b"PRIVATE KEY", der))
 }
 
+/// What OpenSSL takes for an RSA modulus.
+const RSA_BITS: std::ops::RangeInclusive<u32> = 512..=16384;
+
+/// An RSA key of a size graviola has not, with `rsa`.
+fn odd_rsa_key(bits: u32) -> Option<Vec<u8>> {
+    if !RSA_BITS.contains(&bits) {
+        return None;
+    }
+    // From 2048 bits on OpenSSL makes two primes of the same size.
+    let bits = if bits > 2048 { bits & !1 } else { bits };
+    let mut rng = getrandom::SysRng;
+    // OpenSSL makes keys down to 512 bits, below what the crate takes unasked.
+    let key = ::rsa::PrivateKey::new_unchecked(&mut rng, bits as usize).ok()?;
+    let der = key.to_pkcs1_der().ok()?;
+    let pem = super::pem(b"RSA PRIVATE KEY", der.as_bytes());
+    key::read(&pem, &mut NoPhrase).ok()?.pem()
+}
+
+/// A key of a curve of one of the curve crates, whose numbers are `size`
+/// bytes long, as PKCS#8 with the public point.
+fn curve_key<C>(oid: &[u8], size: usize) -> Option<Vec<u8>>
+where
+    C: CurveArithmetic,
+    FieldBytesSize<C>: ModulusSize,
+    C::AffinePoint: FromSec1Point<C> + ToSec1Point<C>,
+{
+    let mut number = vec![0; size];
+    // Numbers which are no key of the curve are drawn again.
+    let secret = (0..1000).find_map(|_| {
+        getrandom::fill(&mut number).ok()?;
+        // The order of P-521 has 521 bits.
+        if size == 66 {
+            number[0] &= 1;
+        }
+        SecretKey::<C>::from_slice(&number).ok()
+    })?;
+    let point = secret.public_key().as_affine().to_sec1_point(false);
+    let scalar = secret.to_bytes();
+    number.fill(0);
+    let public = tlv(0xa1, &[&tlv(0x03, &[&[0], point.as_bytes()])]);
+    let inner = tlv(
+        0x30,
+        &[&tlv(0x02, &[&[1]]), &tlv(0x04, &[&scalar]), &public],
+    );
+    let ec_public_key = tlv(0x06, &[&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]]);
+    let algorithm = tlv(0x30, &[&ec_public_key, &tlv(0x06, &[oid])]);
+    let der = tlv(
+        0x30,
+        &[&tlv(0x02, &[&[0]]), &algorithm, &tlv(0x04, &[&inner])],
+    );
+    Some(super::pem(b"PRIVATE KEY", &der))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const KINDS: [KeyKind; 9] = [
+        KeyKind::Ec(22),
+        KeyKind::Ec(23),
+        KeyKind::Ec(24),
+        KeyKind::Ec(25),
+        KeyKind::Ec(26),
+        KeyKind::Ec(27),
+        KeyKind::Rsa(512),
+        KeyKind::Rsa(1025),
+        KeyKind::Rsa(2048),
+    ];
+
     #[test]
     fn a_dummy_certificate_belongs_to_its_key() {
-        for kind in [KeyKind::Ec(23), KeyKind::Ec(24), KeyKind::Rsa(2048)] {
+        for kind in KINDS {
             let (certificate, key) = dummy_certificate(kind, 1_700_000_000).expect("made");
             assert!(key.matches(&certificate.public_key), "{kind:?}");
             assert!(certificate.self_signed(), "{kind:?}");
@@ -181,7 +227,7 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read() {
-        for kind in [KeyKind::Ec(23), KeyKind::Ec(24), KeyKind::Rsa(2048)] {
+        for kind in KINDS {
             let pem = private_key(kind).expect("a key");
             assert!(
                 pem.starts_with(b"-----BEGIN PRIVATE KEY-----\n"),
@@ -189,7 +235,7 @@ mod tests {
             );
             assert!(key::read(&pem, &mut NoPhrase).is_ok(), "{kind:?}");
         }
-        assert_eq!(private_key(KeyKind::Ec(25)), None);
-        assert_eq!(private_key(KeyKind::Rsa(1024)), None);
+        assert_eq!(private_key(KeyKind::Ec(28)), None);
+        assert_eq!(private_key(KeyKind::Rsa(511)), None);
     }
 }
