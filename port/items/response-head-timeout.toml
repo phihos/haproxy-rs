@@ -1,5 +1,5 @@
 title = "timeout server over the head of a response"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["http-client"]
 touches = ["crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/stream/transfer.rs"]
