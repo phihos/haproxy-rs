@@ -62,6 +62,7 @@ fn session(shared: &Shared, thread: ThreadInfo, proxy: usize) -> Session {
         mux: ClientMux::H1(0),
         probe: None,
         rcvd_proxy: false,
+        early: None,
         attach: None,
     }
 }
