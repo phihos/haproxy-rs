@@ -999,6 +999,7 @@ fn events_reach_the_functions_which_asked_for_them() {
         match one.subscription.next() {
             Some(Queued::Event(_)) => left += 1,
             Some(Queued::End) => break,
+            Some(Queued::Acme(_)) => panic!("not subscribed"),
             None => panic!("no end"),
         }
     }
