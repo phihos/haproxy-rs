@@ -21,6 +21,11 @@ python3 -B .claude/skills/compare-checks/scripts/events.py <reference haproxy> t
 `checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
 behaviour before writing it. About 100 cases take three minutes.
 
+Other case files: `cases_agent.py` (agent answers, their CLI commands, added servers), `cases_external.py` (external
+checks, with their scripts), `cases_socks.py` (checks and traffic through a scripted SOCKS4 proxy, which a server of
+`servers` plays), `cases_init.py` (the health and state each server starts with; compare `show servers state`, the logs
+are random there). A case may add `args` (argv), `before` (a callable) and POST `requests` `(at, path, body)`.
+
 ## Traps of timing
 
 - A command sent at the moment of a periodic check gives either state in either proxy: give cases about commands
@@ -40,6 +45,14 @@ behaviour before writing it. About 100 cases take three minutes.
 - A slowstart ends with a second `Server x is UP.` message.
 - Two `http-check send` in one ruleset without a `connect` between make `-c` of the reference crash after its alert.
 - `expect custom` and http-check lines in a frontend inheriting a check from `defaults` crash it too.
+
+- External checks as root fail with "No such file or directory" in the reference: it chroots by default. Say
+  `chroot /` in `global`.
+- The reason in brackets after a failed check is whatever `errno` still holds: "(Message too long)" comes and goes
+  between two runs of the reference.
+- One case which differs only in the end of the last connection (`closed` against `reset`) was still in flight when the
+  run ended: repeat it.
+- A machine may have no IPv6: `socket()` then fails in both.
 
 ## Not covered by the script
 
