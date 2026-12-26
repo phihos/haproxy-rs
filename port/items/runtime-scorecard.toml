@@ -1,0 +1,17 @@
+title = "A fresh random sample of what running proxies do, as a number"
+status = "ready"
+priority = 5
+depends_on = []
+touches = [".claude/skills/compare-with-reference/scripts/sample_runtime.py"]
+subsystems = []
+upstream = []
+vtc = []
+details = """
+The configuration figures are all at 100% and no longer show what is left. Missing is the same kind of figure for what running proxies do: of N random cases nobody has seen, how many does ours answer as C does?
+One script which runs a fixed panel of the random comparisons that exist (timeline.py, timeouts.py, queues.py, retries.py, hostile.py of the peers, the h2, checks, SPOE, resolver, TLS handshake, CLI, log, filter, FastCGI and Lua ones: see the scripts of the compare-* skills), each with a new seed and the same number of cases, printed with the seed.
+For each area: cases, cases which got to the point in question, ours equal to C, and C equal to itself on the same seeds. The figure is the first against the second, by area and in all, each area weighing the same. One line of JSON per run is appended to a file whose path is an argument.
+Known noise is masked only where the script does so already; no case is left out because it differs, and nothing is a gate.
+At most 15 minutes for the whole on this machine with others working, and it says the load. A script which cannot take a seed and a number of cases gets both arguments.
+A second part, with a release build and only when asked: CPU per request of ours against C for HTTP/1, HTTP/2, TLS, QUIC and a Lua fetch.
+Proof: two runs in a row with different seeds agree within a few points; a build with one deliberate fault shows it.
+"""

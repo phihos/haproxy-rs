@@ -51,7 +51,7 @@ is matched, see [version-lines.md](version-lines.md). Versions that upstream doe
 7. **Improve the loop.** This is part of every item, not extra work. Judge the report's `Improvement:` line and what the reviews
    and refusals showed, apply it with the improve-loop skill, and record it as the merge's `--lesson`. Hold a
    retrospective after every five merges, and whenever progress stalls.
-8. After every few merges `port parity`, which finds tests that pass as a side effect. Then go on with step 1.
+8. After every few merges `port parity`, which finds tests that pass as a side effect. Report progress with `scorecard.py` beside this file: what is left comes first, figures at 100% take one line. Then go on with step 1.
 
 When `main` itself is matched, take the supported versions one at a time, newest first.
 
