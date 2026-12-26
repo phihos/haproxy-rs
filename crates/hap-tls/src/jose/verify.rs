@@ -10,6 +10,8 @@ use super::{EcCurve, fixed};
 use crate::x509::Algorithm;
 use crate::x509::der::{self, Der, Value, context};
 use crypto_bigint::U704;
+use graviola::signing::{ecdsa as fast_ecdsa, rsa as fast_rsa};
+use std::sync::Arc;
 
 /// The largest modulus OpenSSL computes with (`OPENSSL_RSA_MAX_MODULUS_BITS`
 /// and the like of DSA).
@@ -82,6 +84,8 @@ enum Kind {
     Rsa {
         n: Vec<u8>,
         e: Vec<u8>,
+        /// The same key where graviola takes it, for PKCS#1 v1.5.
+        fast: Option<Arc<fast_rsa::VerifyingKey>>,
     },
     RsaPss {
         n: Vec<u8>,
@@ -89,10 +93,7 @@ enum Kind {
         restriction: Option<Restriction>,
     },
     /// On a curve of one of the curve crates.
-    Ec {
-        curve: EcCurve,
-        point: Vec<u8>,
-    },
+    Ec { curve: EcCurve, point: Vec<u8> },
     Weierstrass {
         curve: Box<Params>,
         point: (U704, U704),
@@ -198,7 +199,10 @@ impl VerifyKey {
         let kind = match algorithm {
             Algorithm::Rsa => {
                 let [n, e] = integers(key)?;
-                Kind::Rsa { n, e }
+                let fast = fast_rsa::VerifyingKey::from_pkcs1_der(key)
+                    .ok()
+                    .map(Arc::new);
+                Kind::Rsa { n, e, fast }
             }
             Algorithm::RsaPss => {
                 let [n, e] = integers(key)?;
@@ -247,10 +251,21 @@ impl VerifyKey {
     pub fn verify(&self, hash: Hash, scheme: Scheme, message: &[u8], signature: &[u8]) -> bool {
         let digest = hash.digest(message);
         match (&self.0, scheme) {
-            (Kind::Rsa { n, e }, Scheme::Pkcs1) => pkcs1(n, e, hash, &digest, signature),
-            (Kind::Rsa { n, e }, Scheme::Pss) => pss(n, e, hash, &digest, signature, None),
+            (
+                Kind::Rsa {
+                    fast: Some(fast), ..
+                },
+                Scheme::Pkcs1,
+            ) => match hash {
+                Hash::Sha256 => fast.verify_pkcs1_sha256(signature, message),
+                Hash::Sha384 => fast.verify_pkcs1_sha384(signature, message),
+                Hash::Sha512 => fast.verify_pkcs1_sha512(signature, message),
+            }
+            .is_ok(),
+            (Kind::Rsa { n, e, .. }, Scheme::Pkcs1) => pkcs1(n, e, hash, &digest, signature),
+            (Kind::Rsa { n, e, .. }, Scheme::Pss) => pss(n, e, hash, &digest, signature, None),
             // No padding is asked for with `ES*`, which leaves the key's own.
-            (Kind::Rsa { n, e }, Scheme::Ecdsa) => {
+            (Kind::Rsa { n, e, .. }, Scheme::Ecdsa) => {
                 pkcs1(n, e, hash, &digest, &der_signature(signature))
             }
             (Kind::RsaPss { n, e, restriction }, Scheme::Pss | Scheme::Ecdsa) => {
@@ -269,7 +284,10 @@ impl VerifyKey {
                 };
                 pss(n, e, hash, &digest, signature, exact)
             }
-            (Kind::Ec { curve, point }, Scheme::Ecdsa) => ecdsa(*curve, point, &digest, signature),
+            (Kind::Ec { curve, point }, Scheme::Ecdsa) => {
+                fast_curve(*curve, point, hash, message, signature)
+                    .unwrap_or_else(|| ecdsa(*curve, point, &digest, signature))
+            }
             (Kind::Weierstrass { curve, point }, Scheme::Ecdsa) => {
                 let (r, s) = signature.split_at(signature.len() / 2);
                 curve.verify(point, &digest, r, s)
@@ -277,6 +295,32 @@ impl VerifyKey {
             (Kind::Dsa { p, q, g, y }, Scheme::Ecdsa) => dsa([p, q, g, y], &digest, signature),
             _ => false,
         }
+    }
+}
+
+/// graviola's verification for the pairs of curve and hash it has, with a
+/// signature of the usual length; `None` for all other.
+fn fast_curve(
+    curve: EcCurve,
+    point: &[u8],
+    hash: Hash,
+    message: &[u8],
+    signature: &[u8],
+) -> Option<bool> {
+    macro_rules! verify {
+        ($curve:ident, $hash:ident) => {{
+            let key = fast_ecdsa::VerifyingKey::<fast_ecdsa::$curve>::from_x962_uncompressed(point);
+            Some(
+                key.ok()?
+                    .verify::<graviola::hashing::$hash>(&[message], signature)
+                    .is_ok(),
+            )
+        }};
+    }
+    match (curve, hash, signature.len()) {
+        (EcCurve::P256, Hash::Sha256, 64) => verify!(P256, Sha256),
+        (EcCurve::P384, Hash::Sha384, 96) => verify!(P384, Sha384),
+        _ => None,
     }
 }
 
@@ -527,5 +571,41 @@ mod tests {
         // The algorithm does not fit the key.
         assert!(!ec.verify(Hash::Sha256, Scheme::Pkcs1, b"signed text", &hex(ECDSA)));
         assert!(!rsa.verify(Hash::Sha256, Scheme::Ecdsa, b"signed text", &hex(ECDSA)));
+    }
+
+    /// graviola answers what the slower path answers.
+    #[test]
+    fn fast_paths() {
+        const RSA2048: &str = "";
+        const P384: &str = "";
+        const P384_SIGNATURE: &str = "4f02263d213e505d5d3373aec7670003ead475920cbb4ddf0bd3b66d3bc5d24e4a82e1baedc92a7df21297a2ee1df7bccdf8ca2c6ed5c5443bd6534991cc45c0f6514d0ea55d77106453ad7b6306344d6922eb28126bd20738dc32c9c8b4a03a";
+        let key = VerifyKey::from_spki(&hex(RSA2048)).unwrap();
+        let Kind::Rsa {
+            n,
+            e,
+            fast: Some(_),
+        } = &key.0
+        else {
+            panic!("graviola takes a 2048-bit key");
+        };
+        for (hash, signature) in [(Hash::Sha256, ""), (Hash::Sha384, ""), (Hash::Sha512, "")] {
+            let mut signature = hex(signature);
+            let message = b"signed text";
+            assert!(key.verify(hash, Scheme::Pkcs1, message, &signature));
+            for length in [0, 1, 255] {
+                assert!(!key.verify(hash, Scheme::Pkcs1, message, &signature[..length]));
+            }
+            for at in (0..signature.len()).step_by(17) {
+                signature[at] ^= 1;
+                let slow = pkcs1(n, e, hash, &hash.digest(message), &signature);
+                assert_eq!(key.verify(hash, Scheme::Pkcs1, message, &signature), slow);
+                signature[at] ^= 1;
+            }
+        }
+        let key = VerifyKey::from_spki(&hex(P384)).unwrap();
+        let signature = hex(P384_SIGNATURE);
+        assert!(key.verify(Hash::Sha384, Scheme::Ecdsa, b"signed text", &signature));
+        assert!(!key.verify(Hash::Sha384, Scheme::Ecdsa, b"other text", &signature));
+        assert!(!key.verify(Hash::Sha256, Scheme::Ecdsa, b"signed text", &signature));
     }
 }

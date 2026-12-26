@@ -11,8 +11,8 @@ use rustls_pki_types::PrivateKeyDer;
 use sha1::Sha1;
 use sha2::Sha256;
 
-use super::curve::{self, Parameters, Params};
 use super::EcCurve;
+use super::curve::{self, Parameters, Params};
 use crate::store::key::PrivateKey;
 use crate::x509::Algorithm;
 use crate::x509::der::{self, Der, Value, context};
