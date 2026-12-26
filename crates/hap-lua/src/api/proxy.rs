@@ -282,6 +282,8 @@ fn stats(lua: &mut Lua, data: &Shared, proxy: usize, object: Object, name: &str)
         };
         lua.set_field(table, name, value)?;
     }
+    // The script gives way to others at once.
+    lua.yield_soon();
     returns(lua, Value::Table(table))
 }
 

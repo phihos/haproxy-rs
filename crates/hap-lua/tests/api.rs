@@ -397,3 +397,23 @@ fn what_the_host_builds_is_refused_or_kept() {
         .unwrap();
     assert!(lua.create_userdata(1u8, 1).is_ok());
 }
+
+#[test]
+fn a_function_asking_to_yield_soon_preempts_where_its_caller_can() {
+    let mut lua = Lua::new();
+    global_function(&mut lua, "soon", |lua| {
+        lua.yield_soon();
+        Ok(Action::Return(0))
+    });
+    lua.set_hook(1_000_000, |yieldable| match yieldable {
+        true => Hook::Yield,
+        false => Hook::Continue,
+    });
+    // Asked for in a coroutine of the script's own, it happens once that one has ended.
+    let thread = thread_of(
+        &mut lua,
+        "local n = 0 coroutine.wrap(function() soon() n = 1 end)() n = n + 1 return n",
+    );
+    assert_eq!(lua.resume(thread, &[]), Resume::Preempted);
+    assert_eq!(lua.resume(thread, &[]), Resume::Done(vec![Value::Int(2)]));
+}

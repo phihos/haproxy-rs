@@ -267,7 +267,26 @@ impl Lua {
         loop {
             if self.countdown == 0 {
                 let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
-                match self.run_hook(yieldable) {
+                let hook = match self.soon {
+                    // Not here: the count goes on until it can.
+                    Some(rest) if !yieldable && rest > 0 => {
+                        self.soon = Some(rest - 1);
+                        self.countdown = 1;
+                        Hook::Continue
+                    }
+                    Some(_) => {
+                        let hook = self.run_hook(yieldable);
+                        if yieldable {
+                            self.soon = None;
+                        } else {
+                            self.soon = Some(self.countdown);
+                            self.countdown = 1;
+                        }
+                        hook
+                    }
+                    None => self.run_hook(yieldable),
+                };
+                match hook {
                     Hook::Continue => {}
                     Hook::Yield => {
                         if yieldable {

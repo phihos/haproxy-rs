@@ -100,6 +100,8 @@ pub struct Lua {
     pub(crate) memory_message: Value,
     hook: Option<(u64, HookFn)>,
     pub(crate) countdown: u64,
+    /// Asked to yield as soon as it can: what was left of the count then.
+    pub(crate) soon: Option<u64>,
     pub(crate) print: PrintFn,
     /// `collectgarbage("stop")`.
     pub(crate) gc_stopped: bool,
@@ -163,6 +165,7 @@ impl Lua {
             memory_message,
             hook: None,
             countdown: u64::MAX,
+            soon: None,
             print: Box::new(|_| {}),
             gc_stopped: false,
             finalizing: 0,
@@ -212,11 +215,22 @@ impl Lua {
         let count = count.max(1);
         self.hook = Some((count, Box::new(hook)));
         self.countdown = count;
+        self.soon = None;
+    }
+
+    /// Lets the hook make the running coroutine yield before its next instruction which can
+    /// (`hlua_yield_asap`).
+    pub fn yield_soon(&mut self) {
+        if self.hook.is_some() && self.soon.is_none() {
+            self.soon = Some(self.countdown);
+            self.countdown = 0;
+        }
     }
 
     pub fn clear_hook(&mut self) {
         self.hook = None;
         self.countdown = u64::MAX;
+        self.soon = None;
     }
 
     pub(crate) fn run_hook(&mut self, yieldable: bool) -> Hook {
