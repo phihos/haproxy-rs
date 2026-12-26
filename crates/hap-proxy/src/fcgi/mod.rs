@@ -151,6 +151,8 @@ pub struct Conn {
     record: Option<demux::Record>,
     /// The demultiplexer waits for a stream to make room.
     held_up: bool,
+    /// The requests of a stopping proxy have been given up.
+    aborted: bool,
     /// What waits to be written was queued for a stream which has gone.
     left_over: bool,
     /// Has the task look at the connection.
@@ -196,6 +198,7 @@ impl Conn {
             failed_write: false,
             record: None,
             held_up: false,
+            aborted: false,
             left_over: false,
             wake: Arc::default(),
             writable: Arc::default(),
@@ -250,6 +253,25 @@ impl Conn {
             stream.readable.notify_one();
         }
         self.writable.notify_waiters();
+    }
+
+    /// Tells the application to give up every request it has not answered,
+    /// once: the proxy of the connection is stopping.
+    /// C: fcgi_conn_send_aborts
+    fn abort_all(&mut self) {
+        if std::mem::replace(&mut self.aborted, true) {
+            return;
+        }
+        for (&id, stream) in &self.streams {
+            if !stream.closed && !stream.received_end {
+                hap_http::fcgi::put_record(
+                    &mut self.out,
+                    hap_http::fcgi::kind::ABORT_REQUEST,
+                    id,
+                    &[],
+                );
+            }
+        }
     }
 
     /// Ends the protocol on the connection.

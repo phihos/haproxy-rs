@@ -368,6 +368,9 @@ async fn run(
         let mut parked = {
             let mut conn = link.borrow_mut();
             conn.demux(&mut input, &mut errors);
+            if conn.max_id > 0 && shared.closing(place.backend) {
+                conn.abort_all();
+            }
             if conn.over() {
                 conn.wake_streams();
             }
