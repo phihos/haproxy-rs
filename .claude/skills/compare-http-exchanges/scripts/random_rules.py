@@ -6,6 +6,7 @@ ours: how much `wait-for-body` holds, the body sizes and the rewrites.
 
 Run from the worktree, after `cargo build`.
 """
+import json
 import os
 import random
 import socket
@@ -241,6 +242,13 @@ def main():
     threading.Thread(target=serve, args=(listener,), daemon=True).start()
     server = listener.getsockname()[1]
     all_cases = cases()
+    ids = list(range(len(all_cases)))
+    count = int(os.environ.get("SAMPLE_CASES", "0"))
+    if count:
+        # Only requests drawn at random, not the fixed sizes.
+        ids = sorted(random.Random(int(sys.argv[1])).sample([i for i in ids if all_cases[i][0] in (2, 5)], count))
+        all_cases = [all_cases[i] for i in ids]
+    sample = {"cases": ids, "reached": [], "differ": [], "crashed": []}
     differences = 0
     with tempfile.TemporaryDirectory() as directory:
         ref, ref_port = start(REF, server, directory, "ref")
@@ -250,8 +258,14 @@ def main():
                 return ask(ref_port + case[0], case[1]), ask(our_port + case[0], case[1])
 
             with ThreadPoolExecutor(2) as pool:
-                for (frontend, parts), (a, b) in zip(all_cases, pool.map(both, all_cases)):
+                for case, (frontend, parts), (a, b) in zip(ids, all_cases, pool.map(both, all_cases)):
+                    # The point: the reference answered, so its rules ran.
+                    if a.startswith(b"HTTP/1."):
+                        sample["reached"].append(case)
+                    if ref.poll() is not None:
+                        sample["crashed"].append(case)
                     if not agree(ref_port + frontend, our_port + frontend, parts, a, b):
+                        sample["differ"].append(case)
                         differences += 1
                         if differences < 20:
                             request = b"".join(parts)
@@ -261,6 +275,7 @@ def main():
             ref.kill()
             ours.kill()
     print(f"{len(all_cases)} cases, {differences} differ")
+    print("SAMPLE " + json.dumps(sample))
 
 
 if __name__ == "__main__":

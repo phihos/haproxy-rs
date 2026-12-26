@@ -9,8 +9,10 @@ at the end the counters.
 
 `KINDS=ok,dead` keeps only these kinds of server.
 """
+import json
 import os
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -195,9 +197,17 @@ backend be
     return trace, f"# servers: {kinds}\n{config}"
 
 
+REACHED, CRASHED = [], []
+
+
 def compare(seed, verbose):
     theirs, config = run(REF, seed)
     ours, _ = run(OURS, seed)
+    # The point: a server failed a request of the reference, which was tried again or answered 5xx.
+    if any(len(t) == 5 and (t[4].startswith("5") or re.search(r"/\+?[1-9]\d* \d+/\d+ tw=", t[4])) for t in theirs):
+        REACHED.append(seed)
+    if any(t[0] == "broken" and (t[2] or 0) < 0 for t in theirs):
+        CRASHED.append(seed)
     if theirs == ours:
         return None
     for at, (a, b) in enumerate(zip(theirs, ours)):
@@ -217,6 +227,9 @@ def main():
     for report in bad[:8]:
         print(report)
     print(f"{rounds - len(bad)}/{rounds} alike")
+    seeds = range(first, first + rounds)
+    print("SAMPLE " + json.dumps({"cases": list(seeds), "reached": REACHED, "crashed": CRASHED,
+                                  "differ": [s for s, r in zip(seeds, results) if r]}))
     return 1 if bad else 0
 
 

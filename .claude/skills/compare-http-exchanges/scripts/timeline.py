@@ -6,7 +6,7 @@ A case is a dict: send (bytes, floats to sleep, "SHUT", "CLOSE", "RESET"), serve
 ("send", bytes), ("sleep", s), "drain", "close", "reset"), rules, tc and ts (timeout client and server), wait (seconds
 after the last step), base (a whole configuration), extra (more sections), second ((delay, bytes) of another client),
 cli ((delay, command) on the stats socket)."""
-import os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 REF = "/home/user/upstream/ref/haproxy"
@@ -162,6 +162,7 @@ def run(binary, case):
             except (OSError, IndexError) as e: events.append((99, "STAT fail %r" % e))
     finally:
         stop.append(1)
+        if (proc.poll() or 0) < 0: events.append((99, "CRASHED %d" % proc.returncode))
         proc.kill(); proc.wait(); server.s.close(); os.unlink(f.name)
     events += [(t, "SERVER " + w) for t, w in server.events]
     events.sort(key=lambda e: e[0])
@@ -205,11 +206,17 @@ def main():
             o = None if show else run(OURS, c)
         return c, r, o
     diff = 0
+    sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", 2))) as pool:
         for c, r, o in pool.map(both, cases):
             if show:
                 print("==", c["name"]); print("\n".join(norm(r))); continue
+            sample["cases"].append(c["name"])
+            if any(" CRASHED " in e for e in r): sample["crashed"].append(c["name"])
+            # The point: the reference logged the exchange.
+            if any(" LOG " in e for e in r): sample["reached"].append(c["name"])
             if norm(r) != norm(o):
+                sample["differ"].append(c["name"])
                 diff += 1
                 if os.environ.get("BRIEF"):
                     print("==", c["name"])
@@ -220,4 +227,5 @@ def main():
                 print("==", c["name"]); print(" ref:"); print("   " + "\n   ".join(norm(r))); print(" ours:"); print("   " + "\n   ".join(norm(o)))
     if not show: print(diff, "of", len(cases), "differ")
     shutil.rmtree(HERE)
+    print("SAMPLE " + json.dumps(sample))
 main()

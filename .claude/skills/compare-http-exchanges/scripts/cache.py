@@ -380,6 +380,9 @@ def stats(sock):
     return [[dict(zip(names, l.split(",")))[k] for k in keep] for l in out[1:] if l.startswith("l,")]
 
 
+REACHED, CRASHED = [], []
+
+
 def round_(profile, seed, verbose):
     rng = random.Random(seed)
     sides = []
@@ -434,6 +437,12 @@ def round_(profile, seed, verbose):
                                 print("   ours", g[1])
                     return False
             time.sleep(0.1)
+            # The point: the reference answered from its cache.
+            try:
+                if any(int(row[2] or 0) for row in stats(sides[0][2])):
+                    REACHED.append(seed)
+            except (OSError, ValueError, IndexError):
+                pass
             if any(p.poll() is not None for *_, p in sides):
                 print(f"DIED profile={profile} seed={seed}: {[p.poll() for *_, p in sides]}")
                 return False
@@ -446,6 +455,8 @@ def round_(profile, seed, verbose):
                         return False
             return True
         finally:
+            if sides and (sides[0][3].poll() or 0) < 0:
+                CRASHED.append(seed)
             for *_, proc in sides:
                 proc.kill()
                 proc.wait()
@@ -459,15 +470,21 @@ def main():
     profiles = args[2:] or list(PROFILES)
     end = time.time() + float(os.environ.get("SECONDS_LIMIT", "3600"))
     failed = done = 0
+    sample = {"cases": [], "differ": []}
     for n in range(rounds):
         if time.time() > end:
             break
         profile = profiles[n % len(profiles)]
         done += 1
-        failed += not round_(profile, seed * 100000 + n, verbose)
-        if failed >= 4:
+        ok = round_(profile, seed * 100000 + n, verbose)
+        failed += not ok
+        sample["cases"].append(seed * 100000 + n)
+        if not ok:
+            sample["differ"].append(seed * 100000 + n)
+        if failed >= int(os.environ.get("STOP_AFTER", "4")):
             break
     print(f"{done - failed} of {done} rounds identical")
+    print("SAMPLE " + json.dumps(dict(sample, reached=REACHED, crashed=CRASHED)))
     sys.stdout.flush()
     os._exit(1 if failed else 0)
 

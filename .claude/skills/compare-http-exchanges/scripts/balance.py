@@ -14,7 +14,9 @@ A mode per algorithm; without one, all of them in turn:
     random                      not exact: the shares of the servers, side by side
 """
 import os
+import json
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -455,6 +457,7 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     modes = sys.argv[3:] or EXACT + ["factor", "leastconn", "random"]
     total = 0
+    sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     for mode in modes:
         rng = random.Random("%s %d" % (mode, seed))
         if mode == "random":
@@ -483,7 +486,12 @@ def main():
         differences = 0
         with ThreadPoolExecutor(2) as pool:
             for n, (settings, ref, ours) in enumerate(pool.map(compare, range(rounds))):
+                sample["cases"].append("%s/%d" % (mode, n))
+                # The point: the reference spread the requests over several servers.
+                if len(set(re.findall(r"\bs\d+\b", str(ref)))) > 1:
+                    sample["reached"].append("%s/%d" % (mode, n))
                 if ref != ours:
+                    sample["differ"].append("%s/%d" % (mode, n))
                     differences += 1
                     if differences <= 3:
                         print(settings)
@@ -497,6 +505,7 @@ def main():
                         print("  ours", ours[max(at - 3, 0):at + 3])
         total += differences
         print(f"{mode}: {rounds} configurations, {differences} differ", flush=True)
+    print("SAMPLE " + json.dumps(sample))
     return 1 if total else 0
 
 

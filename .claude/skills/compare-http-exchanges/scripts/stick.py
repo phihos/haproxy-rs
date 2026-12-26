@@ -6,6 +6,7 @@ bytes, glitches and holders, in HTTP/1, HTTP/2 and TCP.
 
     python3 -B stick.py [seed ...]        # STEPS=40 clients per seed
 """
+import json
 import os
 import random
 import resource
@@ -446,6 +447,7 @@ def main():
     seeds = [int(a) for a in sys.argv[1:]] or [1]
     server_port = server()
     total = 0
+    sample = {"cases": seeds, "reached": [], "differ": [], "crashed": []}
     for seed in seeds:
         r = random.Random(seed)
         ref, ours = Proxy(REF, server_port), Proxy(OURS, server_port)
@@ -486,9 +488,13 @@ def main():
                 for t in threads:
                     t.join()
                 got = {p: named(v) for p, v in results}
+                # The point: the reference has something in a table.
+                if seed not in sample["reached"] and any(v not in (b"0", b"-") for v in got[ref].values()):
+                    sample["reached"].append(seed)
                 diff = {k: (got[ref][k], got[ours].get(k)) for k in got[ref]
                         if got[ref][k] != got[ours].get(k)}
                 if diff:
+                    sample["differ"].append(seed)
                     total += 1
                     print("seed", seed, "step", step, proto, repr(shown)[:int(os.environ.get("WIDE", "600"))])
                     if os.environ.get("HISTORY"):
@@ -498,9 +504,12 @@ def main():
                         print("    %s ref=%s ours=%s" % (k, a.decode(), (b or b"?").decode()))
                     break
         finally:
+            if (ref.proc.poll() or 0) < 0:
+                sample["crashed"].append(seed)
             ref.stop()
             ours.stop()
     print("differences:", total)
+    print("SAMPLE " + json.dumps(sample))
 
 
 if __name__ == "__main__":

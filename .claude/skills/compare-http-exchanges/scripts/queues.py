@@ -11,6 +11,7 @@ how, `qcur` of every row; at the end the counters and the log lines.
 algorithms. A difference prints the seed, the configuration and the first step
 that differs.
 """
+import json
 import os
 import random
 import re
@@ -289,9 +290,18 @@ backend be
     return trace, config
 
 
+REACHED, CRASHED = [], []
+
+
 def compare(seed, steps, verbose):
     theirs, config = run(REF, seed, steps)
     ours, _ = run(OURS, seed, steps)
+    # The point: a request waited in a queue of the reference (`qmax` of a row).
+    for t in theirs:
+        if t[0] == "end" and any(row.split()[2] not in ("", "0") for row in t[1]):
+            REACHED.append(seed)
+        if t[0] == "broken" and (t[2] or 0) < 0:
+            CRASHED.append(seed)
     # Ports differ between the runs, nothing else may.
     if theirs == ours:
         return None
@@ -315,6 +325,9 @@ def main():
     for report in bad[:8]:
         print(report)
     print(f"{rounds - len(bad)}/{rounds} alike")
+    seeds = range(first, first + rounds)
+    print("SAMPLE " + json.dumps({"cases": list(seeds), "reached": REACHED, "crashed": CRASHED,
+                                  "differ": [s for s, r in zip(seeds, results) if r]}))
     return 1 if bad else 0
 
 
