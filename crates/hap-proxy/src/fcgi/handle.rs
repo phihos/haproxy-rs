@@ -332,7 +332,6 @@ impl Handle {
             return Taken::Failed;
         };
         let held = message.used();
-        let mut stuck = true;
         stream.news = false;
         if !stream.parser.is_done() && !stream.rx.is_empty() {
             let room = limit.saturating_sub(held);
@@ -340,7 +339,7 @@ impl Handle {
                 return Taken::Invalid;
             };
             stream.rx.drain(..parsed.consumed);
-            stuck = parsed.consumed == 0 && !parsed.congested;
+            let stuck = parsed.consumed == 0 && !parsed.congested;
             stream.news = !stuck && !stream.rx.is_empty();
             if parsed.consumed != 0 {
                 conn.wake.notify_one();
@@ -352,7 +351,7 @@ impl Handle {
             return Taken::Invalid;
         }
         let mut something = message.used() != held;
-        if !done && stream.received_end && stuck && stream.rx.is_empty() {
+        if !done && stream.received_end && stream.rx.is_empty() {
             something |= stream.parser.end_of_input(message);
         }
         self.seen
