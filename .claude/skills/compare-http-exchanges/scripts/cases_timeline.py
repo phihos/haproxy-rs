@@ -24,3 +24,16 @@ P = b"0123456789"
 ONE = BASE.replace("server s1 127.0.0.1:{s1}", "server s1 127.0.0.1:{s1} maxconn 1")
 CASES.append(dict(name="slot freed when the server closed", base=ONE, serve=["head", ("send", CLOSER), ("sleep", 0.2), "close"],
                   send=[HEAD + PART, 0.7, P, 1.0, P, 1.0], second=(0.4, NEXT), wait=3, tc="4s", ts="4s"))
+
+# What a refusal counts, resets and times, and what a client's end does to each.
+LATER = [HEAD.replace(b"GET", b"POST"), 1.0, P * 4]
+for name, rules in (("reject", "http-request reject"), ("deny", "http-request deny"),
+                    ("tarpit", "timeout tarpit 500ms\n    http-request tarpit")):
+    CASES.append(dict(name="buffered " + name, send=LATER, wait=2,
+                      rules="option http-buffer-request\n    " + rules))
+for name, send in (("idle", [NEXT, 0.5, "SHUT"]), ("upload", [HEAD + PART, 0.5, "SHUT"])):
+    CASES.append(dict(name="nolinger shut " + name, send=send, wait=1, rules="option nolinger",
+                      serve=["head", ("send", RESP), "drain"]))
+CASES.append(dict(name="response refused during upload", send=[HEAD + PART, 1.0, PART], wait=1,
+                  rules="http-response deny", serve=["head", ("send", RESP), "drain"]))
+CASES.append(dict(name="new connection shut at once", send=[NEXT, "SHUT"], wait=1))

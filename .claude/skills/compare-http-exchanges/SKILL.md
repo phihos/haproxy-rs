@@ -358,6 +358,13 @@ reads and `show stat`; use it wherever the moment matters. What C does (`h1_deta
 - After a server's response the upload goes on. A server which closed is found at a later write (`SL`), which one
   depends on whether the close was read: with a close right behind the response the reference itself varies.
 - A server whose script closes with unread data resets; time the script's `close` accordingly.
+- A client which ends its side with its request: the stream is given up (`CR`, no server) only if the poller has
+  reported data and end together. A new connection is read once before the poller is asked, so `[request, "SHUT"]`
+  there is a race which mostly forwards. To get the other side for sure, send and shut under `TCP_CORK` on a connection
+  which has been idle for some ms. Compare `show stat` too: `ereq`, the backend's `cli_abrt` and `req_tot` differ
+  between a complete and an incomplete request.
+- `timeline.py`'s summary prints whole blocks: to see only the lines which differ, compare the two as multisets; the
+  `server ... eof` at the very end and `body 40` beside `body 68` are noise.
 
 ## Connection ends
 
