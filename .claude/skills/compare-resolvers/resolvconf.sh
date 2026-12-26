@@ -16,7 +16,9 @@ printf 'nameserver\nnameserver zz..bad\nnameserver 10.0.0.1\nnameserver 10.0.0.1
 # Addresses C takes but cannot name the TCP fallback after.
 printf 'nameserver *\n' > star
 printf 'nameserver [::1]\n' > brackets
-for conf in mixed empty star brackets; do
+# A socket in the file's place cannot be opened, also by root.
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("closed")'
+for conf in mixed empty star brackets closed; do
     for cfg in *.cfg; do
         for exe in ref our; do
             eval "bin=\$$exe"

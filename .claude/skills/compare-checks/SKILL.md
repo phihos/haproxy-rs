@@ -34,6 +34,13 @@ loads into a changed configuration. Known differences: a time of change in the f
 in maintenance whose line says STARTING keeps a `throttle` in C; `be_usable weight` of a backend during a `slowstart`.
 `CMAINT` is not part of `SRV_ADMF_MAINT`, and `srv_set_fqdn` changes nothing without `resolvers`.
 
+## Messages at start and on the CLI
+
+`scripts/server_messages.py $REF $OURS` (absolute paths, under a minute) compares what both say about state files which
+cannot be used, `email-alert` without Lua, and `add server` and `set server` with every refusal it knows. `-c` shows none
+of it. Its stats socket needs an absolute path: a refused configuration gives two equal outputs and a false "same", so
+look at what it printed when a case is new.
+
 ## Traps of timing
 
 - A command sent at the moment of a periodic check gives either state in either proxy: give cases about commands
