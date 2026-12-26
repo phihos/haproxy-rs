@@ -11,4 +11,5 @@ Left by term-events (skill .claude/skills/term-events): connection events of HTT
 `bs.debug_str`, `fs.debug_str`, `fc_saved_syn` (needs tcp-ss on the bind line), and the TCP_INFO values of a QUIC client in connection and session rules.
 Compare what was not: servers over TLS, HTTP/2, FastCGI and QUIC, QUIC clients, connect timeouts, internal errors, `option abortonclose`; several threads under load.
 The events above the socket are told from how the stream ended (stream/ends.rs). Where that stops matching C, note the event where it happens instead of adding another special case.
+Seen by h1-glitches.py of compare-http-exchanges, also without a threshold: term_events differ for chunked bodies and for a refused request body.
 """

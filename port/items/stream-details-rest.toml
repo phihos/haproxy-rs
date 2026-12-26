@@ -49,4 +49,6 @@ About QUIC (not run): dst_conn of a QUIC client, pausing and resuming QUIC liste
 The tunnel's `timeout server` with an HTTP/2 server and a slow client was changed but not compared; leaks and memory of the new tunnel and retry paths neither.
 With `retry-on empty-response`, an interim response and then the close of the server: compare when C ends the stream, with `timeout client` and without a client that closes.
 Read every await in stream/ and tcp/ once for something taken and not yet owned when the future is dropped: the review found a lost server slot and lost tunnel data that way.
+With `option http-server-close` and a response whose body arrives after its head C ends the server connection with FIN, ours resets it.
+The eviction order of a full table over sockets, `srvkey addr` with IPv6 and unix servers, and limits shared over QUIC were not compared (stick-table-details).
 """
