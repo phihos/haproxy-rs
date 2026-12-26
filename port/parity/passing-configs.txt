@@ -346,7 +346,10 @@ port/configs/regex-errors-converter.cfg
 port/configs/regex-errors.cfg
 port/configs/resolvers-checks.cfg
 port/configs/resolvers-header.cfg
+port/configs/resolvers-initaddr.cfg
 port/configs/resolvers-lines.cfg
+port/configs/resolvers-srv-fqdn-warn.cfg
+port/configs/resolvers-srv-fqdn.cfg
 port/configs/resolvers-stream.cfg
 port/configs/rule-action-errors.cfg
 port/configs/sample-fetch-args-bad.cfg

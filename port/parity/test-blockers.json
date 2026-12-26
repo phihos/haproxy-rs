@@ -1,13 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 11,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/cli/show_commands.vtc"
   ],
-  "tests": 10
+  "tests": 11
  },
  {
   "alone": 4,
@@ -132,7 +132,7 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Current worker (9126) exited with code 130 (Interrupt)",
+  "cause": "refused: Current worker (15794) exited with code 130 (Interrupt)",
   "examples": [
    "reg-tests/mcli/mcli_debug_dev.vtc"
   ],
@@ -176,38 +176,10 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'resolvers'",
-  "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc",
-   "reg-tests/server/cli_set_fqdn.vtc"
-  ],
-  "tests": 3
- },
- {
-  "alone": 0,
   "cause": "not served: 'bind proto'",
   "examples": [
    "reg-tests/connection/tcp_to_http_upgrade.vtc",
    "reg-tests/qmux/h3_clr.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'http-request do-resolve'",
-  "examples": [
-   "reg-tests/resolvers/response_flag.vtc",
-   "reg-tests/resolvers/tcp_fallback.vtc"
-  ],
-  "tests": 2
- },
- {
-  "alone": 0,
-  "cause": "not served: 'server resolvers'",
-  "examples": [
-   "reg-tests/resolvers/tcp_fallback.vtc",
-   "reg-tests/server/cli_set_fqdn.vtc"
   ],
   "tests": 2
  },
