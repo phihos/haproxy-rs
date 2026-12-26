@@ -108,6 +108,28 @@ impl<T: Clone + PartialEq> SniNames<T> {
             .map(|e| &e.target)
     }
 
+    /// Whether one of the names [`Self::add`] would enter does not fit the
+    /// `limit` bytes of a buffer, where C lowers it: C then makes no context.
+    pub fn too_long(certificate: &Certificate, filters: &[Vec<u8>], limit: usize) -> bool {
+        let names = if filters.is_empty() {
+            certificate_names(certificate)
+        } else {
+            filters.to_vec()
+        };
+        names.iter().any(|name| {
+            let name = name.split(|&c| c == 0).next().unwrap_or_default();
+            let (negated, name) = match name.strip_prefix(b"!") {
+                Some(rest) => (true, rest),
+                None => (false, name),
+            };
+            let (wildcard, name) = match name.strip_prefix(b"*") {
+                Some(rest) => (true, rest),
+                None => (false, name),
+            };
+            !(negated && wildcard) && name.len() >= limit
+        })
+    }
+
     /// Enters a certificate under its `crt-list` filters or, without any,
     /// under its own names; a default certificate is also entered as `*`.
     /// The warnings are C's, without the file and line of the `bind` line.

@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_tls::algorithms::DhParameters;
-use hap_tls::store::{BindOptions, CaKind, CertificateData, Entry, Keyword, Named, Report, Store};
+use hap_tls::store::{
+    BindOptions, CaKind, CertificateData, Entry, Keyword, Named, Report, SniNames, Store,
+};
 
 use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
 use crate::certificates::{CrtList, Files};
@@ -95,6 +97,8 @@ pub(super) struct Limits {
     level: u8,
     dh_parameters: Option<Arc<DhParameters>>,
     default_dh_param: u32,
+    /// `tune.bufsize`
+    buffer_size: usize,
 }
 
 impl Limits {
@@ -103,6 +107,7 @@ impl Limits {
             level: global.tls.store.options.security_level,
             dh_parameters: global.ssl.dh_parameters.clone(),
             default_dh_param: global.ssl.default_dh_param,
+            buffer_size: global.tls.store.options.buffer_size,
         }
     }
 
@@ -111,6 +116,7 @@ impl Limits {
             level: options.certificates.store.options.security_level,
             dh_parameters: options.ssl.dh_parameters.clone(),
             default_dh_param: options.ssl.default_dh_param,
+            buffer_size: options.certificates.store.options.buffer_size,
         }
     }
 }
@@ -140,6 +146,9 @@ fn instantiate(
         said.extend(warning);
     }
     ocsp(store, &entry, data, said, reports);
+    if SniNames::<usize>::too_long(&data.certificate, &entry.filters, limits.buffer_size) {
+        return Err([&said[..], b"unable to create a sni context.\n"].concat());
+    }
     let at = bind.tls.instances.len();
     let warnings = bind.tls.sni.add(
         &at,
