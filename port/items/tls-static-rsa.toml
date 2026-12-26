@@ -2,13 +2,14 @@ title = "TLS 1.2 with static RSA, and other suites rustls has no hook for"
 status = "ready"
 priority = 90
 depends_on = ["tls-algorithms-rest", "tls-details"]
-touches = ["crates/hap-tls/", "vendor/"]
+touches = ["crates/hap-tls/"]
 subsystems = []
 upstream = ["OpenSSL 3.5: ssl/statem"]
 vtc = ["reg-tests/ssl/ssl_errors.vtc", "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc", "reg-tests/ssl/ssl_conn_samples.vtc"]
 details = """
 Both tests use the cipher string kRSA. rustls 0.23.49 knows DHE and ECDHE only (KeyExchangeAlgorithm, src/msgs/handshake.rs) and has no hook for a key exchange without a ServerKeyExchange message, so no provider can add it.
-Needs a decision of the owner first, do not start before it is written here: a patched copy of rustls in the tree (Rust, but to be kept level with its security releases), or a deviation with these two tests named.
-With such a copy also: the QUIC ClientHello without TLS_AES_128_GCM_SHA256 (tls-details), and whether CBC, PSK and NULL suites are within reach.
+Decided by the owner on 2026-12-26: no patched copy of rustls, it would cost the trust in this project. Do not plan one again, and open nothing in the tracker of rustls.
+Upstream has declined both, there is nothing to wait for: rustls/rustls issues 209 and 62 (static RSA is left out on purpose, and the manual lists suites without forward secrecy as a non-feature), issue 904 (supported_versions is always sent, on purpose).
+ssl_errors.vtc has one line with kRSA, on a bind line where the handshake is meant to fail: it may pass without static RSA if such a line starts and refuses its clients. Not tried.
 ssl_conn_samples.vtc passes but for `ssl_fc_supported_versions_bin` being empty: rustls sends supported_versions in every ClientHello, also of a line which allows only TLS 1.2 (src/client/hs.rs), OpenSSL does not.
 """
