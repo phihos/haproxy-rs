@@ -53,6 +53,10 @@ fn read(
             if payload.contains(&b'\n') {
                 return Err(b"only one line of payload is supported!".to_vec());
             }
+            // `CRT_LINESIZE - 1`
+            if payload.len() >= 65535 {
+                return Err(b"parsing [CLI:1]: line too long, limit is 65535 characters".to_vec());
+            }
             let ca_files = &state.ca_files;
             let known = |path: &[u8]| ca_files.get(path).is_some_and(|c| c.file.is_some());
             let mut brackets = CliBrackets {
