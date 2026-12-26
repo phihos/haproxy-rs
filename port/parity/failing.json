@@ -1,5 +1,4 @@
 {
- "port/configs/auth-crypt-methods.cfg": "--- reference\nexit=1\n[NOTICE]   (PID) : haproxy version is 3.6-dev2\n[NOTICE]   (PID) : path to executable is HAPROXY\n[WARNING]  (PID) : config : parsing [auth-crypt-methods.cfg:16]: the hash algorithm used for this password takes N milliseconds to verify, which can have devastating performance and stability impacts. Please hash this password using a lighter algorithm (one that is compatible with web usage).\n[WARNING]  (PID) : config : parsing [auth-crypt-methods.cfg:21]: the hash algorithm used for this password takes N milliseconds to verify, which can have devastating performance and stability impacts. Please hash this password using a lighter algorithm (one that is compatible with web usage).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:22]: the encrypted password used for user 'no1' is not supported by crypt(3).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:23]: the encrypted password used for user 'no2' is not supported by crypt(3).\n[ALERT]    (PID) : config : parsing [auth-crypt-methods.cfg:24]: argument number 3 at position 21 is empty and marks the end of the argument list:\n  user no3 password ''\n                     ^\nAborting to prevent all su",
  "reg-tests/cli/show_commands.vtc": "fail: ---- h1    CLI expect failed ~ \"HAProxy version\"",
  "reg-tests/contrib/prometheus.vtc": "skip: ",
  "reg-tests/log/txn_state.vtc": "fail: ---- c1    HTTP rx timeout (fd:10 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
@@ -8,7 +7,5 @@
  "reg-tests/ssl/ssl_conn_samples.vtc": "fail: ---- c1    EXPECT resp.http.x-fc-versions (0303) == \"\" failed",
  "reg-tests/ssl/ssl_errors.vtc": "fail: ---- c1    HTTP rx timeout (fd:16 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0\n*    diag  0.0 /usr/bin/socat",
  "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc": "fail: ---- c1    HTTP rx timeout (fd:8 5.000s)\n---- h1    Bad exit status: 0x0100 exit 0x1 signal 0 core 0",
- "reg-tests/ssl/tls13_0rtt_stateful.vtc": "fail: ---- cl_0r_sf_0r EXPECT resp.http.x-early-rcvd-test (<undef>) == \"OK\" failed",
- "reg-tests/ssl/tls13_0rtt_stateless.vtc": "fail: ---- cl_0r_sf_0r EXPECT resp.http.x-early-rcvd-test (<undef>) == \"OK\" failed",
  "reg-tests/stats/stats-file.vtc": "fail: vtest exited with 1"
 }

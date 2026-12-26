@@ -1,13 +1,13 @@
 [
  {
-  "alone": 6,
+  "alone": 4,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
    "reg-tests/server/from_keyword.vtc"
   ],
-  "tests": 6
+  "tests": 4
  },
  {
   "alone": 1,
