@@ -1,0 +1,14 @@
+title = "The debug commands of the CLI, and four keywords without an item"
+status = "ready"
+priority = 11
+depends_on = ["dump-options", "cli-dumps"]
+touches = ["crates/hap-proxy/src/cli/debug.rs", "crates/hap-config/src/global/mod.rs"]
+subsystems = []
+upstream = ["src/debug.c", "src/cfgparse-quic.c: tune.quic.interop", "src/tools.c: dump_libs()"]
+vtc = []
+details = """
+From dump-options, whose `-dK` names what is missing: `debug counters` and `debug dev abort/bug/check/close/deadlock/delay/exit/fd/hash/hex/loop/panic/sched/stream/sym/task/tkill/warn/write`, `show libs`, `tune.quic.interop`,
+and `tune.peers.max-updates-at-once`, which hap-proxy/src/peers reads already though it is marked as unserved: remove the mark once its effect is compared with C.
+Which of them exist, who may use them (expert mode, level admin) and what they answer is C's; those which end or block the process do so here. What has no meaning without C's memory (symbols, addresses) gets one sentence in docs/DEVIATIONS.md.
+Proof: compare-cli, `-dK` through scripts/dumps.py of compare-with-reference.
+"""

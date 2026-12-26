@@ -96,3 +96,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - The internal HTTP client (`http-client`) sends no server name for a URL with an IP address, where C sends the address; it is verified all the same.
 - TLS 1.3 to servers (`early-data-servers`): rustls offers a ticket once and has no way to keep a copy, OpenSSL offers one session again and again. Where a server sends no new ticket when it resumes, some connections make a full handshake (`ssl_bc_is_resumed` 0, no early data). If a server resumes with another
   cipher suite while early data is offered, rustls ends the connection, OpenSSL only counts the early data as refused.
+- `-dH` with a comma in its list never returns in C; here each class is taken in turn. `-dL` and `-dA` list and pack the object files of this binary, which needs fewer libraries.
