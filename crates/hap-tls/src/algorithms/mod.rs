@@ -17,7 +17,8 @@ mod tables;
 mod tests;
 
 pub use ciphers::{Cipher, parse as ciphers};
-pub use dh::loadable as dh_parameters;
+pub(crate) use dh::decode as dh_decode;
+pub use dh::{Parameters as DhParameters, parameters as dh_parameters};
 pub use groups::{Groups, parse as groups};
 pub use property::parse as property_query;
 pub use sigalgs::parse as sigalgs;

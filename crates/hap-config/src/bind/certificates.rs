@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hap_tls::algorithms::DhParameters;
 use hap_tls::store::{BindOptions, CaKind, CertificateData, Entry, Keyword, Named, Report, Store};
 
 use super::{BindLine, BindTls, ClientVerify, Error, Options, required, ssl};
@@ -92,6 +93,32 @@ fn unix_time() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// What of the global section a certificate is loaded under.
+pub(super) struct Limits {
+    /// `ssl-security-level`
+    level: u8,
+    dh_parameters: Option<Arc<DhParameters>>,
+    default_dh_param: u32,
+}
+
+impl Limits {
+    pub(super) fn of_use(global: &Global) -> Limits {
+        Limits {
+            level: global.tls.store.options.security_level,
+            dh_parameters: global.ssl.dh_parameters.clone(),
+            default_dh_param: global.ssl.default_dh_param,
+        }
+    }
+
+    pub(super) fn of(options: &Options) -> Limits {
+        Limits {
+            level: options.certificates.store.options.security_level,
+            dh_parameters: options.ssl.dh_parameters.clone(),
+            default_dh_param: options.ssl.default_dh_param,
+        }
+    }
+}
+
 /// `ssl_sock_load_ckchs()`: checks a certificate and enters its names.
 #[allow(clippy::too_many_arguments)]
 fn instantiate(
@@ -100,13 +127,22 @@ fn instantiate(
     entry: Entry<BindTls>,
     list: Option<(Vec<u8>, usize)>,
     default: Default,
-    level: u8,
+    limits: &Limits,
     said: &mut Vec<u8>,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
     let data = entry
-        .check(level)
+        .check(limits.level)
         .map_err(|why| [&said[..], &why].concat())?;
+    if let Err(warning) = hap_tls::dh_of_certificate(
+        data,
+        &entry.path,
+        limits.dh_parameters.as_deref(),
+        limits.default_dh_param,
+        limits.level,
+    ) {
+        said.extend(warning);
+    }
     ocsp(store, bind, &entry, data, said, reports);
     let at = bind.tls.instances.len();
     let warnings = bind.tls.sni.add(
@@ -153,7 +189,7 @@ pub(super) fn instantiate_list(
     name: &[u8],
     entries: &[Entry<BindTls>],
     said: &mut Vec<u8>,
-    level: u8,
+    limits: &Limits,
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
     bind.tls.lists.push(name.to_vec());
@@ -166,7 +202,7 @@ pub(super) fn instantiate_list(
             entry.clone(),
             list,
             default,
-            level,
+            limits,
             said,
             reports,
         )
@@ -203,6 +239,7 @@ fn directory(
     reports: &mut Vec<Report>,
 ) -> Result<(), Vec<u8>> {
     let name = list_name(path);
+    let limits = Limits::of(options);
     let files = options.files();
     let certificates = &mut options.certificates;
     let entries = match certificates.lists.get(name) {
@@ -218,9 +255,8 @@ fn directory(
             entries
         }
     };
-    let level = certificates.store.options.security_level;
     let store = &mut certificates.store;
-    instantiate_list(store, bind, name, &entries, said, level, reports)
+    instantiate_list(store, bind, name, &entries, said, &limits, reports)
 }
 
 /// `crt` and `default-crt`
@@ -238,14 +274,16 @@ pub(super) fn crt(
     }
     let value = &path[..];
     let default = Default::of(bind, word.starts_with(b"d"));
+    let limits = Limits::of(options);
     let files = options.files();
     let store = &mut options.certificates.store;
-    let level = store.options.security_level;
     let mut reports = Vec::new();
     let mut said = Vec::new();
     let named =
         store.bind_certificates(&files, value, &mut reports, &mut |store, entry, reports| {
-            instantiate(store, bind, entry, None, default, level, &mut said, reports)
+            instantiate(
+                store, bind, entry, None, default, &limits, &mut said, reports,
+            )
         });
     let loaded = match named {
         Ok(Named::Certificates) => Ok(()),
@@ -370,10 +408,18 @@ pub(super) fn crt_list(
             })
         }
     };
-    let level = options.certificates.store.options.security_level;
+    let limits = Limits::of(options);
     let loaded = entries.and_then(|entries| {
         let store = &mut options.certificates.store;
-        instantiate_list(store, bind, name, &entries, &mut said, level, &mut reports)
+        instantiate_list(
+            store,
+            bind,
+            name,
+            &entries,
+            &mut said,
+            &limits,
+            &mut reports,
+        )
     });
     options.say(reports);
     loaded.map_err(|why| Error::Fatal(about(&why)))?;

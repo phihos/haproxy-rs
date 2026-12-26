@@ -261,6 +261,8 @@ fn a_line_is_built_and_refuses_what_rustls_cannot_do() {
             ignore_crt: 0,
             max_record: 1,
             security_level: 2,
+            dh_parameters: None,
+            default_dh_param: 0,
             skip_self_issued_ca: false,
             sessions: Arc::new(Sessions::new(10, 0)),
             ticket_keys: Arc::new(TicketKeys::random().expect("keys")),

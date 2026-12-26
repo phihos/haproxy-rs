@@ -18,6 +18,7 @@ use rustls::sign::CertifiedKey;
 use rustls::{CertificateError, SignatureScheme};
 
 use crate::algorithms::{self, support};
+use crate::crypto::dhe;
 use crate::server::{
     BuildError, ContextSpec, Keys, Signs, certified, chain, trust, with_more_schemes,
 };
@@ -34,8 +35,7 @@ const DEFAULT_SIGNATURES: [u16; 13] = [
     0x0601,
 ];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
-const SMALL_SUITES: [u16; 4] = [0x1301, 0xc02b, 0xc02f, 0x00a8];
-const SMALL_GROUPS: [u16; 2] = [0x001d, 0x0017];
+const SMALL_SUITES: [u16; 5] = [0x1301, 0x009e, 0xc02b, 0xc02f, 0x00a8];
 /// The longest server name OpenSSL takes (`TLSEXT_MAXLEN_host_name`).
 const MAX_NAME: usize = 255;
 
@@ -225,7 +225,7 @@ impl Client {
             .ids
             .iter()
             .copied()
-            .filter(|id| level < 4 || !SMALL_GROUPS.contains(id))
+            .filter(|&id| support::group_allowed(id, level))
             .collect();
         provider.kx_groups = listed
             .iter()
@@ -257,6 +257,16 @@ impl Client {
         if versions.is_empty() || provider.kx_groups.is_empty() {
             return Err(BuildError::Selection);
         }
+        let accepted: Vec<_> = dhe::accepted(level)
+            .filter(|_| {
+                provider
+                    .cipher_suites
+                    .iter()
+                    .any(|s| support::DHE_SUITES.contains(&u16::from(s.suite())))
+            })
+            .collect();
+        provider.kx_groups.extend(accepted);
+        dhe::retain_usable(&mut provider);
         let selected = spec.sigalgs.map_or_else(
             || DEFAULT_SIGNATURES.to_vec(),
             |l| algorithms::sigalgs(l).unwrap_or_default(),

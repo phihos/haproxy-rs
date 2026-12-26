@@ -5,10 +5,12 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::Arc;
 
 use hap_core::number::{atol, strtol};
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_tls::algorithms;
+use hap_tls::algorithms::DhParameters;
 use hap_tls::store::ExtraFiles;
 
 use super::{Global, Keyword, KeywordError, KeywordResult, alert, keyword, too_many, warning};
@@ -72,9 +74,10 @@ pub struct SslGlobal {
     /// TLS 1.3 `KeyUpdate`s per second and connection; 0 is no limit.
     pub keyupdate_rate_limit: u32,
     pub certificate_compression: bool,
-    /// `tune.ssl.default-dh-param`; 0 is none. rustls has no finite-field
-    /// Diffie-Hellman.
+    /// `tune.ssl.default-dh-param`; 0 is none.
     pub default_dh_param: u32,
+    /// Of `ssl-dh-param-file`.
+    pub dh_parameters: Option<Arc<DhParameters>>,
 }
 
 impl Default for SslGlobal {
@@ -105,6 +108,7 @@ impl Default for SslGlobal {
             keyupdate_rate_limit: 100,
             certificate_compression: true,
             default_dh_param: 0,
+            dh_parameters: None,
         }
     }
 }
@@ -595,7 +599,10 @@ fn dh_param_file(context: &mut Context, statement: &Statement) -> KeywordResult 
             b"' expects a file path as an argument.",
         ]));
     }
-    if !read(context, file).is_ok_and(|content| algorithms::dh_parameters(&content)) {
+    let parameters = read(context, file)
+        .ok()
+        .and_then(|content| algorithms::dh_parameters(&content));
+    let Some(parameters) = parameters else {
         return Err(alert(&[
             b"'",
             keyword,
@@ -603,7 +610,8 @@ fn dh_param_file(context: &mut Context, statement: &Statement) -> KeywordResult 
             file,
             b">.",
         ]));
-    }
+    };
+    context.global.ssl.dh_parameters = Some(Arc::new(parameters));
     Ok(())
 }
 

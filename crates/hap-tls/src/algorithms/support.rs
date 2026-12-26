@@ -3,10 +3,28 @@
 
 /// TLS 1.3 suites.
 pub const TLS13_SUITES: [u16; 3] = [0x1301, 0x1302, 0x1303];
-/// TLS 1.2 suites: ECDHE with AES-GCM or ChaCha20-Poly1305.
-pub const TLS12_SUITES: [u16; 6] = [0xc02b, 0xc02c, 0xc02f, 0xc030, 0xcca8, 0xcca9];
-/// X25519MLKEM768, x25519, secp256r1, secp384r1 and secp521r1.
-pub const GROUPS: [u16; 5] = [0x11ec, 0x001d, 0x0017, 0x0018, 0x0019];
+/// TLS 1.2 suites: ECDHE and DHE with AES-GCM or ChaCha20-Poly1305.
+pub const TLS12_SUITES: [u16; 9] = [
+    0x009e, 0x009f, 0xc02b, 0xc02c, 0xc02f, 0xc030, 0xcca8, 0xcca9, 0xccaa,
+];
+/// X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1 and, in TLS 1.3,
+/// ffdhe2048 to ffdhe8192.
+pub const GROUPS: [u16; 10] = [
+    0x11ec, 0x001d, 0x0017, 0x0018, 0x0019, 0x0100, 0x0101, 0x0102, 0x0103, 0x0104,
+];
+/// Whether a security level takes a group.
+pub fn group_allowed(group: u16, level: u8) -> bool {
+    // The bits `providers/common/capabilities.c` gives them.
+    let bits: u32 = match group {
+        0x0100 => 112,
+        0x0018 | 0x0104 | 0x11ec => 192,
+        0x0019 => 256,
+        _ => 128,
+    };
+    bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
+}
+/// The suites with a finite-field Diffie-Hellman key exchange.
+pub const DHE_SUITES: [u16; 3] = [0x009e, 0x009f, 0xccaa];
 /// ECDSA on P-256, P-384 and P-521, Ed25519, and RSA, both paddings and both
 /// kinds of key.
 pub const SIGNATURES: [u16; 13] = [

@@ -8,7 +8,7 @@ through the reference and ours, in both directions.
 both proxies connect to `openssl s_server` with such a certificate; compared are the status, the
 log line and what the server's page says of the connection.
 """
-import os, re, shutil, socket, subprocess, sys, tempfile, time
+import base64, os, re, shutil, socket, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handshakes as hs
@@ -60,7 +60,19 @@ BINDS = {
     "verifypss": "crt {d}/rsa.pem ca-file {d}/capss.crt verify required",
     "rsa": "crt {d}/rsa.pem",
     "verifyrsa": "crt {d}/rsa.pem ca-file {d}/rsaca.crt verify required",
+    # The parameters of DHE are those of the certificate's file.
+    "dhe": "crt {d}/dh2048.pem",
+    "dhe3072": "crt {d}/dh3072.pem",
+    "dhe-g5": "crt {d}/dhg5.pem",
+    "dhe-only": "crt {d}/dh2048.pem ciphers DHE-RSA-AES128-GCM-SHA256 ssl-max-ver TLSv1.2",
+    "dhe-none": "crt {d}/rsa.pem ciphers DHE-RSA-AES128-GCM-SHA256 ssl-max-ver TLSv1.2",
+    "ffdhe": "crt {d}/rsa.pem curves ffdhe2048 ciphers ECDHE-RSA-AES256-GCM-SHA384",
+    "ffdhe-two": "crt {d}/rsa.pem curves ffdhe4096:ffdhe2048 ciphers ECDHE-RSA-AES256-GCM-SHA384",
+    "ffdhe-mixed": "crt {d}/dh2048.pem curves X25519:ffdhe3072",
 }
+# A certificate file with DH parameters: (certificate, named group, generator instead of 2).
+DH = {"dh2048": ("rsa", "ffdhe2048", None), "dh3072": ("rsa", "ffdhe3072", None),
+      "dhg5": ("rsa", "ffdhe2048", 5)}
 CLIENT = lambda name: " -cert {d}/%s.crt -key {d}/%s.key" % (name, name)
 
 
@@ -91,6 +103,16 @@ def bind_cases():
         add("verifypss", "verifypss", args + CLIENT("client-pssca"))
         add("verifyrsa", "verifyrsa", args + CLIENT("client-psssalt"))
     add("verifypss", "verifypss", "-tls1_3 -client_sigalgs rsa_pss_pss_sha256" + CLIENT("clientpss"))
+    for front in ["dhe", "dhe3072", "dhe-g5", "dhe-only", "dhe-none"]:
+        for args in ["-tls1_2 -cipher DHE", "-tls1_2 -cipher DHE-RSA-CHACHA20-POLY1305",
+                     "-tls1_2 -cipher DHE -curves P-256", "-tls1_2 -cipher DHE -curves ffdhe4096",
+                     "-tls1_2 -cipher DHE -sigalgs RSA+SHA256", "-tls1_2", "-tls1_3", ""]:
+            add(front, front, args)
+    for front in ["ffdhe", "ffdhe-two", "ffdhe-mixed", "rsa"]:
+        for args in ["", "-tls1_2", "-tls1_2 -cipher DHE", "-curves ffdhe2048", "-curves ffdhe3072",
+                     "-curves ffdhe4096", "-curves ffdhe8192", "-curves ffdhe3072:X25519",
+                     "-curves P-256:ffdhe2048", "-tls1_2 -curves ffdhe2048"]:
+            add(front, front, args)
     return out
 
 
@@ -114,6 +136,17 @@ SERVERS = {
     "psssalt": ("-cert {d}/rsa-psssalt.pem", "verify required ca-file {d}/rsaca.crt"),
     "clientpss": ("-cert {d}/rsa.pem -Verify 3 -CAfile {d}/capss.crt -verify_return_error",
                   "verify none crt {d}/clientpss.pem"),
+    "dhe": ("-cert {d}/rsa.pem -tls1_2 -cipher DHE -dhparam {d}/ffdhe2048.dh",
+            "verify required ca-file {d}/rsaca.crt"),
+    "dhe3072": ("-cert {d}/rsa.pem -tls1_2 -cipher DHE-RSA-CHACHA20-POLY1305 -dhparam {d}/ffdhe3072.dh",
+                "verify required ca-file {d}/rsaca.crt"),
+    "dhe4096-lines": ("-cert {d}/rsa.pem -tls1_2 -dhparam {d}/ffdhe4096.dh",
+                      "verify none ciphers DHE-RSA-AES256-GCM-SHA384"),
+    "dhe-curves": ("-cert {d}/rsa.pem -tls1_2 -cipher DHE -dhparam {d}/ffdhe2048.dh",
+                   "verify none curves P-256"),
+    "ffdhe": ("-cert {d}/rsa.pem -curves ffdhe3072", "verify none"),
+    "ffdhe-line": ("-cert {d}/rsa.pem", "verify none curves ffdhe4096"),
+    "ffdhe-line-12": ("-cert {d}/rsa.pem -tls1_2", "verify none curves ffdhe2048:X25519"),
 }
 
 
@@ -139,6 +172,18 @@ def make_pki(d):
             open(d + "/" + name + ".pem", "w").write(open(d + "/" + name + ".crt").read() +
                                                      open(d + "/" + name + ".key").read())
             del pending[name]
+    for group in ["ffdhe2048", "ffdhe3072", "ffdhe4096"]:
+        run("openssl", "genpkey", "-genparam", "-algorithm", "DH", "-pkeyopt", "group:" + group,
+            "-out", group + ".dh")
+    for name, (certificate, group, generator) in DH.items():
+        parameters = open(d + "/" + group + ".dh").read()
+        if generator:
+            der = bytearray(base64.b64decode("".join(parameters.split("\n")[1:-2])))
+            # The generator is the last integer: 02 01 02.
+            der[der.rindex(b"\x02\x01\x02") + 2] = generator
+            parameters = "-----BEGIN DH PARAMETERS-----\n%s-----END DH PARAMETERS-----\n" % (
+                base64.encodebytes(bytes(der)).decode())
+        open(d + "/" + name + ".pem", "w").write(open(d + "/" + certificate + ".pem").read() + parameters)
 
 
 PAGE = re.compile(r"^(New, |Reused, |\s+Protocol|\s+Cipher |Client certificate|No client certificate|"

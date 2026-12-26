@@ -1,6 +1,5 @@
-//! The file of `ssl-dh-param-file`: what OpenSSL's decoder makes a DH key of.
-//! rustls has no finite-field Diffie-Hellman, so the parameters are only
-//! looked for. C: ssl_sock.c, ssl_sock_get_dh_from_bio()
+//! Diffie-Hellman parameters as OpenSSL's decoder takes them, of a certificate
+//! file or of `ssl-dh-param-file`. C: ssl_sock.c, ssl_sock_get_dh_from_bio()
 
 use crate::pem::Reader;
 use crate::x509::der::{Der, INTEGER, SEQUENCE, primitive};
@@ -9,37 +8,60 @@ use crate::x509::der::{Der, INTEGER, SEQUENCE, primitive};
 /// pass phrase for.
 const PLAIN_HEADER: usize = 10;
 
-/// `DHparams`: the prime, the generator and perhaps the length of the private
-/// value. Whatever follows the sequence is not looked at.
-fn parameters(der: &[u8]) -> bool {
-    let read = || {
-        let mut fields = Der::new(der).enter(SEQUENCE).ok()?;
-        for _ in 0..2 {
-            primitive(fields.expect(INTEGER).ok()?).ok()?;
-        }
-        if !fields.is_empty() {
-            let length = fields.expect(INTEGER).ok()?;
-            let fits = length.content.len() <= 4;
-            primitive(length).ok()?;
-            fits.then_some(())?;
-        }
-        fields.end().ok()
-    };
-    read().is_some()
+/// The parameters of a finite field: big-endian, without leading zeros.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parameters {
+    pub p: Vec<u8>,
+    pub g: Vec<u8>,
+    /// Of the private value, in bits; 0 where the file says none.
+    pub length: u32,
 }
 
-/// Whether some `DH PARAMETERS` block of the file can be read. Blocks that
-/// cannot are passed over.
-pub fn loadable(file: &[u8]) -> bool {
+fn trimmed(number: &[u8]) -> Vec<u8> {
+    let start = number.iter().position(|&b| b != 0).unwrap_or(number.len());
+    number[start..].to_vec()
+}
+
+/// `DHparams`: the prime, the generator and perhaps the length of the private
+/// value. Whatever follows the sequence is not looked at.
+pub(crate) fn decode(der: &[u8]) -> Option<Parameters> {
+    let mut fields = Der::new(der).enter(SEQUENCE).ok()?;
+    let mut integer = || {
+        let field = fields.expect(INTEGER).ok()?;
+        let content = field.content;
+        primitive(field).ok()?;
+        Some(content)
+    };
+    let (p, g) = (integer()?, integer()?);
+    let mut length = 0;
+    if !fields.is_empty() {
+        let field = fields.expect(INTEGER).ok()?;
+        let content = field.content;
+        (content.len() <= 4).then_some(())?;
+        primitive(field).ok()?;
+        for &byte in content {
+            length = length << 8 | u32::from(byte);
+        }
+    }
+    fields.end().ok()?;
+    Some(Parameters {
+        p: trimmed(p),
+        g: trimmed(g),
+        length,
+    })
+}
+
+/// The first `DH PARAMETERS` block of the file that can be read.
+pub fn parameters(file: &[u8]) -> Option<Parameters> {
     let mut reader = Reader::new(file);
     while !reader.at_end() {
         if let Ok(block) = reader.next_block()
             && block.name == b"DH PARAMETERS"
             && block.header.len() <= PLAIN_HEADER
-            && parameters(&block.data)
+            && let Some(found) = decode(&block.data)
         {
-            return true;
+            return Some(found);
         }
     }
-    false
+    None
 }

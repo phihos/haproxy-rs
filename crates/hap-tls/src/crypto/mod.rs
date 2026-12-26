@@ -1,6 +1,7 @@
 //! What OpenSSL does and rustls-graviola has nothing for, given to rustls from
 //! outside: the provider all connections are made with.
 
+pub(crate) mod dhe;
 mod ecdsa;
 mod p521;
 mod pss;
@@ -23,6 +24,10 @@ use crate::x509::{Algorithm, Curve, PublicKey};
 pub(crate) fn provider() -> CryptoProvider {
     let mut provider = rustls_graviola::default_provider();
     provider.kx_groups.push(p521::GROUP);
+    provider.kx_groups.extend(dhe::named());
+    static DHE: LazyLock<Vec<rustls::SupportedCipherSuite>> =
+        LazyLock::new(|| dhe::suites(&rustls_graviola::default_provider().cipher_suites));
+    provider.cipher_suites.extend(DHE.iter().copied());
     provider.signature_verification_algorithms = *ALGORITHMS;
     provider
 }

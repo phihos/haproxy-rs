@@ -9,9 +9,9 @@ use super::generate::{KeyKind, dummy_certificate};
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
 use super::options::{CertificateOptions, check_generation};
 use super::{Environment, Report, Store, text};
+use crate::algorithms::dh_decode;
 use crate::pem::{PemError, Reader};
 use crate::x509::Certificate;
-use crate::x509::der::{self, Der};
 
 /// Which other files are looked for, `ssl-load-extra-files`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -179,16 +179,8 @@ fn dh_parameters(content: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::new(content);
     while !reader.at_end() {
         match reader.next_block() {
-            Ok(block) if matches!(&block.name[..], b"DH PARAMETERS" | b"X9.42 DH PARAMETERS") => {
-                let well_formed = Der::new(&block.data)
-                    .enter(der::SEQUENCE)
-                    .and_then(|mut s| {
-                        s.expect(der::INTEGER)?;
-                        s.expect(der::INTEGER)
-                    });
-                if well_formed.is_ok() {
-                    return Some(block.data);
-                }
+            Ok(block) if block.name == b"DH PARAMETERS" && dh_decode(&block.data).is_some() => {
+                return Some(block.data);
             }
             Ok(_) => {}
             Err(PemError::NoStartLine) => break,

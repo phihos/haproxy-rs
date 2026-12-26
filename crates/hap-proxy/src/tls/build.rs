@@ -215,6 +215,8 @@ fn line(
         ignore_crt: tls.crt_ignore_errors,
         max_record,
         security_level: store.options.security_level,
+        dh_parameters: ssl.dh_parameters.clone(),
+        default_dh_param: ssl.default_dh_param,
         skip_self_issued_ca: ssl.skip_self_issued_ca,
         sessions: sessions.clone(),
         ticket_keys: keys,

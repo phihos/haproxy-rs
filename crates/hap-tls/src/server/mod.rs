@@ -26,8 +26,10 @@ use rustls::{
     SupportedCipherSuite, Tls12CipherSuite,
 };
 
+use crate::algorithms::DhParameters;
 use crate::algorithms::{self, support};
 use crate::client::security_level;
+use crate::crypto::dhe;
 use crate::crypto::{curve_group, curve_scheme, provider, signing_key};
 use crate::store::{CaFile, CertificateData, SniNames};
 use crate::x509::Algorithm;
@@ -47,8 +49,7 @@ const DEFAULT_SIGNATURES: [u16; 13] = [
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
-const SMALL_SUITES: [u16; 4] = [0x1301, 0xc02b, 0xc02f, 0x00a8];
-const SMALL_GROUPS: [u16; 2] = [0x001d, 0x0017];
+const SMALL_SUITES: [u16; 5] = [0x1301, 0x009e, 0xc02b, 0xc02f, 0x00a8];
 
 /// `verify`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -106,6 +107,9 @@ pub struct LineSpec<'a> {
     pub max_record: u32,
     /// `ssl-security-level`
     pub security_level: u8,
+    /// Of `ssl-dh-param-file`, and `tune.ssl.default-dh-param`.
+    pub dh_parameters: Option<Arc<DhParameters>>,
+    pub default_dh_param: u32,
     /// `ssl-skip-self-issued-ca`
     pub skip_self_issued_ca: bool,
     pub sessions: Arc<Sessions>,
@@ -205,6 +209,8 @@ struct Context {
     client_signatures: Vec<SignatureScheme>,
     prefer_client_ciphers: bool,
     tickets: bool,
+    /// The parameters of the DHE suites, where there are any.
+    dh: Option<&'static dhe::Dh>,
 }
 
 /// One certificate of a line, ready to serve.
@@ -229,8 +235,10 @@ impl std::fmt::Debug for Instance {
 }
 
 /// What all certificates of a line are made with.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Common {
+    dh_parameters: Option<Arc<DhParameters>>,
+    default_dh_param: u32,
     ignore_ca: u128,
     ignore_crt: u128,
     security_level: u8,
@@ -449,7 +457,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
             rest = left;
             tuple
                 .iter()
-                .filter(|id| level < 4 || !SMALL_GROUPS.contains(id))
+                .filter(|&&id| support::group_allowed(id, level))
                 .filter_map(|&id| {
                     provider
                         .kx_groups
@@ -517,7 +525,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
             .ids
             .iter()
             .copied()
-            .filter(|id| level < 4 || !SMALL_GROUPS.contains(id))
+            .filter(|&id| support::group_allowed(id, level))
             .collect(),
         alpn: spec.alpn.to_vec(),
         verify: spec.verify,
@@ -526,6 +534,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         client_signatures,
         prefer_client_ciphers: spec.prefer_client_ciphers,
         tickets: spec.tickets,
+        dh: None,
     })
 }
 
@@ -645,11 +654,22 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         });
         (until, unstapled)
     });
+    let level = security_level(spec.context.ciphers, common.security_level);
+    let mut context = context(&spec.context, level)?;
+    // Loaded at the level of the process, and held to that of the context. A
+    // refusal was said when the configuration was read.
+    context.dh = dhe::for_certificate(
+        spec.data,
+        spec.name,
+        common.dh_parameters.as_deref(),
+        common.default_dh_param,
+        common.security_level,
+    )
+    .ok()
+    .flatten()
+    .filter(|dh| dh.allowed(level));
     Ok(Arc::new(Instance {
-        context: context(
-            &spec.context,
-            security_level(spec.context.ciphers, common.security_level),
-        )?,
+        context,
         certificate: Arc::new(spec.data.certificate.clone()),
         name: spec.name.into(),
         key: key.map(Arc::new),
@@ -665,6 +685,8 @@ impl Server {
             ignore_ca: spec.ignore_ca,
             ignore_crt: spec.ignore_crt,
             security_level: spec.security_level,
+            dh_parameters: spec.dh_parameters,
+            default_dh_param: spec.default_dh_param,
             skip_self_issued_ca: spec.skip_self_issued_ca,
         };
         let instances = spec
@@ -836,6 +858,42 @@ impl Server {
             [one] => Some(u16::from(one.name())),
             _ => None,
         };
+        match context.dh {
+            // First, as rustls takes the first for a client that names none.
+            Some(dh) => {
+                let offered = hello.named_groups().unwrap_or_default();
+                provider.kx_groups.insert(0, dhe::served(dh, offered));
+            }
+            // Without this rustls would take a group of TLS 1.3 for TLS 1.2.
+            None => provider
+                .cipher_suites
+                .retain(|s| !support::DHE_SUITES.contains(&u16::from(s.suite()))),
+        }
+        dhe::retain_usable(&mut provider);
+        // Left without a suite of its version, such a client is told that
+        // none is shared, not that the version is wrong.
+        let left = hello.cipher_suites().iter().any(|&offered| {
+            !is_tls13_suite(u16::from(offered))
+                && provider.cipher_suites.iter().any(|s| s.suite() == offered)
+        });
+        // Suites of TLS 1.2 alone, which say that the client speaks it.
+        let of_tls12 = hello
+            .cipher_suites()
+            .iter()
+            .any(|&s| support::TLS12_SUITES.contains(&u16::from(s)));
+        let speaks_tls12 = context
+            .versions
+            .iter()
+            .any(|v| v.version == rustls::ProtocolVersion::TLSv1_2);
+        if !tls13 && speaks_tls12 && (spoken || of_tls12) && !left {
+            return Err(Refusal::Signature);
+        }
+        // rustls refuses a configuration with nothing in it. What reaches this
+        // point without a suite offers TLS 1.3 alone, and is to be told so.
+        if provider.cipher_suites.is_empty() {
+            provider.cipher_suites = self::provider().cipher_suites;
+            dhe::retain_usable(&mut provider);
+        }
         let builder = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(if quic { &TLS13_ONLY } else { &context.versions })
             .map_err(|_| Refusal::Name)?;

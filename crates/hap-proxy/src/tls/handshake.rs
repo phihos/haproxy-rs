@@ -281,10 +281,17 @@ pub(crate) fn data(
     data.suite = connection
         .negotiated_cipher_suite()
         .map(|s| u16::from(s.suite()));
+    // `SSL_get_negotiated_group()` knows none for DHE before TLS 1.3, where
+    // rustls has the number the parameters went under.
+    let finite_field = !tls13
+        && data
+            .suite
+            .is_some_and(|s| hap_tls::algorithms::support::DHE_SUITES.contains(&s));
     data.group = connection
         .negotiated_key_exchange_group()
         .map(|g| u16::from(g.name()))
-        .or(found.session_group);
+        .or(found.session_group)
+        .filter(|_| !finite_field);
     data.alpn = connection.alpn_protocol().map(<[u8]>::to_vec);
     data.resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
     // OpenSSL gives a session of TLS 1.3 an identifier of its own, which

@@ -7,10 +7,10 @@ use super::text;
 use crate::x509::{Algorithm, Certificate};
 
 /// The security bits each level asks for.
-const LEVELS: [u32; 6] = [0, 80, 112, 128, 192, 256];
+pub(crate) const LEVELS: [u32; 6] = [0, 80, 112, 128, 192, 256];
 
 /// `ossl_ifc_ffc_compute_security_bits()`, for RSA and DSA.
-fn factoring_strength(bits: u32) -> u32 {
+pub(crate) fn factoring_strength(bits: u32) -> u32 {
     match bits {
         2048 => 112,
         3072 => 128,

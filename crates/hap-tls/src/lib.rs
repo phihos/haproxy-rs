@@ -4,6 +4,7 @@ pub mod algorithms;
 pub mod client;
 pub mod connection;
 mod crypto;
+pub use crypto::dhe::{Dh, for_certificate as dh_of_certificate};
 pub mod hello;
 pub mod jose;
 pub mod ocsp;

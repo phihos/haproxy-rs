@@ -70,18 +70,20 @@ fn parameter_files() {
     let block =
         |name: &str, body: &str| format!("-----BEGIN {name}-----\n{body}\n-----END {name}-----\n");
     let good = block("DH PARAMETERS", "MAYCARcCAQU=");
-    assert!(dh_parameters(good.as_bytes()));
-    assert!(dh_parameters(
-        format!("x\n{}{good}", block("DH PARAMETERS", "AAAA")).as_bytes()
-    ));
-    assert!(!dh_parameters(
-        block("X9.42 DH PARAMETERS", "MAYCARcCAQU=").as_bytes()
-    ));
+    assert!(dh_parameters(good.as_bytes()).is_some());
+    let after = format!("x\n{}{good}", block("DH PARAMETERS", "AAAA"));
+    assert_eq!(
+        dh_parameters(after.as_bytes()),
+        Some(DhParameters {
+            p: vec![23],
+            g: vec![5],
+            length: 0,
+        })
+    );
+    assert!(dh_parameters(block("X9.42 DH PARAMETERS", "MAYCARcCAQU=").as_bytes()).is_none());
     // no generator
-    assert!(!dh_parameters(
-        block("DH PARAMETERS", "MAMCARc=").as_bytes()
-    ));
-    assert!(!dh_parameters(b""));
+    assert!(dh_parameters(block("DH PARAMETERS", "MAMCARc=").as_bytes()).is_none());
+    assert!(dh_parameters(b"").is_none());
 }
 
 #[test]
