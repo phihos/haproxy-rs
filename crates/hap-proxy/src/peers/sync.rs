@@ -178,7 +178,9 @@ fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u3
     let wait = if stopping { LOCAL_RECONNECT } else { RECONNECT };
     peer.reconnect = tick::add(now, wait);
     peer.heartbeat = 0;
-    peer.status = wire::CONNECTING;
+    // C writes its hello into the buffer of a stream which has yet to
+    // connect: a connect which fails leaves this status, one worth retrying.
+    peer.status = wire::CONNECTED;
     peer.last_handshake = now;
     let (id, notify) = (section.next_id(), Arc::new(Notify::new()));
     peer.session = Some(SessionRef {
@@ -303,7 +305,8 @@ fn stopping(
     connects: &mut Vec<Connect>,
     now: u32,
 ) -> u32 {
-    let signal = !std::mem::replace(seen, true);
+    // C is told of the stop only once `grace` is over.
+    let signal = shared.stops_proxies() && !std::mem::replace(seen, true);
     for at in 0..section.peers.len() {
         acknowledge(section, state, at, now);
         if signal {

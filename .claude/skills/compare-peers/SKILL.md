@@ -26,6 +26,9 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
   would count as sent. Only `busy` shows it.
 - A connect refused at start makes the reference try three times, a second apart, and an outgoing session which is replaced meanwhile
   still sends its hello. So `coll=1` is usual when one side starts before the other.
+- A stopping process with nobody to teach tries its own address for 5 s before it ends, but only once it has finished its own
+  resync, which takes a little more than 5 s from the start: signal well before or well after that, or the two differ by 6 s.
+- With `grace`, a peers section is told of the stop when the grace ends, and runs no resync meanwhile.
 - A peer sends its local changes only; what it learnt goes out in lessons alone.
 - The expiry a peer sends may be shorter than the table's, down to a millisecond: such an entry is gone before anyone looks.
 - `show peers` of the reference prints addresses, task calls and a date of 1970 (its clock starts there); mask them.

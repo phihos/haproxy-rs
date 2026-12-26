@@ -346,7 +346,6 @@ pub(crate) fn resume_all(shared: &Shared) {
 /// The soft stop of `SIGUSR1`, which `grace` puts off: returns for how long.
 /// [`stop_now`] is then still to be called.
 pub(crate) fn soft_stop(shared: &Shared) -> Option<Duration> {
-    crate::peers::hold(shared);
     let grace = crate::server::millis(shared.global.grace_ms);
     let Some(grace) = grace else {
         stop_now(shared);
@@ -396,6 +395,7 @@ pub(crate) fn stop_now(shared: &Shared) {
             }
         })
         .collect();
+    crate::peers::hold(shared);
     crate::peers::unlisten(shared);
     shared.state.send_replace(State::Stopping);
     // The threads drop their descriptors, and with these the sockets go.

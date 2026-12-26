@@ -119,12 +119,7 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
             LearnState::Processing => "PROCESSING",
             LearnState::Finished => "FINISHED",
         },
-        // C has written its hello into the buffer of a stream which has yet
-        // to connect.
-        status(match peer.status {
-            wire::CONNECTING => wire::CONNECTED,
-            status => status,
-        }),
+        status(peer.status),
     );
     let since = match peer.last_handshake {
         0 => "<NEVER>".into(),

@@ -383,7 +383,6 @@ async fn greet(
         if !is_current(peer, id) {
             return false;
         }
-        peer.status = wire::CONNECTED;
         if let Some(session) = &mut peer.session {
             session.stream_state = "EST";
         }
