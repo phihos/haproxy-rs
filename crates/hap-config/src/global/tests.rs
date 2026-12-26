@@ -910,3 +910,18 @@ fn a_ca_file_of_the_http_client_which_cannot_be_loaded() {
     parser.global.httpclient.ssl_verify = ServerVerify::None;
     assert!(parser.pre_check(&mut diag));
 }
+
+/// `cfgparse_ssl_post_check()` runs at start only, which `-c` does not reach.
+#[test]
+fn async_tls_with_tables_per_thread_group() {
+    let mut global = run(" ssl-mode-async\n").global;
+    let (mut diag, _, err) = Diagnostics::captured();
+    global.no_effect.fd_tables_per_thread_group = true;
+    assert!(global.check_async_tables(&mut diag));
+    let group = crate::bind::ThreadGroup { base: 0, count: 1 };
+    global.thread_groups = vec![group, group];
+    assert!(!global.check_async_tables(&mut diag));
+    let said = err.text();
+    let why = "tune.fd.tables per-thread-group is incompatible with ssl-mode-async";
+    assert!(said.contains(why), "{said}");
+}

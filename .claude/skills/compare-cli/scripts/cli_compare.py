@@ -313,7 +313,7 @@ class Run:
         for name, content in MAPS_FILES.items():
             with open(f"{self.dir}/{name}", "w") as f:
                 f.write(content)
-        if config == SSL_CONFIG:
+        if "crt-base {dir}" in config:
             for name, content in files().items():
                 os.makedirs(os.path.dirname(f"{self.dir}/{name}"), exist_ok=True)
                 with open(f"{self.dir}/{name}", "w") as f:
@@ -1077,7 +1077,7 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
         for step in steps:
             if step[0] == "cli":
                 _, who, pieces, options = step
-                if config == SSL_CONFIG:
+                if "crt-base {dir}" in config:
                     pieces = [functools.reduce(lambda p, f: p.replace(b"{f:%s}" % f[0].encode(), f[1].encode()),
                                                files().items(), p) for p in pieces]
                 pieces = [p.replace(b"{dir}", run.dir.encode()) for p in pieces]
@@ -1175,6 +1175,8 @@ def main():
             # Rows of typed output with descriptions are cut to the buffer,
             # and where depends on values which are masked.
             size = 65536 if name in ("stat", "info", "tcp") else 16384
+            if name == "ssl noext":
+                config = SSL_CONFIG.replace("global\n", "global\n    ssl-load-extra-del-ext\n")
             if name == "ssl long line":
                 size = 131072
             theirs, _ = run_group(reference, ports, steps, size, config)
