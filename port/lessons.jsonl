@@ -108,3 +108,4 @@
 {"item": "spoe-runtime", "refusals": {}, "lesson": "A flaky test of upstream is no excuse until its failure rate is measured beside C's: ours failed twice as often, and that was a real difference in timing."}
 {"item": "splicing", "refusals": {}, "lesson": "Forcing a new option into the defaults of all existing case files found the one real difference: do that for every option which must not change what is seen."}
 {"item": "tls-early-data", "refusals": {}, "lesson": "Six tests in one item hid that three needed another feature: run each test's first failing step before planning, and split by what the step needs."}
+{"item": "lua-classes", "refusals": {}, "lesson": "Probe every method and argument kind of a class in one script that logs pcall results on both binaries, before writing any of it."}

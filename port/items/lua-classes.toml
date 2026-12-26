@@ -1,5 +1,5 @@
 title = "Lua: core.tcp everywhere, TLS sockets, Server, Proxy, Listener and StickTable classes"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["lua-mailers", "lua-services", "config-checks", "tcp-proxying", "stats-page"]
 touches = ["crates/hap-proxy/src/lua/"]
