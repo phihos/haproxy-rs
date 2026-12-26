@@ -25,7 +25,6 @@
  "CLI keywords: dump stats-file [WORKER]",
  "CLI keywords: show activity [WORKER]",
  "CLI keywords: show dev [WORKER]",
- "CLI keywords: show errors [WORKER]",
  "CLI keywords: show fd [WORKER]",
  "CLI keywords: show libs [WORKER]",
  "CLI keywords: show pools [WORKER]",
