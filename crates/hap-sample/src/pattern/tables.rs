@@ -231,7 +231,7 @@ impl Tables {
                         .len()
                         .checked_sub(p.len())
                         .is_some_and(|i| equals(p, &text[i..])),
-                    Match::Sub => p.is_empty() || text.windows(p.len()).any(|w| equals(p, w)),
+                    Match::Sub => contains(text, p, kind.flags.ignore_case),
                     Match::Dir => has_word(text, p, b"/?", equals),
                     Match::Dom => has_word(text, p, b"/?.:", equals),
                     _ => false,
@@ -281,6 +281,25 @@ impl Tables {
     }
 }
 
+/// Whether `pattern` is somewhere in `text`: the places of its first byte are
+/// looked for, and only those compared.
+fn contains(text: &[u8], pattern: &[u8], ignore_case: bool) -> bool {
+    let Some((&first, rest)) = pattern.split_first() else {
+        return true;
+    };
+    let Some(last) = text.len().checked_sub(pattern.len()) else {
+        return false;
+    };
+    let starts = &text[..=last];
+    let after = |at: usize| &text[at + 1..at + pattern.len()];
+    if ignore_case {
+        let (lower, upper) = (first.to_ascii_lowercase(), first.to_ascii_uppercase());
+        memchr::memchr2_iter(lower, upper, starts).any(|at| after(at).eq_ignore_ascii_case(rest))
+    } else {
+        memchr::memchr_iter(first, starts).any(|at| after(at) == rest)
+    }
+}
+
 /// Whether `pattern` is in `text` between delimiters or ends (`match_word`).
 fn has_word(
     text: &[u8],
@@ -315,4 +334,48 @@ fn has_word(
         may_match = false;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains;
+
+    #[test]
+    fn finds_a_substring_as_every_place_compared_would() {
+        let texts: &[&[u8]] = &[b"", b"a", b"aAbab-", b"xxxxAB", b"abababc", b"-\x00\xff-"];
+        let patterns: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"A",
+            b"ab",
+            b"AB",
+            b"abc",
+            b"b-",
+            b"\xff",
+            b"xab",
+            b"abababcd",
+        ];
+        for text in texts {
+            for pattern in patterns {
+                let n = pattern.len();
+                let each = |icase: bool| {
+                    n == 0
+                        || text.windows(n).any(|w| {
+                            if icase {
+                                w.eq_ignore_ascii_case(pattern)
+                            } else {
+                                w == *pattern
+                            }
+                        })
+                };
+                for icase in [false, true] {
+                    assert_eq!(
+                        contains(text, pattern, icase),
+                        each(icase),
+                        "{text:?} {pattern:?} {icase}"
+                    );
+                }
+            }
+        }
+    }
 }
