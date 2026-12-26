@@ -3,7 +3,6 @@
 //! listing it asks nothing of its task.
 //! C: stream.c: the `streams` list of each thread, `back_refs`
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -82,7 +81,21 @@ impl Entry {
     }
 }
 
-type Listed = Mutex<BTreeMap<u64, Arc<Entry>>>;
+/// The streams of one thread, each in a place which the next one may take, so
+/// that a short stream costs no more than its entry.
+#[derive(Debug, Default)]
+struct Places {
+    taken: Vec<Option<(u64, Arc<Entry>)>>,
+    free: Vec<usize>,
+}
+
+impl Places {
+    fn entries(&self) -> impl Iterator<Item = &(u64, Arc<Entry>)> {
+        self.taken.iter().flatten()
+    }
+}
+
+type Listed = Mutex<Places>;
 
 #[derive(Debug)]
 pub(crate) struct Registry {
@@ -96,15 +109,15 @@ pub(crate) struct Registry {
 #[derive(Debug)]
 pub(crate) struct Listing {
     registry: Arc<Registry>,
-    key: u64,
+    place: usize,
     pub entry: Arc<Entry>,
 }
 
 impl Drop for Listing {
     fn drop(&mut self) {
-        self.registry.threads[self.entry.identity.thread]
-            .lock()
-            .remove(&self.key);
+        let mut listed = self.registry.threads[self.entry.identity.thread].lock();
+        listed.taken[self.place] = None;
+        listed.free.push(self.place);
     }
 }
 
@@ -126,12 +139,22 @@ impl Registry {
             doing: Mutex::new(doing),
         });
         let key = self.next.fetch_add(1, Ordering::Relaxed);
-        self.threads[entry.identity.thread]
-            .lock()
-            .insert(key, entry.clone());
+        let mut listed = self.threads[entry.identity.thread].lock();
+        let taken = Some((key, entry.clone()));
+        let place = match listed.free.pop() {
+            Some(place) => {
+                listed.taken[place] = taken;
+                place
+            }
+            None => {
+                listed.taken.push(taken);
+                listed.taken.len() - 1
+            }
+        };
+        drop(listed);
         Listing {
             registry: self.clone(),
-            key,
+            place,
             entry,
         }
     }
@@ -146,10 +169,12 @@ impl Registry {
         let mut all = Vec::new();
         for thread in &self.threads {
             let listed = thread.lock();
-            let older = listed
-                .values()
-                .filter(|e| e.epoch().wrapping_sub(epoch).cast_signed() <= 0);
-            all.extend(older.map(Arc::downgrade));
+            let mut older: Vec<&(u64, Arc<Entry>)> = listed
+                .entries()
+                .filter(|(_, e)| e.epoch().wrapping_sub(epoch).cast_signed() <= 0)
+                .collect();
+            older.sort_unstable_by_key(|(key, _)| *key);
+            all.extend(older.into_iter().map(|(_, e)| Arc::downgrade(e)));
         }
         all
     }
@@ -158,7 +183,8 @@ impl Registry {
     pub fn find(&self, id: usize) -> Option<Arc<Entry>> {
         self.threads.iter().find_map(|thread| {
             let listed = thread.lock();
-            listed.values().find(|e| e.id() == id).cloned()
+            let found = listed.entries().find(|(_, e)| e.id() == id);
+            found.map(|(_, e)| e.clone())
         })
     }
 }
