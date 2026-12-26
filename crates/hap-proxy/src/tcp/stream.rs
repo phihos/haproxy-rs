@@ -174,6 +174,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
             &mut Expect::default(),
             &mut at,
         );
+        let signal = stream.lua_signal.clone();
         let Some(client) = pipe(stream) else {
             return Next::End;
         };
@@ -228,6 +229,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                         let until = deadline.into_iter().chain(until.flatten()).min();
                         tokio::select! {
                             () = wait_on(client, Side::Client, until, at.wake, poke.clone()) => {}
+                            () = crate::lua::signalled(signal) => {}
                             () = at.resolved() => {}
                         }
                     }
@@ -331,6 +333,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
             &mut Expect::default(),
             &mut at,
         );
+        let signal = stream.lua_signal.clone();
         let Some(server) = pipe(stream) else {
             return Next::End;
         };
@@ -380,7 +383,10 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                     }
                     until => {
                         let until = deadline.into_iter().chain(until.flatten()).min();
-                        wait_on(server, Side::Server, until, at.wake, poke.clone()).await;
+                        tokio::select! {
+                            () = wait_on(server, Side::Server, until, at.wake, poke.clone()) => {}
+                            () = crate::lua::signalled(signal) => {}
+                        }
                     }
                 }
             }

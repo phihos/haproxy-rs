@@ -798,10 +798,18 @@ async fn stream_wait<'a, C: Client>(
         Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
         Wake::Event | Wake::Sent => None,
     };
+    let signal = stream.lua_signal.clone();
+    // What gives the function a turn without the client: a time, or what it waits for.
     let timer = async {
-        match until {
-            Some(until) => sleep_until(until).await,
-            None => std::future::pending().await,
+        let time = async {
+            match until {
+                Some(until) => sleep_until(until).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = time => {}
+            () = crate::lua::signalled(signal) => {}
         }
     };
     if request.complete() || stream.request.free_data() <= max_rewrite(&shared) {

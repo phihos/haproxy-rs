@@ -2795,8 +2795,10 @@ async fn receive_response<'r>(
                     None => std::future::pending().await,
                 }
             };
+            let signal = stream.lua_signal.clone();
             drop(guard);
             tokio::select! {
+                () = crate::lua::signalled(signal) => woken = true,
                 read = source.fill_before(left, None), if reads => match read {
                     Ok(_) => {
                         server_since = Instant::now();
@@ -2900,9 +2902,14 @@ async fn receive_response<'r>(
                 Some(None) => timed_out = true,
             }
         }
+        let signal = stream.lua_signal.clone().filter(|_| !content.done());
         let read = parked!(tokio::select! {
             biased;
             () = std::future::ready(()), if expired || timed_out => Some(Err(ReadError::TimedOut)),
+            () = crate::lua::signalled(signal) => {
+                content.rouse();
+                None
+            }
             read = source.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
             () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,

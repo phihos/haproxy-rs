@@ -7,7 +7,8 @@
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread::ThreadId;
 
 use hap_core::addr::{AddrEnv, AddrOpts, AddrRequest, Address, IpFamily, SocketInfo};
 
@@ -54,7 +55,9 @@ pub struct SocketState {
     pub local: Option<String>,
     /// What the running `receive` has so far (`socket->b`).
     gathered: Vec<u8>,
-    script: Option<Arc<dyn Signal>>,
+    /// The functions which wait for something of the socket (`wake_on_read` and `wake_on_write`). Held
+    /// weakly: one which has ended is forgotten.
+    waiting: Vec<Weak<dyn Signal>>,
     io: Option<Arc<dyn Signal>>,
 }
 
@@ -68,10 +71,10 @@ impl Socket {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Wakes the function which waits for the socket.
+    /// Wakes the functions which wait for the socket.
     pub fn wake_script(&self) {
-        let signal = self.lock().script.clone();
-        if let Some(signal) = signal {
+        let waiting = std::mem::take(&mut self.lock().waiting);
+        for signal in waiting.iter().filter_map(Weak::upgrade) {
             signal.raise();
         }
     }
@@ -94,13 +97,22 @@ impl Socket {
             state.closed = true;
             state.input = VecDeque::new();
             state.input_over = true;
-            state.script = None;
         }
         self.wake_io();
+        // Those which wait find it gone.
+        self.wake_script();
     }
 }
 
 impl SocketState {
+    /// Has `signal` raised at the next [`Socket::wake_script`].
+    fn attend_script(&mut self, signal: &Arc<dyn Signal>) {
+        let signal = Arc::downgrade(signal);
+        self.waiting
+            .retain(|w| w.strong_count() != 0 && !w.ptr_eq(&signal));
+        self.waiting.push(signal);
+    }
+
     /// `peer` of C's xref is gone: closed, or over without having been made.
     fn is_gone(&self) -> bool {
         self.closed || self.phase == Phase::Gone && self.peer.is_none()
@@ -110,6 +122,8 @@ impl SocketState {
 /// The userdata: the socket is closed with the object.
 struct Handle {
     socket: Arc<Socket>,
+    /// The thread of `core.tcp()`, the only one which may use it.
+    thread: ThreadId,
     /// The sockets of the state nobody has closed (`gc_count`), of which this one still is one.
     open: Option<Arc<AtomicUsize>>,
 }
@@ -173,13 +187,16 @@ pub(super) fn tcp(_: &mut Lua, data: &Shared) -> Outcome {
     let data = data.clone();
     Ok(Action::Host(Box::new(move |lua, host| {
         if !host.sockets() {
-            let message = not_served("core.tcp outside of tasks and event handlers");
-            return Err(lua.error_from_host(message));
+            return nothing();
         }
         let open = lock(&data).sockets.clone();
         open.fetch_add(1, Ordering::Relaxed);
+        if let Some(running) = &mut lock(&data).running {
+            running.sockets = true;
+        }
         let handle = Handle {
             socket: Arc::default(),
+            thread: std::thread::current().id(),
             open: Some(open),
         };
         let class = class(lua, &data)?;
@@ -192,7 +209,7 @@ pub(super) fn tcp(_: &mut Lua, data: &Shared) -> Outcome {
 }
 
 /// `hlua_checksocket`
-fn check(lua: &mut Lua) -> Result<Arc<Socket>, LuaError> {
+fn check(lua: &mut Lua) -> Result<(Arc<Socket>, ThreadId), LuaError> {
     let object = lua.arg(1);
     let registry = lua.registry;
     let class = lua.get_field(registry, CLASS)?;
@@ -201,10 +218,25 @@ fn check(lua: &mut Lua) -> Result<Arc<Socket>, LuaError> {
     {
         let held = lua.raw_get(table, Value::Int(0));
         if let Some(handle) = lua.userdata::<Handle>(held) {
-            return Ok(handle.socket.clone());
+            return Ok((handle.socket.clone(), handle.thread));
         }
     }
     Err(lua.arg_error(1, "(null)"))
+}
+
+/// The test each method makes of the thread it is called on.
+fn same_thread(lua: &mut Lua, thread: ThreadId) -> Result<(), LuaError> {
+    if thread == std::thread::current().id() {
+        return Ok(());
+    }
+    Err(lua.error_from_host("connect: cannot use socket on other thread"))
+}
+
+/// The socket of a method which looks at nothing else in between.
+fn own(lua: &mut Lua) -> Result<Arc<Socket>, LuaError> {
+    let (socket, thread) = check(lua)?;
+    same_thread(lua, thread)?;
+    Ok(socket)
 }
 
 fn returns(lua: &mut Lua, value: Value) -> Outcome {
@@ -226,14 +258,17 @@ fn wait(
     socket: &Socket,
     then: impl FnOnce(&mut Lua) -> Outcome + Send + 'static,
 ) -> Outcome {
-    let signal = lock(data).running.as_ref().and_then(|r| {
-        let signal = r.signal.clone();
-        signal.filter(|_| r.may_yield)
-    });
-    let Some(signal) = signal else {
-        return Err(lua.error_from_host("socket: this function cannot wait"));
+    let (signal, may_yield) = match &lock(data).running {
+        Some(running) => (running.signal.clone(), running.may_yield),
+        None => (None, false),
     };
-    socket.lock().script = Some(signal);
+    // One which may not wait yields too, and is ended for it.
+    if may_yield {
+        let Some(signal) = signal else {
+            return Err(lua.error_from_host("socket: this function cannot wait"));
+        };
+        socket.lock().attend_script(&signal);
+    }
     Ok(Action::Yield {
         values: 0,
         then: Some(Box::new(move |lua, _| then(lua))),
@@ -310,14 +345,14 @@ fn connect(lua: &mut Lua, data: &Shared) -> Outcome {
     if lua.top() < 2 {
         return Err(lua.error_from_host("connect: need at least 2 arguments"));
     }
-    let socket = check(lua)?;
+    let socket = own(lua)?;
     let mut address = c_string(lua, 2)?;
     let mut port = -1;
     if lua.top() >= 3 {
         port = lua.check_integer(3)? as i32;
-        // IPv6 addresses need not be in brackets so.
+        // Only a colon is added, so that an IPv6 address needs no brackets.
         if port > 0 {
-            address.extend_from_slice(format!(":{port}").as_bytes());
+            address.push(b':');
         }
     }
     if socket.lock().is_gone() {
@@ -345,7 +380,7 @@ fn connect(lua: &mut Lua, data: &Shared) -> Outcome {
 
 fn connect_ssl(lua: &mut Lua, _: &Shared) -> Outcome {
     check_args(lua, 3, "connect_ssl")?;
-    check(lua)?;
+    own(lua)?;
     Err(lua.error_from_host(not_served("Socket:connect_ssl")))
 }
 
@@ -375,7 +410,7 @@ fn gather(state: &mut SocketState, wanted: Wanted) -> Option<bool> {
     if state.input.is_empty() {
         return ended.then_some(false);
     }
-    match wanted {
+    let got = match wanted {
         Wanted::Line => {
             let newline = state.input.iter().position(|&c| c == b'\n');
             match newline {
@@ -405,7 +440,9 @@ fn gather(state: &mut SocketState, wanted: Wanted) -> Option<bool> {
             let short = count >= 0 && state.gathered.len() < count as usize;
             (!short || state.gathered.len() >= RECEIVE_LIMIT).then_some(true)
         }
-    }
+    };
+    // After the last of the data nobody else comes to say that there is no more.
+    got.or((ended && state.input.is_empty()).then_some(false))
 }
 
 fn received(lua: &mut Lua, data: Shared, socket: Arc<Socket>, wanted: Wanted) -> Outcome {
@@ -463,7 +500,7 @@ fn receive(lua: &mut Lua, data: &Shared) -> Outcome {
         let message = "The 'receive' function requires between 1 and 3 arguments.";
         return Err(lua.error_from_host(message));
     }
-    let socket = check(lua)?;
+    let socket = own(lua)?;
     let mut wanted = -1;
     if count >= 2 {
         match lua.arg(2) {
@@ -566,7 +603,7 @@ fn send(lua: &mut Lua, data: &Shared) -> Outcome {
     // The place after the end holds the byte which ends every string.
     bytes.push(0);
     let bytes = bytes[first as usize - 1..last as usize].to_vec();
-    let socket = check(lua)?;
+    let socket = own(lua)?;
     if lock(data).running.is_none() {
         let message = "The 'write' function is only allowed in 'frontend', 'backend' or 'task'";
         return Err(lua.error_from_host(message));
@@ -579,7 +616,7 @@ fn close(lua: &mut Lua, data: &Shared) -> Outcome {
     if lock(data).running.is_none() {
         return nothing();
     }
-    check(lua)?;
+    own(lua)?;
     if let Value::Table(object) = lua.arg(1) {
         let held = lua.raw_get(object, Value::Int(0));
         if let Some(handle) = lua.userdata_mut::<Handle>(held) {
@@ -591,7 +628,7 @@ fn close(lua: &mut Lua, data: &Shared) -> Outcome {
 
 fn end_name(lua: &mut Lua, name: &str, pick: fn(&SocketState) -> Option<String>) -> Outcome {
     check_args(lua, 1, name)?;
-    let socket = check(lua)?;
+    let socket = own(lua)?;
     let end = {
         let state = socket.lock();
         pick(&state).filter(|_| state.phase == Phase::Connected && !state.closed)
@@ -619,7 +656,7 @@ fn setoption(_: &mut Lua, _: &Shared) -> Outcome {
 
 fn settimeout(lua: &mut Lua, _: &Shared) -> Outcome {
     check_args(lua, 2, "settimeout")?;
-    let socket = check(lua)?;
+    let (socket, thread) = check(lua)?;
     let millis = lua.check_number(2)? * 1000.0;
     if millis < 0.0 {
         return Err(lua.error_from_host("settimeout: cannot set negatives values"));
@@ -628,6 +665,7 @@ fn settimeout(lua: &mut Lua, _: &Shared) -> Outcome {
         let message = format!("settimeout: cannot set values larger than {} ms", i32::MAX);
         return Err(lua.error_from_host(message));
     }
+    same_thread(lua, thread)?;
     {
         let mut state = socket.lock();
         if state.is_gone() {

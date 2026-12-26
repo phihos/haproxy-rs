@@ -831,6 +831,10 @@ impl Target for Stream<'_> {
         &mut self.lua
     }
 
+    fn lua_signal(&mut self) -> Arc<crate::lua::Waker> {
+        self.lua_signal.get_or_insert_default().clone()
+    }
+
     fn to_proxy(&self) -> bool {
         self.to_proxy
     }

@@ -495,11 +495,19 @@ pub(super) async fn run<C: Client>(
             let reads = !request.complete() && !io.input_full();
             let left = timeout.map(|t| t.saturating_sub(active.elapsed()));
             let held = log::payload(&chunk);
+            let signal = stream.lua_signal.clone();
             let turn = async {
-                match until {
-                    Some(at) if at <= Instant::now() => yield_now().await,
-                    Some(at) => sleep_until(at).await,
-                    None => std::future::pending().await,
+                let time = async {
+                    match until {
+                        Some(at) if at <= Instant::now() => yield_now().await,
+                        Some(at) => sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = time => {}
+                    // What the service waits for, or a function of the response rules.
+                    () = crate::lua::signalled(signal) => {}
                 }
             };
             let came = async {

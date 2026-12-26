@@ -1,5 +1,7 @@
 //! What the running function asks of its stream and of the process.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::proxy::Caps;
@@ -7,7 +9,7 @@ use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
     Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, MessageState, OwnProxy,
-    Part, PatternError, PatternOp, Reply, Scalar, Subscribed, Txn,
+    Part, PatternError, PatternOp, Reply, Scalar, Signal, Socket, Subscribed, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
@@ -143,6 +145,18 @@ impl Host for StreamHost<'_> {
 
     fn spawn(&mut self, task: Coroutine) {
         super::task::spawn(self.target.shared().clone(), task);
+    }
+
+    fn signal(&mut self) -> Option<Arc<dyn Signal>> {
+        Some(self.target.lua_signal())
+    }
+
+    fn sockets(&mut self) -> bool {
+        true
+    }
+
+    fn connect_socket(&mut self, socket: Arc<Socket>, to: SocketAddr) {
+        super::socket::connect(self.target.shared(), socket, to);
     }
 
     fn subscribe(&mut self, subscribed: Subscribed) {

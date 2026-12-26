@@ -176,6 +176,8 @@ pub struct Stream<'a> {
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
     lua: [StreamContext; 2],
+    /// See [`crate::http_rules::Target::lua_signal`].
+    pub(crate) lua_signal: Option<Arc<crate::lua::Waker>>,
     /// What `set-retries` has set, in place of the backend's `retries`.
     pub(crate) max_retries: Option<u32>,
     /// `disable-l7-retry`
@@ -311,6 +313,7 @@ impl<'a> Stream<'a> {
             abandoned: [false; 2],
             script_reply: None,
             lua: Default::default(),
+            lua_signal: None,
             max_retries: None,
             no_l7_retry: false,
             bc_mark: None,

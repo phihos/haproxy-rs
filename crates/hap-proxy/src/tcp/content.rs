@@ -110,7 +110,8 @@ pub async fn inspect_request<C: Client>(
         };
         let until = deadline.into_iter().chain(woken).min();
         let resolved = at.resolved();
-        // What ends a wait without the client: a time, or a name's address.
+        let signal = stream.lua_signal.clone();
+        // What ends a wait without the client: a time, a name's address, or what a function waits for.
         let expiry = async {
             let timer = async {
                 match until {
@@ -121,6 +122,7 @@ pub async fn inspect_request<C: Client>(
             tokio::select! {
                 () = timer => {}
                 () = resolved => {}
+                () = crate::lua::signalled(signal) => {}
             }
         };
         tokio::pin!(expiry);
@@ -212,6 +214,11 @@ impl<'a> ResponseContent<'a> {
     /// Whether the rules are through, so that the response may go on.
     pub fn done(&self) -> bool {
         self.done
+    }
+
+    /// What the function which waits has been waiting for has happened: the next look runs the rules.
+    pub fn rouse(&mut self) {
+        self.wake = Some(Instant::now());
     }
 
     /// When the rules want another look without anything having come.

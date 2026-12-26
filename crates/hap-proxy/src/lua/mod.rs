@@ -25,6 +25,7 @@ use hap_sample::{Data, Sample, flag, opt};
 use parking_lot::{Mutex, MutexGuard};
 
 pub(crate) use action::{Pending, Step, run_action};
+pub(crate) use events::Waker;
 pub use hap_lua::api::Wake;
 use host::StreamHost;
 pub(crate) use host::{FilterView, pipe_side};
@@ -34,6 +35,15 @@ pub use world::{Mailers, config_world, mailers};
 use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
 use crate::runtime::Shared;
+
+/// Sleeps until something a function of a stream waits for has happened; for ever while it has nothing to
+/// wait for.
+pub(crate) async fn signalled(signal: Option<Arc<Waker>>) {
+    match signal {
+        Some(signal) => signal.raised().await,
+        None => std::future::pending().await,
+    }
+}
 
 /// Why a function may not wait any more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

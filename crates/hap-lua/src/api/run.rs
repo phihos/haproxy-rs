@@ -1,6 +1,7 @@
 //! Running a registered function for a stream (`hlua_action`, `hlua_ctx_resume`).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use super::trace::traceback;
 use super::txn;
@@ -67,12 +68,15 @@ pub struct StreamContext {
     /// The last value a function returned: C leaves it on the stack of the stream's coroutine, where a later
     /// function which returns nothing finds it.
     returned: Option<i64>,
+    /// A function of it has made a socket, which is collected with the context if the script has left it
+    /// open and nothing else holds it (`gc_count`).
+    sockets: bool,
 }
 
 impl StreamContext {
     /// Whether dropping it would keep a value alive in the state.
     pub fn holds_value(&self) -> bool {
-        self.private.is_some()
+        self.private.is_some() || self.sockets
     }
 }
 
@@ -218,6 +222,8 @@ pub(crate) struct Running {
     pub data: [Option<bool>; 2],
     /// Its host's.
     pub signal: Option<Arc<dyn Signal>>,
+    /// `core.tcp()` was called.
+    pub sockets: bool,
 }
 
 /// The timers of one call of [`State::resume`].
@@ -602,6 +608,7 @@ impl State {
         coroutine.spent += self.platform.cpu_ms().saturating_sub(timers.started);
         if let Some(running) = lock(&self.data).running.take() {
             context.private = running.private;
+            context.sockets |= running.sockets;
             self.registered = running.data;
         }
         end
@@ -726,22 +733,23 @@ impl State {
 
     /// Forgets a call, ended or not.
     pub fn finish(&mut self, coroutine: Coroutine) {
-        self.with_memory(|state| {
-            state.lua.release(coroutine.anchor);
-            // A socket a task has left open and nothing holds is closed with it, not at some later
-            // collection.
-            let sockets = lock(&state.data).sockets.clone();
-            let task = matches!(coroutine.limit, Limit::Task);
-            if task && sockets.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-                state.lua.collect_garbage();
-            }
-        });
+        self.with_memory(|state| state.lua.release(coroutine.anchor));
     }
 
     /// Forgets what a stream kept.
     pub fn release(&mut self, context: StreamContext) {
-        if let Some(private) = context.private {
-            self.with_memory(|state| state.lua.release(private));
+        if !context.holds_value() {
+            return;
         }
+        self.with_memory(|state| {
+            if let Some(private) = context.private {
+                state.lua.release(private);
+            }
+            // `hlua_ctx_destroy`: what nothing holds any more is closed now, not at some later collection.
+            let open = lock(&state.data).sockets.load(Ordering::Relaxed);
+            if context.sockets && open != 0 {
+                state.lua.collect_garbage();
+            }
+        });
     }
 }

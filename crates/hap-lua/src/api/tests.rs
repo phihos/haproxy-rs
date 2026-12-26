@@ -1095,5 +1095,6 @@ fn a_socket_nothing_holds_is_closed_with_its_task() {
     let outcome = state.resume(&mut task, &mut context, &mut stream, true);
     assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
     state.finish(task);
+    state.release(context);
     assert!(socket.lock().closed);
 }

@@ -65,10 +65,20 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
             }
             // Progress of either direction is what it may wait for.
             Step::Wait(until) => {
-                pipe.step(until).await;
+                let signal = stream.lua_signal.clone();
+                let Some(pipe) = &mut stream.pipe else {
+                    return;
+                };
+                tokio::select! {
+                    _ = pipe.step(until) => {}
+                    () = crate::lua::signalled(signal) => {}
+                }
             }
         }
         // A client which failed, or takes no more, ends the service.
+        let Some(pipe) = &mut stream.pipe else {
+            return;
+        };
         if pipe.closed(Side::Client) || !pipe.takes_from(Side::Server) {
             let cause = pipe.cause().unwrap_or(b'C');
             stream.end(&[cause, b'D']);

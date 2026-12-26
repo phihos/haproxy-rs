@@ -27,7 +27,7 @@ const SUBSCRIPTIONS: usize = 1 << 16;
 
 /// What wakes the task of a function which waits.
 #[derive(Default)]
-pub(super) struct Waker(Notify);
+pub(crate) struct Waker(Notify);
 
 impl Signal for Waker {
     fn raise(&self) {
@@ -37,7 +37,7 @@ impl Signal for Waker {
 
 impl Waker {
     /// Waits for the next [`Signal::raise`], or one which nobody has waited for yet.
-    pub(super) async fn raised(&self) {
+    pub(crate) async fn raised(&self) {
         self.0.notified().await;
     }
 }

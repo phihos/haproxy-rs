@@ -209,6 +209,8 @@ pub trait Target: LogContext {
     fn filters(&self) -> Option<crate::filters::Filters>;
     /// What the Lua functions of the stream keep: in the shared state and in the thread's.
     fn lua_contexts(&mut self) -> &mut [hap_lua::api::StreamContext; 2];
+    /// What wakes the stream while a Lua function of it waits for something of its own, such as a socket.
+    fn lua_signal(&mut self) -> Arc<crate::lua::Waker>;
     /// Whether the request came as to a proxy, under
     /// `option http-use-proxy-header` (`TX_USE_PX_CONN`).
     fn to_proxy(&self) -> bool;
