@@ -341,6 +341,9 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
 python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py -v CASES.py name-part   # every line
 ```
 
+`-a` also compares what the client got and what the servers saw, for cases where both the bytes and the log
+matter (a switch to HTTP, monitor requests); `JOBS=n` sets the size of the pool.
+
 It collects UDP syslog, stdout and stderr, and masks dates, ports, pids and durations (-1 and 0 stay). Use
 `-v` once to read the reference's times. A custom `log-format` shows any field; `%ST` or a byte or timer field
 also moves the moment of the log (see `hap-proxy/src/log/needs.rs`). The expected differences: the reference
@@ -414,6 +417,17 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
 - What the client takes of a response renews `timeout client` for the rest of its request.
 - `stats socket` connections are not in `global.maxconn`; a soft stop still waits for them.
 - Start and stop by signal: a shell's background job ignores `SIGINT`; a script must end the processes it started, by their pid.
+
+## Switching to HTTP, abstract sockets
+
+- `switch-mode http` and `default_backend` to a `mode http` backend go different ways in C. `proto h1` on the action
+  forbids the upgrade to HTTP/2 (405), `proto h2` forces HTTP/2, `proto none` on the bind line ends the stream
+  without an answer. A head which is not whole at the switch is timed by the earlier of the H1 mux's timer and the
+  TCP stream's own client timeout, and only the mux answers. Sweep the pieces: request and preface cut at any byte,
+  each followed by a pause, a shut and a reset.
+- Abstract socket names are global to the machine: put the pid and the case's name into them, or the two binaries
+  and parallel runs meet on one socket.
+- `connect()` to a UNIX socket fails at once, unlike TCP's: the next attempt has no one-second pause.
 
 ## Rule actions on connections, timeouts, waits and log moments
 
