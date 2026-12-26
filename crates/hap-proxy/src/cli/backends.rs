@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
-use hap_config::dynamic::{Backend, Failure};
+use hap_config::dynamic::{Backend, Failure, Said};
 use hap_config::proxy::{Caps, Mode};
 use hap_core::text::invalid_name_char;
 use hap_lua::api::proxy_kind;
@@ -108,15 +108,31 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
         taken: None,
     };
     let shared = client.shared.clone();
+    let say = |said: &[Said]| {
+        for (label, message) in said {
+            usermsgs::say(label, b"", message, shared.quiet);
+        }
+    };
+    let creation = |why: &[u8]| error([b"Error during backend creation : ", why, b".\n"].concat());
     match backend::add(&shared, wanted) {
         Err((Failure::Answer(text), _)) => Err(error(text)),
-        Err((Failure::Creation(why), _)) => Err(error(
-            [b"Error during backend creation : ", &why[..], b".\n"].concat(),
-        )),
+        Err((Failure::Creation(why), _)) => Err(creation(&why)),
+        Err((Failure::Filters, said)) => {
+            say(&said);
+            Err(creation(b"failed to finalize the filter instances"))
+        }
+        Err((Failure::Checks, said)) => {
+            say(&said);
+            usermsgs::say(
+                "ALERT",
+                b"",
+                b"Error during backend creation.",
+                shared.quiet,
+            );
+            Err(error(usermsgs::take()))
+        }
         Ok(made) => {
-            for (label, message) in &made.said {
-                usermsgs::say(label, b"", message, shared.quiet);
-            }
+            say(&made.said);
             let text = match made.no_dynamic_servers {
                 Some(why) => {
                     format!("New backend registered (no support for dynamic servers: {why})")

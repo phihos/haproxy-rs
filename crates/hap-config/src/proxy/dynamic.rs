@@ -10,6 +10,9 @@ use crate::parse::ParseState;
 use crate::parse::Statement;
 use hap_core::msg;
 
+/// How the message of `flt_start_new_proxy()` starts.
+const FILTERS_FAILED: &[u8] = b"Failed to finalize the filter instances";
+
 const FAILED: ErrorCode = ErrorCode::ALERT
     .union(ErrorCode::FATAL)
     .union(ErrorCode::ABORT);
@@ -25,11 +28,18 @@ pub struct Backend<'a> {
     pub taken: Option<Vec<u8>>,
 }
 
-/// Why there is no backend: what C says after `Error during backend
-/// creation : `, or a whole answer.
+/// Why there is no backend.
 pub enum Failure {
+    /// The whole answer.
     Answer(Vec<u8>),
+    /// What C says after `Error during backend creation : `. Nothing of it
+    /// goes to standard error.
     Creation(Vec<u8>),
+    /// The filter instances of the `defaults` section do not fit. The
+    /// messages say why.
+    Filters,
+    /// The checks of the proxy refuse it: the messages are the answer.
+    Checks,
 }
 
 impl Runtime {
@@ -74,9 +84,14 @@ impl Runtime {
             let why = [b"name is already used by other proxy '", &taken[..], b"'"];
             return Err(Failure::Creation(why.concat()));
         }
+        // `proxy_ref_defaults()` gives its reason to the answer, without the
+        // place a section of a file would have.
         let failed = |diag: &Diagnostics| {
             Failure::Creation(match crate::dynamic::said(diag).last() {
-                Some((_, message)) => message.strip_suffix(b".").unwrap_or(message).to_vec(),
+                Some((_, message)) => {
+                    let message = message.strip_prefix(b"parsing [:0]: ").unwrap_or(message);
+                    message.strip_suffix(b".").unwrap_or(message).to_vec()
+                }
                 None => b"failed".to_vec(),
             })
         };
@@ -89,10 +104,13 @@ impl Runtime {
             section::open(context, &statement, "backend", Caps::BE)
         });
         self.proxies.restore_references(wanted.from, referred);
+        self.proxies.put_away();
+        // A `defaults` section it may not inherit from leaves the section
+        // open, and its name free for the next.
         if status.intersects(FAILED) {
+            self.proxies.list.clear();
             return Err(failed(diag));
         }
-        self.proxies.put_away();
         let Some(mut proxy) = self.proxies.list.pop() else {
             return Err(failed(diag));
         };
@@ -150,7 +168,10 @@ impl Runtime {
         self.proxies.list.clear();
         match proxy {
             Some(proxy) if !status.intersects(FAILED) => Ok(proxy),
-            _ => Err(failed(diag)),
+            _ => Err(match crate::dynamic::said(diag).last() {
+                Some((_, message)) if message.starts_with(FILTERS_FAILED) => Failure::Filters,
+                _ => Failure::Checks,
+            }),
         }
     }
 }

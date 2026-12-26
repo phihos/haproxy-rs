@@ -179,7 +179,10 @@ impl Runtime {
             self.proxies
                 .forget_guid(&[b"backend ", wanted.name].concat());
         }
-        (made, said(&diag))
+        let mut said = said(&diag);
+        // C says this of a start, not of a backend added later.
+        said.retain(|(_, message)| message != b"Fatal errors found in configuration.");
+        (made, said)
     }
 
     /// A backend of this name is gone.

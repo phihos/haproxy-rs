@@ -183,7 +183,11 @@ fn a_backend_added_at_run_time() {
     let (parser, _, _) = load(
         "defaults web\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n\
          defaults nomode\n timeout client 1s\n\
-         frontend f from web\n",
+         frontend f from web\n\
+         defaults rules\n mode http\n http-request set-header a b\n\
+         frontend g from rules\n\
+         defaults filters\n mode http\n filter-config bwlim-in id b limit 1k\n\
+         defaults hash\n mode http\n balance hash nofetch\n",
     );
     let facts = Facts::of_this_build(Switches::default());
     let system = Box::new(FakeSystem::default());
@@ -203,6 +207,11 @@ fn a_backend_added_at_run_time() {
             (Err(Failure::Answer(text) | Failure::Creation(text)), _) => {
                 Err(String::from_utf8_lossy(&text).into_owned())
             }
+            (Err(Failure::Filters), _) => Err("filters".to_owned()),
+            (Err(Failure::Checks), said) => Err(said
+                .iter()
+                .map(|(label, text)| format!("{label} {}", String::from_utf8_lossy(text)))
+                .collect()),
         }
     };
     // Nothing is said of how the `defaults` section has been used before.
@@ -223,6 +232,17 @@ fn a_backend_added_at_run_time() {
         (
             make(b"c", b"web", Some(&b"g"[..])),
             "GUID insertion : duplicate entry with backend b",
+        ),
+        (
+            make(b"c", b"rules", None),
+            "frontends and backends cannot inherit from the same defaults section if it \
+             defines TCP/HTTP rules (defaults section at t.cfg:9)",
+        ),
+        (make(b"c", b"filters", None), "filters"),
+        (
+            make(b"c", b"hash", None),
+            "ALERT backend 'c' [(null):0]: failed to parse 'balance hash' expression \
+             'nofetch' in : unknown fetch method 'nofetch'.",
         ),
     ];
     for (made, why) in refusals {

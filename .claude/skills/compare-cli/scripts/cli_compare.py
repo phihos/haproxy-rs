@@ -85,6 +85,44 @@ defaults nomode
 
 defaults logm
     mode log
+
+defaults dshare
+    mode http
+    http-request set-header a b
+
+frontend fes from dshare
+    bind unix@{dir}/fes.sock
+
+defaults dconn
+    mode http
+    tcp-request connection accept
+
+defaults dfilt
+    mode http
+    filter-config bwlim-in id b limit 1k
+
+defaults dhash
+    mode http
+    balance hash nofetch
+
+defaults dhashres
+    mode http
+    balance hash res.hdr(x)
+
+defaults dl6
+    mode http
+    balance hash req.len
+
+defaults duid
+    mode http
+    unique-id-format %[res.hdr(x)]
+    unique-id-header x
+
+defaults dmail
+    mode http
+    email-alert mailers nomail
+    email-alert from a@b
+    email-alert to a@b
 """
 
 # The `tcp` group's own: one section per way a `mode tcp` connection can go.
@@ -986,6 +1024,30 @@ CASES["dynamic"] = [
     cli("add backend li from d1\nadd backend y from d1 guid taken\nadd backend y from d1 guid 'a b'\n"),
     cli("add backend z from d1\nadd backend z from d1\nadd backend y from d1 mode foo\nadd backend\n"),
     ("said",),
+    # Where each refusal goes: the answer, standard error or both.
+    cli("add backend rdshare from dshare\n"),
+    ("said",),
+    cli("add backend rdconn from dconn\n"),
+    ("said",),
+    cli("add backend rdfilt from dfilt\n"),
+    ("said",),
+    cli("add backend rdhash from dhash\n"),
+    ("said",),
+    cli("add backend rdhashres from dhashres\n"),
+    ("said",),
+    cli("add backend rdl6 from dl6\n"),
+    ("said",),
+    cli("add backend rduid from duid\n"),
+    ("said",),
+    cli("add backend rdmail from dmail\n"),
+    ("said",),
+    # A refusal leaves the name free.
+    cli("add backend rdshare from d1\nadd backend rdconn from d1\nadd backend rdfilt from d1\nadd backend rdhash from d1\n"),
+    ("said",),
+    cli("set severity-output number;add backend s from dhash\n"),
+    cli("set severity-output number;add backend s from dfilt\n"),
+    ("said",),
+    cli("show backend\n"),
 ]
 
 CASES.update(ssl_steps(cli))

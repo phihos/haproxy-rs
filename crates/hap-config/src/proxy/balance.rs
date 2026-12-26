@@ -294,7 +294,17 @@ fn argument_place(proxy: &Proxy) -> (Vec<u8>, u32) {
     }
     match proxy.switching_rules.last() {
         Some(rule) => (rule.file.clone(), rule.line),
-        None => (proxy.file.clone(), proxy.last_line),
+        None => (declared_in(proxy).to_vec(), proxy.last_line),
+    }
+}
+
+/// The file of the proxy's section. A backend added at run time has none,
+/// which C's `printf` writes as `(null)`.
+fn declared_in(proxy: &Proxy) -> &[u8] {
+    if proxy.file.is_empty() {
+        b"(null)"
+    } else {
+        &proxy.file
     }
 }
 
@@ -331,7 +341,7 @@ pub(super) fn compile_hash(
         "{} '{}' [{}:{}]",
         proxy.type_name(),
         &proxy.name,
-        &proxy.file,
+        declared_in(proxy),
         proxy.line
     );
     let expression = &text;
