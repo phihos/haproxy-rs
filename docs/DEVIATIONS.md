@@ -4,7 +4,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 
 - `-vv` names rustls as the TLS library, while `ssllib_name_startswith()` and `openssl_version_atleast()` answer like
   OpenSSL 3.5, so existing configurations take the same branches.
-- rustls sets what TLS can do. SSLv3, TLS 1.0 and 1.1 and engines are not available, and of TLS 1.2 no suites with static RSA, CBC, PSK, SRP or NULL. All of it is accepted
+- rustls sets what TLS can do. SSLv3, TLS 1.0 and 1.1 and engines are not available, and of TLS 1.2 no suites with static RSA, PSK or SRP (rustls has no such key exchange; `tls-static-rsa`), CBC or NULL. All of it is accepted
   in a configuration as in C; a start refuses a selection of which nothing is left.
 - rustls has no renegotiation, no heartbeats and no compression in TLS. Session tickets have our own format: they are resumed by our instances with the same key file, not by a C instance.
 - OpenSSL error strings in logs and samples cannot be reproduced in full.
@@ -52,10 +52,10 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 
 Differences of today which are not forced. Each has a work item, and a start refuses and names what it cannot do. An entry moves up only with the reason why it is impossible.
 
-- TLS algorithms (`tls-algorithms`): DHE, so that `ssl-dh-param-file` and `tune.ssl.default-dh-param` have no effect, CCM, ARIA and Camellia suites; groups other than X25519MLKEM768, x25519, secp256r1 and secp384r1;
-  handshake signatures with SHA-1 and SHA-224, RSA-PSS keys, P-224, P-521, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
-  Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
-  at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
+- TLS algorithms (`tls-algorithms-rest`): CCM, ARIA and Camellia suites; groups other than X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1 and ffdhe2048 to ffdhe8192; handshake signatures with SHA-1 and SHA-224,
+  P-224, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
+- rustls has no names for `rsa_pss_pss_*`: towards a server, a certificate with an RSA-PSS key works only in TLS 1.3, and so does such a client certificate in either direction. A TLS 1.2 client that offers only these schemes is refused.
+- A TLS 1.2 client takes DHE parameters from a server only if they are ffdhe2048 to ffdhe8192; rustls accepts no others.
 - ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written. `generate-dummy` has the same limits: `-c` takes a 2048 bit RSA key instead, so that a size which C refuses on the `bind` line passes, and a start refuses.
 - State files (`server-state`): `-c` does not print the changes of servers that a state file brings, and does not create the `shm-stats-file`.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
@@ -64,7 +64,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
 - TLS samples (`tls-details`): `ssl_fc_unique_id`, `ssl_fc_session_key`, `ssl_bc_unique_id` and `ssl_bc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
-  handshake although `crt-ignore-err` ignores its size (`tls-algorithms`).
+  handshake although `crt-ignore-err` ignores its size (`tls-algorithms-rest`).
 - Samples of connections to servers (`tls-details`): `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`; `bc_err` does not
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Statistics page (`samples-connection`): the process part always says `maxpipes = 0`, `current pipes = 0/0`, `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;

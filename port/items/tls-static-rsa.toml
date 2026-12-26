@@ -1,0 +1,13 @@
+title = "TLS 1.2 with static RSA, and other suites rustls has no hook for"
+status = "ready"
+priority = 90
+depends_on = ["tls-algorithms-rest", "tls-details"]
+touches = ["crates/hap-tls/", "vendor/"]
+subsystems = []
+upstream = ["OpenSSL 3.5: ssl/statem"]
+vtc = ["reg-tests/ssl/ssl_errors.vtc", "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"]
+details = """
+Both tests use the cipher string kRSA. rustls 0.23.49 knows DHE and ECDHE only (KeyExchangeAlgorithm, src/msgs/handshake.rs) and has no hook for a key exchange without a ServerKeyExchange message, so no provider can add it.
+Needs a decision of the owner first, do not start before it is written here: a patched copy of rustls in the tree (Rust, but to be kept level with its security releases), or a deviation with these two tests named.
+With such a copy also: the QUIC ClientHello without TLS_AES_128_GCM_SHA256 (tls-details), and whether CBC, PSK and NULL suites are within reach.
+"""
