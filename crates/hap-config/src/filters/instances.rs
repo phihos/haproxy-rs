@@ -130,19 +130,20 @@ pub(crate) fn finalize(
             continue;
         }
         let Some(configs) = configure(proxy, surroundings, state, diag, spoe) else {
-            failed(diag, proxy, "parse the filter instances");
+            failed(diag, proxy, state.running, "parse the filter instances");
             return false;
         };
         if !switch(proxy, diag) {
             failed(
                 diag,
                 proxy,
+                state.running,
                 "apply the filter-enable/filter-disable directives",
             );
             return false;
         }
         let Some(orders) = order(proxy, diag) else {
-            failed(diag, proxy, "apply the filter sequences");
+            failed(diag, proxy, state.running, "apply the filter sequences");
             return false;
         };
         flatten(proxy, configs, orders);
@@ -150,7 +151,14 @@ pub(crate) fn finalize(
     true
 }
 
-fn failed(diag: &mut Diagnostics, proxy: &Proxy, what: &str) {
+fn failed(diag: &mut Diagnostics, proxy: &Proxy, running: bool, what: &str) {
+    // A backend added at run time has one message for all steps
+    // (`flt_start_new_proxy()`).
+    let what = if running {
+        "finalize the filter instances"
+    } else {
+        what
+    };
     let head = msg!("Failed to {} of proxy '", what);
     diag.alert([head.as_slice(), &proxy.name, b"'."].concat());
 }
