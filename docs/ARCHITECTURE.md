@@ -117,7 +117,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | TLS | `rustls` with `rustls-graviola` | the only maintained TLS stack here without C; `ring` and `aws-lc-rs` build C |
 | X.509 | `x509-parser` without `verify`, `rustls-pki-types` | certificate samples, SNI from CN and SAN |
 | hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
-| signed and encrypted tokens (JWT) | RustCrypto (`rsa`, `p256`, `p384`, `p521`, `k256`, `ghash`, `subtle`) | pure Rust; graviola has neither RSA decryption nor these curves in its public interface |
+| signed and encrypted tokens (JWT) | RustCrypto (`rsa`, `p256`, `p384`, `p521`, `k256`, `bp256`, `bp384`, `ghash`, `subtle`) | pure Rust; graviola has neither RSA decryption nor these curves in its public interface |
 | XXH32, XXH64, XXH3 | `xxhash-rust` | pure Rust, and the values must be exactly those of C |
 | regular expressions | `regex::bytes`, then `fancy-regex` for lookaround and backreferences | leftmost-first like PCRE |
 | data structures | `bytes`, `memchr`, `smallvec`, `bitflags`, `parking_lot` | |
@@ -127,6 +127,9 @@ implements them, and collected in one explicit function per registry. No linker 
 Our own, because the output must be byte-identical or nothing suitable exists: hashes used for balancing, the SLZ
 deflate encoder, HPACK/QPACK, H1/H2/H3/FCGI framing, DNS messages, protobuf and JSON samples, strftime log dates.
 Adding a crate that is not listed needs a reason in the item's report.
+
+Cryptography, by decision of the owner: private keys and other secrets are computed with only by published, maintained crates; arithmetic of our own
+may check signatures, where every value is public. rustls is used as it is released, without patches. What that rules out is a line in `docs/DEVIATIONS.md`.
 
 **Lua**: `mlua` binds C and `piccolo` lacks most of the standard library, so `hap-lua` contains our own
 interpreter, designed so a script can be suspended (HAProxy's API yields everywhere).
