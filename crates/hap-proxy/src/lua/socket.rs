@@ -276,6 +276,8 @@ async fn drive(
     // When something has last moved, or the timeout was set.
     let mut moved = Instant::now();
     let mut timeout = None;
+    // The server has closed its side, or the connection has failed.
+    let mut ended = false;
     loop {
         let (closed, room, input_over, output_over, now) = {
             let state = socket.lock();
@@ -293,6 +295,16 @@ async fn drive(
         let writing = !piece.is_empty() && !output_over;
         if closed && !writing {
             let _ = writer.shutdown().await;
+            // The stream of C stays until the server says something or closes, or the timeout of the
+            // script has passed.
+            if !ended {
+                let deadline =
+                    now.map(|millis| Instant::now() + Duration::from_millis(millis.into()));
+                tokio::select! {
+                    _ = reader.read(&mut buffer) => {}
+                    () = until(deadline) => {}
+                }
+            }
             return;
         }
         let reading = !input_over && !closed && room != 0;
@@ -310,10 +322,14 @@ async fn drive(
                 moved = Instant::now();
                 let mut state = socket.lock();
                 match read {
-                    Ok(0) => state.input_over = true,
+                    Ok(0) => {
+                        ended = true;
+                        state.input_over = true;
+                    }
                     Ok(n) if !state.closed => state.input.extend(&buffer[..n]),
                     Ok(_) => {}
                     Err(_) => {
+                        ended = true;
                         state.input_over = true;
                         state.output_over = true;
                     }
@@ -329,6 +345,7 @@ async fn drive(
                         state.output.drain(..n);
                     }
                     _ => {
+                        ended = true;
                         state.output_over = true;
                         state.output.clear();
                     }
