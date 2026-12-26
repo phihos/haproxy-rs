@@ -70,6 +70,7 @@ reg-tests/connection/cli_src_dst.vtc
 reg-tests/connection/expect_proxy.vtc
 reg-tests/connection/h2_glitches.vtc
 reg-tests/connection/http_reuse_aggressive.vtc
+reg-tests/connection/http_reuse_always.vtc
 reg-tests/connection/http_reuse_conn_hash.vtc
 reg-tests/connection/http_reuse_dispatch.vtc
 reg-tests/connection/http_reuse_never.vtc
@@ -197,6 +198,7 @@ reg-tests/http-messaging/srv_ws.vtc
 reg-tests/http-messaging/truncated.vtc
 reg-tests/http-messaging/truncated_response.vtc
 reg-tests/http-messaging/websocket.vtc
+reg-tests/http-rules/acl_cli_spaces.vtc
 reg-tests/http-rules/acl_icase_tree.vtc
 reg-tests/http-rules/acl_map_updates.vtc
 reg-tests/http-rules/acl_str_embedded_nul.vtc
@@ -260,6 +262,8 @@ reg-tests/lua/lua_socket.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/mailers/healthcheckmail.vtc
+reg-tests/mcli/mcli_proc_ids.vtc
+reg-tests/mcli/mcli_show_info.vtc
 reg-tests/peers/basic_sync.vtc
 reg-tests/peers/basic_sync_wo_stkt_backend.vtc
 reg-tests/peers/tls_basic_sync.vtc
