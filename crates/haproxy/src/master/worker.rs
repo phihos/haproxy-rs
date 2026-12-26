@@ -30,6 +30,8 @@ pub struct Worker {
     log: SharedLog,
     pub daemon: bool,
     pub master_id: Vec<u8>,
+    /// What it adds to `maxsock`.
+    pub extra_fds: usize,
 }
 
 impl Worker {
@@ -40,8 +42,10 @@ impl Worker {
         log: SharedLog,
         daemon: bool,
         master_id: Vec<u8>,
+        extra_fds: usize,
     ) -> Worker {
         Worker {
+            extra_fds,
             master_id,
             ipc,
             sender,

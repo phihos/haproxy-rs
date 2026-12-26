@@ -225,7 +225,9 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     // C counts one job of its own besides (a subscription to events).
     let jobs = load(&shared.jobs) + listeners + 1 + load(&shared.peers.counts.outgoing);
     set(inf::JOBS, Field::u32(GAUGE, jobs));
-    set(inf::UNSTOPPABLE_JOBS, Field::u32(GAUGE, 0));
+    let unstoppable = shared.global.stats.sockets.iter();
+    let unstoppable = unstoppable.filter(|line| line.unstoppable).count() as u64;
+    set(inf::UNSTOPPABLE_JOBS, Field::u32(GAUGE, unstoppable));
     set(inf::LISTENERS, Field::u32(GAUGE, listeners));
     let peers = &shared.peers.counts;
     set(inf::ACTIVE_PEERS, Field::u32(GAUGE, load(&peers.active)));

@@ -14,7 +14,7 @@ mod startup;
 mod threads;
 mod topology;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, stderr, stdout};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -159,9 +159,15 @@ fn start(
         }
     }
     diag.prefix = Some("config");
-    let files = match load_files(options, diag) {
-        Ok(Some(files)) => files,
-        Ok(None) => return usage(invoked, options.maxpconn, diag),
+    // A file or directory which is not there ends a reloading master too.
+    let Ok(paths) = load::expand_directories(&options.files, diag) else {
+        return 1;
+    };
+    if paths.is_empty() {
+        return usage(invoked, options.maxpconn, diag);
+    }
+    let files = match load_files(&paths, diag) {
+        Ok(files) => files,
         Err(load::Reported) => {
             return match master.filter(|m| m.reexec) {
                 Some(master) => keep_workers(master, "load", options, &mut parser, env, diag),
@@ -286,19 +292,14 @@ fn program(invoked: &[u8]) -> String {
 }
 
 /// `Ok(None)` when no file was given.
-fn load_files(
-    options: &Options,
+fn load_files<P: AsRef<OsStr>>(
+    paths: &[P],
     diag: &mut Diagnostics,
-) -> Result<Option<Vec<ConfigFile>>, load::Reported> {
-    let paths = load::expand_directories(&options.files, diag)?;
-    if paths.is_empty() {
-        return Ok(None);
-    }
+) -> Result<Vec<ConfigFile>, load::Reported> {
     paths
         .iter()
-        .map(|path| load::load(path, diag))
-        .collect::<Result<_, _>>()
-        .map(Some)
+        .map(|path| load::load(path.as_ref(), diag))
+        .collect()
 }
 
 /// What comes after the configuration has been accepted.

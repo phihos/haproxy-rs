@@ -206,7 +206,9 @@ pub(crate) fn suspend_listener(shared: &Shared, at: usize) -> bool {
     }
     drop(socket);
     let member = member_of(listener.owner);
-    let all = listeners_of(shared, member).all(|at| is_suspended(shared, at));
+    // The `master-socket` does not keep its frontend from counting as paused.
+    let all = listeners_of(shared, member)
+        .all(|at| is_suspended(shared, at) || is_unstoppable(shared, at));
     if all && !is_paused(shared, member) {
         set_paused(shared, member, true);
         say_of_listening(shared, member, "Paused");

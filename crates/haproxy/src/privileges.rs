@@ -3,6 +3,7 @@
 //! user and group, the terminal.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -232,12 +233,22 @@ pub fn make_dumpable(strict: bool, program: &[u8], diag: &mut Diagnostics) -> Op
     Some(())
 }
 
+/// `/dev/null` for [`detach_stdio`], to be opened while it can be reached: a
+/// process in a chroot no longer finds it.
+pub fn null_device() -> Option<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+        .ok()
+}
+
 /// `stdio_quiet()`: detaches the three standard descriptors.
-pub fn detach_stdio() {
-    if let Ok(null) = OpenOptions::new().read(true).write(true).open("/dev/null") {
-        let _ = unistd::dup2_stdin(&null);
-        let _ = unistd::dup2_stdout(&null);
-        let _ = unistd::dup2_stderr(&null);
+pub fn detach_stdio(null: Option<&File>) {
+    if let Some(null) = null {
+        let _ = unistd::dup2_stdin(null);
+        let _ = unistd::dup2_stdout(null);
+        let _ = unistd::dup2_stderr(null);
     }
 }
 

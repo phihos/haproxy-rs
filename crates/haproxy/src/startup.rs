@@ -141,12 +141,13 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         .map(BindLine::sockets)
         .sum();
     let listening = listeners::count(&global) + forwarding + peering + proxies.sockets();
+    let inherited = worker.as_ref().map_or(0, |w| w.extra_fds);
     let mut input = Input::new(
         &global,
         process::descriptor_limits_at_boot(),
         (options.maxconn, options.memory_limit),
         threads,
-        listening,
+        listening + inherited,
     );
     // The sessions of the peers of a section do not count against `maxconn`,
     // and have their descriptors besides.
@@ -243,8 +244,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
+    // C's `devnullfd`, opened before any chroot.
+    let null = privileges::null_device();
     if diag.quiet && !diag.verbose {
-        privileges::detach_stdio();
+        privileges::detach_stdio(null.as_ref());
     }
     if limits::check_descriptors(&input, &limits, &mut OpenFiles, program, diag).is_none() {
         return 1;
@@ -347,7 +350,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
     let daemon = readiness.is_some() || worker.as_ref().is_some_and(|w| w.daemon);
     if daemon && (!diag.quiet || diag.verbose) {
-        privileges::detach_stdio();
+        privileges::detach_stdio(null.as_ref());
         diag.verbose = false;
         diag.quiet = true;
     }

@@ -93,6 +93,9 @@ pub struct Start {
     /// Executed by a master which reloads (`HAPROXY_MWORKER_REEXEC`).
     pub reexec: bool,
     procs: Vec<Proc>,
+    /// The socket pair ends which the previous program has listed. C counts
+    /// each into `maxsock`, which its new worker inherits.
+    listed_fds: usize,
 }
 
 impl Start {
@@ -124,7 +127,9 @@ impl Start {
             procs = list;
             let _ = env.unset(b"HAPROXY_PROCESSES");
         }
+        let ends = procs.iter().flat_map(|p| p.ipc);
         Some(Start {
+            listed_fds: ends.filter(|&fd| fd > -1).count(),
             invoked: invoked.to_vec(),
             arguments: procs::lasting_arguments(&arguments),
             initial_env: env.clone(),
@@ -280,6 +285,7 @@ pub fn fork(
                 log,
                 settings.daemon,
                 settings.master_id,
+                start.listed_fds,
             )))
         }
         Ok(ForkResult::Parent { child }) => {
@@ -587,7 +593,7 @@ impl Master {
         if self.daemon && !self.start.reexec {
             let mut diag = self.diag.borrow_mut();
             if !diag.quiet || diag.verbose {
-                privileges::detach_stdio();
+                privileges::detach_stdio(privileges::null_device().as_ref());
                 diag.verbose = false;
                 diag.quiet = true;
             }
@@ -731,6 +737,9 @@ impl Master {
                      in haproxy or its dependencies.\nPlease check that you are running an up to \
                      date and maintained version of haproxy and open a bug report.",
                 );
+                self.diag
+                    .borrow_mut()
+                    .print_out(crate::output::version_text());
                 if !self.no_exit_on_failure {
                     self.alert("exit-on-failure: killing every processes with SIGTERM");
                     self.broadcast(Signal::SIGTERM);
