@@ -2,6 +2,7 @@
 //! finds the answer to it.
 //! C: acme.c: acme_res_auth()
 
+use hap_lua::api::AcmeDeploy;
 use hap_sample::mjson_string;
 use hap_tls::jose::SigningKey;
 
@@ -181,5 +182,15 @@ impl Task {
         lines.extend([b"dns-01-record \"", &record[..], b"\"\n"].concat());
         lines.extend([body, b"\n"].concat());
         shared.logs.event(b"dpapi", &lines, shared.local_time);
+        crate::lua::events::acme(shared, name, || {
+            Some(AcmeDeploy {
+                domain,
+                wildcard,
+                thumbprint: thumbprint.into_bytes(),
+                dns_record: record,
+                provider: section.config.provider.clone(),
+                vars: section.config.vars.clone(),
+            })
+        });
     }
 }

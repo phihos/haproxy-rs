@@ -295,4 +295,50 @@ DNS_CASES = [
                 "acme challenge_ready $S domain b.example.com"]),
 ]
 
+LUA = r"""
+local function say(text) core.log(core.info, "lua: " .. text) end
+local function try(...)
+    local ok, what = pcall(ACME.challenge_ready, ...)
+    say(tostring(ok) .. " " .. tostring(what))
+end
+say(tostring(ACME.challenge_ready) == nil and "?" or "has")
+try("a", "b")
+try("a")
+try("a", "b", "c")
+try({}, "b")
+try("a", nil)
+try(1, 2)
+core.event_sub({"ACME"}, function(event, data, sub, when)
+    local keys = {}
+    for k in pairs(data) do table.insert(keys, k) end
+    table.sort(keys)
+    say(event .. " " .. tostring(data) .. " " .. table.concat(keys, ","))
+    say(data.crtname:match("[^/]*$") .. " " .. tostring(data.domain) .. " " .. tostring(data.wildcard) ..
+        " " .. tostring(data.provider) .. " " .. tostring(data.vars) .. " " .. type(when) ..
+        " " .. tostring(data.thumbprint and #data.thumbprint) .. " " .. tostring(data.dns_record and #data.dns_record))
+    if event == "ACME_DEPLOY" then
+        try(data.crtname, "nothing.example.com")
+        try(data.crtname, (data.wildcard and "*." or "") .. data.domain)
+        try(data.crtname, data.domain)
+    end
+end)
+core.event_sub({"ACME_NEWCERT"}, function(event) say("only " .. event) end)
+core.event_sub({"ACME_DEPLOY"}, function(event, data, sub) say("once " .. event) sub:unsub() end)
+"""
+
+
+def lua(name, challenge="dns-01", **more):
+    more.update(name=name, files={"ev.lua": LUA}, dns=more.get("dns", {}),
+                section=f"challenge {challenge}\n  " + more.get("section", ""),
+                script=ready(count=0))
+    more["global"] = "acme.scheduler off\n  lua-load ev.lua"
+    return more
+
+
+DNS_CASES += [
+    lua("lua-dns"),
+    lua("lua-vars", section='provider-name "p"\n  acme-vars "v"', store='domains "*.a.example.com"'),
+    lua("lua-http", challenge="http-01", section="map virt@acme"),
+]
+
 CASES += DNS_CASES

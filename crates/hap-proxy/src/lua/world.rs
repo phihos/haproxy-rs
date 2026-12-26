@@ -16,6 +16,7 @@ use hap_lua::api::{
 };
 
 use crate::Owner;
+use crate::acme::NotReady;
 use crate::checks;
 use crate::cli::proxies;
 use crate::cli::servers::{self, DRAIN, MAINT, READY};
@@ -207,6 +208,12 @@ pub(super) struct Running {
 }
 
 impl World for Running {
+    fn acme_challenge_ready(&self, certificate: &[u8], domain: &[u8]) -> Result<usize, bool> {
+        let shared = self.shared.upgrade().ok_or(false)?;
+        let answer = shared.acme.challenge_ready(certificate, domain);
+        answer.map_err(|why| why == NotReady::Domain)
+    }
+
     fn proxies(&self) -> Vec<usize> {
         let Some(shared) = self.shared.upgrade() else {
             return Vec::new();

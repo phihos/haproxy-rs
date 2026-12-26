@@ -145,10 +145,41 @@ impl ServerEvent {
     }
 }
 
+/// What a `dns-01` challenge wants deployed (`event_hdl_cb_data_acme_deploy`).
+#[derive(Debug, Clone)]
+pub struct AcmeDeploy {
+    pub domain: Vec<u8>,
+    pub wildcard: bool,
+    pub thumbprint: Vec<u8>,
+    pub dns_record: Vec<u8>,
+    pub provider: Option<Vec<u8>>,
+    pub vars: Option<Vec<u8>>,
+}
+
+/// Something the ACME client tells: a record to deploy, or else a new
+/// certificate.
+#[derive(Debug, Clone)]
+pub struct AcmeEvent {
+    pub certificate: Vec<u8>,
+    pub deploy: Option<AcmeDeploy>,
+    /// Seconds since the epoch.
+    pub when: i64,
+}
+
+impl AcmeEvent {
+    fn kind(&self) -> (u32, &'static str) {
+        match self.deploy {
+            None => (1, "ACME_NEWCERT"),
+            Some(_) => (2, "ACME_DEPLOY"),
+        }
+    }
+}
+
 /// What the runtime takes from the queue of a subscription.
 #[derive(Debug)]
 pub enum Queued {
     Event(Arc<ServerEvent>),
+    Acme(Arc<AcmeEvent>),
     /// No more will come: the subscription is over.
     End,
 }
@@ -190,15 +221,27 @@ impl Subscription {
 
     /// Queues the event if the subscription takes it.
     pub fn publish(&self, event: &Arc<ServerEvent>) {
-        if self.family != SERVER || self.mask & event.kind != event.kind {
-            return;
+        if self.family == SERVER && self.mask & event.kind == event.kind {
+            self.queue(Queued::Event(event.clone()));
         }
+    }
+
+    /// The same of an event of the ACME client, which the global list alone
+    /// hears of.
+    pub fn publish_acme(&self, event: &Arc<AcmeEvent>) {
+        let kind = event.kind().0;
+        if self.family == ACME && self.target == Target::Global && self.mask & kind == kind {
+            self.queue(Queued::Acme(event.clone()));
+        }
+    }
+
+    fn queue(&self, event: Queued) {
         {
             let mut queue = guard(&self.queue);
             if self.paused.load(Ordering::Relaxed) || self.is_over() {
                 return;
             }
-            queue.push_back(Queued::Event(event.clone()));
+            queue.push_back(event);
             if queue.len() > QUEUE_LIMIT {
                 self.paused.store(true, Ordering::Relaxed);
                 self.overflow.store(queue.len(), Ordering::Relaxed);
@@ -322,19 +365,19 @@ pub(super) fn subscribe(lua: &mut Lua, data: &Shared, target: Target, method: bo
     // What C would publish to this list and nothing here does. A server's list hears of servers alone, a
     // proxy's of proxies, and the lists of patterns tell their own only.
     let never = match target {
-        Target::Global => family == ACME || family == PROXY,
+        Target::Global => family == PROXY,
         Target::Proxy(_) => family == PROXY,
         Target::Server(..) => false,
     };
     if never {
-        let what = "core.event_sub to PROXY or ACME events";
+        let what = "core.event_sub to PROXY events";
         if running {
             lua.release(function);
             return Err(lua.error_from_host(not_served(what)));
         }
         lock(data)
             .unserved
-            .push("core.event_sub to PROXY or ACME events");
+            .push("core.event_sub to PROXY events");
     }
     let subscription = Arc::new(Subscription::new(family, mask, target));
     let subscribed = Subscribed {
@@ -532,4 +575,103 @@ pub(super) fn arguments(
         object(lua, &subscribed.subscription)?,
         Value::Int(event.when),
     ])
+}
+
+/// The registry name of the class of what the ACME client's events carry.
+const ACME_CLASS: &str = "AcmeEvent";
+
+fn acme_class(lua: &mut Lua) -> Result<TableRef, LuaError> {
+    let registry = lua.registry;
+    if let Value::Table(class) = lua.get_field(registry, ACME_CLASS)? {
+        return Ok(class);
+    }
+    let class = lua.create_table(0, 1)?;
+    lua.set_field(registry, ACME_CLASS, Value::Table(class))?;
+    let tostring = lua.create_function(Vec::new(), |lua| {
+        let text = lua.new_string("HAProxy class AcmeEvent")?;
+        lua.push(text)?;
+        Ok(Action::Return(1))
+    })?;
+    lua.set_field(class, "__tostring", tostring)?;
+    Ok(class)
+}
+
+/// `hlua_fcn_new_acme_event_deploy()`, `hlua_fcn_new_acme_event_newcert()`
+fn acme_table(lua: &mut Lua, event: &AcmeEvent) -> Result<Value, LuaError> {
+    let table = lua.create_table(0, 0)?;
+    let class = acme_class(lua)?;
+    lua.set_metatable(Value::Table(table), Some(class));
+    set_text(lua, table, "crtname", &event.certificate)?;
+    if let Some(deploy) = &event.deploy {
+        set_text(lua, table, "domain", &deploy.domain)?;
+        set_bool(lua, table, "wildcard", deploy.wildcard)?;
+        set_text(lua, table, "thumbprint", &deploy.thumbprint)?;
+        set_text(lua, table, "dns_record", &deploy.dns_record)?;
+        if let Some(provider) = &deploy.provider {
+            set_text(lua, table, "provider", provider)?;
+        }
+        if let Some(vars) = &deploy.vars {
+            set_text(lua, table, "vars", vars)?;
+        }
+    }
+    Ok(Value::Table(table))
+}
+
+/// The arguments of the function for one event of the ACME client.
+pub(super) fn acme_arguments(
+    lua: &mut Lua,
+    subscribed: &Subscribed,
+    event: &AcmeEvent,
+) -> Result<Vec<Value>, LuaError> {
+    Ok(vec![
+        lua.new_string(event.kind().1)?,
+        acme_table(lua, event)?,
+        object(lua, &subscribed.subscription)?,
+        Value::Int(event.when),
+    ])
+}
+
+/// `ACME.challenge_ready(crt, domain)`
+fn challenge_ready(lua: &mut Lua, data: &Shared) -> Outcome {
+    if lua.top() != 2 {
+        return Err(lua.error_from_host("'ACME.challenge_ready' needs 2 arguments."));
+    }
+    let certificate = lua.check_string(1)?;
+    let domain = lua.check_string(2)?;
+    let (certificate, domain) = (super::c_bytes(&certificate), super::c_bytes(&domain));
+    let world = lock(data).world.clone();
+    let answer = world.map_or(Err(false), |w| w.acme_challenge_ready(certificate, domain));
+    match answer {
+        Ok(remain) => {
+            lua.push(Value::Int(remain as i64))?;
+            Ok(Action::Return(1))
+        }
+        Err(known) => {
+            let message = if known {
+                [
+                    b"ACME.challenge_ready: domain '",
+                    domain,
+                    b"' not found for certificate '",
+                    certificate,
+                    b"'",
+                ]
+                .concat()
+            } else {
+                [
+                    b"ACME.challenge_ready: certificate '",
+                    certificate,
+                    b"' not found",
+                ]
+                .concat()
+            };
+            Err(lua.error_from_host(message))
+        }
+    }
+}
+
+/// The `ACME` table.
+pub(super) fn open(lua: &mut Lua, data: &Shared) -> Result<(), LuaError> {
+    let table = lua.create_table(0, 1)?;
+    lua.set_global("ACME", Value::Table(table))?;
+    super::core::add(lua, data, table, "challenge_ready", challenge_ready)
 }

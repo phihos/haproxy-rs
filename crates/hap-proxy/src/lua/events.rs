@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    CheckResult, Coroutine, Detail, Outcome, Queued, ServerEvent, Signal, StreamContext,
+    AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, Queued, ServerEvent, Signal, StreamContext,
     Subscribed, Subscription, Target, Wake, admin, kind,
 };
 use parking_lot::{Mutex, RwLock};
@@ -105,6 +105,14 @@ impl Events {
             for one in list.iter().filter(|s| s.target == target) {
                 one.publish(&event);
             }
+        }
+    }
+
+    fn publish_acme(&self, event: AcmeEvent) {
+        let event = Arc::new(event);
+        // C puts each new subscription in front.
+        for one in self.list.read().iter().rev() {
+            one.publish_acme(&event);
         }
     }
 
@@ -286,6 +294,17 @@ pub(crate) fn altered(shared: &Shared, server: (usize, usize), what: u32) {
     }
 }
 
+/// The ACME client wants a record deployed, or has installed a certificate.
+pub(crate) fn acme(shared: &Shared, certificate: &[u8], deploy: impl FnOnce() -> Option<AcmeDeploy>) {
+    if shared.lua.events.wanted() {
+        shared.lua.events.publish_acme(AcmeEvent {
+            certificate: certificate.to_vec(),
+            deploy: deploy(),
+            when: now(),
+        });
+    }
+}
+
 /// Takes what a function has subscribed to and handles its events on the calling thread.
 pub(super) fn subscribe(shared: &Arc<Shared>, subscribed: Subscribed) {
     if register(shared, &subscribed) {
@@ -330,11 +349,16 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
                     continue;
                 }
                 Some(Queued::End) => break,
-                Some(Queued::Event(event)) => {
+                Some(event) => {
                     let Some(mut state) = shared.lua.lock(at) else {
                         break;
                     };
-                    match state.start_event(&subscribed, &event) {
+                    let started = match &event {
+                        Queued::Acme(event) => state.start_acme_event(&subscribed, event),
+                        Queued::Event(event) => state.start_event(&subscribed, event),
+                        Queued::End => break,
+                    };
+                    match started {
                         Ok(coroutine) => current = Some(coroutine),
                         Err(_) => {
                             drop(state);

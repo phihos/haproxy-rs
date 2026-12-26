@@ -39,6 +39,11 @@ pub trait World: Send + Sync {
     fn proxy_command(&self, _proxy: usize, _command: ProxyCommand) -> bool {
         false
     }
+    /// `ACME.challenge_ready`: how many challenges are still to be. The error
+    /// says whether a task runs for the certificate at all.
+    fn acme_challenge_ready(&self, _certificate: &[u8], _domain: &[u8]) -> Result<usize, bool> {
+        Err(false)
+    }
     /// Changes a server. The message is what is wrong, or what has changed. `None` where the world cannot
     /// change anything, `Some(None)` for silence.
     fn command(

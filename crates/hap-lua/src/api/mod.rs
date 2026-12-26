@@ -45,6 +45,7 @@ use crate::vm::{Lua, Ref};
 
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
 pub use events::{
+    AcmeDeploy, AcmeEvent,
     CheckResult, Detail, QUEUE_LIMIT, Queued, ServerEvent, Subscribed, Subscription, Target, admin,
     kind,
 };

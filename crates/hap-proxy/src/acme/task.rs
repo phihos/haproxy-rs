@@ -675,6 +675,7 @@ impl Task {
         );
         let event = [b"acme newcert ", &name[..], b"\n"].concat();
         shared.logs.event(b"dpapi", &event, shared.local_time);
+        crate::lua::events::acme(shared, name, || None);
         Ok(Step::End)
     }
 }

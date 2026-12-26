@@ -9,13 +9,13 @@ use hap_sample::Data;
 use hap_sample::args::Arg;
 
 use super::applet::{self, ServiceCall};
-use super::events::{self, ServerEvent, Subscribed};
+use super::events::{self, AcmeEvent, ServerEvent, Subscribed};
 use super::httpclient::Cancel;
 use super::samples;
 use super::{Host, Platform, RuleKind, Signal, State, World, lock};
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{ThreadRef, Value};
-use crate::vm::{Hook, Ref, Resume};
+use crate::vm::{Hook, Lua, Ref, Resume};
 
 /// What an action may return (`enum act_return`).
 pub mod act {
@@ -385,12 +385,32 @@ impl State {
         subscribed: &Subscribed,
         event: &ServerEvent,
     ) -> Result<Coroutine, Outcome> {
+        self.start_call(subscribed, |lua, data| {
+            events::arguments(lua, data, subscribed, event)
+        })
+    }
+
+    /// The same for an event of the ACME client.
+    pub fn start_acme_event(
+        &mut self,
+        subscribed: &Subscribed,
+        event: &AcmeEvent,
+    ) -> Result<Coroutine, Outcome> {
+        self.start_call(subscribed, |lua, _| {
+            events::acme_arguments(lua, subscribed, event)
+        })
+    }
+
+    fn start_call(
+        &mut self,
+        subscribed: &Subscribed,
+        arguments: impl FnOnce(&mut Lua, &super::Shared) -> Result<Vec<Value>, LuaError>,
+    ) -> Result<Coroutine, Outcome> {
         self.with_memory(|state| {
             let data = state.data.clone();
             let lua = &mut state.lua;
             let mut given = Vec::new();
-            let values = events::arguments(lua, &data, subscribed, event)
-                .map_err(|_| Outcome::OutOfMemory)?;
+            let values = arguments(lua, &data).map_err(|_| Outcome::OutOfMemory)?;
             // Each is anchored before the next allocation.
             for value in values {
                 given.push(lua.create_ref(value).map_err(|_| Outcome::OutOfMemory)?);
