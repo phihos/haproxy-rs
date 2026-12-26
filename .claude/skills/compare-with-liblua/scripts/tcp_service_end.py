@@ -3,7 +3,8 @@
 
     tcp_service_end.py <reference haproxy> <ours>
 
-Byte counts of the `big` cases and a few `now` cases, whose data races the end of the service, differ by timing."""
+Byte counts of the `big` cases differ, and the `now` cases, whose data races the end of the service, differ
+from run to run in the reference too."""
 import difflib
 LUA = r'''
 core.register_service("now", "tcp", function(a) a:send("bye\n") end)
@@ -17,7 +18,7 @@ import os, sys, subprocess, time, socket, tempfile, shutil, re
 if os.environ.get("ONE") is None:
     two = [subprocess.run([sys.executable, __file__, os.path.abspath(b)], capture_output=True, text=True,
                           env=dict(os.environ, ONE="1"), timeout=200).stdout.splitlines() for b in sys.argv[1:3]]
-    sys.stdout.writelines(l + "\\n" for l in difflib.unified_diff(*two, "reference", "ours", lineterm="", n=0))
+    sys.stdout.writelines(l + "\n" for l in difflib.unified_diff(*two, "reference", "ours", lineterm="", n=0))
     sys.exit()
 b = sys.argv[1]; d = tempfile.mkdtemp(prefix="svc.")
 open(d + "/s.lua", "w").write(LUA)
