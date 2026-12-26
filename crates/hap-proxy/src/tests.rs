@@ -136,6 +136,11 @@ impl Proxying {
         Proxying::with(config, 1, 100)
     }
 
+    /// What the running proxy shares between its threads.
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
     pub(crate) fn with(config: &str, threads: usize, max_conn: u32) -> Proxying {
         let mut parser = Parser::new(
             Facts::of_this_build(Default::default()),

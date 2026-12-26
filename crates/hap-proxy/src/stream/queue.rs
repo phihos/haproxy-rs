@@ -165,22 +165,12 @@ impl Ticket {
             () = expired => Err(End::TimedOut),
             () = abort.as_mut() => Err(End::Gone),
         };
-        // A slot and the client's end which come together end the stream: C
-        // looks at the client when the grant has woken it.
-        let mut left = false;
-        if matches!(told, Ok(Some(Grant::Slot { .. }))) {
-            tokio::task::yield_now().await;
-            left = tokio::select! {
-                biased;
-                () = abort => true,
-                () = std::future::ready(()) => false,
-            };
-        }
         let in_server_queue = self.server.is_some();
+        let woken = told.is_ok();
         let (gave_up, grant, mut passed) = match told {
             Ok(grant) => {
                 self.done = true;
-                (left.then_some(End::Gone), grant, 0)
+                (None, grant, 0)
             }
             Err(why) => match self.leave() {
                 Ok(passed) => (Some(why), None, passed),
@@ -190,10 +180,26 @@ impl Ticket {
         let end = match grant {
             Some(Grant::Slot { server, passed: n }) => {
                 passed = n;
+                // Owned before anything is awaited: a wait which is dropped
+                // passes it on.
                 let slot = self.slot(server);
+                // A slot and the client's end which come together end the
+                // stream: C looks at the client when the grant has woken it.
+                let left = woken && {
+                    tokio::task::yield_now().await;
+                    tokio::select! {
+                        biased;
+                        () = abort => true,
+                        () = std::future::ready(()) => false,
+                    }
+                };
                 match gave_up {
                     // The next one gets it.
                     Some(End::Gone) => {
+                        drop(slot);
+                        End::Gone
+                    }
+                    _ if left => {
                         drop(slot);
                         End::Gone
                     }
@@ -570,5 +576,57 @@ impl Stream<'_> {
     /// `timeout queue`, which defaults to `timeout connect`.
     pub(crate) fn queue_timeout(&self) -> Option<Duration> {
         self.timeouts.queue()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Waker};
+
+    use super::*;
+    use crate::tests::{Proxying, free_port};
+
+    /// A wait which is dropped between the grant and the look at the client,
+    /// as a stream which is ended then is, passes the slot on.
+    #[test]
+    fn a_wait_dropped_once_granted_passes_the_slot_on() {
+        let proxying = Proxying::start(&format!(
+            "defaults\n mode http\n timeout client 5s\n timeout server 5s\n timeout connect 5s\n\
+             listen li\n bind 127.0.0.1:{}\n server s1 127.0.0.1:1 maxconn 1\n",
+            free_port()
+        ));
+        let shared = proxying.shared();
+        let state = &shared.states[0];
+        let kill = Arc::new(Kill::default());
+        let join = || {
+            let load = state.balancer.load();
+            let (key, granted) = state.queues.lock().join(load, Some(0), (0, 0), 0, false);
+            Ticket {
+                shared: shared.clone(),
+                backend: 0,
+                server: Some(0),
+                key,
+                granted,
+                kill: kill.clone(),
+                done: false,
+            }
+        };
+        state.balancer.take(0);
+        let held = Slot::new(shared, 0, 0, &kill);
+        let first = join();
+        let mut second = join();
+        drop(held);
+        {
+            let abort = std::pin::pin!(std::future::pending::<()>());
+            let mut wait = std::pin::pin!(first.wait(None, abort));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(wait.as_mut().poll(&mut context).is_pending());
+            assert!(second.granted.try_recv().is_err());
+        }
+        assert!(matches!(
+            second.granted.try_recv(),
+            Ok(Grant::Slot { server: 0, .. })
+        ));
+        assert_eq!(state.balancer.served(0), 1);
     }
 }
