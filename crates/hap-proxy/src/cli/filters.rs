@@ -1,10 +1,15 @@
 //! `show filter classes`, `show filter instances` and `show filter instance`.
 //! C: filters.c: cli_parse_show_flt_classes, cli_parse_show_flt_instances, cli_parse_show_flt_instance
 
+use std::sync::LazyLock;
+
 use hap_config::bind::AccessLevel;
 use hap_config::filters::{FilterClass, Filters, Listed, Side};
+use hap_config::proxy::Caps;
+use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, error, info};
+use super::proxies;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -74,13 +79,22 @@ fn classes(client: &mut Client, args: &Args<'_>) -> Answer {
     Ok(info(out))
 }
 
-/// The filters of the proxy or, without one of that name, of the `defaults` section.
+/// The filters of the proxy, asked for by name or `#<number>`, or, without one
+/// of that name, of the `defaults` section.
 fn find<'a>(client: &'a Client, name: &[u8]) -> Option<&'a Filters> {
-    let proxies = client.shared.proxies.live().map(|(_, p)| p);
-    let mut named = proxies.filter(|p| p.name == name).map(|p| &p.filters);
+    // C: an internal proxy, which has no filters, has the number 0.
+    static INTERNAL: LazyLock<Filters> = LazyLock::new(Filters::default);
+    if name
+        .strip_prefix(b"#")
+        .is_some_and(|number| atol(number) == 0)
+    {
+        return Some(&INTERNAL);
+    }
+    let proxy = proxies::find(&client.shared, name, Caps::empty())
+        .and_then(|at| client.shared.proxies.get(at));
     let defaults = client.shared.default_filters.iter();
-    named
-        .next()
+    proxy
+        .map(|p| &p.filters)
         .or_else(|| defaults.into_iter().find(|(n, _)| n == name).map(|d| &d.1))
 }
 

@@ -234,3 +234,24 @@ fn a_direction_takes_its_filter_back() {
     // Both filters are declared; the response one will not attach.
     assert_eq!(order, ["res", "req", "/", "res"]);
 }
+
+#[test]
+fn filter_lines_keep_the_implied_instances() {
+    let config = format!(
+        "{HEAD}frontend f\n bind :1\n filter trace name t\n compression algo gzip\n \
+         decompression algo-req gzip\n"
+    );
+    let proxies = accepted(&config);
+    let filters = &proxies.list[0].filters;
+    // The order of the classes; `filter` lines are no instances.
+    let listed: Vec<_> = (filters.listed(Side::Request).iter())
+        .map(|i| (i.class, i.enabled, i.implicit))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (FilterClass::DecompRequest, true, true),
+            (FilterClass::CompResponse, true, true)
+        ]
+    );
+}
