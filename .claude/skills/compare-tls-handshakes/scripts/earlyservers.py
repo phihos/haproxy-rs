@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Early data to servers against a binary: the tested proxy between a client
+r"""Early data to servers against a binary: the tested proxy between a client
 and a relay, behind which the reference serves with TLS. The relay passes the
 flights on, closes, cuts or stalls them, and shows which records went and
 whether the ClientHello offered early data and a session. Run it for the

@@ -133,6 +133,14 @@ fn greet(conn: &mut Conn) {
     conn.count(h2::CONNECTIONS);
 }
 
+/// What comes between a connection which is made and HTTP/2 on it, told of
+/// one which cannot be made; `None` if there is nothing to go on with.
+pub type Setup = Box<
+    dyn FnOnce(
+        Result<Transport, hap_net::ErrorCode>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Option<Transport>>>>,
+>;
+
 /// HTTP/2 over a TCP connection which is still being made. As in C requests are
 /// written at once, and a server which cannot be reached fails them as one
 /// which closes does; no `timeout connect` runs. `first` goes out ahead of the
@@ -143,6 +151,7 @@ pub fn start_connecting(
     max_reuse: i32,
     connecting: Connecting,
     first: Vec<u8>,
+    setup: Option<Setup>,
 ) -> Rc<Server> {
     let config = Config::backend(shared);
     let place = lease.place;
@@ -155,17 +164,16 @@ pub fn start_connecting(
     let link: Link = Rc::new(RefCell::new(conn));
     let server = Server::h2(shared, link.clone());
     flush_counts(shared, &link);
-    spawn_local(connect(server.clone(), link, connecting));
+    spawn_local(connect(server.clone(), link, connecting, setup));
     server
 }
 
-async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
+async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, setup: Option<Setup>) {
     let wake = link.borrow().wake.clone();
     let transport = loop {
         let (unwanted, mut parked) = {
             let mut conn = link.borrow_mut();
-            let unwanted = conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing);
-            (unwanted, take_parked(&mut conn))
+            (unwanted(&conn), take_parked(&mut conn))
         };
         if unwanted {
             break None;
@@ -173,7 +181,7 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Connect::Claimed(claimed),
-            result = connecting.ready() => Connect::Done(result.is_ok()),
+            result = connecting.ready() => Connect::Done(result.map_err(|why| why.code())),
             () = wake.notified() => Connect::Woken,
         };
         if let Some(state) = link.borrow_mut().server.as_mut() {
@@ -194,6 +202,10 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
             }
         }
         match event {
+            // What is still to be done here cannot go to another thread: the
+            // connection, which no stream has, is given up and whoever asked
+            // makes its own.
+            Connect::Claimed(Some(_)) if setup.is_some() => break None,
             Connect::Claimed(Some(claim)) => {
                 return hand_over(
                     &server,
@@ -204,9 +216,27 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
             }
             // Purged or cleared.
             Connect::Claimed(None) => break None,
-            Connect::Done(established) => break established.then(|| connecting.into_transport()),
+            Connect::Done(established) => {
+                break Some(established.map(|()| connecting.into_transport()));
+            }
             Connect::Woken => {}
         }
+    };
+    let transport = match (transport, setup) {
+        (Some(made), Some(setup)) => {
+            let mut setting = setup(made);
+            loop {
+                if unwanted(&link.borrow()) {
+                    break None;
+                }
+                tokio::select! {
+                    biased;
+                    done = &mut setting => break done,
+                    () = wake.notified() => {}
+                }
+            }
+        }
+        (made, _) => made.and_then(Result::ok),
     };
     let Some(mut transport) = transport else {
         server.unlist();
@@ -242,9 +272,14 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
     );
 }
 
+/// Whether nobody is left for whom a connection is still being made.
+fn unwanted(conn: &Conn) -> bool {
+    conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing)
+}
+
 enum Connect {
     Claimed(Option<Claim>),
-    Done(bool),
+    Done(Result<(), hap_net::ErrorCode>),
     Woken,
 }
 
@@ -352,7 +387,8 @@ pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
             let link: Link = Rc::new(RefCell::new(*conn));
             let server = Server::h2(shared, link.clone());
             flush_counts(shared, &link);
-            spawn_local(connect(server.clone(), link, connecting));
+            // One with a setup to come is not handed over.
+            spawn_local(connect(server.clone(), link, connecting, None));
             return Some(server);
         }
     };

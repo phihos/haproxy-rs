@@ -144,9 +144,10 @@ pub fn start_connecting(
     max_reuse: i32,
     connecting: Connecting,
     first: Vec<u8>,
+    setup: Option<h2::backend::Setup>,
 ) -> Option<Rc<Server>> {
     let start = h2::backend::start_connecting;
-    Some(start(shared, lease, max_reuse, connecting, first))
+    Some(start(shared, lease, max_reuse, connecting, first, setup))
 }
 
 /// A connection without streams on its way to the stream which takes it.

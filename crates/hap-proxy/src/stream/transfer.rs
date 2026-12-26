@@ -629,7 +629,15 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let (mut pending, mut single) = (None, None);
     // FastCGI sends nothing before it is connected: what fails until then is
     // a connection which failed.
-    if fixed && !tls_on && !fcgi {
+    // With early data C installs HTTP/2 before the connection is made, and
+    // counts it as made.
+    let early_h2 = tls.as_ref().is_some_and(|tls| tls.early.is_some())
+        && server_line
+            .settings
+            .mux
+            .map_or_else(|| agreed.as_deref() == Some(b"h2"), |mux| mux.name == "h2")
+        && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
+    if fixed && !tls_on && !fcgi || early_h2 {
         // Without TLS C has no connect stage for it: the request is taken at
         // once, and what becomes of the connection is learnt as of the
         // response.
@@ -659,7 +667,17 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.server_established();
         let mut lease = lease;
         lease.log_addresses = (stream.record.source_address, stream.record.server_address);
-        let attached = mux::start_connecting(&shared, lease, max_reuse, connecting, proxy_header)
+        let (mut first, mut setup, mut data, mut late) = (proxy_header, None, None, None);
+        if let Some(tls) = tls.filter(|_| early_h2) {
+            data = tls.data_of(None, true).map(Arc::new);
+            late = tls.early.clone();
+            lease.tls = data.clone();
+            lease.late = late.clone();
+            // The handshake sends the header itself.
+            first = Vec::new();
+            setup = Some(tls.behind_connect(stream.timeouts.connect()));
+        }
+        let attached = mux::start_connecting(&shared, lease, max_reuse, connecting, first, setup)
             .and_then(|connection| Some((connection.attach(thread)?, connection)));
         let Some((handle, connection)) = attached else {
             stream.end(b"SC");
@@ -670,9 +688,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             glitches: None,
             mux: server::ServerMux::None,
             probe: None,
-            tls: None,
+            tls: data,
             error: Some(ErrorCode::None),
-            late: None,
+            late,
         });
         stream.observe(Observed::Connected);
         return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);

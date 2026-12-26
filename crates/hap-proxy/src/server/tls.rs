@@ -9,6 +9,7 @@
 use hap_core::slots::Slots;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use super::Failure;
+use crate::h2::backend::Setup;
 use crate::runtime::Shared;
 use crate::server::idle::Key;
 use crate::stream::Stream;
@@ -52,7 +54,15 @@ type Negotiated = HashMap<(usize, usize), (Key, Vec<u8>)>;
 
 /// What a handshake which began with early data has come to, there once it
 /// has ended.
-pub(crate) type Late = Arc<OnceLock<LateOutcome>>;
+pub(crate) type Late = Arc<Overtaken>;
+
+#[derive(Debug, Default)]
+pub(crate) struct Overtaken {
+    pub end: OnceLock<LateOutcome>,
+    /// Early data has gone ahead, which was not yet known when the
+    /// connection was handed to its stream.
+    pub ahead: AtomicBool,
+}
 
 /// The end of such a handshake.
 #[derive(Debug)]
@@ -633,6 +643,37 @@ impl Attempt {
         Ok(())
     }
 
+    /// The attempt as what follows a connection which a multiplexer has not
+    /// waited for: with early data, what becomes of either is learnt as of the
+    /// response.
+    pub(crate) fn behind_connect(mut self, limit: Option<Duration>) -> Setup {
+        Box::new(move |made| {
+            Box::pin(async move {
+                match made {
+                    Ok(mut transport) => {
+                        let run = self.run(&mut transport, limit).await;
+                        if let Some(late) = &self.early
+                            && self.offered
+                        {
+                            late.ahead.store(true, Ordering::Relaxed);
+                        }
+                        run.ok().map(|()| transport)
+                    }
+                    Err(error) => {
+                        if let Some(late) = &self.early
+                            && let Some(data) = self.data_of(None, false)
+                        {
+                            let data = Arc::new(data);
+                            // Told once.
+                            let _ = late.end.set(LateOutcome { data, error });
+                        }
+                        None
+                    }
+                }
+            })
+        })
+    }
+
     /// The same attempt, to be told how its handshake ends.
     fn fork(&self) -> Attempt {
         Attempt {
@@ -685,7 +726,7 @@ impl Attempt {
         }
         if let Some(data) = self.data_of(connection, false) {
             // Told once.
-            let _ = late.set(LateOutcome {
+            let _ = late.end.set(LateOutcome {
                 data: Arc::new(data),
                 error: self.error,
             });
@@ -780,7 +821,7 @@ impl Attempt {
         let tls = transport.and_then(Transport::tls).map(|c| &**c);
         let tls = tls.filter(|c| !c.is_handshaking());
         // With early data gone out C counts the connection as made.
-        let waits = self.early.is_some() && !self.offered;
+        let waits = self.early.is_some() && !self.offered && transport.is_some();
         self.data_of(tls, pending || waits)
     }
 

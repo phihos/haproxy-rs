@@ -132,6 +132,9 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 - Early data to servers: `scripts/earlyservers.py <binary> <port> <reference dir> seq fail fresh client big load`.
   What C does depends on the session: with one which takes no early data, or none, the request still counts as sent, so
   HTTP/1 does not hear of a failed handshake before `timeout server`. Compare `fresh` as well as `fail`.
+  `scripts/earlydown.py <binary> <port> <reference dir>` takes the server away instead: the HTTP/2 multiplexer has
+  the request before there is a connection, so a refused or slow connect is a failed response there (502 `SH`, 504
+  `sH`) and not one of `retry-on conn-failure`.
 - A haproxy left over from a killed script goes on listening beside the next one (`SO_REUSEPORT`) and takes part of its
   connections and log lines; missing or odd lines mean this first. Start haproxy from the script itself, not under a
   `timeout` wrapper, and kill it in `atexit`.

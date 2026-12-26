@@ -77,7 +77,7 @@ pub struct ServerConn {
 impl ServerConn {
     /// What `ssl_bc_*` and `ssl_s_*` read.
     pub(crate) fn tls(&self) -> Option<&Arc<ConnectionData>> {
-        let ended = self.late.as_ref().and_then(|late| late.get());
+        let ended = self.late.as_ref().and_then(|late| late.end.get());
         ended.map(|ended| &ended.data).or(self.tls.as_ref())
     }
 
@@ -86,11 +86,15 @@ impl ServerConn {
         let Some(late) = &self.late else {
             return self.error;
         };
-        match late.get() {
+        match late.end.get() {
             Some(ended) if ended.error != ErrorCode::None => Some(ended.error),
             Some(_) => self.error,
             // It waits for the handshake, with nothing gone ahead.
-            None if self.tls.as_ref().is_some_and(|tls| tls.pending) => None,
+            None if !late.ahead.load(std::sync::atomic::Ordering::Relaxed)
+                && self.tls.as_ref().is_some_and(|tls| tls.pending) =>
+            {
+                None
+            }
             None => self.error,
         }
     }
@@ -228,7 +232,8 @@ impl Opening {
             probe: None,
             tls,
             error: self.error,
-            late: self.tls.as_ref().and_then(|tls| tls.early.clone()),
+            // Without a connection there was nothing to go ahead of.
+            late: transport.and_then(|_| self.tls.as_ref()?.early.clone()),
         })
     }
 }
