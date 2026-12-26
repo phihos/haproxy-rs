@@ -192,9 +192,6 @@ fn start(
             None => 1,
         };
     }
-    if let Some(code) = check_traces(&options.traces, diag) {
-        return code;
-    }
     diag.prefix = None;
 
     if !options.master_cli.is_empty() && !options.master_worker {
@@ -256,6 +253,11 @@ fn start(
     parser.restart();
     if read::read(&files, &mut parser, env, diag, false).is_err() {
         return 1;
+    }
+    // Only of a configuration read without a fault, and by the worker of a
+    // master.
+    if let Some(code) = check_traces(&options.traces, diag) {
+        return code;
     }
     diag.prefix = None;
 

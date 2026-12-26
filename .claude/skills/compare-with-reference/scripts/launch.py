@@ -80,7 +80,8 @@ STARTS = [
 ]
 
 
-# Command lines of which the answer comes before or without the configuration: name, arguments, with `-c -f` after them.
+# Command lines of which the answer comes before or without the configuration, and those read after it (`-dt`): name,
+# arguments, with `-c -f` after them.
 LINES = [
     ("condition-unmatched-quote", ["-cc", '"a'], False),
     ("condition-bad-hexadecimal", ["-cc", "\\xzz"], False),
@@ -100,12 +101,17 @@ LINES = [
     ("old-pid-not-a-number", ["-sf", "1x"], True),
     ("old-pid-too-large", ["-sf", "99999999999999999999"], True),
     ("file-missing", ["-f", "nosuch.cfg"], True),
+    # A configuration with errors is reported first; the first `-dt` which is not taken ends the process.
+    ("trace-help-and-bad-configuration", ["-dt", "help", "-c", "-f", "bad.cfg"], False),
+    ("trace-unknown-source-and-bad-configuration", ["-dtzz", "-c", "-f", "bad.cfg"], False),
+    ("trace-good-then-unknown", ["-dth1", "-dtzz"], True),
 ]
 
 
 def command_lines(binaries, top):
     """(name, what each side says) for the cases of `LINES`."""
     (top / "line.cfg").write_text(PROXY)
+    (top / "bad.cfg").write_text("global\n foo\n")
     for name, args, check in LINES:
         seen = []
         for binary in binaries.values():
