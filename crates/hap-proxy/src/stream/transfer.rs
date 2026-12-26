@@ -1759,8 +1759,8 @@ async fn forward<C: Client>(
                 // A refused response leaves the server with a closed
                 // connection, unless the request was still going to it
                 // (`h1_shutw_conn`); after other failures it is reset.
-                let refused = matches!(error, ResponseError::Rule(_))
-                    && progress.request_done.get();
+                let refused =
+                    matches!(error, ResponseError::Rule(_)) && progress.request_done.get();
                 let reset = !refused && !early_refused(stream);
                 server.close(reset).await;
             }
