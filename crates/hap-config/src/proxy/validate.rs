@@ -292,6 +292,8 @@ fn check_all(
     // These are numbered after the others, the internal ones not at all.
     assign_numbers(&mut proxies.list);
     proxies.list.extend(rings.into_iter().map(|p| *p));
+    // Those of the HTTP client are kept behind, to be taken off again.
+    let own_clients_at = proxies.list.len();
     proxies.list.extend(clients.into_iter().map(|p| *p));
     // Something was fatal, such as a `healthcheck` that was not found or an
     // unknown `errorfiles` section: not the end of the checks, but every proxy
@@ -328,7 +330,10 @@ fn check_all(
             global.tls = certificates;
             return status | ErrorCode::ALERT_FATAL;
         }
-        if proxies.list.get(at).is_none_or(|p| p.disabled) {
+        // C has checked its clients where `clients_at` is. After something
+        // fatal they are not used, and their checks would replace what was
+        // left to go in front of the next message.
+        if proxies.list.get(at).is_none_or(|p| p.disabled) || (fatal && at >= own_clients_at) {
             continue;
         }
         let mut checks = Checks {
