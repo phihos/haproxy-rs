@@ -1,0 +1,14 @@
+title = "What the runtime sample shows of FastCGI and filters"
+status = "ready"
+priority = 4
+depends_on = []
+touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/filters/", "crates/hap-http/src/fcgi/", "crates/hap-proxy/src/tcp/filtering.rs"]
+subsystems = []
+upstream = ["src/mux_fcgi.c", "src/filters.c", "src/flt_trace.c"]
+vtc = []
+details = """
+sample_runtime.py of compare-with-reference (2026-12-26): on cases where C agrees with itself ours answers 50 to 60% of the FastCGI ones and 68 to 85% of the filter ones as C does. These are the two lowest areas.
+FastCGI (random_cases.py of compare-fastcgi, seeds 23000, 57000, 4093000): a 502 with PH logs %B 0 where C logs 71 to 73; %B is one lower on some 200s; one answer C sends chunked and ours with content-length. stream-details-rest has the 0 bytes of such 502s too: do it here.
+Filters (random_filters.py of compare-filters, same seeds): in mode tcp the response callback of one filter and the request callback of another come in the other order; the payload callback has eom=false where C has true; HEAD with the `remove` filter reaches the server differently.
+Sort the differing cases of 100 by cause, take the most frequent first, and give both figures before and after with a seed not used before. Goal: 95%. What is left goes into the report by cause.
+"""

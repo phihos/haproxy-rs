@@ -1,0 +1,17 @@
+title = "What the runtime sample shows of HTTP/2 and the other areas"
+status = "ready"
+priority = 5
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/mux_h2.c", "src/lb_ss.c", "src/tcpcheck.c", "src/ssl_sock.c"]
+vtc = []
+details = """
+sample_runtime.py of compare-with-reference (2026-12-26). HTTP/2 to clients: 71 to 94% as C (cases_h2_random.py of compare-http-exchanges, seeds 23000, 57000, 4093000): a body split into other DATA frames; C sends one more RST_STREAM; after GOAWAY C stops reading, ours reads on.
+balance (23000 sticky/1, 57000 sticky/0): after `set server ... state drain` a `balance sticky` backend with a backup server answers 503 where C still uses the server.
+health-checks (57000 r004-http): L7TOUT where C reports `* L7RSP`; r012-spop: the log differs, not examined.
+retries (23010): connect=2 reuse=0 where C has connect=1 reuse=1.
+tls-handshakes (57000 r009-ign20): alert 40 in C, 116 in ours; r010-v13: our log line lacks the OpenSSL error text.
+Not examined: spoe 23000 rnd012 and rnd015, timeouts 11000 r013, http3 11000 case 14, log_backend.py from seeds 5 and 13, log_profile.py seed 14.
+Take each area to 100 cases with a new seed first, sort by cause, most frequent first, and give the figures before and after.
+"""
