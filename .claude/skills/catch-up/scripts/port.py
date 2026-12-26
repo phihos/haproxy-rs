@@ -521,7 +521,7 @@ def remaining(target: str) -> list[str]:
     if open_items:
         out.append(f"open work items: {dict(open_items)}")
     tests = set(reference_tests())
-    if missing := tests - ratchet(MAIN, "passing.txt"):
+    if missing := tests - ratchet(MAIN, "passing.txt") - set(CFG.get("accepted_failures", [])):
         out.append(f"{len(missing)} of {len(tests)} reference tests do not pass")
     cases = set(configs.cases(REFERENCE, MAIN))
     if missing := cases - ratchet(MAIN, "passing-configs.txt"):

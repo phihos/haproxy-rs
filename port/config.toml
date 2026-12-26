@@ -25,3 +25,6 @@ gates = [".claude/hooks/", ".claude/settings.json", ".claude/skills/catch-up/scr
 protected = [".claude/agents/", ".claude/skills/catch-up/", ".claude/skills/improve-loop/", "port/", "docs/", "CLAUDE.md"]
 # Subsystems that do not count towards the goal, see docs/ARCHITECTURE.md.
 not_ported = ["device-detection", "bench-tools", "buffers-memory", "containers", "event-loop", "connection-layer", "time-counters"]
+# Tests of the reference which rustls rules out: accepted by the owner on 2026-12-26, see docs/DEVIATIONS.md and
+# port/items/tls-static-rsa.toml. They are run and counted as failing all the same; only the goal is met without them.
+accepted_failures = ["reg-tests/ssl/ssl_conn_samples.vtc", "reg-tests/ssl/ssl_errors.vtc", "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"]
