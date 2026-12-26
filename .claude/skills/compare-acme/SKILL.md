@@ -33,6 +33,13 @@ Ten cases run side by side, the whole takes about five minutes.
 - How often a failing lookup is tried within `dns-timeout` depends on where in a second the task began.
 - `dir-cut`: a server which cuts its answer gives status 0 or 200, by when the end is seen.
 
+## Keys
+
+The cases `account-*` give the account key in a file made by openssl, which covers kinds that no `keytype` can ask ours
+for. Which file a start writes for each `keytype`, `bits` and `curves` shows with `-c` on a section whose
+`account-key` does not exist, and `openssl pkey -text` on it. Give the reference a limit: above 16384 bits it does not
+end.
+
 ## In C
 
 - `acme renew` without a name leaves the certificates locked for good: every later `* ssl cert` command says so, and
