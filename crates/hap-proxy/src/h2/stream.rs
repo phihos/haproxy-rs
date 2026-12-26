@@ -159,6 +159,10 @@ pub struct H2Request<'a> {
     hardening: (Hardening, Hardening),
 }
 
+/// How long a connection to a server which is there takes, more than enough.
+/// A stream which waits longer is held up.
+const CONNECTING: Duration = Duration::from_millis(10);
+
 /// What one look at the receive queue gave.
 enum Taken {
     Something,
@@ -167,6 +171,18 @@ enum Taken {
 }
 
 impl H2Request<'_> {
+    fn settle(&self) {
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        if let Some(stream) = conn.streams.get_mut(&self.sid) {
+            stream.settled = true;
+            // Trailers may wait for that.
+            if stream.rx.length != 0 {
+                conn.wake.notify_one();
+            }
+        }
+    }
+
     /// Moves what has arrived into `message`.
     fn take(&mut self, message: &mut Message) -> Taken {
         let mut conn = self.link.borrow_mut();
@@ -177,7 +193,8 @@ impl H2Request<'_> {
         if stream.malformed {
             return Taken::Failed(RequestError::Invalid(400));
         }
-        if stream.flags.reset_received || stream.state == State::Error {
+        // Either side has reset it: nothing of it ends in good order.
+        if stream.flags.reset_received || stream.flags.reset_sent || stream.state == State::Error {
             return Taken::Failed(RequestError::Reset);
         }
         let mut moved = 0;
@@ -263,19 +280,23 @@ impl Request for H2Request<'_> {
 
     async fn gone(&mut self, sent: Option<&Cell<bool>>) {
         loop {
-            let notify = {
+            let (notify, settled) = {
                 let conn = self.link.borrow();
                 match conn.streams.get(&self.sid) {
                     Some(stream) if !stream.gone => {
                         if let Some(sent) = sent {
                             sent.set(!stream.rx.data.is_empty());
                         }
-                        stream.readable.clone()
+                        (stream.readable.clone(), stream.settled)
                     }
                     _ => return,
                 }
             };
-            notify.notified().await;
+            if settled {
+                notify.notified().await;
+            } else if sent.is_some() || timeout(CONNECTING, notify.notified()).await.is_err() {
+                self.settle();
+            }
         }
     }
 

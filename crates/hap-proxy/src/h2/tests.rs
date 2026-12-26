@@ -319,3 +319,34 @@ fn a_waiting_sender_leaves_the_queue() {
         );
     });
 }
+
+/// The trailers of a `CONNECT` whose tunnel data the stream has not come to
+/// forward wait only until the stream has looked at its request.
+#[test]
+fn trailers_of_a_tunnel_do_not_wait_for_its_data_to_be_forwarded() {
+    let (mut conn, mut demux) = open(config());
+    let mut block = Vec::new();
+    for (name, value) in [(":method", "CONNECT"), (":authority", "h:1")] {
+        block.push(0);
+        for part in [name, value] {
+            block.push(part.len() as u8);
+            block.extend_from_slice(part.as_bytes());
+        }
+    }
+    let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block);
+    let data = frame(frame_type::DATA, 0, 1, b"CLI>>");
+    let trailers = frame(
+        frame_type::HEADERS,
+        flag::END_HEADERS | flag::END_STREAM,
+        1,
+        b"\x00\x01x\x011",
+    );
+    feed(&mut conn, &mut demux, &[head, data, trailers].concat());
+    assert_eq!(conn.streams[&1].state, State::Open);
+    conn.streams.get_mut(&1).unwrap().settled = true;
+    conn.out.clear();
+    let events = feed(&mut conn, &mut demux, &[]);
+    assert_eq!((events.stream_logs, events.errors), (1, 1));
+    assert_eq!(conn.streams[&1].state, State::Closed);
+    assert!(frames(&conn.out).contains(&(frame_type::RST_STREAM, 0, 1, vec![0, 0, 0, 1])));
+}

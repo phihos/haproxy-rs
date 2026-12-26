@@ -689,6 +689,7 @@ impl H2s {
             advertised: u64::from(initial_window),
             rx: Received::default(),
             started: true,
+            settled: false,
             gone: false,
             malformed: false,
             unheard: false,

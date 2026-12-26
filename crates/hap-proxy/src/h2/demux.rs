@@ -766,13 +766,15 @@ impl Demux {
             () => events.refused += 1,
         };
         // Trailers go into the stream's buffer once the data is out of it
-        // (`H2_CF_DEM_SFULL`).
+        // (`H2_CF_DEM_SFULL`). What fits the buffer of the request is out of
+        // it whether the stream has come to forward it or not, as soon as the
+        // stream has looked at its request.
+        let room = parsing.capacity.saturating_sub(parsing.max_rewrite);
         if exists
             && !back
-            && conn
-                .streams
-                .get(&sid)
-                .is_some_and(|s| s.state < State::Error && s.rx.length != 0)
+            && conn.streams.get(&sid).is_some_and(|s| {
+                s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room)
+            })
         {
             return Step::Wait;
         }
@@ -948,6 +950,7 @@ impl Demux {
             advertised: u64::from(conn.config.initial_window),
             rx: Received::default(),
             started: false,
+            settled: false,
             gone: false,
             malformed,
             unheard: false,
@@ -996,10 +999,11 @@ fn trailer_block(
         reset(conn, sid, frame_type::HEADERS, code);
         return;
     };
+    // A tunnel's request has ended with its head: nothing else may follow
+    // but what goes through it. C counts these twice.
     if stream.flags.tunnel || stream.flags.tunnel_aborted {
-        conn.glitch(1);
-        stream_error(conn, sid, ErrorCode::ProtocolError);
-        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        conn.count(h2::STREAM_ERRORS);
+        refuse_trailers(conn, sid, events);
         return;
     }
     if !end {
@@ -1009,28 +1013,34 @@ fn trailer_block(
         conn.fail(ErrorCode::ProtocolError);
         return;
     }
+    let short = stream.flags.content_length && stream.body_len != 0;
     let mut message = Message::new(parsing.capacity);
     if trailers_to_message(list, &mut message, false, checks).is_err() {
-        conn.glitch(1);
-        events.stream_logs += 1;
-        events.errors += 1;
         if let Some(stream) = conn.streams.get_mut(&sid) {
             stream.malformed = true;
         }
-        stream_error(conn, sid, ErrorCode::ProtocolError);
-        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        refuse_trailers(conn, sid, events);
         return;
     }
-    let short = stream.flags.content_length && stream.body_len != 0;
     if short {
-        stream_error(conn, sid, ErrorCode::ProtocolError);
-        reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
+        refuse_trailers(conn, sid, events);
         return;
     }
     if let Some(stream) = conn.streams.get_mut(&sid) {
         stream.rx.trailers = Some(message);
     }
     conn.end_received(sid);
+}
+
+/// Trailers which cannot be taken: the stream is reset, with a line of the
+/// session and an error counted for it (`h2c_frt_handle_headers`).
+fn refuse_trailers(conn: &mut Conn, sid: u32, events: &mut Events) {
+    conn.glitch(1);
+    conn.count(h2::STREAM_ERRORS);
+    events.stream_logs += 1;
+    events.errors += 1;
+    stream_error(conn, sid, ErrorCode::ProtocolError);
+    reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);
 }
 
 /// Marks the stream as broken; the first error stays (`h2s_error`).
