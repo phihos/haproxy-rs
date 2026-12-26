@@ -2,7 +2,6 @@
 //! the connection mode.
 
 use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -41,6 +40,9 @@ pub struct Front {
     /// [`Writer::stream_flags`] as last known before a body was refused: the
     /// answer to that is not to show in them.
     sent_flags: Cell<u32>,
+    /// Set once `refused_body` is, for the side which writes while the other
+    /// has it borrowed.
+    refused: Cell<bool>,
     /// Of the response being written.
     output: Writer,
     /// What parsing may add to a message.
@@ -67,6 +69,7 @@ impl Front {
             refused_body: None,
             backend: 0,
             sent_flags: Cell::new(0),
+            refused: Cell::new(false),
             exchange: Exchange::default(),
             output: Writer::new(true),
             limit,
@@ -126,7 +129,7 @@ impl Client for Front {
             self.sent_flags
                 .set(self.output.stream_flags(&self.exchange));
         }
-        let refused = Rc::new(Cell::new(self.refused_body.is_some()));
+        self.refused.set(self.refused_body.is_some());
         let request = H1Request {
             read: 0,
             splice: self.splice.as_ref(),
@@ -137,7 +140,7 @@ impl Client for Front {
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
             sent_flags: &self.sent_flags,
-            refused: refused.clone(),
+            refused: &self.refused,
         };
         let response = H1Response {
             splice: self.splice.as_ref(),
@@ -149,7 +152,7 @@ impl Client for Front {
             more: self.more.as_deref(),
             no_delay: &mut self.no_delay,
             sent_flags: &self.sent_flags,
-            refused,
+            refused: &self.refused,
         };
         (request, response)
     }
@@ -215,7 +218,7 @@ pub struct H1Request<'a> {
     tunnel_attempt: bool,
     refused_body: &'a mut Option<Box<Refused>>,
     sent_flags: &'a Cell<u32>,
-    refused: Rc<Cell<bool>>,
+    refused: &'a Cell<bool>,
 }
 
 impl H1Request<'_> {
@@ -358,7 +361,7 @@ pub struct H1Response<'a> {
     no_delay: &'a mut bool,
     sent_flags: &'a Cell<u32>,
     /// A body has been refused.
-    refused: Rc<Cell<bool>>,
+    refused: &'a Cell<bool>,
 }
 
 impl Response for H1Response<'_> {

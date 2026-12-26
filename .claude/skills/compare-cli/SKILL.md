@@ -30,6 +30,17 @@ starts both, runs the traffic script once for each and diffs the pages. What to 
 - What differs for a reason: rates, counters of requests under way (listeners count at the end of a stream here), the
   order `leastconn` picks servers in, and the columns of `show-modules`, most of which nothing counts yet.
 
+## show errors
+
+`scripts/show_errors.py <reference haproxy> target/debug/haproxy [name...]` sends broken requests and answers
+through both and diffs `show errors`. What C does:
+
+- A header name a FastCGI application or a lenient option lets pass is not recorded from FastCGI: its mux has no
+  lenient capture. Flags of connection and stream are C's internal bits and depend on how far each side had come.
+- Chunk data which C forwards without looking at it is not in the capture of a later error; set
+  `tune.disable-fast-forward` to compare those.
+- Health checks capture too, into the backend: over HTTP/1 as frontend `CHECKS-FE`, over FastCGI as `<NONE>`.
+
 ## Adding cases
 
 `CASES` maps a group to steps; each group runs in a fresh process of each binary.
