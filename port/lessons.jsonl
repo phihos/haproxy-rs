@@ -114,3 +114,4 @@
 {"item": "fastcgi", "refusals": {"REGRESSION": 1}, "lesson": "A scripted peer which echoes a random body shows at once whether a multiplexer mixes streams: send it aborted requests too, and compare the counts with C's."}
 {"item": "server-connect", "refusals": {"REGRESSION": 4}, "lesson": "Whatever makes a server connection belong to one client goes into the key of idle connections first and is tested by servers which answer with the peer address, before the option itself is served."}
 {"item": "dump-options", "refusals": {"REGRESSION": 1}, "lesson": "Lists of what exists come from the parsers' own tables, with a test which holds both together: it caught the first merge that made such a keyword work."}
+{"item": "ocsp-runtime", "refusals": {}, "lesson": "A hostile peer of one feature found a fault of the core (timeout server over a head in pieces): run each new scripted peer against a plain proxy too."}

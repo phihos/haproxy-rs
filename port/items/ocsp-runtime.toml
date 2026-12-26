@@ -1,5 +1,5 @@
 title = "OCSP stapling and its updates"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["config-ocsp", "http-client", "cli-ssl"]
 touches = ["crates/hap-tls/src/ocsp.rs", "crates/hap-proxy/src/ocsp/"]

@@ -318,6 +318,7 @@ reg-tests/quic/set_ssl_cert.vtc
 reg-tests/quic/set_ssl_cert_noext.vtc
 reg-tests/quic/set_ssl_crlfile.vtc
 reg-tests/quic/set_ssl_server_cert.vtc
+reg-tests/quic/show_ssl_ocspresponse.vtc
 reg-tests/quic/ssl_ciphersuites.vtc
 reg-tests/quic/ssl_client_auth.vtc
 reg-tests/quic/ssl_client_samples.vtc
@@ -389,6 +390,8 @@ reg-tests/ssl/issuers_chain_path.vtc
 reg-tests/ssl/log_forward_ssl.vtc
 reg-tests/ssl/new_del_ssl_cafile.vtc
 reg-tests/ssl/new_del_ssl_crlfile.vtc
+reg-tests/ssl/ocsp_auto_update.vtc
+reg-tests/ssl/ocsp_client_check.vtc
 reg-tests/ssl/ocsp_compat_check.vtc
 reg-tests/ssl/set_ssl_bug_2265.vtc
 reg-tests/ssl/set_ssl_cafile.vtc
@@ -397,6 +400,7 @@ reg-tests/ssl/set_ssl_cert_bundle.vtc
 reg-tests/ssl/set_ssl_cert_noext.vtc
 reg-tests/ssl/set_ssl_crlfile.vtc
 reg-tests/ssl/set_ssl_server_cert.vtc
+reg-tests/ssl/show_ssl_ocspresponse.vtc
 reg-tests/ssl/show_ssl_sni_filter.vtc
 reg-tests/ssl/ssl_alpn.vtc
 reg-tests/ssl/ssl_ciphersuites.vtc
