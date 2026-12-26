@@ -90,8 +90,7 @@ skills before you start; they hold what others learned.
 Final message, with one line starting `Improvement:` (the skill you changed, a proposal for files you may not change, or why
 nothing is needed): the commit, what works now, what in the item is still missing (be exact, do not round up), and behaviour
 that differs from C only because Rust-only dependencies leave no alternative.
-- The configuration check of `port/configs/auth-crypt-methods.cfg` warns about a slow hash only above ten milliseconds, which a busy machine can reach on one side alone. If that
-  is the only difference, run `port.py check` again; leave the case and the gate as they are. Every other difference there is real.
+- `port/configs/auth-crypt-methods.cfg` warns about a slow hash only above ten milliseconds. The check repeats that file by itself when it is all that differs; what it still refuses is real.
 - `proxy/cli_purge_backend.vtc` and `server/cli_purge_server.vtc` are races which the reference loses too, in about 2 of 100 runs under load, ours in 3 to 5. Hand in again if one of them alone fails.
 - This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
   memory, requests or users mixed up), nothing in the repository describes it: ours does the same without a word about it, or, where it cannot (rule 1), says no more than that it differs there. Put the
