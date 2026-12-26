@@ -8,10 +8,9 @@ use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
-    CertificateUpdate, 
-    Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, HttpCall, HttpRefusal,
-    HttpRequest, MessageState, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar, Signal,
-    Socket, Subscribed, Txn,
+    Applet, BodyEdit, CertificateUpdate, ChannelEdit, ChannelState, Coroutine, Edit, Host,
+    HttpCall, HttpRefusal, HttpRequest, MessageState, OwnProxy, Part, PatternError, PatternOp,
+    Reply, Scalar, Signal, Socket, Subscribed, Txn,
 };
 use hap_sample::pattern::{File, lookup_name};
 use hap_sample::vars::{VarDesc, cond};
@@ -202,7 +201,7 @@ impl Host for StreamHost<'_> {
     }
 
     fn set_certificate(&mut self, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
-        super::set_certificate(&self.target.shared(), update)
+        super::set_certificate(self.target.shared(), update)
     }
 
     fn bufsize(&mut self) -> usize {

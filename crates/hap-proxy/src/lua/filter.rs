@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use hap_config::filters::FilterConfig;
 use hap_lua::api::{
-    CertificateUpdate, 
-    Callback, FilterError, FilterObject, FilterReturn, Host, PatternError, PatternOp, Scalar,
-    StreamContext, Subscribed,
+    Callback, CertificateUpdate, FilterError, FilterObject, FilterReturn, Host, PatternError,
+    PatternOp, Scalar, StreamContext, Subscribed,
 };
 use hap_sample::Direction;
 

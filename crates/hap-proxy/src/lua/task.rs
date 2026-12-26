@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    CertificateUpdate, 
-    Applet, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome, PatternError, PatternOp,
-    Scalar, Signal, Socket, StreamContext, Subscribed, Wake,
+    Applet, CertificateUpdate, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome,
+    PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;

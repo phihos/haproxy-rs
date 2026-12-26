@@ -35,9 +35,8 @@ fn set(lua: &mut Lua, data: &Shared) -> Outcome {
     };
     let running = lock(data).running.as_ref().map(|r| r.may_yield);
     if running == Some(false) {
-        return Err(lua.error_from_host(
-            "Cannot use CertCache.set from a non-yield capable runtime context",
-        ));
+        return Err(lua
+            .error_from_host("Cannot use CertCache.set from a non-yield capable runtime context"));
     }
     let filename = match lua.get_field(last, "filename")? {
         name @ Value::Str(_) => text(lua, name),

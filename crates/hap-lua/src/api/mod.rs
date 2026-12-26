@@ -44,8 +44,8 @@ use crate::system::System;
 use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
-pub use certcache::CertificateUpdate;
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
+pub use certcache::CertificateUpdate;
 pub use events::{
     AcmeDeploy, AcmeEvent, CheckResult, Detail, ProxyEvent, QUEUE_LIMIT, Queued, ServerEvent,
     Subscribed, Subscription, Target, admin, kind, proxy_kind,
