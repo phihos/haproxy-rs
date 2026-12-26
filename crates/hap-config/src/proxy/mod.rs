@@ -588,6 +588,21 @@ pub struct Proxies {
 impl Proxies {
     /// Puts away the section being read.
     fn close(&mut self) {
+        // An unnamed `default-server` without an option is dropped with its
+        // section (`post_section_px_cleanup()`), but not with `defaults`.
+        if let Some(current) = &mut self.current {
+            let proxy = &mut current.proxy;
+            if !proxy.caps.contains(Caps::DEF) && !proxy.server_defaults.modified {
+                proxy.unnamed_defaults = false;
+                proxy.server_defaults = ServerSettings::default();
+            }
+        }
+        self.put_away();
+    }
+
+    /// As [`Proxies::close`], for a proxy added at run time, which keeps what
+    /// it was given.
+    fn put_away(&mut self) {
         let Some(current) = self.current.take() else {
             return;
         };

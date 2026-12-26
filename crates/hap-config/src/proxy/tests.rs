@@ -229,3 +229,21 @@ fn a_backend_added_at_run_time() {
         assert_eq!(made, Err(why.to_string()));
     }
 }
+
+#[test]
+fn an_unnamed_default_server_without_an_option_is_dropped() {
+    let (parser, _, _) = load(
+        "defaults empty\n mode http\n default-server\n\
+         backend a from empty\n\
+         backend b\n default-server inter 1s\n default-server from none\n\
+         backend c\n default-server weight 3\n default-server from be:a\n\
+         backend d\n default-server from be:\n default-server weight 3\n",
+    );
+    let listed: Vec<usize> = parser
+        .proxies
+        .list
+        .iter()
+        .map(|p| p.default_servers().len())
+        .collect();
+    assert_eq!(listed, [0, 0, 0, 1]);
+}

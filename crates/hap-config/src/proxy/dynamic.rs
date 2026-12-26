@@ -92,7 +92,7 @@ impl Runtime {
         if status.intersects(FAILED) {
             return Err(failed(diag));
         }
-        self.proxies.close();
+        self.proxies.put_away();
         let Some(mut proxy) = self.proxies.list.pop() else {
             return Err(failed(diag));
         };

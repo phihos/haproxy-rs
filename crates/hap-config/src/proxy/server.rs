@@ -621,9 +621,11 @@ fn from(
     } else if value == b"none" {
         (None, false)
     } else if let Some(backend) = value.strip_prefix(b"be:") {
+        // The inner `None`: there is no unnamed `default-server` to take,
+        // which is what `from none` does.
         let found = if backend.is_empty() || is_current(line.proxy, backend) {
             own_defaults = true;
-            Some(&line.proxy.server_defaults)
+            Some(unnamed_of(line.proxy))
         } else {
             line.context.proxies.server_defaults_of(backend)
         };
@@ -636,7 +638,7 @@ fn from(
             .concat();
             return Err(reject(line, prefix, &message));
         };
-        (Some(found.inherit()), false)
+        (found.map(ServerSettings::inherit), false)
     } else if let Some(server) = value.strip_prefix(b"srv:") {
         match find_server(line, server) {
             Ok((mut found, map_ports)) => {
@@ -673,6 +675,10 @@ fn from(
         }
     }
     Ok(at + 2)
+}
+
+fn unnamed_of(proxy: &Proxy) -> Option<&ServerSettings> {
+    proxy.unnamed_defaults.then_some(&proxy.server_defaults)
 }
 
 /// Whether `name` is the backend being read.
@@ -754,6 +760,7 @@ fn apply_options(
                 b"' option is not accepted in default-server sections",
             ];
             prefix.alert(line.context.diag, &message.concat());
+            parsed.settings.modified = true;
             next += 1 + keyword.values;
             continue;
         }
@@ -805,6 +812,7 @@ fn apply_options(
                 return Err(reject(line, prefix, &message));
             }
         }
+        parsed.settings.modified = true;
         // `add server` stops at whatever is not a success.
         if kind == Kind::Dynamic && !succeeded {
             return Err(Failure::Reported);
@@ -1077,8 +1085,8 @@ impl Proxies {
         }
     }
 
-    fn server_defaults_of(&self, name: &[u8]) -> Option<&ServerSettings> {
-        self.named(name).map(|p| &p.server_defaults)
+    fn server_defaults_of(&self, name: &[u8]) -> Option<Option<&ServerSettings>> {
+        self.named(name).map(unnamed_of)
     }
 
     /// What `-dD` says about servers once the start is certain

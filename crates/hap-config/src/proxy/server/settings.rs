@@ -302,6 +302,8 @@ pub struct ServerSettings {
     /// Where its `guid` is among those taken; a second one on the line
     /// replaces it.
     pub guid: Option<usize>,
+    /// Some option has been written (`SRV_F_UMODIFIED`).
+    pub modified: bool,
     pub weight: u16,
     pub backup: bool,
     /// Starts in maintenance.
@@ -404,6 +406,7 @@ impl Default for ServerSettings {
     fn default() -> Self {
         Self {
             guid: None,
+            modified: false,
             weight: 1,
             backup: false,
             disabled: false,
@@ -519,6 +522,7 @@ impl ServerSettings {
         self.check.rise = fresh.check.rise;
         self.check.fall = fresh.check.fall;
         self.check.port = 0;
+        self.modified = false;
         self.starts_at_rise = false;
         self.check.reuse_pool = false;
         self.agent.inter = fresh.agent.inter;
@@ -576,6 +580,7 @@ impl ServerSettings {
         self.idle_ping = old.idle_ping;
         self.shard = old.shard;
         self.log_proto = old.log_proto;
+        self.modified |= old.modified;
         self.backup |= old.backup;
         self.disabled |= old.disabled;
         self.non_stick |= old.non_stick;
