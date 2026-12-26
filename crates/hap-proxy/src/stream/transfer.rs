@@ -16,7 +16,7 @@ use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::http_rules::Reply;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
-use hap_config::proxy::server::Websocket;
+use hap_config::proxy::server::{Namespace, Websocket};
 use hap_core::addr::Address;
 use hap_http::h1::{Hardening, MsgFlags, Parser, Violations};
 use hap_http::message::{Block, LineFlags, Message};
@@ -386,7 +386,13 @@ pub(crate) fn connect_options(
     let state = &stream.shared.states[stream.backend].servers[server];
     let socks4 = line.settings.socks4_proxy();
     let smart = backend.options.on.contains(Flags::TCP_SMART_CONNECT);
+    let options = server::connect::of_server(&stream.shared, backend, line, state);
+    let netns = match line.settings.namespace {
+        Namespace::FromProxyProtocol => server::connect::client_netns(stream),
+        _ => options.netns.clone(),
+    };
     ConnectOptions {
+        netns,
         delay_ack: smart && (data || header || socks4.is_some()),
         // Only the first attempt, and only with something to send with it.
         fastopen: line.settings.fast_open && stream.record.retries == 0 && data,
@@ -399,7 +405,7 @@ pub(crate) fn connect_options(
         mark: stream.bc_mark,
         tos: stream.bc_tos.map(i32::from),
         socks4,
-        ..server::connect::of_server(&stream.shared, backend, line, state)
+        ..options
     }
 }
 

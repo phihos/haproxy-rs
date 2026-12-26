@@ -13,6 +13,8 @@ mod threads;
 
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, parse_address};
 use hap_core::fingerprint::best_match;
+use hap_core::netns::Netns;
+use std::sync::Arc;
 
 use hap_http::h1::LiveHardening;
 use hap_tls::store::Report;
@@ -24,6 +26,7 @@ use crate::global::{ParserEnv, Shards, System};
 use crate::parse::Context;
 use crate::proxy::server::Mux;
 use crate::sections::hardening::Profiles;
+use crate::sections::namespaces::Namespaces;
 
 pub use certificates::{CliBrackets, Instance};
 pub(crate) use checks::{EntryVersions, Frontend, finalize, finish_line, prepare};
@@ -140,7 +143,7 @@ pub struct BindLine {
     pub nbconn: u32,
     /// TCP congestion control.
     pub cc: Option<Vec<u8>>,
-    pub namespace: Option<Vec<u8>>,
+    pub namespace: Option<Arc<Netns>>,
     pub tcp_md5sig: Option<Vec<u8>>,
     pub tcp_ss: u8,
     pub tls: BindTls,
@@ -182,6 +185,9 @@ pub(crate) struct Options<'a> {
     /// The other `bind` lines of the frontend.
     pub others: &'a [BindLine],
     hardening: &'a Profiles,
+    /// The namespaces read so far, and those this line is the first to name.
+    namespaces: Option<&'a Namespaces>,
+    pub opened: Vec<Arc<Netns>>,
     pub experimental_allowed: bool,
     /// An option that is experimental was used.
     pub experimental_used: bool,
@@ -214,6 +220,8 @@ impl<'a> Options<'a> {
             system: context.system,
             others,
             hardening: &context.sections.hardening,
+            namespaces: Some(&context.sections.namespaces),
+            opened: Vec::new(),
             experimental_allowed: context.global.experimental_allowed,
             experimental_used: false,
             h2_frontend: context.global.tune.h2_frontend,
@@ -248,6 +256,8 @@ impl<'a> Options<'a> {
             system,
             others: &[],
             hardening,
+            namespaces: None,
+            opened: Vec::new(),
             experimental_allowed: global.experimental_allowed,
             experimental_used: false,
             h2_frontend: global.tune.h2_frontend,
@@ -256,8 +266,15 @@ impl<'a> Options<'a> {
         }
     }
 
+    /// The entry of a namespace which has been named already.
+    pub(crate) fn netns(&self, name: &[u8]) -> Option<Arc<Netns>> {
+        let known = self.namespaces.and_then(|n| n.lookup(name));
+        known.or_else(|| self.opened.iter().find(|n| n.name == name).cloned())
+    }
+
     pub(crate) fn effects(self) -> Effects {
         Effects {
+            opened: self.opened,
             experimental: self.experimental_used,
             certificates: self.certificates,
             notes: self.notes,
@@ -267,6 +284,7 @@ impl<'a> Options<'a> {
 
 /// What an option did besides changing its line.
 pub(crate) struct Effects {
+    opened: Vec<Arc<Netns>>,
     experimental: bool,
     certificates: Certificates,
     notes: Vec<Report>,
@@ -276,6 +294,9 @@ impl Effects {
     pub(crate) fn apply(self, context: &mut Context) {
         context.global.experimental_used |= self.experimental;
         context.global.tls = self.certificates;
+        for netns in self.opened {
+            context.sections.namespaces.insert(netns);
+        }
         for (name, file, line) in std::mem::take(&mut context.global.tls.store.acme_uses) {
             context.sections.acme.used(&name, &file, line);
         }

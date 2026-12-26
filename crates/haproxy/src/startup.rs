@@ -63,6 +63,8 @@ pub struct Start<'a> {
     pub peers: hap_config::sections::peers::PeersSections,
     /// The `resolvers` sections.
     pub resolvers: hap_config::sections::resolvers::ResolversSections,
+    /// The network namespaces the configuration names.
+    pub netns: Vec<Arc<hap_core::netns::Netns>>,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -102,6 +104,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         loggers,
         peers,
         resolvers,
+        netns,
         mailers,
         env,
         unserved,
@@ -231,6 +234,16 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         program,
         diag,
     );
+
+    // `netns_init()`: before the sockets are bound and before the chroot.
+    if let Err(name) = hap_net::netns::open(&netns) {
+        diag.alert(match name {
+            None => b"Failed to open the default namespace.".to_vec(),
+            Some(name) => [b"Cannot open namespace '", &name[..], b"'."].concat(),
+        });
+        diag.alert("Failed to initialize namespace support.");
+        return 1;
+    }
 
     // `get_listeners_fd()`: the sockets of the old process, asked for on its
     // command line.
@@ -499,6 +512,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         }
     };
     let setup = Setup {
+        netns,
         http_clients,
         master_id,
         startup_log,

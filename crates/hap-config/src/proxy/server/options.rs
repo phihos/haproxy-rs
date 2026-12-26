@@ -12,6 +12,7 @@ use super::target::{Problem, Target, fatal};
 use super::{check, network, ssl};
 use crate::proxy::Mode;
 use crate::sections::namespaces::opens;
+use hap_core::netns::Netns;
 
 pub(super) type Apply = fn(&mut Target) -> Result<(), Problem>;
 
@@ -136,7 +137,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     // HTTP/1, which alone is spoken to servers, takes no notice of these two.
     keyword("max-reuse", 1, max_reuse).served(),
     keyword("minconn", 1, min_conn).served(),
-    keyword("namespace", 1, namespace),
+    keyword("namespace", 1, namespace).served(),
     keyword("no-backup", 0, no_backup).served(),
     keyword("http-hardening", 1, http_hardening).served(),
     keyword("no-send-proxy", 0, network::no_send_proxy).served(),
@@ -593,14 +594,22 @@ fn namespace(t: &mut Target) -> Result<(), Problem> {
         t.context.global.sys_admin_needed = true;
         return Ok(());
     }
-    // `netns_store_insert()` opens the file.
-    let path = [&b"/var/run/netns/"[..], &name].concat();
-    if !opens(t.context.system.read_file(network::path(&path).as_ref())) {
-        return Err(Problem::Fatal(
-            [&b"Cannot open namespace '"[..], &name, b"'"].concat(),
-        ));
-    }
-    t.settings.namespace = Namespace::Named(name);
+    let netns = match t.context.sections.namespaces.lookup(&name) {
+        Some(netns) => netns,
+        None => {
+            // `netns_store_insert()` opens the file.
+            let path = [&b"/var/run/netns/"[..], &name].concat();
+            if !opens(t.context.system.read_file(network::path(&path).as_ref())) {
+                return Err(Problem::Fatal(
+                    [&b"Cannot open namespace '"[..], &name, b"'"].concat(),
+                ));
+            }
+            let netns = Netns::new(&name);
+            t.context.sections.namespaces.insert(netns.clone());
+            netns
+        }
+    };
+    t.settings.namespace = Namespace::Named(netns);
     t.context.global.sys_admin_needed = true;
     Ok(())
 }

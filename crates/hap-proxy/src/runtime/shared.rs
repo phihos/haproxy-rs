@@ -1,6 +1,7 @@
 //! What all threads see. The configuration does not change after start-up;
 //! what does is in atomics and short locks.
 
+use hap_core::netns::Netns;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -171,6 +172,8 @@ pub struct ListenerState {
     pub max_connections: u32,
     /// Paused: nothing is accepted from it until it is resumed.
     pub suspended: AtomicBool,
+    /// `namespace` of its `bind` line.
+    pub netns: Option<Arc<Netns>>,
     /// What to bind it again with, while an abstract socket is unbound.
     pub unbound: Mutex<Option<Arc<BindOptions>>>,
 }
@@ -216,6 +219,8 @@ pub struct Totals {
 }
 
 pub struct Shared {
+    /// The namespaces the configuration names.
+    pub(crate) netns: Vec<Arc<Netns>>,
     /// Names resolved at run time.
     pub resolvers: Resolvers,
     /// What the QUIC listeners share.

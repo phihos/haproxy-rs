@@ -17,6 +17,7 @@ pub mod freq;
 pub mod hash;
 pub mod inflate;
 pub mod ip;
+pub mod netns;
 pub mod number;
 pub mod slots;
 pub mod slz;

@@ -79,11 +79,14 @@ fn acknowledged(channel: BorrowedFd<'_>) -> bool {
     }
 }
 
-/// Sends the sockets, each with the interface it is bound to, to the client on
-/// `channel`. The error is C's warning. Nothing is sent for none.
+/// The names which go with a socket: those of its namespace and of the
+/// interface it is bound to.
+pub type Names<'a> = (Option<&'a [u8]>, Option<&'a [u8]>);
+
+/// Sends the sockets, each with its names, to the client on `channel`. The error is C's warning. Nothing is sent for none.
 pub fn send_sockets(
     channel: BorrowedFd<'_>,
-    sockets: &[(BorrowedFd<'_>, Option<&[u8]>)],
+    sockets: &[(BorrowedFd<'_>, Names<'_>)],
 ) -> Result<(), &'static str> {
     if sockets.is_empty() {
         return Ok(());
@@ -95,13 +98,14 @@ pub fn send_sockets(
     for batch in sockets.chunks(PER_MESSAGE) {
         let mut records = Vec::new();
         let mut fds = Vec::new();
-        for (socket, interface) in batch {
+        for &(socket, (netns, interface)) in batch {
             fds.push(socket.as_raw_fd());
-            let interface = interface.unwrap_or_default();
-            let interface = &interface[..interface.len().min(255)];
-            records.push(0);
-            records.push(interface.len() as u8);
-            records.extend_from_slice(interface);
+            for name in [netns, interface] {
+                let name = name.unwrap_or_default();
+                let name = &name[..name.len().min(255)];
+                records.push(name.len() as u8);
+                records.extend_from_slice(name);
+            }
             records.extend_from_slice(&[0; 4]);
         }
         if !send(channel, &records, &fds) {
@@ -118,6 +122,7 @@ pub fn send_sockets(
 #[derive(Debug)]
 struct Transferred {
     fd: OwnedFd,
+    netns: Vec<u8>,
     interface: Vec<u8>,
 }
 
@@ -180,13 +185,17 @@ impl OldSockets {
         let mut rest = &records[..];
         let mut taken = Vec::new();
         for fd in fds {
-            let (Some(_namespace), Some(interface), Some(_)) =
+            let (Some(netns), Some(interface), Some(_)) =
                 (field(&mut rest), field(&mut rest), rest.split_off(..4))
             else {
                 return Err(failed("Inconsistency while transferring sockets"));
             };
-            let interface = interface.to_vec();
-            taken.push(Transferred { fd, interface });
+            let (netns, interface) = (netns.to_vec(), interface.to_vec());
+            taken.push(Transferred {
+                fd,
+                netns,
+                interface,
+            });
         }
         // C searches from the last one received.
         taken.reverse();
@@ -284,7 +293,8 @@ fn compatible(old: &Transferred, endpoint: &Endpoint, options: &BindOptions) -> 
         return false;
     };
     let wanted_interface = options.interface.as_deref().unwrap_or_default();
-    if wanted_interface != old.interface {
+    let wanted_netns = options.netns.as_ref().map_or(&[][..], |n| &n.name);
+    if wanted_interface != old.interface || wanted_netns != old.netns {
         return false;
     }
     let option = |level, name| sys::get_int(fd, level, name).is_ok_and(|v| v != 0);
@@ -390,7 +400,7 @@ mod tests {
             std::io::Read::read_exact(&mut &client, &mut request).expect("request");
             assert_eq!(&request, b"_getsocks\n");
             // Two messages' worth.
-            let sockets = [(listener.as_fd(), None); 300];
+            let sockets = [(listener.as_fd(), (None, None)); 300];
             send_sockets(client.as_fd(), &sockets).expect("sent");
         });
         let mut sockets = OldSockets::receive(&path).expect("received");

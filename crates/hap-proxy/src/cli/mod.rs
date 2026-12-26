@@ -319,8 +319,9 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
             let socket = listener.socket.lock();
             // What the parent handed down is passed on by the parent.
             let receiver = socket.as_ref().filter(|r| !r.is_inherited())?;
-            let interface = receiver.options().interface.clone();
-            Some((receiver.try_clone().ok()?, interface))
+            // C knows the names of pure stream listeners only.
+            let options = (!listener.endpoint.datagram).then(|| receiver.options());
+            Some((receiver.try_clone().ok()?, options))
         })
         .collect();
     let warn = |message: &str| {
@@ -337,7 +338,15 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
     }
     let borrowed: Vec<_> = sockets
         .iter()
-        .map(|(receiver, interface)| (receiver.as_fd(), interface.as_deref()))
+        .map(|(receiver, options)| {
+            let options = options.as_deref();
+            let netns = options.and_then(|o| o.netns.as_deref());
+            let interface = options.and_then(|o| o.interface.as_deref());
+            (
+                receiver.as_fd(),
+                (netns.map(|n| n.name.as_slice()), interface),
+            )
+        })
         .collect();
     match hap_net::send_sockets(channel, &borrowed) {
         Ok(()) => SENT.store(true, Ordering::Relaxed),

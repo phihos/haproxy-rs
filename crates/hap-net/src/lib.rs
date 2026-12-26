@@ -8,6 +8,7 @@ mod inherited;
 mod listen;
 mod meter;
 mod netscaler;
+pub mod netns;
 mod options;
 mod proxy;
 mod proxy_build;
@@ -34,7 +35,7 @@ pub use listen::{
 pub use meter::{Meter, total_sent};
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
 pub use options::{Probe, SocketOptions, TcpInfo, is_local};
-pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy};
+pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy, tlv};
 pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};

@@ -157,7 +157,7 @@ fn settings_nobody_serves() {
         .iter()
         .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
         .collect();
-    assert_eq!(names, ["default-server namespace"]);
+    assert_eq!(names, [""; 0]);
 }
 
 #[test]

@@ -4,6 +4,9 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
+
+use hap_core::netns::Netns;
 
 use hap_core::text::invalid_name_char;
 
@@ -16,10 +19,25 @@ pub const SECTION: Section = Section {
     post: None,
 };
 
-/// The listed namespaces. The runtime opens those of `/var/run/netns` it uses.
+/// The namespaces named by `namespace_list` sections and by `bind`, `server`
+/// and `default-server` lines, in one table as C's: what it holds is what a
+/// PROXY protocol header may name. The runtime opens their files.
 #[derive(Debug, Default)]
 pub struct Namespaces {
-    pub names: Vec<Vec<u8>>,
+    pub entries: Vec<Arc<Netns>>,
+}
+
+impl Namespaces {
+    pub fn lookup(&self, name: &[u8]) -> Option<Arc<Netns>> {
+        self.entries.iter().find(|n| n.name == name).cloned()
+    }
+
+    /// Adds an entry unless there is one of its name.
+    pub(crate) fn insert(&mut self, netns: Arc<Netns>) {
+        if self.lookup(&netns.name).is_none() {
+            self.entries.push(netns);
+        }
+    }
 }
 
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
@@ -38,7 +56,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
             ]);
             return ErrorCode::ALERT_FATAL;
         }
-        if context.sections.namespaces.names.iter().any(|n| n == name) {
+        if context.sections.namespaces.lookup(name).is_some() {
             context.alert(&[b": Namespace '", name, b"' is already added."]);
             return ErrorCode::ALERT_FATAL;
         }
@@ -47,7 +65,7 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
             context.alert(&[b": Cannot open namespace '", name, b"'."]);
             return ErrorCode::ALERT_FATAL;
         }
-        context.sections.namespaces.names.push(name.to_vec());
+        context.sections.namespaces.insert(Netns::new(name));
     }
     ErrorCode::empty()
 }

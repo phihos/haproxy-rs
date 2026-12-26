@@ -72,6 +72,7 @@ mod tests;
 pub mod tls;
 mod usermsgs;
 
+use hap_core::netns::Netns;
 use hap_core::slots::Slots;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, OnceLock};
@@ -156,6 +157,8 @@ pub type ChildSetup = Arc<dyn Fn(&mut std::process::Command) + Send + Sync>;
 
 /// Everything start-up hands over.
 pub struct Setup {
+    /// The namespaces the configuration names, their files open.
+    pub netns: Vec<Arc<Netns>>,
     pub process: ProcessInfo,
     pub developer: Developer,
     /// TLS of the `bind` lines.
@@ -358,6 +361,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         keys: std::sync::RwLock::new(global.tls.store.jwt_tree()),
     };
     Shared {
+        netns: std::mem::take(&mut setup.netns),
         http_client: client,
         internal_proxies: internal,
         resolvers,
@@ -596,6 +600,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             |r| r.endpoint().clone(),
         );
         let held = receiver.as_ref().and_then(|r| r.try_clone().ok());
+        let netns = receiver.as_ref().and_then(|r| r.options().netns.clone());
         if let Some(receiver) = receiver {
             sockets.push((socket, receiver));
         } else if let Some((place, name, wanted)) = reverse
@@ -617,6 +622,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
             connections,
             max_connections: limit,
             suspended: AtomicBool::new(false),
+            netns,
             unbound: Mutex::default(),
         });
     }

@@ -9,9 +9,11 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hap_core::addr::Address;
+use hap_core::netns::Netns;
 use socket2::{Domain, SockAddr, Socket, Type};
 
 use crate::code::ErrorCode;
+use crate::netns;
 use crate::listen::{make_foreign, mptcp_protocol};
 use crate::sockaddr::Peer;
 use crate::sockaddr::to_sockaddr;
@@ -137,6 +139,8 @@ pub struct ConnectOptions {
     pub max_fd: Option<RawFd>,
     /// The master marks its sockets close-on-exec.
     pub cloexec: bool,
+    /// `namespace`: where the socket is made, unless it is a socket pair.
+    pub netns: Option<Arc<Netns>>,
 }
 
 /// `SF_ERR_*`: what the stream's termination state is made from.
@@ -517,8 +521,10 @@ fn server_socket(
     mptcp: bool,
     options: &ConnectOptions,
 ) -> Result<Socket, ConnectErrorKind> {
-    let socket = Socket::new_raw(domain, Type::STREAM, mptcp_protocol(mptcp))
-        .map_err(|e| ConnectErrorKind::Socket(errno(&e)))?;
+    let socket = netns::within(options.netns.as_deref(), || {
+        Socket::new_raw(domain, Type::STREAM, mptcp_protocol(mptcp))
+    })
+    .map_err(|e| ConnectErrorKind::Socket(errno(&e)))?;
     if options.max_fd.is_some_and(|max| socket.as_raw_fd() >= max) {
         return Err(ConnectErrorKind::MaxSock);
     }
@@ -731,7 +737,10 @@ pub fn connect_datagrams(
 ) -> Result<Datagrams, ConnectError> {
     let fail = |kind| ConnectError(kind);
     let other = |e: io::Error| fail(ConnectErrorKind::Socket(errno(&e)));
-    let socket = Socket::new_raw(inet_domain(address), Type::DGRAM, None).map_err(other)?;
+    let socket = netns::within(options.netns.as_deref(), || {
+        Socket::new_raw(inet_domain(address), Type::DGRAM, None)
+    })
+    .map_err(other)?;
     let fd = socket.as_raw_fd();
     if options.max_fd.is_some_and(|max| fd >= max) {
         return Err(fail(ConnectErrorKind::MaxSock));

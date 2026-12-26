@@ -295,7 +295,7 @@ fn namespaces() {
         accepted("namespace_list\n anything\n")
             .sections
             .namespaces
-            .names
+            .entries
             .is_empty()
     );
 }

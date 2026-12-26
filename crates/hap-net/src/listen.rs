@@ -10,8 +10,10 @@ use std::sync::{Arc, OnceLock};
 use bitflags::bitflags;
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
+use hap_core::netns::Netns;
 use socket2::{Domain, Protocol, Socket, Type};
 
+use crate::netns;
 use crate::sockaddr::{SUN_PATH, to_sockaddr};
 use crate::sys::{self, errno, strerror};
 
@@ -79,6 +81,8 @@ pub struct BindOptions {
     pub mode: u32,
     /// Descriptors from this one on are refused (`global.maxsock`).
     pub max_fd: Option<RawFd>,
+    /// `namespace`: where the socket is made.
+    pub netns: Option<Arc<Netns>>,
 }
 
 /// `listener_backlog()`: the first of these that is set, else 1024.
@@ -413,15 +417,15 @@ fn open_inet(
     let external = inherited.is_some();
     let socket = match inherited {
         Some(owned) => Socket::from(owned),
-        None => Socket::new(
-            domain(&endpoint.address),
-            if endpoint.datagram {
+        None => netns::within(options.netns.as_deref(), || {
+            let kind = if endpoint.datagram {
                 Type::DGRAM
             } else {
                 Type::STREAM
-            },
-            mptcp_protocol(endpoint.mptcp),
-        )
+            };
+            let protocol = mptcp_protocol(endpoint.mptcp);
+            Socket::new(domain(&endpoint.address), kind, protocol)
+        })
         .map_err(cannot_create)?,
     };
     prepare(&socket, options)?;
@@ -635,7 +639,8 @@ fn create_unix(
     } else {
         Type::STREAM
     };
-    let socket = Socket::new(Domain::UNIX, kind, None).map_err(|e| {
+    let netns = options.netns.as_deref();
+    let socket = netns::within(netns, || Socket::new(Domain::UNIX, kind, None)).map_err(|e| {
         Failure(
             FATAL_ALERT,
             format!("cannot create receiving socket ({})", sys::error_text(&e)),

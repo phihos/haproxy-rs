@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bitflags::bitflags;
 use hap_core::addr::ParsedAddr;
+use hap_core::netns::Netns;
 use hap_sample::logformat::LogFormat;
 
 /// `observe`
@@ -171,7 +172,7 @@ pub enum Namespace {
     Default,
     /// `*`: that of the connection.
     FromProxyProtocol,
-    Named(Vec<u8>),
+    Named(Arc<Netns>),
 }
 
 /// The `resolve-*` options.

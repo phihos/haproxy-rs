@@ -383,7 +383,8 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {
-        hap_net::is_local(addr)
+        let listener = self.shared.listeners.get(self.session.socket);
+        hap_net::is_local(listener.and_then(|l| l.netns.as_deref()), addr)
     }
 
     fn term_events(&self) -> Option<[Option<TermLog>; 7]> {

@@ -10,6 +10,7 @@ use super::{AccessLevel, BindLine, BindShards, Error, Options, SeverityOutput, r
 use crate::global::MAX_THREADS;
 use crate::proxy::server::MUXES;
 use crate::sections::namespaces::opens;
+use hap_core::netns::Netns;
 
 pub(super) fn level(
     _: &mut Options,
@@ -665,11 +666,19 @@ pub(super) fn namespace(
     value: &[u8],
 ) -> Result<(), Error> {
     let value = required(word, value, "namespace id")?;
-    let path = [b"/var/run/netns/", value].concat();
-    if !opens(crate::tls::read(options.system, &path)) {
-        options.alert(&[b"Cannot open namespace '", value, b"'."]);
-        return Err(Error::Unexplained);
-    }
-    bind.namespace = Some(value.to_vec());
+    let netns = match options.netns(value) {
+        Some(netns) => netns,
+        None => {
+            let path = [b"/var/run/netns/", value].concat();
+            if !opens(crate::tls::read(options.system, &path)) {
+                options.alert(&[b"Cannot open namespace '", value, b"'."]);
+                return Err(Error::Unexplained);
+            }
+            let netns = Netns::new(value);
+            options.opened.push(netns.clone());
+            netns
+        }
+    };
+    bind.namespace = Some(netns);
     Ok(())
 }

@@ -175,8 +175,6 @@ fn keywords_left_out_are_noted() {
         let name = line.split(' ').next().unwrap_or_default();
         assert!(!lines("global").iter().any(|l| l == name), "{name}");
     }
-    let server = |option: &str| format!("{proxy}backend b\n server s 127.0.0.1:1 {option}\n");
-    assert!(!noted(&server("namespace x")).0.is_empty());
     let bind = |option: &str| format!("{proxy}frontend f\n bind :80 {option}\n");
     for option in ["cc reno", "nice 1", "tcp-ss 1", "idle-ping 1s"] {
         assert!(!noted(&bind(option)).0.is_empty(), "{option}");

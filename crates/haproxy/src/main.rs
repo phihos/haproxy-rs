@@ -440,6 +440,7 @@ fn finish(
         mailers: std::mem::take(&mut parser.sections.mailers.sections),
         peers: std::mem::take(&mut parser.sections.peers),
         resolvers: std::mem::take(&mut parser.sections.resolvers),
+        netns: std::mem::take(&mut parser.sections.namespaces.entries),
         env,
         unserved: &parser.unserved,
         lua: parser.lua.take(),

@@ -325,6 +325,7 @@ fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> Bi
         tfo: line.tfo,
         tcp_user_timeout: line.tcp_user_timeout,
         max_fd,
+        netns: line.namespace.clone(),
         ..BindOptions::default()
     }
 }

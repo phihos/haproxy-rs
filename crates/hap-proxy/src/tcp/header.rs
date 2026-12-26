@@ -7,6 +7,7 @@ use hap_net::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 use hap_tls::x509;
 
 use crate::log;
+use crate::server;
 use crate::stream::Stream;
 
 const PP2_TYPE_AUTHORITY: u8 = 0x02;
@@ -23,6 +24,8 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
     if !options.contains(ProxyProtocol::V2) {
         return make_proxy_v1(addresses, limit);
     }
+    // Sent whatever the options say, if the connection has one.
+    let netns = server::connect::client_netns(stream);
     let values: Vec<(u8, Option<Vec<u8>>)> = server
         .settings
         .tlvs
@@ -84,7 +87,7 @@ pub fn build(server: &Server, stream: &mut Stream<'_>) -> Option<Vec<u8>> {
                 }
             }),
         }),
-        netns: None,
+        netns: netns.as_deref().map(|n| n.name.as_slice()),
     };
     make_proxy_v2(&header, limit)
 }

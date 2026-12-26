@@ -7,11 +7,12 @@ use std::os::fd::RawFd;
 use std::sync::Arc;
 
 use hap_config::global::Global;
-use hap_config::proxy::server::{ServerSettings, UseSource};
+use hap_config::proxy::server::{Namespace, ServerSettings, UseSource};
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::{Address, ParsedAddr};
 use hap_core::ip::parse_ipv4_unchecked;
-use hap_net::{ConnectError, ConnectOptions, PortRange, Priority, SourceBind, Transparent};
+use hap_core::netns::Netns;
+use hap_net::{ConnectError, ConnectOptions, PortRange, Priority, SourceBind, Transparent, tlv};
 use hap_sample::logformat::LogAddress;
 
 use super::state::ServerState;
@@ -183,8 +184,28 @@ pub(crate) fn options(
         rcvbuf: size(tune.server_rcvbuf),
         notsent_lowat: size(tune.server_notsent_lowat),
         max_fd,
+        netns: match &settings.namespace {
+            Namespace::Named(netns) => Some(netns.clone()),
+            // `*` without a client's connection is our own namespace.
+            Namespace::Default | Namespace::FromProxyProtocol => None,
+        },
         ..ConnectOptions::default()
     }
+}
+
+/// The namespace of the client's connection (`conn->proxy_netns`): the one a
+/// PROXY protocol header has named last of those the configuration knows,
+/// else that of the `bind` line.
+pub(crate) fn client_netns(stream: &Stream<'_>) -> Option<Arc<Netns>> {
+    // What an SPOE agent is talked to with has no client.
+    if stream.shared.proxies[stream.backend].mode == Mode::Spop {
+        return None;
+    }
+    let session = &stream.session;
+    let known = |name: &[u8]| stream.shared.netns.iter().find(|n| n.name == name);
+    let mut told = session.tlvs.iter().rev().filter(|t| t.kind == tlv::NETNS);
+    told.find_map(|t| known(&t.value).cloned())
+        .or_else(|| stream.shared.listeners.get(session.socket)?.netns.clone())
 }
 
 /// [`options`] for a server of a backend.

@@ -1,11 +1,13 @@
 //! The options which rules set on the socket of a connection while it is
 //! served. C: connection.h: conn_set_tos, conn_set_mark; sock.h
 
+use hap_core::netns::Netns;
 use hap_core::term_events::{Place, SharedTermLog, TermLog};
 use std::net::IpAddr;
 use std::os::fd::RawFd;
 use std::sync::{Mutex, PoisonError};
 
+use crate::netns;
 use crate::sys;
 
 /// The socket of a connection which the holder keeps open. What the system
@@ -112,9 +114,9 @@ impl SocketOptions {
 /// Whether `addr` is an address of this machine: one which a datagram socket
 /// can be bound and connected to (`addr_is_local`). `None` if the system does
 /// not say.
-pub fn is_local(addr: IpAddr) -> Option<bool> {
+pub fn is_local(netns: Option<&Netns>, addr: IpAddr) -> Option<bool> {
     let any_port = std::net::SocketAddr::new(addr, 0);
-    match std::net::UdpSocket::bind(any_port) {
+    match netns::within(netns, || std::net::UdpSocket::bind(any_port)) {
         Ok(socket) => Some(socket.connect(any_port).is_ok()),
         Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable => Some(false),
         Err(_) => None,
@@ -127,8 +129,8 @@ mod local_tests {
 
     #[test]
     fn addresses_of_this_machine() {
-        assert_eq!(is_local("127.0.0.1".parse().expect("address")), Some(true));
+        assert_eq!(is_local(None, "127.0.0.1".parse().expect("address")), Some(true));
         // Of documentation: no machine has it.
-        assert_eq!(is_local("192.0.2.1".parse().expect("address")), Some(false));
+        assert_eq!(is_local(None, "192.0.2.1".parse().expect("address")), Some(false));
     }
 }

@@ -17,7 +17,7 @@ use crate::transport::Transport;
 pub(crate) const SIGNATURE: &[u8; 12] = b"\r\n\r\n\0\r\nQUIT\n";
 pub(crate) const HEADER_LEN: usize = 16;
 
-pub(crate) mod tlv {
+pub mod tlv {
     pub const ALPN: u8 = 0x01;
     pub const AUTHORITY: u8 = 0x02;
     pub const CRC32C: u8 = 0x03;
