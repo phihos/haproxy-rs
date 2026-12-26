@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Messages only traffic or the CLI says, of rules, tables and filters: each case on both binaries, side by side.
+
+    runtime_messages.py <reference haproxy> <our haproxy> [case...] [-v]
+
+A case is a configuration ({d} a directory of its own, {p} the frontend's port, {p2} a free one) and what is sent: raw
+requests (python escapes), `cli:<command>` to the socket {d}/s.sock, `sleep:<seconds>`. Answers, standard output and standard
+error are compared with ports, pointers and times masked.
+"""
+import subprocess, sys, socket, time, tempfile, os, re, difflib
+def port():
+    s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
+def run(exe, cfg, reqs):
+    d=tempfile.mkdtemp(prefix="rules-rt-")
+    p,p2=port(),port()
+    open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
+    out=open(d+"/out","w+")
+    h=subprocess.Popen([exe,"-db","-f",d+"/c.cfg"],stdout=out,stderr=out)
+    for i in range(200):
+        try: socket.create_connection(("127.0.0.1",p),0.2).close(); break
+        except OSError:
+            if h.poll() is not None: break
+            time.sleep(0.02)
+    time.sleep(0.1)
+    res=[]
+    for r in reqs:
+        try:
+            if r.startswith("cli:"):
+                s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(d+"/s.sock"); s.sendall(r[4:].encode()+b"\n")
+            elif r.startswith("sleep:"):
+                time.sleep(float(r[6:])); continue
+            else:
+                s=socket.create_connection(("127.0.0.1",p),3); s.settimeout(3)
+                s.sendall(r.encode().decode("unicode_escape").encode("latin1"))
+            data=b""
+            while True:
+                b=s.recv(65536)
+                if not b: break
+                data+=b
+                if len(data)>100000: break
+            res.append(data.decode("latin1"))
+        except Exception as e:
+            res.append(type(e).__name__)
+        time.sleep(0.05)
+    time.sleep(0.2); h.terminate()
+    try: h.wait(3)
+    except: h.kill(); h.wait()
+    out.seek(0); log=out.read()
+    text="\n".join(res)+"\n--- log\n"+log
+    text=text.replace(d,"{d}").replace(str(p),"{p}").replace(str(p2),"{p2}")
+    for a,b in [(r"\(\d+\)","(PID)"),(r"0x[0-9a-f]{6,}","P"),(r"127\.0\.0\.1:\d+","ADDR"),(r"/\S*/haproxy\b","HAPROXY"),(r"\d\d/\w{3}/\d{4}:[\d:.]+","DATE"),(r"date: .*","date: D"),(r"\b\d+/\d+/\d+/\d+/\d+\b","T")]:
+        text=re.sub(a,b,text)
+    import shutil; shutil.rmtree(d)
+    return text
+
+
+HEAD = """global
+    log stdout format raw local0
+    stats socket {d}/s.sock level admin
+defaults
+    mode http
+    log global
+    timeout client 1s
+    timeout server 1s
+    timeout connect 1s
+"""
+CASES = {}
+# stick_table.c: an expression of sc-set-gpt, sc-set-gpt0 and sc-add-gpc which gives nothing
+CASES["sc-expression-without-value"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    http-request track-sc0 src table t
+    http-request sc-set-gpt(1,0) req.hdr(x),mul(1)
+    http-request sc-set-gpt0(0) req.hdr(x)
+    http-request sc-add-gpc(1,0) req.hdr(y)
+    http-request sc-set-gpt(9,0) req.hdr(x)
+    http-response sc-add-gpc(0,0) res.hdr(x)
+    http-after-response sc-set-gpt(2,0) res.hdr(x)
+    http-request return status 200
+backend t
+    stick-table type ip size 10 store gpc(2),gpt(3)
+""", ["GET / HTTP/1.0\\r\\n\\r\\n", "GET / HTTP/1.0\\r\\nx: 3\\r\\ny: 4\\r\\n\\r\\n", "cli:show table t"])
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "-v"]
+    ref, ours, names = args[0], args[1], args[2:]
+    differ = 0
+    for name, (cfg, reqs) in CASES.items():
+        if names and name not in names:
+            continue
+        a, b = run(os.path.abspath(ref), cfg, reqs), run(os.path.abspath(ours), cfg, reqs)
+        d = list(difflib.unified_diff(a.split("\n"), b.split("\n"), "ref", "ours", lineterm="", n=2))
+        differ += bool(d)
+        print(name, "DIFFERS" if d else "same")
+        for line in d:
+            print("  " + line)
+        if "-v" in sys.argv:
+            print(a)
+    sys.exit(differ > 0)
+
+
+if __name__ == "__main__":
+    main()
