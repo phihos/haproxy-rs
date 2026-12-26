@@ -102,6 +102,9 @@ enum Phase {
 struct Stream {
     /// What the application wrote and the stream has not taken yet.
     rx: Vec<u8>,
+    /// Something has happened since the stream last looked, or it has more
+    /// than it could take.
+    news: bool,
     parser: Parser,
     /// The empty STDIN record has been queued.
     sent_end: bool,

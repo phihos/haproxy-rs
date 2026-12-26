@@ -152,12 +152,14 @@ impl Conn {
                 let Some(status) = status else {
                     // It stays here until the stream has gone.
                     stream.error = true;
+                    stream.news = true;
                     stream.readable.notify_one();
                     self.held_up = true;
                     return false;
                 };
                 stream.received_end = true;
                 stream.closed = true;
+                stream.news = true;
                 stream.status = status;
                 stream.readable.notify_one();
                 self.skip(record, input)
@@ -181,6 +183,7 @@ impl Conn {
             let done = self.skip(record, input);
             if done && let Some(stream) = self.streams.get_mut(&record.header.id) {
                 stream.received_end = true;
+                stream.news = true;
                 stream.readable.notify_one();
             }
             return done;
@@ -198,6 +201,7 @@ impl Conn {
             return false;
         }
         stream.rx.extend_from_slice(&input[..taken]);
+        stream.news = true;
         input.drain(..taken);
         stream.readable.notify_one();
         let record = Record {

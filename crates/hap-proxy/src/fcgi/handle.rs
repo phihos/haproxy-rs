@@ -236,6 +236,7 @@ impl Handle {
         let options = options(&self.server, conn);
         let stream = Stream {
             rx: Vec::new(),
+            news: false,
             parser: Parser::fcgi_response(options, method, version_11),
             sent_end: ended,
             received_end: false,
@@ -332,6 +333,7 @@ impl Handle {
         };
         let held = message.used();
         let mut stuck = true;
+        stream.news = false;
         if !stream.parser.is_done() && !stream.rx.is_empty() {
             let room = limit.saturating_sub(held);
             let Ok(parsed) = stream.parser.parse(&mut stream.rx, message, room) else {
@@ -339,6 +341,7 @@ impl Handle {
             };
             stream.rx.drain(..parsed.consumed);
             stuck = parsed.consumed == 0 && !parsed.congested;
+            stream.news = !stuck && !stream.rx.is_empty();
             if parsed.consumed != 0 {
                 conn.wake.notify_one();
             }
@@ -356,7 +359,9 @@ impl Handle {
             .set((stream.parser.flags(), stream.parser.body_len()));
         if something {
             Taken::Something
-        } else if !done && (stream.error || stuck && (stream.received_end || over)) {
+        } else if !done && (stream.error || stream.rx.is_empty() && (stream.closed || over)) {
+            // As in C part of a head or of a chunk which is left keeps the
+            // end from the stream, which waits for its `timeout server`.
             Taken::Failed
         } else {
             Taken::Nothing
@@ -368,7 +373,7 @@ impl Handle {
     fn arrived(&self) -> Option<Arc<Notify>> {
         let conn = self.link.borrow();
         let stream = conn.streams.get(&self.id())?;
-        let waiting = stream.rx.is_empty() && !stream.received_end && !stream.error && !conn.over();
+        let waiting = !stream.news && !(stream.rx.is_empty() && conn.over());
         waiting.then(|| stream.readable.clone())
     }
 
@@ -403,7 +408,7 @@ impl Handle {
         let conn = self.link.borrow();
         conn.streams
             .get(&self.id())
-            .is_some_and(|s| !s.rx.is_empty())
+            .is_some_and(|s| !s.rx.is_empty() && s.news)
     }
 
     /// Whether the response is through.
