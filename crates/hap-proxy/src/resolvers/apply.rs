@@ -85,6 +85,12 @@ impl World for Servers<'_> {
             .settings
             .weight;
         let balancer = &self.shared.states[server.0].balancer;
+        // What it has already costs nothing (`srv_lb_status_changed()`); in
+        // its slowstart the same weight is worth more by now.
+        let now = self.shared.states[server.0].servers[server.1].settings();
+        if now.weight == weight && now.warming.is_none() {
+            return;
+        }
         // A static algorithm takes all of the weight or none of it.
         if weight == 0 || weight == initial || balancer.takes_any_weight() {
             crate::checks::command(self.shared, server, &[Change::Weight(weight)]);
