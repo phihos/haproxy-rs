@@ -71,6 +71,8 @@ def enclosing(lines, at):
 
 def is_write(line, column_end):
     rest = line[column_end:]
+    if "mem::take(" in line[:column_end] or "mem::replace(" in line[:column_end]:
+        return False
     return bool(
         re.match(r"\s*(=(?![=>])|\|=|&=|\+=|-=|:(?!:))", rest)
         or re.match(r"\.(push|insert|extend|add|push_back|get_or_insert\w*|clear|retain|truncate)\(", rest)
