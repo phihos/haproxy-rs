@@ -40,12 +40,16 @@ frontend f
  bind /%s/f.sock
  http-request deny if { hdr(a),map(m.map) -m found } { hdr(a),map_ip(i.map) -m found } { hdr(a) -f l.lst }
 '''%D.strip('/'))
-o=[]
+o=[]; p0=None
 for b in sys.argv[1:3]:
     with open('o','w') as f: p=subprocess.Popen([b,'-f','c.cfg'],stdout=f,stderr=subprocess.STDOUT)
     for _ in range(100):
         time.sleep(.05)
         if 'END\n' in open('o').read() or p.poll() is not None: break
+    if not o: p0=p.poll()
     p.kill(); p.wait(); o.append(re.sub(r'\(\d+\)','',open('o').read()).split('\n'))
 x=[(a,b) for a,b in zip(*o) if a!=b and 'path to' not in a and 'version' not in a and 'main()' not in a]
 print('seed',seed,len(o[0]),len(o[1]),'END' in o[0],'differ',len(x),x[:3], sum('attempt' in l for l in o[0]))
+# The point: the reference's task made all its calls.
+import json
+print('SAMPLE '+json.dumps({'cases':[seed],'reached':[seed] if 'END' in o[0] else [],'differ':[seed] if x or len(o[0])!=len(o[1]) else [],'crashed':[seed] if (p0 or 0)<0 else []}))

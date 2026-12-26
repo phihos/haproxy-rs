@@ -11,6 +11,7 @@ keys are not differences; scripts must not print them.
 """
 import concurrent.futures
 import glob
+import json
 import os
 import random
 import re
@@ -22,7 +23,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import liblua  # noqa: E402
 
-OURS = os.path.join(ROOT, "target/release/examples/lua-run")
+OURS = os.environ.get("LUA_RUN", os.path.join(ROOT, "target/release/examples/lua-run"))
 TOKENS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local",
           "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "+", "-", "*", "/", "//", "%",
           "^", "#", "&", "~", "|", "<<", ">>", "==", "~=", "<=", ">=", "<", ">", "=", "(", ")", "{", "}", "[", "]",
@@ -277,6 +278,9 @@ def normalize(out):
     return out
 
 
+REACHED, CRASHED = set(), set()
+
+
 def check(source):
     data = source.encode("latin-1", "replace")
     try:
@@ -284,7 +288,9 @@ def check(source):
     except subprocess.TimeoutExpired:
         return None
     if b"exit " in want[-12:]:
+        CRASHED.add(source)
         return None
+    REACHED.add(source)
     with tempfile.NamedTemporaryFile(suffix=".lua") as f:
         f.write(data)
         f.flush()
@@ -313,7 +319,8 @@ def main():
         sources = [make(rng) for _ in range(count)]
     liblua.LIMIT = 5
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        differences = [d for d in pool.map(check, sources) if d]
+        results = list(pool.map(check, sources))
+    differences = [d for d in results if d]
     seen = set()
     for source, want, got in sorted(differences, key=lambda d: len(d[0])):
         # One smallest case for each pair of first differing lines.
@@ -330,6 +337,10 @@ def main():
         if len(seen) >= 12:
             break
     print(f"{len(differences)} of {count} differ, {len(seen)} kinds shown")
+    # The point: liblua ran the script to its end.
+    print("SAMPLE " + json.dumps({"cases": list(range(count)), "reached": [n for n, s in enumerate(sources) if s in REACHED],
+                                  "differ": [n for n, r in enumerate(results) if r],
+                                  "crashed": [n for n, s in enumerate(sources) if s in CRASHED]}))
 
 
 if __name__ == "__main__":
