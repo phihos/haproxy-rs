@@ -135,3 +135,4 @@
 {"item": "server-state", "refusals": {}, "lesson": "writing the file with one program and reading it with the other, in all four pairs, checked the format and the use of it in one test"}
 {"item": "resolvers-details", "refusals": {}, "lesson": "a cost which grows with the number of servers was found by a run with 5000 of them; the review raised the share of state changes to half and went through every balancing mode in 20 seconds"}
 {"item": "pattern-cache", "refusals": {}, "lesson": "a load test whose default method never reached the new code looked fine; the report named the method that does, and the random test repeats a few values so that the cache is hit"}
+{"item": "namespaces", "refusals": {}, "lesson": "a lab inside unshare -m -n needed no ip command and left nothing behind; a synchronous closure with a guard made the way back provable"}
