@@ -160,7 +160,42 @@ impl Table {
     }
 }
 
+/// An entry an update from a peer has changed, which has yet to take its place
+/// among the updates. It does not hold the entry: a full table may drop it, and
+/// then it takes none.
+pub struct Later {
+    table: Arc<Table>,
+    entry: Arc<Entry>,
+}
+
+impl Later {
+    /// `stktable_add_pend_updates`
+    pub fn place(self) {
+        let bucket = self.table.buckets[usize::from(self.entry.bucket)].read();
+        // The lock keeps it in the table while it is placed.
+        let found = bucket.keys.get(&self.entry.key[..]);
+        if found.is_some_and(|found| Arc::ptr_eq(&found.0, &self.entry)) {
+            self.table.updated_there(&self.entry);
+        }
+    }
+}
+
 impl EntryRef {
+    /// Like [`EntryRef::touch_remote`], but an entry which has no place yet is
+    /// given back, to be placed later: a lesson written meanwhile does not have
+    /// it.
+    pub fn touch_remote_later(&self) -> Option<Later> {
+        self.table.sync.get()?;
+        if self.entry.update_state.load(Ordering::Acquire) & PLACED != 0 {
+            self.table.updated_there(&self.entry);
+            return None;
+        }
+        Some(Later {
+            table: self.table.clone(),
+            entry: self.entry.clone(),
+        })
+    }
+
     /// A peer is being sent the entry (`seen`): its next change takes a new
     /// place.
     pub fn shown_to_peer(&self) {
@@ -250,6 +285,19 @@ mod tests {
         // A change made here brings it back.
         a.touch(1);
         assert_eq!(order(&table), [(2, b"a".to_vec())]);
+    }
+
+    #[test]
+    fn placed_later_unless_it_has_left() {
+        let table = table(&Arc::new(AtomicU32::new(0)));
+        let first = entry(&table, b"a").touch_remote_later().expect("new");
+        let gone = entry(&table, b"b").touch_remote_later().expect("new");
+        assert!(order(&table).is_empty());
+        assert!(entry(&table, b"b").kill());
+        first.place();
+        gone.place();
+        assert_eq!(order(&table), [(HALF + 1, b"a".to_vec())]);
+        assert!(entry(&table, b"a").touch_remote_later().is_none());
     }
 
     #[test]

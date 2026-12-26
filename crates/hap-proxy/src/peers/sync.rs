@@ -326,6 +326,7 @@ fn stopping(
     let holds = || section.holds.load(Ordering::Acquire);
     let release = || {
         if section.holds.swap(false, Ordering::AcqRel) {
+            section.released.store(true, Ordering::Release);
             shared.jobs.fetch_sub(1, Ordering::AcqRel);
             shared.released.notify_waiters();
         }

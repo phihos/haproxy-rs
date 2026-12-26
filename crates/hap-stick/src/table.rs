@@ -28,7 +28,7 @@ const AT_ONCE: usize = 100;
 
 /// An entry in the set of a bucket, ordered by its key.
 #[derive(Debug)]
-struct ByKey(Arc<Entry>);
+pub(crate) struct ByKey(pub(crate) Arc<Entry>);
 
 impl Borrow<[u8]> for ByKey {
     fn borrow(&self) -> &[u8] {
@@ -60,8 +60,8 @@ impl Ord for ByKey {
 type Place = (u32, u64);
 
 #[derive(Debug, Default)]
-struct Bucket {
-    keys: BTreeSet<ByKey>,
+pub(crate) struct Bucket {
+    pub(crate) keys: BTreeSet<ByKey>,
     queue: BTreeMap<Place, Arc<Entry>>,
 }
 
@@ -103,7 +103,7 @@ pub struct Table {
     settings: Settings,
     layout: Layout,
     seed: u32,
-    buckets: Box<[RwLock<Bucket>]>,
+    pub(crate) buckets: Box<[RwLock<Bucket>]>,
     /// Entries, those being made included (`current`).
     used: AtomicU32,
     /// Numbers the places in the queues.

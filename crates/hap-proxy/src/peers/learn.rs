@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use hap_core::freq::{FreqCtr, tick};
-use hap_stick::{DataType, EntryRef, Key, KeyType, KeyValue, Kind, Table};
+use hap_stick::{DataType, EntryRef, Key, KeyType, KeyValue, Kind, Later, Table};
 
 use super::dict::ENTRIES;
 use super::teach::net_key_type;
@@ -320,6 +320,7 @@ pub(super) fn update(
     timed: bool,
     body: &[u8],
     now: u32,
+    later: &mut Vec<Later>,
 ) -> Result<(), Malformed> {
     let Some(at) = peer.remote_table else {
         return Ok(());
@@ -364,7 +365,7 @@ pub(super) fn update(
         false,
         now,
     ) {
-        entry.touch_remote();
+        later.extend(entry.touch_remote_later());
         return Err(error);
     }
     let other = shared
@@ -372,9 +373,11 @@ pub(super) fn update(
         .as_ref()
         .filter(|to| !Arc::ptr_eq(to, table))
         .and_then(|to| written_to(to, entry.key(), now));
-    let learnt = |entry: &EntryRef| {
+    // C orders what it learns in a task of its own, which runs once the
+    // session yields.
+    let mut learnt = |entry: &EntryRef| {
         entry.expire_at(tick::add(now, expire));
-        entry.touch_remote();
+        later.extend(entry.touch_remote_later());
         // At least the peer which sent it has it.
         entry.shown_to_peer();
     };
@@ -391,7 +394,7 @@ pub(super) fn update(
             now,
         );
         if result.is_err() {
-            other.touch_remote();
+            later.extend(other.touch_remote_later());
             return result;
         }
         learnt(&other);
@@ -406,12 +409,13 @@ pub(super) fn table_message(
     kind: u8,
     body: &[u8],
     now: u32,
+    later: &mut Vec<Later>,
 ) -> Result<(), Malformed> {
     match kind {
-        wire::UPDATE => update(section, peer, true, false, body, now),
-        wire::INC_UPDATE => update(section, peer, false, false, body, now),
-        wire::UPDATE_TIMED => update(section, peer, true, true, body, now),
-        wire::INC_UPDATE_TIMED => update(section, peer, false, true, body, now),
+        wire::UPDATE => update(section, peer, true, false, body, now, later),
+        wire::INC_UPDATE => update(section, peer, false, false, body, now, later),
+        wire::UPDATE_TIMED => update(section, peer, true, true, body, now, later),
+        wire::INC_UPDATE_TIMED => update(section, peer, false, true, body, now, later),
         wire::DEFINE => definition(section, peer, body),
         wire::SWITCH => switch(peer, body),
         wire::ACK => acknowledgement(peer, body),

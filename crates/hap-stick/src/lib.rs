@@ -54,6 +54,7 @@ mod values;
 pub use entry::EntryRef;
 pub use key::{Key, KeyValue};
 pub use ops::{Counter, Event};
+pub use sync::Later;
 pub use settings::{DataType, KeyType, Kind, ServerKeyType, Settings, Store};
 pub use table::Table;
 pub use values::Values;

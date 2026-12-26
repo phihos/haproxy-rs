@@ -8,6 +8,7 @@ use std::time::Duration;
 use hap_core::freq::tick;
 use hap_core::number::strtol;
 use hap_net::{ConnectOptions, Transport, connect};
+use hap_stick::Later;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
@@ -472,7 +473,8 @@ enum Turn {
     Held,
 }
 
-/// Takes the messages received and writes what there is to write.
+/// Takes the messages received and writes what there is to write. What has been
+/// learnt takes its place among the updates only afterwards.
 fn turn(
     shared: &Shared,
     section: &Section,
@@ -480,6 +482,27 @@ fn turn(
     id: u64,
     input: &mut Input,
     out: &mut Output,
+) -> Turn {
+    let mut later = Vec::new();
+    let outcome = exchange(shared, section, at, id, input, out, &mut later);
+    if !later.is_empty() {
+        for entry in later {
+            entry.place();
+        }
+        // Other peers may be taught them.
+        section.wake.notify_one();
+    }
+    outcome
+}
+
+fn exchange(
+    shared: &Shared,
+    section: &Section,
+    at: usize,
+    id: u64,
+    input: &mut Input,
+    out: &mut Output,
+    later: &mut Vec<Later>,
 ) -> Turn {
     let now = crate::stick::now(shared.clock);
     let config = &section.peers[at];
@@ -537,7 +560,7 @@ fn turn(
                         _ => {}
                     },
                     wire::STICKTABLE => {
-                        if learn::table_message(section, peer, kind, body, now).is_err() {
+                        if learn::table_message(section, peer, kind, body, now, later).is_err() {
                             return Turn::End(End::Protocol);
                         }
                     }
@@ -552,7 +575,6 @@ fn turn(
         }
     }
     input.buffer.drain(..used);
-    // Once for all the entries learnt, which other peers may be taught.
     if taken != 0 {
         section.wake.notify_one();
     }

@@ -228,6 +228,8 @@ pub(crate) struct Section {
     pub(super) state: Mutex<State>,
     /// A soft stop waits for this section.
     pub(super) holds: AtomicBool,
+    /// The stopping process needs the tables no more (`refcnt`).
+    pub(super) released: AtomicBool,
     /// `PR_FL_PAUSED` of its frontend.
     pub(crate) paused: AtomicBool,
     /// Wakes the task of the section.
@@ -493,6 +495,7 @@ impl Section {
             }),
             wake,
             holds: AtomicBool::new(false),
+            released: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             connections: Arc::default(),
             max_connections,

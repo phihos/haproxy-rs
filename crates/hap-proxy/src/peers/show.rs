@@ -7,6 +7,7 @@
 
 use std::fmt::Write;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hap_core::freq::tick;
 use hap_core::time::human_time;
@@ -187,7 +188,7 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
             text,
             "\n          {} local_id={} remote_id={} flags=0x{:x} remote_data=0x{:x}\
              \n              last_acked={} last_pushed={} last_get={} teaching_origin={} update={}\
-             \n              table:{} id={} update={} localupdate={} refcnt=1",
+             \n              table:{} id={} update={} localupdate={} refcnt={}",
             address(state),
             state.local_id,
             state.remote_id,
@@ -202,6 +203,7 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
             table_of(section, state),
             table.last_update(),
             table.local_update(),
+            u32::from(!section.released.load(Ordering::Acquire)),
         );
         out.extend_from_slice(text.as_bytes());
         if !dictionary {
