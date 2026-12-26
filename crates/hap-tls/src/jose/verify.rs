@@ -5,9 +5,11 @@ use crypto_bigint::{BoxedUint, NonZero, Odd};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
+use super::curve::{self, Parameters, Params};
 use super::{EcCurve, fixed};
-use crate::x509::der::{self, Der, context};
-use crate::x509::{Algorithm, Curve};
+use crate::x509::Algorithm;
+use crate::x509::der::{self, Der, Value, context};
+use crypto_bigint::U704;
 
 /// The largest modulus OpenSSL computes with (`OPENSSL_RSA_MAX_MODULUS_BITS`
 /// and the like of DSA).
@@ -86,9 +88,14 @@ enum Kind {
         e: Vec<u8>,
         restriction: Option<Restriction>,
     },
+    /// On a curve of one of the curve crates.
     Ec {
         curve: EcCurve,
         point: Vec<u8>,
+    },
+    Weierstrass {
+        curve: Box<Params>,
+        point: (U704, U704),
     },
     Dsa {
         p: Vec<u8>,
@@ -100,6 +107,30 @@ enum Kind {
     Other,
     /// An elliptic curve that cannot be computed with here.
     Curve,
+}
+
+/// An elliptic curve key. `None` if OpenSSL would not load it either.
+fn elliptic(parameters: Value, point: &[u8]) -> Option<Kind> {
+    Some(match curve::parameters(parameters)? {
+        Parameters::Prime { named, params } => {
+            let at = params.decode(point)?;
+            match named.map(EcCurve::of) {
+                Some(curve) if !matches!(curve, EcCurve::Other(_)) => Kind::Ec {
+                    curve,
+                    point: params.encode(&at.0, &at.1)?,
+                },
+                _ => Kind::Weierstrass {
+                    curve: Box::new(params),
+                    point: at,
+                },
+            }
+        }
+        Parameters::Binary => Kind::Curve,
+        Parameters::Sm2(params) => {
+            params.decode(point)?;
+            Kind::Other
+        }
+    })
 }
 
 /// A public key.
@@ -177,14 +208,7 @@ impl VerifyKey {
                 };
                 Kind::RsaPss { n, e, restriction }
             }
-            Algorithm::Ec(curve) => match EcCurve::of(curve) {
-                Some(curve) => Kind::Ec {
-                    curve,
-                    point: key.to_vec(),
-                },
-                None if curve == Curve::P224 || curve == Curve::Other => Kind::Curve,
-                None => Kind::Other,
-            },
+            Algorithm::Ec(_) => elliptic(parameters?, key)?,
             Algorithm::Dsa => {
                 let [p, q, g] = integers(parameters?.whole)?;
                 let y = Der::new(key).expect(der::INTEGER).ok()?.content;
@@ -246,6 +270,10 @@ impl VerifyKey {
                 pss(n, e, hash, &digest, signature, exact)
             }
             (Kind::Ec { curve, point }, Scheme::Ecdsa) => ecdsa(*curve, point, &digest, signature),
+            (Kind::Weierstrass { curve, point }, Scheme::Ecdsa) => {
+                let (r, s) = signature.split_at(signature.len() / 2);
+                curve.verify(point, &digest, r, s)
+            }
             (Kind::Dsa { p, q, g, y }, Scheme::Ecdsa) => dsa([p, q, g, y], &digest, signature),
             _ => false,
         }
@@ -421,6 +449,7 @@ fn ecdsa(curve: EcCurve, point: &[u8], digest: &[u8], signature: &[u8]) -> bool 
         EcCurve::P384 => verify_with!(p384, point, digest, signature),
         EcCurve::P521 => verify_with!(p521, point, digest, signature),
         EcCurve::Secp256k1 => verify_with!(k256, point, digest, signature),
+        EcCurve::Other(_) => false,
     }
 }
 

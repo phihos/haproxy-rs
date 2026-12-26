@@ -7,6 +7,7 @@ use hap_core::msg;
 use hap_core::number::is_space;
 use hap_lua::api::States;
 
+use crate::certificates;
 use crate::cond::{self, Facts};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::env::Environment;
@@ -17,7 +18,7 @@ use crate::proxy::{self, Proxies, Proxy};
 use crate::registry;
 use crate::sections::{Sections, loggers};
 use crate::text::{c_str, cat};
-use crate::unserved::Unserved;
+use crate::unserved::{Setting, Unserved};
 
 /// Initial size of the line buffer (`LINESIZE`), doubled as needed.
 pub(crate) const LINE_SIZE: usize = 2048;
@@ -310,9 +311,15 @@ impl Parser {
         );
         // A `peers` section nothing is done with is not missed by a start.
         // A signature of such a key would be judged wrong.
+        // One which a converter named has its line already.
         if let Some(name) = self.global.tls.store.jwt_unsupported() {
-            let what = [&b"the elliptic curve of the JWT key of "[..], name].concat();
-            self.unserved.add(&what, b"configuration", 0);
+            let what = certificates::unsupported_key(name);
+            let named = |s: &Setting| s.keyword == what;
+            if !self.unserved.settings().iter().any(named)
+                && !self.proxies.sample.unserved.settings().iter().any(named)
+            {
+                self.unserved.add(&what, b"configuration", 0);
+            }
         }
         // ACLs and maps have compiled their patterns by now.
         for file in self.proxies.sample.patterns.files() {

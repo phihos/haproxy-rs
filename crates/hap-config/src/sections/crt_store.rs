@@ -247,6 +247,7 @@ fn load(context: &mut Context, statement: &Statement) -> ErrorCode {
     let store = &mut context.global.tls.store;
     let mut notices = Vec::new();
     let mut reports = Vec::new();
+    let unsupported = store.jwt_unsupported().is_some();
     let added = store.crt_store_load(
         &files,
         &name,
@@ -259,6 +260,15 @@ fn load(context: &mut Context, statement: &Statement) -> ErrorCode {
         context.diag.notice(certificates::message(&notice));
     }
     certificates::say(context.diag, reports);
+    // A start is refused for it, at this line.
+    if let (false, Some(name)) = (unsupported, context.global.tls.store.jwt_unsupported()) {
+        let what = certificates::unsupported_key(name);
+        context
+            .proxies
+            .sample
+            .unserved
+            .add(&what, context.file, context.line);
+    }
     match added {
         Ok(true) => {}
         Ok(false) => {

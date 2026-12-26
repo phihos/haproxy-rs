@@ -11,7 +11,6 @@ use super::{Environment, Report, Store};
 use crate::jose::{DecryptKey, JwtTree, VerifyKey};
 use crate::pem::Reader;
 use crate::x509::Certificate;
-use crate::x509::der::{self, Der};
 
 /// Whether there is a private key to decrypt with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,23 +127,15 @@ pub fn keys(
     )
 }
 
-/// A `SubjectPublicKeyInfo`: an algorithm and a bit string.
-fn is_public_key(data: &[u8]) -> bool {
-    Der::new(data)
-        .enter(der::SEQUENCE)
-        .and_then(|mut info| {
-            info.enter(der::SEQUENCE)?.expect(der::OID)?;
-            info.expect(der::BIT_STRING)
-        })
-        .is_ok()
-}
-
 /// The key `PEM_read_bio_PUBKEY()` finds.
 fn public_key(content: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::new(content);
     while let Ok(block) = reader.next_block() {
         if block.name == b"PUBLIC KEY" {
-            return is_public_key(&block.data).then_some(block.data);
+            // A point off its curve makes it no key.
+            return VerifyKey::from_spki(&block.data)
+                .is_some()
+                .then_some(block.data);
         }
     }
     None

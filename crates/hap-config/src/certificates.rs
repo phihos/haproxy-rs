@@ -91,6 +91,11 @@ pub(crate) fn say(diag: &mut Diagnostics, reports: Vec<Report>) {
     }
 }
 
+/// What a start refuses a key of an unsupported curve as.
+pub(crate) fn unsupported_key(name: &[u8]) -> Vec<u8> {
+    [&b"the elliptic curve of the JWT key of "[..], name].concat()
+}
+
 /// A message of the store without its last newline, which [`Diagnostics`]
 /// adds.
 ///

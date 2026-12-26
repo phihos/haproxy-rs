@@ -11,10 +11,11 @@ use rustls_pki_types::PrivateKeyDer;
 use sha1::Sha1;
 use sha2::Sha256;
 
+use super::curve::{self, Parameters, Params};
 use super::{EcCurve, fixed};
 use crate::store::key::PrivateKey;
 use crate::x509::Algorithm;
-use crate::x509::der::{self, Der, context};
+use crate::x509::der::{self, Der, Value, context};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RsaPadding {
@@ -34,8 +35,13 @@ pub struct RsaNumbers<'a> {
 
 enum Kind {
     Rsa(Box<rsa::PrivateKey>),
+    /// On a curve of one of the curve crates.
     Ec {
         curve: EcCurve,
+        scalar: Vec<u8>,
+    },
+    Weierstrass {
+        curve: Box<Params>,
         scalar: Vec<u8>,
     },
     /// A key with which nothing here can decrypt.
@@ -53,7 +59,7 @@ impl std::fmt::Debug for DecryptKey {
 
 impl Drop for DecryptKey {
     fn drop(&mut self) {
-        if let Kind::Ec { scalar, .. } = &mut self.0 {
+        if let Kind::Ec { scalar, .. } | Kind::Weierstrass { scalar, .. } = &mut self.0 {
             scalar.fill(0);
             std::hint::black_box(scalar);
         }
@@ -95,33 +101,46 @@ fn pkcs1(data: &[u8]) -> Option<Kind> {
     })
 }
 
+/// The private key of a curve given by its parameters.
+fn elliptic(parameters: Value, scalar: &[u8]) -> Option<Kind> {
+    let Parameters::Prime { named, params } = curve::parameters(parameters)? else {
+        return None;
+    };
+    Some(match named.map(EcCurve::of) {
+        Some(curve) if !matches!(curve, EcCurve::Other(_)) => Kind::Ec {
+            curve,
+            scalar: fixed(scalar, curve.size())?,
+        },
+        _ => Kind::Weierstrass {
+            scalar: fixed(scalar, params.scalar_size())?,
+            curve: Box::new(params),
+        },
+    })
+}
+
 /// An `ECPrivateKey`, with the curve it may or may not name.
-fn sec1(data: &[u8], curve: Option<EcCurve>) -> Option<Kind> {
+fn sec1(data: &[u8], outer: Option<Value>) -> Option<Kind> {
     let mut fields = Der::new(data).enter(der::SEQUENCE).ok()?;
     fields.expect(der::INTEGER).ok()?;
     let scalar = fields.expect(der::OCTET_STRING).ok()?.content;
-    let named = (fields.peek() == Some(context(0))).then(|| {
-        let mut inner = Der::new(fields.expect(context(0)).ok()?.content);
-        EcCurve::of(crate::x509::Curve::from_parameters(inner.any().ok()))
-    });
-    let curve = match named {
-        Some(named) => named?,
-        None => curve?,
+    let parameters = if fields.peek() == Some(context(0)) {
+        Der::new(fields.expect(context(0)).ok()?.content)
+            .any()
+            .ok()?
+    } else {
+        outer?
     };
-    Some(Kind::Ec {
-        curve,
-        scalar: fixed(scalar, curve.size())?,
-    })
+    elliptic(parameters, scalar)
 }
 
 fn pkcs8(data: &[u8]) -> Option<Kind> {
     let mut fields = Der::new(data).enter(der::SEQUENCE).ok()?;
     fields.expect(der::INTEGER).ok()?;
-    let (algorithm, _) = Algorithm::parse(fields.enter(der::SEQUENCE).ok()?).ok()?;
+    let (algorithm, parameters) = Algorithm::parse(fields.enter(der::SEQUENCE).ok()?).ok()?;
     let inner = fields.expect(der::OCTET_STRING).ok()?.content;
     match algorithm {
         Algorithm::Rsa => pkcs1(inner),
-        Algorithm::Ec(curve) => sec1(inner, EcCurve::of(curve)),
+        Algorithm::Ec(_) => sec1(inner, parameters),
         _ => None,
     }
 }
@@ -154,12 +173,19 @@ impl DecryptKey {
 
     /// The key of a JSON web key of type `EC`. `d` is absent in a public key.
     pub fn from_ec(curve: EcCurve, d: Option<&[u8]>) -> Option<DecryptKey> {
-        let kind = match d {
-            Some(d) => Kind::Ec {
+        let kind = match (curve, d) {
+            (EcCurve::Other(named), Some(d)) => {
+                let params = named.params();
+                Kind::Weierstrass {
+                    scalar: fixed(d, params.scalar_size())?,
+                    curve: Box::new(params),
+                }
+            }
+            (_, Some(d)) => Kind::Ec {
                 curve,
                 scalar: fixed(d, curve.size())?,
             },
-            None => Kind::Other,
+            (_, None) => Kind::Other,
         };
         Some(DecryptKey(kind))
     }
@@ -189,6 +215,12 @@ impl DecryptKey {
 
     /// `EVP_PKEY_derive()` with the uncompressed point of the peer.
     pub fn ecdh(&self, peer_curve: EcCurve, point: &[u8]) -> Option<Vec<u8>> {
+        if let Kind::Weierstrass { curve, scalar } = &self.0 {
+            if peer_curve.params()? != **curve {
+                return None;
+            }
+            return curve.agree(scalar, point);
+        }
         let Kind::Ec { curve, scalar } = &self.0 else {
             return None;
         };
@@ -201,6 +233,7 @@ impl DecryptKey {
             EcCurve::P384 => ecdh_with!(p384, scalar, point),
             EcCurve::P521 => ecdh_with!(p521, scalar, point),
             EcCurve::Secp256k1 => ecdh_with!(k256, scalar, point),
+            EcCurve::Other(_) => return None,
         })
     }
 }
@@ -211,14 +244,4 @@ fn fixed_left(data: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut out = vec![0; fill];
     out.extend_from_slice(data);
     Some(out)
-}
-
-/// Whether a point is on its curve, which a public key must be.
-pub(super) fn on_curve(curve: EcCurve, point: &[u8]) -> bool {
-    match curve {
-        EcCurve::P256 => p256::PublicKey::from_sec1_bytes(point).is_ok(),
-        EcCurve::P384 => p384::PublicKey::from_sec1_bytes(point).is_ok(),
-        EcCurve::P521 => p521::PublicKey::from_sec1_bytes(point).is_ok(),
-        EcCurve::Secp256k1 => k256::PublicKey::from_sec1_bytes(point).is_ok(),
-    }
 }

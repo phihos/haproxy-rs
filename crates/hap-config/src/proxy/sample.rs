@@ -102,8 +102,14 @@ impl Surroundings<'_> {
         arguments: ArgContext,
         parse: impl FnOnce(&mut ParseEnv) -> T,
     ) -> T {
+        let unsupported = known.store.jwt_unsupported().is_some();
         let result = self.run_with(Some(known), state, diag, proxy, arguments, parse);
         certificates::say(diag, std::mem::take(&mut known.reports));
+        // A start is refused for it, at the line which named it.
+        if let (false, Some(name)) = (unsupported, known.store.jwt_unsupported()) {
+            let what = certificates::unsupported_key(name);
+            state.unserved.add(&what, self.file, self.line);
+        }
         result
     }
 
