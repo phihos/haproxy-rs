@@ -866,3 +866,31 @@ fn paused_listeners_refuse_and_resume() {
     assert_eq!(shared.states[0].status(), runtime::Status::Open);
     exchange(&mut connect(port), request, "\r\n\r\n");
 }
+
+/// A command of a script which waits for input has the end of it after `stats timeout`, and still answers.
+#[test]
+fn a_command_of_a_script_stops_waiting_for_a_silent_client() {
+    let port = free_port();
+    let script = std::env::temp_dir().join(format!("hap-cli-lua-{}-{port}", std::process::id()));
+    let path = script.with_extension("sock");
+    std::fs::write(
+        &script,
+        "core.register_cli({'w'}, 'w: wait', function(a) a:send('got ' .. a:getline() .. '.\\n') end)\n",
+    )
+    .expect("script");
+    let _proxy = Proxying::start(&format!(
+        "global\n tune.lua.bool-sample-conversion normal\n lua-load {}\n stats timeout 300ms\n \
+         stats socket {} level admin\n",
+        script.display(),
+        path.display()
+    ));
+    let _ = std::fs::remove_file(&script);
+    let mut client = std::os::unix::net::UnixStream::connect(&path).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("limit");
+    client.write_all(b"w\n").expect("send");
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).expect("answer");
+    assert_eq!(answer, "got .\n\n");
+}

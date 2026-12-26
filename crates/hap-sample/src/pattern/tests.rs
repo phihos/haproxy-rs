@@ -181,6 +181,20 @@ fn a_new_generation_is_used_once_committed() {
 }
 
 #[test]
+fn a_script_commits_the_generation_in_use_again() {
+    let (file, s) = index(Match::Str, false, &["old"]);
+    let first = file.prepare();
+    drop(file.give_up(first));
+    // A given-up generation can still be committed, and its number comes again.
+    assert!(file.commit_newer(first).is_some());
+    assert_eq!(file.prepare(), first);
+    file.add_to(first, b"new", None, PARSER).expect("stored");
+    assert!(file.commit_newer(first).is_some());
+    assert_eq!(found(&s, "new"), Some("new".to_string()));
+    assert!(file.commit_newer(first - 1).is_none());
+}
+
+#[test]
 fn a_lower_generation_keeps_a_higher_one_from_being_cleared() {
     let file = PatternStore::default().inline();
     file.add(b"a", None, PARSER).expect("stored");

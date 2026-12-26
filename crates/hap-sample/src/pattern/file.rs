@@ -664,9 +664,15 @@ impl File {
     }
 
     /// [`File::commit`] as a script has it (`pat_ref_commit`): any generation newer than the one in use,
-    /// also one which was given up.
+    /// also one which was given up. The one in use is committed too, which removes the older ones; its number
+    /// comes again from `prepare` after one which was given up has been committed.
     pub fn commit_newer(&self, generation: u32) -> Option<Retired> {
-        Self::put_in_use(self.lock(), generation)
+        let mut contents = self.lock();
+        if generation == contents.current {
+            let last = generation.wrapping_sub(1);
+            return Some(contents.purge(last.wrapping_sub(u32::MAX >> 1), last));
+        }
+        Self::put_in_use(contents, generation)
     }
 
     fn put_in_use(mut contents: MutexGuard<'_, Contents>, generation: u32) -> Option<Retired> {

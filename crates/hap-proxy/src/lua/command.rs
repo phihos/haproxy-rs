@@ -7,7 +7,7 @@ use std::time::Duration;
 use hap_lua::api::{Applet, Call, Outcome, ResponseHead, ServiceCall, StreamContext, Wake};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::task::yield_now;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, sleep_until};
 
 use super::events::Waker;
 use super::task::TaskHost;
@@ -59,6 +59,7 @@ pub(crate) struct Connection<'a, R, W> {
     pub ended: &'a mut bool,
     /// What may be held of either direction.
     pub size: usize,
+    /// `stats timeout`
     pub limit: Option<Duration>,
 }
 
@@ -151,6 +152,8 @@ where
     let waker = Arc::new(Waker::default());
     let mut context = StreamContext::default();
     let mut output = Vec::new();
+    // When the client last sent something or was sent something.
+    let mut active = Instant::now();
     let result = loop {
         let outcome = {
             let Some(mut state) = shared.lua.lock(found.state) else {
@@ -174,6 +177,9 @@ where
             break Err(());
         }
         output.clear();
+        if wrote {
+            active = Instant::now();
+        }
         let wake = match outcome {
             Outcome::Again(wake) => wake,
             Outcome::Done { .. } => break Ok(()),
@@ -212,14 +218,22 @@ where
             Wake::Sent | Wake::Event => None,
         };
         let room = size.saturating_sub(buffer.len()).min(chunk.len());
+        // The read timeout of the CLI's stream: after `limit` without any of the two, the command has the end
+        // of its input, also while it does not look at it. It can still answer.
+        let listening = !*ended && room > 0;
+        let silent = limit.map(|limit| active + limit);
         tokio::select! {
             () = sleep(time.unwrap_or_default()), if time.is_some() => {}
             () = waker.raised() => {}
-            read = reader.read(&mut chunk[..room]), if !*ended && room > 0 => match read {
+            read = reader.read(&mut chunk[..room]), if listening => match read {
                 Ok(0) => *ended = true,
-                Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    buffer.extend_from_slice(&chunk[..n]);
+                    active = Instant::now();
+                }
                 Err(_) => break Err(()),
             },
+            () = sleep_until(silent.unwrap_or(active)), if listening && silent.is_some() => *ended = true,
         }
     };
     if let Some(mut state) = shared.lua.lock(found.state) {

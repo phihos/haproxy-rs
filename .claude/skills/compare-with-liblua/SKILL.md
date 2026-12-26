@@ -110,6 +110,9 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
   words, words after the command, a half-close, a reset and `receive`/`getline` with input in pieces. The check
   of the words is `cli_find_kw()`: the first command whose words all match wins, the proxy's own before a
   script's.
+  `scripts/cli_commands.py` does this with silent and slow clients: a command which waits for input has the end of
+  it `stats timeout` after the client last sent or was sent something, and one which sleeps is not cut.
+- `scripts/patref_random.py` runs random Patref calls on both and diffs every answer; run a dozen seeds.
 - Lines a script logs while the file is read reach no `log` server; those of `register_init` and later do. A UDP
   socket as `log` target shows which.
 
