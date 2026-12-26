@@ -18,6 +18,13 @@ and prints what each command gets (`{dir}` is a scratch copy of the config's dir
 Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
 elsewhere takes the default toolchain, not the project's, and builds everything again.
 
+## Counters after traffic
+
+`scripts/counters.py <reference haproxy> target/debug/haproxy [kind...] [-a]` runs one sort of traffic (HTTP/1,
+HTTP/2, TLS, compression, cache, queue, idle connections, TCP, errors, FastCGI, contstats, checks) through both and
+prints each value of `show stat typed` and `show info typed` which differs, with connections still open (`held`) and
+after they are gone. A column nobody feeds shows at once; add a kind for a new one.
+
 ## The statistics page
 
 `scripts/stats_page.py <reference haproxy> target/debug/haproxy <config> [-r traffic.sh] "/stats" "-u a:b /stats;csv"`
