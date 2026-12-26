@@ -1,5 +1,5 @@
 title = "Agent checks, external checks and email alerts"
-status = "ready"
+status = "active"
 priority = 2
 depends_on = ["checks-runtime"]
 touches = ["crates/hap-proxy/src/checks/agent.rs"]
