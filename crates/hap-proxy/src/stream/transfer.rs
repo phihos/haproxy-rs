@@ -871,6 +871,30 @@ async fn connected_over_qmux<C: Client>(
     };
     stream.server_established();
     stream.observe(Observed::Connected);
+    // C's mux cannot be had for a server which allows no stream, and the
+    // stream is left waiting for its response.
+    if made.takes_no_stream() {
+        let timeouts = &stream.shared.proxies[stream.backend].timeouts;
+        let limit = stream.timeouts.server(timeouts);
+        let gone = {
+            let (mut request, _) = client.split();
+            tokio::select! {
+                () = async {
+                    match limit {
+                        Some(limit) => sleep(limit).await,
+                        None => std::future::pending().await,
+                    }
+                } => false,
+                () = request.gone(None) => true,
+            }
+        };
+        if gone {
+            stream.end(b"CH");
+            return Connected::Ended(Outcome::Close);
+        }
+        stream.end(b"sH");
+        return Connected::Ended(answer(stream, client, Local::Error(504)).await);
+    }
     lease.probe = Some(probe);
     lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);

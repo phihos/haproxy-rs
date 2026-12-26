@@ -50,7 +50,9 @@ pub(crate) struct Made {
     conn: Conn,
     transport: Transport,
     input: Vec<u8>,
-    control: u64,
+    /// Our control stream; `None` if the server lets us open none, which
+    /// ends the connection under its first stream.
+    control: Option<u64>,
 }
 
 /// The transport parameters are exchanged on a new connection, which starts
@@ -83,11 +85,16 @@ pub(crate) async fn connect(
         conn,
         transport,
         input: opened.input,
-        control: control.ok_or(Failure::Refused)?,
+        control,
     })
 }
 
 impl Made {
+    /// Whether the server allows no request at all.
+    pub(crate) fn takes_no_stream(&self) -> bool {
+        self.conn.quic.streams_ref().openable() == 0
+    }
+
     /// Lists the connection with `lease` and starts its task.
     pub(crate) fn launch(mut self, shared: &Arc<Shared>, lease: Lease) -> Rc<Server> {
         self.conn.listing.lease = Some(lease);
@@ -138,7 +145,7 @@ fn turn(
     conn: &mut Conn,
     input: &mut Vec<u8>,
     out: &mut Output,
-    control: u64,
+    control: Option<u64>,
     limits: &Limits,
     broken: &mut bool,
 ) -> Turn {
@@ -157,9 +164,14 @@ fn turn(
     }
     *broken |= conn.closing.take().is_some() || conn.silent;
     let now = Instant::now();
-    let limit = match conn.shutting {
-        true => limits.fin.or(limits.idle),
-        false => limits.idle,
+    // An idle connection to a server is left to the lists: C arms no timer
+    // for it (`qcc_refresh_timeout()`).
+    let limit = if conn.shutting {
+        limits.fin.or(limits.idle)
+    } else if out.pending() || conn.quic.streams().wants_to_send() {
+        limits.idle
+    } else {
+        None
     };
     let expired = conn.attached == 0 && limit.is_some_and(|limit| conn.active + limit <= now);
     let over;
@@ -172,7 +184,7 @@ fn turn(
         // Without a stream the connection is left once it is of no more use,
         // or wanted no more.
         let leaving = conn.attached == 0 && (conn.listing.closing || expired || !conn.reusable());
-        if leaving {
+        if leaving && let Some(control) = control {
             conn.shut_down(control);
         }
         if !out.pending() {
@@ -213,7 +225,7 @@ async fn run(
     link: Link,
     mut transport: Transport,
     mut input: Vec<u8>,
-    control: u64,
+    control: Option<u64>,
 ) {
     let shared = server.shared().clone();
     let (place, wake) = {
@@ -232,7 +244,7 @@ async fn run(
     let _ = transport.more_flag();
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut out = Output::default();
-    let mut broken = false;
+    let mut broken = control.is_none();
     let mut announced = false;
     loop {
         let (step, parked, gone) = {
