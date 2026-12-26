@@ -458,7 +458,12 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             stream.count_no_address();
             return Next::End;
         };
-        let options = connect_options(stream, server, source.and_then(|s| s.0));
+        let data = stream
+            .pipe
+            .as_deref()
+            .is_some_and(|p| !p.received(Side::Client).is_empty());
+        let taken = source.and_then(|s| s.0);
+        let options = connect_options(stream, server, taken, data, !header.is_empty());
         let settings = state.servers[server].settings();
         stream.count_connection(false);
         let destination = stream.client.destination;

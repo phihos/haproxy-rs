@@ -168,7 +168,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("source", 0, network::source).served(),
     keyword("stick", 0, stick).served(),
     keyword("strict-maxconn", 0, strict_max_conn).served(),
-    keyword("tfo", 0, tfo),
+    keyword("tfo", 0, tfo).served(),
     keyword("track", 1, track).served(),
     keyword("socks4", 1, network::socks4).served(),
     keyword("usesrc", 0, usesrc).served(),

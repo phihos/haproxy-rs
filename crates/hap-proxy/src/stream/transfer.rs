@@ -335,16 +335,25 @@ pub(super) async fn drain_request(
 }
 
 /// How `stream` connects to `server` of its backend, from the address
-/// `taken_over` from the request if there is one.
+/// `taken_over` from the request if there is one. `data` is whether something
+/// of the client's waits to be sent (`CONNECT_HAS_DATA`), `header` whether a
+/// PROXY protocol header does.
 pub(crate) fn connect_options(
     stream: &Stream<'_>,
     server: usize,
     taken_over: Option<SocketAddr>,
+    data: bool,
+    header: bool,
 ) -> ConnectOptions {
     let backend = &stream.shared.proxies[stream.backend];
     let line = &backend.servers[server];
     let state = &stream.shared.states[stream.backend].servers[server];
+    let socks4 = line.settings.socks4_proxy();
+    let smart = backend.options.on.contains(Flags::TCP_SMART_CONNECT);
     ConnectOptions {
+        delay_ack: smart && (data || header || socks4.is_some()),
+        // Only the first attempt, and only with something to send with it.
+        fastopen: line.settings.fast_open && stream.record.retries == 0 && data,
         source: server::connect::bind_of(
             Some(backend),
             &line.settings,
@@ -353,7 +362,7 @@ pub(crate) fn connect_options(
         ),
         mark: stream.bc_mark,
         tos: stream.bc_tos.map(i32::from),
-        socks4: line.settings.socks4_proxy(),
+        socks4,
         ..server::connect::of_server(&stream.shared, backend, line, state)
     }
 }
@@ -580,13 +589,12 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
-    let options = connect_options(stream, server, source.and_then(|s| s.0));
+    let header = !proxy_header.is_empty();
+    let options = connect_options(stream, server, source.and_then(|s| s.0), true, header);
     // C closes a connection nobody keeps at once; here its task does, which
     // gets its turn before another may need the same source port.
     if options.source.as_ref().is_some_and(|s| {
-        s.port != 0
-            || s.port_range.is_some()
-            || s.transparent.is_some_and(|(_, a)| a.port() != 0)
+        s.port != 0 || s.port_range.is_some() || s.transparent.is_some_and(|(_, a)| a.port() != 0)
     }) {
         tokio::task::yield_now().await;
     }
