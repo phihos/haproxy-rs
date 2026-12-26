@@ -251,8 +251,11 @@ impl Parser {
     /// The internal proxies of the HTTP client, which C's pre-checks make.
     fn make_http_clients(&mut self, diag: &mut Diagnostics) -> Vec<proxy::Proxy> {
         let tune = &self.global.httpclient;
-        let id = tune.resolvers_id.as_deref().unwrap_or(b"default");
-        let resolves = self.sections.resolvers.find(id).is_some();
+        let id = tune
+            .resolvers_id
+            .clone()
+            .unwrap_or_else(|| b"default".to_vec());
+        let (disabled, gai) = (tune.resolvers_disabled, self.global.getaddrinfo);
         let mut env = std::mem::take(&mut self.state.env);
         let mut context = Context {
             env: &mut env,
@@ -274,7 +277,16 @@ impl Parser {
         let names = proxy::http_client::PROXIES.into_iter();
         let names = names.chain(acme.then_some(proxy::http_client::ACME));
         let made = names
-            .map(|name| proxy::http_client::make(&mut context, name, resolves))
+            .map(|name| {
+                // C: each proxy tries again to make a `default` section which
+                // could not be made, and what that says is said again.
+                let resolvers = &mut context.sections.resolvers;
+                if !disabled {
+                    resolvers.create_default(context.system, gai, context.diag);
+                }
+                let resolves = resolvers.find(&id).is_some();
+                proxy::http_client::make(&mut context, name, resolves)
+            })
             .collect();
         self.state.env = env;
         made

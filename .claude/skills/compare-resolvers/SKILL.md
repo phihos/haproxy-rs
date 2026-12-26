@@ -35,6 +35,13 @@ build them. `run.py` starts a proxy and asks its stats socket.
 - The first answer of a case is deterministic, later ones depend on how often
   each proxy has asked: keep what is compared to what the answers settle to.
 
+## `/etc/resolv.conf`
+
+`resolvconf.sh $REF target/debug/haproxy` gives `parse-resolv-conf` and the
+implicit `default` section made-up files, each run in a mount namespace of its
+own, and prints what differs. C tries the implicit section again for every
+internal HTTP client proxy while it cannot be made, so its complaints repeat.
+
 ## Behaviour of C worth knowing
 
 - A resolution which never ran is due at once because C's clock starts 20 s
