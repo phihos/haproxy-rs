@@ -23,6 +23,12 @@ use crate::server::state::{self, Operational};
 use crate::service::{Io, Service, Step};
 use query::{BadRequest, Module, Query};
 
+/// The room C wants free before it makes a series (`PROMEX_MAX_METRIC_LENGTH`).
+const ROOM_WANTED: usize = 512;
+
+/// What of `tune.bufsize` an empty HTX message cannot give to one block.
+const BUFFER_OVERHEAD: usize = 56;
+
 /// What logs show in the server's place.
 pub(crate) const NAME: &[u8] = b"<PROMEX>";
 
@@ -63,6 +69,12 @@ const CODES: [&str; 6] = ["1xx", "2xx", "3xx", "4xx", "5xx", "other"];
 pub(crate) fn service(stream: &mut dyn Target) -> Box<dyn Service> {
     Box::new(Exporter {
         shared: stream.shared().clone(),
+        longest: match (stream.shared().global.tune.bufsize as usize)
+            .saturating_sub(BUFFER_OVERHEAD)
+        {
+            room if room < ROOM_WANTED => 0,
+            room => room,
+        },
         dump: None,
         pending: Vec::new(),
         written: 0,
@@ -151,10 +163,14 @@ struct Dump {
     modules: Vec<Module>,
     module: usize,
     subjects: Subjects,
+    /// A series has not fitted, and nothing follows.
+    stuck: bool,
 }
 
 struct Exporter {
     shared: Arc<Shared>,
+    /// The longest series C's answer can take, its help and type with it.
+    longest: usize,
     /// `None` until the request has been read.
     dump: Option<Dump>,
     /// What has been made and not yet found room.
@@ -181,15 +197,28 @@ fn flag(set: bool) -> String {
     u32::from(set).to_string()
 }
 
+/// What has been made, and whether a series was too long for C's buffer: C tries the same one
+/// for ever, so that the answer stops before it, until the client goes away.
+struct Output<'a> {
+    text: &'a mut Vec<u8>,
+    longest: usize,
+    stuck: bool,
+}
+
 /// One time series. `header` is the help and whether the metric counts, on the metric's first.
 /// Labels are not escaped.
 fn series(
-    out: &mut Vec<u8>,
+    output: &mut Output,
     (prefix, name): (&str, &str),
     header: Option<(&str, bool)>,
     labels: &[(&str, &[u8])],
     value: &str,
 ) {
+    if output.stuck {
+        return;
+    }
+    let out = &mut *output.text;
+    let start = out.len();
     if let Some((help, counts)) = header {
         let kind = if counts { "counter" } else { "gauge" };
         // Writing to a vector cannot fail.
@@ -209,6 +238,10 @@ fn series(
         out.push(b'}');
     }
     let _ = writeln!(out, " {value}");
+    if out.len() - start > output.longest {
+        out.truncate(start);
+        output.stuck = true;
+    }
 }
 
 impl Dump {
@@ -231,6 +264,7 @@ impl Dump {
             modules,
             module: 0,
             subjects: Subjects::Tables(Vec::new()),
+            stuck: false,
         };
         dump.enter(shared);
         dump
@@ -380,7 +414,7 @@ impl Dump {
     }
 
     /// Appends the next piece. False once there is none.
-    fn produce(&mut self, shared: &Shared, out: &mut Vec<u8>) -> bool {
+    fn produce(&mut self, shared: &Shared, out: &mut Output) -> bool {
         if self.part == Part::Done {
             return false;
         }
@@ -420,7 +454,7 @@ impl Dump {
         true
     }
 
-    fn global(&mut self, shared: &Shared, out: &mut Vec<u8>) {
+    fn global(&mut self, shared: &Shared, out: &mut Output) {
         let metric = &self.metrics[self.metric];
         let field = self.info.get(metric.column).and_then(Option::as_ref);
         let counts = metrics::counted(metric.column) || field.is_some_and(Field::counts);
@@ -461,7 +495,7 @@ impl Dump {
     }
 
     /// The series of the module's metric about the subject before `self.item`.
-    fn subject(&mut self, out: &mut Vec<u8>) {
+    fn subject(&mut self, out: &mut Output) {
         let metric = &self.metrics[self.metric];
         let at = self.item - 1;
         let header = self.header.then_some((metric.help, false));
@@ -500,7 +534,7 @@ impl Dump {
 
     /// The series of the metric about the proxy at `self.proxy`: all of the proxy's, or those of
     /// one server or listener of it.
-    fn proxy_series(&mut self, shared: &Shared, out: &mut Vec<u8>) {
+    fn proxy_series(&mut self, shared: &Shared, out: &mut Output) {
         let at = self.proxy;
         let proxy = &shared.proxies[at];
         let cap = match self.part {
@@ -919,7 +953,14 @@ impl Service for Exporter {
             return Step::Done;
         };
         for _ in 0..PIECES_A_TURN {
-            let more = dump.produce(&self.shared, &mut self.pending);
+            let mut output = Output {
+                text: &mut self.pending,
+                longest: self.longest,
+                stuck: dump.stuck,
+            };
+            let more = !output.stuck && dump.produce(&self.shared, &mut output);
+            dump.stuck = output.stuck;
+            let more = more && !dump.stuck;
             if !more || self.pending.len() - self.written >= AT_ONCE {
                 self.written += io.write(&self.pending[self.written..]);
                 if self.written < self.pending.len() {
@@ -927,6 +968,9 @@ impl Service for Exporter {
                 }
                 self.pending.clear();
                 self.written = 0;
+                if dump.stuck {
+                    return Step::Wait(None);
+                }
                 if !more {
                     return Step::Done;
                 }
@@ -939,5 +983,30 @@ impl Service for Exporter {
         self.pending.clear();
         self.written = 0;
         Step::Yield
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_series_is_written_as_c_writes_it() {
+        let mut text = Vec::new();
+        let mut output = Output {
+            text: &mut text,
+            longest: 100,
+            stuck: false,
+        };
+        let labels: [(&str, &[u8]); 2] = [("proxy", b"a\"b"), ("state", b"UP")];
+        series(&mut output, ("p_", "m"), Some(("Help.", true)), &labels, "1");
+        series(&mut output, ("p_", "m"), None, &[], "NaN");
+        series(&mut output, ("p_", "m"), None, &[("x", &[b'y'; 100])], "1");
+        series(&mut output, ("p_", "m"), None, &[], "2");
+        assert!(output.stuck);
+        assert_eq!(
+            text,
+            b"# HELP p_m Help.\n# TYPE p_m counter\np_m{proxy=\"a\"b\",state=\"UP\"} 1\np_m NaN\n"
+        );
     }
 }
