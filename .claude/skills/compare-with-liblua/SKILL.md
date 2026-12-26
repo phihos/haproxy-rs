@@ -126,6 +126,11 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
   action and a fetch, with `openssl s_client` after each. A successful call in `register_init` leaves the
   reference's certificate lock taken (the function unlocks twice), so keep that call out of a script which
   asks anything afterwards. `CertCache.set(5, {...})` crashes it.
+- The fields of the table are loaded in the order `lua_next` gives them, which is not fixed, and a PEM without a
+  key drops the one loaded before it: give certificate and key together in `[""]`.
+- A handler which `core.msleep`s while requests run `set-map` on the same `virt@` reference overflows the queue.
+  The reference says "(N unconsumed events)" with N from 101 up, as large as the batch before its task ran; load
+  both and compare how often it is said.
 
 ## Where the reference itself fails: do not reproduce, do not build a test on it
 
