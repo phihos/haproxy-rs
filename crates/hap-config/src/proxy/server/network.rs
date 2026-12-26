@@ -308,8 +308,8 @@ pub(super) fn resolve_opts(t: &mut Target) -> Result<(), Problem> {
 
 pub(super) fn resolve_prefer(t: &mut Target) -> Result<(), Problem> {
     t.settings.resolve.prefer_ipv4 = match t.value() {
-        b"ipv4" => true,
-        b"ipv6" => false,
+        b"ipv4" => Some(true),
+        b"ipv6" => Some(false),
         _ => {
             return fatal(msg!(
                 "'{}' expects either ipv4 or ipv6 as argument.",

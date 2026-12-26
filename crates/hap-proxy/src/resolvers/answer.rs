@@ -491,8 +491,9 @@ impl Answers {
 /// What a requester prefers among the addresses.
 #[derive(Debug, Clone, Default)]
 pub struct Preference {
-    /// The family which counts more.
-    pub ipv4: bool,
+    /// The family which counts more, IPv4 if true; neither counts if the
+    /// configuration says nothing.
+    pub ipv4: Option<bool>,
     /// `resolve-net`: networks and their masks.
     pub networks: Vec<(IpAddr, IpAddr)>,
     pub duplicates: bool,
@@ -556,7 +557,7 @@ impl Answers {
                 continue;
             };
             let ipv4 = address.is_ipv4();
-            let mut score = if ipv4 == preference.ipv4 { 8 } else { 0 };
+            let mut score = if preference.ipv4 == Some(ipv4) { 8 } else { 0 };
             if preference.networks.iter().any(|&n| inside(address, n)) {
                 score += 4;
             }
@@ -582,7 +583,7 @@ impl Answers {
             }
         }
         let [v6, v4] = best;
-        let chosen = if preference.ipv4 {
+        let chosen = if preference.ipv4 == Some(true) {
             v4.or(v6)
         } else {
             v6.or(v4)

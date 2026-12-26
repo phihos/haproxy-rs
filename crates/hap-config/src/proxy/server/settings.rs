@@ -174,7 +174,13 @@ pub enum Namespace {
 /// The `resolve-*` options.
 #[derive(Debug, Default, Clone)]
 pub struct ResolveOptions {
-    pub prefer_ipv4: bool,
+    /// The family `resolve-prefer` names, or the IPv6 which a copy of a
+    /// written line gets (`srv_settings_cpy()`). A server with no line to copy
+    /// prefers neither.
+    pub prefer_ipv4: Option<bool>,
+    /// These are the settings of a `server` or `default-server` line, not
+    /// those of a proxy without one.
+    pub written: bool,
     pub allow_duplicate_ip: bool,
     pub ignore_weight: bool,
     /// `resolve-net`, at most five networks.
@@ -482,6 +488,7 @@ impl ServerSettings {
     /// settings are not passed on.
     pub(crate) fn inherit(&self) -> Self {
         let mut copy = self.clone();
+        copy.pin_family();
         copy.check.mux = None;
         copy.idle_ping = 0;
         copy.shard = 0;
@@ -490,6 +497,13 @@ impl ServerSettings {
             tlv.compiled = None;
         }
         copy
+    }
+
+    /// What being a copy of a written line does to `resolve-prefer`.
+    pub(crate) fn pin_family(&mut self) {
+        if self.resolve.written {
+            self.resolve.prefer_ipv4.get_or_insert(false);
+        }
     }
 
     /// What `from none` does to settings that exist already: only the fields

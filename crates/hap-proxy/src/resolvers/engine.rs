@@ -577,7 +577,7 @@ impl Engine {
             return Poll::Done(None);
         }
         let preference = Preference {
-            ipv4,
+            ipv4: Some(ipv4),
             ..Preference::default()
         };
         match resolution.answers.choose(&preference, None, families) {

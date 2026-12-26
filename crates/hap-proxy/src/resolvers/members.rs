@@ -67,7 +67,7 @@ impl Engine {
             }
         };
         if self.resolution_of(request).is_none() {
-            let kind = self.address_type(ipv4);
+            let kind = self.address_type(ipv4 == Some(true));
             self.attach(request, labels, kind, now);
         }
     }

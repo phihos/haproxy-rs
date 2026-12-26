@@ -177,17 +177,18 @@ def answering(seed, mode, transport):
     return answer
 
 
-def config(cases, port, mode, transport):
+def config(cases, port, mode, transport, extra=""):
     text = ["""global
     stats socket @cli@ level admin
     stats timeout 1m
     maxconn 1000
+    %s
 defaults
     mode http
     timeout client 5s
     timeout server 5s
     timeout connect 5s
-"""]
+""" % extra]
     prefix = "tcp@" if transport == "tcp" else ""
     for case in cases:
         rng = random.Random("config %d" % case)
@@ -250,7 +251,7 @@ def normalize(proxy, cases):
 
 def side(binary, directory, cases, args, transport):
     server = Server(answering(args.seed, args.mode, transport))
-    proxy = Proxy(binary, directory, config(cases, server.port, args.mode, transport))
+    proxy = Proxy(binary, directory, config(cases, server.port, args.mode, transport, args.extra))
     time.sleep(args.wait)
     found = normalize(proxy, cases)
     alive = proxy.process.poll() is None
@@ -291,6 +292,7 @@ def main():
     p.add_argument("--jobs", type=int, help="rounds at once; 5, and 1 over TCP")
     p.add_argument("--wait", type=float)
     p.add_argument("--only", type=int)
+    p.add_argument("--extra", default="", help="a line of the global section")
     args = p.parse_args()
     # More sessions than one interpreter serves in time make outcomes chance.
     args.jobs = args.jobs or (1 if args.mode == "tcp" else 5)

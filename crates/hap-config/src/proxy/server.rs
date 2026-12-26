@@ -294,6 +294,7 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
             }
             // The copies of it start healthy (`srv_settings_cpy`).
             parsed.settings.starts_at_rise = true;
+            parsed.settings.resolve.written = true;
             match named {
                 Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
                 None => line.proxy.server_defaults = parsed.settings,
@@ -980,6 +981,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             // one which took from a `default-server` is (`srv_settings_cpy`).
             settings: {
                 let mut settings = parsed.settings.clone();
+                settings.resolve.written = true;
                 if number > 0 {
                     settings.starts_at_rise = true;
                     settings.added_health = 0;
@@ -988,6 +990,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
                         settings.added_health = settings.check.rise;
                         settings.init_added_health();
                     }
+                    settings.pin_family();
                 }
                 settings
             },
