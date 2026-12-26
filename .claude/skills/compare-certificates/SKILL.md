@@ -1,6 +1,6 @@
 ---
 name: compare-certificates
-description: Compare how the reference haproxy (OpenSSL) and ours take PEM, key, CA and certificate files, over thousands of damaged files, and ask OpenSSL itself what it does with one. Use for any work on crates/hap-tls, ssl options that load files, and TLS error messages that -c prints.
+description: Compare how the reference haproxy (OpenSSL) and ours take PEM, key, CA, certificate and OCSP response files and what OCSP responders send, over thousands of damaged ones, and ask OpenSSL itself what it does with one. Use for any work on crates/hap-tls, ssl options that load files, and TLS error messages that -c prints.
 ---
 # Certificates against the reference
 
@@ -43,6 +43,21 @@ so far). A failure inside an embedded certificate shows in the same way, so the 
 - While the configuration is read `.ocsp` files are cut at 16384 bytes (`trash`), whatever `tune.bufsize` says.
 - `asn1_d2i_ex_primitive` takes BOOLEAN, INTEGER, OID, NULL and ENUMERATED in one piece only; `SEQUENCE OF` and
   `SET OF` need not be constructed, a plain `SEQUENCE` must be.
+
+## Responses from a responder
+
+```sh
+python3 -I .claude/skills/compare-certificates/scripts/fuzz_ocsp_update.py "$PWD" <reference dir> <dir of your own> 1 60
+python3 .claude/skills/compare-certificates/scripts/ocsp_responder.py 18080 <dir with SERIAL.der> <mode file>
+```
+
+The first compares the signature checks: responses of every kind of signer, damaged or not, fetched by the update task of
+both (`update ssl ocsp-response`, `ocsp-update.httpproxy` to the script). About 200 cases a second; seeds side by side. The
+few differences left are which of two failures a damaged embedded certificate gives. The second is a hostile responder for
+the update task and `do-ocsp-request`: its modes are in its head.
+
+- `ocsp-update.mode on` gives every certificate with a responder an entry at start; `update ssl ocsp-response` needs one.
+- Failed updates log the `<OCSP-UPDATE>` line at once; `ocsp-update.maxdelay` bounds only the next try.
 
 ## bind lines and crt-lists
 
