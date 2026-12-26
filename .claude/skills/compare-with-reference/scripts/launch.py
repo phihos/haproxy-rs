@@ -10,6 +10,7 @@ import ctypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,75 @@ HIDDEN = [
     ("default-path-origin-denied", "default-path origin @DIR@/hidden", ["-c"]),
     ("default-path-current-denied", "default-path current", ["-c"]),
 ]
+
+
+# A start which fails, or serves until `timeout` ends it: name, the whole configuration, command line, what starts it.
+STARTS = [
+    ("pidfile-directory-missing", "@PROXY@", ["-D", "-p", "@DIR@/no/pid"], []),
+    ("pidfile-master-worker", "@PROXY@", ["-W", "-D", "-p", "@DIR@/no/pid"], []),
+    ("old-socket-missing", "@PROXY@", ["-db", "-x", "@DIR@/nosuch.sock"], []),
+    ("gid-as-nobody", "global\n gid 1\n@PROXY@", ["-db"], NOBODY),
+    ("uid-as-nobody", "global\n uid 1\n@PROXY@", ["-db"], NOBODY),
+    ("chroot-as-nobody", "global\n chroot /tmp\n@PROXY@", ["-db"], NOBODY),
+    ("chroot-auto-as-nobody", "global\n chroot auto\n@PROXY@", ["-db"], NOBODY),
+    ("no-listener", "global\n maxconn 10\n", ["-db"], []),
+    ("runtime-nice-as-nobody", "global\n tune.renice.runtime -5\n@PROXY@", ["-db"], NOBODY),
+    ("transparent-source-and-uid", "global\n uid 65534\n@PROXY@ source 0.0.0.0 usesrc clientip\n", ["-db"], NOBODY),
+    ("no-chroot-for-root", "@PROXY@", ["-db"], ["setpriv", "--bounding-set", "-sys_chroot"]),
+    ("core-limit-as-nobody", "global\n set-dumpable\n@PROXY@", ["-db"], ["sh", "-c", 'ulimit -c 0; exec "$0" "$@"', *NOBODY]),
+    ("address-in-use-in-the-background", "@PROXY@ bind @DIR@/no/socket\n", ["-D"], []),
+    ("debug-and-quiet", "@PROXY@", ["-c", "-d", "-q", "-D"], []),
+    ("file-size-limit-as-nobody", "global\n set-dumpable\n@PROXY@", ["-db"], ["sh", "-c", 'ulimit -f 100; exec "$0" "$@"', *NOBODY]),
+    ("size-limits-not-strict", "global\n set-dumpable\n no strict-limits\n@PROXY@", ["-db"], ["sh", "-c", 'ulimit -c 0; ulimit -f 100; exec "$0" "$@"', *NOBODY]),
+    ("descriptor-limit-as-nobody", "global\n maxconn 1000\n@PROXY@", ["-db"], ["sh", "-c", 'ulimit -n 100; exec "$0" "$@"', *NOBODY]),
+    ("descriptor-limit-not-strict", "global\n maxconn 1000\n no strict-limits\n@PROXY@", ["-db"], ["sh", "-c", 'ulimit -n 100; exec "$0" "$@"', *NOBODY]),
+    ("ulimit-n-too-low", "global\n ulimit-n 20\n maxconn 100\n@PROXY@", ["-db"], []),
+    ("ulimit-n-too-low-not-strict", "global\n ulimit-n 20\n maxconn 100\n no strict-limits\n@PROXY@", ["-db"], []),
+    ("memory-limit-as-nobody", "@PROXY@", ["-db", "-m", "2000"], ["sh", "-c", 'ulimit -d 1000000; exec "$0" "$@"', *NOBODY]),
+    ("memory-limit-not-strict", "global\n no strict-limits\n@PROXY@", ["-db", "-m", "2000"], ["sh", "-c", 'ulimit -d 1000000; exec "$0" "$@"', *NOBODY]),
+    ("memory-too-small-for-maxsslconn", "global\n maxsslconn 10000000\n@PROXY@ server s 127.0.0.1:1 ssl verify none\n", ["-db", "-m", "10"], []),
+    ("memory-too-small-for-maxconn", "global\n maxconn 10000000\n@PROXY@ server s 127.0.0.1:1 ssl verify none\n", ["-db", "-m", "10"], []),
+    ("transparent-as-nobody", "@PROXY@ bind 127.0.0.1:18933 transparent\n", ["-db"], NOBODY),
+    ("interface-unknown", "@PROXY@ bind 127.0.0.1:18934 interface nosuchif\n", ["-db"], []),
+    ("abstract-socket-twice", "@PROXY@ bind abns@launch-twice\n bind abns@launch-twice\n", ["-db"], []),
+    ("unix-owner-as-nobody", "global\n unix-bind user root\n@PROXY@ bind @DIR@/nobodys/s\n", ["-db"], NOBODY),
+    ("unix-directory-closed", "@PROXY@ bind @DIR@/roots/s\n", ["-db"], NOBODY),
+    ("unix-previous-not-ours", "@PROXY@ bind @DIR@/roots/file\n", ["-db"], NOBODY),
+    ("unix-onto-a-directory", "@PROXY@ bind @DIR@/nobodys/taken\n", ["-db"], NOBODY),
+    ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
+]
+
+
+def starts(binaries, top):
+    """(name, what each side says) for the cases of `STARTS`."""
+    # One directory `nobody` may write in, with a directory where a socket is wanted, and one it may not, with a file.
+    for name, mode in (("nobodys", 0o777), ("roots", 0o755)):
+        (top / name).mkdir()
+        (top / name).chmod(mode)
+    (top / "nobodys/taken").mkdir()
+    (top / "roots/file").write_text("")
+    for name, config, args, wrapper in STARTS:
+        # A port of its own: another program may hold the one of the cases above, which only check.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        proxy = PROXY.replace(":8000", f":{port}")
+        (top / "start.cfg").write_text(config.replace("@PROXY@", proxy).replace("@DIR@", str(top)))
+        seen = []
+        for binary in binaries.values():
+            words = [w.replace("@DIR@", str(top)) for w in args]
+            argv = ["timeout", "--preserve-status", "1", *wrapper, str(binary), *words, "-f", "start.cfg"]
+            status, output = launch(argv, top, None)
+            output = output.replace(str(binary).encode(), b"HAPROXY")
+            seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
+        yield name, seen
+
+
+def paths_of_starts(top):
+    """A configuration directory which cannot be listed."""
+    closed = top / "closed.d"
+    closed.mkdir(mode=0o711)
+    return ("config-directory-unlisted", [*NOBODY], ["-c", "-f", str(closed)])
 
 
 def launch(argv, cwd, environment):
@@ -139,7 +209,13 @@ def main():
                 output = output.replace(str(binary).encode(), b"HAPROXY")
                 seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output)))
             differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top)]:
+        name, wrapper, words = paths_of_starts(top)
+        seen = []
+        for binary in binaries.values():
+            status, output = launch([*wrapper, str(binary), *words], top, None)
+            seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
+        differ += report(name, seen)
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
