@@ -10,6 +10,7 @@ mod response;
 mod table;
 #[cfg(test)]
 mod tests;
+mod verify;
 
 use sha1::{Digest, Sha1};
 
@@ -24,6 +25,7 @@ pub use response::Status;
 pub use table::{
     Due, Held, Job, KEY_LENGTH, Key, ServeRef, Source, StoreRef, Table, UpdateInfo, key,
 };
+pub use verify::verify_response;
 
 /// `id-sha1`, the only hash a certificate ID is made with here.
 const SHA1: &[u8] = &[0x2b, 14, 3, 2, 26];
@@ -387,6 +389,10 @@ fn load(
         data.ocsp.consumed();
     }
     if update {
+        // The first `ocsp-update on` makes the task (`ocsp_update_init()`).
+        if !options.ocsp_update_disabled {
+            table.enable();
+        }
         table.schedule(&key, new, now);
         out.scheduled = true;
     }
@@ -405,4 +411,10 @@ impl CertId {
         }
         .encode()
     }
+}
+
+/// An `OCSP_REQUEST` for the one certificate that `id`, DER, names.
+pub fn request_der(id: &[u8]) -> Vec<u8> {
+    let list = response::tlv(0x30, &response::tlv(0x30, id));
+    response::tlv(0x30, &response::tlv(0x30, &list))
 }

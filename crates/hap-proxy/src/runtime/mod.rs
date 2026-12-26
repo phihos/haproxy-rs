@@ -271,6 +271,7 @@ fn run_thread(
         if place.index == 0 {
             shared.tables.start_expiry(shared.clock);
             crate::peers::start(&shared);
+            crate::ocsp::start(&shared);
             // And for what is added and removed at run time.
             spawn_local(crate::server::dynamic::purge_task(shared.clone()));
             spawn_local(crate::checks::added(shared.clone(), place));

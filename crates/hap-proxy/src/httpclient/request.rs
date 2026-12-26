@@ -29,7 +29,9 @@ const METHODS: [(&[u8], Method); 8] = [
 pub(super) fn head(request: &Request, capacity: usize) -> Option<Message> {
     let (name, method) = METHODS.into_iter().find(|(n, _)| *n == request.method)?;
     let mut flags = LineFlags::VER_11 | LineFlags::HAS_SCHM | LineFlags::HAS_AUTHORITY;
-    flags |= LineFlags::NORMALIZED_URI;
+    if !request.absolute {
+        flags |= LineFlags::NORMALIZED_URI;
+    }
     if matches!(request.body, Body::None) {
         flags |= LineFlags::BODYLESS;
     }

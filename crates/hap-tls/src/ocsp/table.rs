@@ -124,12 +124,17 @@ impl Entry {
     }
 }
 
+/// Wakes the task which makes the updates.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
 struct Inner {
     entries: BTreeMap<Key, Entry>,
     /// By the time of the next update, then by who came first.
     order: BTreeMap<(i64, u64), Key>,
     /// Counts the places of the order and the versions.
     sequence: u64,
+    /// Tells the task which makes the updates that the order has changed.
+    waker: Option<Waker>,
     /// Something asked for updates to be made (`ocsp_update_task`).
     enabled: bool,
     /// The entry an update is under way for.
@@ -144,6 +149,7 @@ impl Default for Inner {
             entries: BTreeMap::new(),
             order: BTreeMap::new(),
             sequence: 0,
+            waker: None,
             enabled: false,
             updating: None,
             delays: (300, 3600),
@@ -357,6 +363,19 @@ impl Table {
     /// `ssl_create_ocsp_update_task()`: from here on the order is worked off.
     pub fn enable(&self) {
         self.lock().enabled = true;
+        self.wake();
+    }
+
+    pub fn set_waker(&self, waker: Waker) {
+        self.lock().waker = Some(waker);
+    }
+
+    fn wake(&self) {
+        // Not under the lock.
+        let waker = self.lock().waker.clone();
+        if let Some(waker) = waker {
+            waker();
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -411,18 +430,17 @@ impl Table {
     /// on its own: a new one is put in the order, one that is already there
     /// and has a responder only when nothing has it.
     pub(super) fn schedule(&self, key: &Key, new: bool, now: i64) {
-        let mut inner = self.lock();
-        if new {
-            inner.insert(key, now);
-            return;
+        {
+            let mut inner = self.lock();
+            let idle = inner
+                .entries
+                .get(key)
+                .is_some_and(|e| e.queued.is_none() && !e.updating);
+            if new || idle {
+                inner.insert(key, now);
+            }
         }
-        let idle = inner
-            .entries
-            .get(key)
-            .is_some_and(|e| e.queued.is_none() && !e.updating);
-        if idle {
-            inner.insert(key, now);
-        }
+        self.wake();
     }
 
     /// `ssl_sock_load_ocsp_response()`: checks a response and keeps it in the
@@ -493,6 +511,8 @@ impl Table {
             }
             inner.queue(key);
         }
+        drop(inner);
+        self.wake();
         true
     }
 

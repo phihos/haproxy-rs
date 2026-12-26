@@ -1,30 +1,13 @@
 //! The commands on the OCSP responses and their updates.
 //! C: ssl_ocsp.c: its `cli_kw_list`
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use hap_config::bind::AccessLevel;
 use hap_core::time::{gmt_offset, gmtime, log_date_local};
 use hap_tls::ocsp::{Key, Table, UpdateInfo, certid_text, key as key_of, response_text};
 
 use super::super::command::{Answer, Args, Client, Reply, error, info};
 use super::{Lock, refused};
-
-/// What each status of an update is called (`ocsp_update_errors`).
-pub(crate) const UPDATE_STATUSES: [&str; 6] = [
-    "Unknown",
-    "Update successful",
-    "HTTP error",
-    "Missing \"ocsp-response\" header",
-    "OCSP response check failure",
-    "Error during insertion",
-];
-
-fn unix_time() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::ocsp::{UPDATE_STATUSES, unix_time};
 
 fn hex(out: &mut Vec<u8>, bytes: &[u8]) {
     for byte in bytes {

@@ -8,7 +8,7 @@ mod certificate;
 mod commit;
 mod crtlist;
 mod keys;
-mod ocsp;
+pub(super) mod ocsp;
 mod show;
 mod sni;
 mod state;

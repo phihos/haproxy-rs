@@ -64,6 +64,9 @@ pub(crate) struct Request {
     pub server_timeout: u32,
     /// Where to connect instead of where the URL says.
     pub destination: Option<(Address, u16)>,
+    /// The request line has the whole URL, as for a proxy
+    /// (`HTTPCLIENT_O_HTTPPROXY`).
+    pub absolute: bool,
 }
 
 impl Request {
@@ -75,6 +78,7 @@ impl Request {
             body: Body::None,
             server_timeout: 0,
             destination: None,
+            absolute: false,
         }
     }
 }

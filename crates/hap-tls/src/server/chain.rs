@@ -63,6 +63,9 @@ const LEVELS: [u32; 5] = [80, 112, 128, 192, 256];
 pub enum Purpose {
     Client,
     Server,
+    /// The signer of an OCSP response (`X509_PURPOSE_OCSP_HELPER`), which
+    /// asks nothing of the certificate itself and trusts no settings.
+    Responder,
 }
 
 impl Purpose {
@@ -70,14 +73,18 @@ impl Purpose {
         match self {
             Purpose::Client => info::OID_CLIENT_AUTH,
             Purpose::Server => info::OID_SERVER_AUTH,
+            Purpose::Responder => info::OID_ANY_PURPOSE,
         }
     }
 
     /// `check_purpose_ssl_client()` and `check_purpose_ssl_server()`
     fn allows(self, certificate: &Info, leaf: bool) -> bool {
+        if self == Purpose::Responder {
+            return leaf || certificate.authority() != 0;
+        }
         let extended = match self {
             Purpose::Client => info::CLIENT_AUTH,
-            Purpose::Server => info::SERVER_AUTH | info::GATED,
+            _ => info::SERVER_AUTH | info::GATED,
         };
         if certificate.purposes.is_some_and(|p| p & extended == 0) {
             return false;
@@ -92,7 +99,7 @@ impl Purpose {
                 info::DIGITAL_SIGNATURE | info::KEY_AGREEMENT,
                 info::NS_SSL_CLIENT,
             ),
-            Purpose::Server => (
+            _ => (
                 info::DIGITAL_SIGNATURE | info::KEY_ENCIPHERMENT | info::KEY_AGREEMENT,
                 info::NS_SSL_SERVER,
             ),
@@ -161,7 +168,9 @@ impl Trust {
             uses.iter()
                 .any(|u| u == self.purpose.oid() || u == info::OID_ANY_PURPOSE)
         };
-        if let Some(settings) = &certificate.certificate.trust_settings {
+        if let Some(settings) = &certificate.certificate.trust_settings
+            && self.purpose != Purpose::Responder
+        {
             if wanted(&settings.rejected) {
                 return Trusted::Rejected;
             }
@@ -597,6 +606,30 @@ pub fn verify_chain<'a>(
     now: i64,
     report: &mut dyn FnMut(usize, u32) -> bool,
 ) -> (bool, &'a Info) {
+    let (good, chain) = run(trust, leaf, sent, now, report);
+    let root = chain.iter().find(|c| c.self_signed());
+    (good, root.or(chain.last()).copied().unwrap_or(leaf))
+}
+
+/// The chain that [`verify_chain`] builds for `leaf`, from it upwards, if
+/// there is nothing wrong with it (`X509_STORE_CTX_get1_chain()`).
+pub fn verified_chain<'a>(
+    trust: &'a Trust,
+    leaf: &'a Info,
+    sent: &'a [Info],
+    now: i64,
+) -> Option<Vec<&'a Info>> {
+    let (good, chain) = run(trust, leaf, sent, now, &mut |_, _| false);
+    good.then_some(chain)
+}
+
+fn run<'a>(
+    trust: &'a Trust,
+    leaf: &'a Info,
+    sent: &'a [Info],
+    now: i64,
+    report: &mut dyn FnMut(usize, u32) -> bool,
+) -> (bool, Vec<&'a Info>) {
     let mut run = Run {
         trust,
         now,
@@ -614,8 +647,7 @@ pub fn verify_chain<'a>(
         && run.check_signatures()
         && run.check_name_constraints()
         && run.check_resources();
-    let root = run.chain.iter().find(|c| c.self_signed());
-    (good, root.or(run.chain.last()).copied().unwrap_or(leaf))
+    (good, run.chain)
 }
 
 /// A certificate which OpenSSL would have decoded.
