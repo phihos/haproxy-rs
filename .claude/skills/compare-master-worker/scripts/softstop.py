@@ -4,7 +4,8 @@
     softstop.py <reference haproxy> <ours> [case.lua...]     (default: ../softstop/*.lua)
 
 A case is a Lua script; `<case>.cfg` is appended to the configuration (`{dir}` is a scratch directory) and
-`<case>.py` runs after the start with `connect_cli()`, `read_and_close(socket)` and `holds`. `$SILENT` is a port
+`<case>.py` runs after the start with `connect_cli()`, `read_and_close(socket)`, `holds` and a `print` whose
+lines are compared too. `$SILENT` is a port
 which accepts and never says anything. A CLI connection which the client does not close keeps C's process."""
 import concurrent.futures
 import difflib
@@ -60,6 +61,7 @@ backend be
         stderr=subprocess.STDOUT,
     )
     holds = []
+    printed = []
 
     def connect_cli():
         s = socket.socket(socket.AF_UNIX)
@@ -78,7 +80,9 @@ backend be
         time.sleep(0.7)
         driver = case.with_suffix(".py")
         if driver.exists():
-            exec(driver.read_text(), {"connect_cli": connect_cli, "read_and_close": read_and_close, "holds": holds})
+            names = {"connect_cli": connect_cli, "read_and_close": read_and_close, "holds": holds}
+            names["print"] = lambda *what: printed.append(" ".join(str(w) for w in what))
+            exec(driver.read_text(), names)
         time.sleep(1)
         if process.poll() is None:
             process.send_signal(signal.SIGUSR1)
@@ -94,7 +98,7 @@ backend be
         # The start-up's notices, and the time and ports of a request's log line.
         said = re.sub(r"(?m)^.*(version is|path to exec|as the root|Automatically|bool-sample).*\n", "", said)
         said = re.sub(r"\[\d\d/.*?\]|127\.0\.0\.1:\d+|\d+/-1/\d+", "_", said)
-        return [ended] + said.splitlines()
+        return printed + [ended] + said.splitlines()
     finally:
         if process.poll() is None:
             process.kill()

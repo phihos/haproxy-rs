@@ -2,6 +2,7 @@
 //! the script sees. C: hlua.c: hlua_socket_handler, in a stream of the `LUA-SOCKET` proxy.
 
 use std::net::SocketAddr;
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -16,7 +17,12 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use super::events::Waker;
 use super::{Job, eprint_bytes};
-use crate::runtime::{Shared, State};
+use crate::runtime::{Shared, current_thread};
+use crate::server::shutdown::Kill;
+use crate::stream::registry::{Doing, Entry, Identity, Listing, ServerSide};
+
+/// What stands for the `LUA-SOCKET` proxy where a stream names its frontend.
+pub(crate) const STREAM_FRONTEND: usize = usize::MAX;
 
 /// `retries` of the `LUA-SOCKET` proxy.
 const ATTEMPTS: u32 = 4;
@@ -115,7 +121,13 @@ async fn handshake(shared: &Shared, transport: &mut Transport) -> bool {
 
 /// The stream C makes for a connection of a script, in the counts of the process. A soft stop waits for its
 /// session.
-struct Counted(Arc<Shared>, #[expect(dead_code, reason = "held until the stream ends")] Job);
+struct Counted {
+    shared: Arc<Shared>,
+    /// Its place in `show sess`.
+    listing: Listing,
+    kill: Arc<Kill>,
+    _job: Job,
+}
 
 impl Counted {
     fn new(shared: &Arc<Shared>) -> Counted {
@@ -124,14 +136,36 @@ impl Counted {
         totals.streams += 1;
         totals.current_streams += 1;
         drop(totals);
-        shared.logs.requests.fetch_add(1, Ordering::Relaxed);
-        Counted(shared.clone(), Job::new(shared))
+        let identity = Identity {
+            number: shared.logs.requests.fetch_add(1, Ordering::Relaxed),
+            thread: current_thread().index,
+            accepted: crate::session::now(),
+            begun: Instant::now(),
+            source: None,
+            destination: None,
+            socket: usize::MAX,
+            frontend: STREAM_FRONTEND,
+            client_fd: None,
+            cli: false,
+        };
+        let kill = Arc::<Kill>::default();
+        kill.ran();
+        let doing = Doing {
+            server_side: ServerSide::Connecting,
+            ..Doing::default()
+        };
+        Counted {
+            shared: shared.clone(),
+            listing: shared.streams.add(identity, kill.clone(), doing),
+            kill,
+            _job: Job::new(shared),
+        }
     }
 }
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        self.0.totals.lock().current_streams -= 1;
+        self.shared.totals.lock().current_streams -= 1;
     }
 }
 
@@ -142,17 +176,21 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
     let shared = shared.clone();
     let counted = Counted::new(&shared);
     spawn_local(async move {
-        // `hard-stop-after` shuts the stream like any other. One made after that is left alone.
-        let mut process = shared.state.subscribe();
-        let late = *process.borrow_and_update() == State::HardStop;
+        let entry = &counted.listing.entry;
         let stream = async {
-            if let Some(transport) = established(&shared, &socket, &waker, to).await {
+            if let Some(transport) = established(&shared, entry, &socket, &waker, to).await {
+                let mut doing = entry.doing.lock();
+                doing.server_side = ServerSide::Established;
+                doing.server_fd = Some(transport.as_raw_fd());
+                drop(doing);
+                entry.kill.ran();
                 drive(&shared, &socket, &waker, transport, to).await;
             }
         };
+        // `shutdown session` and `hard-stop-after` end it like any other stream.
         tokio::select! {
             () = stream => {}
-            _ = process.wait_for(|&s| s == State::HardStop), if !late => {}
+            _ = counted.kill.told() => {}
         }
         let mut state = socket.lock();
         state.phase = Phase::Gone;
@@ -223,6 +261,7 @@ async fn attempt(
 /// Connects, trying again as a stream does. `None` when it failed or the script let go.
 async fn established(
     shared: &Shared,
+    entry: &Entry,
     socket: &Socket,
     waker: &Waker,
     to: SocketAddr,
@@ -231,6 +270,8 @@ async fn established(
     sockets.takes(socket.lock().timeout);
     let connecting = async {
         for turn in 1..=ATTEMPTS {
+            // The attempts which have failed, of those which are made again.
+            entry.doing.lock().retries = (turn - 1).min(ATTEMPTS - 1);
             match attempt(shared, socket, to).await {
                 Ok(transport) => return Some(transport),
                 // One which has timed out or found no socket is tried again at once, a refused one after a
@@ -242,6 +283,7 @@ async fn established(
                 Err(ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_))
                     if turn < ATTEMPTS =>
                 {
+                    entry.doing.lock().retries = turn;
                     sleep(sockets.turn()).await;
                 }
                 // Without a socket to try with there is no next time.

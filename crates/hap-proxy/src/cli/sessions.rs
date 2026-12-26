@@ -12,6 +12,7 @@ use std::sync::{Arc, Weak};
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::{Caps, Mode};
+use hap_core::addr::Address;
 use hap_core::number::strtol;
 use hap_core::time::{human_time, log_date_millis};
 use hap_core::units::{TimeUnit, parse_time};
@@ -19,6 +20,7 @@ use tokio::time::Instant;
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use super::proxies::find;
+use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::dynamic::find_server;
 use crate::stream::registry::{Doing, Entry, ServerSide};
@@ -272,9 +274,15 @@ impl<'a> Described<'a> {
         listener.map_or(0, |l| l.number)
     }
 
+    /// A connection of a script's socket, whose proxy is not one of the configuration's.
+    fn of_script(&self) -> bool {
+        self.entry.identity.frontend == STREAM_FRONTEND
+    }
+
     fn frontend(&self) -> &'a [u8] {
         match self.entry.identity.cli {
             true => b"GLOBAL",
+            false if self.of_script() => b"LUA-SOCKET",
             false => &self.shared.proxies[self.entry.identity.frontend].name,
         }
     }
@@ -283,7 +291,7 @@ impl<'a> Described<'a> {
     fn backend(&self) -> Option<usize> {
         let identity = &self.entry.identity;
         let at = self.doing.backend.unwrap_or(identity.frontend);
-        (!identity.cli && self.shared.proxies[at].caps.contains(Caps::BE)).then_some(at)
+        (!identity.cli && !self.of_script() && self.shared.proxies[at].caps.contains(Caps::BE)).then_some(at)
     }
 
     fn server(&self) -> Option<(&'a [u8], u32)> {
@@ -373,6 +381,25 @@ impl<'a> Described<'a> {
         }
     }
 
+    /// The backend and the server of a script's socket, with the two ends of its connection once it has one.
+    fn script_ends(&self, out: &mut Vec<u8>) {
+        let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+        out.extend_from_slice(b"\n  backend=LUA-SOCKET (id=4294967295 mode=tcp)");
+        let address = |out: &mut Vec<u8>, at: Option<&(Address, u16)>| match at {
+            Some((Address::V4(ip), port)) => {
+                let _ = write_to(out, format_args!(" addr={ip}:{port}"));
+            }
+            Some((Address::V6(ip), port)) => {
+                let _ = write_to(out, format_args!(" addr={ip}:{port}"));
+            }
+            _ => {}
+        };
+        address(out, ends.as_ref().map(|ends| &ends.local));
+        out.extend_from_slice(b"\n  server=(null) (id=0)");
+        address(out, ends.as_ref().and_then(|ends| ends.peer.as_ref()));
+        out.push(b'\n');
+    }
+
     fn full(&self, out: &mut Vec<u8>) {
         let identity = &self.entry.identity;
         let id = self.entry.id();
@@ -407,6 +434,7 @@ impl<'a> Described<'a> {
         let listener = self.listener();
         let (uuid, mode) = match identity.cli {
             true => (0, Mode::Tcp),
+            false if self.of_script() => (u32::MAX, Mode::Tcp),
             false => {
                 let frontend = &self.shared.proxies[identity.frontend];
                 (frontend.uuid, frontend.mode)
@@ -439,6 +467,7 @@ impl<'a> Described<'a> {
                 out.extend_from_slice(name);
                 let _ = write_to(out, format_args!(" (id={id})\n"));
             }
+            None if self.of_script() => self.script_ends(out),
             None => out
                 .extend_from_slice(b"\n  backend=<NONE> (id=-1 mode=-)\n  server=<NONE> (id=-1)\n"),
         }
